@@ -19,7 +19,6 @@ ai/compose/session-factory.ts 1
 ai/compose/tools-functions-factory.ts 4
 ai/compose/turn-factory.ts 3
 ai/config/ai-config-boot.ts 1
-ai/config/ai-config-writer.ts 1
 ai/core/ai-personalization-ui.ts 3
 ai/core/model-catalog.ts 1
 ai/group/ai-group-runtime.ts 4

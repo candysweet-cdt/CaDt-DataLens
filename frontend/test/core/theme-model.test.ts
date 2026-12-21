@@ -122,3 +122,125 @@ test('生成 CSS 包含全部内置主题且旧主题迁移只来自数据文件
         harness: 'light', pixyll: 'light', whitey: 'light',
     });
 });
+
+// ===== 自定义主题首帧快照（core/theme/theme-snapshot.ts + index.html 引导脚本） =====
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import vm from 'node:vm';
+import {
+    THEME_SNAPSHOT_KEY, normalizeThemeSnapshot, readThemeSnapshot, rememberThemeSnapshot,
+    snapshotFromTheme, themeSnapshotCss,
+} from '../../src/core/theme/theme-snapshot.ts';
+
+function withFakeStorage(run: (map: Map<string, string>) => void) {
+    const map = new Map<string, string>();
+    const fake = {
+        getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
+        setItem: (k: string, v: string) => { map.set(k, String(v)); },
+        removeItem: (k: string) => { map.delete(k); },
+    };
+    const prev = (globalThis as any).localStorage;
+    (globalThis as any).localStorage = fake;
+    try { run(map); } finally {
+        if (prev === undefined) delete (globalThis as any).localStorage;
+        else (globalThis as any).localStorage = prev;
+    }
+}
+
+const pluginTheme = {
+    id: 'plugin-solar', name: '插件浅色', builtin: false, colorScheme: 'light', bg: '#fbfaf7',
+    vars: {'--bg': '#fbfaf7', '--text': '#24292f', '--panel': '#ffffff'},
+    css: '.plugin-extra { color: red; }',
+};
+
+test('快照：只保留白名单变量，不落任意 css 扩展，且能通过往返校验', () => {
+    const snap = snapshotFromTheme(pluginTheme);
+    assert.ok(snap);
+    assert.equal(snap!.id, 'plugin-solar');
+    assert.equal(snap!.colorScheme, 'light');
+    assert.deepEqual(snap!.vars, {'--bg': '#fbfaf7', '--text': '#24292f', '--panel': '#ffffff'});
+    assert.ok(!JSON.stringify(snap).includes('plugin-extra'), '任意 css 不得进入快照');
+    withFakeStorage((map) => {
+        rememberThemeSnapshot(pluginTheme);
+        assert.ok(map.has(THEME_SNAPSHOT_KEY));
+        assert.deepEqual(readThemeSnapshot('plugin-solar'), snap);
+        assert.equal(readThemeSnapshot('light'), null, '设置切到别的主题后旧快照不得生效');
+        rememberThemeSnapshot({id: 'light', builtin: true, colorScheme: 'light', bg: '#ffffff', vars: {}});
+        assert.equal(map.has(THEME_SNAPSHOT_KEY), false, '切回内置主题应清掉快照');
+    });
+});
+
+test('快照校验：损坏、版本不符、未知变量、危险值一律拒绝', () => {
+    const good = snapshotFromTheme(pluginTheme)!;
+    assert.ok(normalizeThemeSnapshot(good));
+    assert.equal(normalizeThemeSnapshot({...good, v: 2}), null);
+    assert.equal(normalizeThemeSnapshot({...good, id: 'BAD ID'}), null);
+    assert.equal(normalizeThemeSnapshot({...good, bg: 'red'}), null);
+    assert.equal(normalizeThemeSnapshot({...good, vars: {}}), null);
+    assert.equal(normalizeThemeSnapshot({...good, vars: {'--not-a-var': '#fff'}}), null);
+    assert.equal(normalizeThemeSnapshot({...good, vars: {'--bg': '#fff; color:red'}}), null);
+    assert.equal(normalizeThemeSnapshot({...good, vars: {'--bg': 'url(https://evil/x)'}}), null);
+    assert.equal(normalizeThemeSnapshot({...good, vars: {'--bg': 'expression(alert(1))'}}), null);
+    assert.equal(normalizeThemeSnapshot({...good, vars: {'--bg': '<script>'}}), null);
+    assert.equal(normalizeThemeSnapshot(null), null);
+    assert.equal(normalizeThemeSnapshot('x'), null);
+    assert.match(themeSnapshotCss(good), /^html\[data-theme="plugin-solar"\] \{ color-scheme: light; --bg: #fbfaf7;/);
+});
+
+function runBoot(settings: Record<string, unknown>, snapshot: unknown, extra = {}) {
+    const html = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.url)), 'utf8');
+    const script = html.match(/<script data-boot-theme>([\s\S]*?)<\/script>/)?.[1];
+    assert.ok(script, 'index.html 缺少主题引导脚本');
+    const storage = new Map<string, string>();
+    if (settings) storage.set('datalens-settings', JSON.stringify(settings));
+    if (snapshot !== undefined) storage.set(THEME_SNAPSHOT_KEY, typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot));
+    const appended: any[] = [];
+    const document = {
+        documentElement: {dataset: {} as Record<string, string>},
+        head: {appendChild: (el: any) => appended.push(el)},
+        createElement: (tag: string) => ({tag, attrs: {} as Record<string, string>, textContent: '',
+            setAttribute(k: string, v: string) { this.attrs[k] = v; }}),
+    };
+    const bootstrap = {
+        defaultTheme: 'dark', legacyThemes: legacyThemeMap(),
+        uiThemes: definitions.uiThemes.map((t: any) => t.id), uiVars: UI_THEME_VARS, ...extra,
+    };
+    const window = {__CADT_THEME_BOOTSTRAP__: bootstrap};
+    vm.runInNewContext(script!, {
+        window, document,
+        localStorage: {
+            getItem: (k: string) => (storage.has(k) ? storage.get(k)! : null),
+            setItem: (k: string, v: string) => storage.set(k, String(v)),
+        },
+    });
+    return {dataset: document.documentElement.dataset, appended};
+}
+
+test('首帧引导：内置主题与旧主题名直接定色，自定义主题用受控快照', () => {
+    assert.equal(runBoot({theme: 'light'}, undefined).dataset.theme, 'light');
+    assert.equal(runBoot({theme: 'darcula'}, undefined).dataset.theme, 'dark');
+    const plugin = snapshotFromTheme(pluginTheme)!;
+    const out = runBoot({theme: 'plugin-solar'}, plugin);
+    assert.equal(out.dataset.theme, 'plugin-solar');
+    assert.equal(out.appended.length, 1);
+    assert.match(out.appended[0].textContent, /html\[data-theme="plugin-solar"\] \{ color-scheme: light; --bg: #fbfaf7;/);
+    assert.equal(out.appended[0].attrs['data-theme-snapshot'], '1');
+});
+
+test('首帧引导：快照损坏 / 主题不匹配 / 危险值 / 设置是内置主题时回落默认且不注入样式', () => {
+    const plugin = snapshotFromTheme(pluginTheme)!;
+    assert.equal(runBoot({theme: 'plugin-solar'}, '{broken').dataset.theme, 'dark');
+    assert.equal(runBoot({theme: 'plugin-solar'}, '{broken').appended.length, 0);
+    assert.equal(runBoot({theme: 'plugin-solar'}, {...plugin, id: 'other'}).dataset.theme, 'dark');
+    assert.equal(runBoot({theme: 'plugin-solar'}, {...plugin, v: 9}).dataset.theme, 'dark');
+    const unsafe = {...plugin, vars: {...plugin.vars, '--bg': 'url(https://evil/x)'}};
+    const out = runBoot({theme: 'plugin-solar'}, unsafe);
+    assert.equal(out.dataset.theme, 'dark');
+    assert.equal(out.appended.length, 0);
+    const unknown = {...plugin, vars: {...plugin.vars, '--evil': '#fff'}};
+    assert.equal(runBoot({theme: 'plugin-solar'}, unknown).appended.length, 0);
+    // 设置已是内置主题时，即便残留旧快照也不得把 dataset 设回插件主题
+    const builtin = runBoot({theme: 'light'}, plugin);
+    assert.equal(builtin.dataset.theme, 'light');
+    assert.equal(builtin.appended.length, 0);
+});

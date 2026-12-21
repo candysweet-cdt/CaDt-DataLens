@@ -1363,20 +1363,22 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 .ai-code-copy:active { color: var(--text); background: var(--border); }
 /* 公共反馈按钮的状态图标默认 16px；代码条沿用原 14px 图标 */
 .ai-code-copy .uia-glyph svg { width: 14px; height: 14px; }
-/* 表格浮动工具条：包层顶部预留一条间距（--sp-7），工具条绝对定位浮在这条间距的
-   右上角——在表格上方、不压表头文字（旧版是压在表头右上角的单钮，作者反馈难看）。
-   工具条本体是通用组件 .block-toolbar（core/ui/block-toolbar.ts），这里只管定位与显隐：
-   默认隐藏、悬停整张表或键盘聚焦时显形；触屏无 hover 则常驻半透明。 */
+/* 表格浮动工具条：绝对定位浮在表格上边框之外的上方（负 top），元素本身不进文档流、
+   包层不预留任何高度——与可视化卡片的浮条（.ai-widget-actions）同一套几何。
+   胶囊高 = --ctl-h-sm(24) + 2×--sp-1(4) + 2×1px 描边 = 30px，负 top 取其相反数让整条
+   落在表外；上线后若再调条尺寸，记得同步这里。z-index 抬层（--ai-z-base）防内容层
+   盖住点击。工具条本体是通用组件 .block-toolbar（core/ui/block-toolbar.ts），这里只管
+   定位与显隐：默认隐藏、悬停整张表或键盘聚焦时显形；触屏无 hover 则常驻半透明。 */
 .ai-table-wrap {
     position: relative;
-    padding-top: var(--sp-7);
 }
 .ai-table-wrap:first-child { margin-top: 0; }
 .ai-table-wrap:last-child { margin-bottom: 0; }
 .ai-table-wrap > .block-toolbar {
     position: absolute;
-    top: 0;
+    top: calc(-1 * (var(--ctl-h-sm) + 2 * var(--sp-1) + 2px));
     right: 0;
+    z-index: var(--ai-z-base);
     opacity: 0;
     pointer-events: none;
     transition: opacity var(--dur-1) var(--ease-out);
@@ -2876,6 +2878,14 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     user-select: none;
 }
 .ai-suggestion.hidden { display: none; }
+/* 建议超过输入区 8 行上限（极窄面板 + 长建议）：平时 pointer-events:none 透传给输入框，溢出态
+   把鼠标事件接回来，让滚轮 / 滚动条能翻看剩余文字；点击交给输入框焦点由覆盖层脚本转发。 */
+.ai-suggestion.is-overflow {
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    pointer-events: auto;
+}
 /* 兜底：输入框里已经有字时一律不显示覆盖层。JS 侧也会判，但程序化写值（草稿恢复 / 切窗口回来）
    不一定走到 input 事件，只靠 JS 会出现建议压在已输入文字上（实测截图）。这里用
    :placeholder-shown（value 为空才为真）做同源判定的样式版，永不过期。 */
@@ -4033,7 +4043,36 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
 .ai-step-block, .ai-step-block-body { display: contents; }
 .ai-step-block-head { display: none; }
 .ai-tool-chain-quote .ai-step-block { display: block; min-width: 0; }
-.ai-tool-chain-quote .ai-step-block-body { display: block; min-width: 0; }
+.ai-tool-chain-quote .ai-step-block-body {
+    display: block;
+    min-width: 0;
+    /* 高度上限对齐 ZCode 连续摘要组：16 行行高 + 约 120px，超出在组内滚动，不撑高整条消息 */
+    max-height: calc(16lh + 120px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-color: var(--scroll-thumb) transparent;
+}
+/* 淡出遮罩：滚动位置由 ai-transcript-blocks 写到 data-scroll-mask（none / top / bottom / both） */
+.ai-tool-chain-quote .ai-step-block-body[data-scroll-mask="top"],
+.ai-tool-chain-quote .ai-step-block-body[data-scroll-mask="bottom"],
+.ai-tool-chain-quote .ai-step-block-body[data-scroll-mask="both"] {
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-size: 100% 100%;
+    mask-size: 100% 100%;
+}
+.ai-tool-chain-quote .ai-step-block-body[data-scroll-mask="top"] {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 100%);
+}
+.ai-tool-chain-quote .ai-step-block-body[data-scroll-mask="bottom"] {
+    -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 24px), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 24px), transparent 100%);
+}
+.ai-tool-chain-quote .ai-step-block-body[data-scroll-mask="both"] {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+}
 .ai-tool-chain-quote .ai-step-block-head {
     display: flex;
     align-items: center;

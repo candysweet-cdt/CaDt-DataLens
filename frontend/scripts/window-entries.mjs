@@ -3,6 +3,7 @@
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import ts from 'typescript';
+import {WINDOW_STYLE_REQUIREMENTS} from './window-style-guard.mjs';
 
 const forbidden = /\/src\/(?:main|bridge\/bridge-ui|shell\/windows\/dom-refs|settings\/settings-ui|ai\/ai-panel)\.[jt]s$/;
 const clean = id => id.split('?')[0].replaceAll('\\','/');
@@ -62,6 +63,28 @@ export function guardWindowEntries(entries) {
                 });
                 const expected=clean(resolve(html,'..','.'+entry));
                 if (![...graph].some(id=>clean(id)===expected)) throw Error('缺少窗口模块 '+entry);
+                // 公共组件样式依赖（与 test/core/window-component-style.test.ts 同一份清单）：
+                // 窗口用到的组件族必须真的进到构建产物里——漏引即红。
+                const requirement = WINDOW_STYLE_REQUIREMENTS.find(r => clean(r.entry) === clean(entry));
+                if (requirement) {
+                    const cssFiles = new Set();
+                    const collectCss = (id) => {
+                        if (cssFiles.has(id)) return;
+                        const info = this.getModuleInfo(id);
+                        if (!info) return;
+                        if (id.endsWith('.css')) { cssFiles.add(clean(id)); return; }
+                        for (const next of [...info.importedIds, ...info.dynamicallyImportedIds]) collectCss(next);
+                    };
+                    for (const id of this.getModuleIds()) {
+                        if (id.endsWith('.css')) collectCss(id);
+                    }
+                    for (const family of requirement.families) {
+                        const wanted = clean(resolve(root, '..', 'src', family));
+                        if (!cssFiles.has(wanted)) {
+                            throw Error(`窗口 ${requirement.html} 缺公共组件样式 ${family}（组件会退回浏览器原生外观）`);
+                        }
+                    }
+                }
                 const chunks = Object.values(bundle).filter(c=>c.type==='chunk' && c.isEntry && clean(c.facadeModuleId||'')===clean(html));
                 if (!chunks.length) throw Error('缺少入口分块 '+html);
                 for (const chunk of chunks) checkWindowGraph(chunk.fileName,id=>{

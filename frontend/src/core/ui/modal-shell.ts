@@ -254,10 +254,40 @@ export function createModal(opts: ModalOptions): ModalShell {
         restoreInvoker();
     }
 
+    // 键盘焦点约束：模态打开期间 Tab / Shift+Tab 在卡片内循环，不逃到浏览器壳或后台控件。
+    let trapBound = false;
+    const FOCUSABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    function onModalTrapKeydown(event: KeyboardEvent) {
+        if (event.key !== 'Tab' || event.defaultPrevented || event.isComposing || !isOpen) return;
+        const candidates = Array.from(els.card.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+            .filter((node) => {
+                if (node.hasAttribute('hidden') || node.getAttribute('aria-hidden') === 'true') return false;
+                return typeof node.getClientRects !== 'function' || node.getClientRects().length > 0;
+            });
+        if (!candidates.length) return;
+        const first = candidates[0];
+        const last = candidates[candidates.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        const inside = !!active && els.card.contains(active);
+        if (event.shiftKey) {
+            if (!inside || active === first || active === els.card) {
+                event.preventDefault();
+                last.focus();
+            }
+        } else if (!inside || active === last) {
+            event.preventDefault();
+            first.focus();
+        }
+    }
+
     /** @param {ModalOpenArgs} args @returns {ModalEls} */
     function open(args: ModalOpenArgs): ModalEls {
         if (isOpen) closeNow();
         if (opts.restoreFocus && document.activeElement instanceof HTMLElement) invoker = document.activeElement;
+        if (!trapBound) {
+            els.card.addEventListener('keydown', onModalTrapKeydown as EventListener);
+            trapBound = true;
+        }
         if (typeof opts.beforeOpen === 'function') opts.beforeOpen();
 
         // 动态建的外壳挂到 body；复用外壳的 DOM 位置归调用方（index.html / 宿主面板），

@@ -1,4 +1,4 @@
-body.monitor-only {height:100vh;overflow:hidden;}
+body.monitor-only {display:flex;flex-direction:column;height:100vh;overflow:hidden;}
 /* 会话监控窗：时间线 */
 .monitor-root { display: flex; flex-direction: column; height: 100%; }
 .monitor-body {

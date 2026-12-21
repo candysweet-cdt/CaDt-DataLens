@@ -250,7 +250,8 @@ test('setItems / updateItem 保留当前值并刷新徽标，allowEmpty 支持�
 });
 
 test('样式与主题令牌：滑块过渡、减少动态效果、深浅对称', () => {
-    const css = readFileSync(new URL('../../src/styles/app.css', import.meta.url), 'utf8');
+    // 2026-12-21 起公共组件底子统一住在 styles/components/（见 window-style-guard.mjs）。
+    const css = readFileSync(new URL('../../src/styles/components/buttons.css', import.meta.url), 'utf8');
     const themes = JSON.parse(readFileSync(new URL('../../src/core/theme/themes.json', import.meta.url), 'utf8'));
     assert.match(css, /\.seg-ctl-thumb \{[^}]*transition:\s*transform var\(--dur-2\)/);
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.seg-ctl-thumb \{ transition: none; \}/);

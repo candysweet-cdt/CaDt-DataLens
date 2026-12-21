@@ -76,8 +76,9 @@ test('createBlockToolbar：无回调的钮只渲染不绑监听，空列表返�
     assert.equal(styled.children[0].className, 'block-toolbar-btn x-btn');
 });
 
-test('block-toolbar 样式本体在 app.css 的 .block-toolbar 段（胶囊条 + 图标钮）', () => {
-    const css = readFileSync(new URL('../../src/styles/app.css', import.meta.url), 'utf8');
+test('block-toolbar 样式本体在公共组件族的 .block-toolbar 段（胶囊条 + 图标钮）', () => {
+    // 2026-12-21 起公共组件底子统一住在 styles/components/（见 window-style-guard.mjs）。
+    const css = readFileSync(new URL('../../src/styles/components/buttons.css', import.meta.url), 'utf8');
     assert.match(css, /\.block-toolbar \{[^}]*border-radius: var\(--r-full\);/,
         '工具条必须是胶囊条');
     assert.match(css, /\.block-toolbar-btn \{[^}]*width: var\(--ctl-h-sm\);/,

@@ -12,6 +12,7 @@ import {isValidKeyStyleId, keyStyleName} from '../../core/keybindings.ts';
 import {refreshFileIconElements, setFileIconTheme} from '../../core/fileicons.ts';
 import {keymap} from '../../core/keymap.ts';
 import {themeRegistry} from '../../core/theme/theme-registry.ts';
+import {rememberThemeSnapshot} from '../../core/theme/theme-snapshot.ts';
 
 export type SettingsThemeDeps = {
     settings: () => any;
@@ -44,6 +45,8 @@ export function createSettingsTheme(deps: SettingsThemeDeps) {
         if (!force && appliedTheme === theme.id) return;
         document.documentElement.dataset.theme = theme.id;
         appliedTheme = theme.id;
+        // 自定义（插件）主题：把解析后的受控变量快照留给不加载插件的独立窗口首帧使用。
+        rememberThemeSnapshot(theme);
         const backend = deps.backend();
         if (backend && backend.SetWindowBg) {
             const n = parseInt(theme.bg.slice(1), 16);

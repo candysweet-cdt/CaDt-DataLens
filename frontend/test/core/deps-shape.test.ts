@@ -27,7 +27,6 @@ const BASELINES = {
     'tools/external-tools-cache.ts': {keys: 1, render: 0, sibling: 0},
     // 语音输入只获取宿主能力和可选的离线引擎。
     'voice/voice-input.ts': {keys: 6, render: 0, sibling: 0},
-    'config/ai-config-writer.ts': {keys: 6, render: 0, sibling: 0},
     // 首次引导的 Agent Harness 偏好只注入等待配置、读配置与保存改动。
     'config/ai-harness-preferences.ts': {keys: 3, render: 0, sibling: 0},
     // 2026-12-08：账号分组（Key 轮换）新模块。两个 Deps 合并 5 键：
@@ -133,7 +132,6 @@ const BASELINES = {
     'chat/ai-patch-card.ts': {keys: 12, render: 2, sibling: 0},
     'session/session-rail.ts': {keys: 2, render: 0, sibling: 0},
     'chat/ai-todos.ts': {keys: 4, render: 0, sibling: 0},
-    'settings/ai-preference-settings.ts': {keys: 9, render: 0, sibling: 0},
     'security/ai-action-approval-card.ts': {keys: 7, render: 2, sibling: 0},
     'tools/ai-mcp.ts': {keys: 1, render: 0, sibling: 0},
     'session/ai-session-registry.ts': {keys: 3, render: 0, sibling: 0},
@@ -343,7 +341,11 @@ const BASELINES = {
     'chat/ai-next-suggestion.ts': {keys: 18, render: 0, sibling: 0},
     // 30 → 31（B21）：补声明 draftOf——提问草稿已归窗口提问服务，接管模块要把它
     // 转给提问卡。此前这类键靠 `ctx as any` 蒙混，补声明是收口不是新增依赖。
-    'chat/ai-takeover.ts': {keys: 31, render: 4, sibling: 0},
+    // 31 → 32（2026-12-21）：+hasProjectScope。此前用 projectRulesPath() 的非空与否
+    // 兼表「有没有项目作用域」，而数据目录未确认时该路径必须为空（未解析 ≠ 项目内存储），
+    // 两者拆开后审批卡的「本项目允许」不再依赖数据目录是否已解析。属只读能力直传，
+    // 不写宿主状态；渲染回调 0、兄弟域 0 不变。
+    'chat/ai-takeover.ts': {keys: 32, render: 4, sibling: 0},
     // 36 → 37（B37）：+writeScope。定时任务改档后要通知面板收敛胶囊。
     'settings/ai-schedule.ts': {keys: 37, render: 0, sibling: 0},
     // 74 → 76（2026-12-07）：+workspaceContextPreview（上下文注入预览框：按当前会话产出将注入的
@@ -473,7 +475,9 @@ const BASELINES = {
     // + ToolsFunctionsPorts（22：读链 8 + MCP 配置 6 与上面两组同键，另加 sessionScopeRoot /
     // commandRulesFor / aiPathKey / activity / desktopAvail / desktopInstalledCount /
     // notices / subagents 八个长尾端口）。渲染回调 0，兄弟域 0（全是窄能力组，不撞 Mod$|Guard$|Quota$|Store$）。
-    'compose/tools-functions-factory.ts': {keys: 37, render: 0, sibling: 0},
+    // P0-3 外置数据根：ReadApprovalPorts 与 ToolsFunctionsPorts 各新增 1 个
+    // ensureWorkspaceDataRoot（确认会话工作区自己的 .cadt 数据根），37 → 39。
+    'compose/tools-functions-factory.ts': {keys: 39, render: 0, sibling: 0},
     // B17 新建的 turn 域组合工厂：16 个顶层键按宿主能力分组（el / mirror / streams /
     // session / ui / composer / compact / gate / turnStart / editState / stop / actions /
     // backend / round / guardCfg / cards）。渲染回调 0——工厂把宿主刷新出口原样收进

@@ -1,0 +1,297 @@
+/* components/inputs.css —— 公共组件样式：输入与表单控件族。
+ *
+ * 单一来源约定见 components/buttons.css 头部注释。本文件覆盖 core/ui/form-controls.ts
+ * 的各工厂（createInput / createTextarea / createNumber / createSlider / createPathInput /
+ * createCheckbox / createSwitch / createSelect）以及全局原生控件兜底。
+ *
+ * 为什么搬：这些底子原先住在 settings.css（.dlg-input / .set-switch / .fc-* / 原生兜底）
+ * 与 app.css（.opt-select）。独立窗口不引 settings.css，于是 createInput 造出的输入框
+ * 落回浏览器原生外观；把「设置页的表单外观」当成「全站控件外观」也名不副实。
+ *
+ * 设置页专属的加强（.settings-content / .set-control / .set-row-top 等作用域）仍留在
+ * settings.css——那是设置页的布局口径，不是控件底子。
+ */
+
+/* ===== 开关（core/ui/form-controls.ts 的 createSwitch）=====
+   checkbox 的右置视觉（读取逻辑不变，仍是 input.checked）。
+   2026-12-07 对齐 WorkBuddy：无描边胶囊、白色圆钮、尺寸 36×20（钮 16），关闭态落在 --line 的灰槽上。
+   打开态吃主题令牌 --switch-on-bg：浅色是 WorkBuddy 同款薄荷绿（#3ec299），深色保留原来的主题蓝
+   （var(--accent)）——深色下大面积亮绿与整套 JetBrains 配色冲突，作者 2026-12-07 明确要求只浅色换绿。 */
+.set-switch { position: relative; display: inline-flex; flex: none; cursor: pointer; }
+.set-switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.set-switch-track { display: block; width: 36px; height: 20px; border-radius: var(--r-full); background: var(--line); border: none; transition: background var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out); }
+.set-switch-thumb { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--on-accent); transition: left var(--dur-2) var(--ease-out), background var(--dur-2) var(--ease-out); }
+.set-switch input:checked ~ .set-switch-track { background: var(--switch-on-bg); }
+.set-switch input:checked ~ .set-switch-thumb { left: 18px; background: var(--on-accent); }
+.set-switch input:focus-visible ~ .set-switch-track { outline: 1px solid var(--accent); outline-offset: 1px; }
+/* 禁用态（方案 §4「状态态」，P2 补；此前完全没有 disabled 规则，禁用开关与可用开关长得一模一样）：
+   2026-12-11 修（作者反馈「禁用态看不清」）：原实现只写 border-color，而轨道基规则是 border:none，
+   描边压根不渲染；再叠 opacity:.4 把填充一起压掉，浅色主题下整个开关在白底上近乎隐形。
+   现在轮廓交给 1px 描边、填充落回近背景的灰槽、滑块用实心灰——「禁用」靠无彩与不发亮表达，
+   不再整体降透明度；开启态也去掉亮绿（禁止把禁用开关误读成可用）。
+   只改视觉，不改 pointer-events——input 仍接收事件，键盘/读屏语义与原生 disabled 一致。 */
+.set-switch input:disabled { cursor: not-allowed; }
+.set-switch input:disabled ~ .set-switch-track {
+    background: var(--surface-1);
+    border: 1px solid var(--line-strong);
+}
+.set-switch input:disabled ~ .set-switch-thumb { background: var(--muted); }
+/* 禁用 + 开启：轨道比关闭态更实一档（--surface-3），钮位置照旧由 :checked 的 left 表达 */
+.set-switch input:disabled:checked ~ .set-switch-track {
+    background: var(--surface-3);
+    border-color: var(--line-strong);
+}
+
+/* ===== 数字步进 / 滑杆 / 路径输入（core/ui/form-controls.ts 的 fc- 工厂控件）=====
+   输入类控件统一规格：高度 --ctl-h-md、圆角 --r-sm、描边 --ctl-line、字号 --fs-13。 */
+.fc-number { display: inline-flex; align-items: center; flex: none; }
+.fc-number-box {
+    display: inline-flex; align-items: stretch; min-height: var(--ctl-h-md);
+    background: var(--panel2); border: 1px solid var(--ctl-line); border-radius: var(--r-sm); overflow: hidden;
+}
+.fc-number-box:has(.fc-number-input:focus) { border-color: var(--accent); }
+.fc-number-btn {
+    width: 26px; border: none; background: transparent; color: var(--muted);
+    cursor: default; display: inline-flex; align-items: center; justify-content: center; padding: 0;
+}
+.fc-number-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.fc-number-btn:active:not(:disabled) { background: var(--surface-pressed); }
+.fc-number-btn:disabled { opacity: .4; cursor: not-allowed; }
+.fc-number-input {
+    width: 62px; text-align: center; border: none;
+    border-left: 1px solid var(--ctl-line); border-right: 1px solid var(--ctl-line);
+    background: transparent; color: var(--text);
+    font: inherit; font-size: var(--fs-13); padding: 3px 0; outline: none;
+}
+.fc-number-unit { flex: none; margin-left: 7px; font-size: var(--fs-11); color: var(--muted); }
+/* 滑杆：原生 range + accent-color（.opt-range），可选右侧读数与分段档位点 */
+.fc-slider { display: inline-flex; flex-direction: column; min-width: 0; }
+.fc-slider-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.fc-slider-line .opt-range { flex: 1; min-width: 0; height: 18px; margin: 0; background: transparent; }
+.fc-slider-value {
+    flex: none; min-width: 34px; text-align: right;
+    font-family: var(--font-mono); font-size: var(--fs-12); font-variant-numeric: tabular-nums;
+    color: var(--switch-on-bg); /* 跟滑杆 on 色同源（浅色薄荷绿 / 深色主题蓝） */
+}
+.fc-slider-dots { display: flex; justify-content: space-between; padding: 0 7px; margin-top: 1px; }
+.fc-slider-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--faint); }
+/* 路径输入：dlg-input + 浏览按钮（浏览按钮与输入框同高，走 secondary 变体） */
+.fc-path { display: flex; gap: 8px; min-width: 0; }
+.fc-path .dlg-input { flex: 1; min-width: 0; }
+.fc-path-btn {
+    flex: none; display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box;
+    min-height: var(--ctl-h-md); padding: 3px 11px; background: var(--panel2);
+    border: 1px solid var(--ctl-line); border-radius: var(--r-sm);
+    color: var(--muted); font: inherit; font-size: var(--fs-13); cursor: default;
+    transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.fc-path-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); border-color: var(--accent); }
+.fc-path-btn:active:not(:disabled) { background: var(--surface-pressed); }
+.fc-path-btn:disabled { opacity: .4; cursor: not-allowed; }
+/* 可过滤下拉：输入框 + body 挂载候选面板（z-index 归 overlay-stack 分配，CSS 不写） */
+.fc-combo { position: relative; display: inline-flex; min-width: 0; }
+.fc-combo .dlg-input { padding-right: 26px; }
+.fc-combo-caret {
+    position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+    color: var(--muted); cursor: default; display: inline-flex;
+}
+/* 候选面板与全站浮层外壳同规格（方案 §4「浮层」）：--r-md / --elev-2 / --sp-2 内边距 / --line 描边 */
+.fc-combo-panel {
+    position: fixed; min-width: 160px; max-height: 246px; overflow: auto;
+    background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r-md);
+    padding: var(--sp-2); box-shadow: var(--elev-2);
+    user-select: none; -webkit-user-select: none;
+}
+.fc-combo-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--r-sm); cursor: default; }
+.fc-combo-item.active, .fc-combo-item:hover { background: var(--surface-3); }
+.fc-combo-item:active { background: var(--surface-pressed); }
+.fc-combo-item.selected { background: var(--row-selected-bg); }
+.fc-combo-check { flex: none; color: var(--accent); display: inline-flex; }
+/* 未选中行的勾位占位：用专用 .off（visibility），别用全局 .hidden——
+   那是 display:none，会把勾位整个拿掉导致选中/未选中行主文本错位 */
+.fc-combo-check.off { visibility: hidden; }
+.fc-combo-main { flex: 1; min-width: 0; }
+.fc-combo-name { display: block; font-size: var(--fs-13); color: var(--text); white-space: normal; overflow-wrap: anywhere; }
+.fc-combo-sub { display: block; margin-top: 1px; color: var(--muted); font-size: var(--fs-11); }
+.fc-combo-empty { display: block; padding: 14px; color: var(--muted); font-size: var(--fs-12); text-align: center; }
+/* 多选面板与行结构已并入统一核心的 .ss-*（见 core/ui/select/），
+   这里只留设置页的宽度别名（multi-select 兼容外壳仍带 fc-multi 类），一版后删除。 */
+.fc-multi { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
+
+/* ===== 全局原生表单控件兜底（通用替换） ============
+   项目已有 .set-switch（开关）、自绘下拉等自绘组件，但静态 HTML 与运行时动态创建的
+   裸 checkbox / radio / select 仍是浏览器默认外观，深色主题里像贴上去的
+   系统控件（例如「新增变量」对话框里的蓝色勾选框）。
+   这里做一次通用兜底：所有未接入自绘组件的原生控件统一外观，运行时新建的
+   控件也自动生效，不必逐个改 DOM 和事件绑定。规则用 :where() 保持零特异性，
+   任何已有的局部规则都能覆盖；已自绘的 .set-switch input 显式排除。 */
+:where(input[type="checkbox"]:not(:is(.set-switch input)), input[type="radio"]) {
+    appearance: none;
+    -webkit-appearance: none;
+    box-sizing: border-box;
+    position: relative;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 0 6px 0 0;
+    vertical-align: -3px;
+    border: 1.5px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--panel2, var(--bg));
+    cursor: pointer;
+    transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+:where(input[type="radio"]) { border-radius: 50%; }
+:where(input[type="checkbox"]:not(:is(.set-switch input)), input[type="radio"]):hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+:where(input[type="checkbox"]:not(:is(.set-switch input)), input[type="radio"]):checked,
+:where(input[type="checkbox"]:not(:is(.set-switch input)):indeterminate) {
+    background: var(--accent);
+    border-color: var(--accent);
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--accent) 38%, transparent);
+}
+/* 勾与圆点默认 scale(0)，选中时弹出——比静态勾多一层可感知的交互反馈。
+   对勾不用「两边框旋转 45°」画法：两臂近乎等长，看着像 V 不像勾，笔端还是平切；
+   改用 icons.js 同款 check 路径的 mask（圆头圆角，短臂约为长臂一半）。 */
+:where(input[type="checkbox"]:not(:is(.set-switch input)))::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--on-accent, #fff);
+    -webkit-mask: var(--cb-check-svg) center / 13px 13px no-repeat;
+    mask: var(--cb-check-svg) center / 13px 13px no-repeat;
+    transform: scale(0);
+    transition: transform var(--dur-2) var(--ease-out);
+}
+:where(input[type="checkbox"]:not(:is(.set-switch input)):checked)::after {
+    transform: scale(1);
+}
+/* 中间态（indeterminate）：分组多选只选了一部分，画短横杠而非勾。
+   放在 :checked 之后：同一元素两者并存时（部分子项被单独勾上）横杠生效。 */
+:where(input[type="checkbox"]:not(:is(.set-switch input)):indeterminate)::after {
+    -webkit-mask: var(--cb-dash-svg) center / 13px 13px no-repeat;
+    mask: var(--cb-dash-svg) center / 13px 13px no-repeat;
+    transform: scale(1);
+}
+:where(input[type="radio"])::after {
+    content: "";
+    position: absolute;
+    inset: 3.5px;
+    border-radius: 50%;
+    background: var(--on-accent, #fff);
+    transform: scale(0);
+    transition: transform var(--dur-2) var(--ease-out);
+}
+:where(input[type="radio"]:checked)::after {
+    transform: scale(1);
+}
+:where(input[type="checkbox"]:not(:is(.set-switch input)), input[type="radio"]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+:where(input[type="checkbox"]:not(:is(.set-switch input)), input[type="radio"]):disabled {
+    opacity: .4;
+    cursor: not-allowed;
+}
+/* 无 class 的裸 select（对比对话框、运行时动态创建的下拉）与设置页自绘下拉同款；
+   有 class 的（.opt-select / .set-select-native / 各域自定义）由各自局部规则接管。
+   规格按方案 §4「输入 / 下拉」统一：现状 ~25px 就近映射到 --ctl-h-sm、圆角 --r-sm、
+   描边 --border（与 .opt-select / 自绘触发器同档，浅色柔和描边）、focus 走文件末尾的 --focus-ring。 */
+:where(select:not([class])) {
+    appearance: none;
+    -webkit-appearance: none;
+    box-sizing: border-box;
+    min-height: var(--ctl-h-sm);
+    background-color: var(--bg);
+    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='10' viewBox='0 0 8 10'%3E%3Cpath d='M1.5 3.5 4 6l2.5-2.5' fill='none' stroke='%238a8a8a' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 7px center;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    padding: 3px 22px 3px 8px;
+    font: inherit;
+}
+:where(select:not([class])):focus { border-color: var(--accent); outline: none; }
+:where(select:not([class])):disabled { opacity: .4; cursor: not-allowed; }
+
+/* ===== 输入控件（core/ui/form-controls.ts 的 createInput / createTextarea）=====
+   规格：高度 --ctl-h-md、圆角 --r-sm、描边 --ctl-line（全部控件同一枚）、字号 --fs-13、占位符 --text-3；
+   聚焦改单层焦点环，单行输入保留极淡底色。
+   设置页对原生输入框的加强（.settings-content 作用域）另见 settings.css。 */
+.dlg-input {
+    box-sizing: border-box;
+    min-height: var(--ctl-h-md);
+    background-color: var(--panel2);
+    color: var(--text);
+    border: 1px solid var(--ctl-line);
+    border-radius: var(--r-sm);
+    padding: 3px 10px;
+    font: inherit;
+    font-size: var(--fs-13);
+    line-height: 1.5;
+    outline: none;
+    transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+/* app.css 原先那份定义里的两条布局属性跟着搬过来（否则合并后对话框里的输入框会塌成默认宽度） */
+.dlg-input { width: 100%; user-select: text; }
+.dlg-input:hover:not(:disabled, :focus-visible) { border-color: color-mix(in srgb, var(--ctl-line) 50%, var(--muted)); }
+.dlg-input:focus {
+    border-color: var(--accent);
+    /* 聚焦底色只染一层极淡的主题色作提示：此前整块铺 --field-focus-bg（= --hover），
+       深色主题下 --hover 比 --bg 亮一大截，聚焦瞬间整个框像被点亮（2026-11-16 用户反馈）。
+       焦点环统一走文件末尾的 --focus-ring 规格。 */
+    background-color: color-mix(in srgb, var(--accent) 7%, var(--panel2));
+}
+/* 多行文本框聚焦连淡染底色也不要：单行一行字的那点提示搬到 120px 高的系统提示词
+   编辑框就是一整片染色，视觉压迫感强。背景保持常态，聚焦反馈交给焦点环。
+   放在通用规则之后覆盖它。 */
+textarea.dlg-input:focus {
+    border-color: var(--accent);
+    background-color: var(--panel2);
+}
+.dlg-input::placeholder { color: var(--text-3); }
+.dlg-input:disabled { opacity: .4; cursor: not-allowed; }
+textarea.dlg-input { display: block; resize: vertical; min-height: 72px; }
+
+/* ===== 下拉统一规格（core/ui/form-controls.ts 的 createSelect 产出 .opt-select）=====
+   高度 / 圆角取 tokens.css 的控件高度与圆角令牌（当前 --ctl-h-lg / --r-md）、
+   focus 走 --focus-ring。**描边 2026-12-07 由 --line-strong 降为 --border**：
+   与早就用 --border 的 .env-select / .mcfg-select 归到同一档（浅色 #e6e7eb）。 */
+.opt-select {
+    flex: 1;
+    min-width: 0;
+    max-width: 320px;
+    min-height: var(--ctl-h-lg);
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    padding: 3px 6px;
+    font: inherit;
+}
+.opt-select:focus { border-color: var(--accent); outline: none; }
+.opt-select:disabled { opacity: .4; cursor: not-allowed; }
+
+/* ===== 焦点环：全站唯一规格（--focus-ring 定义在 base.css 的 :root）=====
+   放在文件末尾覆盖本文件内的 `outline: none` 与旧的 1px/offset 1px、2px/offset 2px 规格。 */
+.set-switch input:focus-visible ~ .set-switch-track,
+:where(input[type="checkbox"]:not(:is(.set-switch input)), input[type="radio"]):focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+}
+/* 输入框由外圈指示焦点；步进控件的焦点环画在整组控件外。 */
+.fc-number-box:has(.fc-number-input:focus-visible),
+:where(select:not([class])):focus-visible,
+textarea.dlg-input:focus-visible,
+.dlg-input:focus-visible {
+    border-color: transparent;
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+}
+.opt-select:focus-visible {
+    border-color: transparent;
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+}

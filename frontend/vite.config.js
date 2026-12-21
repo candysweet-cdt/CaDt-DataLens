@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {defineConfig} from 'vite';
 import {guardWindowEntries} from './scripts/window-entries.mjs';
 
-import {compileBuiltInThemeCss, legacyThemeMap} from './src/core/theme/theme-model.js';
+import {compileBuiltInThemeCss, legacyThemeMap, UI_THEME_VARS} from './src/core/theme/theme-model.js';
 
 // 只登记已从主窗口迁出的形态。设置和轻量编辑保留各自原有的装配逻辑。
 const windowEntries = [
@@ -14,6 +14,8 @@ const windowEntries = [
     })),
     {mode: 'monitor', html: fileURLToPath(new URL('./monitor.html', import.meta.url)),
         entry: '/src/monitor-window.ts'},
+    {mode: 'memo', html: fileURLToPath(new URL('./memo.html', import.meta.url)),
+        entry: '/src/bridge/memo/memo-window.ts'},
     {mode: 'light', html: fileURLToPath(new URL('./light-view.html', import.meta.url)),
         entry: '/src/shell/windows/entries/light-view-window.ts'},
     {mode: 'capture', html: fileURLToPath(new URL('./capture.html', import.meta.url)),
@@ -22,7 +24,12 @@ const windowEntries = [
 
 const themeDefinitions = JSON.parse(readFileSync(new URL('./src/core/theme/themes.json', import.meta.url), 'utf8'));
 const builtInThemeCss = compileBuiltInThemeCss(themeDefinitions);
-const themeBootstrap = JSON.stringify({defaultTheme: 'dark', legacyThemes: legacyThemeMap(themeDefinitions)});
+const themeBootstrap = JSON.stringify({
+    defaultTheme: 'dark',
+    legacyThemes: legacyThemeMap(themeDefinitions),
+    uiThemes: themeDefinitions.uiThemes.map((theme) => theme.id),
+    uiVars: UI_THEME_VARS,
+});
 
 // 两个入口共用一份静态控件和挂载点。设置窗在构建期取正文，跳过主窗的
 // JSONEditor / Ace / xterm 同步脚本、启动闪屏和 5 秒强制显示主界面的计时器。
@@ -42,6 +49,35 @@ function settingsEntry() {
                 if (!theme || !body) throw new Error('找不到设置窗共用的主题或应用正文');
                 return html.replace('<!-- shared-theme -->', () => theme)
                     .replace('<!-- shared-app -->', () => body.replaceAll('<img ', '<img loading="lazy" '));
+            },
+        },
+    };
+}
+
+// 独立设置候选：只从 index.html 抽取主题引导与 #dialog-mask 对话框族（不注入 shared-app 整页正文）。
+function settingsStandaloneEntry() {
+    return {
+        name: 'cadt-settings-standalone',
+        transformIndexHtml: {
+            order: 'pre',
+            handler(html, ctx) {
+                if (ctx.path !== '/settings-standalone.html') return html;
+                const source = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+                const theme = source.match(/<script data-boot-theme>[\s\S]*?<\/script>/)?.[0];
+                if (!theme) throw new Error('找不到共用主题引导脚本');
+                const start = source.indexOf('<div id="dialog-mask"');
+                if (start < 0) throw new Error('找不到设置对话框族');
+                let depth = 0, end = -1;
+                const re = /<\/?div\b[^>]*>/g;
+                re.lastIndex = start;
+                for (let m = re.exec(source); m; m = re.exec(source)) {
+                    depth += m[0].startsWith('</') ? -1 : 1;
+                    if (depth === 0) { end = m.index + m[0].length; break; }
+                }
+                if (end < 0) throw new Error('设置对话框族边界不完整');
+                const body = source.slice(start, end);
+                return html.replace('<!-- shared-theme -->', () => theme)
+                    .replace('<!-- settings-modal -->', () => body.replaceAll('<img ', '<img loading="lazy" '));
             },
         },
     };
@@ -83,12 +119,13 @@ function dropLegacyKatexFonts() {
 }
 
 export default defineConfig({
-    plugins: [guardWindowEntries(windowEntries), settingsEntry(), injectBuiltInThemes(), dropLegacyKatexFonts()],
+    plugins: [guardWindowEntries(windowEntries), settingsEntry(), settingsStandaloneEntry(), injectBuiltInThemes(), dropLegacyKatexFonts()],
     build: {
         rollupOptions: {
             input: {
                 main: fileURLToPath(new URL('./index.html', import.meta.url)),
                 settings: fileURLToPath(new URL('./settings.html', import.meta.url)),
+                settingsStandalone: fileURLToPath(new URL('./settings-standalone.html', import.meta.url)),
                 ...Object.fromEntries(windowEntries.map(w => [w.mode, w.html])),
                 lightEdit: fileURLToPath(new URL('./light-edit.html', import.meta.url)),
             },

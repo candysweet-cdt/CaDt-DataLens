@@ -11,7 +11,7 @@ ai                 2
 app-pages          0
 bridge             1                   memo,views
 capture            7                   # 2026-12：屏幕截图遮罩域（docs/unfinished-plans/screen-capture.md P0）——几何 / 状态机 / 图形 / 导出 / 放大镜 / 帧契约 / 遮罩页各一个文件，全是只依赖 core 的叶子模块
-core               46                  ui,json,theme,render  # 2026-12：4 簇下沉 76→47，再归还 4 个伪跨域 47→43；+1 = core/range-fill.ts（滑杆自绘的 --slider-fill 同步）；+1 = core/version-compare.ts（e9aef249 插件市场的版本比较唯一实现）；两者下次收敛时并入 core/ui/ 与 core/plugin/；+1 = core/voice-source.ts（语音转写来源选项清单，settings/panes 与 ai/voice 共用同一份，暂无更贴切子目录，先登记、下次收敛并入对应域）
+core               48                  ui,json,theme,render  # 2026-12：4 簇下沉 76→47，再归还 4 个伪跨域 47→43；+1 = core/range-fill.ts（滑杆自绘的 --slider-fill 同步）；+1 = core/version-compare.ts（e9aef249 插件市场的版本比较唯一实现）；两者下次收敛时并入 core/ui/ 与 core/plugin/；+1 = core/voice-source.ts（语音转写来源选项清单，settings/panes 与 ai/voice 共用同一份，暂无更贴切子目录，先登记、下次收敛并入对应域）；+2 = core/lang-defs.ts 与 core/view-options.ts（P5 独立设置候选与 writing-ui 共用的语言/视图选项唯一来源，无更贴切子目录，暂登记域根、待收敛并入对应簇）
 db                 1                   model,grid,views,query
 dev                1
 devtools           6                   # 4 → 6（2026-12）：+codec.ts +regex-test.ts——工具箱的编解码/正则引擎从 core 归还
@@ -26,7 +26,9 @@ reading            7
 settings           1                   panes,controls,runtime
 shell              14                  actions,titlebar,palette,sessions,update,windows,drop,workspace
 state              7                   # 6 → 7（2026-12-04）：+ai-user-questions-service.ts——B21 窗口提问服务（在途请求/计时器/草稿的唯一所有者）
-styles             10                  # 9 → 10（2026-12）：+onboarding.css（向导与首屏示意图），样式域仍单层
+styles             10                  # 9 → 10（2026-12）：+onboarding.css（向导与首屏示意图）
+                                    # 2026-12-21：公共组件底子收进 styles/components/（6 个族文件，见 components/ 目录）；
+                                    # 根文件数不变（components/ 是子目录，不计入域根平铺文件数）
 terminal           7
 types              6                   # 5 → 6（2026-12）：+explorer-handle.d.ts——文件树能力面的跨域类型契约，state 不能 import 业务域类型故落 tier 0
 writing            0

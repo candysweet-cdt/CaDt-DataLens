@@ -18,6 +18,13 @@ test('只读入口各自只装配一份页面和可重试的启动提示',()=>{
     }
 });
 
+test('独立便签入口只装配一个模块脚本并保留主题与启动提示',()=>{
+    const html=readFileSync(new URL('../../memo.html',import.meta.url),'utf8');
+    checkWindowHtml(html,'/src/bridge/memo/memo-window.ts');
+    assert.ok(html.includes('<!-- shared-theme -->'));
+    assert.ok(html.includes('id="view-start"') && html.includes('href="./memo.html"'));
+});
+
 test('独立调试台只开一个远程读者，透传偏移、导出、菜单和本窗关闭',async t=>{
     const calls: unknown[]=[];
     const win: Record<string, unknown>={};

@@ -1,4 +1,7 @@
 /* ===== 调试控制台（底部面板停靠 / 独立窗口） ===== */
+/* 调试台的操作菜单把快捷键提示推到行尾（与其它窗口的菜单略有差异）。 */
+body.console-only .ctx-menu .mi-key { margin-left: auto; }
+
 .dbg-console {
     display: flex;
     flex-direction: column;

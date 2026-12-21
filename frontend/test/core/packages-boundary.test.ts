@@ -69,8 +69,8 @@ const PACKAGES = [
     {name: 'build-metrics', files: ['ai/chat/ai-build-metrics.ts']},
     // S0-6：计划模式的工具策略（名单 + 前缀规则同一入口）。
     {name: 'plan-mode-guard', files: ['ai/tools/ai-plan-mode-guard.ts']},
-    // S1：配置落盘路径（无 DOM、无会话，读写经 deps 注入）。
-    {name: 'config-writer', files: ['ai/config/ai-config-writer.ts']},
+    // S1：配置落盘路径（无 DOM、无会话，读写经 deps 注入）。P5 Batch 3 下沉 core/ai-settings，独立设置候选与主域共用。
+    {name: 'config-writer', files: ['core/ai-settings/config-writer.ts']},
     // S2/S3：会话列表本体与进行中登记（容器/世代号，无 DOM）。
     {name: 'session-list-state', files: ['ai/session/ai-session-list-state.ts']},
     {name: 'session-inflight', files: ['ai/session/ai-session-inflight.ts']},

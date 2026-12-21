@@ -1,0 +1,138 @@
+/* components/dialogs.css —— 公共组件样式：模态对话框族。
+ *
+ * 单一来源约定见 components/buttons.css 头部注释。
+ * 覆盖 core/ui/modal-shell.ts（createModal / openModal）造出的外壳：
+ * 遮罩 .modal-mask + 卡片 .dialog 及其头 / 体 / 脚各段。
+ * 静态弹窗（index.html 的 #dialog-mask 族）复用同一份 .dialog 规则。
+ *
+ * 入场动画也归这里：独立窗口原先不引 overlay.css，弹窗入场动画整段缺失，
+ * 与主窗口观感不一致；现在主窗口与独立窗口共用同一份动画与关键帧。
+ */
+
+/* 浮层入场关键帧（约束：只动 opacity + transform，不碰任何布局属性；
+   元素从 display:none 恢复时浏览器自动重播，无需 rAF / JS 配合）。
+   对话框拖拽会写内联 transform:none，但 openDialogEl 每次打开都会清空，
+   所以这里的 translate(-50%,-50%) 不会被拖拽状态污染。 */
+@keyframes ui-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+@keyframes ui-pop-in {
+    from { opacity: 0; transform: translateY(-5px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+@keyframes ui-dialog-in {
+    from { opacity: 0; transform: translate(-50%, calc(-50% + 8px)) scale(.98); }
+    to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+/* 遮罩内的卡片不能沿用 .dialog 的 ui-dialog-in（终态是 translate(-50%,-50%)，在 flex 居中的卡片上
+   会先跳一下再回位），换一条只做位移+缩放的进场动画。 */
+@keyframes ui-modal-in {
+    from { opacity: 0; transform: translateY(8px) scale(.98); }
+    to { opacity: 1; transform: none; }
+}
+
+/* 静态弹窗遮罩（index.html 的 #dialog-mask）：z-index 由全局弹层栈分配（dialog 档地板，遮罩作 underEl） */
+#dialog-mask {
+    position: fixed;
+    inset: 0;
+    background: var(--mask);
+}
+#dialog-mask.hidden { display: none; }
+.dialog {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 430px;
+    max-width: calc(100vw - 40px);
+    background: var(--dialog-bg);
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    box-shadow: var(--dialog-shadow);
+    /* z-index 由全局弹层栈分配（dialog 档，按栈位排） */
+}
+.dialog.hidden { display: none; }
+.dialog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 8px 7px 14px;
+    /* 头部有背景色，需自带顶部圆角，否则方形背景盖住 .dialog 的顶部圆角（底部无背景故正常） */
+    border-radius: calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px) 0 0;
+    background: var(--dialog-head-bg);
+    border-bottom: 1px solid var(--line);
+    user-select: none;
+}
+.dialog-head-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dialog-icon { width: 16px; height: 16px; border-radius: var(--r-xs); flex: none; }
+.dialog-head-main > .dialog-icon { color: var(--accent); }
+.dialog-title { font-size: var(--fs-13); color: var(--text); }
+.dialog-close {
+    width: 30px;
+    height: 24px;
+    border: none;
+    background: none;
+    color: var(--muted);
+    border-radius: var(--r-xs);
+    cursor: pointer;
+}
+.dialog-close svg { width: 14px; height: 14px; display: block; margin: auto; }
+.dialog-close:hover { background: #e81123; color: #fff; }
+.dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    max-height: 70vh;
+    overflow: auto;
+}
+.dialog-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 6px;
+}
+/* 外壳（core/ui/modal-shell）把 footer 建成 card 的直接子级，而 .dialog-body 的 14px 内边距
+   到不了那里——按钮会贴着卡片左右与底边（动态外壳长期如此）。只给 card 级 footer 补，
+   仍然写在 .dialog-body 里的那批静态弹窗（确认框 / 文件名 / 更新 / 属性…）保持原样。
+   用 :where() 把特异性压到 0,1,0：各族自己的覆盖（.ai-model-editor .dialog-footer、
+   .lifecycle-modal-foot…）照旧优先，只有没人管的动态外壳吃这条兜底。 */
+:where(.dialog) > .dialog-footer {
+    padding: 0 14px 14px;
+}
+
+/* ===== 通用模态外壳遮罩（core/ui/modal-shell.ts 动态建，方案 docs/unfinished-plans/modal-shell.md）=====
+   容器即遮罩形态——card 居中在其内，点遮罩关闭由外壳绑 pointerdown（不判 target 的写法见 D9）。
+   z-index 由全局弹层栈分配（modal 档，遮罩作 underEl），这里不写 z-index。 */
+.modal-mask {
+    position: fixed; inset: 0;
+    /* 与静态弹窗的 #dialog-mask 同一口径：跟随主题的 --mask（深色 = 黑 50%，浅色 = 蓝黑 28%）。
+       此前用 color-mix(--text 42%)，深色主题下 text 近白 → 遮罩发白、底下的界面反而更亮。 */
+    background: var(--mask);
+    display: flex; align-items: center; justify-content: center;
+    /* 与 AI 面板的 .ai-dialog（padding:14px）对齐：窄窗口下卡片与视口边缘至少留 14px */
+    padding: 14px;
+}
+.modal-mask.hidden { display: none; }
+/* 容器即遮罩：卡片改走流内 flex 居中。.dialog 基础样式是 position:fixed + translate（给静态
+   #dialog-mask 用），放进遮罩后会让 flex 居中与上面那条 padding 全部失效（fixed 相对视口）。
+   只重置定位、不碰宽度与高度——各族（.db-preview 78vh / .db-ds-dialog 760px / .gg-modal 420px…）
+   的尺寸规则原样生效；窄窗口时卡片作为 flex item 还会自动收窄，不再溢出视口。
+   拖拽不受影响：createDialogDrag 首次按下会把卡片转成 fixed 并写 left/top（core/ui/dialog-drag.ts）。 */
+.modal-mask > .dialog {
+    /* relative 而不是 static：overlay-stack 给卡片写内联 z-index，static 元素上 z-index 不生效 */
+    position: relative;
+    left: auto; top: auto;
+    transform: none;
+}
+
+/* 入场动画挂载 */
+#dialog-mask:not(.hidden) { animation: ui-fade-in var(--dur-1) var(--ease-out); }
+.dialog:not(.hidden) { animation: ui-dialog-in var(--dur-2) var(--ease-out); }
+.modal-mask > .dialog:not(.hidden) { animation: ui-modal-in var(--dur-2) var(--ease-out); }
+
+/* 无障碍兜底：只关掉这里新加的入场动画，不影响功能性 spinner / 进度指示 */
+@media (prefers-reduced-motion: reduce) {
+    #dialog-mask, .dialog { animation: none !important; }
+}

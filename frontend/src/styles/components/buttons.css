@@ -1,0 +1,219 @@
+/* components/buttons.css —— 公共组件样式：按钮族。
+ *
+ * 单一来源约定（2026-12-21 独立窗口样式回归修复）：
+ * 本目录是「公共组件基础样式」的唯一真源。主窗口与每个独立窗口都从这里取同一份
+ * 组件底子；业务 CSS 只保留自身特有的布局与视觉差异，不再各自复制一份控件外观。
+ *
+ * 为什么搬：独立窗口拆分后，各窗口只引自己的 styles/windows/*.css，而按钮底子
+ * 原先散落在 app.css（.dlg-btn / .tb-btn）与 settings.css（.dlg-icon-btn）里，
+ * 于是独立窗口里 createButton / createIconButton 造出的控件落回浏览器原生外观。
+ *
+ * 层叠口径：组件基线一律是「单类名」（0,1,0）规则，业务侧对同族控件的覆盖都带
+ * 作用域（≥0,2,0），因此组件文件整体前移不会让业务覆盖失效；同族内部的先后
+ * （如 :focus 与 :focus-visible）在本文件内保持原样。
+ */
+
+/* ===== 工具栏按钮（.tb-btn）与对话框按钮（.dlg-btn）=====
+   两套是同一外观的两份实现（历史遗留），**新增按钮用 .dlg-btn**；
+   描边 / 圆角 / 高度必须同步改，别再各写一枚色值。 */
+.tb-btn {
+    background: var(--panel2);
+    color: var(--text);
+    border: 1px solid var(--ctl-line);
+    border-radius: var(--r-sm);
+    min-height: var(--ctl-h-md);
+    padding: 4px 14px;
+    font-size: var(--fs-13);
+    font-family: inherit;
+    cursor: pointer;
+}
+.tb-btn:hover:not(:disabled) { border-color: var(--accent); }
+.tb-btn:active:not(:disabled) { background: var(--surface-pressed); }
+.tb-btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent-fill); }
+.tb-btn.primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
+.tb-btn.primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent-fill) 86%, #000); }
+.tb-btn:disabled { opacity: .4; cursor: not-allowed; }
+.tb-btn.icon-btn { padding: 4px 8px; display: inline-flex; align-items: center; }
+
+/* ===== 对话框按钮（core/ui/button.ts 的 createButton）=====
+   三变体：secondary（基类，带 --ctl-line 描边）/ primary（--accent-fill）/ danger（--danger-fill）；
+   ghost 由各图标按钮自带（透明底 + hover 上浮一档）。
+   高度走 --ctl-h-*，圆角一律 --r-sm，字号按所在上下文取 --fs-13（正文档）或 --fs-12（密集档）。 */
+.dlg-btn {
+    min-width: 84px;
+    min-height: var(--ctl-h-md);
+    padding: 5px 14px;
+    background: var(--panel2);
+    color: var(--text);
+    border: 1px solid var(--ctl-line);
+    border-radius: var(--r-sm);
+    font: inherit;
+    font-size: var(--fs-13);
+    cursor: pointer;
+    transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+/* 悬停要能看出来：只改描边的话，浅色/深色下都像「没反应」——底色同时抬一档。 */
+.dlg-btn:hover:not(:disabled) { background: var(--surface-3); border-color: var(--accent); }
+.dlg-btn:active:not(:disabled) { background: var(--surface-pressed); }
+.dlg-btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent-fill); box-shadow: var(--btn-primary-shadow); }
+.dlg-btn.primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
+.dlg-btn.primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent-fill) 86%, #000); }
+/* 主按钮禁用必须看得出来：只改 cursor 的话，蓝底按钮看着照样能点（投递面板内容为空时就会这样） */
+.dlg-btn.primary:disabled { opacity: .4; }
+.dlg-btn.danger { background: var(--danger-fill); border-color: var(--danger-fill); color: var(--on-danger-fill); }
+.dlg-btn.danger:hover:not(:disabled) { background: var(--danger-fill-hover); }
+.dlg-btn.danger:active:not(:disabled) { background: color-mix(in srgb, var(--danger-fill) 86%, #000); }
+.dlg-btn:disabled { opacity: .4; cursor: not-allowed; }
+/* 选中态（工具栏里「当前档」的高亮，如表格自动刷新按钮、页签按钮）*/
+.dlg-btn.active { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); }
+/* 小尺寸档：图标 + 文本的紧凑按钮（原 db 域 .db-btn，2026-12-10 收编为尺寸修饰类）。
+   行高 --ctl-h-sm、字号 --fs-12，inline-flex 承图标与文本的 gap；不设 min-width，让「图标+短词」贴内容收。 */
+.dlg-btn.sm { min-width: 0; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px;
+    min-height: var(--ctl-h-sm); padding: 3px 9px; font-size: var(--fs-12); white-space: nowrap; }
+.dlg-btn.sm[hidden] { display: none !important; } /* hidden 会被 display:inline-flex 盖掉（编辑簇显隐靠它）*/
+
+/* ===== 图标按钮（core/ui/button.ts 的 createIconButton）=====
+   ghost 变体 + 高度 --ctl-h-sm（密集工具条档），圆角 --r-sm，字号 --fs-11。 */
+.dlg-icon-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    flex: none; box-sizing: border-box; min-width: var(--ctl-h-sm); height: var(--ctl-h-sm);
+    padding: 0 6px; border: 1px solid transparent; border-radius: var(--r-sm);
+    background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-11);
+    line-height: 1; cursor: pointer;
+    transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.dlg-icon-btn svg { flex: none; display: block; }
+.dlg-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); border-color: var(--border); }
+.dlg-icon-btn:active:not(:disabled) { background: var(--surface-pressed); }
+.dlg-icon-btn:focus-visible { outline: none; border-color: var(--accent); }
+.dlg-icon-btn:disabled { opacity: .4; cursor: not-allowed; }
+.ap-icon-btn-danger:hover { color: var(--red); }
+
+/* 焦点环：全站唯一规格（--focus-ring 定义在 base.css 的 :root）。
+   放在文件末尾覆盖本文件内的 `outline: none` 与旧的 1px/offset 1px 规格。 */
+.dlg-icon-btn:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+}
+
+/* ===== 通用单选分段控件（core/ui/segmented-control.ts）=====
+   中性浮起式：选中项靠表面抬升与轻阴影表达（不描边、无内发光），不抢主按钮的强调色。
+   深浅差异只由 themes.json 的 --seg-ctl-* 令牌承担；宿主可用 className / size / block
+   调整布局，图标、徽标、禁用项与回调均由调用方定义。 */
+.seg-ctl {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    width: max-content;
+    max-width: 100%;
+    padding: var(--sp-1);
+    border: 1px solid var(--seg-ctl-track-line);
+    border-radius: var(--r-md);
+    background: var(--seg-ctl-track-bg);
+    box-sizing: border-box;
+    vertical-align: middle;
+}
+.seg-ctl-block { display: flex; width: 100%; }
+.seg-ctl-block > .seg-ctl-item { flex: 1 1 0; justify-content: center; }
+.seg-ctl-thumb {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 0;
+    pointer-events: none;
+    border: 1px solid var(--seg-ctl-active-line);
+    border-radius: var(--r-sm);
+    background: var(--seg-ctl-active-bg);
+    box-shadow: var(--seg-ctl-active-shadow);
+    opacity: 0;
+    transition: transform var(--dur-2) var(--ease-out), width var(--dur-2) var(--ease-out), height var(--dur-2) var(--ease-out), opacity var(--dur-1) var(--ease-out);
+    will-change: transform, width;
+}
+.seg-ctl-item {
+    position: relative;
+    /* 不写 z-index：滑块 .seg-ctl-thumb 在 DOM 里先于按钮，按层叠规则
+       同层的定位元素按树序绘制——按钮天然盖在滑块之上（与原来 z-index:1 等价）。 */
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-3);
+    min-width: 0;
+    height: var(--ctl-h-md);
+    padding: 0 var(--sp-5);
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-sans);
+    font-size: var(--fs-12);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+.seg-ctl-item:hover:not(:disabled) { color: var(--text); }
+.seg-ctl-item.active { color: var(--text); background: transparent; }
+.seg-ctl-item:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.seg-ctl-item:disabled { opacity: .45; cursor: not-allowed; }
+.seg-ctl-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.seg-ctl-icon svg { display: block; }
+.seg-ctl-label { min-width: 0; }
+.seg-ctl-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--ctl-h-xs);
+    height: var(--ctl-h-xs);
+    padding: 0 var(--sp-2);
+    border-radius: var(--r-full);
+    background: var(--seg-ctl-badge-bg);
+    color: var(--muted);
+    font-size: var(--fs-11);
+    line-height: 1;
+}
+.seg-ctl-item.active .seg-ctl-badge { color: var(--text); background: var(--seg-ctl-active-badge-bg); }
+.seg-ctl-sm { padding: var(--sp-1); border-radius: var(--r-sm); }
+.seg-ctl-sm > .seg-ctl-item { height: var(--ctl-h-sm); padding: 0 var(--sp-4); font-size: var(--fs-11); }
+.seg-ctl-sm > .seg-ctl-thumb { border-radius: var(--r-sm); }
+.seg-ctl-lg > .seg-ctl-item { height: var(--ctl-h-lg); padding: 0 var(--sp-6); font-size: var(--fs-13); }
+.seg-ctl-icon-only > .seg-ctl-item { width: var(--ctl-h-md); padding: 0; }
+.seg-ctl-icon-only.seg-ctl-sm > .seg-ctl-item { width: var(--ctl-h-sm); }
+.seg-ctl-icon-only.seg-ctl-lg > .seg-ctl-item { width: var(--ctl-h-lg); }
+@media (prefers-reduced-motion: reduce) {
+    .seg-ctl-thumb { transition: none; }
+}
+
+/* ===== 块浮动工具条（core/ui/block-toolbar.ts）：浮在内容块右上角上方的一排图标钮 =====
+   纯渲染组件的视觉本体：胶囊条 + 图标钮。浮动定位由宿主包层决定
+   （如 .ai-table-wrap 把它 absolute 到表格上方），这里只管条与钮的形态；
+   显隐同样归宿主包层（hover/focus-within 时显形），条自身不藏。 */
+.block-toolbar {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: var(--sp-1);
+    border: 1px solid var(--border);
+    border-radius: var(--r-full);
+    background: var(--panel2);
+    box-shadow: var(--shadow);
+    user-select: none;
+    -webkit-user-select: none;
+}
+.block-toolbar-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--ctl-h-sm);
+    height: var(--ctl-h-sm);
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-full);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+}
+.block-toolbar-btn:hover { color: var(--text); background: var(--hover); }
+.block-toolbar-btn:active { color: var(--text); background: var(--border); }
+.block-toolbar-btn svg { width: 14px; height: 14px; display: block; }

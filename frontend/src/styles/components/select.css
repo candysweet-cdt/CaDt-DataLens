@@ -1,0 +1,157 @@
+/* components/select.css —— 公共组件样式：自绘下拉族。
+ *
+ * 单一来源约定见 components/buttons.css 头部注释。
+ * 覆盖 core/ui/select/（createSelect / createMultiSelect / 静态 select 增强器）：
+ * 触发器 .set-select* + Portal 浮层 .set-select-pop + 选项行 .ss-*。
+ *
+ * 为什么搬：下拉是 createSelect 的产物，属于控件底子；原先住在 settings.css，
+ * 独立窗口用 createSelect 时会退化成浏览器原生 select。
+ */
+
+/* 原生 select 隐藏但保留为值真源；wrap 继承其布局类，宽度规则不变，change 照常派发 */
+.set-select { position: relative; display: inline-flex; min-width: 0; max-width: 100%; padding: 0; border: 0; background: none; }
+.set-select.opt-select,
+.set-select.mcfg-select,
+.set-select.env-select,
+.set-select.run-profile-select { padding: 0; border: 0; background: none; }
+.set-select[hidden] { display: none; }
+.set-select-compact .set-select-btn { min-height: var(--ctl-h-sm); padding: 0 var(--sp-3); font-size: var(--fs-11); }
+.set-select-native { display: none !important; }
+/* 触发器常态描边走 --ctl-line（与按钮 / 输入 / 步进同一枚，2026-12-11 统一）：
+   此前单独降到 --border 求「浅灰细线」，结果同一行里下拉最浅、输入与按钮深一截，
+   深浅两套观感差了 6 个亮度档。边界可发现性仍由 hover 加深 + 展开 / 聚焦的 --accent 承担。 */
+.set-select-btn {
+    display: inline-flex; align-items: center; justify-content: space-between; gap: 10px;
+    width: 100%; min-width: 0; max-width: none; box-sizing: border-box;
+    min-height: var(--ctl-h-md); padding: 3px 10px; border: 1px solid var(--ctl-line); border-radius: var(--r-sm);
+    /* 底色 = 卡片色（--panel2）+ 极浅描边：2026-12-07「一开始那版 picker」的基调，
+       2026-12-11 全站对齐到它——字段与按钮同底，深浅两套同一范式，只靠描边与留白成形。 */
+    background: var(--panel2); color: var(--text); font: inherit; font-size: var(--fs-13);
+    line-height: 1.35; text-align: left; cursor: default;
+    transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+/* hover 与 .dlg-btn 同一门语言：底色抬到 --surface-3、描边加深一档（不是换 --accent，
+   展开 / 聚焦才用强调色，避免一排控件全都亮蓝）。 */
+.set-select-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--panel2) 88%, var(--hover)); }
+.set-select-btn:hover:not(:disabled, :focus-visible) { border-color: color-mix(in srgb, var(--ctl-line) 55%, var(--muted)); }
+.set-select.open .set-select-btn:not(:focus-visible) { border-color: var(--accent); }
+.set-select-btn:active:not(:disabled) { background: var(--surface-pressed); }
+.set-select-btn:disabled { opacity: .4; cursor: not-allowed; }
+.set-select.is-disabled .ss-chev { opacity: .6; }
+/* 触发器只显示当前值、宽度受布局约束：保持单行省略（不换行、不撑高控件）。
+   完整文本在打开下拉后由选项行给出——.ss-opt .ss-label 是断行不截断的全局规则，
+   两处刻意不同：控件负责排版稳定，弹层负责把选项看全。 */
+.set-select-btn .ss-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.set-select-btn .ss-chev { display: inline-flex; color: var(--muted); transition: transform var(--dur-1) var(--ease-out); flex: none; }
+.set-select.open .ss-chev { transform: rotate(180deg); }
+
+/* 全局唯一浮层：fixed Portal；尺寸与位置全部由 JS 按视口算出（向下/向上 + 限高 + 边界） */
+.set-select-pop {
+    position: fixed; left: 0; top: 0; box-sizing: border-box;
+    background: var(--panel2); border: 1px solid var(--popover-line); border-radius: var(--r-md);
+    box-shadow: var(--elev-2);
+    padding: var(--sp-2); display: none; outline: none;
+    flex-direction: column;
+    /* z-index 由全局弹层栈分配（popover 档，压过 dialog/modal） */
+    overscroll-behavior: contain; --wails-draggable: no-drag;
+}
+.set-select-pop.open { display: flex; }
+/* 面板内部三段：搜索框（常驻）/ 列表（唯一滚动区）/ 脚注（多选）。 */
+.ss-search {
+    flex: none; width: 100%; box-sizing: border-box; margin-bottom: var(--sp-2);
+    padding: 4px 8px; border: 1px solid var(--ctl-line); border-radius: var(--r-sm);
+    background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-12);
+}
+.ss-search:focus { outline: none; border-color: var(--accent); }
+/* 滚动条视觉收窄并与内容留缝：轨道占 10px，thumb 只有 4px 居中，两侧各 3px 透明。
+   不用 padding-right 留缝——那会在「没有滚动条」时也留白，右侧 margin 看起来偏大。 */
+.ss-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.ss-list::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
+.ss-list::-webkit-scrollbar-track { background: transparent; }
+.ss-list::-webkit-scrollbar-thumb {
+    background: var(--border); border-radius: var(--scrollbar-thumb-radius);
+    border: 2px solid transparent; background-clip: padding-box;
+}
+.ss-foot {
+    flex: none; display: flex; align-items: center; gap: 8px;
+    border-top: 1px solid var(--line); margin-top: var(--sp-2); padding: var(--sp-2) 2px 0;
+}
+.ss-count { flex: 1 1 auto; min-width: 0; font-size: var(--fs-11); color: var(--muted); }
+.ss-clear, .ss-all {
+    flex: none; padding: 2px 10px; border: 1px solid var(--ctl-line); border-radius: var(--r-sm);
+    background: var(--panel); color: var(--text); font-size: var(--fs-11); cursor: default;
+}
+.ss-clear:hover, .ss-all:hover { border-color: var(--accent); color: var(--accent); }
+.set-select-pop::-webkit-scrollbar { width: var(--scrollbar-size-sm); height: var(--scrollbar-size-sm); }
+.set-select-pop::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--scrollbar-size-sm); }
+.ss-opt {
+    display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box;
+    padding: 7px 10px; border: none; border-radius: var(--r-sm); background: none;
+    color: var(--text); font: inherit; font-size: var(--fs-13); line-height: 1.35;
+    text-align: left; cursor: default;
+}
+/* 选项文本默认不截断：弹层宽度默认等于触发器宽（不放大），放不下的长文本断行。
+   打开下拉就是为了看清选项，用省略号截回去没有意义；要放宽弹层用 data-pop-widen
+   （默认 1.5 倍，data-pop-widen-max 可调）或 SelectOptions.widen。 */
+.ss-opt .ss-label { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.ss-opt:disabled { opacity: .4; cursor: not-allowed; }
+.ss-opt:hover:not(:disabled), .ss-opt.ss-focus { background: var(--surface-3); }
+.ss-opt:active:not(:disabled) { background: var(--surface-pressed); }
+.ss-opt.selected { font-weight: 600; background: var(--row-selected-bg); }
+.ss-opt .ss-check { display: none; margin-left: auto; color: var(--accent); flex: none; }
+.ss-opt.selected .ss-check { display: inline-flex; }
+/* 多选：勾位是常驻方框，order:-1 提到行首；选中时填充 accent + 白勾。
+   单选仍是行尾勾号、仅选中显示——两态共用同一个 .ss-check 节点，差异全在 CSS。 */
+.ss-opt-multi .ss-check, .ss-all-row .ss-check {
+    order: -1; display: inline-flex; align-items: center; justify-content: center;
+    width: 13px; height: 13px; margin-left: 0;
+    border: 1px solid var(--border); border-radius: var(--r-xs); color: transparent;
+    background: var(--panel);
+}
+.ss-opt-multi.selected .ss-check,
+.ss-all-row.checked .ss-check,
+.ss-all-row.mixed .ss-check { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent-fill); }
+.ss-opt-multi .ss-check svg, .ss-all-row .ss-check svg { width: 10px; height: 10px; }
+/* 全选行：与选项行同构，固定在列表上方（不随列表滚动）。 */
+.ss-all-row {
+    flex: none; display: flex; align-items: center; gap: 8px; width: 100%;
+    box-sizing: border-box; padding: 6px 10px; margin-bottom: 2px;
+    border: none; border-radius: var(--r-sm); background: none;
+    color: var(--text); font: inherit; font-size: var(--fs-13); text-align: left; cursor: default;
+}
+.ss-all-row:hover:not(:disabled) { background: var(--surface-3); }
+.ss-all-row:disabled { opacity: .4; cursor: not-allowed; }
+.ss-all-label { flex: 1; min-width: 0; }
+/* 半选态：勾号换成一条横线（不换 DOM，只切样式）。 */
+.ss-all-row.mixed .ss-check svg { display: none; }
+.ss-all-row.mixed .ss-check::after { content: ''; width: 7px; height: 2px; background: #fff; border-radius: var(--r-xs); }
+/* 行首图标 / 行尾角标 */
+.ss-icon { display: inline-flex; flex: none; color: var(--muted); }
+.ss-badge {
+    flex: none; margin-left: 6px; padding: 0 5px; border-radius: var(--r-sm);
+    background: var(--chip-bg); color: var(--muted); font-size: var(--fs-11); line-height: 16px;
+}
+/* 主副标题两行选项：option.text 是主标题，data-subtitle 是副标题。
+   没有 data-subtitle 的选项仍走上面的单行样式，完全向后兼容。 */
+.ss-opt-rich { padding: 8px 10px; }
+.ss-opt-rich .ss-label {
+    display: block; white-space: normal; overflow: visible; text-overflow: clip;
+}
+.ss-opt-rich .ss-main {
+    display: block; font-size: var(--fs-13); font-weight: 600; line-height: 1.4;
+}
+.ss-opt-rich .ss-sub {
+    display: block; margin-top: 2px;
+    color: var(--muted); font-size: var(--fs-11); font-weight: 400; line-height: 1.45;
+}
+.ss-opt-rich.selected { background: color-mix(in srgb, var(--hover) 75%, transparent); }
+.ss-opt-rich:hover:not(:disabled), .ss-opt-rich.ss-focus { background: var(--hover); }
+.ss-group { padding: 7px 10px 3px; color: var(--muted); font-size: var(--fs-11); font-weight: 600; letter-spacing: .04em; }
+.ss-empty { padding: 10px; color: var(--muted); font-size: var(--fs-12); text-align: center; }
+
+/* 焦点环：全站唯一规格（--focus-ring 定义在 base.css 的 :root）。 */
+.set-select-btn:focus-visible {
+    border-color: transparent;
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+}

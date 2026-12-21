@@ -5,42 +5,8 @@
 #term-body .term-session.hidden { display: none; }
 #term-notice { padding: var(--sp-2); color: var(--text); background: var(--panel2); }
 
-/* The shared modal shell supplies actions, the focus stack and mask ownership. */
-.term-detached > .modal-mask {
-    position: fixed;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    padding: var(--sp-4);
-    background: var(--mask);
-}
-.term-detached > .modal-mask > .dialog {
-    position: relative;
-    display: grid;
-    gap: var(--sp-3);
-    width: min(100%, 28rem);
-    max-height: 100%;
-    overflow: auto;
-    padding: var(--sp-4);
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
-    background: var(--panel);
-    color: var(--text);
-    box-shadow: var(--elev-2);
-}
+/* 确认框的外壳（.modal-mask / .dialog）与按钮（.dlg-btn）一律走公共组件
+   （styles/components/dialogs.css + buttons.css），这里只保留终端窗自己的排版微调；
+   不再复制一份圆角 / 高度 / 描边规格，否则会与主窗口确认框不一致。 */
 .term-detached .dialog-title { font-weight: 600; }
 .term-detached .dialog-body > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.term-detached .dialog-footer { display: flex; gap: var(--sp-2); justify-content: flex-end; }
-.term-detached .dlg-btn {
-    min-height: 32px;
-    padding: var(--sp-1) var(--sp-3);
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
-    color: var(--text);
-    cursor: pointer;
-}
-.term-detached .dlg-btn:hover { background: var(--surface-3); }
-.term-detached .dlg-btn.danger { background: var(--danger-fill); color: var(--on-danger-fill); }
-.term-detached .dlg-btn.danger:hover { background: var(--danger-fill-hover); }
-.term-detached .dlg-btn:focus-visible { outline: var(--focus-ring-width, 2px) solid var(--accent); outline-offset: 1px; }

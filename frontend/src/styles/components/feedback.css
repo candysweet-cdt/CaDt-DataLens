@@ -1,0 +1,56 @@
+/* components/feedback.css —— 公共组件样式：反馈与状态原子族。
+ *
+ * 单一来源约定见 components/buttons.css 头部注释。
+ * 覆盖 core/ui/progress.ts（createProgressBar）、core/ui/empty-state.ts（renderEmptyState）
+ * 与 core/ui/badge.ts（createBadge）产出的三种状态原子。
+ */
+
+/* 进度条本体（core/ui/progress.ts）：轨道 + 填充。尺寸只在这里定义，组件不写内联样式；
+   调用方需要别的粗细时挂自己的类覆盖 height，不要复制第二套 track/fill。 */
+.app-progress { position: relative; height: 6px; border-radius: var(--r-full); background: var(--hover); overflow: hidden; }
+.app-progress-fill { height: 100%; width: 0; border-radius: var(--r-full); background: var(--accent); transition: width var(--dur-2) var(--ease-out); }
+
+/* 空状态占位（core/ui/empty-state.ts）：icon 圈 + 标题 + 提示 + 可选动作 */
+.empty-state { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 24px 16px; text-align: center; }
+.empty-state-icon {
+    width: 40px; height: 40px; border-radius: 50%;
+    background: var(--chip-bg); color: var(--muted);
+    display: flex; align-items: center; justify-content: center;
+    margin-bottom: 6px;
+}
+.empty-state-title { font-size: var(--fs-13); color: var(--text); }
+.empty-state-hint { font-size: var(--fs-11); color: var(--muted); }
+.empty-state-action { margin-top: 10px; background: var(--accent-weak); border-color: transparent; color: var(--accent); }
+.empty-state-action:hover { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+
+/* ===== 胶囊徽标：全站唯一一套视觉（方案 §4「徽标」，P2 收口）=====
+   两个工厂（core/badge.ts 的 createBadge → .mi-badge，core/ui-kit.ts 的 statusBadge →
+   .mi-badge + 兼容类 .ap-badge）现在产出同一组类名，样式只维护这一份；
+   .ap-badge-* 是旧类名的别名，选择器仍保留以兜住 DOM 直写与插件产出的节点。
+   规格：字号 --fs-11、圆角 --r-full、无边框、底 = 语义色 16% 混色、字 = 语义色；
+   五档 accent（基类）/ success / warn / danger / muted（中性）。 */
+.mi-badge,
+.ap-badge,
+.ai-mcp-badge {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 7px;
+    border: none;
+    border-radius: var(--r-full);
+    font-size: var(--fs-11);
+    font-weight: 600;
+    line-height: 1.5;
+    letter-spacing: 0.4px;
+    white-space: nowrap;
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.mi-badge svg { width: 11px; height: 11px; display: block; }
+.mi-badge .mi-badge-text { line-height: 1; }
+/* 语义色档位（core/badge.js 的 tone）：基类即 accent 档，其余四档同构换色 */
+.mi-badge.success, .ap-badge-success { color: var(--success); background: color-mix(in srgb, var(--success) 16%, transparent); }
+.mi-badge.warn, .ap-badge-warn, .ai-mcp-badge-warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.mi-badge.danger, .ap-badge-danger, .ai-mcp-badge-stale { color: var(--danger); background: color-mix(in srgb, var(--danger) 16%, transparent); }
+.mi-badge.muted, .ap-badge-neutral { color: var(--text-2); background: color-mix(in srgb, var(--text-2) 16%, transparent); }

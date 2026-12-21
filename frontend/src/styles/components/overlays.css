@@ -1,0 +1,138 @@
+/* components/overlays.css —— 公共组件样式：菜单与提示浮层族。
+ *
+ * 单一来源约定见 components/buttons.css 头部注释。
+ * 覆盖 core/ui/action-menu.ts（openActionMenu）造出的操作菜单 / 右键菜单，
+ * 以及 core/ui/tooltip.ts（installTooltip）的全局提示气泡。
+ *
+ * 为什么搬：菜单与提示原是「窗口样式」（styles/windows/menu.css），却同时被主窗口与
+ * 三个独立窗口引用；提示气泡的底子则住在 settings.css。两边各有一份手抄，
+ * 独立窗口一换宿主就对不上主窗口的口径。
+ */
+
+/* 浮层入场：全站统一 --dur-1 + --ease-out。
+   只做 opacity 淡入、**不带 transform**：这几类外壳的 left/top 由 JS 按视口钳制算出
+   （子菜单还额外用内联 z-index 分层），任何位移都会与钳制结果打架。
+   权威定义只有这一份（此前 app.css 与 overlay.css 各有一份同名的，后者覆盖前者，
+   app.css 那份实为死代码，已随本次收口删除）。 */
+@keyframes ui-pop-in {
+    from { opacity: 0; transform: translateY(-5px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+/* 胶囊徽标（菜单项名称旁的小标记，如「自动审批 AI」）：sparkles 图标 + 短文本 */
+.mi-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.mi-line .mi-label { flex: none; }
+
+/* ===== 操作菜单 / 右键菜单（core/ui/action-menu.ts）===== */
+.menu-item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    gap: 8px;
+    padding: 5px 8px;
+    border: none;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    border-radius: var(--r-xs);
+    cursor: pointer;
+}
+.menu-item:hover { background: var(--surface-3); }
+.menu-item:active:not(.disabled) { background: var(--surface-pressed); }
+.menu-item.disabled { opacity: .4; cursor: not-allowed; pointer-events: none; }
+.mi-icon {
+    width: 16px;
+    flex: none;
+    display: inline-flex;
+    justify-content: center;
+    color: var(--muted);
+}
+.menu-item:hover .mi-icon:not([data-fi]) { color: var(--text); }
+.menu-item:hover .mi-icon[data-fi] { filter: brightness(1.18); }
+.mi-icon svg { width: 14px; height: 14px; display: block; }
+.mi-icon.checked { color: var(--accent); }
+.menu-item:hover .mi-icon.checked { color: var(--accent); }
+.mi-swatch {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    box-sizing: border-box;
+}
+.mi-label { flex: 1; white-space: nowrap; }
+/* 主从菜单默认子项提示（「复制 · markdown文本」）：弱化显示，让点主项直达哪项在点之前可见 */
+.mi-default-hint { flex: none; color: var(--muted); white-space: nowrap; }
+.mi-key { color: var(--muted); font-size: var(--fs-11); font-family: var(--font-mono); }
+.menu-sep { height: 1px; background: var(--border); margin: 4px 6px; }
+.ctx-menu {
+    position: fixed;
+    /* z-index 由全局弹层栈分配（menu 档）；子菜单内联 z = 菜单基准 + 1 + depth */
+    min-width: 248px;
+    max-width: 360px;
+    max-height: calc(100vh - 16px);
+    overflow: auto;
+    background: var(--panel2);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    padding: var(--sp-2);
+    box-shadow: var(--elev-2);
+    user-select: none;
+}
+.ctx-menu.hidden { display: none; }
+.ctx-menu .mi-label { overflow: hidden; text-overflow: ellipsis; }
+.ctx-menu:not(.hidden) { animation: ui-pop-in var(--dur-1) var(--ease-out); }
+
+/* ===== ⓘ 说明圆点（设置页 / 面板里的 info-tip）=====
+   气泡由 core/tooltip.ts 全局运行时渲染（data-tip 驱动），这里只保留圆点形态。
+   ⓘ 造型用 SVG（描边圆圈 + 点 + 柄）经 mask 绘制，currentColor 跟随 color，:hover 变色不变。 */
+.info-tip { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--border); color: var(--muted); background: transparent; cursor: help; padding: 0; flex: none; vertical-align: middle; user-select: none; }
+.info-tip::before { content: ""; flex: none; width: 14px; height: 14px; background-color: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7.1' fill='none' stroke='black' stroke-width='1.6'/%3E%3Ccircle cx='8' cy='4.9' r='1.2' fill='black'/%3E%3Crect x='6.9' y='7.3' width='2.2' height='4.7' rx='1.1' fill='black'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7.1' fill='none' stroke='black' stroke-width='1.6'/%3E%3Ccircle cx='8' cy='4.9' r='1.2' fill='black'/%3E%3Crect x='6.9' y='7.3' width='2.2' height='4.7' rx='1.1' fill='black'/%3E%3C/svg%3E") center / contain no-repeat; }
+.info-tip:hover, .info-tip:focus-visible { color: var(--text); border-color: var(--muted); }
+
+/* ===== 全局提示气泡（core/ui/tooltip.ts，data-tip 驱动）=====
+   与 info-tip 气泡同视觉，固定定位、视口钳制。
+   外壳已按方案 §4「浮层」对齐：圆角 --r-md、描边 --line、入场 --dur-1 + --ease-out；
+   阴影仍用 --tip-shadow（气泡要压在浮层之上，--elev-2 的深色值在浅色主题下不足以拉开层次），
+   内边距保留 8px 11px（气泡是阅读型内容，4px 会把多行提示挤成一团）——两项均在
+   fixtures/style-token-baseline.txt 的例外说明里登记。 */
+.app-tip {
+    position: fixed; z-index: var(--z-tooltip); /* 气泡永远在最上层：要压过弹层栈全部档位（menu 5100+、Portal 浮层等），否则挂在浮层内的截断提示看不见 */
+    max-width: 380px; max-height: min(60vh, 480px); overflow-y: auto; padding: 8px 11px; border-radius: var(--r-md);
+    /* 底色往文字色提一档，跟它压着的浮层/面板（--panel2）拉开层次，否则看起来像浮层里多出一行 */
+    background: var(--tip-bg);
+    border: 1px solid var(--tip-line);
+    color: var(--text); font-size: var(--fs-12); font-weight: 400; line-height: 1.6;
+    white-space: pre-line; text-align: left; overflow-wrap: anywhere;
+    box-shadow: var(--tip-shadow);
+    pointer-events: none; opacity: 0; transition: opacity var(--dur-1) var(--ease-out);
+}
+.app-tip.app-tip-on { opacity: 1; }
+/* 密集滑轨：标题随指针连续移动，变长的回复向下铺开；用自身尺寸钳制边界，不反复量 offset。 */
+.app-tip.app-tip-scrub {
+    width: min(380px, 100vw - 16px);
+    transform: translate3d(
+        clamp(8px, var(--tip-scrub-x), calc(100vw - 8px - 100%)),
+        clamp(8px, calc(var(--tip-scrub-y) - 18px), calc(100vh - 8px - 100%)), 0);
+}
+/* 两段式气泡（data-tip-title，见 core/ui/tooltip.ts）：标题加粗 + 描述弱化，用于会话导航滑轨 */
+.app-tip-title { font-weight: 600; color: var(--text); margin-bottom: 3px; }
+.app-tip-body { font-weight: 400; color: var(--muted); }
+/* 交互气泡（data-tip-sticky / data-tip-actions，见 core/ui/tooltip.ts）：只在显示态收指针事件，
+   隐形气泡挡住下面 UI 是事故——.app-tip-on 复合兜底 + hideNow 里同步摘 class，双保险 */
+.app-tip.app-tip-interactive.app-tip-on { pointer-events: auto; }
+/* 动作链接行：右对齐贴在说明文字尾部，弱分隔线隔开「解释」与「出口」 */
+.app-tip-actions { display: flex; justify-content: flex-end; gap: 14px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line-subtle); }
+.app-tip-link { color: var(--accent); text-decoration: none; cursor: pointer; }
+.app-tip-link:hover, .app-tip-link:focus-visible { text-decoration: underline; outline: none; }
+
+/* 焦点环：全站唯一规格（--focus-ring 定义在 base.css 的 :root）。 */
+.app-tip-link:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+}
+
+/* 无障碍兜底：只关掉入场动画，不影响功能性 spinner / 进度指示 */
+@media (prefers-reduced-motion: reduce) {
+    .ctx-menu { animation: none !important; }
+}

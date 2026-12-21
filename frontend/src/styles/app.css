@@ -1,4 +1,3 @@
-@import './windows/menu.css';
 @import './windows/diff.css';
 /* Shared optional interaction controls; layered before the light theme overrides. */
 @import '../core/ui/interaction-motion.css';
@@ -132,13 +131,9 @@ select,
     cursor: default;
 }
 .menu-label:hover, .menu.open .menu-label { background: var(--hover); }
-/* 浮层入场：全站统一 --dur-1 + --ease-out（方案 §4「浮层」，P2）。
-   只做 opacity 淡入、**不带 transform**：这四类外壳的 left/top 由 JS 按视口钳制算出
-   （子菜单还额外用内联 z-index 分层），任何位移都会与钳制结果打架。 */
-@keyframes ui-pop-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
-}
+/* 浮层入场动画与关键帧（ui-pop-in / ui-fade-in / ui-dialog-in / ui-modal-in）已收进
+   styles/components/：主窗口与独立窗口共用同一份，避免两处同名关键帧互相覆盖。
+   这里的主菜单 .dropdown 继续用 ui-pop-in（定义在 components/overlays.css）。 */
 .dropdown {
     position: absolute;
     top: calc(100% + 6px);
@@ -153,159 +148,13 @@ select,
     /* z-index 由全局弹层栈分配（menu 档），不再手写 */
 }
 .dropdown.hidden { display: none; }
-/* 胶囊徽标（菜单项名称旁的小标记，如「自动审批 AI」）：sparkles 图标 + 短文本 */
-.mi-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.mi-line .mi-label { flex: none; }
-/* ===== 胶囊徽标：全站唯一一套视觉（方案 §4「徽标」，P2 收口）=====
-   两个工厂（core/badge.ts 的 createBadge → .mi-badge，core/ui-kit.ts 的 statusBadge →
-   .mi-badge + 兼容类 .ap-badge）现在产出同一组类名，样式只维护这一份；
-   .ap-badge-* 是旧类名的别名，选择器仍保留以兜住 DOM 直写与插件产出的节点。
-   规格：字号 --fs-11、圆角 --r-full、无边框、底 = 语义色 16% 混色、字 = 语义色；
-   五档 accent（基类）/ success / warn / danger / muted（中性）。 */
-.mi-badge,
-.ap-badge,
-.ai-mcp-badge {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    padding: 1px 7px;
-    border: none;
-    border-radius: var(--r-full);
-    font-size: var(--fs-11);
-    font-weight: 600;
-    line-height: 1.5;
-    letter-spacing: 0.4px;
-    white-space: nowrap;
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 16%, transparent);
-}
-.mi-badge svg { width: 11px; height: 11px; display: block; }
-.mi-badge .mi-badge-text { line-height: 1; }
-/* 语义色档位（core/badge.js 的 tone）：基类即 accent 档，其余四档同构换色 */
-.mi-badge.success, .ap-badge-success { color: var(--success); background: color-mix(in srgb, var(--success) 16%, transparent); }
-.mi-badge.warn, .ap-badge-warn, .ai-mcp-badge-warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
-.mi-badge.danger, .ap-badge-danger, .ai-mcp-badge-stale { color: var(--danger); background: color-mix(in srgb, var(--danger) 16%, transparent); }
-.mi-badge.muted, .ap-badge-neutral { color: var(--text-2); background: color-mix(in srgb, var(--text-2) 16%, transparent); }
-/* ===== 块浮动工具条（core/ui/block-toolbar.ts）：浮在内容块右上角上方的一排图标钮 =====
-   纯渲染组件的视觉本体：胶囊条 + 图标钮。浮动定位由宿主包层决定
-   （如 .ai-table-wrap 把它 absolute 到表格上方），这里只管条与钮的形态；
-   显隐同样归宿主包层（hover/focus-within 时显形），条自身不藏。 */
-.block-toolbar {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--sp-1);
-    padding: var(--sp-1);
-    border: 1px solid var(--border);
-    border-radius: var(--r-full);
-    background: var(--panel2);
-    box-shadow: var(--shadow);
-    user-select: none;
-    -webkit-user-select: none;
-}
-.block-toolbar-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--ctl-h-sm);
-    height: var(--ctl-h-sm);
-    padding: 0;
-    border: 0;
-    border-radius: var(--r-full);
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-}
-.block-toolbar-btn:hover { color: var(--text); background: var(--hover); }
-.block-toolbar-btn:active { color: var(--text); background: var(--border); }
-.block-toolbar-btn svg { width: 14px; height: 14px; display: block; }
-/* ===== 通用单选分段控件（core/ui/segmented-control.ts）=====
-   中性浮起式：选中项靠表面抬升与轻阴影表达（不描边、无内发光），不抢主按钮的强调色。
-   深浅差异只由 themes.json 的 --seg-ctl-* 令牌承担；宿主可用 className / size / block
-   调整布局，图标、徽标、禁用项与回调均由调用方定义。 */
-.seg-ctl {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: var(--sp-1);
-    width: max-content;
-    max-width: 100%;
-    padding: var(--sp-1);
-    border: 1px solid var(--seg-ctl-track-line);
-    border-radius: var(--r-md);
-    background: var(--seg-ctl-track-bg);
-    box-sizing: border-box;
-    vertical-align: middle;
-}
-.seg-ctl-block { display: flex; width: 100%; }
-.seg-ctl-block > .seg-ctl-item { flex: 1 1 0; justify-content: center; }
-.seg-ctl-thumb {
-    position: absolute;
-    top: 0;
-    left: 0;
-    z-index: 0;
-    pointer-events: none;
-    border: 1px solid var(--seg-ctl-active-line);
-    border-radius: var(--r-sm);
-    background: var(--seg-ctl-active-bg);
-    box-shadow: var(--seg-ctl-active-shadow);
-    opacity: 0;
-    transition: transform var(--dur-2) var(--ease-out), width var(--dur-2) var(--ease-out), height var(--dur-2) var(--ease-out), opacity var(--dur-1) var(--ease-out);
-    will-change: transform, width;
-}
-.seg-ctl-item {
-    position: relative;
-    z-index: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--sp-3);
-    min-width: 0;
-    height: var(--ctl-h-md);
-    padding: 0 var(--sp-5);
-    border: 1px solid transparent;
-    border-radius: var(--r-sm);
-    background: transparent;
-    color: var(--muted);
-    font-family: var(--font-sans);
-    font-size: var(--fs-12);
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    box-sizing: border-box;
-    transition: color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
-}
-.seg-ctl-item:hover:not(:disabled) { color: var(--text); }
-.seg-ctl-item.active { color: var(--text); background: transparent; }
-.seg-ctl-item:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.seg-ctl-item:disabled { opacity: .45; cursor: not-allowed; }
-.seg-ctl-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; }
-.seg-ctl-icon svg { display: block; }
-.seg-ctl-label { min-width: 0; }
-.seg-ctl-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: var(--ctl-h-xs);
-    height: var(--ctl-h-xs);
-    padding: 0 var(--sp-2);
-    border-radius: var(--r-full);
-    background: var(--seg-ctl-badge-bg);
-    color: var(--muted);
-    font-size: var(--fs-11);
-    line-height: 1;
-}
-.seg-ctl-item.active .seg-ctl-badge { color: var(--text); background: var(--seg-ctl-active-badge-bg); }
-.seg-ctl-sm { padding: var(--sp-1); border-radius: var(--r-sm); }
-.seg-ctl-sm > .seg-ctl-item { height: var(--ctl-h-sm); padding: 0 var(--sp-4); font-size: var(--fs-11); }
-.seg-ctl-sm > .seg-ctl-thumb { border-radius: var(--r-sm); }
-.seg-ctl-lg > .seg-ctl-item { height: var(--ctl-h-lg); padding: 0 var(--sp-6); font-size: var(--fs-13); }
-.seg-ctl-icon-only > .seg-ctl-item { width: var(--ctl-h-md); padding: 0; }
-.seg-ctl-icon-only.seg-ctl-sm > .seg-ctl-item { width: var(--ctl-h-sm); }
-.seg-ctl-icon-only.seg-ctl-lg > .seg-ctl-item { width: var(--ctl-h-lg); }
-@media (prefers-reduced-motion: reduce) {
-    .seg-ctl-thumb { transition: none; }
-}
+/* 胶囊徽标（.mi-badge / .mi-line）已收进 styles/components/feedback.css 与
+   components/overlays.css：它们是公共组件的视觉本体，与主窗口业务无关。 */
+
+/* 块浮动工具条（.block-toolbar）与分段控件（.seg-ctl）已收进 styles/components/buttons.css：
+   它们是公共组件的视觉本体，独立窗口要用同一份。 */
+
+/* 主菜单的子项箭头（下级菜单指示）仍属主窗口外壳，留在本文件。 */
 .menu-item .ctx-arrow {
     flex: none;
     margin-left: 4px;
@@ -1425,84 +1274,12 @@ select,
 .gb-state.error { color: var(--red); }
 .gb-tag .gb-row-icon { color: var(--warn); }
 
-/* ===== 按钮统一规格（方案 §4「按钮」，P2 收口）=====
-   三变体：secondary（基类，带 --ctl-line 描边）/ primary（--accent-fill）/ danger（--danger-fill）；
-   ghost 由各图标按钮自带（透明底 + hover 上浮一档）。
-   高度走 --ctl-h-*，圆角一律 --r-sm，字号按所在上下文取 --fs-13（正文档）或 --fs-12（密集档）。
-   描边一律 var(--ctl-line)（= --line-strong：控件边界要 ≥3:1，见 tokens.css 该令牌注释）。
-   `.tb-btn` 与 `.dlg-btn` 是同一套外观的两份实现（历史遗留），**新增按钮用 .dlg-btn**；
-   两者的描边 / 圆角 / 高度必须同步改，别再各写一枚色值。 */
-.tb-btn {
-    background: var(--panel2);
-    color: var(--text);
-    border: 1px solid var(--ctl-line);
-    border-radius: var(--r-sm);
-    min-height: var(--ctl-h-md);
-    padding: 4px 14px;
-    font-size: var(--fs-13);
-    font-family: inherit;
-    cursor: pointer;
-}
-.tb-btn:hover:not(:disabled) { border-color: var(--accent); }
-.tb-btn:active:not(:disabled) { background: var(--surface-pressed); }
-.tb-btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent-fill); }
-.tb-btn.primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
-.tb-btn.primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent-fill) 86%, #000); }
-.tb-btn:disabled { opacity: .4; cursor: not-allowed; }
-.tb-btn.icon-btn { padding: 4px 8px; display: inline-flex; align-items: center; }
+/* 按钮统一规格（.tb-btn / .dlg-btn / .dlg-icon-btn）已收进 styles/components/buttons.css：
+   独立窗口与主窗口共用同一份按钮底子。 */
 
-#dialog-mask {
-    position: fixed;
-    inset: 0;
-    /* z-index 由全局弹层栈分配（dialog 档地板，遮罩作 underEl） */
-    background: var(--mask);
-}
-#dialog-mask.hidden { display: none; }
-.dialog {
-    position: fixed;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    width: 430px;
-    max-width: calc(100vw - 40px);
-    background: var(--dialog-bg);
-    border: 1px solid var(--line);
-    border-radius: var(--r-lg);
-    box-shadow: var(--dialog-shadow);
-    /* z-index 由全局弹层栈分配（dialog 档，按栈位排） */
-}
-.dialog.hidden { display: none; }
-.dialog-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 7px 8px 7px 14px;
-    /* 头部有背景色，需自带顶部圆角，否则方形背景盖住 .dialog 的顶部圆角（底部无背景故正常） */
-    border-radius: calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px) 0 0;
-    background: var(--dialog-head-bg);
-    border-bottom: 1px solid var(--line);
-    user-select: none;
-}
-.dialog-title { font-size: var(--fs-13); color: var(--text); }
-.dialog-close {
-    width: 30px;
-    height: 24px;
-    border: none;
-    background: none;
-    color: var(--muted);
-    border-radius: var(--r-xs);
-    cursor: pointer;
-}
-.dialog-close svg { width: 14px; height: 14px; display: block; margin: auto; }
-.dialog-close:hover { background: #e81123; color: #fff; }
-.dialog-body {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px;
-    max-height: 70vh;
-    overflow: auto;
-}
+/* 静态遮罩（#dialog-mask）与对话框外壳（.dialog 族）已收进 styles/components/dialogs.css：
+   独立窗口的确认框与主窗口共用同一份外壳。 */
+
 .dialog-props { width: 560px; }
 .props-grid {
     display: grid;
@@ -1625,20 +1402,8 @@ html.about-night .about-banner-img.is-light { display: none; }
 html:not(.about-night) .about-banner-img.is-light,
 html.about-night .about-banner-img.is-dark { display: block; }
 .about-lockup { width: 240px; height: auto; margin: 16px 0 8px; }
-.dialog-footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 6px;
-}
-/* 外壳（core/ui/modal-shell）把 footer 建成 card 的直接子级，而 .dialog-body 的 14px 内边距
-   到不了那里——按钮会贴着卡片左右与底边（动态外壳长期如此）。只给 card 级 footer 补，
-   仍然写在 .dialog-body 里的那批静态弹窗（确认框 / 文件名 / 更新 / 属性…）保持原样。
-   用 :where() 把特异性压到 0,1,0：各族自己的覆盖（.ai-model-editor .dialog-footer、
-   .lifecycle-modal-foot…）照旧优先，只有没人管的动态外壳吃这条兜底。 */
-:where(.dialog) > .dialog-footer {
-    padding: 0 14px 14px;
-}
+/* 对话框的 footer（.dialog-footer 与动态外壳兜底）已收进 styles/components/dialogs.css。 */
+
 /* 更新对话框左下角的「在浏览器中打开」外链：文字链接造型（不是右侧按钮），
    margin-right:auto 把它推到 footer 最左侧，后面的按钮仍靠右成组。 */
 .update-browser-link {
@@ -1661,42 +1426,7 @@ html.about-night .about-banner-img.is-dark { display: block; }
 .update-browser-link:focus-visible { text-decoration: underline; }
 .update-browser-link svg { width: 12px; height: 12px; flex: none; }
 .update-browser-link.hidden { display: none; }
-.dlg-btn {
-    min-width: 84px;
-    min-height: var(--ctl-h-md);
-    padding: 5px 14px;
-    background: var(--panel2);
-    color: var(--text);
-    border: 1px solid var(--ctl-line);
-    border-radius: var(--r-sm);
-    font: inherit;
-    font-size: var(--fs-13);
-    cursor: pointer;
-    transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
-}
-/* 悬停要能看出来：只改描边的话，浅色/深色下都像「没反应」——底色同时抬一档。 */
-.dlg-btn:hover:not(:disabled) { background: var(--surface-3); border-color: var(--accent); }
-.dlg-btn:active:not(:disabled) { background: var(--surface-pressed); }
-.dlg-btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent-fill); box-shadow: var(--btn-primary-shadow); }
-.dlg-btn.primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
-.dlg-btn.primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent-fill) 86%, #000); }
-/* 主按钮禁用必须看得出来：只改 cursor 的话，蓝底按钮看着照样能点（投递面板内容为空时就会这样） */
-.dlg-btn.primary:disabled { opacity: .4; }
-.dlg-btn.danger { background: var(--danger-fill); border-color: var(--danger-fill); color: var(--on-danger-fill); }
-.dlg-btn.danger:hover:not(:disabled) { background: var(--danger-fill-hover); border-color: var(--danger-fill-hover); }
-.dlg-btn.danger:active:not(:disabled) { background: color-mix(in srgb, var(--danger-fill) 86%, #000); }
-.dlg-btn:disabled { opacity: .4; cursor: not-allowed; }
-/* 选中态（工具栏里「当前档」的高亮，如表格自动刷新按钮、页签按钮）*/
-.dlg-btn.active { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); }
-/* 小尺寸档：图标 + 文本的紧凑按钮（原 db 域 .db-btn，2026-12-10 收编为尺寸修饰类）。
-   行高 --ctl-h-sm、字号 --fs-12，inline-flex 承图标与文本的 gap；不设 min-width，让「图标+短词」贴内容收。 */
-.dlg-btn.sm { min-width: 0; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px;
-    min-height: var(--ctl-h-sm); padding: 3px 9px; font-size: var(--fs-12); white-space: nowrap; }
-.dlg-btn.sm[hidden] { display: none !important; } /* hidden 会被 display:inline-flex 盖掉（编辑簇显隐靠它）*/
-/* 进度条本体（core/ui/progress.ts）：轨道 + 填充。尺寸只在这里定义，组件不写内联样式；
-   调用方需要别的粗细时挂自己的类覆盖 height，不要复制第二套 track/fill。 */
-.app-progress { position: relative; height: 6px; border-radius: var(--r-full); background: var(--hover); overflow: hidden; }
-.app-progress-fill { height: 100%; width: 0; border-radius: var(--r-full); background: var(--accent); transition: width var(--dur-2) var(--ease-out); }
+/* 对话框按钮（.dlg-btn）与进度条（.app-progress）已收进 styles/components/。 */
 .dialog-name { width: 460px; }
 /* 命名对话框的多字段模式（浏览器视口的宽 / 高这类两个数值）：并排等宽；单字段模式下隐藏 */
 .dlg-name-fields { display: flex; gap: 10px; }
@@ -1705,18 +1435,13 @@ html.about-night .about-banner-img.is-dark { display: block; }
 .dlg-name-field-label { color: var(--muted); font-size: var(--fs-12); }
 .dlg-name-field .dlg-input { width: 100%; }
 .dialog-goto { width: 420px; }
-.dialog-head-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.dialog-icon { width: 16px; height: 16px; border-radius: var(--r-xs); flex: none; }
-.dialog-head-main > .dialog-icon { color: var(--accent); }
+/* 对话框头部主轴与图标已收进 styles/components/dialogs.css。 */
 .goto-row { display: flex; align-items: center; gap: 10px; }
 .goto-label { color: var(--muted); white-space: nowrap; }
 .goto-row .dlg-input { flex: 1; min-width: 0; width: auto; }
 .dlg-label { color: var(--muted); font-size: var(--fs-12); margin-bottom: -4px; }
-/* `.dlg-input` 的定义**只保留 settings.css 一份**（方案 §4「输入 / 下拉」，P2 合并）：
-   原先 app.css 这里也写了一份（5px 圆角 / 6px 9px 内边距 / 无 focus 环），靠 settings.css
-   后导入赢层叠——两份并存时改任何一处都可能只改到「输的那份」，静默不生效。
-   合并后统一定义在 styles/settings.css 的「设置页输入控件」段（那里还覆盖
-   .settings-content 的全部原生输入，两组必须同规格，分开写必然漂移）。 */
+/* `.dlg-input` 的唯一定义在 styles/components/inputs.css（公共控件底子）。
+   设置页对原生输入框的加强（.settings-content 作用域）另见 settings.css。 */
 .dlg-error { color: var(--red); font-size: var(--fs-12); line-height: 1.5; }
 .dlg-error.hidden { display: none; }
 .popover-row { display: flex; align-items: center; gap: 8px; }
@@ -5009,6 +4734,13 @@ html[data-theme="dark"] .jsoneditor .ace_comment { font-style: normal; }
 .ace_go.ace_doc,
 .jsoneditor .ace_go.ace_doc { color: var(--syn-doc-comment, var(--syn-comment)); font-style: italic; }
 html[data-theme="dark"] .jsoneditor .ace_go.ace_doc { font-style: normal; }
+/* CaDt（.cdt，mode-cadt.js）：复用代码风格变量，浅深主题与各配色方案自动跟随。
+   类型名 / print / 点号后的成员 / 非法字符补上专属映射（其余 token 走上面的通用规则）。 */
+.jsoneditor .ace-mode-cadt .ace_entity.ace_name.ace_type,
+.jsoneditor .ace-mode-cadt .ace_support.ace_type { color: var(--syn-go-type, var(--syn-function, var(--accent))); }
+.jsoneditor .ace-mode-cadt .ace_support.ace_function { color: var(--syn-function, var(--accent)); }
+.jsoneditor .ace-mode-cadt .ace_variable.ace_other { color: var(--syn-property, var(--code-val-key, var(--val-key))); }
+.jsoneditor .ace-mode-cadt .ace_invalid.ace_illegal { color: var(--red, var(--danger)); text-decoration: underline wavy; background: transparent; }
 .jsoneditor .ace_indent-guide {
     background: linear-gradient(to right, transparent 0, transparent calc(100% - 1px), var(--ace-indent) calc(100% - 1px), var(--ace-indent) 100%) !important;
 }
@@ -5323,28 +5055,8 @@ a.jsoneditor-poweredBy { display: none !important; }
     font: inherit;
 }
 .fmt-row select:disabled { opacity: .4; }
-/* 下拉统一规格（方案 §4「输入 / 下拉」，P2）：高度 / 圆角取 tokens.css 的控件高度与圆角令牌
-   （当前 --ctl-h-lg / --r-md，对齐参考图的下拉规格）、focus 走文件末尾的 --focus-ring。
-   **结构与 TS 实现不归本期**（并行会话在改 core/select-dropdown.ts），这里只统一视觉规格。
-   **描边 2026-12-07 由 --line-strong 降为 --border**：作者要求下拉贴近参考图的浅灰描边，
-   与早就用 --border 的 .env-select / .mcfg-select 归到同一档（浅色 #e6e7eb）。代价是常态
-   对比度低于 3:1，控件边界不再单靠实体描边识别——可发现性由 hover 加深描边、聚焦 / 展开
-   走 --accent 描边与 --focus-ring 承担；--line-strong 仍是按钮 / 输入框的边界档。 */
-.opt-select {
-    flex: 1;
-    min-width: 0;
-    max-width: 320px;
-    min-height: var(--ctl-h-lg);
-    background: var(--bg);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
-    padding: 3px 6px;
-    font: inherit;
-}
-.opt-select:focus { border-color: var(--accent); outline: none; }
-.opt-select:disabled { opacity: .4; cursor: not-allowed; }
-/* 设置页所有下拉框统一为自绘样式，去掉系统原生外观（高 32 / 圆角 --r-md 对齐参考图的下拉规格） */
+/* 下拉（.opt-select）已收进 styles/components/inputs.css。 */
+/* 设置页所有下拉框统一为自绘样式/* 设置页所有下拉框统一为自绘样式，去掉系统原生外观（高 32 / 圆角 --r-md 对齐参考图的下拉规格） */
 .settings-content select {
     appearance: none;
     -webkit-appearance: none;
@@ -6484,9 +6196,7 @@ div.jsoneditor-tree textarea { user-select: text; }
 }
 .enc-foot b { color: var(--text); font-weight: 400; }
 
-.dlg-btn:disabled { cursor: not-allowed; }
-
-/* 设置搜索：左栏顶部搜索框 + 跨面板结果下拉。
+/* 设置搜索：左栏顶部搜索框 + 跨面板结果下拉。/* 设置搜索：左栏顶部搜索框 + 跨面板结果下拉。
    2026-12-07 对齐 WorkBuddy：无描边的浅灰填充框（--surface-3）、圆角 --r-md、高 32，
    放大镜图标用 mask 画在包裹层上（跟随 --muted 变色，深浅两套都不用换 SVG）。 */
 .settings-search-wrap { position: relative; margin: 0 0 10px; }
@@ -6723,7 +6433,6 @@ div.jsoneditor-tree button.jsoneditor-button:focus-visible {
 .env-select:focus-visible,
 .env-override:focus-visible,
 .pkg-filter:focus-visible,
-.opt-select:focus-visible,
 .settings-content select:focus-visible,
 .jsoneditor-tree div[contenteditable="true"]:focus-visible {
     border-color: transparent;

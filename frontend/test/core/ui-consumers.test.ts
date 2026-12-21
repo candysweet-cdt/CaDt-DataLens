@@ -2,7 +2,9 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {inBrowser} from '../_helpers/ui-browser.ts';
 
-const css = ['styles/app.css', 'styles/settings.css', 'styles/overlay.css', 'orchestration/orchestration.css', 'devtools/devtools.css']
+const css = ['styles/components/buttons.css', 'styles/components/inputs.css', 'styles/components/select.css',
+    'styles/components/dialogs.css', 'styles/components/overlays.css', 'styles/components/feedback.css',
+    'styles/app.css', 'styles/settings.css', 'styles/overlay.css', 'orchestration/orchestration.css', 'devtools/devtools.css']
     .map(file => readFileSync(new URL('../../src/' + file, import.meta.url), 'utf8')).join('\n');
 
 test('编排控制入口：默认焦点、关闭/取消/Esc 不调用后端；确认恰好一次；两套主题的危险按钮', t => {
@@ -168,7 +170,10 @@ test('HTTP 调试页：键盘选单、地址与 Query 联动、异步失败保�
 });
 
 // The desktop card holds the opt-in on the live approval, never on a saved message.
-const shellCss = ['base', 'tokens', 'app', 'ai', 'settings', 'overlay', 'theme-light']
+const shellCss = ['base', 'tokens',
+    'components/buttons', 'components/inputs', 'components/select',
+    'components/dialogs', 'components/overlays', 'components/feedback',
+    'app', 'ai', 'settings', 'overlay', 'theme-light']
     .map(name => readFileSync(new URL('../../src/styles/' + name + '.css', import.meta.url), 'utf8')).join('\n');
 
 test('动作审批：白名单默认关闭、仅本卡保留；拒绝不携带授权，过期无批准入口', t => {

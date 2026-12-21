@@ -36,15 +36,50 @@
     setTimeout(function () { document.documentElement.classList.remove("app-booting"); }, 5000);</script>
     <script data-boot-theme>
         (function () {
-            // 迁移表与默认值由 Vite 从 core/themes.json 注入；插件主题加载前先用内置底色。
-            var bootstrap = window.__CADT_THEME_BOOTSTRAP__ || {defaultTheme: 'dark', legacyThemes: {}};
+            // 迁移表、内置主题 id 与白名单变量由 Vite 从 core/themes.json 注入。
+            // 内置主题直接定色；自定义（插件）主题读主窗口留下的受控快照（只含白名单变量），
+            // 独立窗口不加载插件运行时也能首帧定色。快照损坏 / 过期 / 不是当前主题时回落默认。
+            var bootstrap = window.__CADT_THEME_BOOTSTRAP__ || {defaultTheme: 'dark', legacyThemes: {}, uiThemes: ['dark', 'light'], uiVars: []};
             var theme = bootstrap.defaultTheme;
             try {
                 var stored = JSON.parse(localStorage.getItem('datalens-settings') || '{}');
-                if (typeof stored.theme === 'string' && stored.theme) theme = stored.theme;
+                if (stored && typeof stored.theme === 'string' && stored.theme) theme = stored.theme;
             } catch (e) {}
-            document.documentElement.dataset.theme = bootstrap.legacyThemes[theme] ||
-                (theme === 'dark' || theme === 'light' ? theme : bootstrap.defaultTheme);
+            var builtin = bootstrap.uiThemes || ['dark', 'light'];
+            var mapped = bootstrap.legacyThemes[theme] || theme;
+            var resolved = builtin.indexOf(mapped) !== -1 ? mapped : null;
+            if (!resolved) {
+                try {
+                    var snap = JSON.parse(localStorage.getItem('datalens-theme-snapshot') || 'null');
+                    if (snap && snap.v === 1 && snap.id === theme && /^[a-z0-9][a-z0-9-]{0,63}$/.test(theme) &&
+                        snap.vars && typeof snap.vars === 'object' && !Array.isArray(snap.vars)) {
+                        var allowed = bootstrap.uiVars || [];
+                        var decls = [];
+                        var count = 0;
+                        var ok = true;
+                        var unsafe = /[;{}<>\r\n\\]|url\s*\(|expression\s*\(|@import|javascript:/i;
+                        for (var key in snap.vars) {
+                            if (!Object.prototype.hasOwnProperty.call(snap.vars, key)) continue;
+                            count++;
+                            if (count > 256 || allowed.indexOf(key) === -1) { ok = false; break; }
+                            var value = snap.vars[key];
+                            if (typeof value !== 'string') { ok = false; break; }
+                            value = value.trim();
+                            if (!value || value.length > 2048 || unsafe.test(value)) { ok = false; break; }
+                            decls.push(key + ': ' + value + ';');
+                        }
+                        if (ok && decls.length) {
+                            resolved = theme;
+                            var style = document.createElement('style');
+                            style.setAttribute('data-theme-snapshot', '1');
+                            style.textContent = 'html[data-theme="' + theme + '"] { color-scheme: ' +
+                                (snap.colorScheme === 'light' ? 'light' : 'dark') + '; ' + decls.join(' ') + ' }';
+                            document.head.appendChild(style);
+                        }
+                    }
+                } catch (e) {}
+            }
+            document.documentElement.dataset.theme = resolved || bootstrap.defaultTheme;
         })();
     </script>
     <link rel="stylesheet" href="/vendor/jsoneditor.min.css"/>
@@ -93,6 +128,7 @@
     <script src="/vendor/ace/mode-graphqlschema.js"></script>
     <script src="/vendor/ace/mode-gomod.js"></script>
     <script src="/vendor/ace/mode-gosum.js"></script>
+    <script src="/vendor/ace/mode-cadt.js"></script>
     <link rel="stylesheet" href="/vendor/xterm/xterm.css"/>
     <script src="/vendor/xterm/xterm.js"></script>
     <script src="/vendor/xterm/addon-fit.js"></script>
@@ -2073,6 +2109,16 @@
                                 <div class="set-control">
                                     <button type="button" id="stg-refresh" class="dlg-btn">重新统计</button>
                                 </div>
+                            </div>
+                        </div>
+                        <div class="set-card">
+                            <div class="set-row-top">
+                                <div class="set-main">
+                                    <div class="set-title">工作区数据</div>
+                                    <div class="set-desc" id="stg-wd-summary">—</div>
+                                    <div class="stg-wd-list" id="stg-wd-list"></div>
+                                </div>
+                                <div class="set-control" id="stg-wd-refresh-slot"></div>
                             </div>
                         </div>
                         <div class="set-card">

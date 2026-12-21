@@ -173,7 +173,6 @@ const HOSTS = [
         host: 'ai/settings/ai-settings-dialog.ts',
         modules: [
             'ai/security/ai-permission-settings.ts',
-            'ai/settings/ai-preference-settings.ts',
             'ai/settings/ai-model-settings.ts',
             'ai/settings/ai-settings-io.ts',
         ],
