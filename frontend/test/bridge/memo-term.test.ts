@@ -2,6 +2,7 @@
 // 编排层（run/stop/事件路由）依赖 Wails 桥与 DOM，由浏览器 mock 复测覆盖；这里卡纯逻辑。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createAppEventBridge} from '../../src/core/app-events.ts';
 import {
     TERM_MAX_LINES,
     TERM_RUN_ID_PREFIX,
@@ -256,4 +257,125 @@ test('formatTermStatus：truncated 追加「输出已截断」标记', () => {
     assert.equal(formatTermStatus(base), '退出码 1 ⋅ 0.10 s');
     assert.equal(formatTermStatus({...base, truncated: true}), '退出码 1 ⋅ 0.10 s（输出已截断）');
     assert.ok(/（输出已截断）$/.test(formatTermStatus({...base, state: 'running', truncated: true})));
+});
+
+function makeStrict(windowName: string) {
+    const deps = makeDeps();
+    const handlers = new Map<string, (payload: unknown, ev: {sender?: string}) => void>();
+    const bridge = createAppEventBridge({windowName, rt:{
+        EventsOn:(name, callback) => handlers.set(name,callback),
+    }});
+    const out = (id: string, data: string, sender?: string) =>
+        handlers.get('run-out')?.({id,data},{sender});
+    const exit = (id: string, sender?: string) =>
+        handlers.get('run-exit')?.({id,code:0},{sender});
+    const registered: string[] = [], unregistered: string[] = [], stopped: string[] = [];
+    deps.strictOwnership = {windowName,appEvents:bridge};
+    deps.backend.RegisterEventOwner = async (kind, id) => {assert.equal(kind,'run');registered.push(id);};
+    deps.backend.UnregisterEventOwner = async (kind, id) => {assert.equal(kind,'run');unregistered.push(id);};
+    deps.backend.RunStop = async id => {stopped.push(id);};
+    return {deps,term:createMemoTerm(deps),out,exit,registered,unregistered,stopped};
+}
+const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test('明确归属：窗口实例和每次尝试 ID 独立，仍尊重目标准确路由',async()=>{
+    const a=makeStrict('memo-A'),b=makeStrict('memo-B');
+    await a.term.run('same','  fake x   y  ','D:/fake path');
+    await b.term.run('same','fake','D:/other');
+    const old=a.deps.lastExec.id, other=b.deps.lastExec.id;
+    assert.notEqual(old,other);
+    assert.equal(a.registered[0],old);
+    assert.equal(a.deps.lastExec.cwd,'D:/fake path');
+    assert.equal(a.deps.lastExec.args[4],'fake x   y');
+    for (const f of [a,b]) {
+        f.out(old,'legitimate broadcast');
+        f.out(other,'targeted at B','memo-B');
+    }
+    a.out(old,'wrong trusted sender','memo-B');
+    a.out('memo-same','legacy collision');
+    assert.deepEqual(a.term.entryOf('same').lines.map(l=>l.text),['legitimate broadcast']);
+    assert.deepEqual(b.term.entryOf('same').lines.map(l=>l.text),['targeted at B']);
+    a.exit(old,'memo-A');
+    await a.term.run('same','rerun','');
+    const latest=a.deps.lastExec.id;
+    assert.notEqual(old,latest);
+    a.exit(old);a.out(old,'late');
+    a.out(latest,'latest','memo-A');
+    assert.equal(a.term.entryOf('same').state,'running');
+    assert.deepEqual(a.term.entryOf('same').lines.map(l=>l.text),['latest']);
+    await a.term.dispose();
+    await b.term.dispose();
+    assert.deepEqual(a.stopped,[latest]);
+    assert.deepEqual(b.stopped,[other]);
+    assert.equal((await a.term.run('same','again','')).ok,false);
+});
+
+test('明确归属：等待真实登记，失败不启动，同一条目注册期间不能重复启动',async()=>{
+    const v=makeStrict('memo-A');
+    let finish!: () => void;
+    v.deps.backend.RegisterEventOwner = async () => new Promise<void>(resolve=>{finish=resolve;});
+    const start=v.term.run('same','synthetic','');
+    await nextTurn();
+    assert.equal(v.deps.lastExec,undefined);
+    assert.equal((await v.term.run('same','another','')).ok,false);
+    finish();
+    assert.equal((await start).ok,true);
+    await v.term.stopAll();
+    v.deps.backend.RegisterEventOwner = async () => {throw Error('registration failed');};
+    const prev=v.deps.lastExec;
+    assert.equal((await v.term.run('same','no start','')).ok,false);
+    assert.equal(v.deps.lastExec,prev);
+    assert.equal(v.term.runningCount(),0);
+});
+
+test('明确归属：卸载取消登记在途，迟到登记必须释放且不能再启动',async()=>{
+    const v=makeStrict('memo-A');
+    let finish!: () => void;
+    let id='';
+    v.deps.backend.RegisterEventOwner = async (_kind,run)=>new Promise<void>(r=>{id=run;finish=r;});
+    const start=v.term.run('same','synthetic','');
+    await nextTurn();
+    await v.term.dispose();
+    finish();
+    assert.equal((await start).ok,false);
+    assert.equal(v.deps.lastExec,undefined);
+    assert.deepEqual(v.unregistered,[id]);
+    assert.deepEqual(v.stopped,[]);
+});
+
+test('明确归属：停止失败留状态可重试；启动应答迟到时只追停原始 id',async()=>{
+    const v=makeStrict('memo-A');
+    let acknowledge!: () => void;
+    let id='';
+    v.deps.backend.RunExec=async run=>new Promise<void>(r=>{id=run;acknowledge=r;});
+    const start=v.term.run('same','synthetic','');
+    await nextTurn();
+    const stop=v.deps.backend.RunStop;
+    v.deps.backend.RunStop = async () => { throw Error('IPC failed'); };
+    assert.equal((await v.term.stop('same')).ok,false);
+    assert.equal(v.term.entryOf('same').state,'running');
+    v.deps.backend.RunStop=stop;
+    assert.equal((await v.term.stop('same')).ok,true);
+    acknowledge();
+    assert.equal((await start).ok,false);
+    assert.deepEqual(v.stopped,[id,id]);
+});
+
+test('明确归属：关闭与手动停止共享在途确认，不准停止未应答就重开',async()=>{
+    const v=makeStrict('memo-A');
+    await v.term.run('same','synthetic','');
+    let respond!:()=>void;
+    let called=0;
+    v.deps.backend.RunStop=async()=>new Promise<void>(r=>{called++;respond=r;});
+    const stop=v.term.stop('same');
+    let closed=false;
+    const close=v.term.stopAll().then(()=>{closed=true;});
+    await nextTurn();
+    assert.equal(closed,false);
+    assert.equal(called,1);
+    assert.equal((await v.term.run('same','retry','')).ok,false);
+    respond();
+    assert.equal((await stop).ok,true);
+    await close;
+    assert.equal(v.term.entryOf('same'),null);
 });

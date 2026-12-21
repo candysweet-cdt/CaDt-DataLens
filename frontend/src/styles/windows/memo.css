@@ -1,0 +1,28 @@
+/* 独立便签窗结构；共用便签内容样式在 memo-view.css。 */
+body.memo-only {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text);
+    background: var(--bg);
+}
+.memo-only .aux-window-body { overflow: hidden; display: flex; }
+.memo-only .memo-pane { min-width: 0; min-height: 0; flex: 1; position: relative; inset: auto; }
+.memo-only #view-start { padding: 16px; }
+.memo-window-notice {
+    position: fixed;
+    z-index: var(--z-toast);
+    inset-inline: 12px;
+    bottom: 8px;
+    background: var(--panel2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    padding: 5px 10px;
+    pointer-events: none;
+}
+.memo-window-notice[hidden] { display: none; }
+.memo-window-notice.error { color: var(--danger); }

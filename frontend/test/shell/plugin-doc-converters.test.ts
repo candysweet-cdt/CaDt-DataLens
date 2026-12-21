@@ -76,3 +76,62 @@ test('文档转换器：convert(ctx) 由消费方组装并原样透传', async (
     assert.deepEqual(captured.images, [{name: 'x.png', mime: 'image/png', base64: 'AAAA'}]);
     assert.ok(typeof captured.writeBinaryFile === 'function', '二进制落盘原语就位');
 });
+
+import {createMemoPluginConverters} from '../../src/plugin/host/memo-plugin-converters.ts';
+
+test('便签转换端口：保存选择、取消不写、覆盖目标与图片二进制均走受控后端', async () => {
+    initPluginRuntime({});
+    const errors = await loadPlugins({GetPluginSources: async () => [{id: 'synth', name: 'Synthetic', code: `
+        cadt.registerDocConverter({id: 'note', label: '合成文本', extensions: ['txt'], async convert(ctx) {
+            const path = await ctx.chooseSavePath(ctx.suggestedName + '.txt');
+            if (!path) { ctx.flash('已取消'); return; }
+            await ctx.writeTextFile(path, ctx.source + '|' + ctx.title + '|' + ctx.html + '|' + ctx.suggestedName);
+        }});
+        cadt.registerDocConverter({id: 'image', label: '合成图片', extensions: ['png'], async convert(ctx) {
+            const path = await ctx.chooseSavePath(ctx.suggestedName + '.png');
+            if (!path) return;
+            await ctx.writeBinaryFile(path, ctx.images[0].base64, ctx.images[0].mime);
+        }});
+    `}]});
+    assert.deepEqual(errors, []);
+    const files = new Map<string, {kind: 'text'; content: string} | {kind: 'binary'; dataUrl: string}>();
+    const dialogNames: string[] = [];
+    const flashes: Array<[string, boolean]> = [];
+    let choices: string[] = [];
+    const backend = {
+        SaveFileDialog: async (name: string) => { dialogNames.push(name); return choices.shift() ?? ''; },
+        SaveFileChecked: async (path: string, content: string) => {
+            files.set(path, {kind: 'text', content}); return true;
+        },
+        SaveDataURL: async (path: string, dataUrl: string) => {
+            files.set(path, {kind: 'binary', dataUrl}); return path;
+        },
+    };
+    const port = createMemoPluginConverters({backend: backend as any, flash: (message, error) => flashes.push([message, !!error])});
+    const converters = port.list();
+    assert.deepEqual(converters.map(item => item.label), ['合成文本', '合成图片']);
+    const input = {scope: 'workspace' as const, workspace: 'D:/synthetic-ws', title: '快捷便签 · 工作区',
+        suggestedName: '便签-工作区', html: '<h1>synthetic</h1>', images: []};
+
+    choices = ['D:/approved/out.txt'];
+    await converters[0].run(input);
+    assert.equal(dialogNames[0], '便签-工作区.txt');
+    assert.deepEqual(files.get('D:/approved/out.txt'), {kind: 'text',
+        content: 'memo|快捷便签 · 工作区|<h1>synthetic</h1>|便签-工作区'});
+
+    choices = [''];
+    await converters[0].run({...input, html: '<h1>do-not-write</h1>'});
+    assert.equal(files.size, 1, '取消保存目标时不得写盘');
+    assert.deepEqual(flashes.at(-1), ['已取消', false]);
+
+    choices = ['D:/approved/out.txt'];
+    await converters[0].run({...input, html: '<h1>replacement</h1>'});
+    assert.equal(files.size, 1, '再次选择同一目标应覆盖而不是产生第二个文件');
+    assert.match((files.get('D:/approved/out.txt') as {content: string}).content, /replacement/);
+
+    choices = ['D:/approved/pic.png'];
+    await converters[1].run({...input, images: [{name: 'thumb.png', mime: 'image/png', base64: 'QUJD'}]});
+    assert.equal(dialogNames.at(-1), '便签-工作区.png');
+    assert.deepEqual(files.get('D:/approved/pic.png'), {kind: 'binary', dataUrl: 'data:image/png;base64,QUJD'});
+    await loadPlugins({GetPluginSources: async () => []});
+});

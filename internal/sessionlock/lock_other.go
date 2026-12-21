@@ -3,6 +3,7 @@
 package sessionlock
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"syscall"
@@ -65,4 +66,30 @@ func lockFile(path string, mode lockMode, timeout time.Duration) (*FileLock, err
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// TryLockOpenFile uses the caller's existing descriptor, not its path. The
+// caller must retain the file until Release and close it separately.
+func TryLockOpenFile(f *os.File, exclusive bool) (*FileLock, error) {
+	if f == nil {
+		return nil, errors.New("缺少已打开的锁文件")
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("锁对象不是常规文件")
+	}
+	mode := syscall.LOCK_SH
+	if exclusive {
+		mode = syscall.LOCK_EX
+	}
+	if err := syscall.Flock(int(f.Fd()), mode|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+			return nil, ErrLocked
+		}
+		return nil, err
+	}
+	return &FileLock{release: func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }}, nil
 }

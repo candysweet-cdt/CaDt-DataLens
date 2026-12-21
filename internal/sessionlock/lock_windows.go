@@ -5,6 +5,7 @@ package sessionlock
 import (
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -100,4 +101,33 @@ func lockFile(path string, mode lockMode, timeout time.Duration) (*FileLock, err
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// TryLockOpenFile locks the first byte of an already opened, caller-owned
+// regular file. The caller must retain and close the file after Release.
+// No path is reopened; callers can scope the original open with os.Root.
+func TryLockOpenFile(f *os.File, exclusive bool) (*FileLock, error) {
+	if f == nil {
+		return nil, errors.New("缺少已打开的锁文件")
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("锁对象不是常规文件")
+	}
+	overlapped := new(windows.Overlapped)
+	flags := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
+	if exclusive {
+		flags |= windows.LOCKFILE_EXCLUSIVE_LOCK
+	}
+	err = windows.LockFileEx(windows.Handle(f.Fd()), flags, 0, 1, 0, overlapped)
+	if err != nil {
+		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+			return nil, ErrLocked
+		}
+		return nil, err
+	}
+	return &FileLock{release: func() { _ = windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, overlapped) }}, nil
 }

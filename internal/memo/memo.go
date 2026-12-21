@@ -40,9 +40,15 @@ var ErrBusy = errors.New("memo-busy: 快捷便签正在另一窗口编辑")
 // Deps 外部动作注入：全局作用域落在应用数据目录；OwnerForCall 从绑定 ctx 取
 // 调用方窗口名（多窗口写权租约的归属者）。
 type Deps struct {
-	AppDataDir   func() string
-	Logf         func(format string, args ...any)
-	OwnerForCall func(ctx context.Context) string
+	AppDataDir func() string
+	// DataContainer returns the host-resolved directory whose ".cadt" child is
+	// this workspace's data root. nil keeps the legacy in-project path.
+	DataContainer func(workspace string) (string, error)
+	Logf          func(format string, args ...any)
+	OwnerForCall  func(ctx context.Context) string
+	// CallerKeyForCall 返回调用方窗口实例键（真实绑定由宿主从 ctx 的窗口对象取，
+	// 同名窗关闭重开后是新实例）；nil 时退回 OwnerForCall 的窗口名（小测试/旧单桶）。
+	CallerKeyForCall func(ctx context.Context) string
 }
 
 // SaveResult 保存结果：Conflict 为真表示别的窗口先写了，前端应重载后重试；
@@ -64,14 +70,35 @@ type LeaseStatus struct {
 	Owner    resourcelease.Owner `json:"owner,omitempty"`
 }
 
+type leaseHolder struct {
+	name  string // 窗口名：ReleaseLeaseByOwner 与展示用；不参与实例身份判定
+	count int    // 同窗口实例重入计数
+}
+
 type memoLeaseEntry struct {
 	lease *resourcelease.Lease
-	// holders 写权持有者计数，按归属者（v3 = 调用方窗口名）分桶：同窗口重入
-	// 计数 +1，跨窗口直接 Busy（v2 的「第二个窗口只读 + 横幅」语义——此前
-	// refs 是进程内重入计数，两个主窗口都会拿到 Acquired，双写只靠 mtime CAS
-	// 兜底，审查第 2 项）。
-	holders map[string]int
+	// holders 显式租约持有者，按调用方实例键分桶（key = 窗口实例键；无注入时 =
+	// 窗口名）：同实例重入 +1，跨窗口/错实例直接拒绝。
+	holders map[string]*leaseHolder
 	owner   resourcelease.Owner
+	// activeWrites 正在持租约写盘的调用数；最后持有者退出时若仍有在途写，先标
+	// releasePending 并保留内核锁，写完才释放——避免「检查在写前、换租在写间」。
+	activeWrites   int
+	releasePending bool
+	// transient 是无窗口身份旧调用的临时占位（不共享、不允许他人取得）。
+	transient bool
+}
+
+// leaseCaller 是写路径/租约路径的调用方身份：key 用于持有者分桶，name 用于窗口
+// 关闭按名释放与展示。真正的绑定调用由宿主注入 ctx 派生，前端无法伪造。
+type leaseCaller struct {
+	key  string
+	name string
+}
+
+func legacyCaller(owner string) leaseCaller {
+	owner = strings.TrimSpace(owner)
+	return leaseCaller{key: owner, name: owner}
 }
 
 var (
@@ -138,24 +165,38 @@ func LeasePath(d Deps, scope, workspace string) (string, error) {
 	return root + ".lock", nil
 }
 
+// leaseStoreKey 与 resourcelease 内部同口径的进程内规范键（Windows 大小写/尾斜杠
+// 不同拼写落到同一桶，避免同目录写成两格互相绕过）。
+func leaseStoreKey(lockPath string) string {
+	if key, err := resourcelease.CanonicalKey(lockPath); err == nil {
+		return key
+	}
+	return lockPath
+}
+
 // ===== 租约管理 =====
 // AcquireLease 取便签写权（面板打开期间持有；同窗口重入走计数，跨窗口 Busy）。
-// owner 是归属者（v3 = 调用方窗口名；空串 = 兼容测试的单桶语义）。
+// owner 是归属者（v3 = 调用方窗口实例键；空串 = 兼容测试的单桶语义）。
 func AcquireLease(d Deps, scope, workspace, label, owner string) (LeaseStatus, error) {
+	return acquireLease(d, scope, workspace, label, legacyCaller(owner))
+}
+
+func acquireLease(d Deps, scope, workspace, label string, c leaseCaller) (LeaseStatus, error) {
 	path, err := LeasePath(d, scope, workspace)
 	if err != nil {
 		return LeaseStatus{}, err
 	}
-	ownerKey := strings.TrimSpace(owner)
-	fileLabel := leaseOwnerLabel(label, ownerKey)
+	key := leaseStoreKey(path)
+	fileLabel := leaseOwnerLabel(label, c.name)
 	memoLeaseMu.Lock()
-	if entry := memoLeases[path]; entry != nil {
-		// 同窗口重入：计数 +1；别的窗口已持有 → Busy（第二个窗口只读 + 横幅）。
-		if _, held := entry.holders[ownerKey]; held {
-			entry.holders[ownerKey]++
-			st := LeaseStatus{Acquired: true, Owner: entry.owner}
-			memoLeaseMu.Unlock()
-			return st, nil
+	if entry := memoLeases[key]; entry != nil {
+		if !entry.transient && !entry.releasePending {
+			if h := entry.holders[c.key]; h != nil {
+				h.count++
+				st := LeaseStatus{Acquired: true, Owner: entry.owner}
+				memoLeaseMu.Unlock()
+				return st, nil
+			}
 		}
 		st := LeaseStatus{Busy: true, Owner: entry.owner}
 		memoLeaseMu.Unlock()
@@ -171,18 +212,26 @@ func AcquireLease(d Deps, scope, workspace, label, owner string) (LeaseStatus, e
 		}
 		return LeaseStatus{}, fmt.Errorf("获取快捷便签写锁失败：%w", err)
 	}
-	// 双检：并发 Acquire 可能已经入表；把本次多拿的 ref 还回去。
+	// 双检：并发 Acquire 可能已经入表；只有同实例才合并计数，否则还回本次 ref 报 Busy。
 	memoLeaseMu.Lock()
-	if entry := memoLeases[path]; entry != nil {
-		entry.holders[ownerKey]++
-		st := LeaseStatus{Acquired: true, Owner: entry.owner}
+	if entry := memoLeases[key]; entry != nil {
+		if !entry.transient && !entry.releasePending {
+			if h := entry.holders[c.key]; h != nil {
+				h.count++
+				st := LeaseStatus{Acquired: true, Owner: entry.owner}
+				memoLeaseMu.Unlock()
+				lease.Release()
+				return st, nil
+			}
+		}
+		busyOwner := entry.owner
 		memoLeaseMu.Unlock()
 		lease.Release()
-		return st, nil
+		return LeaseStatus{Busy: true, Owner: busyOwner}, nil
 	}
-	memoLeases[path] = &memoLeaseEntry{
+	memoLeases[key] = &memoLeaseEntry{
 		lease:   lease,
-		holders: map[string]int{ownerKey: 1},
+		holders: map[string]*leaseHolder{c.key: &leaseHolder{name: c.name, count: 1}},
 		owner:   fileOwner,
 	}
 	memoLeaseMu.Unlock()
@@ -207,30 +256,47 @@ func leaseOwnerLabel(label, owner string) string {
 
 // ReleaseLease 释放指定归属者对便签写权的引用；最后一个持有者退出才真正解锁。
 func ReleaseLease(d Deps, scope, workspace, owner string) error {
+	return releaseLease(d, scope, workspace, legacyCaller(owner))
+}
+
+func releaseLease(d Deps, scope, workspace string, c leaseCaller) error {
 	path, err := LeasePath(d, scope, workspace)
 	if err != nil {
 		return err
 	}
-	ownerKey := strings.TrimSpace(owner)
+	key := leaseStoreKey(path)
+	var release *resourcelease.Lease
 	memoLeaseMu.Lock()
-	entry := memoLeases[path]
+	entry := memoLeases[key]
 	if entry == nil {
 		memoLeaseMu.Unlock()
 		return nil
 	}
-	if n := entry.holders[ownerKey]; n > 1 {
-		entry.holders[ownerKey] = n - 1
+	h := entry.holders[c.key]
+	if h == nil {
 		memoLeaseMu.Unlock()
 		return nil
 	}
-	delete(entry.holders, ownerKey)
-	if len(entry.holders) > 0 {
+	if h.count > 1 {
+		h.count--
 		memoLeaseMu.Unlock()
 		return nil
 	}
-	delete(memoLeases, path)
+	delete(entry.holders, c.key)
+	if len(entry.holders) > 0 || entry.transient {
+		memoLeaseMu.Unlock()
+		return nil
+	}
+	if entry.activeWrites > 0 {
+		entry.releasePending = true
+	} else if memoLeases[key] == entry {
+		delete(memoLeases, key)
+		release = entry.lease
+	}
 	memoLeaseMu.Unlock()
-	entry.lease.Release()
+	if release != nil {
+		release.Release()
+	}
 	return nil
 }
 
@@ -243,18 +309,29 @@ func ReleaseLeaseByOwner(owner string) int {
 	}
 	memoLeaseMu.Lock()
 	paths := make([]string, 0, 2)
-	for path, entry := range memoLeases {
-		if _, held := entry.holders[owner]; held {
-			paths = append(paths, path)
+	releases := make([]*resourcelease.Lease, 0, 2)
+	for key, entry := range memoLeases {
+		if entry.transient {
+			continue
 		}
-	}
-	releases := make([]*resourcelease.Lease, 0, len(paths))
-	for _, path := range paths {
-		entry := memoLeases[path]
-		delete(entry.holders, owner)
+		touched := false
+		for hk, h := range entry.holders {
+			if h != nil && h.name == owner {
+				delete(entry.holders, hk)
+				touched = true
+			}
+		}
+		if !touched {
+			continue
+		}
+		paths = append(paths, key)
 		if len(entry.holders) == 0 {
-			delete(memoLeases, path)
-			releases = append(releases, entry.lease)
+			if entry.activeWrites > 0 {
+				entry.releasePending = true
+			} else if memoLeases[key] == entry {
+				delete(memoLeases, key)
+				releases = append(releases, entry.lease)
+			}
 		}
 	}
 	memoLeaseMu.Unlock()
@@ -271,9 +348,15 @@ func LeaseStatusFor(d Deps, scope, workspace string) (LeaseStatus, error) {
 	if err != nil {
 		return LeaseStatus{}, err
 	}
+	key := leaseStoreKey(path)
 	memoLeaseMu.Lock()
-	if entry := memoLeases[path]; entry != nil {
-		st := LeaseStatus{Acquired: true, Owner: entry.owner}
+	if entry := memoLeases[key]; entry != nil {
+		if !entry.transient && !entry.releasePending && len(entry.holders) > 0 {
+			st := LeaseStatus{Acquired: true, Owner: entry.owner}
+			memoLeaseMu.Unlock()
+			return st, nil
+		}
+		st := LeaseStatus{Busy: true, Owner: entry.owner}
 		memoLeaseMu.Unlock()
 		return st, nil
 	}
@@ -292,8 +375,10 @@ func LockForClear(d Deps, scope, workspace string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
+	key := leaseStoreKey(path)
 	memoLeaseMu.Lock()
-	busy := memoLeases[path] != nil && len(memoLeases[path].holders) > 0
+	entry := memoLeases[key]
+	busy := entry != nil && (entry.transient || entry.releasePending || len(entry.holders) > 0 || entry.activeWrites > 0)
 	memoLeaseMu.Unlock()
 	if busy {
 		return nil, fmt.Errorf("%w（本窗口正在编辑）", ErrBusy)
@@ -314,32 +399,118 @@ func LockForClear(d Deps, scope, workspace string) (func(), error) {
 	return func() { lease.Release() }, nil
 }
 
-// ===== 保存与图片 =====
+// leaseNotHeldError 表示当前调用者不在该作用域写权持有者中（失租/错窗口/错范围）。
+// 用 ErrBusy 包装保持前端 memo-busy 前缀与结构化 Busy 语义：保留草稿、转只读、
+// 重新取得租约后可重试。
+func leaseNotHeldError(owner resourcelease.Owner) error {
+	if owner.PID > 0 {
+		return fmt.Errorf("%w（当前窗口未持有写权；当前持有人 PID %d，已拒绝写入，重新取得租约后可重试）", ErrBusy, owner.PID)
+	}
+	return fmt.Errorf("%w（当前窗口未持有写权，已拒绝写入；重新取得租约后可重试）", ErrBusy)
+}
+
+func leaseBusyError(owner resourcelease.Owner) error {
+	if owner.PID > 0 {
+		return fmt.Errorf("%w（PID %d）", ErrBusy, owner.PID)
+	}
+	return ErrBusy
+}
+
+// memoWriter 把 Deps 与调用方身份绑在一起，供 Save/SaveImage 与 Service 绑定共用：
+// 先核对「调用方是否仍持有该作用域租约」，再持写引脚落盘。
+type memoWriter struct {
+	Deps
+	caller leaseCaller
+}
+
+// beginWrite 在 memoLeaseMu 内核对调用方身份并挂上在途写引脚；返回的 finish 必须
+// 在写盘完成后调用。引脚存在期间 ReleaseLease 只标 releasePending，写完才释放内核锁。
+func (w memoWriter) beginWrite(lockPath, label string) (func(), error) {
+	key := leaseStoreKey(lockPath)
+	for attempt := 0; attempt < 2; attempt++ {
+		memoLeaseMu.Lock()
+		if entry := memoLeases[key]; entry != nil {
+			if entry.transient || entry.releasePending {
+				owner := entry.owner
+				memoLeaseMu.Unlock()
+				return nil, leaseBusyError(owner)
+			}
+			if h := entry.holders[w.caller.key]; h == nil || h.count <= 0 {
+				owner := entry.owner
+				memoLeaseMu.Unlock()
+				return nil, leaseNotHeldError(owner)
+			}
+			entry.activeWrites++
+			memoLeaseMu.Unlock()
+			return func() { finishWrite(key, entry) }, nil
+		}
+		memoLeaseMu.Unlock()
+		if w.caller.key != "" {
+			return nil, leaseNotHeldError(resourcelease.Owner{})
+		}
+		owner := resourcelease.Owner{PID: os.Getpid(), Label: label}
+		lease, err := resourcelease.Acquire(lockPath, owner)
+		if err != nil {
+			if resourcelease.IsBusy(err) {
+				return nil, leaseBusyError(resourcelease.BusyOwner(err))
+			}
+			return nil, err
+		}
+		memoLeaseMu.Lock()
+		if existing := memoLeases[key]; existing != nil {
+			memoLeaseMu.Unlock()
+			lease.Release()
+			continue
+		}
+		entry := &memoLeaseEntry{lease: lease, holders: map[string]*leaseHolder{}, owner: owner, activeWrites: 1, transient: true}
+		memoLeases[key] = entry
+		memoLeaseMu.Unlock()
+		return func() { finishWrite(key, entry) }, nil
+	}
+	return nil, leaseBusyError(resourcelease.Owner{})
+}
+
+func finishWrite(key string, entry *memoLeaseEntry) {
+	var release *resourcelease.Lease
+	memoLeaseMu.Lock()
+	if entry.activeWrites > 0 {
+		entry.activeWrites--
+	}
+	if entry.activeWrites == 0 && (entry.transient || entry.releasePending) {
+		entry.releasePending = false
+		if memoLeases[key] == entry {
+			delete(memoLeases, key)
+			release = entry.lease
+		}
+	}
+	memoLeaseMu.Unlock()
+	if release != nil {
+		release.Release()
+	}
+}
+
 // Save 整份写 memo.json。baseMtimeMs>0 时做 CAS：文件比读入时新（哪怕毫秒级）
 // 即视为其他窗口先写，返回 Conflict 让前端重载；「文件更旧」只在超出时间戳粒度
 // 放宽时才算冲突。baseMtimeMs==0 表示载入时还没有文件，此时若文件已存在也报冲突。
 func Save(d Deps, scope, workspace, doc string, baseMtimeMs int64) SaveResult {
-	root, err := resolveRoot(d, scope, workspace)
+	return (memoWriter{Deps: d}).save(scope, workspace, doc, baseMtimeMs)
+}
+
+func (w memoWriter) save(scope, workspace, doc string, baseMtimeMs int64) SaveResult {
+	root, err := resolveRoot(w.Deps, scope, workspace)
 	if err != nil {
 		return SaveResult{Error: err.Error()}
 	}
-	// 写盘前取同一把写权租约：面板已持有时走 refcount，零成本；另一个窗口
-	// 持有时返回 Busy（不是 Conflict——前端不能删缓存重载，那会丢本窗口内容）。
-	lease, err := resourcelease.Acquire(root+".lock", resourcelease.Owner{
-		PID:   os.Getpid(),
-		Label: "memo-save",
-	})
+	// 写盘前核对本窗口仍持有该作用域租约；失租/错范围/身份不符直接拒绝（Busy），
+	// 并在写盘期间钉住宿约，避免检查后、写盘前换租。
+	finish, err := w.beginWrite(root+".lock", "memo-save")
 	if err != nil {
-		if resourcelease.IsBusy(err) {
-			msg := ErrBusy.Error()
-			if owner := resourcelease.BusyOwner(err); owner.PID > 0 {
-				msg = fmt.Sprintf("%s（PID %d）", msg, owner.PID)
-			}
-			return SaveResult{Busy: true, Error: msg}
+		if errors.Is(err, ErrBusy) {
+			return SaveResult{Busy: true, Error: err.Error()}
 		}
 		return SaveResult{Error: "获取快捷便签写锁失败：" + err.Error()}
 	}
-	defer lease.Release()
+	defer finish()
 	doc = strings.TrimSpace(doc)
 	if doc == "" {
 		return SaveResult{Error: "没有可保存的内容"}
@@ -384,24 +555,22 @@ func Save(d Deps, scope, workspace, doc string, baseMtimeMs int64) SaveResult {
 // SaveImage 把贴图 data URL 解码落盘到 <root>/img/，返回相对 doc 的引用路径
 // （img/xxx.png）。类型只信魔数嗅探，命名用纳秒时间戳天然防覆盖。
 func SaveImage(d Deps, scope, workspace, dataURL string) (string, error) {
-	root, err := resolveRoot(d, scope, workspace)
+	return (memoWriter{Deps: d}).saveImage(scope, workspace, dataURL)
+}
+
+func (w memoWriter) saveImage(scope, workspace, dataURL string) (string, error) {
+	root, err := resolveRoot(w.Deps, scope, workspace)
 	if err != nil {
 		return "", err
 	}
-	lease, err := resourcelease.Acquire(root+".lock", resourcelease.Owner{
-		PID:   os.Getpid(),
-		Label: "memo-image",
-	})
+	finish, err := w.beginWrite(root+".lock", "memo-image")
 	if err != nil {
-		if resourcelease.IsBusy(err) {
-			if owner := resourcelease.BusyOwner(err); owner.PID > 0 {
-				return "", fmt.Errorf("%w（PID %d）", ErrBusy, owner.PID)
-			}
-			return "", ErrBusy
+		if errors.Is(err, ErrBusy) {
+			return "", err
 		}
 		return "", fmt.Errorf("获取快捷便签写锁失败：%w", err)
 	}
-	defer lease.Release()
+	defer finish()
 	raw, ext, err := decodeImage(dataURL)
 	if err != nil {
 		return "", err
@@ -439,8 +608,16 @@ func resolveRoot(d Deps, scope, workspace string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("工作区路径无效：%s", err.Error())
 		}
-		dir := filepath.Join(wsAbs, ".cadt", "memo")
-		if checkRel, relErr := filepath.Rel(wsAbs, dir); relErr != nil ||
+		base := wsAbs
+		if d.DataContainer != nil {
+			resolved, err := d.DataContainer(wsAbs)
+			if err != nil {
+				return "", fmt.Errorf("工作区数据目录不可用：%w", err)
+			}
+			base = resolved
+		}
+		dir := filepath.Join(base, ".cadt", "memo")
+		if checkRel, relErr := filepath.Rel(base, dir); relErr != nil ||
 			checkRel == ".." || strings.HasPrefix(checkRel, ".."+string(filepath.Separator)) {
 			return "", fmt.Errorf("memo 目录越出工作区")
 		}

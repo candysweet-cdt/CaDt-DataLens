@@ -13,8 +13,7 @@ import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {placePopover} from '../../core/ui/popover-position.ts';
 import {MEMO_SCOPE_KEY} from '../../core/storage-keys.ts';
 import {createImageLightbox} from '../../core/ui/image-lightbox.ts';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../../plugin/context/plugin-ctx.ts';
-import {getPluginDocConverters} from '../../plugin/plugins.ts';
+import type {MemoConverter} from '../../types/wire/memo-converter.ts';
 import {memoDocxBase64} from './memo-docx.ts';
 import {
     MEMO_LIMITS,
@@ -37,6 +36,7 @@ import {
 import {createMemoStore} from './memo-store.ts';
 import {createMemoImageCache, type MemoImageScope} from './memo-image-cache.ts';
 import {createMemoTerm, formatTermStatus} from './memo-term.ts';
+import {workspaceDataSubPath} from '../../core/workspace/workspace-profile-path.ts';
 
 export function createBridgeMemoView(deps: any) {
 
@@ -77,6 +77,7 @@ const term = createMemoTerm({
     flash: deps.flash,
     rt: deps.rt,
     normalizeTermText: deps.normalizeTermText,
+    strictOwnership: deps.strictTermOwnership,
     findRow: (itemId: any) => {
         const view = findOpenView() as any;
         return view ? view.root.querySelector('.memo-item[data-item-id="' + cssEscape(itemId) + '"]') : null;
@@ -565,16 +566,18 @@ function buildTopBar(view: any) {
     exportBtn.className = 'memo-quick-btn memo-export-btn';
     exportBtn.textContent = '导出';
     onButton(exportBtn, (x: any, y: any) => {
-        const pluginItems = getPluginDocConverters().map((c: any) => ({
+        const pluginItems = (deps.memoConverters?.list() || []).map((c: MemoConverter) => ({
             label: c.label,
             icon: 'export',
             action: () => runDocConverter(view, c),
         }));
+        const unavailable = deps.memoConverters?.unavailable?.();
         deps.ctxMenu.open([
             {label: '导出 Markdown（图片复制到旁侧 img/）', icon: 'export', action: () => exportMemo(view, 'md')},
             {label: '导出 HTML（单文件，图片内嵌）', icon: 'export', action: () => exportMemo(view, 'html')},
             {label: '导出 Word（.docx 原生，图片内嵌）', icon: 'export', action: () => exportMemo(view, 'docx')},
             ...(pluginItems.length ? [{sep: true}, ...pluginItems] : []),
+            ...(unavailable ? [{label: unavailable, disabled: true}] : []),
         ], x, y);
     });
     bar.appendChild(exportBtn);
@@ -1102,7 +1105,12 @@ function loadInlineImages(view: any, scopeEl: any, attr: any) {
 // memoRootDirFor 用显式 workspace（贴图 GC 必须用缓存捕获的旧根，换过工作区才不会删错地方）。
 async function memoRootDirFor(scope: any, workspace: any) {
     if (scope === 'workspace') {
-        return workspace ? workspace.replace(/[\\/]+$/, '') + '/.cadt/memo' : '';
+        if (!workspace) return '';
+        try {
+            return await workspaceDataSubPath(deps.backend, workspace, 'memo');
+        } catch (e) {
+            return '';
+        }
     }
     try {
         const appDir = await deps.backend.AIAppDir();
@@ -1773,14 +1781,14 @@ async function exportMemoHtmlFile(view: any, doc: any, scopeLabel: any, path: an
 // runDocConverter 组装导出上下文并调用插件注册的文档转换器（cadt.registerDocConverter）。
 // html 用相对引用形态（img/…，转换器写完旁侧图片文件即可用），images 字节就绪一并给出；
 // 插件失败不影响核心导出；用户取消对话框由插件自行退出。
-async function runDocConverter(view: any, converter: any) {
-    commitActive(view);
+async function runDocConverter(view: any, converter: MemoConverter) {
+    await commitActive(view);
     await store.flush(view.scope).catch(() => {});
     const doc = store.cached(view.scope);
     if (!doc) { deps.flash('当前便签未加载', true); return; }
     const scopeLabel = view.scope === 'global' ? '全局' : '工作区';
     const suggestedName = '便签-' + scopeLabel;
-    const images: any[] = [];
+    const images: Array<{name: string; mime: string; base64: string}> = [];
     for (const rel of collectImageRefs(doc)) {
         const url = await resolveImage(view, rel).catch(() => '');
         const at = url.indexOf('base64,');
@@ -1791,37 +1799,11 @@ async function runDocConverter(view: any, converter: any) {
             base64: url.slice(at + 7),
         });
     }
-    // 身份与位置走 plugin/plugin-ctx.js 的基座；source:'memo' 是历史键（字符串场景名），
-    // 保留不动，另有 origin:'export' 与新入口统一口径。
-    const ctx = withCtx(pluginCtxBase({
-        pluginId: converter.pluginId,
-        pluginName: converter.pluginName,
-        workspace: workspaceRootOf(),
-        sessionId: '',
-        origin: PLUGIN_CTX_ORIGINS.export,
-    }), {
-        source: 'memo',
-        title: '快捷便签 · ' + scopeLabel,
-        suggestedName,
-        html: buildMemoHtml(doc, scopeLabel, null),
-        images,
-        chooseSavePath: async (defaultName: any) => {
-            if (!deps.backend.SaveFileDialog) throw new Error('当前环境不支持保存对话框');
-            const p = await deps.backend.SaveFileDialog(String(defaultName || ''));
-            return p || '';
-        },
-        writeTextFile: async (p: any, content: any) => {
-            await deps.backend.SaveFileChecked(p, String(content == null ? '' : content), '\n', false, 'utf-8', '');
-        },
-        writeBinaryFile: async (p: any, base64: any, mime: any) => {
-            await deps.backend.SaveDataURL(p, 'data:' + (mime || 'application/octet-stream') + ';base64,' + String(base64 || ''));
-        },
-        flash: (message: any, isErr: any) => deps.flash(String(message == null ? '' : message), !!isErr),
-    });
     try {
-        await converter.convert(ctx);
-    } catch (e) {
-        deps.flash('插件导出失败：' + (((e as Error)?.message) || e), true);
+        await converter.run({workspace: workspaceRootOf(), scope: view.scope, title: '快捷便签 · ' + scopeLabel,
+            suggestedName, html: buildMemoHtml(doc, scopeLabel, null), images});
+    } catch (error) {
+        deps.flash('插件导出失败：' + String(error), true);
     }
 }
 
@@ -1971,7 +1953,7 @@ const memoApi = {
     },
     prepareClose,
     resumeClose,
-    finishClose: () => term.stopAll(),
+    finishClose: () => deps.strictTermOwnership ? term.dispose() : term.stopAll(),
     hasPending: () => store.hasPending(),
     // jumpToLocator：CLI --memo 与 app-open-memo 事件的跳转入口（返回状态串仅调试用）
     jumpToLocator,

@@ -36,6 +36,10 @@ type MemoTermShellInfo = { path: string; name?: string; };
 type MemoTermDeps = {
     backend: import('../../types/backend.d').Backend;
     flash: (msg: string, isErr?: boolean) => void;
+    strictOwnership?: {
+        windowName: string;
+        appEvents: { onWindowOrBroadcast: (event: string, cb: (payload: unknown) => void) => () => void; };
+    };
     appEvents?: { onWindowOrBroadcast: (event: string, cb: (payload: unknown) => void) => void; };
     normalizeTermText?: (text: string) => string;
     findRow?: (itemId: string) => HTMLElement | null;
@@ -132,6 +136,48 @@ export function createMemoTerm(deps: MemoTermDeps) {
   
   const termRuns: Map<string, MemoTermRunEntry> = new Map();
 
+  const strict = deps.strictOwnership;
+  const runIDs = new Map<string, string>();
+  const itemForRun = new Map<string, string>();
+  const mounting = new Map<string, symbol>();
+  const dispatched = new Set<string>();
+  const stopping = new Map<string, Promise<{ok: boolean}>>();
+  const cleanups: Array<() => void> = [];
+  let disposed = false;
+  let draining = false;
+  let drain: Promise<void> | null = null;
+  // Token is unique per view incarnation and is never derived from memo content.
+  const instance = strict && globalThis.crypto?.randomUUID?.();
+  let generation = 0;
+
+  function forgetID(itemId: string) {
+    const current = runIDs.get(itemId);
+    if (current) itemForRun.delete(current);
+    runIDs.delete(itemId);
+  }
+
+  function eventItemId(id: string): string | undefined {
+    return strict ? itemForRun.get(id) : id.slice(TERM_RUN_ID_PREFIX.length);
+  }
+
+  async function stopRegistered(runId: string) {
+    // Avoid waiting indefinitely for a lost IPC acknowledgement. An unsettled
+    // strict stop is false rather than a claim that the process stopped.
+    let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        Promise.resolve().then(() => deps.backend.RunStop(runId)).then(() => true, () => false),
+        new Promise<boolean>(resolve => { timer = globalThis.setTimeout(() => resolve(false), 1500); }),
+      ]);
+    } finally {
+      if (timer !== undefined) globalThis.clearTimeout(timer);
+    }
+  }
+
+  function reportStopFailure() {
+    deps.flash('未能确认该便签命令已停止；进程仍由运行超时限制', true);
+  }
+
   // ===== 活更新（查不到行就跳过，整渲染自然从 Map 恢复） =====
   // ensureResultBlock 结果块就地创建（插入位置与 buildItem 一致：actions 之前）——
   // run() 建档后行内还没有这个块（整渲染才会画），流式 append 需要落点。
@@ -212,7 +258,8 @@ export function createMemoTerm(deps: MemoTermDeps) {
   function onRunOut(payload: unknown) {
     const p =  (payload) as (MemoTermRunEvent | null);
     if (!p || typeof p.id !== 'string' || !p.id.startsWith(TERM_RUN_ID_PREFIX)) return;
-    const itemId = p.id.slice(TERM_RUN_ID_PREFIX.length);
+    const itemId = eventItemId(p.id);
+    if (itemId === undefined) return;
     const entry = termRuns.get(itemId);
     if (!entry || entry.state !== 'running') return;
     const raw = String(p.data || '');
@@ -230,7 +277,8 @@ export function createMemoTerm(deps: MemoTermDeps) {
   function onRunExit(payload: unknown) {
     const p =  (payload) as (MemoTermRunEvent | null);
     if (!p || typeof p.id !== 'string' || !p.id.startsWith(TERM_RUN_ID_PREFIX)) return;
-    const itemId = p.id.slice(TERM_RUN_ID_PREFIX.length);
+    const itemId = eventItemId(p.id);
+    if (itemId === undefined) return;
     const entry = termRuns.get(itemId);
     if (!entry) return;
     const code = Number(p.code);
@@ -244,7 +292,12 @@ export function createMemoTerm(deps: MemoTermDeps) {
   }
 
   // 事件桥：宿主可注入（测试）；生产由 main.js 创建，经就绪队列注册。
-  if (deps.appEvents) {
+  if (strict) {
+    // Existing event bridge rejects broadcasts addressed to another window;
+    // for unattributed frames only the currently registered exact run token counts.
+    cleanups.push(strict.appEvents.onWindowOrBroadcast('run-out', onRunOut));
+    cleanups.push(strict.appEvents.onWindowOrBroadcast('run-exit', onRunExit));
+  } else if (deps.appEvents) {
     deps.appEvents.onWindowOrBroadcast('run-out', onRunOut);
     deps.appEvents.onWindowOrBroadcast('run-exit', onRunExit);
   } else {
@@ -260,12 +313,32 @@ export function createMemoTerm(deps: MemoTermDeps) {
   async function run(itemId: string, command?: unknown, cwd?: string | null | undefined): Promise<{ ok: boolean; error?: string; }> {
     const cmd = String(command == null ? '' : command).trim();
     if (!cmd) return {ok: false, error: '命令为空'};
+    if (disposed || draining) return {ok: false, error: '便签终端正在关闭'};
+    if (strict && (!strict.windowName.trim() || !instance ||
+        typeof deps.backend?.RegisterEventOwner !== 'function' ||
+        typeof deps.backend?.RunStop !== 'function')) {
+      return {ok: false, error: '当前窗不能登记终端命令归属'};
+    }
     if (!deps.backend || typeof deps.backend.RunExec !== 'function' ||
         typeof deps.backend.ResolveRunShell !== 'function') {
       return {ok: false, error: '当前环境不支持运行终端条目'};
     }
     const prev = termRuns.get(itemId);
-    if (prev && prev.state === 'running') return {ok: false, error: '该条目正在运行'};
+    if ((prev && prev.state === 'running') || mounting.has(itemId) || stopping.has(itemId)) {
+      return {ok: false, error: '该条目正在运行或停止中'};
+    }
+    const reservation = Symbol();
+    if (strict) mounting.set(itemId, reservation);
+    try {
+      return await startRun(itemId, cmd, cwd, reservation);
+    } finally {
+      if (mounting.get(itemId) === reservation) mounting.delete(itemId);
+    }
+  }
+
+  async function startRun(itemId: string, cmd: string, cwd: string | null | undefined, reservation: symbol) {
+    const cancelled = () => !!strict && (disposed || draining || mounting.get(itemId) !== reservation);
+    const cancelledResult = {ok: false, error: '便签命令已取消'};
     // shell 跟随内置终端默认：pwsh 优先，不可用回退 Windows PowerShell
     
     let shell: MemoTermShellInfo | null = null;
@@ -273,9 +346,11 @@ export function createMemoTerm(deps: MemoTermDeps) {
       try {
         // d.ts 的 RunShellInfo 尚为待补 unknown，按 Go 侧形状收窄
         const info =  (await deps.backend.ResolveRunShell(kind)) as (MemoTermShellInfo | null);
+        if (cancelled()) return cancelledResult;
         if (info && info.path) { shell = info; break; }
       } catch (e) { /* 该 shell 不存在，试下一个 */ }
     }
+    if (cancelled()) return cancelledResult;
     if (!shell) {
       deps.flash('未找到可用的 shell（pwsh / powershell）', true);
       return {ok: false, error: '未找到可用的 shell'};
@@ -290,16 +365,42 @@ export function createMemoTerm(deps: MemoTermDeps) {
       truncated: false,
       shell: shell.name || '',
     };
+    const runId = strict ? TERM_RUN_ID_PREFIX + instance + '-' + (++generation).toString(36) : termRunId(itemId);
+    forgetID(itemId);
+    runIDs.set(itemId, runId);
+    itemForRun.set(runId, itemId);
     termRuns.set(itemId, entry);
     paintLive(itemId);
     resetLiveBlock(itemId);
     try {
-      if (deps.backend && deps.backend.RegisterEventOwner) {
-        Promise.resolve(deps.backend.RegisterEventOwner('run', termRunId(itemId))).catch(() => {});
+      if (strict) {
+        await deps.backend.RegisterEventOwner('run', runId);
+        if (cancelled()) {
+          await unregisterUnused(runId);
+          return cancelledResult;
+        }
+      } else if (deps.backend && deps.backend.RegisterEventOwner) {
+        Promise.resolve(deps.backend.RegisterEventOwner('run', runId)).catch(() => {});
       }
-      await deps.backend.RunExec(termRunId(itemId), shell.path, buildShellArgv(shell.name, cmd), String(cwd || ''), '', TERM_TIMEOUT_MS);
+      if (strict) dispatched.add(runId);
+      try {
+        await deps.backend.RunExec(runId, shell.path, buildShellArgv(shell.name, cmd), String(cwd || ''), '', TERM_TIMEOUT_MS);
+      } finally {
+        dispatched.delete(runId);
+      }
+      if (cancelled()) {
+        // Stop may have crossed the start IPC; retry by exact generation once
+        // the host acknowledges the start, never stop a newer run.
+        if (runIDs.get(itemId) !== runId || entry.state === 'stopped') {
+          if (!await stopRegistered(runId)) reportStopFailure();
+          return cancelledResult;
+        }
+      }
       return {ok: true};
     } catch (e) {
+      if (strict) await unregisterUnused(runId);
+      if (cancelled() || (strict && runIDs.get(itemId) !== runId)) return cancelledResult;
+      forgetID(itemId);
       termRuns.delete(itemId);
       const msg = String((e &&  (e as ({ message?: string; })).message) || e);
       // 同窗口防重入已挡掉重复 id：走到这里基本是另一窗口正在运行同一条目
@@ -311,13 +412,40 @@ export function createMemoTerm(deps: MemoTermDeps) {
     }
   }
 
+  async function unregisterUnused(runId: string) {
+    try { await deps.backend.UnregisterEventOwner?.('run', runId); }
+    catch (e) { console.warn('未启动的便签命令归属由窗口关闭时清理', e); }
+  }
+
   // stop(itemId)：手动停止。状态立刻翻 stopped（run-exit 随后到达时保留 stopped）。
   /** @param {string} itemId @returns {Promise<{ok: boolean}>} */
-  async function stop(itemId: string): Promise<{ ok: boolean; }> {
+  function stop(itemId: string): Promise<{ok: boolean}> {
+    if (!strict) return stopEntry(itemId);
+    const previous = stopping.get(itemId);
+    if (previous) return previous;
+    const attempt = stopEntry(itemId).finally(() => {stopping.delete(itemId);});
+    stopping.set(itemId, attempt);
+    return attempt;
+  }
+
+  async function stopEntry(itemId: string): Promise<{ ok: boolean; }> {
+    const pending = mounting.delete(itemId);
     const entry = termRuns.get(itemId);
     if (!entry || entry.state !== 'running') return {ok: true};
     entry.state = 'stopped';
     paintLive(itemId);
+    if (strict) {
+      const runId = runIDs.get(itemId);
+      if (pending && runId && !dispatched.has(runId)) return {ok: true};
+      if (runId && await stopRegistered(runId)) return {ok: true};
+      if (entry.code !== null) return {ok: true}; // an actual exit overtook stop
+      if (termRuns.get(itemId) === entry) {
+        entry.state = 'running';
+        paintLive(itemId);
+      }
+      reportStopFailure();
+      return {ok: false};
+    }
     if (deps.backend && typeof deps.backend.RunStop === 'function') {
       try { await deps.backend.RunStop(termRunId(itemId)); } catch (e) { /* 进程可能已退出，尽力而为 */ }
     }
@@ -326,6 +454,8 @@ export function createMemoTerm(deps: MemoTermDeps) {
 
   /** @param {string} itemId */
   function clear(itemId: string) {
+    if (strict) void stop(itemId);
+    forgetID(itemId);
     termRuns.delete(itemId);
     removeResultBlock(itemId);
     paintLive(itemId);
@@ -334,15 +464,37 @@ export function createMemoTerm(deps: MemoTermDeps) {
   // stopAll：关面板（doc.tabUnmount）调用——停掉仍在跑的运行、清空内存态。
   /** @returns {Promise<void>} */
   async function stopAll() {
-    
-    const jobs: Array<Promise<void>> = [];
-    for (const [itemId, entry] of Array.from(termRuns.entries())) {
-      if (entry.state === 'running' && deps.backend && typeof deps.backend.RunStop === 'function') {
-        jobs.push(deps.backend.RunStop(termRunId(itemId)).catch(() => { /* 进程可能已退出，尽力而为 */ }));
+
+    draining = true;
+    try {
+      const ids = Array.from(new Set([...termRuns.keys(), ...stopping.keys()]));
+      if (strict) {
+        const outcome = await Promise.all(ids.map(stop));
+        if (outcome.some(result => !result.ok)) throw new Error('仍有便签命令未确认停止');
+      } else {
+        const jobs: Array<Promise<void>> = [];
+        for (const [itemId, entry] of termRuns) {
+          if (entry.state === 'running' && deps.backend && typeof deps.backend.RunStop === 'function') {
+            jobs.push(deps.backend.RunStop(termRunId(itemId)).catch(() => { /* 进程可能已退出，尽力而为 */ }));
+          }
+        }
+        await Promise.all(jobs);
       }
-      termRuns.delete(itemId);
+      termRuns.clear();
+      runIDs.clear();
+      itemForRun.clear();
+    } finally {
+      // 取消还未建档、只在等 shell 解析的启动。
+      mounting.clear();
+      draining = false;
     }
-    await Promise.all(jobs);
+  }
+
+  async function dispose() {
+    if (disposed) return stopAll();
+    disposed = true;
+    for (const off of cleanups.splice(0)) off();
+    await stopAll();
   }
 
   /** @param {string} itemId @returns {MemoTermRunEntry | null} */
@@ -357,5 +509,5 @@ export function createMemoTerm(deps: MemoTermDeps) {
     return n;
   }
 
-  return {run, stop, clear, stopAll, entryOf, runningCount};
+  return {run, stop, clear, stopAll, dispose, entryOf, runningCount};
 }

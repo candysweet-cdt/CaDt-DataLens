@@ -10,7 +10,10 @@ package memo
 //
 // 方法名必须与迁移前根壳（原 memo_app.go）逐字一致，前端零改动。
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 // Service 是便签存储的绑定承载类型。
 //
@@ -31,24 +34,25 @@ func (s *Service) MemoLoad(scope, workspace string) (string, error) {
 }
 
 // MemoSave 整份原子写；baseMtimeMs 为 0 表示载入时还没有文件，>0 做 CAS。
-func (s *Service) MemoSave(scope, workspace, doc string, baseMtimeMs int64) SaveResult {
-	return Save(s.deps, scope, workspace, doc, baseMtimeMs)
+// ctx 由 Wails 从真实调用窗口注入：失租或身份不符时拒绝写入并保留草稿。
+func (s *Service) MemoSave(ctx context.Context, scope, workspace, doc string, baseMtimeMs int64) SaveResult {
+	return (memoWriter{Deps: s.deps, caller: s.callerFor(ctx)}).save(scope, workspace, doc, baseMtimeMs)
 }
 
 // MemoSaveImage 贴图 data URL 落盘，返回相对引用路径 img/xxx.png。
-func (s *Service) MemoSaveImage(scope, workspace, dataURL string) (string, error) {
-	return SaveImage(s.deps, scope, workspace, dataURL)
+func (s *Service) MemoSaveImage(ctx context.Context, scope, workspace, dataURL string) (string, error) {
+	return (memoWriter{Deps: s.deps, caller: s.callerFor(ctx)}).saveImage(scope, workspace, dataURL)
 }
 
 // MemoLeaseAcquire 取便签写权（打开面板时调用，按调用方窗口归属）；busy 返回
 // owner（另一窗口/进程在编辑），不报错。
 func (s *Service) MemoLeaseAcquire(ctx context.Context, scope, workspace, label string) (LeaseStatus, error) {
-	return AcquireLease(s.deps, scope, workspace, label, s.ownerForCall(ctx))
+	return acquireLease(s.deps, scope, workspace, label, s.callerFor(ctx))
 }
 
 // MemoLeaseRelease 释放调用方窗口的便签写权（关闭面板/切作用域/关窗时调用）。
 func (s *Service) MemoLeaseRelease(ctx context.Context, scope, workspace string) error {
-	return ReleaseLease(s.deps, scope, workspace, s.ownerForCall(ctx))
+	return releaseLease(s.deps, scope, workspace, s.callerFor(ctx))
 }
 
 // MemoLeaseStatus 探测便签写权（只读横幅/定时接管用，不用于写决策）。
@@ -63,4 +67,17 @@ func (s *Service) ownerForCall(ctx context.Context) string {
 		return ""
 	}
 	return s.deps.OwnerForCall(ctx)
+}
+
+// callerFor 取绑定 ctx 派生的窗口名与窗口实例键；实例键缺失时退回窗口名，
+// 与旧单桶/测试注入兼容，但前端参数永远不能提供或覆盖这里的身份。
+func (s *Service) callerFor(ctx context.Context) leaseCaller {
+	name := strings.TrimSpace(s.ownerForCall(ctx))
+	key := name
+	if s.deps.CallerKeyForCall != nil {
+		if token := strings.TrimSpace(s.deps.CallerKeyForCall(ctx)); token != "" {
+			key = token
+		}
+	}
+	return leaseCaller{key: key, name: name}
 }

@@ -50,6 +50,35 @@ func NewResourceWatcher(deps Deps) *ResourceWatcher {
 // 单例语义（兼容测试）。非 Windows 上系统通知不可用时 goroutine 会记一条 warn；
 // 绑定仍返回 nil，前端退回 focus/轮询刷新。
 func (w *ResourceWatcher) Watch(owner, kind, key, dir string) error {
+	return w.watch(owner, kind, key, dir, nil, nil)
+}
+
+// MemoDirectoryChange 只携带变化类别，不携带路径或文档内容。
+type MemoDirectoryChange struct {
+	Document bool
+	Images   bool
+}
+
+// WatchMemoDirectory 只监听调用方已绑定的便签子树；live 必须核对原窗口身份，
+// 且不能在 watcher 锁内回调宿主。
+func (w *ResourceWatcher) WatchMemoDirectory(owner, dir string, live func() bool, notify func(MemoDirectoryChange)) error {
+	if owner == "" || live == nil || notify == nil || !Supported() {
+		return fmt.Errorf("便签目录监听不可用")
+	}
+	return w.watch(owner, "memo-workspace", "workspace", dir, live, func(paths []string, overflow bool) {
+		change := MemoDirectoryChange{Document: overflow, Images: overflow}
+		for _, path := range paths {
+			p := strings.ToLower(strings.ReplaceAll(path, "\\", "/"))
+			change.Document = change.Document || p == "memo.json"
+			change.Images = change.Images || p == "img" || strings.HasPrefix(p, "img/")
+		}
+		if change.Document || change.Images {
+			notify(change)
+		}
+	})
+}
+
+func (w *ResourceWatcher) watch(owner, kind, key, dir string, live func() bool, private func([]string, bool)) error {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return fmt.Errorf("监听目录为空")
@@ -63,18 +92,34 @@ func (w *ResourceWatcher) Watch(owner, kind, key, dir string) error {
 	}
 	id := resourceID(owner, kind, key)
 	w.mu.Lock()
+	// 窗口摘除发生在 UnwatchByOwner 之前；在 watcher 锁内核对存活，可使迟到
+	// 注册要么被拒绝、要么必然被随后的清理看见。
+	if live != nil && !live() {
+		w.mu.Unlock()
+		return fmt.Errorf("便签窗口已关闭")
+	}
 	w.stopLocked(id)
 	stop := make(chan struct{})
 	done := make(chan struct{})
-	w.watches[id] = &resourceWatch{owner: owner, kind: kind, key: key, stop: stop, done: done}
+	slot := &resourceWatch{owner: owner, kind: kind, key: key, stop: stop, done: done}
+	w.watches[id] = slot
 	w.mu.Unlock()
+
+	ready := make(chan struct{})
+	startErr := make(chan error, 1)
 	w.deps.logf("info", "资源监听：%s %s -> %s（owner=%s）", kind, key, dir, owner)
 	go func() {
 		defer close(done)
-		err := watchDirectory(dir, stop, func(events []watchEvent, overflow bool) {
+		emit := func(events []watchEvent, overflow bool) {
 			paths := make([]string, 0, len(events))
 			for _, e := range events {
 				paths = append(paths, e.Path)
+			}
+			if private != nil {
+				if current, err := os.Stat(dir); err == nil && os.SameFile(info, current) && live() {
+					private(paths, overflow)
+				}
+				return
 			}
 			if w.OnEvent != nil {
 				w.OnEvent(kind, key, paths, overflow)
@@ -85,12 +130,44 @@ func (w *ResourceWatcher) Watch(owner, kind, key, dir string) error {
 				"paths":    paths,
 				"overflow": overflow,
 			})
-		})
-		if err != nil {
+		}
+		var err error
+		if private == nil {
+			err = watchDirectory(dir, stop, emit)
+		} else {
+			err = watchDirectoryScoped(dir, true, stop, emit, func() { close(ready) })
+			if err == nil {
+				err = fmt.Errorf("便签目录监听已关闭")
+			}
+			startErr <- err
+		}
+		if err != nil && private == nil {
 			w.deps.logf("warn", "资源监听已停止（%s %s）：%v", kind, key, err)
 		}
 	}()
-	return nil
+	if private == nil {
+		return nil
+	}
+	fail := func(err error) error {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.watches[id] == slot {
+			w.stopLocked(id)
+		}
+		return err
+	}
+	select {
+	case <-ready:
+		current, err := os.Stat(dir)
+		if err != nil || !os.SameFile(info, current) || !live() {
+			return fail(fmt.Errorf("便签窗口或目录已变化"))
+		}
+		return nil
+	case err := <-startErr:
+		return fail(err)
+	case <-time.After(time.Second):
+		return fail(fmt.Errorf("等待便签目录监听超时"))
+	}
 }
 
 // Unwatch 停止指定归属者的一条监听；不存在时静默。
