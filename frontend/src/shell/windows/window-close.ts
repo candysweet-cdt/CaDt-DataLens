@@ -1,6 +1,3 @@
-import {installMemoCloseReview} from './memo-close-review.ts';
-import type {MemoCloseReviewPorts} from './memo-close-review.ts';
-import type {WindowLifetime} from './window-lifetime.ts';
 // shell/window-close.ts：关窗 / 退出确认的三个窗口事件订阅（main.js 拆分 MB10）。
 // closeReasonsText 是纯函数；三个 onWindow 订阅安装一次，宿主能力经 deps 注入。
 type AnyFn = (...args: any[]) => any;
@@ -70,46 +67,4 @@ export function installWindowCloseHandlers(deps: WindowCloseDeps) {
     });
 }
 
-type ShutdownDeps = {
-    lifetime: WindowLifetime;
-    backend: {AppGracefulQuitAck?: () => unknown; SetAIRunning?: (running: boolean) => unknown};
-    flushCsvCellEditor: () => unknown;
-    flushMemo: () => unknown;
-    panel: () => {settleForShutdown?: () => unknown; hasActiveTurn?: () => boolean} | null;
-    clock: Pick<Window, 'setInterval' | 'clearInterval'>;
-    memoReview?: Omit<MemoCloseReviewPorts, 'events'>;
-};
-
-// 外部 --quit 是无 sender 的全局广播。每个窗口只应答一次；即使某一路失败，
-// 其余保存和 AI 释放租约仍需完成。只让 Go 使用原来的 6s 兜底，不在前端抢先 ack。
-export function installWindowShutdown(deps: ShutdownDeps) {
-    const {appEvents} = deps.lifetime;
-    if (deps.memoReview) installMemoCloseReview({...deps.memoReview, events: appEvents});
-    let quitting = false;
-    async function settle(task: () => unknown, name: string) {
-        try { await task(); return true; }
-        catch (e) { console.warn('退出时' + name + '失败', e); return false; }
-    }
-    appEvents.onApp('app-graceful-quit', async () => {
-        if (quitting) return;
-        quitting = true;
-        const [, memoSaved] = await Promise.all([
-            settle(deps.flushCsvCellEditor, '提交单元格'),
-            settle(deps.flushMemo, '保存便签'),
-            settle(() => deps.panel()?.settleForShutdown?.(), '结束 AI 会话'),
-        ]);
-        if (memoSaved) await settle(() => deps.backend.AppGracefulQuitAck?.(), '回执');
-    });
-
-    let lastRunning = false;
-    const timer = deps.clock.setInterval(() => {
-        try {
-            const running = !!deps.panel()?.hasActiveTurn?.();
-            if (running === lastRunning) return;
-            lastRunning = running;
-            Promise.resolve(deps.backend.SetAIRunning?.(running))
-                .catch(e => console.warn('同步 AI 会话状态失败', e));
-        } catch (e) { console.warn('读取 AI 会话状态失败', e); }
-    }, 800);
-    deps.lifetime.add(() => deps.clock.clearInterval(timer));
-}
+export {installWindowShutdown} from '../../core/window/window-shutdown.ts';

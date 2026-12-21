@@ -2,6 +2,8 @@
 // 仅销毁启动提示，保留套件附加在 body 上的提示层和菜单。
 import '../../../styles/base.css';
 import '../../../styles/tokens.css';
+// 公共组件：失败页的「关闭」钮由 core/ui 的 createButton 造出，走同一份按钮底子。
+import '../../../styles/components/buttons.css';
 import '../../../styles/windows/aux-window.css';
 import '../../../styles/windows/read-only.css';
 import {createButton} from '../../../core/ui/public.ts';

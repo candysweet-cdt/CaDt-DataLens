@@ -20,6 +20,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -69,6 +70,17 @@ func callerWindowName(ctx context.Context) string {
 		return w.Name()
 	}
 	return ""
+}
+
+// callerWindowIdentity 给调用方窗口实例一个进程内唯一键：窗口名在关闭后会被
+// NextName 复用（重开同名窗），只靠名字分不清旧窗口的迟到调用与新窗口；绑定 ctx
+// 携带真实 *WebviewWindow，用名字 + 窗口对象指针区分存活实例。
+func callerWindowIdentity(ctx context.Context) string {
+	w := callerWindow(ctx)
+	if w == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s#%p", w.Name(), w)
 }
 
 // stateForCaller 返回调用方窗口状态；无窗口上下文（测试/非绑定路径）回退到主窗口。

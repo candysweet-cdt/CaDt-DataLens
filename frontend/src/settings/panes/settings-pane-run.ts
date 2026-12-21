@@ -4,6 +4,7 @@
 import {RECIPES, SELF_TEST, configRowSubtitle, extOf} from '../../terminal/run.ts';
 import {createInput} from '../../core/ui/public.ts';
 import {newId} from '../../core/id.ts';
+import {registerSettingsCloseCheck, noteSettingsWrite} from '../../core/settings/close-settlement.ts';
 
 // 宿主注入面极宽，按 Dict 收窄逐字段访问。
 type Dict = Record<string, any>;
@@ -17,6 +18,7 @@ interface ProfileForm {
 }
 
 export function createSettingsPaneRun(deps: Dict) {
+registerSettingsCloseCheck('run-template', () => flushRunTemplateSave(deps));
 
 // 配置编辑器状态：null = 关闭；{id} = 编辑现有；{id: ''} = 新建
 let profileEditor: {id: string} | null = null;
@@ -267,6 +269,24 @@ function saveProfileEditor(form: ProfileForm): void {
 }
 
 let runTemplateSaveTimer = 0;
+let runTemplateDirty = false;
+
+function saveRunTemplate(deps: Dict): boolean {
+    noteSettingsWrite();
+    try { deps.applySettings(); return true; }
+    catch (error) { console.warn('保存命令模板失败', error); return false; }
+}
+
+// 退出预检：挂起的命令模板防抖立即落盘，不等 400ms；没有待落盘编辑时不写也不等待。
+// 上次失败时保留待保存标记，下次预检/输入会重试，不能因为定时器已清空就假装成功。
+function flushRunTemplateSave(deps: Dict): boolean {
+    if (!runTemplateSaveTimer && !runTemplateDirty) return true;
+    clearTimeout(runTemplateSaveTimer);
+    runTemplateSaveTimer = 0;
+    if (!saveRunTemplate(deps)) return false;
+    runTemplateDirty = false;
+    return true;
+}
 setupRunSettings();
 
 // 设置 → 运行：工作目录、未保存修改策略、首次确认与临时目录
@@ -342,8 +362,12 @@ function setupRunSettings(): void {
             if (!lang) return;
             if (!deps.settings.runConfigs || typeof deps.settings.runConfigs !== 'object') deps.settings.runConfigs = {};
             deps.settings.runConfigs[lang] = templateInput.value;
+            runTemplateDirty = true;
             clearTimeout(runTemplateSaveTimer);
-            runTemplateSaveTimer = setTimeout(deps.applySettings, 400);
+            runTemplateSaveTimer = setTimeout(() => {
+                runTemplateSaveTimer = 0;
+                if (saveRunTemplate(deps)) runTemplateDirty = false;
+            }, 400);
         });
     }
     if (selfTestLang) {

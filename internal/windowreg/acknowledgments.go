@@ -3,6 +3,7 @@ package windowreg
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -47,49 +48,102 @@ func (r *ReuseRequests) Resolve(id, status string) {
 	}
 }
 
-// GracefulQuit 只记录首次退出时的目标窗口；未知、重复或已超时的回执无效。
+// GracefulQuitTarget 是一轮最终退出确认等待的一个真实窗口实例。
+// Key 由宿主按窗口对象指针派生：同名窗关闭重开是新实例，隐藏复用仍是旧实例。
+type GracefulQuitTarget struct {
+	Name string
+	Key  string
+}
+
+// GracefulQuit 只记录当前退出轮的窗口实例；未知、重复、旧轮次或已超时的回执无效。
 type GracefulQuit struct {
 	MemoClose MemoCloseGate
 	mu        sync.Mutex
-	pending   map[string]struct{}
+	seq       uint64
+	round     string
+	pending   map[string]string // 窗口名 → 实例键
 	done      chan struct{}
 }
 
-// Begin 返回 false 表示已有退出流程。先登记再广播，不持锁调用宿主。
-func (q *GracefulQuit) Begin(names []string) bool {
+// Begin 开始一轮最终确认，返回本轮轮次标识。返回 ok=false 表示已有退出流程。
+// 先登记再广播，不持锁调用宿主。
+func (q *GracefulQuit) Begin(targets []GracefulQuitTarget) (string, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.done != nil {
+		return "", false
+	}
+	q.seq++
+	q.round = "quit-" + strconv.FormatUint(q.seq, 10)
+	q.done = make(chan struct{})
+	q.pending = make(map[string]string, len(targets))
+	for _, target := range targets {
+		if target.Name == "" {
+			continue
+		}
+		if _, dup := q.pending[target.Name]; dup {
+			continue
+		}
+		q.pending[target.Name] = target.Key
+	}
+	if len(q.pending) == 0 {
+		close(q.done)
+	}
+	return q.round, true
+}
+
+// Ack 只接受当前轮、目标窗口名且实例键一致的首个回执。
+func (q *GracefulQuit) Ack(round, name, key string) bool {
+	if round == "" || name == "" {
 		return false
 	}
-	q.done = make(chan struct{})
-	q.pending = make(map[string]struct{}, len(names))
-	for _, name := range names {
-		q.pending[name] = struct{}{}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.done == nil || q.round != round {
+		return false
 	}
+	targetKey, ok := q.pending[name]
+	if !ok || targetKey != key {
+		return false
+	}
+	delete(q.pending, name)
 	if len(q.pending) == 0 {
 		close(q.done)
 	}
 	return true
 }
 
-func (q *GracefulQuit) Ack(name string) {
-	if name == "" {
-		return
+// CurrentRound 返回当前活动退出轮次；无活动轮次时为空。
+func (q *GracefulQuit) CurrentRound() string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.done == nil {
+		return ""
+	}
+	return q.round
+}
+
+// Reset 仅结束匹配轮次（例如最终 ACK 已收齐但安装器启动失败，需要解冻并允许重试）。
+func (q *GracefulQuit) Reset(round string) bool {
+	if round == "" {
+		return false
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if _, ok := q.pending[name]; !ok {
-		return
+	if q.done == nil || q.round != round {
+		return false
 	}
-	delete(q.pending, name)
-	if len(q.pending) == 0 {
-		close(q.done)
-	}
+	q.done = nil
+	q.pending = nil
+	q.round = ""
+	return true
 }
 
-// Wait 等待全部目标确认，最迟 6 秒后让宿主继续原来的强制退出顺序。
-func (q *GracefulQuit) Wait() { q.wait(gracefulQuitBudget) }
+// Wait 等待全部目标确认，最迟 6 秒后取消本轮（不再强行退出）。
+func (q *GracefulQuit) Wait() bool { return q.wait(gracefulQuitBudget) }
+
+// WaitFor 供宿主测试注入短预算；生产沿用 6 秒口径，不延长超时。
+func (q *GracefulQuit) WaitFor(budget time.Duration) bool { return q.wait(budget) }
 
 func (q *GracefulQuit) wait(budget time.Duration) bool {
 	q.mu.Lock()
@@ -105,8 +159,19 @@ func (q *GracefulQuit) wait(budget time.Duration) bool {
 		return true
 	case <-timer.C:
 		q.mu.Lock()
+		defer q.mu.Unlock()
+		if q.done != done {
+			return false
+		}
+		// An ACK that raced with the deadline still wins; only an incomplete round resets.
+		select {
+		case <-done:
+			return true
+		default:
+		}
+		q.done = nil
 		q.pending = nil
-		q.mu.Unlock()
+		q.round = ""
 		return false
 	}
 }

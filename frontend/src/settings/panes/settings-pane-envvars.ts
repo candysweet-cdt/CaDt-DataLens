@@ -2,6 +2,7 @@
 // 从 writing-ui.js 拆出；deps.flash 由宿主注入。
 // 表单与按钮只经公共入口挂载，复用 settings 静态对话框 + 弹层栈。
 import {Button, IconButton, createCheckbox, createInput, createModal, type ModalShell} from '../../core/ui/public.ts';
+import {registerSettingsCloseCheck, noteSettingsWrite} from '../../core/settings/close-settlement.ts';
 
 type EnvVar = { name: string; value: string; description?: string; enabled?: boolean; };
 type EnvvarSnapshot = { encrypted: boolean; supported: boolean; vars: EnvVar[] };
@@ -15,6 +16,26 @@ type EnvvarPaneDeps = {
     openConfirmDialog: (msg: string, action: () => void, okLabel?: string, title?: string, variant?: string, options?: unknown) => void;
 };
 export function createSettingsPaneEnvvars(deps: EnvvarPaneDeps) {
+// 环境变量写入是真实异步后端写：在途要等，失败必须阻止退出静默放行；再次保存成功才清除失败态。
+let activeEnvWrite: Promise<void> | null = null;
+let envWriteFailed = false;
+const unregisterEnvClose = registerSettingsCloseCheck('settings-envvars', async () => {
+    const running = activeEnvWrite;
+    if (running) await running;
+    return activeEnvWrite === null && !envWriteFailed;
+});
+void unregisterEnvClose;
+function trackEnvWrite<T>(task: Promise<T>): Promise<T> {
+    noteSettingsWrite();
+    const tracked = task.then(
+        value => { envWriteFailed = false; return value; },
+        error => { envWriteFailed = true; throw error; },
+    );
+    const settled = tracked.then(() => undefined, () => undefined);
+    activeEnvWrite = settled;
+    void settled.then(() => { if (activeEnvWrite === settled) activeEnvWrite = null; });
+    return tracked;
+}
 
 const ENVVAR_NAME_RULE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const envVarState: { vars: EnvVar[]; encrypted: boolean; supported: boolean } = {vars: [], encrypted: false, supported: false};
@@ -185,12 +206,12 @@ function buildEnvVarRow(v: any) {
 }
 
 async function saveEnvVarsAll(vars: any) {
-    await deps.backend.SetEnvVars((vars || []).map((v: any) => ({
+    await trackEnvWrite(deps.backend.SetEnvVars((vars || []).map((v: any) => ({
         name: v.name,
         value: v.value,
         description: v.description || '',
         enabled: !!v.enabled,
-    })));
+    }))));
     await renderEnvVarsPane();
 }
 
@@ -281,7 +302,7 @@ async function saveEnvVarEditor() {
         : envVarState.vars.concat([entry]);
     const wasEditing = envEditorEditing;
     try {
-        await deps.backend.SetEnvVars(list);
+        await trackEnvWrite(deps.backend.SetEnvVars(list));
         closeEnvVarEditor();
         deps.flash((wasEditing ? '已保存环境变量：' : '已新增环境变量：') + name);
         await renderEnvVarsPane();
@@ -327,7 +348,7 @@ function setupEnvVarsSettings() {
     if (sel) {
         sel.addEventListener('change', async () => {
             try {
-                await deps.backend.SetEnvVarEncrypted(sel.value === 'encrypted');
+                await trackEnvWrite(deps.backend.SetEnvVarEncrypted(sel.value === 'encrypted'));
                 deps.flash(sel.value === 'encrypted' ? '已切换为 DPAPI 加密存储' : '已切换为明文存储');
             } catch (e) {
                 deps.flash('切换存储方式失败：' + e, true);

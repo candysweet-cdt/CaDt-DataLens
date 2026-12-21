@@ -6,6 +6,11 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -86,7 +91,7 @@ func (a *App) MinimizeToTray(ctx context.Context) bool {
 func (a *App) hideSettingsOnClose(st *windowState) bool {
 	a.settingsOpenMu.Lock()
 	defer a.settingsOpenMu.Unlock()
-	if a.quitRequested.Load() || a.teardownDone.Load() || systemShuttingDown() || a.winReg.CountMain() == 0 {
+	if a.settingsSaveReview.Active() || a.quitRequested.Load() || a.teardownDone.Load() || systemShuttingDown() || a.winReg.CountMain() == 0 {
 		return false
 	}
 	w := st.Window()
@@ -105,8 +110,11 @@ func (a *App) beforeCloseWindow(st *windowState) bool {
 		return false
 	}
 	mode := st.Startup().Mode
-	if mode == windowreg.ModeSettings && a.hideSettingsOnClose(st) {
-		return true
+	if mode == windowreg.ModeSettings && !st.ForceClosed() && !systemShuttingDown() {
+		// 审查期间不能把设置窗藏走：失败需要原窗可见可重试，成功则由收尾统一关闭。
+		if a.settingsSaveReview.Active() || a.hideSettingsOnClose(st) {
+			return true
+		}
 	}
 	// 截图遮罩收到关闭请求（Alt+F4）：按「取消截图」处理，窗口留着保活；强制关闭与应用退出
 	// 路径照常销毁。收起动作另起 goroutine——这里跑在 WindowClosing 钩子上，直接 Hide()
@@ -293,7 +301,7 @@ func (a *App) QuitApp() {
 // （幂等），不依赖最后一个窗口的钩子跑在前面。
 func (a *App) ForceQuitAll() {
 	if !a.lightHost().ReviewClose(nil, true) {
-		go a.runMemoReviewedClose(nil, true, a.forceQuitNow)
+		go a.runSettingsThenMemoClose(nil, true, func() bool { a.forceQuitNow(); return true })
 	}
 }
 
@@ -341,31 +349,154 @@ func (a *App) appQuitReasonSnapshot() appQuitReasons {
 	return r
 }
 
-// beginGracefulQuit preserves the old CLI transport. The sender has forwarded
-// the request, not obtained a guarantee that its target closed.
-func (a *App) beginGracefulQuit() {
+// beginGracefulQuit 保留旧方法名作为兼容入口，实际与 --quit 共用同一套设置/便签预检。
+func (a *App) beginGracefulQuit() { a.beginSettingsReviewedQuit() }
+
+// beginSettingsReviewedQuit 是用户显式 --quit 与更新器交接的入口：先设置与便签预检，
+// 再走原有 app-graceful-quit 收尾；最终 ACK 超时取消正常退出并可重试。
+func (a *App) beginSettingsReviewedQuit() {
 	if a.ctx == nil {
 		return
 	}
-	go a.runMemoReviewedClose(nil, true, a.finishGracefulQuit)
+	go a.runSettingsThenMemoClose(nil, true, a.finishGracefulQuit)
 }
 
-func (a *App) finishGracefulQuit() {
-	targets := a.winReg.List()
-	names := make([]string, 0, len(targets))
-	for _, st := range targets {
-		names = append(names, st.Name())
+// installUpdateAfterReview 把既有安装启动动作放到设置与便签联合预检成功、且最终
+// 退出确认（app-graceful-quit 全部窗口按轮次与实例回执）通过之后才启动。预检否决、
+// 最终确认超时或启动失败都不启动或解冻保留原窗并可重试；成功只交接一次，不再开
+// 第二轮确认。重复点击、延迟回调与 --quit 重入由 single-flight 与仍活动的票据挡住。
+func (a *App) installUpdateAfterReview(start func() error) error {
+	if start == nil {
+		return errors.New("缺少安装启动动作")
 	}
-	if !a.gracefulQuit.Begin(names) {
+	a.installMu.Lock()
+	if a.installLaunched || a.installHandoffActive {
+		a.installMu.Unlock()
+		return errors.New("安装程序正在启动或已启动，请勿重复操作")
+	}
+	if a.quitRequested.Load() {
+		a.installMu.Unlock()
+		return errors.New("应用正在退出，未启动安装程序")
+	}
+	a.installHandoffActive = true
+	a.installMu.Unlock()
+	clearActive := func() {
+		a.installMu.Lock()
+		a.installHandoffActive = false
+		a.installMu.Unlock()
+	}
+	hold, ok := a.prepareSettingsThenMemoHeld(nil, true)
+	if !ok {
+		clearActive()
+		return errors.New("设置或便签退出预检未通过，未启动安装程序")
+	}
+	delay := a.installQuitDelay
+	if delay <= 0 {
+		delay = 1200 * time.Millisecond
+	}
+	err := a.finishGracefulQuitHandoff(func() error {
+		if err := start(); err != nil {
+			return err
+		}
+		// 安装程序已启动；保留原延迟再收尾，但不再发起第二轮确认。
+		time.Sleep(delay)
+		return nil
+	})
+	if err != nil {
+		hold.cancelCanceled()
+		clearActive()
+		return err
+	}
+	hold.release()
+	a.installMu.Lock()
+	a.installLaunched = true
+	a.installHandoffActive = false
+	a.installMu.Unlock()
+	return nil
+}
+
+func (a *App) emitWindowEventTo(w *application.WebviewWindow, name string, data ...any) {
+	if a.closeEventSink != nil {
+		a.closeEventSink(w, name, data...)
 		return
 	}
-	if len(names) > 0 {
-		emitAppEvent("app-graceful-quit")
-		// Memo has already been saved and frozen. Keep the existing AI/other
-		// auxiliary window settlement budget and behavior.
-		a.gracefulQuit.Wait()
+	emitWindowEventTo(w, name, data...)
+}
+
+func (a *App) closeActivate(w *application.WebviewWindow) {
+	if a.closeFocusSink != nil {
+		a.closeFocusSink(w)
+		return
+	}
+	activateWindow(w)
+}
+
+// gracefulQuitKey 给退出确认一个按真实窗口实例派生的键：同名窗关闭重开是新实例，
+// 隐藏复用仍是同一实例。未挂载窗口（测试/准入占位）退回状态指针。
+func gracefulQuitKey(st *windowState) string {
+	if st == nil {
+		return ""
+	}
+	if w := st.Window(); w != nil {
+		return fmt.Sprintf("window:%p", w)
+	}
+	return fmt.Sprintf("state:%p", st)
+}
+
+func (a *App) emitAppEvent(name string, payload map[string]any) {
+	if a.appEventSink != nil {
+		a.appEventSink(name, payload)
+		return
+	}
+	emitAppEvent(name, payload)
+}
+
+func (a *App) finishGracefulQuit() bool {
+	return a.finishGracefulQuitHandoff(nil) == nil
+}
+
+// finishGracefulQuitHandoff 开始一轮最终退出确认：广播带轮次的 app-graceful-quit，
+// 等所有当前窗口实例按轮次回执；超时取消本轮并广播匹配的 canceled，不强行退出。
+// handoff 只在全部回执收齐后调用（应用内更新在此时才启动安装器），失败会撤销本轮、
+// 解冻窗口并返回错误以便重试。
+func (a *App) finishGracefulQuitHandoff(handoff func() error) error {
+	targets := a.winReg.List()
+	quitTargets := make([]windowreg.GracefulQuitTarget, 0, len(targets))
+	for _, st := range targets {
+		quitTargets = append(quitTargets, windowreg.GracefulQuitTarget{Name: st.Name(), Key: gracefulQuitKey(st)})
+	}
+	round, ok := a.gracefulQuit.Begin(quitTargets)
+	if !ok {
+		return errors.New("已有退出流程正在进行")
+	}
+	if len(quitTargets) > 0 {
+		a.emitAppEvent("app-graceful-quit", map[string]any{"round": round})
+		if a.closeTestHook != nil {
+			a.closeTestHook("graceful-quit-wait")
+		}
+		// Memo and settings prechecks already settled and remain frozen for the handoff.
+		// An ACK timeout cancels this normal exit instead of force-closing windows.
+		if !a.waitGracefulQuit() {
+			a.emitAppEvent("app-graceful-quit-canceled", map[string]any{"round": round})
+			return errors.New("等待窗口退出确认超时，已取消本次退出")
+		}
+	}
+	if handoff != nil {
+		if err := handoff(); err != nil {
+			a.gracefulQuit.Reset(round)
+			a.emitAppEvent("app-graceful-quit-canceled", map[string]any{"round": round})
+			return err
+		}
 	}
 	a.forceQuitNow()
+	return nil
+}
+
+func (a *App) waitGracefulQuit() bool {
+	if a.closeWaitBudget > 0 {
+		return a.gracefulQuit.WaitFor(a.closeWaitBudget)
+	}
+	return a.gracefulQuit.Wait()
 }
 
 func memoCloseParticipant(st *windowState) bool {
@@ -408,31 +539,89 @@ func (a *App) deferMemoWindowClose(st *windowState) bool {
 		return false
 	}
 	all := a.windowCloseScope(st).exitsApp
-	if len(a.memoCloseTargets(st, all)) == 0 {
+	if len(a.memoCloseTargets(st, all)) == 0 && len(a.settingsReviewTarget(st, all)) == 0 {
 		return false
 	}
-	go a.runMemoReviewedClose(st, all, func() { a.closeReviewedWindow(st) })
+	go a.runSettingsThenMemoClose(st, all, func() bool { a.closeReviewedWindow(st); return true })
 	return true
 }
 
-func (a *App) runMemoReviewedClose(st *windowState, all bool, finish func()) {
+func (a *App) runSettingsThenMemoClose(st *windowState, all bool, finish func() bool) {
 	if a.quitRequested.Load() {
 		return
 	}
-	release, ok := a.prepareMemoClose(st, all)
+	if !all && len(a.settingsReviewTarget(st, all)) == 0 {
+		a.runMemoReviewedClose(st, all, finish)
+		return
+	}
+	hold, ok := a.prepareSettingsThenMemoHeld(st, all)
 	if !ok {
 		return
 	}
-	defer release()
-	finish()
+	if finish() {
+		hold.release()
+		return
+	}
+	hold.cancelCanceled()
+}
+
+func (a *App) runMemoReviewedClose(st *windowState, all bool, finish func() bool) {
+	if a.quitRequested.Load() {
+		return
+	}
+	attempt, ok := a.beginMemoReview(st, all)
+	if !ok {
+		return
+	}
+	if finish() {
+		attempt.release()
+		return
+	}
+	attempt.allowDiscard = false
+	attempt.abort()
+}
+
+type memoCloseAttempt struct {
+	app          *App
+	st           *windowState
+	all          bool
+	targets      []*windowState
+	review       *windowreg.MemoCloseReview
+	allowDiscard bool
+	released     bool
+}
+
+func (m *memoCloseAttempt) release() {
+	if m == nil || m.released {
+		return
+	}
+	m.released = true
+	if m.review != nil {
+		m.app.gracefulQuit.MemoClose.End(m.review, false)
+	}
+}
+
+// abort 在释放本轮便签票据的同时，向仍然冻结的原窗口投递匹配的取消回执。
+func (m *memoCloseAttempt) abort() {
+	if m == nil || m.released {
+		return
+	}
+	m.released = true
+	if m.review == nil {
+		return
+	}
+	for _, target := range m.targets {
+		m.app.emitWindowEventTo(target.Window(), "memo-close-abort", m.review.ID)
+	}
+	m.app.gracefulQuit.MemoClose.End(m.review, m.allowDiscard)
 }
 
 // Hold successful participants frozen until the real closing callback; cancelled
 // attempts thaw all of them. No teardown or lease release happens before this gate.
-func (a *App) prepareMemoClose(st *windowState, all bool) (func(), bool) {
+func (a *App) beginMemoReview(st *windowState, all bool) (*memoCloseAttempt, bool) {
 	targets := a.memoCloseTargets(st, all)
 	if len(targets) == 0 && !all {
-		return func() {}, true
+		return &memoCloseAttempt{app: a, st: st, all: all}, true
 	}
 	var names []string
 	for _, candidate := range targets {
@@ -447,33 +636,497 @@ func (a *App) prepareMemoClose(st *windowState, all bool) (func(), bool) {
 	if !ok {
 		return nil, false
 	}
+	attempt := &memoCloseAttempt{app: a, st: st, all: all, targets: targets, review: review}
 	for _, target := range targets {
-		emitWindowEventTo(target.Window(), "memo-close-review", map[string]any{"id": review.ID, "canDiscard": target.Name() == single})
+		a.emitWindowEventTo(target.Window(), "memo-close-review", map[string]any{"id": review.ID, "canDiscard": target.Name() == single})
 	}
-	voted := gate.Wait(review)
-	// Recheck the membership and identity before committing the host action.
-	current := a.memoCloseTargets(st, all)
-	unchanged := len(targets) == len(current)
-	checked := make(map[*windowState]struct{}, len(targets))
-	for _, target := range targets {
+	voted := a.waitMemoReview(review)
+	if voted && a.memoAttemptUnchanged(attempt) {
+		return attempt, true
+	}
+	attempt.allowDiscard = !voted
+	attempt.abort()
+	return nil, false
+}
+
+func (a *App) memoAttemptUnchanged(attempt *memoCloseAttempt) bool {
+	current := a.memoCloseTargets(attempt.st, attempt.all)
+	if len(current) != len(attempt.targets) {
+		return false
+	}
+	checked := make(map[*windowState]struct{}, len(attempt.targets))
+	for _, target := range attempt.targets {
 		checked[target] = struct{}{}
 	}
 	for _, target := range current {
 		if _, ok := checked[target]; !ok {
-			unchanged = false
+			return false
 		}
 	}
-	if st != nil && !all && a.windowCloseScope(st).exitsApp {
-		unchanged = false // a single-window review cannot authorize a newly wider exit
+	if attempt.st != nil {
+		if a.winReg.Get(attempt.st.Name()) != attempt.st {
+			return false
+		}
+		if !attempt.all && a.windowCloseScope(attempt.st).exitsApp {
+			return false // a single-window review cannot authorize a newly wider exit
+		}
 	}
-	if voted && unchanged && (st == nil || a.winReg.Get(st.Name()) == st) {
-		return func() { gate.End(review, false) }, true
+	return true
+}
+
+func (a *App) prepareMemoClose(st *windowState, all bool) (func(), bool) {
+	attempt, ok := a.beginMemoReview(st, all)
+	if !ok {
+		return nil, false
 	}
-	gate.End(review, !voted)
+	return attempt.release, true
+}
+
+func (a *App) waitSettingsReview(review *windowreg.SettingsSaveReview[*windowState]) bool {
+	if a.closeWaitBudget > 0 {
+		return a.settingsSaveReview.WaitFor(review, a.closeWaitBudget)
+	}
+	return a.settingsSaveReview.Wait(review)
+}
+
+func (a *App) waitMemoReview(review *windowreg.MemoCloseReview) bool {
+	if a.closeWaitBudget > 0 {
+		return a.gracefulQuit.MemoClose.WaitFor(review, a.closeWaitBudget)
+	}
+	return a.gracefulQuit.MemoClose.Wait(review)
+}
+
+type settingsReviewTarget struct {
+	state      *windowState
+	window     *application.WebviewWindow
+	generation uint64
+	ledger     windowreg.SettingsCloseLedger
+}
+
+type settingsCloseTicket struct {
+	review  *windowreg.SettingsSaveReview[*windowState]
+	targets []*settingsReviewTarget
+	scope   windowCloseScope
+}
+
+type settingsMemoHold struct {
+	app      *App
+	ticket   *settingsCloseTicket
+	attempt  *memoCloseAttempt
+	released bool
+}
+
+func (h *settingsMemoHold) release() {
+	if h == nil || h.released {
+		return
+	}
+	h.released = true
+	if h.attempt != nil {
+		h.attempt.release()
+	}
+	if h.ticket != nil && h.app != nil {
+		h.app.endSettingsTicket(h.ticket)
+	}
+}
+
+// cancelCanceled 在预检通过后交接失败或最终 ACK 超时时撤销本轮冻结：
+// 原实例静默解冻，不把已保存的窗口误报为失败，也不抢焦点。
+func (h *settingsMemoHold) cancelCanceled() {
+	if h == nil || h.released {
+		return
+	}
+	h.released = true
+	if h.attempt != nil {
+		h.attempt.allowDiscard = false
+		h.attempt.abort()
+	}
+	if h.ticket != nil && h.app != nil {
+		h.app.finishSettingsAbortReason(h.ticket, "canceled")
+	}
+}
+
+func settingsCloseParticipant(st *windowState) bool {
+	return st != nil && st.Startup().Mode == windowreg.ModeSettings && !st.ForceClosed() && st.Window() != nil
+}
+
+func settingsLedgerMode(mode windowreg.Mode) bool {
+	return mode == windowreg.ModeSettings || mode == windowModeMain || mode == windowModeFloat
+}
+
+// settingsTargetEligible 判断窗口是否参与设置预检：设置窗、主窗与浮窗一律参与。
+// 即使页面曾确认 Present=false，之后仍可能新登记写入域而其上报失败/迟到；只有让所有
+// 设置域形态窗口参与预检，才能由本窗 settle() 覆盖新写。空闲窗 settle() 立即 true。
+func (a *App) settingsTargetEligible(st *windowState) bool {
+	if st == nil || st.ForceClosed() || st.Window() == nil {
+		return false
+	}
+	spec := st.Startup()
+	return settingsLedgerMode(spec.Mode)
+}
+
+func (a *App) settingsReviewTarget(st *windowState, all bool) []*windowState {
+	if !all {
+		if a.settingsTargetEligible(st) {
+			return []*windowState{st}
+		}
+		return nil
+	}
+	var out []*windowState
+	for _, candidate := range a.winReg.List() {
+		if a.settingsTargetEligible(candidate) {
+			out = append(out, candidate)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name() < out[j].Name() })
+	return out
+}
+
+func (a *App) captureSettingsTarget(st *windowState) *settingsReviewTarget {
+	if !a.settingsTargetEligible(st) {
+		return nil
+	}
+	spec := st.Startup()
+	window := st.Window()
+	if window == nil {
+		return nil
+	}
+	return &settingsReviewTarget{
+		state: st, window: window, generation: spec.SettingsGeneration,
+		ledger: st.SettingsLedger(),
+	}
+}
+
+// settingsTargetValid 复核窗口实例、设置代次和账本修订；任何参与者变化都使本轮不可提交。
+func (a *App) settingsTargetValid(target *settingsReviewTarget) bool {
+	if target == nil || target.state == nil || target.window == nil {
+		return false
+	}
+	st := target.state
+	if a.winReg.Get(st.Name()) != st || st.ForceClosed() || st.Window() != target.window {
+		return false
+	}
+	spec := st.Startup()
+	if !settingsLedgerMode(spec.Mode) {
+		return false
+	}
+	if spec.Mode == windowreg.ModeSettings && spec.SettingsGeneration != target.generation {
+		return false
+	}
+	// 账本指纹（代次 + 修订 + 是否存在登记）只要发生变化就说明页面重载、写入域修订
+	// 或登记状态变化，本轮不能提交；旧代次已被 State 拒绝，无法覆盖新代次。
+	return st.SettingsLedger() == target.ledger
+}
+
+// settingsTargetVoteable 在投票时校验窗口实例、设置代次与页面代次；同一页面在结算
+// 期间因真实写入推进的修订可以刷新到票据指纹（投票即确认本窗 settle 已看到它），
+// 但页面换代/重载仍拒绝，投票之后的任何修订变化由提交前复核拦截。
+func (a *App) settingsTargetVoteable(target *settingsReviewTarget) bool {
+	if target == nil || target.state == nil || target.window == nil {
+		return false
+	}
+	st := target.state
+	if a.winReg.Get(st.Name()) != st || st.ForceClosed() || st.Window() != target.window {
+		return false
+	}
+	spec := st.Startup()
+	if !settingsLedgerMode(spec.Mode) {
+		return false
+	}
+	if spec.Mode == windowreg.ModeSettings && spec.SettingsGeneration != target.generation {
+		return false
+	}
+	current := st.SettingsLedger()
+	return target.ledger.Generation == "" || current.Generation == target.ledger.Generation
+}
+
+func (a *App) settingsRosterMatches(ticket *settingsCloseTicket, st *windowState, all bool) bool {
+	if ticket == nil {
+		return false
+	}
+	current := a.settingsReviewTarget(st, all)
+	if len(current) != len(ticket.targets) {
+		return false
+	}
+	byState := make(map[*windowState]*settingsReviewTarget, len(ticket.targets))
+	for _, target := range ticket.targets {
+		byState[target.state] = target
+	}
+	for _, candidate := range current {
+		target := byState[candidate]
+		if target == nil || !a.settingsTargetValid(target) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) settingsTargetAliveSame(target *settingsReviewTarget) bool {
+	if target == nil || target.state == nil || target.window == nil || target.state.ForceClosed() {
+		return false
+	}
+	return a.winReg.Get(target.state.Name()) == target.state && target.state.Window() == target.window
+}
+
+func (a *App) closeScopeFor(st *windowState, all bool) windowCloseScope {
+	if st == nil {
+		return windowCloseScope{exitsApp: all, lastMain: all}
+	}
+	return a.windowCloseScope(st)
+}
+
+func (a *App) prepareSettingsClose(st *windowState, all bool) (*settingsCloseTicket, bool) {
+	scope := a.closeScopeFor(st, all)
+	a.settingsOpenMu.Lock()
+	states := a.settingsReviewTarget(st, all)
+	targets := make([]*settingsReviewTarget, 0, len(states))
+	owners := make([]*windowState, 0, len(states))
+	for _, candidate := range states {
+		target := a.captureSettingsTarget(candidate)
+		if target == nil {
+			continue
+		}
+		targets = append(targets, target)
+		owners = append(owners, candidate)
+	}
+	review, ok := a.settingsSaveReview.BeginOwners(owners)
+	if !ok {
+		a.settingsOpenMu.Unlock()
+		return nil, false
+	}
+	a.settingsOpenMu.Unlock()
+	ticket := &settingsCloseTicket{review: review, targets: targets, scope: scope}
+	a.setSettingsRound(ticket)
+	if len(targets) == 0 {
+		return ticket, true
+	}
 	for _, target := range targets {
-		emitWindowEventTo(target.Window(), "memo-close-abort", review.ID)
+		a.emitWindowEventTo(target.window, "settings-save-review", review.ID)
 	}
+	saved := a.waitSettingsReview(review)
+	if saved && a.settingsRosterMatches(ticket, st, all) {
+		return ticket, true
+	}
+	a.finishSettingsAbort(ticket, a.settingsAbortReasons(ticket, saved))
 	return nil, false
+}
+
+// settingsAbortReasons 只把明确失败（或超时未应答）的窗口标为需要唤起；已保存的其余
+// 冻结原实例只静默解冻，不抢焦点也不误报失败。
+func (a *App) settingsAbortReasons(ticket *settingsCloseTicket, saved bool) map[*windowState]string {
+	reasons := make(map[*windowState]string, len(ticket.targets))
+	failedOwner, hasFailed := a.settingsSaveReview.FailedOwner(ticket.review)
+	pending := a.settingsSaveReview.PendingOwners(ticket.review)
+	for _, target := range ticket.targets {
+		switch {
+		case hasFailed && target.state == failedOwner:
+			reasons[target.state] = "failed"
+		case hasFailed:
+			reasons[target.state] = "canceled"
+		case !saved && pending[target.state]:
+			reasons[target.state] = "timeout"
+		default:
+			reasons[target.state] = "canceled"
+		}
+	}
+	return reasons
+}
+
+// finishSettingsAbort 释放本轮设置票据并向原冻结实例发送匹配回执；只唤起真正失败的窗口。
+func (a *App) finishSettingsAbort(ticket *settingsCloseTicket, reasons map[*windowState]string) {
+	if ticket == nil {
+		return
+	}
+	if ticket.review != nil {
+		for _, target := range ticket.targets {
+			if target.window == nil {
+				continue
+			}
+			reason := reasons[target.state]
+			if reason == "" {
+				reason = "canceled"
+			}
+			a.emitWindowEventTo(target.window, "settings-save-abort", map[string]string{
+				"id":         ticket.review.ID,
+				"generation": strconv.FormatUint(target.generation, 10),
+				"reason":     reason,
+			})
+			if reason != "failed" && reason != "timeout" {
+				continue
+			}
+			if !a.settingsTargetAliveSame(target) {
+				continue
+			}
+			if target.state.Startup().Mode == windowreg.ModeSettings {
+				target.state.RevealSettingsAfterSaveFailure()
+			}
+			a.closeActivate(target.window)
+		}
+	}
+	a.endSettingsTicket(ticket)
+}
+
+func (a *App) finishSettingsAbortReason(ticket *settingsCloseTicket, reason string) {
+	if ticket == nil {
+		return
+	}
+	reasons := make(map[*windowState]string, len(ticket.targets))
+	for _, target := range ticket.targets {
+		reasons[target.state] = reason
+	}
+	a.finishSettingsAbort(ticket, reasons)
+}
+
+func (a *App) setSettingsRound(ticket *settingsCloseTicket) {
+	a.settingsRoundMu.Lock()
+	a.settingsRound = ticket
+	a.settingsRoundMu.Unlock()
+}
+
+func (a *App) endSettingsTicket(ticket *settingsCloseTicket) {
+	if ticket == nil {
+		return
+	}
+	a.settingsRoundMu.Lock()
+	if a.settingsRound == ticket {
+		a.settingsRound = nil
+	}
+	a.settingsRoundMu.Unlock()
+	if ticket.review != nil {
+		a.settingsSaveReview.End(ticket.review)
+	}
+}
+
+func (a *App) validateCloseCommit(st *windowState, all bool, ticket *settingsCloseTicket, attempt *memoCloseAttempt) bool {
+	if ticket == nil || attempt == nil {
+		return false
+	}
+	if !a.settingsRosterMatches(ticket, st, all) {
+		return false
+	}
+	if st != nil {
+		if a.winReg.Get(st.Name()) != st {
+			return false
+		}
+		if a.windowCloseScope(st) != ticket.scope {
+			return false
+		}
+	} else if !all {
+		return false
+	}
+	current := a.memoCloseTargets(st, all)
+	if len(current) != len(attempt.targets) {
+		return false
+	}
+	checked := make(map[*windowState]struct{}, len(attempt.targets))
+	for _, target := range attempt.targets {
+		checked[target] = struct{}{}
+	}
+	for _, target := range current {
+		if _, ok := checked[target]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) prepareSettingsThenMemoHeld(st *windowState, all bool) (*settingsMemoHold, bool) {
+	ticket, ok := a.prepareSettingsClose(st, all)
+	if !ok {
+		return nil, false
+	}
+	if a.closeTestHook != nil {
+		a.closeTestHook("after-settings-pass")
+	}
+	attempt, ok := a.beginMemoReview(st, all)
+	if !ok {
+		a.finishSettingsAbortReason(ticket, "canceled")
+		return nil, false
+	}
+	if a.closeTestHook != nil {
+		a.closeTestHook("after-memo-pass")
+	}
+	if !a.validateCloseCommit(st, all, ticket, attempt) {
+		attempt.allowDiscard = false
+		attempt.abort()
+		a.finishSettingsAbortReason(ticket, "canceled")
+		return nil, false
+	}
+	return &settingsMemoHold{app: a, ticket: ticket, attempt: attempt}, true
+}
+
+func (a *App) prepareSettingsThenMemo(st *windowState, all bool) (func(), bool) {
+	hold, ok := a.prepareSettingsThenMemoHeld(st, all)
+	if !ok {
+		return nil, false
+	}
+	return hold.release, true
+}
+
+// SettingsSaveVote 只接受本轮实际持有人窗口实例的 saved/failed 回执；
+// 核验窗口实例、设置代次与账本修订；不带路径、值或舍弃能力，旧 id/错窗/无 sender 全拒绝。
+func (a *App) SettingsSaveVote(ctx context.Context, id, status string) bool {
+	if status != "saved" && status != "failed" {
+		return false
+	}
+	w := callerWindow(ctx)
+	if w == nil {
+		return false
+	}
+	a.settingsRoundMu.Lock()
+	defer a.settingsRoundMu.Unlock()
+	ticket := a.settingsRound
+	if ticket == nil || ticket.review == nil || ticket.review.ID != id {
+		return false
+	}
+	var owner *settingsReviewTarget
+	for _, target := range ticket.targets {
+		if target.state == nil || target.window != w || target.state.Window() != w || target.state.Name() != w.Name() {
+			continue
+		}
+		if !a.settingsTargetVoteable(target) {
+			continue
+		}
+		owner = target
+		break
+	}
+	if owner == nil {
+		return false
+	}
+	// 投票即确认本窗 settle 已覆盖当前页面账本；之后的写入会继续推进修订并由提交前复核拒绝。
+	owner.ledger = owner.state.SettingsLedger()
+	return a.settingsSaveReview.Vote(owner.state, id, status == "saved")
+}
+
+func validSettingsLedgerGeneration(value string) bool {
+	if len(value) == 0 || len(value) > 128 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < 0x21 || value[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// SettingsCloseLedger 由真实窗口页面在设置结算账本建立或修订时上报；按调用方原生
+// 窗口实例归属，仅设置窗/主窗/浮窗可持有设置写入域，其他形态或无 sender 拒绝。
+func (a *App) SettingsCloseLedger(ctx context.Context, generation string, revision int, present bool) bool {
+	if revision < 0 || !validSettingsLedgerGeneration(generation) {
+		return false
+	}
+	w := callerWindow(ctx)
+	if w == nil || a.winReg == nil {
+		return false
+	}
+	st := a.winReg.Get(w.Name())
+	if st == nil || st.Window() != w || st.ForceClosed() {
+		return false
+	}
+	if !settingsLedgerMode(st.Startup().Mode) {
+		return false
+	}
+	return st.SetSettingsLedger(generation, uint64(revision), present)
 }
 
 // MemoCloseVote is scoped to the actual Wails caller; status cannot claim a
@@ -514,9 +1167,17 @@ func (a *App) MemoCloseVote(ctx context.Context, id, status string) bool {
 }
 
 // AppGracefulQuitAck 前端窗口结算完成后的确认（app-graceful-quit 处理器收尾时调用）；
-// 按窗口名去重，重复 ack 无害。
-func (a *App) AppGracefulQuitAck(ctx context.Context) {
-	a.gracefulQuit.Ack(callerWindowName(ctx))
+// 只接受本轮轮次且调用方是票据登记的真实窗口实例，迟到/重复/换实例回执无效。
+func (a *App) AppGracefulQuitAck(ctx context.Context, round string) {
+	w := callerWindow(ctx)
+	if w == nil || a.winReg == nil {
+		return
+	}
+	st := a.winReg.Get(w.Name())
+	if st == nil || st.Window() != w || st.ForceClosed() {
+		return
+	}
+	a.gracefulQuit.Ack(round, w.Name(), gracefulQuitKey(st))
 }
 
 // hideWindowsBeforeTeardown 退出收尾前先把全部窗口从屏幕上摘掉。
@@ -673,5 +1334,6 @@ func (a *App) pendingLightReview(st *windowState) bool {
 	if st.Startup().Mode != windowreg.ModeMain && st.Startup().Mode != windowreg.ModeLightEdit {
 		return false
 	}
-	return a.lightHost().ReviewClose(st, a.windowCloseScope(st).lastMain)
+	// 最后轻量编辑窗真正让整个应用退出时，也要把设置与便签纳入同一轮意见收集。
+	return a.lightHost().ReviewClose(st, a.windowCloseScope(st).exitsApp)
 }

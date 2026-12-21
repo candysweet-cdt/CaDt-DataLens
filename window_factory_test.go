@@ -128,6 +128,10 @@ func TestSettingsWindowEntry(t *testing.T) {
 			t.Fatalf("%s: URL=%q hidden=%v", tc.mode, opts.URL, opts.Hidden)
 		}
 	}
+	// 设置窗默认走旧入口，且与 windowreg 的编译期开关一致。
+	if windowreg.SettingsBootURL() != "/settings.html" || windowreg.UseStandaloneSettingsEntry() {
+		t.Fatalf("P5 默认必须保留旧设置入口：%q", windowreg.SettingsBootURL())
+	}
 }
 
 // 模拟 Wails 的一次性首帧处理，不需要打开桌面。先记录 runtime/事件分派，

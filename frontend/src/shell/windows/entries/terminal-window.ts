@@ -7,7 +7,9 @@ import {closeReasonsText} from '../window-close.ts';
 import {createTerminalSessions} from '../../../terminal/terminal-sessions.ts';
 import {termTheme, TERM_SHELL_LABELS} from '../../../terminal/session/terminal-appearance.ts';
 import '../../../styles/windows/terminal-window.css';
-import '../../../styles/windows/menu.css';
+// 公共组件：确认框外壳（.modal-mask / .dialog）与操作菜单（.ctx-menu）。
+import '../../../styles/components/dialogs.css';
+import '../../../styles/components/overlays.css';
 
 async function loadVendor(path: '/vendor/xterm/xterm.js' | '/vendor/xterm/addon-fit.js') {
     await new Promise<void>((accept, reject) => {

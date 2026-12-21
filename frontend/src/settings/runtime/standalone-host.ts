@@ -2,6 +2,8 @@
 import {createIconButton} from '../../core/ui/public.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {PER_WINDOW_LAYOUT_KEYS} from './settings-sync.ts';
+import {installSettingsSaveReview, newerGeneration, validSettingsGeneration, type SettingsSaveReviewDeps} from './settings-save-review.ts';
+import {settleSettingsForClose, settingsCloseFailureHint, noteSettingsWrite} from '../../core/settings/close-settlement.ts';
 
 type Route = {pane?: string; row?: string; workspace?: string; generation?: string};
 export const inSettingsWindow = () => document.body.classList.contains('settings-window');
@@ -23,16 +25,31 @@ export function serializeSettingsSnapshot(settings: Record<string, unknown>, sto
 }
 
 /** A failed shared-storage write must not be broadcast as a committed preference.
- * A later successful retry clears the failure. It never saves another window's layout. */
-export function createSnapshotWriter(save: () => void, onError: (message: string) => void) {
+ * A later successful retry clears the failure. It never saves another window's layout.
+ * remoteEcho：远程合并触发的镜像回写与权威保存内容一致，不计入本页新写（不推进账本）。 */
+export function createSnapshotWriter(save: () => void, onError: (message: string) => void,
+    remoteEcho?: () => boolean) {
     let failed = false;
-    return {
+    const writer = {
         write(): boolean {
+            if (!remoteEcho?.()) noteSettingsWrite();
             try { save(); failed = false; return true; }
             catch (error) { failed = true; onError('设置未保存，可重试：' + String(error)); return false; }
         },
+        // 退出预检：未失败即无在途写；失败时只重试当前内存值，不编造成功。
+        settle(): boolean { return failed ? writer.write() : true; },
         failed: () => failed,
     };
+    return writer;
+}
+
+// 快照已成功写入时无需任何等待；上次拒写只能在重试真正成功后解除。
+export function settleSnapshotForClose(writer: Pick<ReturnType<typeof createSnapshotWriter>, 'failed' | 'settle'>,
+    onRecovered: () => void): boolean {
+    const recovering = writer.failed();
+    if (!writer.settle()) return false;
+    if (recovering) onRecovered();
+    return true;
 }
 
 type HostDeps = {
@@ -40,6 +57,7 @@ type HostDeps = {
     onNavigate(fn: () => void): void;
     workspace(value: string): void;
     ownerGeneration?(value: string | undefined): void;
+    closeReview?: Pick<SettingsSaveReviewDeps, 'events' | 'vote'>;
     apply(): void;
     open(pane: string): void;
     locate(pane: string, row: HTMLElement): void;
@@ -61,7 +79,31 @@ export async function startStandaloneSettings(d: HostDeps): Promise<void> {
         }).observe(status, {childList: true, characterData: true, subtree: true});
     }
     // Delegate native dragging to Wails, not to the normal in-overlay dialog drag handler.
+    let navigating = false;
+    let latestGeneration = '';
+    function acceptOwnerGeneration(generation: unknown) {
+        if (!validSettingsGeneration(generation) ||
+            (latestGeneration && !newerGeneration(generation, latestGeneration))) return;
+        latestGeneration = generation;
+        d.ownerGeneration?.(generation);
+    }
     const dlg = document.querySelector<HTMLElement>('#dlg-settings');
+    if (d.closeReview && dlg) {
+        const priorInert = dlg.inert;
+        const closeReview = d.closeReview;
+        installSettingsSaveReview({
+            ...closeReview,
+            freeze: frozen => { dlg.inert = frozen || priorInert; },
+            settle: () => settleSettingsForClose(),
+            failureHint: () => settingsCloseFailureHint(),
+            resumeGeneration: generation => {
+                // Use the generation captured by the original Go abort, never a late read
+                // of a newly rebound owner. Normal navigation wins.
+                if (!navigating) acceptOwnerGeneration(generation);
+            },
+            notify: text => d.toast?.(text, true),
+        });
+    }
     const head = dlg?.querySelector<HTMLElement>('.dialog-head');
     if (head) {
         head.dataset.settingsCaption = 'true';
@@ -116,6 +158,7 @@ export async function startStandaloneSettings(d: HostDeps): Promise<void> {
     let epoch = 0, first = true;
     const navigate = async () => {
         const own = ++epoch;
+        navigating = true;
         d.ownerGeneration?.(undefined);
         const route = await d.getRoute().catch(error => {
             console.warn('读取设置页位置失败，打开通用设置', error);
@@ -123,7 +166,8 @@ export async function startStandaloneSettings(d: HostDeps): Promise<void> {
         });
         if (own !== epoch) return;
         d.workspace(route?.workspace || '');
-        d.ownerGeneration?.(route?.generation);
+        navigating = false;
+        acceptOwnerGeneration(route?.generation);
         if (first) {first = false; d.apply();}
         // Never interpolate renderer or CLI input into a CSS selector.
         const pane = Array.from(document.querySelectorAll<HTMLElement>('.snav-item[data-pane], .settings-pane[data-pane]'))

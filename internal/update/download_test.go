@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -232,6 +233,152 @@ func TestDownloadInstallerHTTPError(t *testing.T) {
 	defer srv.Close()
 	if err := downloadInstaller(context.Background(), srv.URL, filepath.Join(t.TempDir(), "x.exe"), "v1", nil); err == nil {
 		t.Fatal("HTTP 404 应当报错")
+	}
+}
+
+func seedDownloadedInstaller(t *testing.T, s *Service) string {
+	t.Helper()
+	dir := t.TempDir()
+	target := filepath.Join(dir, updateDirName, "v1.6.0", "CaDt-DataLens-amd64-installer.exe")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload := fakeInstallerPayload(minInstallerBytes + 4096)
+	if err := os.WriteFile(target, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.dl.mu.Lock()
+	s.dl.current = UpdateDownloadState{
+		State: UpdateStateDone, Version: "v1.6.0", FileName: filepath.Base(target),
+		Path: target, Received: int64(len(payload)), Total: int64(len(payload)), Percent: 100,
+	}
+	s.dl.mu.Unlock()
+	return target
+}
+
+func TestInstallUpdatePrecheckVetoNeverLaunchesInstaller(t *testing.T) {
+	hostCalls := 0
+	starts := 0
+	s := New(Deps{
+		Version: "v1.0.0",
+		InstallAfterReview: func(start func() error) error {
+			hostCalls++
+			return errors.New("预检未通过")
+		},
+		StartInstaller: func(path string) error { starts++; return nil },
+	})
+	target := seedDownloadedInstaller(t, s)
+	if err := s.InstallUpdate(); err == nil {
+		t.Fatal("veto from joint precheck reported launch success")
+	}
+	if hostCalls != 1 || starts != 0 {
+		t.Fatalf("veto launched installer: host=%d starts=%d", hostCalls, starts)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("downloaded package must be preserved for retry: %v", err)
+	}
+	if st := s.snapshot(); st.State != UpdateStateDone || st.Path != target {
+		t.Fatalf("veto changed download state: %+v", st)
+	}
+	// A later retry after the user fixes settings can still run the host review.
+	s.deps.InstallAfterReview = func(start func() error) error { return start() }
+	if err := s.InstallUpdate(); err != nil {
+		t.Fatalf("retry after veto failed: %v", err)
+	}
+	if starts != 1 {
+		t.Fatalf("retry launch count = %d, want 1", starts)
+	}
+}
+
+func TestInstallUpdateLaunchesExactlyOnceAndBlocksDuplicateClicks(t *testing.T) {
+	hostCalls := 0
+	starts := 0
+	s := New(Deps{
+		Version: "v1.0.0",
+		InstallAfterReview: func(start func() error) error {
+			hostCalls++
+			return start()
+		},
+		StartInstaller: func(path string) error { starts++; return nil },
+	})
+	seedDownloadedInstaller(t, s)
+	if err := s.InstallUpdate(); err != nil {
+		t.Fatalf("first install launch failed: %v", err)
+	}
+	if hostCalls != 1 || starts != 1 {
+		t.Fatalf("unexpected first launch counts: host=%d starts=%d", hostCalls, starts)
+	}
+	if err := s.InstallUpdate(); err == nil {
+		t.Fatal("duplicate click accepted a second launch")
+	}
+	if hostCalls != 1 || starts != 1 {
+		t.Fatalf("duplicate click re-entered host precheck or launcher: host=%d starts=%d", hostCalls, starts)
+	}
+}
+
+func TestInstallUpdateStartFailureKeepsPackageAndAllowsRecovery(t *testing.T) {
+	hostCalls := 0
+	starts := 0
+	failFirst := true
+	s := New(Deps{
+		Version: "v1.0.0",
+		InstallAfterReview: func(start func() error) error {
+			hostCalls++
+			return start()
+		},
+		StartInstaller: func(path string) error {
+			starts++
+			if failFirst {
+				failFirst = false
+				return errors.New("synthetic launcher denied")
+			}
+			return nil
+		},
+	})
+	target := seedDownloadedInstaller(t, s)
+	if err := s.InstallUpdate(); err == nil || !strings.Contains(err.Error(), "启动安装程序失败") {
+		t.Fatalf("launcher failure not surfaced: %v", err)
+	}
+	if hostCalls != 1 || starts != 1 {
+		t.Fatalf("launcher failure counts: host=%d starts=%d", hostCalls, starts)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("failed launch removed downloaded package: %v", err)
+	}
+	if err := s.InstallUpdate(); err != nil {
+		t.Fatalf("retry after failed launch was not allowed: %v", err)
+	}
+	if hostCalls != 2 || starts != 2 {
+		t.Fatalf("retry counts: host=%d starts=%d", hostCalls, starts)
+	}
+	if err := s.InstallUpdate(); err == nil {
+		t.Fatal("successful launch was not protected against repeated start")
+	}
+	if hostCalls != 2 || starts != 2 {
+		t.Fatalf("post-success duplicate changed counts: host=%d starts=%d", hostCalls, starts)
+	}
+}
+
+func TestInstallUpdateHostSuccessWithoutCallingStartIsRejected(t *testing.T) {
+	starts := 0
+	s := New(Deps{
+		Version:            "v1.0.0",
+		InstallAfterReview: func(start func() error) error { return nil },
+		StartInstaller:     func(path string) error { starts++; return nil },
+	})
+	seedDownloadedInstaller(t, s)
+	if err := s.InstallUpdate(); err == nil {
+		t.Fatal("host returning nil without invoking start was treated as launched")
+	}
+	if starts != 0 || s.dl.installing {
+		t.Fatalf("invalid host result leaked state: starts=%d installing=%v", starts, s.dl.installing)
+	}
+	s.deps.InstallAfterReview = nil
+	if err := s.InstallUpdate(); err == nil {
+		t.Fatal("missing host review callback attempted a direct launch")
+	}
+	if starts != 0 {
+		t.Fatal("missing host review callback launched installer")
 	}
 }
 

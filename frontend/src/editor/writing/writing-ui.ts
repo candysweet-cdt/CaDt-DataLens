@@ -10,6 +10,8 @@ import {initPluginRuntime, loadPlugins} from '../../plugin/plugins.ts';
 import {isPluginViewMode, pluginViewLabel, pluginViewOptions, pluginViewUnavailable} from '../../plugin/registries/plugin-viewers.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {aceModeFor, formats} from '../../core/formats.ts';
+import {LANG_DEFS, ENCODINGS, CONVERT_ENCODINGS, INDENTS, EOLS} from '../../core/lang-defs.ts';
+import {viewOptionsFor as coreViewOptionsFor, isSvgDoc, isHtmlDoc} from '../../core/view-options.ts';
 import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '../../core/render/markdown.ts';
 
 import {createWritingMode} from './writing-mode.ts';
@@ -107,51 +109,11 @@ export function createWritingUI(deps: WritingUIDeps) {
 
 
 
-const LANG_DEFS = [
-    {id: 'python', name: 'Python', tools: [{id: 'python', name: '解释器'}, {id: 'pip', name: 'pip', optional: true}], pkgs: [{id: 'env', label: '当前环境'}]},
-    {id: 'node', name: 'Node.js', tools: [{id: 'node', name: 'Node'}, {id: 'npm', name: 'npm'}, {id: 'pnpm', name: 'pnpm', optional: true}, {id: 'yarn', name: 'yarn', optional: true}], pkgs: [{id: 'global', label: '全局（npm -g）'}, {id: 'project', label: '项目（node_modules）'}]},
-    {id: 'go', name: 'Go', tools: [{id: 'go', name: 'Go 工具链'}], pkgs: [{id: 'project', label: '项目依赖（go.mod）'}]},
-    {id: 'java', name: 'Java', tools: [{id: 'java', name: 'JDK'}, {id: 'maven', name: 'Maven', optional: true}, {id: 'gradle', name: 'Gradle', optional: true}]},
-    {id: 'c', name: 'C', tools: [{id: 'c', name: '编译器（gcc / clang）'}, {id: 'cmake', name: 'CMake', optional: true}]},
-    {id: 'cpp', name: 'C++', tools: [{id: 'cpp', name: '编译器（g++）'}, {id: 'cmake', name: 'CMake', optional: true}]},
-    {id: 'rust', name: 'Rust', tools: [{id: 'rust', name: 'rustc'}, {id: 'cargo', name: 'cargo'}]},
-    {id: 'php', name: 'PHP', tools: [{id: 'php', name: 'PHP'}, {id: 'composer', name: 'Composer', optional: true}]},
-    {id: 'ruby', name: 'Ruby', tools: [{id: 'ruby', name: 'Ruby'}, {id: 'gem', name: 'gem'}]},
-    {id: 'lua', name: 'Lua', tools: [{id: 'lua', name: 'Lua'}]},
-];
+// LANG_DEFS / ENCODINGS / CONVERT_ENCODINGS / INDENTS / EOLS 与视图下拉（VIEWS 族 / baseViewOptionsFor /
+// viewOptionsFor）的唯一来源已下沉 core/lang-defs.ts 与 core/view-options.ts：P5 独立设置候选共用同一份，
+// 不允许再复制第二份表。本文件只保留插件视图注入的委托包装。
 
-// 命名运行配置：存的是「参数 + 命令模板 + 语言」预设，选中时载入到当前语言，
-// 不是运行时的另一套分支——面板里看到的仍然是这次真正会用的值。
-
-const ENCODINGS = [['auto', '自动'], ['utf-8', 'UTF-8'], ['gbk', 'GBK'], ['gb18030', 'GB18030'], ['iso-8859-1', 'ISO-8859-1'], ['us-ascii', 'US-ASCII']];
-const CONVERT_ENCODINGS = [['utf-8', 'UTF-8'], ['gbk', 'GBK'], ['gb18030', 'GB18030'], ['iso-8859-1', 'ISO-8859-1'], ['us-ascii', 'US-ASCII']];
-const INDENTS = [['2', '2 空格'], ['4', '4 空格'], ['tab', 'Tab']];
-const EOLS = [['follow', '跟随原文件'], ['lf', 'LF'], ['crlf', 'CRLF']];
-const VIEWS = [['tree', '树视图'], ['code', '代码视图'], ['text', '文本视图']];
-const PATCH_VIEWS = [['patch', '补丁视图'], ['code', '代码视图'], ['text', '文本视图']];
-const CSV_VIEWS = [['table', '表格视图'], ['sql', 'SQL 查询'], ['tree', '树视图'], ['text', '文本视图']];
-const JSONL_VIEWS = [['tree', '树视图'], ['code', '代码视图'], ['text', '文本视图'], ['sql', 'SQL 查询']];
-const MARKDOWN_VIEWS = [['md-live', '即时编辑'], ['split', '分屏'], ['preview', '预览'], ['code', '代码视图'], ['text', '文本视图']];
-const HTML_VIEWS = [['split', '分屏'], ['preview', '预览'], ['code', '代码视图'], ['text', '文本视图']];
-const IMAGE_VIEWS = [['image', '图片视图'], ['binary', '二进制视图'], ['text', '文本视图']];
-const VIDEO_VIEWS = [['video', '视频视图'], ['binary', '二进制视图'], ['text', '文本视图']];
-const AUDIO_VIEWS = [['audio', '音频视图'], ['binary', '二进制视图'], ['text', '文本视图']];
-const DOCUMENT_VIEWS = [['document', '文档视图'], ['binary', '二进制视图'], ['text', '文本视图']];
-const PDF_VIEWS = [['pdf', 'PDF 视图'], ['binary', '二进制视图'], ['text', '文本视图']];
-const MODEL_VIEWS = [['model', '3D 视图'], ['binary', '二进制视图'], ['text', '文本视图']];
-const BINARY_VIEWS = [['binary', '二进制视图'], ['text', '文本视图']];
-const SVG_VIEWS = [['split', '分屏'], ['render', '渲染视图'], ['tree', '树视图'], ['code', '代码视图'], ['text', '文本视图']];
-
-// ===== 文档类型判定与分屏可用性 =====
-function isSvgDoc(doc: any) {
-    return !!(doc && /\.svg$/i.test(doc.name || ''));
-}
-
-function isHtmlDoc(doc: any) {
-    return !!(doc && /\.(html?|xhtml)$/i.test(doc.name || ''));
-}
-
-// 分屏种类：markdown / svg / html；其他格式暂不支持
+// 分屏种类：markdown / svg / html；其他格式暂不支持（isSvgDoc / isHtmlDoc 来自 core/view-options.ts）
 function splitKindFor(doc: any) {
     if (!doc || !doc.format) return '';
     if (doc.format.preview) return 'markdown';
@@ -166,39 +128,10 @@ function canSplitDoc(doc: any) {
 const CSV_ROW_NUM_WIDTH = 44;
 const CSV_COL_MIN_WIDTH = 56;
 
-// 工具栏（标签条右侧图标）只显示的视图；分屏 / 文本仍留在底部工具栏的完整视图菜单里
-const SVG_TOOLBAR_MODES = ['render', 'tree', 'code'];
-const MARKDOWN_TOOLBAR_MODES = ['md-live', 'preview', 'code'];
-
 // ===== 视图下拉选项 =====
-function viewOptionsFor(fmt: any, doc: any, opts?: { toolbar?: boolean }) {
-    // 视图型虚拟文档（浏览器 / 终端 / 便签 …）没有文件视图：连插件视图也不给。
-    // 文本型虚拟文档（计划 / 差异 / 只读文档）**不**屏蔽——.md 计划文档该有预览选项。
-    if (suppressesViewOptions(doc)) return [];
-    let base = baseViewOptionsFor(fmt, doc);
-    if (opts && opts.toolbar) {
-        if (isSvgDoc(doc)) base = base.filter(([m]: any) => SVG_TOOLBAR_MODES.indexOf(m) !== -1);
-        else if (fmt && fmt.id === 'markdown') base = base.filter(([m]: any) => MARKDOWN_TOOLBAR_MODES.indexOf(m) !== -1);
-    }
-    const extra = pluginViewOptions(fmt, doc);
-    return extra.length ? base.concat(extra) : base;
-}
-
-function baseViewOptionsFor(fmt: any, doc: any) {
-    if (fmt && fmt.image) return IMAGE_VIEWS;
-    if (fmt && fmt.video) return VIDEO_VIEWS;
-    if (fmt && fmt.audio) return AUDIO_VIEWS;
-    if (fmt && fmt.document) return DOCUMENT_VIEWS;
-    if (fmt && fmt.pdf) return PDF_VIEWS;
-    if (fmt && fmt.model) return MODEL_VIEWS;
-    if (fmt && fmt.id === 'bytes') return BINARY_VIEWS;
-    if (isHtmlDoc(doc)) return HTML_VIEWS;
-    if (fmt && fmt.id === 'markdown') return MARKDOWN_VIEWS;
-    if (isSvgDoc(doc)) return SVG_VIEWS;
-    if (fmt && fmt.id === 'jsonl') return JSONL_VIEWS;
-    if (fmt && fmt.patch) return PATCH_VIEWS;
-    return fmt && (fmt.table || fmt.id === 'csv') ? CSV_VIEWS : VIEWS;
-}
+// 委托包装：基础视图表在 core/view-options.ts，这里只补插件注册的文件视图。
+const viewOptionsFor = (fmt: any, doc: any, opts?: { toolbar?: boolean }) =>
+    coreViewOptionsFor(fmt, doc, {...opts, extraViews: pluginViewOptions});
 
 function isSqlSupportedDoc(doc: any) {
     const id = doc && doc.format && doc.format.id;

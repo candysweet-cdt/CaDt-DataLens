@@ -67,10 +67,11 @@ type UpdateDownloadState struct {
 
 // downloadState 是 Service 上的下载状态（字段在 service.go 的 Service 里声明）。
 type downloadState struct {
-	mu       sync.Mutex
-	current  UpdateDownloadState
-	cancel   context.CancelFunc
-	inflight bool
+	mu         sync.Mutex
+	current    UpdateDownloadState
+	cancel     context.CancelFunc
+	inflight   bool
+	installing bool // 安装交接进行中或已成功启动；阻止重复点击/延迟回调再次启动
 }
 
 func (s *Service) logf(level, format string, args ...any) {
@@ -223,29 +224,77 @@ func (s *Service) runDownload(ctx context.Context, cancel context.CancelFunc, ra
 	s.logf("info", "更新下载完成：%s（%d 字节）", target, size)
 }
 
-// installUpdate 启动已下载的安装程序，随后请宿主优雅退出（Deps.RequestQuit）：
-// 用户点「下载并安装」就是要一路装下去——程序自己先退出，安装向导不必再反过来
-// 请求本程序关闭（NSIS 侧 ensure_app_closed 仍保留，兜住用户直接双击安装包的情况）。
+// installUpdate 校验已下载安装包，并由宿主在同一套设置/便签退出预检成功且提交前
+// 复核通过后启动安装程序。预检否决/超时不调用 start；启动失败保留已下载包可重试；
+// 成功启动一次后同一 Service 不再重复启动。
 func (s *Service) installUpdate() error {
-	st := s.snapshot()
+	s.dl.mu.Lock()
+	if s.dl.installing {
+		s.dl.mu.Unlock()
+		return errors.New("安装程序正在启动或已启动，请勿重复操作")
+	}
+	st := s.dl.current
 	if st.State != UpdateStateDone || strings.TrimSpace(st.Path) == "" {
+		s.dl.mu.Unlock()
 		return errors.New("还没有下载完成的安装包")
 	}
 	if !isInstallerFile(st.Path) {
+		s.dl.mu.Unlock()
 		return errors.New("安装包校验失败，请重新下载")
 	}
-	cmd := installerCommand(st.Path)
+	handler := s.deps.InstallAfterReview
+	if handler == nil {
+		s.dl.mu.Unlock()
+		return errors.New("当前宿主未接入退出预检，未启动安装程序")
+	}
+	path := st.Path
+	s.dl.installing = true
+	s.dl.mu.Unlock()
+
+	launched := false
+	start := func() error {
+		if launched {
+			return errors.New("安装程序已启动")
+		}
+		if !isInstallerFile(path) {
+			return errors.New("安装包校验失败，请重新下载")
+		}
+		launch := s.deps.StartInstaller
+		if launch == nil {
+			launch = startInstallerProcess
+		}
+		if err := launch(path); err != nil {
+			return fmt.Errorf("启动安装程序失败：%w", err)
+		}
+		launched = true
+		s.logf("info", "已启动更新安装程序：%s", path)
+		return nil
+	}
+	if err := handler(start); err != nil {
+		s.dl.mu.Lock()
+		if !launched {
+			s.dl.installing = false
+		}
+		s.dl.mu.Unlock()
+		return err
+	}
+	if !launched {
+		s.dl.mu.Lock()
+		s.dl.installing = false
+		s.dl.mu.Unlock()
+		return errors.New("退出预检未执行安装启动")
+	}
+	return nil
+}
+
+// startInstallerProcess 启动安装程序并回收子进程句柄；安装程序是独立进程，
+// 父进程退出后继续运行。
+func startInstallerProcess(path string) error {
+	cmd := installerCommand(path)
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("启动安装程序失败：%w", err)
+		return err
 	}
-	// 回收子进程句柄（安装程序是独立进程，父进程退出后继续跑）。
 	go func() { _ = cmd.Wait() }()
-	s.logf("info", "已启动更新安装程序：%s", st.Path)
-	if s.deps.RequestQuit != nil {
-		// 给安装程序一点时间起来（解包 UAC/首屏），再让本程序结算退出；
-		// 太早退出的话安装包可能还没拿到前台焦点，向导会闪在后面。
-		time.AfterFunc(1200*time.Millisecond, s.deps.RequestQuit)
-	}
 	return nil
 }
 

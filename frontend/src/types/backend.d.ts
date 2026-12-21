@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，565 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，587 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 354 / 含 unknown 211 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 360 / 含 unknown 227 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -231,7 +231,7 @@ export interface Backend {
     ActivityPath(): Promise<string>;
     ActivityRead(queryJSON: string): Promise<string>;
     AddPluginFromFolder(): Promise<PluginInfo | null>;
-    AppGracefulQuitAck(): Promise<void>;
+    AppGracefulQuitAck(round: string): Promise<void>;
     /** @go AppServiceList() → ([]appservices.Status) // 待补: Status */
     AppServiceList(): Promise<unknown[]>;
     AppServiceLogs(id: string): Promise<string[]>;
@@ -439,11 +439,16 @@ export interface Backend {
     GetWindowHarness(): Promise<boolean>;
     /** @go GitBranchesFor(dir string, includeRemote bool) → (*GitBranchesResult, error) // 待补: GitBranchesResult */
     GitBranchesFor(dir: string, includeRemote: boolean): Promise<unknown>;
+    GitChangedPathsFor(dir: string): Promise<string[]>;
     GitCheckoutBranch(dir: string, name: string, remote: boolean): Promise<GitOperationResult | null>;
     GitCheckoutRefFor(dir: string, ref: string): Promise<GitOperationResult | null>;
     GitCloneRepository(url: string, target: string): Promise<GitOperationResult | null>;
+    /** @go GitCommitAndPushToFor(ctx context.Context, token string, dir string, message string, paths []string, remote string, branch string) → (*gitinfo.GitRepoExecResult, error) // 待补: GitRepoExecResult */
+    GitCommitAndPushToFor(token: string, dir: string, message: string, paths: string[], remote: string, branch: string): Promise<unknown>;
     /** @go GitCommitChanges(dir string, message string, paths []string, amend bool, push bool) → (*GitCommitResult, error) // 待补: GitCommitResult */
     GitCommitChanges(dir: string, message: string, paths: string[], amend: boolean, push: boolean): Promise<unknown>;
+    /** @go GitCommitOnlyFor(ctx context.Context, token string, dir string, message string, paths []string) → (*gitinfo.GitRepoExecResult, error) // 待补: GitRepoExecResult */
+    GitCommitOnlyFor(token: string, dir: string, message: string, paths: string[]): Promise<unknown>;
     GitCreateBranch(dir: string, name: string): Promise<GitOperationResult | null>;
     /** @go GitDiffFor(dir string, path string) → (*GitDiffResult, error) // 待补: GitDiffResult */
     GitDiffFor(dir: string, path: string): Promise<unknown>;
@@ -469,9 +474,14 @@ export interface Backend {
     /** @go GitLineMarksFor(dir string, path string, content string) → (*GitLineMarks, error) // 待补: GitLineMarks */
     GitLineMarksFor(dir: string, path: string, content: string): Promise<unknown>;
     GitPatchID(diffText: string): Promise<string>;
+    /** @go GitPrepareRepoExec(ctx context.Context, grant gitinfo.RepoPlanGrant) → (string, error) // 待补: RepoPlanGrant */
+    GitPrepareRepoExec(grant: unknown): Promise<string>;
     GitPullFor(dir: string): Promise<GitOperationResult | null>;
     GitPushFor(dir: string): Promise<GitOperationResult | null>;
+    /** @go GitPushToFor(ctx context.Context, token string, dir string, remote string, branch string) → (*gitinfo.GitRepoExecResult, error) // 待补: GitRepoExecResult */
+    GitPushToFor(token: string, dir: string, remote: string, branch: string): Promise<unknown>;
     GitRecentLogFor(dir: string, limit: number): Promise<string>;
+    GitRemoteBranchHead(token: string, dir: string, remote: string, branch: string): Promise<string>;
     GitRepoRootFor(dir: string): Promise<string>;
     GitRollbackFor(dir: string, paths: string[], untracked: string[]): Promise<void>;
     /** @go GitStatusFor(dir string) → (*GitTreeStatus, error) // 待补: GitTreeStatus */
@@ -564,11 +574,11 @@ export interface Backend {
     /** @go MemoLeaseStatus(scope string, workspace string) → (LeaseStatus, error) // 待补: LeaseStatus */
     MemoLeaseStatus(scope: string, workspace: string): Promise<unknown>;
     MemoLoad(scope: string, workspace: string): Promise<string>;
-    /** @go MemoSave(scope string, workspace string, doc string, baseMtimeMs int64) → (SaveResult) // 待补: SaveResult */
+    /** @go MemoSave(ctx context.Context, scope string, workspace string, doc string, baseMtimeMs int64) → (SaveResult) // 待补: SaveResult */
     MemoSave(scope: string, workspace: string, doc: string, baseMtimeMs: number): Promise<unknown>;
     MemoSaveImage(scope: string, workspace: string, dataURL: string): Promise<string>;
     MemoUnwatch(scope: string, workspace: string): Promise<void>;
-    MemoWatch(scope: string, workspace: string): Promise<void>;
+    MemoWatch(scope: string, workspace: string): Promise<string>;
     MinimizeToTray(): Promise<boolean>;
     MoveEntry(src: string, destDir: string, newName: string): Promise<string>;
     NotifyAttention(beep: boolean): Promise<void>;
@@ -742,7 +752,9 @@ export interface Backend {
     SetSingleFileLaunchMode(mode: string): Promise<void>;
     SetWindowBg(r: number, g: number, b: number): Promise<void>;
     SetWindowCollapsed(collapsed: boolean): Promise<void>;
+    SettingsCloseLedger(generation: string, revision: number, present: boolean): Promise<boolean>;
     SettingsDirectoryReceipt(id: string, stage: string): Promise<boolean>;
+    SettingsSaveVote(id: string, status: string): Promise<boolean>;
     ShowInFolder(path: string): Promise<void>;
     ShowOpenFileDialog(title: string, filter: string): Promise<string>;
     ShowSaveFileDialog(title: string, defaultName: string, filter: string): Promise<string>;
@@ -846,9 +858,33 @@ export interface Backend {
     WipeGuardSnapshotRestore(ws: string, name: string): Promise<string>;
     /** @go WipeGuardStatus(ws string) → (ModeInfo) // 待补: ModeInfo */
     WipeGuardStatus(ws: string): Promise<unknown>;
+    /** @go WorkspaceApplyDataMove(ctx context.Context, ticket string) → (workspaceprofile.Profile, error) // 待补: Profile */
+    WorkspaceApplyDataMove(ticket: string): Promise<unknown>;
+    /** @go WorkspaceApplyImport(ctx context.Context, ticket string) → (workspaceprofile.DataImportResult, error) // 待补: DataImportResult */
+    WorkspaceApplyImport(ticket: string): Promise<unknown>;
+    /** @go WorkspaceApplyRestoreData(ctx context.Context, ticket string, draft workspaceprofile.SaveRequest) → (workspaceprofile.DataImportResult, error) // 待补: SaveRequest, DataImportResult */
+    WorkspaceApplyRestoreData(ticket: string, draft: unknown): Promise<unknown>;
     /** @go WorkspaceBrowseFolder(ctx context.Context, ref workspaceprofile.Reference, revision int, limit int) → (workspaceprofile.BrowsePage, error) // 待补: Reference, BrowsePage */
     WorkspaceBrowseFolder(ref: unknown, revision: number, limit: number): Promise<unknown>;
+    WorkspaceCancelDataMove(ticket: string): Promise<void>;
+    WorkspaceChooseDataMove(ticket: string, decision: string): Promise<void>;
+    /** @go WorkspaceDataDelete(ctx context.Context, key string) → (workspaceprofile.DataDeleteResult, error) // 待补: DataDeleteResult */
+    WorkspaceDataDelete(key: string): Promise<unknown>;
+    /** @go WorkspaceDataOverview(ctx context.Context) → (workspaceprofile.WorkspaceDataOverview, error) // 待补: WorkspaceDataOverview */
+    WorkspaceDataOverview(): Promise<unknown>;
+    /** @go WorkspaceDataRoots(ctx context.Context, workspace string) → (workspaceprofile.DataRoots, error) // 待补: DataRoots */
+    WorkspaceDataRoots(workspace: string): Promise<unknown>;
+    /** @go WorkspaceDiscoverData(ctx context.Context, workspace string) → ([]workspaceprofile.RetiredDataCandidate, error) // 待补: RetiredDataCandidate */
+    WorkspaceDiscoverData(workspace: string): Promise<unknown[]>;
     WorkspaceMarkOpened(dir: string): Promise<boolean>;
+    /** @go WorkspacePrepareDataMove(ctx context.Context, id string, revision int, location string) → (workspaceprofile.DataMovePreview, error) // 待补: DataMovePreview */
+    WorkspacePrepareDataMove(id: string, revision: number, location: string): Promise<unknown>;
+    /** @go WorkspacePrepareImport(ctx context.Context, targetID string, targetRevision int, sourceKind string, sourceID string) → (workspaceprofile.DataImportPreview, error) // 待补: DataImportPreview */
+    WorkspacePrepareImport(targetID: string, targetRevision: number, sourceKind: string, sourceID: string): Promise<unknown>;
+    /** @go WorkspacePrepareProfileDataMove(ctx context.Context, draft workspaceprofile.SaveRequest, location string) → (workspaceprofile.DataMovePreview, error) // 待补: SaveRequest, DataMovePreview */
+    WorkspacePrepareProfileDataMove(draft: unknown, location: string): Promise<unknown>;
+    /** @go WorkspacePrepareRestoreData(ctx context.Context, draft workspaceprofile.SaveRequest, sourceKind string, sourceID string, relink bool) → (workspaceprofile.DataImportPreview, error) // 待补: SaveRequest, DataImportPreview */
+    WorkspacePrepareRestoreData(draft: unknown, sourceKind: string, sourceID: string, relink: boolean): Promise<unknown>;
     /** @go WorkspacePreviewFile(ctx context.Context, ref workspaceprofile.Reference, revision int, limit int) → (workspaceprofile.MemberText, error) // 待补: Reference, MemberText */
     WorkspacePreviewFile(ref: unknown, revision: number, limit: number): Promise<unknown>;
     /** @go WorkspaceProfiles(ctx context.Context) → ([]workspaceprofile.Profile, error) // 待补: Profile */
@@ -858,6 +894,8 @@ export interface Backend {
     WorkspaceRepoOwnership(workspaceId: string, revision: number): Promise<unknown>;
     /** @go WorkspaceSaveProfile(ctx context.Context, draft workspaceprofile.SaveRequest) → (workspaceprofile.Profile, error) // 待补: SaveRequest, Profile */
     WorkspaceSaveProfile(draft: unknown): Promise<unknown>;
+    /** @go WorkspaceSaveProfileWithDataMove(ctx context.Context, draft workspaceprofile.SaveRequest, ticket string) → (workspaceprofile.Profile, error) // 待补: SaveRequest, Profile */
+    WorkspaceSaveProfileWithDataMove(draft: unknown, ticket: string): Promise<unknown>;
     /** @go WorkspaceSearchLiteral(ctx context.Context, request workspaceprofile.WorkspaceSearchRequest) → (workspaceprofile.WorkspaceSearchReply, error) // 待补: WorkspaceSearchRequest, WorkspaceSearchReply */
     WorkspaceSearchLiteral(request: unknown): Promise<unknown>;
     /** @go WorkspaceWatchMembers(ctx context.Context, epoch int, requests []workspaceprofile.WatchRequest) → ([]string) // 待补: WatchRequest */

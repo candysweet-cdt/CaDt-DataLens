@@ -12,6 +12,7 @@
 //   不在这里偷偷补逻辑。
 import { bindAutoStart } from './autostart-control.ts';
 import {createSelect} from '../../core/ui/public.ts';
+import {registerSettingsCloseCheck, noteSettingsWrite} from '../../core/settings/close-settlement.ts';
 
 export interface SettingsBindingsDeps {
     els: any;
@@ -135,16 +136,33 @@ export function bindSettingsControls(deps: SettingsBindingsDeps): void {
         else deps.hideBanner();
     });
     if (els.developerMode) {
+        // 开发者模式是真实异步后端写：在途要等，失败不能静默放行退出；再次切换成功即清除失败态。
+        let developerWrite: Promise<void> | null = null;
+        let developerWriteFailed = false;
+        const unregisterDeveloperClose = registerSettingsCloseCheck('settings-developer-mode', async () => {
+            const running = developerWrite;
+            if (running) await running;
+            return !developerWrite && !developerWriteFailed;
+        });
+        void unregisterDeveloperClose;
         els.developerMode.addEventListener('change', async () => {
             const value = els.developerMode.checked;
             deps.setDeveloperMode(value);
             deps.syncDevConsoleVisibility();
-            try {
-                if (deps.backend.SetDeveloperMode) await deps.backend.SetDeveloperMode(value);
-                deps.logFrontend('info', '开发者模式已' + (value ? '开启' : '关闭'));
-            } catch (e) {
-                deps.flash('保存开发者模式失败：' + e, true);
-            }
+            const write = (async () => {
+                noteSettingsWrite();
+                try {
+                    if (deps.backend.SetDeveloperMode) await deps.backend.SetDeveloperMode(value);
+                    developerWriteFailed = false;
+                    deps.logFrontend('info', '开发者模式已' + (value ? '开启' : '关闭'));
+                } catch (e) {
+                    developerWriteFailed = true;
+                    deps.flash('保存开发者模式失败：' + e, true);
+                }
+            })();
+            developerWrite = write;
+            try { await write; }
+            finally { if (developerWrite === write) developerWrite = null; }
         });
     }
     if (els.openLogs) {
@@ -276,6 +294,15 @@ function bindSingleFileLaunch({els, backend, flash}: SettingsBindingsDeps) {
     });
     host.replaceChildren(element);
     let revision=0, writing=false, saved='full';
+    let activeWrite: Promise<void> | null = null;
+    let writeFailed = false;
+    // 退出预检：真实异步后端写（Go config.json，不是本窗设置快照）在途要等，失败未重试成功不放行。
+    const unregisterLaunchClose = registerSettingsCloseCheck('settings-single-file-launch', async () => {
+        const running = activeWrite;
+        if (running) await running;
+        return !activeWrite && !writeFailed;
+    });
+    void unregisterLaunchClose;
     async function refresh() {
         if (writing || !host.isConnected) return;
         const id=++revision;
@@ -294,16 +321,24 @@ function bindSingleFileLaunch({els, backend, flash}: SettingsBindingsDeps) {
         const mode=control.value==='light' ? 'light':'full';
         writing=true;
         control.disabled=true;
-        try {
-            await backend.SetSingleFileLaunchMode(mode);
-            saved=mode;
-        } catch(e) {
-            flash('单文件打开方式未保存：'+e,true);
-        } finally {
-            writing=false;
-            control.disabled=false;
-            setValue(saved);
-        }
+        const write=(async()=>{
+            noteSettingsWrite();
+            try {
+                await backend.SetSingleFileLaunchMode(mode);
+                saved=mode;
+                writeFailed=false;
+            } catch(e) {
+                writeFailed=true;
+                flash('单文件打开方式未保存：'+e,true);
+            } finally {
+                writing=false;
+                control.disabled=false;
+                setValue(saved);
+            }
+        })();
+        activeWrite=write;
+        try { await write; }
+        finally { if (activeWrite === write) activeWrite = null; }
     });
     window.addEventListener('focus',refresh);
     void refresh();

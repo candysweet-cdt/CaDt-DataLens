@@ -7,7 +7,7 @@ import {toPosixPath} from '../../../core/path-key.ts';
 import {createPreviewWindowView, pickPreviewKind} from '../../../editor/views/preview-window-view.ts';
 import {buildAuxWindowHead} from '../aux-window-head.ts';
 
-launchReadOnlyWindow('实时预览', async ({backend, lifetime}, close) => {
+launchReadOnlyWindow('实时预览', async ({backend, lifetime, rt}, close) => {
     const info = await backend.GetStartupPreview();
     const path = info?.path;
     if (typeof path !== 'string' || !path.trim()) throw Error('未收到预览文件路径');
@@ -26,7 +26,12 @@ launchReadOnlyWindow('实时预览', async ({backend, lifetime}, close) => {
     });
     const container = document.createElement('main');
     container.className = 'aux-window-body';
-    const view = createPreviewWindowView({backend, path, kind, container});
+    const view = createPreviewWindowView({
+        backend, path, kind, container,
+        openExternalUrl: (url: string) => {
+            if (rt && typeof rt.BrowserOpenURL === 'function') rt.BrowserOpenURL(url);
+        },
+    });
     lifetime.add(view.dispose);
     document.body.append(head, container);
     view.mount();

@@ -29,7 +29,7 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 	}
 	var state *windowState
 	if !a.gracefulQuit.MemoClose.AdmitWriter(func() {
-		if !a.quitRequested.Load() {
+		if !a.quitRequested.Load() && !a.settingsSaveReview.Active() {
 			state = a.winReg.AddMemoWriter(spec)
 		}
 	}) || state == nil {
@@ -226,6 +226,10 @@ func windowOptionsFor(spec windowSpec, initialRect windowgeom.Rect, hasInitialRe
 		opts.URL = "/preview.html"
 	case windowreg.ModeDiff:
 		opts.URL = "/diff.html"
+	case windowreg.ModeMemo:
+		if windowreg.UseStandaloneMemoEntry() {
+			opts.URL = "/memo.html"
+		}
 	case windowreg.ModeMonitor:
 		if windowreg.UseStandaloneMonitorEntry() {
 			opts.URL = "/monitor.html"
@@ -235,7 +239,7 @@ func windowOptionsFor(spec windowSpec, initialRect windowgeom.Rect, hasInitialRe
 	case windowreg.ModeDebug:
 		opts.URL = "/debug-console.html"
 	case windowreg.ModeSettings:
-		opts.URL = "/settings.html"
+		opts.URL = windowreg.SettingsBootURL()
 	case windowreg.ModeCapture:
 		opts.URL = "/capture.html"
 	}

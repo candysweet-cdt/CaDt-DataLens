@@ -24,6 +24,7 @@ type AuxWindowModesDeps = {
     openConfirmDialog: (...args: any[]) => void;
     prepareImagePayload: (source: any, opts: any) => Promise<any>;
     docs: any[];
+    memoConverters?: any;
 };
 export function createAuxWindowModes(deps: AuxWindowModesDeps) {
     // 辅助窗的轻提示：没有状态栏，走底部浮动条（自管超时，不进弹层栈）。
@@ -101,6 +102,7 @@ export function createAuxWindowModes(deps: AuxWindowModesDeps) {
             get openConfirmDialog() { return deps.openConfirmDialog; },
             get prepareImagePayload() { return deps.prepareImagePayload; },
             normalizeTermText,
+            memoConverters: deps.memoConverters,
             initialScope: () => scope,
         });
         memoView.createMemoView({memo: true});
@@ -239,6 +241,9 @@ export function createAuxWindowModes(deps: AuxWindowModesDeps) {
             path,
             kind: pickPreviewKind(path),
             container: host,
+            openExternalUrl: (url: string) => {
+                if (deps.rt && typeof deps.rt.BrowserOpenURL === 'function') deps.rt.BrowserOpenURL(url);
+            },
         });
         view.mount();
         window.addEventListener('pagehide', () => view.dispose(), {once: true});

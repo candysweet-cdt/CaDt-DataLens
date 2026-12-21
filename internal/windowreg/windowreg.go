@@ -105,8 +105,13 @@ type State[W any] struct {
 	// location.reload）时不能被 windowReady 重新弹出（审查 P2-4）。
 	shownOnce      bool
 	settingsHidden bool
-	initialGeom    windowgeom.Rect
-	hasInitialGeom bool
+	// 前端设置结算账本：页面代次 + 检查集合修订 + 是否持有设置写入域。
+	// 换代重置修订；同代修订必须单调递增，拒绝迟到的旧上报。
+	settingsLedgerGeneration string
+	settingsLedgerRevision   uint64
+	settingsLedgerPresent    bool
+	initialGeom              windowgeom.Rect
+	hasInitialGeom           bool
 }
 
 // Name 返回窗口名（唯一键，同时是 v3 事件的 sender）。
@@ -179,6 +184,118 @@ func (s *State[W]) SettingsHidden() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.settingsHidden
+}
+
+// SetSettingsLedger records this page's settings-close ledger fingerprint.
+// A new page generation resets the revision; within one generation revisions
+// must not regress and a present/absent flip requires a newer revision.
+func (s *State[W]) SetSettingsLedger(generation string, revision uint64, present bool) bool {
+	if generation == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.settingsLedgerGeneration != "" && compareSettingsGeneration(generation, s.settingsLedgerGeneration) < 0 {
+		return false
+	}
+	if generation == s.settingsLedgerGeneration {
+		if revision < s.settingsLedgerRevision {
+			return false
+		}
+		if revision == s.settingsLedgerRevision {
+			return present == s.settingsLedgerPresent
+		}
+	}
+	s.settingsLedgerGeneration = generation
+	s.settingsLedgerRevision = revision
+	s.settingsLedgerPresent = present
+	return true
+}
+
+// compareSettingsGeneration orders page generations without assuming a fixed format.
+// Digit runs compare numerically (so page-10 follows page-9) and the rest lexically.
+// Frontend generations use a fixed-width timestamp prefix, so reloads stay monotonic.
+func compareSettingsGeneration(a, b string) int {
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		if isASCIIDigit(a[i]) && isASCIIDigit(b[j]) {
+			ai := i
+			for ai < len(a) && a[ai] == '0' {
+				ai++
+			}
+			ae := ai
+			for ae < len(a) && isASCIIDigit(a[ae]) {
+				ae++
+			}
+			bi := j
+			for bi < len(b) && b[bi] == '0' {
+				bi++
+			}
+			be := bi
+			for be < len(b) && isASCIIDigit(b[be]) {
+				be++
+			}
+			if ae-ai != be-bi {
+				if ae-ai < be-bi {
+					return -1
+				}
+				return 1
+			}
+			for k := 0; k < ae-ai; k++ {
+				if a[ai+k] != b[bi+k] {
+					if a[ai+k] < b[bi+k] {
+						return -1
+					}
+					return 1
+				}
+			}
+			for i < len(a) && isASCIIDigit(a[i]) {
+				i++
+			}
+			for j < len(b) && isASCIIDigit(b[j]) {
+				j++
+			}
+			continue
+		}
+		if a[i] != b[j] {
+			if a[i] < b[j] {
+				return -1
+			}
+			return 1
+		}
+		i++
+		j++
+	}
+	switch {
+	case i < len(a):
+		return 1
+	case j < len(b):
+		return -1
+	default:
+		return 0
+	}
+}
+
+func isASCIIDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+func (s *State[W]) SettingsLedger() SettingsCloseLedger {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return SettingsCloseLedger{
+		Generation: s.settingsLedgerGeneration,
+		Revision:   s.settingsLedgerRevision,
+		Present:    s.settingsLedgerPresent,
+	}
+}
+
+// RevealSettingsAfterSaveFailure 只把原设置窗重新显示，不换路由也不推进代次：
+// 使用 SetSettingsRoute 会作废失败修订与定位行；隐藏恢复与失败保留共用同一实例代次。
+func (s *State[W]) RevealSettingsAfterSaveFailure() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.spec.Mode == ModeSettings {
+		s.settingsHidden = false
+	}
 }
 
 // SetSettingsRoute 在唤醒时一起替换来源窗口、工作区、页面和定位行。

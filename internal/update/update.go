@@ -61,10 +61,13 @@ type Deps struct {
 	Emit func(name string, payload any)
 	// Logf 诊断日志（根壳注入 writeAppLog）。
 	Logf func(level, format string, args ...any)
-	// RequestQuit 请求本程序优雅退出（根壳注入 App.beginGracefulQuit）。
-	// installUpdate 拉起安装程序后延迟调用它：退出时机归窗口侧（先结算 AI 回合），
-	// 引擎只负责「启动安装程序 → 请宿主退出」这两步。
-	RequestQuit func()
+	// InstallAfterReview 在宿主完成设置与便签联合退出预检、提交前复核通过后调用；
+	// 安装启动动作只能在该回调内通过 start 执行，宿主保持冻结到交接完成。
+	// 预检否决或超时返回错误且不调用 start；启动失败返回错误并允许重试。
+	InstallAfterReview func(start func() error) error
+	// StartInstaller 启动已校验的安装程序（默认使用 installerCommand；测试注入假启动器）。
+	// 必须是已下载安装包路径对应的实际启动动作，不得设置隐藏窗口标志。
+	StartInstaller func(path string) error
 }
 
 // check 读取 Gitee 最新 Release，并与当前编译版本比较。

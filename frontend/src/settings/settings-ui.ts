@@ -4,7 +4,8 @@
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构。
 // 对话框族、行式下拉、设置搜索已拆到同目录兄弟模块，经 Object.create 委托同一 deps。
 import {refreshAutoStartOnOpen} from './runtime/autostart-control.ts';
-import {createSnapshotWriter, inSettingsWindow, rowTarget, serializeSettingsSnapshot} from './runtime/standalone-host.ts';
+import {createSnapshotWriter, inSettingsWindow, rowTarget, serializeSettingsSnapshot, settleSnapshotForClose} from './runtime/standalone-host.ts';
+import {registerSettingsCloseCheck} from '../core/settings/close-settlement.ts';
 import {createActivityLog} from '../core/activity-log.ts';
 import {iconSvg} from '../core/icons.ts';
 import {kvGetJson} from '../core/kv-store.ts';
@@ -28,6 +29,7 @@ import {renderEditorShortcutsTable} from '../core/editor-keybindings.ts';
 import {SCROLL_STYLES} from '../core/scroll-styles.ts';
 import {keymap} from '../core/keymap.ts';
 import {createRemoteSettingsSync} from './runtime/settings-sync.ts';
+import {createTrackedBackendWrite} from './runtime/settings-mode-sync.ts';
 import {requestExternalVoiceConfig} from './panes/settings-pane-external-tools.ts';
 import {createVoiceInputSettings} from './panes/voice-input-settings.ts';
 // 插件中心已迁为应用页面：openSettings('plugins', …) 的深链要先把目标段压进页面入口队列。
@@ -327,10 +329,15 @@ let lastSettingsSnapshot: Record<string, unknown> | null = null;
 // 点侧边栏图标只属于当前窗口，不该镜像到别的窗口。
 // 用 payload 携带完整快照而非只靠 localStorage——WebView2 多窗口是否共享 localStorage 未强依赖，
 // 双保险：payload 到达后也顺手写回本窗口 localStorage，供方案 C（打开设置重读）兜底。
-const snapshotWriter = createSnapshotWriter(saveCurrentSettings, msg => deps.notify.flash(msg, true));
+const snapshotWriter = createSnapshotWriter(saveCurrentSettings, msg => deps.notify.flash(msg, true),
+    () => isApplyingRemote());
+// 正常退出前验证设置快照：上次拒写只在重试真正成功后放行，成功时补发 settings-changed。
+registerSettingsCloseCheck('settings-snapshot', () => settleSnapshotForClose(snapshotWriter, broadcastSettings));
 const {applyRemoteSettings, isApplying} = createRemoteSettingsSync(() => deps.settings.value, () => {
     applySettings(); // applySettings saves once; a remote write never re-broadcasts.
 });
+// 远程合并期间 applySettings 的快照回写是权威保存的镜像，不计入本页新写（见 snapshotWriter）。
+let isApplyingRemote = isApplying;
 
 /** @param {Record<string, unknown> | null} prev @param {Record<string, unknown>} next @returns {Array<{key: string, from: unknown, to: unknown}>} */
 function diffSettingsForLog(prev: Record<string, unknown> | null, next: Record<string, unknown>): Array<{ key: string; from: unknown; to: unknown; }> {
@@ -374,44 +381,41 @@ function getFormatSettings(id: string): SettingsUiFormatSettings {
 
 
 let syncedOpenMode: string | null = null;
+// 后端偏好键（config.json）：打开方式 / 关闭行为按值串行写、失败可见并可重试，纳入退出预检。
+// 首次只看基线；连续改值追最后一次期望值；旧请求失败不影响新值；空闲预检不写。
+const openModeSync = createTrackedBackendWrite<string>({
+    name: 'settings-open-mode',
+    label: '打开方式设置',
+    normalize: (value) => value,
+    write: (value) => (deps.backend && deps.backend.SetOpenMode ? deps.backend.SetOpenMode(value) : undefined),
+    flash: (message, isError) => deps.notify.flash(message, isError),
+});
+const closeActionSync = createTrackedBackendWrite<'exit' | 'ask' | 'tray'>({
+    name: 'settings-close-action',
+    label: '关闭行为设置',
+    normalize: (value) => value,
+    write: (value) => (deps.backend && deps.backend.SetCloseAction ? deps.backend.SetCloseAction(value) : undefined),
+    flash: (message, isError) => deps.notify.flash(message, isError),
+});
 // ===== 主题与代码样式 =====
 /** @param {string | null} value */
 function setSyncedOpenMode(value: string | null) {
     syncedOpenMode = value;
+    if (value !== null) openModeSync.seed(value);
 }
 
 function syncOpenMode() {
-    if (syncedOpenMode === null) {
-        syncedOpenMode = deps.settings.value.openMode;
-        return;
-    }
-    if (syncedOpenMode === deps.settings.value.openMode) return;
-    syncedOpenMode = deps.settings.value.openMode;
-    if (deps.backend && deps.backend.SetOpenMode) {
-        try {
-            deps.backend.SetOpenMode(deps.settings.value.openMode);
-        } catch (e) {}
-    }
+    const value = deps.settings.value.openMode;
+    syncedOpenMode = value;
+    openModeSync.sync(value);
 }
 
 // 关闭行为（ask / exit / tray）：判定在后端 beforeClose，所以每次变化都要推过去落盘。
 // 首次 applySettings 只记快照不推送——启动时后端已从 config.json 读到同一个值。
-
-let syncedCloseAction: string | null = null;
 function syncCloseAction() {
     const raw = deps.settings.value.closeAction;
     const value = raw === 'tray' || raw === 'ask' ? raw : 'exit';
-    if (syncedCloseAction === null) {
-        syncedCloseAction = value;
-        return;
-    }
-    if (syncedCloseAction === value) return;
-    syncedCloseAction = value;
-    if (deps.backend && deps.backend.SetCloseAction) {
-        try {
-            deps.backend.SetCloseAction(value);
-        } catch (e) {}
-    }
+    closeActionSync.sync(value);
 }
 
 

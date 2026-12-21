@@ -10,6 +10,7 @@ import {createInput, createSwitch} from '../../core/ui/public.ts';
 import {formatBytes} from '../../core/humanize.ts';
 import {el} from '../../core/dom.ts';
 import {legacyPathKey} from '../../core/path-key.ts';
+import {trackDestructiveOperation} from '../../core/settings/close-settlement.ts';
 import type {ConfirmDialogFn} from '../../types/dialogs.d';
 
 // ---- 纯函数（测试见 test/settings/settings-pane-wipeguard.test.ts）----
@@ -118,9 +119,12 @@ export function createSettingsPaneWipeguard(deps: WipeguardPaneDeps) {
         return Object.assign(wipeGuardDefaults(), s.wipeGuard);
     }
 
-    async function persistSettings() {
+    async function persistSettings(patch?: Record<string, unknown>) {
         const s = settingsObj();
-        s.wipeGuard = settingsOf();
+        // settingsOf() 返回的是副本；把本次修改合并进副本后再写回，否则修改会被旧值覆盖。
+        const next = settingsOf();
+        if (patch) Object.assign(next, patch);
+        s.wipeGuard = next;
         if (typeof deps.applySettings === 'function') deps.applySettings();
         if (deps.syncConfig) await deps.syncConfig(); // 推给 Go（WipeGuardConfigure）
     }
@@ -162,8 +166,7 @@ export function createSettingsPaneWipeguard(deps: WipeguardPaneDeps) {
             holder.appendChild(createSwitch({
                 checked: st[key],
                 onChange: async () => {
-                    st[key] = !st[key];
-                    await persistSettings();
+                    await persistSettings({[key]: !st[key]});
                     await renderSection();
                 },
             }).element);
@@ -189,8 +192,7 @@ export function createSettingsPaneWipeguard(deps: WipeguardPaneDeps) {
                 rootInput.element.value = st.backupRoot;
                 return;
             }
-            st.backupRoot = String(rootInput.element.value || '').trim();
-            await persistSettings();
+            await persistSettings({backupRoot: String(rootInput.element.value || '').trim()});
             if (verdict.severity === 'warn' && deps.flash) deps.flash(verdict.reason, 'warn');
             await renderSection();
         });
@@ -218,8 +220,12 @@ export function createSettingsPaneWipeguard(deps: WipeguardPaneDeps) {
             deps.confirmAction && deps.confirmAction(
                 '清空全部备份与快照？当前文件不受影响，但将失去对事故的恢复能力。',
                 async () => {
-                    await backendObj().WipeGuardClear();
-                    if (deps.flash) deps.flash('备份已清空');
+                    try {
+                        await trackDestructiveOperation('清空工作区备份', () => backendObj().WipeGuardClear());
+                        if (deps.flash) deps.flash('备份已清空');
+                    } catch (e) {
+                        if (deps.flash) deps.flash('清空失败：' + ((e as Error)?.message || e), 'error');
+                    }
                     await renderSection();
                 }, '清空', '清空备份', 'danger');
         });
@@ -255,7 +261,7 @@ export function createSettingsPaneWipeguard(deps: WipeguardPaneDeps) {
                         `把「${group.rel}」还原到 ${formatBackupTime(group.latest.at)} 的内容？会覆盖当前文件。`,
                         async () => {
                             try {
-                                await backendObj().WipeGuardRestore(group.latest.id, root);
+                                await trackDestructiveOperation('还原文件备份', () => backendObj().WipeGuardRestore(group.latest.id, root));
                                 if (deps.flash) deps.flash('已还原：' + group.rel);
                             } catch (e) {
                                 if (deps.flash) deps.flash('还原失败：' + ((e as Error)?.message || e), 'error');
@@ -295,7 +301,7 @@ export function createSettingsPaneWipeguard(deps: WipeguardPaneDeps) {
                         `把快照 ${snap.name} 的内容写回工作区？会覆盖同名文件的当前内容（不删除快照之后新建的文件）。`,
                         async () => {
                             try {
-                                await backendObj().WipeGuardSnapshotRestore(root, snap.name);
+                                await trackDestructiveOperation('还原工作区快照', () => backendObj().WipeGuardSnapshotRestore(root, snap.name));
                                 if (deps.flash) deps.flash('快照已还原：' + snap.name);
                             } catch (e) {
                                 if (deps.flash) deps.flash('还原失败：' + ((e as Error)?.message || e), 'error');

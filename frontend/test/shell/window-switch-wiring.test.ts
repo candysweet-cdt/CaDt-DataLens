@@ -152,7 +152,7 @@ test('全局退出：保存、会话收尾独立等待，局部失败也应答�
     } as Pick<Window, 'setInterval' | 'clearInterval'>;
     installWindowShutdown({
         lifetime, clock,
-        backend: {AppGracefulQuitAck: () => log.push('ack'), SetAIRunning: v => log.push('active:' + v)},
+        backend: {AppGracefulQuitAck: (round: string) => log.push('ack:' + round), SetAIRunning: v => log.push('active:' + v)},
         flushCsvCellEditor() { log.push('csv'); throw Error('模拟提交失败'); },
         flushMemo: () => new Promise<void>(resolve => { save = resolve; }),
         panel: () => ({hasActiveTurn: () => running,
@@ -161,20 +161,20 @@ test('全局退出：保存、会话收尾独立等待，局部失败也应答�
     bridge.onApp('app-graceful-quit', () => log.push('peer'));
     poll(); poll(); running = false; poll();
     win.dispatchEvent(Object.assign(new Event('pagehide'), {persisted: true}));
-    emit('app-graceful-quit', null);
-    emit('app-graceful-quit', null);
+    emit('app-graceful-quit', {round: 'r1'});
+    emit('app-graceful-quit', {round: 'r1'});
     await tick();
     assert.deepEqual(log, ['active:true', 'active:false', 'csv', 'peer', 'peer']);
     release();
     await tick();
-    assert.equal(log.includes('ack'), false);
+    assert.equal(log.some(item => item.startsWith('ack')), false);
     save();
     await tick();
-    assert.equal(log.at(-1), 'ack');
+    assert.equal(log.at(-1), 'ack:r1');
     win.dispatchEvent(new Event('pagehide'));
     lifetime.dispose();
-    emit('app-graceful-quit', null);
-    assert.deepEqual(log.slice(5), ['ack', 'clear:9', 'peer']);
+    emit('app-graceful-quit', {round: 'r2'});
+    assert.deepEqual(log.slice(5), ['ack:r1', 'clear:9', 'peer']);
 });
 
 test('命令输出只路由到本窗或早期广播，退出回调一次性；文件拖入受引导页与窗口归属控制', async () => {
@@ -218,12 +218,12 @@ test('便签真实 store 未落盘时其它服务仍收尾，但不发送成功�
     installWindowShutdown({
         lifetime,
         clock: {setInterval: () => 1, clearInterval: () => {}} as Pick<Window, 'setInterval' | 'clearInterval'>,
-        backend: {AppGracefulQuitAck: () => log.push('wrong-ack')},
+        backend: {AppGracefulQuitAck: (round: string) => log.push('wrong-ack:' + round)},
         flushCsvCellEditor: () => log.push('csv'),
         flushMemo: async () => { throw new Error('synthetic disk full'); },
         panel: () => ({settleForShutdown: () => log.push('ai')}),
     });
-    emit('app-graceful-quit', null);
+    emit('app-graceful-quit', {round: 'r1'});
     await tick();
     assert.deepEqual(log, ['csv', 'ai']);
     lifetime.dispose();

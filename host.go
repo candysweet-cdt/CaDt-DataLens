@@ -242,8 +242,11 @@ func (a *App) mcpCloseAll() {
 }
 
 // agentConfigSources 复用各域的配置路径和读入口，只把诊断所需的字段交给 CLI。
-func agentConfigSources() agentcli.ConfigSources {
+func agentConfigSources(dataContainer func(string) (string, error)) agentcli.ConfigSources {
 	return agentcli.ConfigSources{
+		// 工作区数据容器：项目内模式是项目根本身，外置模式是 <应用数据>/workspaces/<id>。
+		// CLI 的工作区技能与记忆索引据此投影到正确的数据根。
+		DataContainer: dataContainer,
 		AppPath:     appconfig.Path,
 		AppDefaults: func() any { return appconfig.Default() },
 		ReadGitGuard: func() *agentcli.ConfigGitGuard {

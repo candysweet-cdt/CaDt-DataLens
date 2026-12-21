@@ -101,6 +101,9 @@ func (a *App) OpenSettingsWindow(ctx context.Context, pane, row string) error {
 	}
 	a.settingsOpenMu.Lock()
 	defer a.settingsOpenMu.Unlock()
+	if a.settingsSaveReview.Active() || a.quitRequested.Load() {
+		return errors.New("应用正在结算设置，暂不能切换设置窗口")
+	}
 	// Only genuine native menu invocations may choose the primary window. A lost/auxiliary
 	// sender can open general settings, but must not acquire a different editor's workspace.
 	var owner *windowState
@@ -246,7 +249,7 @@ func (a *App) prepareSettingsDirectory(ctx context.Context, request string, now 
 }
 
 func (a *App) validSettingsDirectoryLocked(t *settingsDirectoryTicket, now time.Time) bool {
-	if t == nil || !now.Before(t.expires) || a.quitRequested.Load() || a.teardownDone.Load() ||
+	if t == nil || !now.Before(t.expires) || a.settingsSaveReview.Active() || a.quitRequested.Load() || a.teardownDone.Load() ||
 		systemShuttingDown() || a.winReg.CountMain() == 0 {
 		return false
 	}
@@ -757,7 +760,7 @@ func (a *App) notifyCapture(title, msg string) {
 // PopOutMemo 把便签面板弹出为独立窗口。scope=workspace 时 workspace 必须给出
 // （前端从面板状态取，与主窗口便签数据同源）；已有同作用域窗口直接前置。
 func (a *App) PopOutMemo(ctx context.Context, scope, workspace string) error {
-	if a.gracefulQuit.MemoClose.Active() || a.quitRequested.Load() {
+	if a.gracefulQuit.MemoClose.Active() || a.settingsSaveReview.Active() || a.quitRequested.Load() {
 		return fmt.Errorf("正在确认便签是否可以关闭，请稍后重试")
 	}
 	scope = windowreg.NormalizeMemoScope(scope)
@@ -769,6 +772,18 @@ func (a *App) PopOutMemo(ctx context.Context, scope, workspace string) error {
 		if workspace == "" {
 			return fmt.Errorf("工作区便签需要先打开一个工作区")
 		}
+	}
+	if scope == "workspace" && windowreg.UseStandaloneMemoEntry() {
+		w := callerWindow(ctx)
+		var src *windowState
+		if w != nil {
+			src = a.winReg.Get(w.Name())
+		}
+		if src == nil || src.Window() != w || (src.Startup().Mode != windowModeMain && src.Startup().Mode != windowModeFloat) ||
+			pathKeyForCompare(src.Workspace()) != pathKeyForCompare(workspace) {
+			return fmt.Errorf("工作区便签只允许打开当前窗口绑定的工作区")
+		}
+		workspace = src.Workspace()
 	}
 	if st := a.winReg.FindMemo(scope, workspace); st != nil {
 		activateWindow(st.Window())
@@ -913,7 +928,10 @@ func (a *App) lightHost() lightedit.Host {
 			if target != nil {
 				st = target.(*windowState)
 			}
-			return a.prepareMemoClose(st, all)
+			if !all {
+				return a.prepareMemoClose(st, all)
+			}
+			return a.prepareSettingsThenMemo(st, true)
 		},
 		Quit: a.forceQuitNow,
 		Warn: func(format string, args ...any) { writeAppLog("warn", format, args...) },

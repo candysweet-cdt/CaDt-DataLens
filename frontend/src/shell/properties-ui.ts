@@ -49,6 +49,17 @@ type PropertiesUIDeps = {
 };
 
 /** @param {PropertiesUIDeps} deps */
+/** 文件属性时间文案；独立设置候选（语言环境页）与主窗共用同一实现。 @param {unknown} ms @returns {string} */
+export function propsTimeText(ms: unknown): string {
+    const n = Number(ms);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    try {
+        return new Date(n).toLocaleString('zh-CN', {hour12: false});
+    } catch (e) {
+        return '';
+    }
+}
+
 export function createPropertiesUI(deps: PropertiesUIDeps) {
 
 function newDocumentMenuItems() {
@@ -85,16 +96,7 @@ function newDocumentMenuItems() {
     ];
 }
 
-/** @param {unknown} ms @returns {string} */
-function propsTimeText(ms: unknown): string {
-    const n = Number(ms);
-    if (!Number.isFinite(n) || n <= 0) return '';
-    try {
-        return new Date(n).toLocaleString('zh-CN', {hour12: false});
-    } catch (e) {
-        return '';
-    }
-}
+
 
 /** @param {string | null | undefined} [targetPath] */
 async function showFileProperties(targetPath?: string | null | undefined) {

@@ -7,6 +7,7 @@
 // 唯一的缓存 aboutVersionText 只服务 fillAboutVersion：版本号在进程生命周期内不变，
 // 缓存避免每次打开设置页都打一次后端。
 import {iconSvg} from '../../core/icons.ts';
+import {registerSettingsCloseCheck, noteSettingsWrite} from '../../core/settings/close-settlement.ts';
 
 export type IntegrationEls = {
     fileAssoc?: HTMLInputElement | null;
@@ -25,6 +26,16 @@ export type SettingsIntegrationDeps = {
 export function createSettingsIntegration(deps: SettingsIntegrationDeps) {
     // 关于页版本号唯一来源是 Go 的 appVersion（GetAppVersion 绑定），index.html 只留占位符。
     let aboutVersionText = '';
+    // 系统集成开关是真实异步后端写：在途必须等，失败必须可见且阻止退出静默放行。
+    // 失败后由下一次成功写入清除；界面经 syncIntegrationStatus 回到后端真实状态，可再次切换重试。
+    let activeWrite: Promise<void> | null = null;
+    let lastWriteFailed = false;
+    const unregisterIntegrationClose = registerSettingsCloseCheck('settings-integration', async () => {
+        const running = activeWrite;
+        if (running) await running;
+        return !activeWrite && !lastWriteFailed;
+    });
+    void unregisterIntegrationClose;
 
     async function fillAboutVersion() {
         const el = document.getElementById('about-version');
@@ -100,17 +111,25 @@ export function createSettingsIntegration(deps: SettingsIntegrationDeps) {
         for (const el of [els.fileAssoc, els.contextMenu, els.agentSkill]) {
             if (el) el.disabled = true;
         }
-        try {
-            await backend[kind](enabled);
-            deps.flash(label + (enabled ? '已注册' : '已取消'));
-        } catch (e) {
-            deps.flash(label + (enabled ? '注册失败：' : '取消注册失败：') + e, true);
-        } finally {
-            for (const el of [els.fileAssoc, els.contextMenu, els.agentSkill]) {
-                if (el) el.disabled = false;
+        const write = (async () => {
+            noteSettingsWrite();
+            try {
+                await backend[kind](enabled);
+                lastWriteFailed = false;
+                deps.flash(label + (enabled ? '已注册' : '已取消'));
+            } catch (e) {
+                lastWriteFailed = true;
+                deps.flash(label + (enabled ? '注册失败：' : '取消注册失败：') + e, true);
+            } finally {
+                for (const el of [els.fileAssoc, els.contextMenu, els.agentSkill]) {
+                    if (el) el.disabled = false;
+                }
+                await syncIntegrationStatus();
             }
-            await syncIntegrationStatus();
-        }
+        })();
+        activeWrite = write;
+        try { await write; }
+        finally { if (activeWrite === write) activeWrite = null; }
     }
 
     return {applyIntegration, fillAboutVersion, syncIntegrationStatus};

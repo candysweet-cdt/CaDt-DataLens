@@ -76,6 +76,11 @@ func (g *MemoCloseGate) Wait(review *MemoCloseReview) bool {
 	return g.wait(review, gracefulQuitBudget)
 }
 
+// WaitFor 供宿主测试注入短预算；生产调用仍用 Wait 的既有 6 秒口径。
+func (g *MemoCloseGate) WaitFor(review *MemoCloseReview, budget time.Duration) bool {
+	return g.wait(review, budget)
+}
+
 func (g *MemoCloseGate) wait(r *MemoCloseReview, budget time.Duration) bool {
 	timer := time.NewTimer(budget)
 	defer timer.Stop()

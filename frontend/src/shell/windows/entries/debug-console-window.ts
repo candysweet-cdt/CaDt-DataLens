@@ -2,7 +2,8 @@
 // 首窗启动同样持有自己的退出回执和轮询生命周期。
 import {launchReadOnlyWindow} from './read-only.ts';
 import '../../../styles/windows/debug-console.css';
-import '../../../styles/windows/menu.css';
+// 公共组件：操作菜单（.ctx-menu / .menu-item）。
+import '../../../styles/components/overlays.css';
 import {openActionMenu, type ActionMenuItem} from '../../../core/ui/public.ts';
 import {createDebugConsole} from '../../../terminal/debugconsole.ts';
 import {createDetachedConsoleMode} from '../dev-window-modes.ts';

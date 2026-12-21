@@ -3,7 +3,7 @@ import {APP_PAGES} from '../../core/app-pages.ts';
 import {pathKey} from '../../core/event-scope.ts';
 
 export const SETTINGS_DIAGNOSTIC_LANGUAGES = Object.freeze([
-    'py', 'js', 'ts', 'go', 'java', 'c', 'cpp', 'rs', 'php', 'rb', 'lua', 'bat', 'ps1', 'sh',
+    'py', 'js', 'ts', 'go', 'cdt', 'java', 'c', 'cpp', 'rs', 'php', 'rb', 'lua', 'bat', 'ps1', 'sh',
 ] as const);
 type Diagnostic = typeof SETTINGS_DIAGNOSTIC_LANGUAGES[number];
 type SettingsOwnerView = Readonly<{
@@ -62,6 +62,44 @@ export function afterSettingsOwnerOpen(result: unknown, onOpened: () => void): v
     } else if (result !== false) {
         onOpened();
     }
+}
+
+/**
+ * 独立设置候选的 owner 页面跳转出口（P5 Batch 2 从候选入口抽出的窄函数）。
+ * 返回 true 才允许隐藏设置窗：来源代次在 await 期间变化（错代）、后端拒绝或异常一律 false 留窗；
+ * 请求串里带 destination:generation，Go 侧按来源窗/工作区/世代复验。
+ */
+export function createSettingsOwnerPageOpener(port: {
+    backend: {OpenSettingsOwnerPage?: (page: string) => unknown};
+    flash(message: string, isError?: boolean): void;
+    getGeneration(): string | undefined;
+}) {
+    return async function openOwnerPage(destination: string, directory = false): Promise<boolean> {
+        const generation = port.getGeneration();
+        if (!generation) {
+            port.flash('设置窗来源尚未就绪，请重试。', true);
+            return false;
+        }
+        let request: string;
+        try {
+            request = (directory ? 'directory/' : '') + settingsOwnerRequest(destination, generation);
+        } catch (error) {
+            port.flash(String(error), true);
+            return false;
+        }
+        if (!port.backend.OpenSettingsOwnerPage) {
+            port.flash('当前版本不支持设置来源页面跳转。', true);
+            return false;
+        }
+        try {
+            await port.backend.OpenSettingsOwnerPage(request);
+            // 后端已受理，但代次可能在等待期间被新一轮导航换掉：旧回执不得隐藏新路由的窗口。
+            return generation === port.getGeneration();
+        } catch (error) {
+            if (generation === port.getGeneration()) port.flash(String(error), true);
+            return false;
+        }
+    };
 }
 
 type DirectoryOpenedDoc = {
