@@ -25,8 +25,9 @@ test('formats：文档有独立驱动与扩展名表', () => {
 });
 
 test('视图选项：文档视图三档与禁用判定齐全', () => {
-    const w = src('editor/writing/writing-ui.ts');
-    assert.match(w, /const DOCUMENT_VIEWS = \[\['document', '文档视图'\]/);
+    // 视图表（*_VIEWS / baseViewOptionsFor）已下沉 core/view-options.ts；文案与禁用判定仍在 writing-ui.ts。
+    const w = src('editor/writing/writing-ui.ts') + src('core/view-options.ts');
+    assert.match(w, /const DOCUMENT_VIEWS(?::\s*\w+\[\])? = \[\['document', '文档视图'\]/);
     assert.match(w, /if \(fmt && fmt\.document\) return DOCUMENT_VIEWS;/);
     assert.match(w, /if \(mode === 'document'\) return !deps\.file\.document;/);
 });

@@ -515,6 +515,25 @@ function injectHtmlBase(text: any, baseTag: any) {
     return baseTag + src;
 }
 
+// HTML 预览 iframe 的页内锚点守卫（随 <base> 注入文档头部）：
+// <base href="/__local/<token>/" target="_blank"> 会让页内 `#锚点` 被解析成
+// http://wails.localhost/__local/<token>/#锚点 并在新窗口打开（系统浏览器报拒绝连接）。
+// iframe 是 sandbox 不透明源，宿主碰不到它的 DOM，只能在 srcdoc 里注入脚本：
+// 点击 `#` 锚点阻止默认导航，在 iframe 内自行 scrollIntoView（与 Markdown 预览同口径）。
+const HTML_PREVIEW_ANCHOR_GUARD = '<script>(function(){'
+    + 'function jump(a){var raw=a.getAttribute&&a.getAttribute("href");if(raw==null)return false;'
+    + 'raw=String(raw).trim();if(raw.charAt(0)!=="#")return false;'
+    + 'var id=raw.slice(1);try{id=decodeURIComponent(id);}catch(e){}'
+    + 'var el=id?document.getElementById(id):null;'
+    + 'if(!el&&id){var named=document.getElementsByName(id);el=named&&named.length?named[0]:null;}'
+    + 'if(el&&el.scrollIntoView)el.scrollIntoView({block:"start"});'
+    + 'else if(window.scrollTo)window.scrollTo(0,0);'
+    + 'return true;}'
+    + 'function linkOf(t){while(t&&t!==document){if(t.tagName==="A"||t.tagName==="AREA")return t;t=t.parentNode;}return null;}'
+    + 'document.addEventListener("click",function(e){var a=linkOf(e.target);if(a&&jump(a))e.preventDefault();},true);'
+    + 'document.addEventListener("auxclick",function(e){if(e.button!==1)return;var a=linkOf(e.target);if(a&&jump(a))e.preventDefault();},true);'
+    + '})();</script>';
+
 function renderHtmlPreview(doc: any) {
     if (!doc || !doc.htmlFrame || !doc.editor) return;
     const apply = () => {
@@ -524,7 +543,7 @@ function renderHtmlPreview(doc: any) {
             const sub = relativeDirUrl(doc.htmlPreviewRoot.root, doc.path);
             base = '<base href="/__local/' + doc.htmlPreviewRoot.token + '/' + sub + '" target="_blank">';
         }
-        doc.htmlFrame.srcdoc = injectHtmlBase(doc.editor.getText(), base);
+        doc.htmlFrame.srcdoc = injectHtmlBase(doc.editor.getText(), base + HTML_PREVIEW_ANCHOR_GUARD);
     };
     if (doc.htmlPreviewRoot || doc.htmlRootTried || !doc.path) {
         apply();

@@ -47,9 +47,10 @@ test('模式切换与视图选项：pdf/model 走覆盖层并给三档视图', (
     assert.match(ms, /if \(mode === 'model'\) \{[\s\S]*?deps\.enterModelView\(doc\)/);
     assert.match(ms, /deps\.currentMode === 'pdf' && doc\) deps\.hidePdfView\(doc\)/);
     assert.match(ms, /deps\.currentMode === 'model' && doc\) deps\.hideModelView\(doc\)/);
-    const w = src('editor/writing/writing-ui.ts');
-    assert.match(w, /const PDF_VIEWS = \[\['pdf', 'PDF 视图'\]/);
-    assert.match(w, /const MODEL_VIEWS = \[\['model', '3D 视图'\]/);
+    // 视图表（*_VIEWS / baseViewOptionsFor）已下沉 core/view-options.ts；文案与禁用判定仍在 writing-ui.ts。
+    const w = src('editor/writing/writing-ui.ts') + src('core/view-options.ts');
+    assert.match(w, /const PDF_VIEWS(?::\s*\w+\[\])? = \[\['pdf', 'PDF 视图'\]/);
+    assert.match(w, /const MODEL_VIEWS(?::\s*\w+\[\])? = \[\['model', '3D 视图'\]/);
     assert.match(w, /if \(mode === 'pdf'\) return !deps\.file\.pdf;/);
     assert.match(w, /if \(mode === 'model'\) return !deps\.file\.model;/);
 });

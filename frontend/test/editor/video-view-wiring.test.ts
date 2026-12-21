@@ -22,8 +22,9 @@ test('formats：视频有独立驱动与扩展名表', () => {
 });
 
 test('视图选项：视频文档给视频/二进制/文本三档，文案与禁用判定齐全', () => {
-    const w = src('editor/writing/writing-ui.ts');
-    assert.match(w, /const VIDEO_VIEWS = \[\['video', '视频视图'\]/);
+    // 视图表（*_VIEWS / baseViewOptionsFor）已下沉 core/view-options.ts；文案与禁用判定仍在 writing-ui.ts。
+    const w = src('editor/writing/writing-ui.ts') + src('core/view-options.ts');
+    assert.match(w, /const VIDEO_VIEWS(?::\s*\w+\[\])? = \[\['video', '视频视图'\]/);
     assert.match(w, /if \(fmt && fmt\.video\) return VIDEO_VIEWS;/);
     assert.match(w, /if \(mode === 'video'\) return '视频视图';/);
     assert.match(w, /if \(mode === 'video'\) return !deps\.file\.video;/);

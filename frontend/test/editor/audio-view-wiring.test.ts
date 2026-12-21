@@ -22,8 +22,9 @@ test('formats：音频有独立驱动与扩展名表', () => {
 });
 
 test('视图选项：音频文档给音频/二进制/文本三档，文案与禁用判定齐全', () => {
-    const w = src('editor/writing/writing-ui.ts');
-    assert.match(w, /const AUDIO_VIEWS = \[\['audio', '音频视图'\]/);
+    // 视图表（*_VIEWS / baseViewOptionsFor）已下沉 core/view-options.ts；文案与禁用判定仍在 writing-ui.ts。
+    const w = src('editor/writing/writing-ui.ts') + src('core/view-options.ts');
+    assert.match(w, /const AUDIO_VIEWS(?::\s*\w+\[\])? = \[\['audio', '音频视图'\]/);
     assert.match(w, /if \(fmt && fmt\.audio\) return AUDIO_VIEWS;/);
     assert.match(w, /if \(mode === 'audio'\) return '音频视图';/);
     assert.match(w, /if \(mode === 'audio'\) return !deps\.file\.audio;/);

@@ -4,7 +4,7 @@
 // 纯函数拆出可单测。
 
 import DOMPurifyModule from 'dompurify';
-import {createMarkdownRenderer} from '../../core/render/markdown.ts';
+import {classifyMarkdownLink, createMarkdownRenderer, neutralizeLocalLinkTargets} from '../../core/render/markdown.ts';
 
 // 轮询间隔：磁盘 mtime 探测（毫秒）。跟随保存的延迟感与负载的折中。
 const PREVIEW_POLL_MS = 1500;
@@ -45,6 +45,8 @@ interface PreviewWindowViewDeps {
     container: any;
     kind: any;
     path: any;
+    // 外链出口（宿主注入，预览窗没有内置浏览器标签页 → 系统浏览器）；缺省只阻止导航。
+    openExternalUrl?: (url: string) => unknown;
 }
 
 export function createPreviewWindowView(deps: PreviewWindowViewDeps) {
@@ -65,6 +67,42 @@ export function createPreviewWindowView(deps: PreviewWindowViewDeps) {
         return {kind: deps.kind, text: String(data.content == null ? '' : data.content), mtime: data.mtime || ''};
     }
 
+    // 预览窗的渲染内容直接进本窗口主文档（不是 srcdoc iframe）：链接点一下不拦，
+    // 相对 href 会被 WebView2 解析成 http://wails.localhost/… 并导航，整个预览页被带走
+    // （`#锚点` 也会改主文档 hash）。所以悬停前先剥本地 href（防假 URL），
+    // 点击一律 preventDefault：锚点在预览滚动容器内定位，外链交宿主打开，
+    // 本地引用只读窗无法打开编辑器 → 仅阻止导航。
+    function scrollToAnchor(id: string) {
+        let hit: Element | null = null;
+        for (const el of Array.from(bodyEl!.querySelectorAll('[id]'))) {
+            if (el.id === id) { hit = el; break; }
+        }
+        if (!hit && id) {
+            for (const el of Array.from(bodyEl!.querySelectorAll('[name]'))) {
+                if (el.getAttribute('name') === id) { hit = el; break; }
+            }
+        }
+        if (hit && typeof (hit as any).scrollIntoView === 'function') (hit as any).scrollIntoView({block: 'start'});
+        else bodyEl!.scrollTop = 0;
+    }
+
+    function onLinkClick(e: any) {
+        if (e.type === 'auxclick' && e.button !== 1) return;
+        const a = e.target && typeof e.target.closest === 'function' ? e.target.closest('a') : null;
+        if (!a) return;
+        const href = String(a.getAttribute('data-md-href') || a.getAttribute('href') || '').trim();
+        if (!href) return;
+        e.preventDefault();
+        const target = classifyMarkdownLink(href);
+        if (target.kind === 'anchor') {
+            scrollToAnchor(target.value);
+            return;
+        }
+        if ((target.kind === 'external' || target.kind === 'mailto') && typeof deps.openExternalUrl === 'function') {
+            try { deps.openExternalUrl(target.value); } catch (err) { console.warn('预览窗打开外链失败', err); }
+        }
+    }
+
     function renderInto(result: any) {
         bodyEl!.textContent = '';
         if (result.kind === 'image') {
@@ -80,6 +118,7 @@ export function createPreviewWindowView(deps: PreviewWindowViewDeps) {
             wrap.className = 'preview-view-md';
             // 预览窗显示的是用户自己的文档：与编辑器预览同口径放行原始 HTML（仍过 DOMPurify）。
             try { wrap.innerHTML = markdownRenderer(result.text, {allowHtml: true}); } catch (e) { wrap.textContent = result.text; }
+            neutralizeLocalLinkTargets(wrap);
             bodyEl!.appendChild(wrap);
             return;
         }
@@ -151,6 +190,8 @@ export function createPreviewWindowView(deps: PreviewWindowViewDeps) {
         metaEl.textContent = '正在读取…';
         bodyEl = document.createElement('div');
         bodyEl.className = 'preview-view-body aux-window-body';
+        bodyEl.addEventListener('click', onLinkClick);
+        bodyEl.addEventListener('auxclick', onLinkClick);
         root.append(metaEl, bodyEl);
         deps.container.textContent = '';
         deps.container.appendChild(root);
