@@ -263,6 +263,7 @@ AI 面板内部层级——头部 / 消息区 / 贴底堆叠区三层，`#ai-mes
 | 关注点 | 文件 |
 | --- | --- |
 | 全部结构 | `frontend/index.html`（`#app` 起） |
+| 公共组件底子 | `frontend/src/styles/components/`（按钮 / 表单控件 / 下拉 / 弹窗 / 菜单提示 / 状态原子） |
 | 主布局 / 侧栏 / 码头 / 状态栏 | `frontend/src/styles/app.css` |
 | AI 面板形态与 `#top-row` 状态 | `frontend/src/styles/ai.css` |
 | 底部码头与终端 | `frontend/src/styles/terminal.css` |
