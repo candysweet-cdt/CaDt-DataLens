@@ -208,6 +208,7 @@ func BuildPatchPlan(doc *PatchDoc, root, patchID, summary, patchPath string, opt
 		PatchID:          patchID,
 		Summary:          summary,
 		Root:             root,
+		DataContainer:    opts.DataContainer,
 		PatchPath:        patchPath,
 		CreatedAt:        time.Now(),
 		External:         opts.External,
@@ -511,6 +512,7 @@ type PatchPlanOptions struct {
 	BaseHashes       map[string]string // relPath -> 生成时内容哈希（外部补丁为空）
 	External         bool
 	StripLevel       int // -1 表示自动探测
+	DataContainer    string
 }
 
 // ===== 存储与索引 =====
@@ -525,6 +527,7 @@ type PatchPlanOptions struct {
 type Deps struct {
 	Logf          func(level, format string, args ...any)
 	OnWriteBackup func(root, rel, abs string, content []byte)
+	DataContainer func(root string) (string, error)
 }
 
 func (d Deps) logf(level, format string, args ...any) {
@@ -537,6 +540,13 @@ func (d Deps) backupPoint(root, rel, abs string, content []byte) {
 	if d.OnWriteBackup != nil {
 		d.OnWriteBackup(root, rel, abs, content)
 	}
+}
+
+func PatchStoreRootIn(root, container string) string {
+	if strings.TrimSpace(container) != "" {
+		return filepath.Join(filepath.Clean(container), ".cadt", "patches")
+	}
+	return PatchStoreRoot(root)
 }
 
 func PatchStoreRoot(root string) string {

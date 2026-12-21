@@ -193,7 +193,7 @@ func (t *tree) commit(c candidate, planID string) (err error) {
 	}()
 	r := t.main
 	rel := c.file.Path
-	rules, policyErr := projectRules(t.main)
+	rules, policyErr := projectRules(t.container)
 	if policyErr != nil {
 		return policyErr
 	}

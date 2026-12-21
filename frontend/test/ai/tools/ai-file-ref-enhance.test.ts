@@ -35,6 +35,12 @@ function setup(over: any = {}) {
         aiResolveScopePath: (path, session) => {
             resolveCalls.push([path, session]);
             if (over.resolveThrows) throw new Error('out of scope');
+            if (over.resolveOutside) {
+                const err: any = new Error('路径超出工作区范围：' + path);
+                err.outOfWorkspace = true;
+                err.absPath = over.resolveOutside === true ? '/other/' + path : over.resolveOutside;
+                throw err;
+            }
             return '/ws/' + path;
         },
         currentSession: () => ({id: 's1'}),
@@ -143,4 +149,16 @@ test('带行号的引用把行列写进 dataset 供跳转用', async () => {
     assert.equal(node.dataset.aiRefState, 'file');
     assert.equal(node.dataset.aiRefLine, '12');
     assert.equal(node.dataset.aiRefCol, '5');
+});
+
+
+test('附加目录限定路径越界但带 absPath → 仍升级为可点击引用芯片', async () => {
+    const {mod, statCalls, wrap} = setup({resolveOutside: true});
+    const node = wrap(codeNode('api::src/config.json'));
+    mod.enhanceAIFileRefs(scopeWith([node]));
+    await tick();
+    assert.deepEqual(statCalls, ['/other/api::src/config.json']);
+    assert.equal(node.dataset.aiRefState, 'file');
+    assert.ok(node.className.includes('ai-file-ref'));
+    assert.equal(node.dataset.aiRefPath, '/other/api::src/config.json');
 });

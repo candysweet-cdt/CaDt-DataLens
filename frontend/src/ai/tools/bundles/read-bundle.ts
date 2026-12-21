@@ -24,6 +24,8 @@ import { filterSearchResult } from '../ai-search-advanced.ts';
 import { filterSearchResultToFile } from '../ai-search-advanced.ts';
 import { formatSearchAnswer } from '../ai-search-advanced.ts';
 import { globMatchPath } from '../ai-file-tools.ts';
+// 限定路径的显示口径：附加目录成员显示限定名（api::src/x.json），可被模型直接回填。
+import { workspaceMemberLabel, workspaceScanPrefix } from '../../core/ai-workspace-paths.ts';
 import { humanSizeBytes } from '../ai-file-tools.ts';
 import { missingFileHint } from '../ai-path-hints.ts';
 import { normalizeAppMessage } from '../../security/ai-app-message.ts';
@@ -153,9 +155,11 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             const resolved = await resolveReadPathWithApproval(ctx, 'list_dir', rel, depth > 1 ? {scanRoot: true} : undefined);
             if (!resolved.ok) return toolErrorText('DENY', resolved.message);
             const path = resolved.path;
+            // 目录标题：附加目录成员用限定名（api::src），主目录与工作区外保持原输入（逐字不变）
+            const dirLabel = workspaceMemberLabel(sessionScopeRoot(ctx.session), path) || rel;
             if (depth > 1) {
                 const tree = await backend.ReadDirTree(path, depth);
-                const lines = ['目录：' + redactToolText(rel, ctx && ctx.session) + '（递归 ' + (tree ? tree.depth : depth) + ' 层）'];
+                const lines = ['目录：' + redactToolText(dirLabel, ctx && ctx.session) + '（递归 ' + (tree ? tree.depth : depth) + ' 层）'];
                 const treeLines = renderDirTreeText(tree && tree.root ? tree.root.children : null);
                 if (treeLines.length) lines.push(...treeLines);
                 else lines.push('（空目录）');
@@ -166,7 +170,7 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             }
             const listing = await backend.ReadDir(path, 200);
             const entries = (listing && listing.entries) || [];
-            const lines = ['目录：' + redactToolText(rel, ctx && ctx.session)];
+            const lines = ['目录：' + redactToolText(dirLabel, ctx && ctx.session)];
             for (const entry of entries) {
                 const sizeText = entry.isDir ? '' : humanSizeBytes(entry.size);
                 lines.push((entry.isDir ? '[D] ' : '[F] ') + entry.name + (sizeText ? '（' + sizeText + '）' : ''));
@@ -484,12 +488,16 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             const narrowed = onlyFile
                 ? filterSearchResultToFile(filtered.result, onlyFile, rootNorm)
                 : filtered.result;
+            // 结果路径相对扫描起点：多源工作区里拼回限定名，模型才能把结果直接回填给其它工具
+            const pathPrefix = workspaceScanPrefix(sessionScopeRoot(ctx.session), parentRoot);
+            const onlyFileLabel = onlyFile ? (workspaceMemberLabel(sessionScopeRoot(ctx.session), onlyFile) || onlyFile) : '';
             return formatSearchAnswer(narrowed, opts, {
                 rootNorm,
                 start,
                 query,
+                pathPrefix,
                 filterNote: filtered.note,
-                scopeNote: onlyFile ? '只搜索文件：' + onlyFile + '（路径相对其所在目录）' : '',
+                scopeNote: onlyFile ? '只搜索文件：' + onlyFileLabel + '（路径相对其所在目录）' : '',
             });
         },
         glob: async (input: any, ctx: any) => {
@@ -509,10 +517,14 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
                     '；可放宽 pattern，或确认目录存在且已获授权。';
             }
             // Go 侧返回的 path 已相对 root（斜杠分隔）；起点不是范围根时在头部说明口径，避免误当工作区相对路径
+            // 结果路径相对扫描起点：多源工作区里拼回限定名（api::src/config.json），
+            // 模型把它直接交给 read_file / edit_file 时仍解析到同一个真实目标。
+            const prefix = workspaceScanPrefix(sessionScopeRoot(ctx.session), root);
             const head = '匹配 ' + files.length + ' 个文件（pattern: ' + pattern +
                 (start ? '，起点：' + start : '') + '）' +
-                (start ? '；以下路径相对该起点' : '；以下路径相对工作区根') + '：';
-            const lines = files.map((file) => file.path + (file.size ? '  ' + humanSizeBytes(file.size) : ''));
+                (prefix ? '；以下为可回填的路径（可直接交给其它工具）'
+                    : (start ? '；以下路径相对该起点' : '；以下路径相对工作区根')) + '：';
+            const lines = files.map((file) => prefix + file.path + (file.size ? '  ' + humanSizeBytes(file.size) : ''));
             if (result && result.truncated) lines.push('…（结果已截断：缩小 pattern 或用 path 限定目录）');
             return head + '\n' + lines.join('\n');
         },

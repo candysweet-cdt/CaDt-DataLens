@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	profileFile     = "workspace-profiles.json"
-	maxProfileBytes = 4 << 20
-	maxRoots        = 32
-	maxProfiles     = 512
+	profileFile             = "workspace-profiles.json"
+	maxProfileBytes         = 4 << 20
+	maxRoots                = 32
+	maxProfiles             = 512
+	maxRetiredDataLocations = 2048
 )
 
 var (
@@ -44,18 +45,24 @@ type Store struct {
 }
 
 type catalog struct {
-	Version    int       `json:"version"`
-	Workspaces []Profile `json:"workspaces"`
+	Version              int                   `json:"version"`
+	Workspaces           []Profile             `json:"workspaces"`
+	RetiredDataLocations []retiredDataLocation `json:"retiredDataLocations,omitempty"`
 }
 
 type SaveRequest struct {
-	ID               string   `json:"id"`
-	ExpectedRevision int      `json:"expectedRevision"`
-	Name             string   `json:"name"`
-	Icon             string   `json:"icon"`
-	Color            string   `json:"color"`
-	MajorIndex       int      `json:"majorIndex"`
-	Roots            []Member `json:"roots"`
+	ID                    string       `json:"id"`
+	ExpectedRevision      int          `json:"expectedRevision"`
+	Name                  string       `json:"name"`
+	Icon                  string       `json:"icon"`
+	Color                 string       `json:"color"`
+	MajorIndex            int          `json:"majorIndex"`
+	Roots                 []Member     `json:"roots"`
+	WorkspaceDataLocation DataLocation `json:"workspaceDataLocation,omitempty"`
+	// ReleaseRetired lets an explicitly confirmed fresh/restored workspace
+	// replace a retired catalog entry for the same project root. The retired
+	// data itself stays on disk and in the history ledger.
+	ReleaseRetired bool `json:"releaseRetired,omitempty"`
 }
 
 func (s Store) path() (string, error) {
@@ -77,7 +84,7 @@ func (s Store) List() ([]Profile, error) {
 func readCatalog(path string) (catalog, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return catalog{1, []Profile{}}, nil
+		return catalog{Version: 1, Workspaces: []Profile{}}, nil
 	}
 	if err != nil {
 		return catalog{}, fmt.Errorf("%w：%v", ErrUnavailable, err)
@@ -104,12 +111,16 @@ func readCatalog(path string) (catalog, error) {
 }
 
 func validCatalog(state catalog) bool {
-	if state.Version != 1 || state.Workspaces == nil || len(state.Workspaces) > maxProfiles {
+	if state.Version != 1 || state.Workspaces == nil || len(state.Workspaces) > maxProfiles || len(state.RetiredDataLocations) > maxRetiredDataLocations {
 		return false
 	}
 	ids := make(map[string]bool)
 	majors := make(map[string]bool)
 	for _, p := range state.Workspaces {
+		location, err := normalizedDataLocation(p.WorkspaceDataLocation)
+		if err != nil || (location == DataInApp && !validDataID(p.ID)) {
+			return false
+		}
 		if p.ID == "" || ids[p.ID] || p.Revision < 1 || p.Revision >= 1<<31 || !validMetadata(p.Name, p.Icon, p.Color) || len(p.Roots) < 1 || len(p.Roots) > maxRoots {
 			return false
 		}
@@ -134,6 +145,13 @@ func validCatalog(state catalog) bool {
 			return false
 		}
 		majors[key] = true
+	}
+	for _, old := range state.RetiredDataLocations {
+		key := localKey(old.ProjectRoot)
+		if !filepath.IsAbs(old.ProjectRoot) || !validDataID(old.WorkspaceID) || majors[key] || ids[old.WorkspaceID] {
+			return false
+		}
+		majors[key], ids[old.WorkspaceID] = true, true
 	}
 	return true
 }
@@ -189,9 +207,27 @@ func (s Store) update(fn func(*catalog) (bool, error)) error {
 }
 
 func (s Store) Save(req SaveRequest) (saved Profile, changed bool, err error) {
+	return s.saveInternal(req, "", false)
+}
+
+// saveAdopted saves a new external-storage workspace whose project data was
+// explicitly published to the app container by the migrator. The adoption
+// guard of an ordinary save does not apply here: the data was confirmed and
+// copied before this call, so nothing is stranded.
+func (s Store) saveAdopted(req SaveRequest, reservedID string) (Profile, error) {
+	saved, _, err := s.saveInternal(req, reservedID, true)
+	return saved, err
+}
+
+// saveInternal is the shared body of every save. reservedID replaces the
+// minted workspace id for an adopted new workspace; allowAdoption skips the
+// guard that refuses to strand project-local data. Every other check stays
+// exactly as an ordinary save performs it.
+func (s Store) saveInternal(req SaveRequest, reservedID string, allowAdoption bool) (saved Profile, changed bool, err error) {
 	req.Name = strings.TrimSpace(req.Name)
 	if !validMetadata(req.Name, req.Icon, req.Color) || len(req.Roots) < 1 || len(req.Roots) > maxRoots ||
-		req.MajorIndex < 0 || req.MajorIndex >= len(req.Roots) || (req.ID == "") != (req.ExpectedRevision == 0) {
+		req.MajorIndex < 0 || req.MajorIndex >= len(req.Roots) || (req.ID == "") != (req.ExpectedRevision == 0) ||
+		(reservedID != "" && req.ID != "") {
 		return Profile{}, false, ErrInvalid
 	}
 	err = s.update(func(state *catalog) (bool, error) {
@@ -216,9 +252,69 @@ func (s Store) Save(req SaveRequest) (saved Profile, changed bool, err error) {
 		} else if req.ID != "" {
 			return false, ErrConflict
 		}
-		profile, err := compose(old, req)
+		releaseKey := ""
+		if oldIdx < 0 {
+			key := localKey(req.Roots[req.MajorIndex].Path)
+			for _, retired := range state.RetiredDataLocations {
+				if localKey(retired.ProjectRoot) == key {
+					if !req.ReleaseRetired {
+						return false, ErrDataNeedsRebind
+					}
+					releaseKey = key
+				}
+			}
+		}
+		if oldIdx >= 0 {
+			// An existing workspace keeps the storage location it was saved
+			// with. Switching it requires the explicit migration flow, so an
+			// ordinary save must not move data by itself.
+			if req.WorkspaceDataLocation != "" {
+				requested, e := normalizedDataLocation(req.WorkspaceDataLocation)
+				if e != nil {
+					return false, ErrInvalid
+				}
+				current, _ := normalizedDataLocation(old.WorkspaceDataLocation)
+				if requested != current {
+					return false, ErrDataNeedsMigration
+				}
+			}
+		} else if req.WorkspaceDataLocation != "" {
+			// A new workspace picks its storage location freely: there is no
+			// previous location to migrate away from.
+			if _, e := normalizedDataLocation(req.WorkspaceDataLocation); e != nil {
+				return false, ErrInvalid
+			}
+		}
+		profile, err := compose(old, req, reservedID)
 		if err != nil {
 			return false, err
+		}
+		if oldIdx < 0 && releaseKey != "" {
+			// The user explicitly chose to create a fresh (or restored)
+			// workspace at this project root. Release the catalog link while
+			// keeping the old data available through the history ledger.
+			keptRetired := state.RetiredDataLocations[:0]
+			for _, retired := range state.RetiredDataLocations {
+				if localKey(retired.ProjectRoot) != releaseKey {
+					keptRetired = append(keptRetired, retired)
+				}
+			}
+			state.RetiredDataLocations = keptRetired
+		}
+		if oldIdx < 0 && !allowAdoption {
+			// A first external-storage workspace must not strand data that
+			// already sits in the project directory. The caller has to adopt
+			// it explicitly instead of losing it silently.
+			location, _ := normalizedDataLocation(profile.WorkspaceDataLocation)
+			if location == DataInApp {
+				hasData, e := projectHasData(profile.Roots[req.MajorIndex].Path)
+				if e != nil {
+					return false, e
+				}
+				if hasData {
+					return false, ErrDataNeedsAdoption
+				}
+			}
 		}
 		if oldIdx >= 0 {
 			if profile.Name == old.Name && profile.Icon == old.Icon && profile.Color == old.Color && sameMembers(profile.Roots, old.Roots) {
@@ -250,11 +346,31 @@ func sameMembers(a, b []Member) bool {
 	return true
 }
 
-func compose(old Profile, req SaveRequest) (Profile, error) {
+func compose(old Profile, req SaveRequest, reservedID string) (Profile, error) {
+	location, locErr := normalizedDataLocation(req.WorkspaceDataLocation)
+	if locErr != nil {
+		return Profile{}, ErrInvalid
+	}
+	if old.ID != "" {
+		current, err := normalizedDataLocation(old.WorkspaceDataLocation)
+		if err != nil {
+			return Profile{}, ErrUnavailable
+		}
+		location = current
+	}
 	p := Profile{ID: old.ID, Revision: old.Revision + 1, Name: req.Name, Icon: req.Icon, Color: req.Color,
-		Major: old.Major, RetiredAliases: append([]string{}, old.RetiredAliases...), Roots: make([]Member, len(req.Roots))}
+		Major: old.Major, WorkspaceDataLocation: location, RetiredAliases: append([]string{}, old.RetiredAliases...), Roots: make([]Member, len(req.Roots))}
 	if p.ID == "" {
-		p.ID = mint("ws-")
+		if reservedID != "" {
+			// A reserved id must still look like a minted one; a caller that
+			// hands over a malformed id must not reach the catalog.
+			if !validDataID(reservedID) {
+				return Profile{}, ErrInvalid
+			}
+			p.ID = reservedID
+		} else {
+			p.ID = mint("ws-")
+		}
 	}
 	kept := make(map[string]bool)
 	used := append([]string{}, old.RetiredAliases...)
@@ -353,6 +469,10 @@ func (s Store) Remove(id string, revision int) (removed Profile, err error) {
 			if p.Revision != revision {
 				return false, ErrConflict
 			}
+			if p.WorkspaceDataLocation == DataInApp {
+				major, _ := member(p, p.Major)
+				state.RetiredDataLocations = append(state.RetiredDataLocations, retiredDataLocation{ProjectRoot: major.Path, WorkspaceID: p.ID})
+			}
 			removed = p
 			state.Workspaces = append(state.Workspaces[:idx], state.Workspaces[idx+1:]...)
 			return true, nil
@@ -362,10 +482,59 @@ func (s Store) Remove(id string, revision int) (removed Profile, err error) {
 	if err != nil {
 		return Profile{}, err
 	}
+	if removed.WorkspaceDataLocation == DataInApp {
+		major, _ := member(removed, removed.Major)
+		_ = s.updateHistory(func(state *DataHistory) (bool, error) {
+			record := DataRecord{WorkspaceID: removed.ID}
+			if existing := findDataRecord(state, removed.ID); existing != nil {
+				record = *existing
+			}
+			record.Name, record.Icon, record.Color = removed.Name, removed.Icon, removed.Color
+			record.MajorPath = major.Path
+			record.CurrentLocation = DataInApp
+			record.CurrentRoot = filepath.Join(s.Root, "workspaces", removed.ID, ".cadt")
+			record.LastRevision = removed.Revision
+			record.Removed, record.RemovedAt = true, nowMillis()
+			upsertDataRecord(state, record)
+			return true, nil
+		})
+	}
 	return removed, nil
 }
 
 func (s Store) SaveProfile(req SaveRequest) (Profile, error) {
 	p, _, err := s.Save(req)
 	return p, err
+}
+
+// bumpDataRevision advances a profile revision after its data content was
+// replaced by an import/restore. Metadata stays intact; every window holding
+// the old revision refreshes its caches.
+func (s Store) bumpDataRevision(id string, expectedRevision int, mutate func(*Profile)) (Profile, error) {
+	if id == "" || expectedRevision < 1 {
+		return Profile{}, ErrInvalid
+	}
+	var saved Profile
+	err := s.update(func(state *catalog) (bool, error) {
+		for i, item := range state.Workspaces {
+			if item.ID != id {
+				continue
+			}
+			if item.Revision != expectedRevision {
+				return false, ErrConflict
+			}
+			if mutate != nil {
+				mutate(&item)
+			}
+			item.Revision++
+			state.Workspaces[i] = item
+			saved = item
+			return true, nil
+		}
+		return false, ErrConflict
+	})
+	if err != nil {
+		return Profile{}, err
+	}
+	return saved, nil
 }

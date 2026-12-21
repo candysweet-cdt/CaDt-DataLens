@@ -697,3 +697,38 @@ func TestClearPartiallyRemovedCountsAsFailed(t *testing.T) {
 		}
 	}
 }
+
+// 一键清缓存绝不触碰工作区保留数据、历史迁移备份或来源不明的工作区容器。
+func TestClearCacheNeverTouchesWorkspaceDataOrBackups(t *testing.T) {
+	env := newTestEnv(t)
+	retiredRoot := filepath.Join(env.appRoot, "workspaces", "ws-"+strings.Repeat("a", 32), ".cadt")
+	backupRoot := filepath.Join(env.appRoot, "workspace-data-backups", "bk-"+strings.Repeat("b", 32), "data")
+	unknownRoot := filepath.Join(env.appRoot, "workspaces", "ws-"+strings.Repeat("c", 32), ".cadt")
+	projectCadt := filepath.Join(t.TempDir(), "project", ".cadt")
+	files := map[string]string{
+		filepath.Join(retiredRoot, "memory", "MEMORY.md"): "retired-memory",
+		filepath.Join(backupRoot, "permissions.json"):     "backup-permissions",
+		filepath.Join(unknownRoot, "plan", "p.md"):        "unknown-plan",
+		filepath.Join(projectCadt, "memory", "M.md"):      "active-memory",
+		filepath.Join(projectCadt, "patches", "index.jsonl"): "patches",
+	}
+	for file, body := range files {
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := env.service.CacheIDs()
+	report := env.service.Clear(ids, filepath.Join(t.TempDir(), "project"))
+	if len(report.Failed) != 0 {
+		t.Fatalf("clear cache failed: %v", report.Failed)
+	}
+	for file, body := range files {
+		got, err := os.ReadFile(file)
+		if err != nil || string(got) != body {
+			t.Fatalf("cache clear touched workspace data %s: %q %v", file, got, err)
+		}
+	}
+}

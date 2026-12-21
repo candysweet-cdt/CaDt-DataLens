@@ -19,6 +19,7 @@ import (
 type Deps struct {
 	SaveFileDialog func(title, defaultName, filter string) (string, error)
 	WriteText      func(path, text string) error
+	DataContainer  func(workspace string) (string, error)
 }
 
 // Service 是目录结构导出的绑定承载类型。
@@ -31,8 +32,19 @@ type Service struct {
 func New(d Deps) *Service { return &Service{deps: d} }
 
 // StructureDir 只生成结构树文本，不落盘。
+func (s *Service) containerFor(dir string) (string, error) {
+	if s.deps.DataContainer == nil {
+		return "", nil
+	}
+	return s.deps.DataContainer(dir)
+}
+
 func (s *Service) StructureDir(dir string) (string, error) {
-	return Render(dir)
+	container, err := s.containerFor(dir)
+	if err != nil {
+		return "", err
+	}
+	return RenderWithContainer(dir, container)
 }
 
 // ExportStructureDir 先弹出系统保存对话框选择导出路径，再生成并写入；
@@ -52,7 +64,11 @@ func (s *Service) ExportStructureDir(dir string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", nil
 	}
-	text, err := Render(clean)
+	container, err := s.containerFor(clean)
+	if err != nil {
+		return "", err
+	}
+	text, err := RenderWithContainer(clean, container)
 	if err != nil {
 		return "", err
 	}

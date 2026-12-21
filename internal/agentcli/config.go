@@ -44,6 +44,9 @@ type ConfigSources struct {
 	ReadEnvironment  func() (*ConfigEnvironment, error)
 	RepoRoot         func(workspace string) string
 	EmbeddedSkills   fs.FS
+	// DataContainer 解析工作区数据容器（追加 .cadt 即工作区数据根）。
+	// A 类落点（工作区私有数据）按它投影；nil = 保持项目内 .cadt。
+	DataContainer func(workspace string) (string, error)
 }
 
 // ConfigGitGuard 是配置诊断需要的 Git 守卫配置字段。
@@ -89,15 +92,50 @@ func collectConfig(src ConfigSources, opts configOptions) configdiag.Report {
 	sources = append(sources, src.gitGuardSource(root), src.aiConfigSource(), src.catalogSource(root))
 	sources = append(sources, src.mcpSources(root)...)
 	sources = append(sources, src.projectRulesSource(cwd), src.envVarsSource())
-	sources = append(sources, src.skillSources(root, cwd)...)
-	return configdiag.Build(configdiag.Input{
+	// A 类：工作区私有数据（技能 / 记忆索引）按宿主解析的数据容器投影；
+	// 解析不出来时退回项目内 .cadt，并在报告里说明原因（诊断是只读的，不写盘）。
+	container, containerErr := src.containerFor(cwd)
+	sources = append(sources, src.skillSources(root, cwd, container)...)
+	report := configdiag.Build(configdiag.Input{
 		RepoRoot:    src.RepoRoot(cwd),
 		AppVersion:  opts.AppVersion,
 		Workspace:   cwd,
 		GeneratedAt: now().Format("2006-01-02 15:04:05"),
 		Sources:     sources,
-		MemoryFiles: memoryFiles(cwd, root),
+		MemoryFiles: memoryFiles(cwd, root, container),
 	})
+	if containerErr != nil {
+		report.Warnings = append(report.Warnings, "工作区数据目录不可用（"+containerErr.Error()+"）：技能与记忆索引按项目内 .cadt 投影")
+	}
+	return report
+}
+
+// containerFor 解析工作区数据容器；宿主未注入或解析失败时返回空串（= 项目内 .cadt）。
+func (src ConfigSources) containerFor(workspace string) (string, error) {
+	if src.DataContainer == nil {
+		return "", nil
+	}
+	container, err := src.DataContainer(workspace)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(container), nil
+}
+
+// dataRootOf 返回工作区数据根目录（A 类落点）。
+// 容器为空、或与项目根同址（项目内模式）时返回 <cwd>/.cadt——路径逐字不变；
+// 外置模式返回 <容器>/.cadt，主目录里不再产生 .cadt。
+func dataRootOf(cwd, container string) string {
+	c := strings.TrimSpace(container)
+	if c == "" || samePath(c, cwd) {
+		return filepath.Join(cwd, ".cadt")
+	}
+	return filepath.Join(c, ".cadt")
+}
+
+// samePath 词法比较两条路径是否同址（Windows 大小写不敏感）。
+func samePath(a, b string) bool {
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 }
 
 // appConfigSources 给出 config.json 与内置默认值两条（同命名空间，磁盘赢默认）。
@@ -253,7 +291,9 @@ func (src ConfigSources) envVarsSource() configdiag.Source {
 }
 
 // skillSources 列出技能扫描的各级根目录（同名技能按此顺序前者赢）。
-func (src ConfigSources) skillSources(root, cwd string) []configdiag.Source {
+// container 是工作区数据容器（A 类落点）：工作区技能目录随它走；
+// .agents/skills、应用数据与用户主目录各级是 B/C 类，固定不动。
+func (src ConfigSources) skillSources(root, cwd, container string) []configdiag.Source {
 	specs := []struct {
 		id    string
 		path  string
@@ -262,7 +302,7 @@ func (src ConfigSources) skillSources(root, cwd string) []configdiag.Source {
 	}{
 		// 排名分段：0–99 是「一份配置一个归属」的来源，100+ 留给技能各级根——
 		// 命名空间内才是覆盖关系，但排名会全局排序显示，混段会让人误读成跨域冲突。
-		{"skill_workspace_cadt", filepath.Join(cwd, ".cadt", "skills"), 110, "工作区 .cadt/skills"},
+		{"skill_workspace_cadt", filepath.Join(dataRootOf(cwd, container), "skills"), 110, "工作区 .cadt/skills"},
 		{"skill_workspace_agents", filepath.Join(cwd, ".agents", "skills"), 120, "工作区 .agents/skills"},
 		{"skill_appdata", filepath.Join(root, "ai-skills"), 130, "应用数据 ai-skills"},
 		{"skill_home_agents", homePath(".agents", "skills"), 140, "用户主目录 .agents/skills"},
@@ -286,8 +326,9 @@ func (src ConfigSources) skillSources(root, cwd string) []configdiag.Source {
 	return append(out, builtin)
 }
 
-func memoryFiles(cwd, root string) []configdiag.MemoryFile {
-	workspace := filepath.Join(cwd, ".cadt", "memory", memoryIndexName)
+// memoryFiles 列出记忆索引的两个作用域：工作区（A 类，随数据容器）与应用数据（C 类，固定）。
+func memoryFiles(cwd, root, container string) []configdiag.MemoryFile {
+	workspace := filepath.Join(dataRootOf(cwd, container), "memory", memoryIndexName)
 	app := filepath.Join(root, "ai-memory", memoryIndexName)
 	return []configdiag.MemoryFile{
 		probeMemoryFile(workspace, "workspace", cwd, false),

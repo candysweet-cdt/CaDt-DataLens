@@ -50,7 +50,7 @@ func (t *tree) baseline(path string) version {
 }
 func (t *tree) evaluate(path string) (candidate, error) {
 	if t.rules == nil {
-		rules, e := projectRules(t.main)
+		rules, e := projectRules(t.container)
 		if e != nil {
 			return candidate{}, e
 		}
@@ -124,7 +124,7 @@ func (t *tree) evaluate(path string) (candidate, error) {
 }
 
 func (t *tree) paths() (map[string]version, error) {
-	rules, e := projectRules(t.main)
+	rules, e := projectRules(t.container)
 	if e != nil {
 		return nil, e
 	}

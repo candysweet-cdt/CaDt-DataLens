@@ -144,8 +144,9 @@ type patchPlan struct {
 	PlanID    string
 	PatchID   string
 	Summary   string
-	Root      string
-	PatchPath string
+	Root          string
+	DataContainer string
+	PatchPath     string
 	CreatedAt time.Time
 	Files     []*patchPlanFile
 	Added     int

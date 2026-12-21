@@ -66,9 +66,48 @@ type Manager struct {
 	home  string
 	plans map[string]approval
 	io    journalIO
+	deps  Deps
 }
 
-func New() *Manager             { return &Manager{home: appdata.Root(), plans: make(map[string]approval)} }
+// Deps 是宿主注入的依赖。
+type Deps struct {
+	// DataContainer 解析工作区数据容器（追加 .cadt 即工作区数据根）。
+	// A 类落点（隔离区 / 归档 / 工作区权限规则）按它走；
+	// nil = 保持项目内 .cadt（项目内模式，路径逐字不变）。
+	DataContainer func(workspace string) (string, error)
+}
+
+// New 构造隔离管理器；DataContainer 缺省时保持项目内 .cadt。
+func New(deps Deps) *Manager {
+	return &Manager{home: appdata.Root(), plans: make(map[string]approval), deps: deps}
+}
+
+// containerFor 解析工作区数据容器；宿主未注入时返回空串（= 项目内 .cadt）。
+func (m *Manager) containerFor(dir string) (string, error) {
+	if m.deps.DataContainer == nil {
+		return "", nil
+	}
+	container, err := m.deps.DataContainer(dir)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(container), nil
+}
+
+// openContainer 打开工作区数据容器根（.cadt 之上的那一层）。
+// 容器为空（项目内模式）时复用项目根本身——隔离区路径与改造前逐字一致；
+// 外置模式开 <应用数据>/workspaces/<id>，隔离区与归档都落在它的 .cadt 之下，
+// 主目录里不再产生 .cadt。
+func (m *Manager) openContainer(container, projectPath string, project *os.Root, create bool) (*os.Root, string, error) {
+	if container == "" {
+		return project, projectPath, nil
+	}
+	r, e := checkedDir(container, create)
+	if e != nil {
+		return nil, "", e
+	}
+	return r, container, nil
+}
 func digest(data []byte) string { v := sha256.Sum256(data); return hex.EncodeToString(v[:]) }
 func nonce() string             { var b [16]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
 

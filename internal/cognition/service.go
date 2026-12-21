@@ -24,6 +24,8 @@ type Deps struct {
 	// OwnerForCall 返回绑定调用方窗口名，用于租约按窗口分桶（同一进程多窗口时
 	// refcount 会互相放行，只有按窗口分桶才拦得住两个窗口同时写同一条卷）。
 	OwnerForCall func(ctx context.Context) string
+	// DataContainer 返回宿主解析的工作区数据容器；nil 保持旧的项目内 .cadt。
+	DataContainer func(workspace string) (string, error)
 }
 
 type Service struct {
@@ -59,7 +61,15 @@ type paths struct {
 }
 
 func resolvePaths(ws string) paths {
-	dir := filepath.Join(ws, filepath.FromSlash(DirName))
+	return resolvePathsIn(ws, "")
+}
+
+func resolvePathsIn(ws, container string) paths {
+	base := ws
+	if container != "" {
+		base = container
+	}
+	dir := filepath.Join(base, filepath.FromSlash(DirName))
 	return paths{
 		dir:      dir,
 		meta:     filepath.Join(dir, MetaName),
@@ -67,8 +77,20 @@ func resolvePaths(ws string) paths {
 		ignore:   filepath.Join(dir, IgnoreName),
 		state:    filepath.Join(dir, StateName),
 		baseline: filepath.Join(dir, StateName, BaselineNm),
-		lock:     filepath.Join(ws, filepath.FromSlash(LockName)),
+		lock:     filepath.Join(base, filepath.FromSlash(LockName)),
 	}
+}
+
+func (s *Service) pathsFor(ws string) (paths, error) {
+	container := ""
+	if s.deps.DataContainer != nil {
+		resolved, err := s.deps.DataContainer(ws)
+		if err != nil {
+			return paths{}, err
+		}
+		container = resolved
+	}
+	return resolvePathsIn(ws, container), nil
 }
 
 // fingerprintOf 卷指纹 = sha256(meta ‖ code ‖ ignore)。ignore 进指纹：排除表改变作用域
@@ -171,13 +193,16 @@ type StatusResult struct {
 // ---------- 读 ----------
 
 func (s *Service) Read(ws string, req ReadReq) (ReadResult, error) {
-	p := resolvePaths(ws)
-	codeBytes, err := os.ReadFile(p.code)
+	p, err := s.pathsFor(ws)
 	if err != nil {
-		if os.IsNotExist(err) {
+		return ReadResult{}, err
+	}
+	codeBytes, readErr := os.ReadFile(p.code)
+	if readErr != nil {
+		if os.IsNotExist(readErr) {
 			return ReadResult{Exists: false, Mode: "overview", Hint: buildHint()}, nil
 		}
-		return ReadResult{}, err
+		return ReadResult{}, readErr
 	}
 	metaBytes, _ := os.ReadFile(p.meta)
 	entries, bad := ParseCodeVolume(string(codeBytes))
@@ -383,7 +408,10 @@ func (s *Service) Edit(ws string, req EditReq) (EditResult, error) {
 // EditWithContext 增删改条目 / 整卷替换元卷 / 维护作用域排除文件。
 // ctx 只用于取归属窗口名（v3 同进程多窗口：同窗口重入、跨窗口 Busy，见 lease.go）。
 func (s *Service) EditWithContext(ctx context.Context, ws string, req EditReq) (EditResult, error) {
-	p := resolvePaths(ws)
+	p, err := s.pathsFor(ws)
+	if err != nil {
+		return EditResult{}, err
+	}
 	if req.Op != "add" && req.Op != "update" && req.Op != "remove" {
 		return EditResult{}, fmt.Errorf("op 只认 add / update / remove，收到 %q", req.Op)
 	}
@@ -588,7 +616,7 @@ func (s *Service) bookkeep(p paths, ws string, entries, touched []Entry, fp stri
 	if !ok {
 		// baseline 缺失 / 损坏：全量构建后再叠加本批刷新——只写半量基线会让
 		// 其余条目永卡 Unbaselined（status 的重建窗口只看「文件缺失」，审查 P2）
-		files, _, scanErr := ScanWorkspace(ws)
+		files, _, scanErr := scanWorkspaceWithIgnore(ws, p.ignore)
 		if scanErr != nil {
 			base = &Baseline{Files: map[string]BaselineFile{}}
 		} else {
@@ -652,10 +680,13 @@ func (s *Service) Status(ws string, verbose bool) (StatusResult, error) {
 // StatusWithContext 治理报告；baseline 缺失时的兜底全量生成在同一把独占租约内
 // （ctx 只用于取归属窗口名，见 lease.go）。
 func (s *Service) StatusWithContext(ctx context.Context, ws string, verbose bool) (StatusResult, error) {
-	p := resolvePaths(ws)
-	codeBytes, err := os.ReadFile(p.code)
+	p, err := s.pathsFor(ws)
 	if err != nil {
-		if os.IsNotExist(err) {
+		return StatusResult{}, err
+	}
+	codeBytes, readErr := os.ReadFile(p.code)
+	if readErr != nil {
+		if os.IsNotExist(readErr) {
 			return StatusResult{Exists: false, Hint: buildHint()}, nil
 		}
 		return StatusResult{}, err
@@ -684,7 +715,7 @@ func (s *Service) StatusWithContext(ctx context.Context, ws string, verbose bool
 		if lerr != nil {
 			return res, leaseBusy(lerr)
 		}
-		files, _, serr := ScanWorkspace(ws)
+		files, _, serr := scanWorkspaceWithIgnore(ws, p.ignore)
 		if serr == nil {
 			base = BuildBaseline(entries, files, res.Fingerprint, s.deps.Now().UnixMilli())
 			if err := os.MkdirAll(p.state, 0o755); err == nil {
@@ -697,7 +728,7 @@ func (s *Service) StatusWithContext(ctx context.Context, ws string, verbose bool
 		lease.Release()
 	}
 	res.HasBaseline = hasBase
-	files, truncated, err := ScanWorkspace(ws)
+	files, truncated, err := scanWorkspaceWithIgnore(ws, p.ignore)
 	if err != nil {
 		return res, err
 	}
@@ -732,13 +763,26 @@ func driftListJSON(l DriftList, verbose bool) DriftListJSON {
 // LockForClear 供存储清理门闩取独占写权（对齐 memo.LockForClear：持有时清理被拒而非删一半）。
 // 用 AcquireNoShare：本进程另一窗口正 edit（refcount 共享）也算忙——清理不能借 refcount 溜进去。
 func (s *Service) LockForClear(ws string) (func(), error) {
-	return LockForClear(ws)
+	p, err := s.pathsFor(ws)
+	if err != nil {
+		return nil, err
+	}
+	return lockForClearPaths(p)
 }
 
 // LockForClear 是上一个方法的函数形式：锁是文件级的、不依赖引擎状态，
 // 所以根目录的 storage 门闩（包级变量构造期）不必为此持有引擎实例。
 func LockForClear(ws string) (func(), error) {
-	p := resolvePaths(ws)
+	return LockForClearIn(ws, "")
+}
+
+// LockForClearIn 使用宿主解析的工作区数据容器定位锁文件（外置模式）。
+func LockForClearIn(ws, container string) (func(), error) {
+	p := resolvePathsIn(ws, container)
+	return lockForClearPaths(p)
+}
+
+func lockForClearPaths(p paths) (func(), error) {
 	lease, err := resourcelease.AcquireNoShare(p.lock, resourcelease.Owner{PID: os.Getpid(), Label: "cognition-clear"})
 	if err != nil {
 		return nil, leaseBusy(err)

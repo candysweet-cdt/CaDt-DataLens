@@ -5,8 +5,28 @@ import assert from 'node:assert/strict';
 import {
     DEFAULT_SCRATCH_EXT, SCRATCH_SUBDIR,
     isBlankDraftText, isScratchPath, listScratchDrafts, normalizeScratchExt,
-    scratchDir, scratchDraftName, scratchExtFromName, scratchStamp,
+    scratchDir, scratchDraftName, scratchExtFromName, scratchStamp, scratchDirFor,
 } from '../../src/core/scratch.ts';
+import {workspaceDataRoot, invalidateWorkspaceDataRoots} from '../../src/core/workspace/workspace-profile-path.ts';
+
+const projectBackend = {
+    async WorkspaceDataRoots(workspace: string) {
+        return {
+            projectRoot: workspace, memberRoot: workspace,
+            workspaceDataRoot: workspace.replace(/\\/g, '/') + '/.cadt',
+            workspaceId: '', revision: 1, location: 'project', detached: false,
+        };
+    },
+};
+const externalBackend = {
+    async WorkspaceDataRoots(workspace: string) {
+        return {
+            projectRoot: workspace, memberRoot: workspace,
+            workspaceDataRoot: 'C:/App/workspaces/ws-7/.cadt',
+            workspaceId: 'ws-7', revision: 1, location: 'app', detached: false,
+        };
+    },
+};
 
 test('normalizeScratchExt：统一成小写带点的扩展名，非法值回落默认', () => {
     assert.equal(normalizeScratchExt('md'), '.md');
@@ -34,8 +54,9 @@ test('scratchExtFromName：从文档名取扩展名，无扩展名回落 .txt（
 
 test('scratchDir / isScratchPath：草稿目录固定在工作区 .cadt/scratch 下', () => {
     assert.equal(SCRATCH_SUBDIR, '.cadt/scratch');
-    assert.equal(scratchDir('D:\\ws'), 'D:/ws/.cadt/scratch');
-    assert.equal(scratchDir('D:/ws/'), 'D:/ws/.cadt/scratch');
+    // 未确认 = 不可用，绝不是「主目录里的 .cadt/scratch」。
+    assert.equal(scratchDir('D:\\ws'), '');
+    assert.equal(scratchDir('D:/ws/'), '');
     assert.equal(scratchDir(''), '');
     assert.equal(scratchDir(null), '');
 
@@ -46,6 +67,25 @@ test('scratchDir / isScratchPath：草稿目录固定在工作区 .cadt/scratch 
     assert.equal(isScratchPath('D:/ws', 'D:/ws/src/a.md'), false);
     assert.equal(isScratchPath('', 'D:/ws/.cadt/scratch/a.md'), false);
     assert.equal(isScratchPath('D:/ws', ''), false);
+});
+
+test('scratchDir / scratchDirFor：数据目录未确认时不得当成主目录', async () => {
+    invalidateWorkspaceDataRoots();
+    // 确认是项目内存储后，草稿目录才落在工作区的 .cadt/scratch 下。
+    await workspaceDataRoot(projectBackend, 'D:/ws');
+    assert.equal(scratchDir('D:\\ws'), 'D:/ws/.cadt/scratch');
+    assert.equal(scratchDir('D:/ws/'), 'D:/ws/.cadt/scratch');
+    // 确认是外置存储后，草稿目录必须落在应用数据目录里。
+    invalidateWorkspaceDataRoots();
+    await workspaceDataRoot(externalBackend, 'D:/ws');
+    assert.equal(scratchDir('D:/ws'), 'C:/App/workspaces/ws-7/.cadt/scratch');
+    // 写入路径先向宿主要一次确认结果。
+    assert.equal(await scratchDirFor(externalBackend, 'D:/ws'), 'C:/App/workspaces/ws-7/.cadt/scratch');
+    assert.equal(await scratchDirFor(projectBackend, 'D:/ws'), 'D:/ws/.cadt/scratch');
+    assert.equal(await scratchDirFor(projectBackend, ''), '');
+    // 宿主报错时不得回退到项目内目录。
+    await assert.rejects(() => scratchDirFor({WorkspaceDataRoots: async () => { throw new Error('配置损坏'); }}, 'D:/ws'), /配置损坏/);
+    invalidateWorkspaceDataRoots();
 });
 
 test('scratchStamp / scratchDraftName：JetBrains 风格 scratch[-N].<ext>', () => {
@@ -86,6 +126,7 @@ test('listScratchDrafts：按 mtime 倒序、跳过目录、IO 失败当没有�
             };
         },
     };
+    await workspaceDataRoot(projectBackend, 'D:/ws');
     const rows = await listScratchDrafts(io, 'D:\\ws');
     assert.deepEqual(seen, [{path: 'D:/ws/.cadt/scratch', limit: 200}]);
     assert.deepEqual(rows.map((row) => row.name), ['新.txt', '旧.md']);
@@ -95,5 +136,8 @@ test('listScratchDrafts：按 mtime 倒序、跳过目录、IO 失败当没有�
     assert.deepEqual(await listScratchDrafts(io, ''), []);
     assert.deepEqual(await listScratchDrafts(null, 'D:/ws'), []);
     assert.deepEqual(await listScratchDrafts({readDir: async () => { throw new Error('ENOENT'); }}, 'D:/ws'), []);
+    // 数据目录未确认时读不到草稿，但也不能报错——草稿架只是空的。
+    invalidateWorkspaceDataRoots();
+    assert.deepEqual(await listScratchDrafts(io, 'D:/ws'), []);
     assert.deepEqual(await listScratchDrafts({readDir: async () => null}, 'D:/ws'), []);
 });

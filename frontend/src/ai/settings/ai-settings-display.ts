@@ -1,5 +1,6 @@
 // 面板显示设置。字体定时器只属于这一套控件，不共享模块级状态。
 import {aiClampInt} from '../core/ai-constants.ts';
+import {registerSettingsCloseCheck} from '../../core/settings/close-settlement.ts';
 
 type FontFace = {id: string; family: string};
 type DisplaySettings = {
@@ -137,10 +138,18 @@ export function createAISettingsDisplay(deps: AISettingsDisplayDeps) {
         if (fontSaveTimer !== null) clearTimeout(fontSaveTimer);
         fontSaveTimer = null;
     }
-    function dispose() {
-        if (fontSaveTimer === null) return;
+    // 退出预检：挂起的字体防抖立即落盘，不等 300ms 定时器；没有待落盘编辑时不写也不等待。
+    function flushFontSaveForClose(): boolean {
+        if (fontSaveTimer === null) return true;
         cancelScheduledSave();
-        saveSettings();
+        try { saveSettings(); return true; }
+        catch (error) { console.warn('保存聊天字体失败', error); return false; }
+    }
+    const unregisterClose = registerSettingsCloseCheck('ai-chat-font', flushFontSaveForClose);
+    function dispose() {
+        unregisterClose();
+        if (fontSaveTimer === null) return;
+        flushFontSaveForClose();
     }
     return {applyPanelSettings, setAIChatFont, dispose};
 }

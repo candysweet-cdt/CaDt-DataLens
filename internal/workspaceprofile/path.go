@@ -13,14 +13,15 @@ import (
 
 // Profile augments a legacy workspace without changing its project identity.
 type Profile struct {
-	ID             string   `json:"id"`
-	Revision       int      `json:"revision"`
-	Name           string   `json:"name"`
-	Icon           string   `json:"icon"`
-	Color          string   `json:"color"`
-	Major          string   `json:"major"`
-	Roots          []Member `json:"roots"`
-	RetiredAliases []string `json:"retiredAliases"`
+	ID                    string       `json:"id"`
+	Revision              int          `json:"revision"`
+	Name                  string       `json:"name"`
+	Icon                  string       `json:"icon"`
+	Color                 string       `json:"color"`
+	Major                 string       `json:"major"`
+	Roots                 []Member     `json:"roots"`
+	RetiredAliases        []string     `json:"retiredAliases"`
+	WorkspaceDataLocation DataLocation `json:"workspaceDataLocation,omitempty"`
 }
 
 type Member struct {

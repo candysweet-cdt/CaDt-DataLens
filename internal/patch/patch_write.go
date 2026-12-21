@@ -160,7 +160,7 @@ func ApplyPatchPlan(plan *patchPlan, files []string, hunksByFile map[string][]in
 		return res, nil
 	}
 
-	store := PatchStoreRoot(plan.Root)
+	store := PatchStoreRootIn(plan.Root, plan.DataContainer)
 	id := plan.PatchID
 	if id == "" {
 		id = NewPatchRunID("ext")
@@ -242,7 +242,7 @@ func ApplyPatchPlan(plan *patchPlan, files []string, hunksByFile map[string][]in
 	for _, it := range todo {
 		releases = append(releases, lockPatchPath(it.pf.Abs))
 	}
-	releaseWS, lockErr := lockPatchWorkspace(plan.Root, 3*time.Second)
+	releaseWS, lockErr := lockPatchStore(store, 3*time.Second)
 	if lockErr != nil {
 		for _, rel := range releases {
 			rel()
@@ -404,8 +404,12 @@ func mustReadOrNil(path string) []byte {
 // ===== 撤销 =====
 
 func RevertPatchByID(root, patchID, onConflict string) (*PatchRevertResult, error) {
+	return RevertPatchByIDWithContainer(root, "", patchID, onConflict)
+}
+
+func RevertPatchByIDWithContainer(root, container, patchID, onConflict string) (*PatchRevertResult, error) {
 	res := &PatchRevertResult{}
-	store := PatchStoreRoot(root)
+	store := PatchStoreRootIn(root, container)
 	if store == "" {
 		res.Code = PatchErrNoBackup
 		res.Message = "找不到补丁存储目录"
@@ -427,7 +431,7 @@ func RevertPatchByID(root, patchID, onConflict string) (*PatchRevertResult, erro
 	if m.Root != "" {
 		root = m.Root
 	}
-	releaseWS, lockErr := lockPatchWorkspace(root, 3*time.Second)
+	releaseWS, lockErr := lockPatchStore(store, 3*time.Second)
 	if lockErr != nil {
 		res.Code = PatchErrBusy
 		res.Message = "另一个窗口正在写文件，请稍后再试"

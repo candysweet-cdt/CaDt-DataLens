@@ -26,6 +26,8 @@ import {assertNotCognitionPath} from '../../settings/ai-cognition.ts';
 import {checkWriteFresh} from '../../security/ai-write-guard.ts';
 import {computeLineDiff, diffStats, buildDiffPreview} from '../../chat/ai-diff-view.ts';
 import {locateEditTarget, collectDeleteTargets} from '../ai-file-tools.ts';
+// 附加目录成员的限定名（api::src/x.json）：回执里显示它，真实路径仍由 path 承载。
+import {workspaceMemberLabel} from '../../core/ai-workspace-paths.ts';
 
 // 非精确命中时回执里追加的说明（只在真正落盘后拼；exact / crlf 是既有行为不另加说明）。
 const EDIT_MATCH_NOTES: Record<string, string> = {
@@ -77,7 +79,9 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
             if (content.length > deps.fs.writeLimit) throw new Error('内容过长（上限 256KB）');
             const existing = await deps.fs.readOptional(path);
             const oldText = existing.exists ? existing.text : '';
-            if (existing.exists && oldText === content) return '文件内容未变化：' + relPath;
+            if (existing.exists && oldText === content) {
+                return '文件内容未变化：' + (workspaceMemberLabel(deps.fs.scopeRoot(ctx.session), path) || relPath);
+            }
             if (existing.exists) {
                 // 陈旧缓冲防护：本会话没读过、或读取后文件已被外部修改 → 拒绝整体覆盖
                 const fresh = checkWriteFresh(ctx.session, path, {
@@ -162,7 +166,9 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
             if (located.error) throw new Error(located.error);
             const locatedOk = located as {next: string; count: number; strategy?: string};
             const next = locatedOk.next;
-            if (next === text) return '文件内容未变化：' + relPath;
+            if (next === text) {
+                return '文件内容未变化：' + (workspaceMemberLabel(deps.fs.scopeRoot(ctx.session), path) || relPath);
+            }
             const ops = computeLineDiff(text, next);
             const stats = diffStats(ops);
             const preview = buildDiffPreview(ops);

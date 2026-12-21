@@ -4,6 +4,9 @@
 // 配套测试见 ai-file-tools.test.ts。
 import {formatBytes} from '../../core/humanize.ts';
 import {isWorkspaceQualifiedPath} from '../../core/workspace/workspace-profile-path.ts';
+import type {WorkspaceProfile} from '../../core/workspace/workspace-profile-path.ts';
+// 群聊的限定路径解析与 AI 侧共用同一内核（正向解析 + 拒绝口径单一来源）。
+import {resolveWorkspacePathBindingInProfile} from '../core/ai-workspace-paths.ts';
 
 export const AI_READ_MAX_CHARS = 64 << 10;
 // 低于此值的字符模式 limit 几乎都是把 limit 误当行数（实测全库 read_file 调用里
@@ -483,16 +486,28 @@ export function normalizeFileUrlTarget(raw?: any) {
 // —— 群成员只读工具的路径边界（ai-group-tools 执行链用） ——
 
 // ===== 根内解析与删除目标（resolveWithinRoot / collectDeleteTargets） =====
+/**
+ * 群聊的**明确工作区绑定**：多源配置快照 + 允许的能力快照（可访问的成员短名白名单）。
+ * 没有它就不支持限定路径——群成员没有审批通道，越界读无处可问，
+ * 绝不从前台窗口继承权限，也绝不回落主目录。
+ */
+export type GroupWorkspaceBinding = {
+    /** 明确绑定的工作区配置快照（群自己的多源配置，不是前台窗口的）。 */
+    profile: WorkspaceProfile;
+    /** 允许的能力快照：可访问的成员短名白名单（大小写不敏感）。 */
+    allowedAliases: readonly string[];
+};
+
 // 把模型给的 rel（相对工作区根，或恰好落在根内的绝对路径）解析为根内的绝对路径。
 // 越界（.. 逃逸 / 根外绝对路径 / 空根）一律拒绝；返回 {ok:true, path} 或 {ok:false, error}。
 // 斜杠风格归一为 /（Windows 的 Go 绑定两种都接受）；盘符 / UNC / mock:// 这类带 // 的
 // 假协议根都支持——base 与 resolved 用**同一套**段规范化，避免 // 被吞导致前缀误判。
-export function resolveWithinRoot(root?: any, rel?: any) {
+export function resolveWithinRoot(root?: any, rel?: any, binding?: GroupWorkspaceBinding | null) {
     const base = String(root || '').replace(/\\/g, '/').replace(/[\\/]+$/, '');
     if (!base) return {ok: false, error: '群聊未绑定工作区，文件工具不可用'};
     const raw = String(rel == null ? '' : rel).trim().replace(/^["']|["']$/g, '');
     if (!raw || raw === '.') return {ok: true, path: base};
-    if (isWorkspaceQualifiedPath(raw)) return {ok: false, error: '此调用不支持工作区限定路径；不会改用主目录。'};
+    if (isWorkspaceQualifiedPath(raw)) return resolveQualifiedWithinRoot(raw, binding);
     const unified = raw.replace(/\\/g, '/');
     const baseNorm = base.replace(/\\/g, '/').toLowerCase();
     let joined;
@@ -553,6 +568,31 @@ export function resolveWithinRoot(root?: any, rel?: any) {
         return {ok: false, error: '路径超出群聊工作区（' + root + '）：' + raw};
     }
     return {ok: true, path: resolved};
+}
+
+// 群聊的限定路径分支：只有「明确的工作区绑定」+「允许的能力快照」齐备才放行。
+// 两道闸任缺其一都明确拒绝并说明原因——绝不剥前缀回落主目录，也绝不静默改指主目录。
+function resolveQualifiedWithinRoot(raw: string, binding?: GroupWorkspaceBinding | null) {
+    if (!binding || !binding.profile) {
+        return {ok: false, error: '群聊未绑定多源工作区，不支持工作区限定路径；不会改用主目录。'};
+    }
+    const alias = raw.slice(0, raw.indexOf('::'));
+    const allowed = (binding.allowedAliases || []).map(item => String(item).trim().toLowerCase());
+    if (!allowed.includes(alias.trim().toLowerCase())) {
+        return {ok: false, error: '该源文件夹不在群聊允许的能力快照内（' + alias + '）；不会改用主目录。'};
+    }
+    // 解析用的是**绑定自带的成员快照**，不是按根去索引的全局快照——
+    // 否则群成员就等于从前台窗口继承了工作区权限。
+    // 文件语义先试：成员根本身不是文件目标（ROOT_PROTECTED）时再按目录语义解析一次。
+    const asFile = resolveWorkspacePathBindingInProfile(binding.profile, raw, 'file');
+    if (asFile.code === 'OK') return {ok: true, path: asFile.binding.absolutePath};
+    if (asFile.code === 'REJECTED' && /根本身/.test(asFile.message)) {
+        const asDir = resolveWorkspacePathBindingInProfile(binding.profile, raw, 'directory');
+        if (asDir.code === 'OK') return {ok: true, path: asDir.binding.absolutePath};
+        if (asDir.code === 'REJECTED') return {ok: false, error: asDir.message};
+    }
+    if (asFile.code === 'REJECTED') return {ok: false, error: asFile.message};
+    return {ok: false, error: '限定路径无法解析；不会改用主目录。'};
 }
 
 // —— delete_path 的目标收集（纯函数，ai-panel 执行链用） ——

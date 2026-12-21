@@ -18,7 +18,10 @@ import (
 
 // ===== 目录读取与递归树（FS / DirEntry / DirListing / ReadDir / DirTreeNode / ReadDirTree / walkDirTree） =====
 // FS 目录与条目操作引擎（无状态）。
-type FS struct{}
+// FS 目录与条目操作引擎。DataContainer 由宿主注入；nil 保持项目内 .cadt。
+type FS struct {
+	DataContainer func(workspace string) (string, error)
+}
 
 type DirEntry struct {
 	Name  string `json:"name"`
@@ -153,7 +156,13 @@ func (f *FS) ReadDirTree(path string, depth int) (*DirTreeListing, error) {
 		depth = DirTreeMaxDepth
 	}
 	budget := DirTreeMaxEntries
-	ignore := search.LoadIgnoreRules(path)
+	container := ""
+	if f.DataContainer != nil {
+		if resolved, err := f.DataContainer(path); err == nil {
+			container = resolved
+		}
+	}
+	ignore := search.LoadIgnoreRulesWithContainer(path, container)
 	root, truncated := walkDirTree(path, "", depth, &budget, ignore, appdata.TurnReviewScanMask(path))
 	return &DirTreeListing{Root: root, Depth: depth, Total: DirTreeMaxEntries - budget, Truncated: truncated}, nil
 }

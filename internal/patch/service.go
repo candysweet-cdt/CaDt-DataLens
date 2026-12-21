@@ -21,6 +21,13 @@ type Service struct {
 // New 构造绑定承载类型。
 func New(deps Deps) *Service { return &Service{deps: deps} }
 
+func (s *Service) containerFor(root string) (string, error) {
+	if s.deps.DataContainer == nil {
+		return "", nil
+	}
+	return s.deps.DataContainer(root)
+}
+
 // PatchParseText 解析补丁文本供只读审阅展示，不生成任何可应用的计划。
 func (s *Service) PatchParseText(text string) (*PatchPreview, error) {
 	return ParseReviewText(text)
@@ -28,7 +35,11 @@ func (s *Service) PatchParseText(text string) (*PatchPreview, error) {
 
 // PatchSave 落盘补丁并返回首次预览。
 func (s *Service) PatchSave(root, summary, text string) (*PatchPreview, error) {
-	return SavePatch(root, summary, text)
+	container, err := s.containerFor(root)
+	if err != nil {
+		return nil, err
+	}
+	return SavePatchWithContainer(root, container, summary, text)
 }
 
 // PatchPreviewFile 打开任意 .patch（外部补丁）：自动解析路径层级、带基线校验。
@@ -45,10 +56,15 @@ func (s *Service) PatchPreviewFile(path, root string) (*PatchPreview, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := PatchStoreRoot(root)
+	container, err := s.containerFor(root)
+	if err != nil {
+		return nil, err
+	}
+	store := PatchStoreRootIn(root, container)
 	sha := SHA256Hex([]byte(text))
 	var opts PatchPlanOptions
 	opts.External = true
+	opts.DataContainer = container
 	summary := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	if sc := LoadSidecar(store, sha); sc != nil {
 		opts.BaseHashes = sc.Files
@@ -95,8 +111,12 @@ func (s *Service) PatchPreviewText(text, root string) (*PatchPreview, error) {
 	if err != nil {
 		return nil, err
 	}
+	container, err := s.containerFor(root)
+	if err != nil {
+		return nil, err
+	}
 	// 与 PatchPreviewFile 同款：拼接文本的 a/ 前缀层级未知，走自动探测
-	plan, perr := BuildPatchPlan(doc, root, "", "审阅", "", PatchPlanOptions{External: true, StripLevel: -1})
+	plan, perr := BuildPatchPlan(doc, root, "", "审阅", "", PatchPlanOptions{External: true, StripLevel: -1, DataContainer: container})
 	if perr != nil {
 		return nil, perr
 	}
@@ -125,8 +145,8 @@ func (s *Service) PatchRepreview(planID string, allowOffset, ignoreWhitespace bo
 	if err != nil {
 		return nil, err
 	}
-	store := PatchStoreRoot(old.Root)
-	opts := PatchPlanOptions{AllowOffset: allowOffset, IgnoreWhitespace: ignoreWhitespace, External: old.External}
+	store := PatchStoreRootIn(old.Root, old.DataContainer)
+	opts := PatchPlanOptions{AllowOffset: allowOffset, IgnoreWhitespace: ignoreWhitespace, External: old.External, DataContainer: old.DataContainer}
 	if sc := LoadSidecar(store, SHA256Hex([]byte(text))); sc != nil {
 		opts.BaseHashes = sc.Files
 	}
@@ -161,14 +181,22 @@ func (s *Service) PatchRevert(patchID, root, onConflict string) (*PatchRevertRes
 	if patchID == "" {
 		return &PatchRevertResult{Code: PatchErrBackend, Message: "缺少补丁 id"}, nil
 	}
-	return RevertPatchByID(root, patchID, onConflict)
+	container, err := s.containerFor(root)
+	if err != nil {
+		return nil, err
+	}
+	return RevertPatchByIDWithContainer(root, container, patchID, onConflict)
 }
 
 // PatchList 最近补丁列表（按时间倒序）。顺带做一次自愈：上次应用中途被打断、
 // 只留下 applying 没有终态的补丁会被收敛成 failed，列表不再永远显示「应用中」。
 func (s *Service) PatchList(root string, limit int) ([]PatchMeta, error) {
-	ReconcilePatchStore(root, s.deps)
-	store := PatchStoreRoot(root)
+	container, err := s.containerFor(root)
+	if err != nil {
+		return nil, err
+	}
+	ReconcilePatchStoreIn(root, container, s.deps)
+	store := PatchStoreRootIn(root, container)
 	list := CollectPatchMetas(store)
 	if limit > 0 && len(list) > limit {
 		list = list[:limit]
@@ -178,7 +206,11 @@ func (s *Service) PatchList(root string, limit int) ([]PatchMeta, error) {
 
 // PatchDelete 删除补丁记录（文件、备份、manifest、meta 一并送回收站）。
 func (s *Service) PatchDelete(id, root string) error {
-	return DeletePatch(root, id, s.deps)
+	container, err := s.containerFor(root)
+	if err != nil {
+		return err
+	}
+	return DeletePatchWithContainer(root, container, id, s.deps)
 }
 
 // PatchReadText 给补丁视图取正文（大文件时避免一次性塞进 Wails 调用参数）。
@@ -188,5 +220,9 @@ func (s *Service) PatchReadText(path string) (string, error) {
 
 // PatchStoreDir 给前端一个兜底：没开工作区时用应用数据目录存放补丁。
 func (s *Service) PatchStoreDir(root string) string {
-	return PatchStoreRoot(root)
+	container, err := s.containerFor(root)
+	if err != nil {
+		return ""
+	}
+	return PatchStoreRootIn(root, container)
 }

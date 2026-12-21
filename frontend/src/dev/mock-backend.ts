@@ -474,7 +474,14 @@ function mockAIGroupEnsure(id: any) {
     }
     return item;
 }
+// P5 独立设置 DEV 探针：window.__mockAIConfigText 可预置初始文本（重开/刷新复现），
+// window.__mockAIConfigWriteFail = true 可注入一次写失败（仅 dev mock，生产不含本模块）。
 let mockAIConfigText = '';
+function mockAIConfigHook(): string | null {
+    const w = window as any;
+    if (typeof w.__mockAIConfigText === 'string') mockAIConfigText = w.__mockAIConfigText;
+    return mockAIConfigText;
+}
 const dbCredentialMock = new Map(); // 插件数据库驱动的通用凭据（模拟 dpapi 表）
 const mockDbSession: any = {tables: []}; // 演示会话内存状态：editable（DBOpen 的 allowEdit）、tables（建表表单/控制台新建的表）
 // mockDbConnections / mockRedis：连接管理对话框落盘的演示连接 + Redis 键空间的内存 store
@@ -884,20 +891,27 @@ function mockUsageRequests() {
 // mock 对象刻意用动态属性（this._calls / __mockXxx 钩子、分节覆盖方法），标注 any 让
 // dev mock 的自由形态不触发 tsc 的属性检查；生产包不含本模块。
 const mockBackend: any = {
+    // 调用记录：OpenSettingsOwnerPage / OpenSettingsWindow 等都用 this._calls.push；
+    // 此前只有 mockRt 初始化了 _calls，mockBackend 的方法一调即 TypeError（P5 候选目录跳转实测）。
+    _calls: [],
     async AIConfigRead() {
-        return mockAIConfigText;
+        return mockAIConfigHook();
     },
     async AIConfigWrite(data: any) {
+        if ((window as any).__mockAIConfigWriteFail) throw Error('mock AIConfig write denied');
         mockAIConfigText = String(data || '');
+        (window as any).__mockAIConfigText = mockAIConfigText;
         return null;
     },
     // 比较-交换写：dev 模式下也要能复现「另一窗口改过配置」的冲突路径。
     async AIConfigWriteIfUnchanged(base: any, data: any) {
-        const current = String(mockAIConfigText || '');
+        if ((window as any).__mockAIConfigWriteFail) throw Error('mock AIConfig write denied');
+        const current = String(mockAIConfigHook() || '');
         if (current !== String(base == null ? '' : base)) {
             return {written: false, current};
         }
         mockAIConfigText = String(data || '');
+        (window as any).__mockAIConfigText = mockAIConfigText;
         return {written: true, current: ''};
     },
     // 使用统计 mock：确定性生成的 30 天演示数据（只走面板渲染链路）
@@ -1840,14 +1854,121 @@ const mockBackend: any = {
         const id = raw.id || crypto.randomUUID();
         const profile: WorkspaceProfile = {
             id, revision: (prior?.revision || 0) + 1, name: raw.name, icon: raw.icon,
-            color: raw.color, major: roots[raw.majorIndex].id, roots, retiredAliases: prior?.retiredAliases || [],
+            color: raw.color, major: roots[raw.majorIndex].id, roots,
+            retiredAliases: prior?.retiredAliases || [],
+            workspaceDataLocation: prior?.workspaceDataLocation || raw.workspaceDataLocation || 'project',
         };
         mockWorkspaceProfiles.set(id, profile);
+        return profile;
+    },
+    async WorkspaceDataRoots(workspace: string) {
+        const profile = [...mockWorkspaceProfiles.values()].find(item => {
+            const major = item.roots.find(root => root.id === item.major)?.path;
+            return !!major && legacyPathKey(major) === legacyPathKey(workspace);
+        });
+        const location = profile?.workspaceDataLocation || 'project';
+        return {
+            projectRoot: workspace, memberRoot: workspace,
+            workspaceDataRoot: location === 'app'
+                ? `C:/AppData/CandySweet/CaDt-DataLens/workspaces/${profile?.id || 'ws'}/.cadt`
+                : workspace.replace(/[\\\\/]+$/, '') + '/.cadt',
+            workspaceId: profile?.id || '', revision: profile?.revision || 0, location, detached: false,
+        };
+    },
+    async WorkspacePrepareDataMove(id: string, revision: number, location: string) {
+        const profile = mockWorkspaceProfiles.get(id);
+        if (!profile || profile.revision !== revision) throw Error('工作区配置已变化，请重新读取');
+        const current = profile.workspaceDataLocation || 'project';
+        if (current === location) throw Error('数据存放位置未变化');
+        return {
+            ticket: 'mock-move-' + id, from: current === 'app' ? `C:/AppData/workspaces/${id}/.cadt` : 'project/.cadt',
+            to: location === 'app' ? `C:/AppData/workspaces/${id}/.cadt` : 'project/.cadt',
+            files: 0, bytes: 0, retained: true, adoptCopy: true,
+        };
+    },
+    async WorkspacePrepareProfileDataMove(draft: WorkspaceProfileDraft, location: string) {
+        const id = draft?.id || ('ws-mock-' + crypto.randomUUID());
+        const current = (id && mockWorkspaceProfiles.get(id)?.workspaceDataLocation) || 'project';
+        return {
+            ticket: 'mock-profile-move-' + id,
+            from: current === 'app' ? `C:/AppData/workspaces/${id}/.cadt` : 'project/.cadt',
+            to: location === 'app' ? `C:/AppData/workspaces/${id}/.cadt` : 'project/.cadt',
+            files: 0, bytes: 0, retained: true, adoptCopy: true,
+        };
+    },
+    async WorkspaceCancelDataMove() { return null; },
+    async WorkspaceApplyDataMove() { throw Error('dev mock 不支持直接应用迁移票据'); },
+    async WorkspaceSaveProfileWithDataMove(raw: WorkspaceProfileDraft, ticket: string) {
+        const prior = raw.id ? mockWorkspaceProfiles.get(raw.id) : undefined;
+        if (!prior || !ticket || prior.revision !== raw.expectedRevision) throw Error('工作区配置已变化，请重新读取');
+        const roots = raw.roots.map(root => ({...root, id: root.id || crypto.randomUUID()}));
+        const profile: WorkspaceProfile = {
+            ...prior, revision: prior.revision + 1, name: raw.name, icon: raw.icon, color: raw.color,
+            major: roots[raw.majorIndex].id, roots,
+            workspaceDataLocation: raw.workspaceDataLocation || prior.workspaceDataLocation || 'project',
+        };
+        mockWorkspaceProfiles.set(profile.id, profile);
         return profile;
     },
     async WorkspaceRemoveProfile(id: string, revision: number) {
         if (mockWorkspaceProfiles.get(id)?.revision !== revision) throw Error('工作区配置已变化，请重新读取');
         mockWorkspaceProfiles.delete(id);
+    },
+    async WorkspaceChooseDataMove() { return null; },
+    async WorkspaceDiscoverData() { return []; },
+    async WorkspacePrepareRestoreData(draft: WorkspaceProfileDraft, sourceKind: string, sourceId: string, relink: boolean) {
+        return {
+            ticket: 'mock-restore-' + sourceId, sourceKind, sourceId,
+            sourceName: sourceId, targetName: draft?.name || '',
+            from: sourceKind === 'backup' ? `C:/AppData/backups/${sourceId}` : `C:/AppData/workspaces/${sourceId}/.cadt`,
+            to: 'C:/AppData/workspaces/ws-restored/.cadt', files: 0, bytes: 0,
+            targetFiles: 0, targetBytes: 0, skipped: [], skippedCount: 0,
+            needsBackup: false, reservedId: 'ws-restored', relink: !!relink,
+        };
+    },
+    async WorkspaceApplyRestoreData(_ticket: string, draft: WorkspaceProfileDraft) {
+        const roots = draft.roots.map(root => ({...root, id: root.id || crypto.randomUUID()}));
+        const id = crypto.randomUUID();
+        const profile: WorkspaceProfile = {
+            id, revision: 1, name: draft.name, icon: draft.icon, color: draft.color,
+            major: roots[draft.majorIndex].id, roots, retiredAliases: [], workspaceDataLocation: 'app',
+        };
+        mockWorkspaceProfiles.set(id, profile);
+        return {profile, files: 0, bytes: 0, skipped: [], skippedCount: 0, targetRoot: `C:/AppData/workspaces/${id}/.cadt`};
+    },
+    async WorkspacePrepareImport(targetWorkspaceId: string, targetRevision: number, sourceKind: string, sourceId: string) {
+        const target = mockWorkspaceProfiles.get(targetWorkspaceId);
+        if (!target || target.revision !== targetRevision) throw Error('工作区配置已变化，请重新读取');
+        return {
+            ticket: 'mock-import-' + sourceId, sourceKind, sourceId,
+            targetWorkspaceId, targetRevision, targetName: target.name,
+            from: `C:/AppData/workspaces/${sourceId}/.cadt`, to: `C:/AppData/workspaces/${targetWorkspaceId}/.cadt`,
+            files: 0, bytes: 0, source: {exists: true, files: 0, bytes: 0}, target: {exists: true, files: 0, bytes: 0},
+            targetFiles: 0, targetBytes: 0, skipped: [], skippedCount: 0, needsBackup: false,
+        };
+    },
+    async WorkspaceApplyImport(_ticket: string) {
+        const profile = [...mockWorkspaceProfiles.values()][0];
+        if (!profile) throw Error('没有可用于导入的工作区');
+        return {profile, files: 0, bytes: 0, skipped: [], skippedCount: 0, targetRoot: ''};
+    },
+    async WorkspaceDataOverview() {
+        return {
+            entries: [...mockWorkspaceProfiles.values()].map(profile => {
+                const major = profile.roots.find(root => root.id === profile.major)?.path || '';
+                const location = profile.workspaceDataLocation || 'project';
+                const root = location === 'app' ? `C:/AppData/workspaces/${profile.id}/.cadt` : `${major}/.cadt`;
+                return {
+                    key: 'active:' + profile.id, kind: 'active', status: 'in_use', workspaceId: profile.id,
+                    revision: profile.revision, workspaceName: profile.name, location, majorPath: major,
+                    dataRoot: root, viewPath: root, files: 0, bytes: 0, categories: [], sensitiveCount: 0,
+                    canRestore: false, canImport: false, canRelink: false, canDelete: false,
+                };
+            }),
+        };
+    },
+    async WorkspaceDataDelete(key: string) {
+        return {key, freedFiles: 0, freedBytes: 0, message: '已删除工作区数据'};
     },
 
     async WorkspaceMarkOpened(dir: any) {
@@ -2538,7 +2659,11 @@ const mockBackend: any = {
     // --quit 优雅退出的窗口 ack（真实后端按窗口名去重；mock 记数即可）
     // DEV 不持有原生退出尝试，不能伪造持仓窗口批准。
     async MemoCloseVote(_id: string, _status: string) { return false; },
-    async AppGracefulQuitAck() { window.__mockGracefulQuitAck = (window.__mockGracefulQuitAck || 0) + 1; },
+    // DEV 不持有原生设置退出审查；未建立真实原生关闭合同前拒绝所有设置票。
+    async SettingsSaveVote(_id: string, _status: string) { return false; },
+    // DEV 不建立原生窗口设置账本；仅记录上报形状，不构成持仓证明。
+    async SettingsCloseLedger(_generation: string, _revision: number, _present: boolean) { return false; },
+    async AppGracefulQuitAck(_round: string) { window.__mockGracefulQuitAck = (window.__mockGracefulQuitAck || 0) + 1; },
     async GetIntegrationStatus() {
         if (!window.__mockIntegration) {
             window.__mockIntegration = {fileAssoc: false, contextMenu: false};
@@ -2670,7 +2795,7 @@ const mockBackend: any = {
     },
     async OpenLightView(path: any) { this._calls.push('open-light:' + path); },
     async OpenLivePreview(path: any) { this._calls.push('open-preview:' + path); },
-    async GetStartupMemo() { return window.__mockAuxWindowKind === 'memo' ? {scope: 'global', workspace: ''} : null; },
+    async GetStartupMemo() { return (window.__mockAuxWindowKind === 'memo' || globalThis.location?.pathname === '/memo.html') ? {scope: 'global', workspace: ''} : null; },
     async GetStartupMonitorSession() {
         return globalThis.location?.pathname === '/monitor.html'
             ? {sessionId: 'monitor-demo', kind: 'session', origin: 'main', workspace: ''} : null;
@@ -3336,6 +3461,39 @@ const mockBackend: any = {
     },
     async GitPushFor(dir: any) {
         return {success: true, output: '[mock] Everything up-to-date'};
+    },
+    async GitChangedPathsFor(dir: any) {
+        return ['src/a.ts'];
+    },
+    async GitPrepareRepoExec(grant: any) {
+        if (!grant || !Array.isArray(grant.entries) || !grant.entries.length) {
+            throw new Error('Git 执行计划为空');
+        }
+        return 'mock-git-ticket';
+    },
+    async GitCommitAndPushToFor(token: any, dir: any, message: any, paths: any, remote: any, branch: any) {
+        return {
+            success: true, output: '[mock] 已提交并推送', committed: true, commitSha: 'mock1234567890',
+            parentSha: 'mock0000000000', nothingToCommit: false, committedPaths: paths || [], uncommittedPaths: [],
+            pushed: true, pushSucceeded: true, pushOutput: '[mock] pushed', remote, branch,
+            remoteHeadSha: 'mock1234567890', remoteHeadKnown: true,
+        };
+    },
+    async GitCommitOnlyFor(token: any, dir: any, message: any, paths: any) {
+        return {
+            success: true, output: '[mock] 已提交', committed: true, commitSha: 'mock1234567890',
+            parentSha: 'mock0000000000', nothingToCommit: false, committedPaths: paths || [], uncommittedPaths: [],
+            pushSucceeded: false, remoteHeadKnown: false,
+        };
+    },
+    async GitPushToFor(token: any, dir: any, remote: any, branch: any) {
+        return {
+            success: true, output: '[mock] pushed', pushSucceeded: true, pushOutput: '[mock] pushed',
+            remote, branch, remoteHeadSha: 'mock1234567890', remoteHeadKnown: true,
+        };
+    },
+    async GitRemoteBranchHead(token: any, dir: any, remote: any, branch: any) {
+        return 'mock1234567890';
     },
     async GitFetchFor(dir: any) {
         return {success: true, output: '[mock] fetched'};
@@ -5275,8 +5433,10 @@ const mockBackend: any = {
         if (window.__mockWatchFor) delete window.__mockWatchFor[String(owner)];
     },
     async UnwatchAll() { window.__mockWatchFor = {}; },
+    // 独立便签入口的真实 store 需要本次监听代号；DEV 用固定正值代。
     async MemoWatch(scope: any, workspace: any) {
         window.__mockMemoWatch = Object.assign(window.__mockMemoWatch || {}, {[String(scope) + '|' + String(workspace || '')]: true});
+        return scope === 'workspace' ? '1' : '';
     },
     async MemoUnwatch(scope: any, workspace: any) {
         if (window.__mockMemoWatch) delete window.__mockMemoWatch[String(scope) + '|' + String(workspace || '')];

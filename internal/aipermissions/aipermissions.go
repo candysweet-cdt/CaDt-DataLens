@@ -46,6 +46,27 @@ func Path(root string) (string, error) {
 	return filepath.Join(filepath.Clean(root), DirName, FileName), nil
 }
 
+// PathInContainer resolves the rule file under the host-provided workspace
+// data container (whose ".cadt" child is the data root).
+func PathInContainer(root, container string) (string, error) {
+	if container == "" {
+		return Path(root)
+	}
+	if !filepath.IsAbs(container) {
+		return "", fmt.Errorf("工作区数据目录不是绝对路径：%s", container)
+	}
+	return filepath.Join(filepath.Clean(container), DirName, FileName), nil
+}
+
+// WriteInContainer writes the rule file using the host-resolved data root.
+func WriteInContainer(root, jsonText, container string) (string, error) {
+	file, err := PathInContainer(root, container)
+	if err != nil {
+		return "", err
+	}
+	return writeAt(file, jsonText)
+}
+
 // Write 把整份权限规则写盘（跨窗口锁 + 原子替换），返回落盘绝对路径。
 //
 // jsonText 必须能解析成 JSON 对象：先在内存解析一次，坏 JSON / 非对象（数组、字符串、null）
@@ -55,6 +76,10 @@ func Write(root, jsonText string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return writeAt(file, jsonText)
+}
+
+func writeAt(file, jsonText string) (string, error) {
 	if !utf8.ValidString(jsonText) {
 		return "", errors.New("权限规则包含非法编码")
 	}

@@ -27,6 +27,8 @@ import (
 type Deps struct {
 	// Logf 诊断日志（根 host.go 的 writeAppLog）；为空表示不记日志。
 	Logf func(level, format string, args ...any)
+	// DataContainer 返回宿主解析的容器目录（追加 .cadt 到工作区数据根）。
+	DataContainer func(workspace string) (string, error)
 }
 
 const (
@@ -179,7 +181,15 @@ func (s *Service) append(root, title, summary string) (string, error) {
 	if !utf8.ValidString(title) || !utf8.ValidString(summary) {
 		return "", errors.New("日志内容包含非法编码")
 	}
-	dayPath, err := appendWorklogEntry(worklogDir(root), time.Now(), title, summary)
+	base := root
+	if s.deps.DataContainer != nil {
+		resolved, err := s.deps.DataContainer(root)
+		if err != nil {
+			return "", fmt.Errorf("工作区数据目录不可用：%w", err)
+		}
+		base = resolved
+	}
+	dayPath, err := appendWorklogEntry(worklogDir(base), time.Now(), title, summary)
 	if err != nil {
 		return "", err
 	}

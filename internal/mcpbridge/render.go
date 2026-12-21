@@ -583,7 +583,7 @@ func usageOf(parsed any) map[string]any {
 	return nil
 }
 
-// saveBinary：binary 响应落盘到 saveTo（缺省 .cadt/gen/<kind>/YYYY-MM/）。
+// saveBinary：binary 响应落盘到 saveTo（缺省 <数据根>/gen/<kind>/YYYY-MM/）。
 func saveBinary(tool Tool, resp aigen.HTTPResult, args map[string]any) (Payload, error) {
 	dir, fixed, err := resolveSaveTarget(args, tool.SaveTo, tool.Kind)
 	if err != nil {
@@ -672,6 +672,10 @@ func saveProducts(cfg Config, tool Tool, resp aigen.HTTPResult, args map[string]
 	}
 	var files []aigen.SavedFile
 	var failures []string
+	container, err := dataContainerOf(args)
+	if err != nil {
+		return Payload{}, err
+	}
 	for idx, item := range products {
 		spec := aigen.SaveSpec{
 			Workspace:  argString(args, "workspace"),
@@ -682,7 +686,8 @@ func saveProducts(cfg Config, tool Tool, resp aigen.HTTPResult, args map[string]
 			TimeoutSec: requestTimeout(tool),
 			Items:      []aigen.ProductItem{item},
 		}
-		result := aigen.SaveProducts(mustJSON(spec), version)
+		// A 类：缺省 outputPath 时产物落 <数据根>/gen/<kind>/YYYY-MM/；显式 outputPath 是 B 类，留在主目录。
+		result := aigen.SaveProductsWithContainer(mustJSON(spec), version, container)
 		if result.Error != "" {
 			failures = append(failures, fmt.Sprintf("产物 %d：%s", idx+1, result.Error))
 			continue
@@ -700,6 +705,8 @@ func saveProducts(cfg Config, tool Tool, resp aigen.HTTPResult, args map[string]
 }
 
 // resolveSaveTarget 解析 binary 落盘目录；返回固定文件名（saveTo 指向文件时）。
+// 落点分类：.cadt/gen/ 下是 A 类（工作区私有数据，跟随工作区数据根）；
+// saveTo 指向项目内其它位置是 B 类（项目环境，留在主目录）。
 func resolveSaveTarget(args map[string]any, saveTo, kind string) (string, string, error) {
 	workspace := strings.TrimSpace(argString(args, "workspace"))
 	if workspace == "" {
@@ -709,11 +716,15 @@ func resolveSaveTarget(args map[string]any, saveTo, kind string) (string, string
 	if err != nil {
 		return "", "", err
 	}
+	container, err := dataContainerOf(args)
+	if err != nil {
+		return "", "", err
+	}
 	kind = strings.TrimSpace(kind)
 	if kind == "" {
 		kind = "tts"
 	}
-	defaultDir := filepath.Join(workspaceAbs, ".cadt", "gen", kind, time.Now().Format("2006-01"))
+	defaultDir := filepath.Join(dataRootIn(workspaceAbs, container), "gen", kind, time.Now().Format("2006-01"))
 	if strings.TrimSpace(saveTo) == "" {
 		return defaultDir, "", nil
 	}
@@ -731,6 +742,8 @@ func resolveSaveTarget(args map[string]any, saveTo, kind string) (string, string
 	if !pathWithin(workspaceAbs, clean) {
 		return "", "", fmt.Errorf("saveTo 越出工作区：%s", saveTo)
 	}
+	// A 类重定向：项目内 .cadt 之下的落盘路径改到数据容器的 .cadt 之下（外置模式主目录不落盘）。
+	clean = rebaseToDataRoot(workspaceAbs, container, clean)
 	if strings.HasSuffix(rendered, "/") || strings.HasSuffix(rendered, "\\") || filepath.Ext(clean) == "" {
 		return clean, "", nil
 	}

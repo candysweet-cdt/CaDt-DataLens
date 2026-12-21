@@ -28,7 +28,13 @@ type ScannedFile struct {
 // ScanWorkspace 预算内的全树扫描（§4.1：唯一的全树成本，千文件级 < 20 ms）。
 // 超 maxScanFiles 截断并标记 truncated——数据目录误跑不会爬完整棵树。
 func ScanWorkspace(root string) (files []ScannedFile, truncated bool, err error) {
-	rules := search.LoadIgnoreRulesAt(filepath.Join(root, filepath.FromSlash(DirName), IgnoreName))
+	return scanWorkspaceWithIgnore(root, filepath.Join(root, filepath.FromSlash(DirName), IgnoreName))
+}
+
+// scanWorkspaceWithIgnore scans the project root while reading the scope-ignore
+// file from the host-resolved workspace data directory.
+func scanWorkspaceWithIgnore(root, ignoreFile string) (files []ScannedFile, truncated bool, err error) {
+	rules := search.LoadIgnoreRulesAt(ignoreFile)
 	err = filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil // 读不到的子树跳过，不炸整趟扫描

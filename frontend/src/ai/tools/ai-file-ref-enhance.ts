@@ -6,17 +6,39 @@
 // 反复 stat。标记用 dataset.aiRefState 防重复处理（pending / none）。
 // deps：getWorkspaceContext（取已开文件做裸名匹配）/ aiResolveScopePath / currentSession / backend.
 import {applyFileRefChip, parseFileRef, pickOpenFileMatch} from './ai-file-refs.ts';
+// 限定路径（短名::相对路径）的显示名：引用芯片的悬停提示用限定名而不是绝对路径。
+import {workspaceMemberLabel} from '../core/ai-workspace-paths.ts';
 
 type FileRef = {path: string} & Record<string, unknown>;
+
+// 限定路径引用的形状：parseFileRef 会把 'api::src/x.json' 当成 URL scheme 拒掉
+//（SCHEME_RE 命中 'api:'），这里单独解析——短名合法 + 余下部分按同一套行列后缀规则解析。
+const QUALIFIED_ALIAS_RE = /^[\p{L}\p{N}._-]+$/u;
+
+export function parseQualifiedFileRef(raw: unknown): FileRef | null {
+    const text = String(raw == null ? '' : raw).trim();
+    const sep = text.indexOf('::');
+    if (sep <= 0) return null;
+    const alias = text.slice(0, sep);
+    if (!QUALIFIED_ALIAS_RE.test(alias)) return null;
+    const rest = text.slice(sep + 2);
+    if (!rest) return null;
+    // 行/列后缀沿用 parseFileRef 的同一套规则（:42 / :42:8 / :42-56）
+    const parsed = parseFileRef(rest);
+    if (!parsed) return null;
+    return {path: alias + '::' + parsed.path, line: parsed.line, col: parsed.col, lineEnd: parsed.lineEnd};
+}
 type RefChipTarget = HTMLElement & {textContent: string | null};
 type FileRefBackend = {
     GetPathInfo?: ((path: string) => Promise<{isDir?: boolean} | null | undefined>) | null;
 };
 type AIFileRefEnhanceDeps = {
     getWorkspaceContext: () => {openFiles?: unknown} | null | undefined;
-    aiResolveScopePath: (path: string, session: unknown) => string;
+    aiResolveScopePath: (path: string, session: unknown, purpose?: any) => string;
     currentSession: () => unknown;
     backend: () => FileRefBackend;
+    /** 会话作用域根（限定名的反查要用它定位成员快照）。 */
+    scopeRootOf?: (session: unknown) => string;
 };
 
 /**
@@ -39,18 +61,27 @@ export function createAIFileRefEnhance(deps: AIFileRefEnhanceDeps) {
         // 上 class / dataset 交给 ai-file-refs（那里刻意不检查 isConnected：重放渲染时
         // 节点还没 append，缓存命中又是同步调用，检查就会把引用永久退化成普通 code）
         applyFileRefChip(code, abs, ref);
+        // 附加目录的引用：悬停提示显示限定名（api::src/x.json），绝对路径仍留在 dataset 里
+        const label = workspaceMemberLabel(scopeRootOf(), abs);
+        if (label && code.dataset) code.dataset.tip = label;
     }
 
     /**
      * 待扫描的作用域根（一条 AI 回复的渲染容器）
      */
+    /** 会话根（限定名反查用）；未注入时退化为空串（反查查不到 → 保留旧显示）。 */
+    function scopeRootOf(): string {
+        return typeof deps.scopeRootOf === 'function' ? String(deps.scopeRootOf(deps.currentSession()) || '') : '';
+    }
+
     function enhanceAIFileRefs(scopeEl: HTMLElement | null | undefined): void {
         if (!scopeEl) return;
         for (const code of scopeEl.querySelectorAll('code')) {
             if (code.closest('pre')) continue; // 围栏代码块不做文件引用
             const chip = code as RefChipTarget;
             if (chip.dataset.aiRefState) continue;
-            const ref = parseFileRef(chip.textContent) as FileRef | null;
+            // 限定路径（api::src/x.json）不是 URL scheme：parseFileRef 会拒它，这里单独解析
+            const ref = (parseFileRef(chip.textContent) as FileRef | null) || parseQualifiedFileRef(chip.textContent);
             if (!ref) continue;
             chip.dataset.aiRefState = 'pending';
             let abs = pickOpenFileMatch(ref, (deps.getWorkspaceContext() || {}).openFiles);
@@ -58,8 +89,16 @@ export function createAIFileRefEnhance(deps: AIFileRefEnhanceDeps) {
                 try {
                     abs = deps.aiResolveScopePath(ref.path, deps.currentSession());
                 } catch (e) {
-                    chip.dataset.aiRefState = 'none';
-                    continue;
+                    // 附加目录的限定路径（api::src/x.json）解析成真实目标后在工作区外：
+                    // aiResolveScopePath 会以 outOfWorkspace 抛出并带真实 absPath（读授权链同款契约）。
+                    // 引用芯片只是渲染链上的定位展示，随后仍用 GetPathInfo 校验存在性；不能因为越界
+                    // 就把已解析的真实目标的点击能力丢掉。
+                    const out = e as {outOfWorkspace?: boolean; absPath?: string} | null;
+                    if (!out || !out.outOfWorkspace || !out.absPath) {
+                        chip.dataset.aiRefState = 'none';
+                        continue;
+                    }
+                    abs = out.absPath;
                 }
             }
             const cached = aiRefStatCache.get(abs);

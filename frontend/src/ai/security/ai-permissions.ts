@@ -4,7 +4,8 @@
 // 设置页用行语法编辑：一行一条 Bash(...) / Write(...) / Delete(...) / Web(...) / Read(...)，空行与 # 注释忽略。
 // read 桶：工作区外读取的项目级授权（Read(D:/xxx/**) 目录树 glob），判定链见 decidePermission。
 // delete 桶：AI delete_path 工具的项目级授权——授权写 ≠ 授权删，独立成桶。
-import {AI_SCOPES} from '../core/ai-constants.ts';
+import {normalizeLocalClassifierStrictness} from '../../core/ai-settings/permissions.ts';
+export {normalizeLocalClassifierStrictness, normalizeDefaultScope, resolveStoredDefaultScope} from '../../core/ai-settings/permissions.ts';
 
 export const PERMISSION_VERSION = 1;
 
@@ -360,12 +361,6 @@ export const LOCAL_CLASSIFIER_STRICTNESS_LABELS = {loose: '宽松', standard: '�
 // 连续失败熔断阈值：分类器连续抛错 N 次后本会话内停用，避免每条命令都空等。
 export const LOCAL_CLASSIFIER_FAIL_LIMIT = 5;
 
-export function normalizeLocalClassifierStrictness(raw: unknown): 'loose' | 'standard' | 'strict' {
-    const value = String(raw == null ? '' : raw).trim();
-    return  (
-        Object.prototype.hasOwnProperty.call(LOCAL_CLASSIFIER_THRESHOLDS, value) ? value : 'standard') as ('loose' | 'standard' | 'strict');
-}
-
 export function localClassifierThreshold(strictness: string): number {
     return LOCAL_CLASSIFIER_THRESHOLDS[normalizeLocalClassifierStrictness(strictness)];
 }
@@ -380,22 +375,7 @@ export function judgeLocalClassifier(score: unknown, strictness: string): { allo
 
 // ---------- 新会话默认权限档 ----------
 
-// 新会话默认权限档（设置 → AI）：只接受现有权限档集合内的值。
-// 缺省 / 非法回退 'auto'（自动审批）——产品默认，与首次引导的默认一致；
-// 无工作区会话（会话沙盒）仍由 createSessionData 固定为 read。
-/** raw 非法回退 'auto' */
-export function normalizeDefaultScope(raw: unknown): string {
-    const value = String(raw == null ? '' : raw).trim();
-    return AI_SCOPES.includes(value) ? value : 'auto';
-}
-
-// 读取旧配置里的默认权限档：旧版本没有 explicit 标记，缺省被写成了 read（当时的默认档）；
-// 没有标记的 read 按旧默认迁移为当前默认档（auto）。带 explicit=true 的 read 是用户真实选择，保留。
-export function resolveStoredDefaultScope(raw: unknown, explicit: boolean | null | undefined): string {
-    const value = String(raw == null ? '' : raw).trim();
-    if (explicit !== true && value === 'read') return normalizeDefaultScope('');
-    return normalizeDefaultScope(value);
-}
+// normalizeDefaultScope / resolveStoredDefaultScope 已下沉 core/ai-settings/permissions.ts（顶部 re-export）。
 
 // ---------- 操作留痕的 actor 归属 ----------
 

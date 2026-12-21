@@ -53,7 +53,7 @@ func TestPendingRecovery(t *testing.T) {
 				write(t, d, "x", "external")
 			}
 			tree.close()
-			fresh := New()
+			fresh := New(Deps{})
 			fresh.home = m.home
 			if _, err = fresh.Status(d, w.Name); err == nil {
 				t.Fatal("read-only status must not perform recovery")

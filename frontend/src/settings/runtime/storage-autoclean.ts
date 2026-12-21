@@ -6,6 +6,7 @@
 // 多窗口并发时 StorageClear 有互斥锁且缓存直删幂等，最坏重复清一次，无害。
 import {AUTO_CLEAN_LAST_KEY, autoCleanScope, clearReportText, shouldAutoClean} from '../panes/settings-pane-storage.ts';
 import {kvGet, kvSet} from '../../core/kv-store.ts';
+import {trackDestructiveOperation} from '../../core/settings/close-settlement.ts';
 
 const CHECK_DELAY_MS = 2 * 60 * 1000;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -71,7 +72,7 @@ export function createStorageAutoClean(deps: StorageAutoCleanDeps) {
             markCleaned();
             if (!ids.length) return false;
             // StorageClear 绑定返回宽形状（freed 待补），本地收窄
-            const result =  (await deps.backend.StorageClear(ids, '')) as ({ freed?: unknown; });
+            const result =  (await trackDestructiveOperation('自动清理缓存', () => deps.backend.StorageClear(ids, ''))) as ({ freed?: unknown; });
             const trigger = verdict === 'size' ? '缓存超过阈值' : '距上次清理已到期';
             if (typeof deps.notify === 'function') {
                 // 后台静默清理要主动可见：只进消息中心的话，用户不点状态栏角标就完全

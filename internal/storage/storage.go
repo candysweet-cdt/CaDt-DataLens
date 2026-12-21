@@ -64,6 +64,8 @@ const (
 type Deps struct {
 	// Location 返回应用真正写数据的位置，见上面的 Loc* 常量。
 	Location func(name string) string
+	// DataContainer 返回宿主解析的工作区数据容器（追加 .cadt 即数据根）。
+	DataContainer func(workspaceRoot string) (string, error)
 	// RemoveToRecycleBin 是数据条目的删除动作；nil 时数据条目一律拒绝清除（宁可不动，
 	// 也不能把「送回收站」悄悄降级成真删）。
 	RemoveToRecycleBin func(path string) error
@@ -122,7 +124,15 @@ func (s *Service) workspaceCadtRoot(workspaceRoot string) string {
 	if workspaceRoot == "" {
 		return ""
 	}
-	return filepath.Join(workspaceRoot, ".cadt")
+	base := workspaceRoot
+	if s.deps.DataContainer != nil {
+		resolved, err := s.deps.DataContainer(workspaceRoot)
+		if err != nil {
+			return ""
+		}
+		base = resolved
+	}
+	return filepath.Join(base, ".cadt")
 }
 
 // workspaceSubPath 工作区 .cadt 下的子项。

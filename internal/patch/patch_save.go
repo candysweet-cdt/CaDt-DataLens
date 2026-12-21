@@ -12,6 +12,10 @@ import (
 
 // SavePatch 落盘补丁并返回首次预览。
 func SavePatch(root, summary, text string) (*PatchPreview, error) {
+	return SavePatchWithContainer(root, "", summary, text)
+}
+
+func SavePatchWithContainer(root, container, summary, text string) (*PatchPreview, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return nil, NewPatchError(PatchErrEmpty, "补丁内容为空")
@@ -23,7 +27,7 @@ func SavePatch(root, summary, text string) (*PatchPreview, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := PatchStoreRoot(root)
+	store := PatchStoreRootIn(root, container)
 	if store == "" {
 		return nil, NewPatchError(PatchErrNoBackup, "无法确定补丁存储目录")
 	}
@@ -34,7 +38,7 @@ func SavePatch(root, summary, text string) (*PatchPreview, error) {
 	// 内容复用：同一 root 下已有内容完全相同的补丁时直接复用，不再新建文件。
 	// 以前每次重试（预检冲突后重写 hunk）都落一份新 .patch，3 次重试就是 4 个重复补丁。
 	if old := FindPatchBySHA(store, root, PatchTextSHA(body)); old != nil {
-		return previewExistingPatch(old, root, doc)
+		return previewExistingPatch(old, root, container, doc)
 	}
 	id := NewPatchRunID("")
 	slug := SlugifyPatchSummary(summary)
@@ -43,7 +47,7 @@ func SavePatch(root, summary, text string) (*PatchPreview, error) {
 		return nil, &PatchError{Code: PatchErrApplyIO, Msg: "写入补丁文件失败", Detail: err.Error()}
 	}
 
-	plan, err := BuildPatchPlan(doc, root, id, summary, patchPath, PatchPlanOptions{})
+	plan, err := BuildPatchPlan(doc, root, id, summary, patchPath, PatchPlanOptions{DataContainer: container})
 	if err != nil {
 		// 预检就失败的补丁不留档：刚写下的文件立刻删掉，避免失败重试堆积垃圾
 		_ = os.Remove(patchPath)
@@ -82,8 +86,8 @@ func SavePatch(root, summary, text string) (*PatchPreview, error) {
 
 // previewExistingPatch 复用已存在的同内容补丁：重新预检并返回预览，不新建文件、不改索引。
 // 返回的预览带 reused=true，调用方据此提示「内容与已有补丁相同，已复用」。
-func previewExistingPatch(old *PatchIndexEntry, root string, doc *PatchDoc) (*PatchPreview, error) {
-	plan, err := BuildPatchPlan(doc, root, old.ID, old.Summary, old.PatchPath, PatchPlanOptions{})
+func previewExistingPatch(old *PatchIndexEntry, root, container string, doc *PatchDoc) (*PatchPreview, error) {
+	plan, err := BuildPatchPlan(doc, root, old.ID, old.Summary, old.PatchPath, PatchPlanOptions{DataContainer: container})
 	if err != nil {
 		return nil, err
 	}
@@ -97,15 +101,27 @@ func previewExistingPatch(old *PatchIndexEntry, root string, doc *PatchDoc) (*Pa
 // 并从 index.jsonl 摘掉该 id 的全部历史行（proposed/applying/applied…）。
 // 已应用的补丁删除后无法再撤销，由界面二次确认。
 func DeletePatch(root, id string, deps Deps) error {
+	container := ""
+	if deps.DataContainer != nil {
+		if resolved, err := deps.DataContainer(root); err == nil {
+			container = resolved
+		} else {
+			return err
+		}
+	}
+	return DeletePatchWithContainer(root, container, id, deps)
+}
+
+func DeletePatchWithContainer(root, container, id string, deps Deps) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return NewPatchError(PatchErrBackend, "缺少补丁 id")
 	}
-	store := PatchStoreRoot(root)
+	store := PatchStoreRootIn(root, container)
 	if store == "" {
 		return NewPatchError(PatchErrNoBackup, "找不到补丁存储目录")
 	}
-	release, lockErr := PatchLockFor(root)
+	release, lockErr := lockPatchStore(store, 3*time.Second)
 	if lockErr != nil {
 		return NewPatchError(PatchErrBusy, "另一个窗口正在处理补丁，请稍后再试")
 	}

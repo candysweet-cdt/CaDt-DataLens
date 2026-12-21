@@ -23,6 +23,9 @@ import {parseJson} from '../../core/json/json-safe.ts';
 import * as pluginToolsMod from '../../plugin/registries/plugin-tools.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
+import {workspaceDataRoot, workspaceDataRootSync} from '../../core/workspace/workspace-profile-path.ts';
+import {registerSettingsCloseCheck, noteSettingsWrite} from '../../core/settings/close-settlement.ts';
+import {createOrderedWriteQueue} from './ai-write-queue.ts';
 
 // 规则表的键类型：PermissionRules 未导出，从归一化函数反推其形状。
 type RuleKind = 'command' | 'write' | 'delete' | 'web' | 'read';
@@ -812,7 +815,18 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
     function renderPermissionSettings() {
         if (opt.permissionsPath) {
             const path = projectRulesPath();
-            opt.permissionsPath.textContent = path || '（未打开工作区）';
+            const root = projectRulesRoot();
+            opt.permissionsPath.textContent = path || (root ? '（正在确认工作区数据目录…）' : '（未打开工作区）');
+            if (!path && root) {
+                // 数据目录尚未确认：向宿主要一次，拿到后回填真实路径。
+                void workspaceDataRoot(backend, root).then(resolved => {
+                    if (resolved && opt.permissionsPath) {
+                        opt.permissionsPath.textContent = aiJoinPath(resolved, 'permissions.json');
+                    }
+                }).catch(() => {
+                    // 忽略原因：解析失败时保留占位文案，不得显示成项目内路径
+                });
+            }
         }
         if (opt.permissionClassifier) opt.permissionClassifier.checked = getConfig().autoClassifier === true;
         renderClassifierModelOptions();
@@ -979,7 +993,15 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
 
     function projectRulesPath(session?: any) {
         const root = projectRulesRoot(session);
-        return root ? aiJoinPath(root, '.cadt/permissions.json') : '';
+        if (!root) return '';
+        const dataRoot = workspaceDataRootSync(root);
+        return dataRoot ? aiJoinPath(dataRoot, 'permissions.json') : '';
+    }
+
+    // 项目作用域是否存在（会话有工作区根）。与「规则文件在哪」分开：数据目录尚未
+    // 确认时作用域仍然存在，审批卡仍要提供「本项目允许」。
+    function hasProjectScope(session?: any) {
+        return !!projectRulesRoot(session);
     }
 
     // 读侧与写侧必须同源：文件路径 / 缓存 key / 落盘 root 都经 projectRulesRoot（会话根），
@@ -990,19 +1012,23 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
 
     // 写侧的根（会话根）：aiProjectRoot 自批次 E 起接受可选 session（会话 workspace 优先），
     // 旧宿主是零参签名、多余实参被忽略 = 旧行为。缺 session 时用当前会话。
-    function projectRulesRoot(session: any) {
+    function projectRulesRoot(session?: any) {
         const current = session || (typeof currentSession === 'function' ? currentSession() : null);
         return aiProjectRoot(current) || '';
     }
 
     let projectRulesCache = {key: '', rules: emptyPermissionRules(), at: 0};
     // 规则文件是读-改-写：连续添加/删除必须串行，否则后一次会把前一次的结果覆盖掉。
+    const projectRuleWrites = createOrderedWriteQueue();
     let projectRulesMutation = Promise.resolve();
     const PROJECT_RULES_TTL = 3000;
+    // 本窗若创建了权限设置域，退出前必须等它已入队的项目规则写入落定且未拒写。
+    const unregisterProjectRulesClose = registerSettingsCloseCheck('ai-project-rules', () => projectRuleWrites.settle());
+    void unregisterProjectRulesClose;
 
     function enqueueProjectRulesMutation(task: any) {
-        const next = projectRulesMutation.then(task, task);
-        projectRulesMutation = next.catch(() => {});
+        const next = projectRuleWrites.enqueue(task);
+        projectRulesMutation = projectRuleWrites.current();
         return next;
     }
 
@@ -1013,7 +1039,15 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
 
     async function ensureProjectRules(force?: any, session?: any) {
         const key = projectRulesKey(session);
-        const path = projectRulesPath(session);
+        const root = projectRulesRoot(session);
+        let path = '';
+        if (root) {
+            try {
+                path = aiJoinPath(await workspaceDataRoot(backend, root), 'permissions.json');
+            } catch (e) {
+                throw e;
+            }
+        }
         if (!path) {
             projectRulesCache = {key, rules: emptyPermissionRules(), at: Date.now()};
             return projectRulesCache.rules;
@@ -1038,7 +1072,7 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
     async function saveProjectRules(rules?: any, session?: any) {
         const root = projectRulesRoot(session);
         if (!root) throw new Error('当前没有工作区，无法保存项目权限规则');
-        const path = aiJoinPath(root, '.cadt/permissions.json');
+        const path = aiJoinPath(await workspaceDataRoot(backend, root), 'permissions.json');
         const payload = {
             version: PERMISSION_VERSION,
             command: rules.command,
@@ -1046,6 +1080,7 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
             web: rules.web,
         };
         const text = JSON.stringify(payload, null, 2) + '\n';
+        noteSettingsWrite();
         if (typeof backend.AIProjectRulesWrite === 'function') {
             // 锁 + 原子写（后端先解析 JSON 校验、坏 JSON 拒绝且不动既有文件）：窗口内串行只挡
             // 本窗口的两条并发改，同工作区的另一个窗口仍在整份覆盖；读侧 3s TTL 缓存还会把
@@ -1099,6 +1134,7 @@ return {
         enqueueProjectRulesMutation,
         ensureProjectRules,
         hasApprovedGrants,
+        hasProjectScope,
         isPathApproved,
         localClassifierTestTimer,
         matchCommandApproval,
@@ -1121,6 +1157,7 @@ return {
         runLocalClassifierTest,
         scheduleLocalClassifierTest,
         saveProjectRules,
+        settleProjectRulesForClose: () => projectRuleWrites.settle(),
         sessionRulePattern,
     };
 }

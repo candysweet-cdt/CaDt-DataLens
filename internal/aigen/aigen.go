@@ -201,6 +201,10 @@ func DownloadURL(rawURL, endpoint string, timeoutSec int, limit int64, headers m
 
 // (a *App) AIGenSaveProducts 是 Wails 绑定入口：产物解码/下载并落盘到工作区。
 func SaveProducts(specJSON, version string) SaveResult {
+	return SaveProductsWithContainer(specJSON, version, "")
+}
+
+func SaveProductsWithContainer(specJSON, version, container string) SaveResult {
 	var spec SaveSpec
 	if err := json.Unmarshal([]byte(specJSON), &spec); err != nil {
 		return SaveResult{Error: "落盘规格解析失败：" + err.Error()}
@@ -215,7 +219,7 @@ func SaveProducts(specJSON, version string) SaveResult {
 	if kind != "image" && kind != "video" {
 		kind = "image"
 	}
-	dir, err := aiGenResolveDir(spec.Workspace, spec.OutputPath, kind)
+	dir, err := aiGenResolveDirAt(spec.Workspace, spec.OutputPath, kind, container)
 	if err != nil {
 		return SaveResult{Error: err.Error()}
 	}
@@ -262,6 +266,10 @@ func SaveProducts(specJSON, version string) SaveResult {
 // aiGenResolveDir 解析产物目录：缺省 <workspace>/.cadt/gen/{kind}/YYYY-MM/，
 // outputPath（工作区相对）覆盖；绝对路径 / .. 逃逸 / 越出工作区一律拒绝。
 func aiGenResolveDir(workspace, outputPath, kind string) (string, error) {
+	return aiGenResolveDirAt(workspace, outputPath, kind, "")
+}
+
+func aiGenResolveDirAt(workspace, outputPath, kind, container string) (string, error) {
 	if strings.TrimSpace(workspace) == "" {
 		return "", fmt.Errorf("没有工作区，无法落盘生成产物")
 	}
@@ -269,18 +277,31 @@ func aiGenResolveDir(workspace, outputPath, kind string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("工作区路径无效：%s", err.Error())
 	}
-	rel := filepath.Join(".cadt", "gen", kind, time.Now().Format("2006-01"))
 	if strings.TrimSpace(outputPath) != "" {
 		if filepath.IsAbs(outputPath) || filepath.VolumeName(outputPath) != "" {
 			return "", fmt.Errorf("output_path 必须是工作区相对路径：%s", outputPath)
 		}
-		rel = filepath.Clean(outputPath)
+		rel := filepath.Clean(outputPath)
 		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return "", fmt.Errorf("output_path 不能逃出工作区：%s", outputPath)
 		}
+		dir := filepath.Join(wsAbs, rel)
+		checkRel, relErr := filepath.Rel(wsAbs, dir)
+		if relErr != nil || checkRel == ".." || strings.HasPrefix(checkRel, ".."+string(filepath.Separator)) {
+			return "", fmt.Errorf("output_path 越出工作区：%s", outputPath)
+		}
+		return dir, nil
 	}
-	dir := filepath.Join(wsAbs, rel)
-	checkRel, relErr := filepath.Rel(wsAbs, dir)
+	base := wsAbs
+	if container != "" {
+		absContainer, err := filepath.Abs(container)
+		if err != nil {
+			return "", fmt.Errorf("工作区数据目录无效：%s", err.Error())
+		}
+		base = absContainer
+	}
+	dir := filepath.Join(base, ".cadt", "gen", kind, time.Now().Format("2006-01"))
+	checkRel, relErr := filepath.Rel(base, dir)
 	if relErr != nil || checkRel == ".." || strings.HasPrefix(checkRel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("output_path 越出工作区：%s", outputPath)
 	}

@@ -185,7 +185,19 @@ func RemovePatchMetaIfUnused(store, sha string, deps Deps) {
 // applied/partial/failed）却没有任何终态的补丁，说明上次应用中途被打断。追加一条
 // failed 终态，让列表不再永远显示「应用中」。幂等：自愈后再调用不会重复追加。
 func ReconcilePatchStore(root string, deps Deps) int {
-	store := PatchStoreRoot(root)
+	container := ""
+	if deps.DataContainer != nil {
+		resolved, err := deps.DataContainer(root)
+		if err != nil {
+			return 0
+		}
+		container = resolved
+	}
+	return ReconcilePatchStoreIn(root, container, deps)
+}
+
+func ReconcilePatchStoreIn(root, container string, deps Deps) int {
+	store := PatchStoreRootIn(root, container)
 	if store == "" {
 		return 0
 	}
@@ -217,4 +229,12 @@ func PatchLockFor(root string) (func(), error) {
 		return func() {}, nil
 	}
 	return lockPatchWorkspace(root, 3*time.Second)
+}
+
+func PatchLockForContainer(root, container string) (func(), error) {
+	store := PatchStoreRootIn(root, container)
+	if store == "" {
+		return func() {}, nil
+	}
+	return lockPatchStore(store, 3*time.Second)
 }

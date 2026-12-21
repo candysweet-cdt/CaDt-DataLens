@@ -86,7 +86,7 @@ func TestIsolationProcessFixture(t *testing.T) {
 			t.Fatal("previous inode is writable", e)
 		}
 	case "recover":
-		m := New()
+		m := New(Deps{})
 		m.home = home
 		if _, e = m.Preview(d, id); !errors.Is(e, sessionlock.ErrLocked) {
 			t.Fatal("second manager entered recovery", e)
@@ -197,7 +197,7 @@ func TestExternalProcessAtCommitBoundaries(t *testing.T) {
 			meta := filepath.Join(m.home, "isolation", "v1", digest([]byte(d)), w.Name, "blobs")
 			readBack(t, meta, digest([]byte("original")), "original")
 			readBack(t, meta, digest([]byte("proposed")), "proposed")
-			fresh := New()
+			fresh := New(Deps{})
 			fresh.home = m.home
 			retry, e := fresh.Preview(d, w.Name)
 			if tc.ok {

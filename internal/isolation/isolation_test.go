@@ -12,7 +12,7 @@ import (
 func fixture(t *testing.T) (*Manager, string) {
 	t.Helper()
 	root := t.TempDir()
-	m := New()
+	m := New(Deps{})
 	m.home = t.TempDir()
 	t.Setenv("PATH", t.TempDir())
 	if _, err := exec.LookPath("git"); err == nil {

@@ -120,7 +120,15 @@ func (s *Service) ReadPlanFile(workspaceRoot, name string, mtimeMs int64) (strin
 	if !filepath.IsAbs(ws) || !validPlanFileName(name) || mtimeMs <= 0 {
 		return "", fmt.Errorf("计划文件或工作区无效，请重新扫描")
 	}
-	root, err := os.OpenRoot(ws)
+	base := ws
+	if s.deps.DataContainer != nil {
+		resolved, err := s.deps.DataContainer(ws)
+		if err != nil {
+			return "", fmt.Errorf("工作区数据目录不可用：%w", err)
+		}
+		base = resolved
+	}
+	root, err := os.OpenRoot(base)
 	if err != nil {
 		return "", fmt.Errorf("无法打开计划所在的工作区：%w", err)
 	}

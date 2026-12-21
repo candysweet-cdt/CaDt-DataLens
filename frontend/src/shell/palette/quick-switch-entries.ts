@@ -46,7 +46,7 @@ export function createQuickSwitchEntries(deps: QuickSwitchDeps) {
     let scratchSwitchRows: any[] = [];
     async function refreshScratchEntries() {
         scratchSwitchRows = await listScratchDrafts(
-            {readDir: (path: string, limit: number) => deps.backend.ReadDir(path, limit)}, deps.currentRoot());
+            {readDir: (path: string, limit: number) => deps.backend.ReadDir(path, limit)}, deps.currentRoot(), 200, deps.backend);
         return scratchSwitchRows;
     }
     function scratchMtimeText(ms: any) {

@@ -1,14 +1,32 @@
 // ai-worktree.js：AI 隔离工作区（git worktree）域模块——worktree_manage 工具执行、
 // 会话态（session.worktree）、<worktree> 注入块文本、头部状态胶囊。
-// 设计见 docs/finished-plans/git-worktree.md：worktree 固定建在 <主根>/.cadt/worktree/<slug>，
 // 一会话一个（独占）；回灌 = Go 导出 diff → PatchSave(主根) → patch 审批卡（全档必弹）→ 应用；
 // 丢弃 = worktree remove --force + 删隔离分支。路径一律显式长路径，不做前缀注入。
+// 存放位置（工作区数据外置，方案 §2.5）：隔离区落在**工作区数据根**的 worktree/ 下——项目模式
+// 是 <主根>/.cadt/worktree/<slug>，外置模式是 <数据根>/worktree/<slug>（数据根在主根之外，
+// 于是「相对范围根=主根」不再成立）。路径解析 / 归属判定 / 越界防护统一走 ai-worktree-paths.ts
+// （数据根由宿主签发，前端不猜、不回落项目目录）。
 import {createIsolation, isolationMode, isSnapshot, snapshotMeta, snapshotBlock, snapshotStatus, snapshotSummary, protectPreview, type EditorSafety} from './isolation-provider.ts';
+import {
+    WORKTREE_DATA_DIR_NAME,
+    WORKTREE_PROJECT_REL_DIR,
+    expectedIsolationPaths,
+    isolationPathCandidates,
+    isolationWritePrefix,
+    isIsolationPath,
+    normalizeIsolationPath,
+    resolveIsolationLayout,
+    worktreePathUnderDataRoot,
+    worktreePathUnderProject,
+} from './ai-worktree-paths.ts';
+import {addReadRoot, normalizeReadRoots} from '../security/ai-read-roots.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {legacyPathKey} from '../../core/path-key.ts';
 
-export const WORKTREE_REL_DIR = '.cadt/worktree';
+/** 隔离区的**逻辑**相对前缀（项目模式的历史位置，也是 UI 展示用的名字）。
+ * 真实位置随工作区数据的存放位置变化——见 ai-worktree-paths.ts。 */
+export const WORKTREE_REL_DIR = WORKTREE_PROJECT_REL_DIR;
 // 补丁超过此长度拒绝导出（与 propose_patch 的传输上限一致，防一次导出撑爆上下文）
 export const WORKTREE_PATCH_LIMIT = 256 * 1024;
 // create / discard 的必填原因：会原样显示在审批卡上给用户看，太长反而没人读
@@ -36,9 +54,31 @@ export function normalizeWorktreeState(raw: any) {
     };
 }
 
-// 隔离区相对路径前缀（AI 文案与提示词块用）
+// 隔离区相对路径前缀（UI 展示与历史逻辑名用；不是写文件的真实目标）
 export function worktreeRelPath(name: any) {
     return WORKTREE_REL_DIR + '/' + name;
+}
+
+// 模型可见的隔离区前缀（写文件 / 默认 cwd / 提示词块用）：隔离区在范围根内 → 相对路径
+// （.cadt/worktree/<slug>，与旧行为逐字一致）；隔离区在范围根外（工作区数据外置）→ 绝对路径——
+// 相对写法会落到主根，等于没隔离。root = 会话根；wt.path = 宿主登记的真实位置（权威）。
+export function worktreeModelPrefix(wt: any, root: any, extra?: {dataRoot?: any; location?: string}) {
+    const name = wt && wt.name ? wt.name : '';
+    return isolationWritePrefix({
+        root,
+        name,
+        path: wt ? wt.path : '',
+        dataRoot: extra ? extra.dataRoot : undefined,
+        location: extra ? extra.location : undefined,
+    });
+}
+
+// 前缀是绝对路径时（外置模式）措辞要改：不再说「相对范围根」。
+export function isolationPrefixHint(prefix: any) {
+    const text = String(prefix == null ? '' : prefix);
+    return /^[A-Za-z]:[\\/]/.test(text) || text.startsWith('/')
+        ? '（绝对路径，不在主根内）'
+        : '（相对范围根=主根）';
 }
 
 // 路径是否落在某个根之下（归一化反斜杠、去尾斜杠、忽略大小写）。用于 worktree 删除前的
@@ -90,10 +130,14 @@ export function mainRootWriteVerdict(wt: any, relPath: any) {
     const prefix = (WORKTREE_REL_DIR + '/' + wt.name).toLowerCase();
     const rel = String(relPath == null ? '' : relPath);
     const lower = rel.toLowerCase();
+    // 隔离区的真实位置（外置模式在数据根下，不在主根内）：落在其中的写入是隔离车道，
+    // 先于快照分支放行——快照副本在项目内是相对路径、在外置模式是绝对路径，两种都要认。
+    const realDir = normalizeIsolationPath(wt.path);
+    if (realDir && isIsolationPath([realDir], rel)) return {verdict: 'allow'};
     if (isSnapshot(wt) && (!/^snap-[0-9a-f]{32}$/.test(wt.name) || rel.includes('\\') || rel.includes(':')
         || rel.split('/').some(p => p === '..' || p === '.' || /[ .]$/.test(p))
         || !rel.startsWith(WORKTREE_REL_DIR + '/' + wt.name + '/'))) {
-        return {verdict: 'deny', message: '【worktree:error】WORKTREE_MAIN_READONLY：仅允许写入已登记目录副本 ' + worktreeRelPath(wt.name) + '/。'};
+        return {verdict: 'deny', message: '【worktree:error】WORKTREE_MAIN_READONLY：仅允许写入已登记目录副本 ' + (realDir || worktreeRelPath(wt.name)) + '/。'};
     }
     if (lower === prefix || lower.startsWith(prefix + '/')) return {verdict: 'allow'};
     // .cadt/tmp 是约定的临时产物区（<worktree> 块让模型把日志/中间产物写这里）
@@ -195,15 +239,22 @@ export function worktreeReasonCheck(rawReason: any) {
 }
 
 // <worktree> 注入块（给模型看的稳定区提示词；仅 session.worktree 存在时注入）
-export function worktreeBlockText(wt: {name: string; branch?: string} | null | undefined) {
+// root = 会话根（范围根）：隔离区在根内 → 相对前缀；在根外（工作区数据外置）→ 绝对路径。
+export function worktreeBlockText(wt: {name: string; branch?: string; path?: string} | null | undefined, root?: any) {
     if (!wt || !wt.name) return '';
-    if (isSnapshot(wt)) return snapshotBlock(wt.name);
+    if (isSnapshot(wt)) return snapshotBlock(wt, root);
+    const prefix = worktreeModelPrefix(wt, root);
+    const hint = isolationPrefixHint(prefix);
+    const absPrefix = hint !== '（相对范围根=主根）';
     return [
         '<worktree>',
-        '本会话正在隔离工作区中改代码：所有文件改动写到 ' + worktreeRelPath(wt.name) + '/…（相对范围根=主根），不要改主根同名文件。隔离期间主根只读——write_file / edit_file 写主根其他路径会被拒绝（.cadt/tmp/ 临时产物除外），回灌只能经补丁审批卡。',
-        '- run_command / background_command 未显式传 cwd 时默认在 ' + worktreeRelPath(wt.name) + ' 里执行；git 命令会自动作用于该 worktree 的分支 ' + (wt.branch || '隔离分支') + '。要在主根执行只读命令请显式传 cwd=.。',
+        '本会话正在隔离工作区中改代码：所有文件改动写到 ' + prefix + '/…' + hint + '，不要改主根同名文件。隔离期间主根只读——write_file / edit_file 写主根其他路径会被拒绝（.cadt/tmp/ 临时产物除外），回灌只能经补丁审批卡。',
+        '- run_command / background_command 未显式传 cwd 时默认在 ' + prefix + ' 里执行；git 命令会自动作用于该 worktree 的分支 ' + (wt.branch || '隔离分支') + '。要在主根执行只读命令请显式传 cwd=.。',
         '- 依赖共享只覆盖主根顶层的 node_modules / .venv / venv（junction，写入即主根目录）；子目录依赖（如 frontend/node_modules）不会共享——缺依赖时在隔离区里装（npm install），绝不要手动 mklink 借主根目录（删除隔离区时 git 会跟进 junction 把主根依赖删空）。Go 无需共享（模块与构建缓存在用户级）。',
-        '- 隔离区里没有主根的 .cadt/，工具的路径一律相对范围根（主根），与命令 cwd 无关：临时日志/中间产物用 write_file 写到主根 .cadt/tmp/（auto 档免审批）；不要在命令里用 ../ 猜路径，也不要用 / 开头或 UNC 路径（隔离期间会被拒绝，Win32 会把它解析到当前盘根）。',
+        '- ' + (absPrefix
+            ? '隔离区在主根之外（工作区数据外置），上面给的是它的绝对路径，工具的路径一律用它，与命令 cwd 无关：'
+            : '隔离区里没有主根的 .cadt/，工具的路径一律相对范围根（主根），与命令 cwd 无关：')
+            + '临时日志/中间产物用 write_file 写到工作区数据目录的 tmp/（写作 .cadt/tmp/ 即可，auto 档免审批；外置存储时 .cadt/tmp/ 指向应用数据目录，不在主根内）；不要在命令里用 ../ 猜路径，也不要用 / 开头或 UNC 路径（隔离期间会被拒绝，Win32 会把它解析到当前盘根）。',
         '- 跑测试直接用 run_command，输出会自动返回；不要用输出重定向把日志写文件再 sed 读（会变成无法静态分析的复合命令而转人工审批）。长日志用 background_command + check_command。',
         '- 完成后调 worktree_manage(action=export) 生成补丁交用户审阅回灌主根；应用成功后建议 discard 收尾。不要 commit 到隔离分支：worktree 是草稿区，分支不保留。',
         '- 导出预检有冲突时：export 会先用 merge-tree 三方合并做零副作用预检并给出三栏报告（可应用 / 真冲突 / 已应用）。真冲突文件在隔离区里按主根当前内容修正该文件后重新 export（全量报告文件可 read_file 按需查看）；绝不要直接编辑主根绕过审阅（写工具会拒绝，这不是权限档能放行的）。',
@@ -272,7 +323,7 @@ export function formatWorktreeList(result: any, sessions: any, stats: any) {
             + (tags.length ? ' [' + tags.join('，') + ']' : '')
             + (stat ? '\n    改动：' + stat : ''));
     }
-    lines.push('说明：AI 隔离区固定在 ' + WORKTREE_REL_DIR + '/<slug>，分支前缀 cadt/wt/；改动统计对比的是各 worktree 自己的 HEAD（未提交量）；孤儿 worktree 一期不自动清理。');
+    lines.push('说明：AI 隔离区建在工作区数据根的 ' + WORKTREE_DATA_DIR_NAME + '/<slug> 下（项目模式即 ' + WORKTREE_REL_DIR + '/<slug>；工作区数据外置时在数据根下、不在主根内），分支前缀 cadt/wt/；改动统计对比的是各 worktree 自己的 HEAD（未提交量）；孤儿 worktree 一期不自动清理。');
     return lines.join('\n');
 }
 
@@ -357,6 +408,40 @@ export function createAIWorktree(deps: WorktreeDeps) {
     // 同一会话的隔离区增删互斥：审批等待期间用户可能从 /worktree 或权限菜单再建一个，
     // 两次 GitWorktreeAdd 都成功 → 后者覆盖登记、前者成孤儿；双击/并发删除同理。
     const worktreeBusy = new Set();
+
+    // 隔离区目录的绝对路径（宿主登记的真实位置优先；旧登记没有 path 时按项目内位置推）。
+    function isolationDirOf(wt: any, root: any) {
+        const registered = normalizeIsolationPath(wt && wt.path);
+        if (registered) return registered;
+        return worktreePathUnderProject(root, wt && wt.name);
+    }
+
+    // 隔离区读根登记：外置模式下隔离区在应用数据目录内，读侧的应用数据敏感性闸会把它当成
+    // 敏感路径（edit/auto 每次弹卡、read 档硬拒）。它是本会话自己的草稿区——登记成会话读根，
+    // 读回自己的草稿不再逐次弹卡；范围只限这一个目录，不扩大到整个应用数据目录。
+    function grantIsolationReadRoot(session: any, wt: any) {
+        if (!session || !wt || !wt.path) return;
+        const before = normalizeReadRoots(session.readRoots);
+        const next = addReadRoot(before, wt.path);
+        if (next.length === before.length) return;
+        // 只在内存里登记：blockFor 是每轮都会跑的读路径，不值得为它单独写一次盘
+        //（下一轮 blockFor 会重新登记；写盘由会话自身的其它变更顺带带上）。
+        session.readRoots = next;
+    }
+
+    // 隔离区布局（读侧尽力而为）：拿不到数据根就返回 null，判定仍由归属断言兜底。
+    async function isolationLayoutOf(root: any) {
+        try {
+            return await resolveIsolationLayout(backend, root);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // 创建后的位置校验由 isolation-provider 的 createIsolation 统一做（主会话与子代理共用
+    // 那一个口子）：隔离区必须落在**本次工作区的隔离区位置**——外置模式 = 数据根的
+    // worktree/，项目模式 = 主根的 .cadt/worktree/。位置不对时它直接抛错（code=WORKTREE_LOCATION），
+    // 这里不再重复校验，只把错误码翻译成工具可见的拒绝。
 
     // 审批裁定后失败/取消的落定：只改 approval.state 不够——工具卡与状态文字会继续按
     // approved 显示「已创建/已丢弃」，与错误正文矛盾（复查）。
@@ -451,11 +536,12 @@ export function createAIWorktree(deps: WorktreeDeps) {
     }
 
     // 结构化弹窗体（与接管审批卡同一套明细行 + 提示条样式）：胶囊信息卡 / 丢弃确认共用
-    function worktreeDialogBody(wt: NormalizedWorktree, totals: any, noteText: any) {
+    // prefix = 隔离区的真实位置（外置模式下是数据根下的绝对路径，展示出来才不至于找错地方）
+    function worktreeDialogBody(wt: NormalizedWorktree, totals: any, noteText: any, prefix?: string) {
         const detail = document.createElement('div');
         detail.className = 'ai-worktree-detail';
         const rows: Array<[string, string | Node]> = [
-            ['路径', worktreeRelPath(wt.name) + '/'],
+            ['路径', (prefix || worktreeRelPath(wt.name)) + '/'],
             isSnapshot(wt) ? ['模式', '目录快照 · 增量回灌'] : ['分支', wt.branch || '隔离分支'],
         ];
         if (totals.label) rows.push(['改动', worktreeStatNode(totals.label)]);
@@ -566,9 +652,17 @@ export function createAIWorktree(deps: WorktreeDeps) {
             flash('本会话没有工作区范围：无法丢弃隔离区', true);
             return false;
         }
-        if (wt.path && !pathInsideWorkspace(root, wt.path)) {
-            flash('隔离区 ' + wt.name + ' 不在本会话工作区范围内（' + wt.path + '）：已拒绝丢弃', true);
-            return false;
+        // 归属断言：登记路径必须**正好**是本工作区这次隔离区的预期目录（数据根下或旧的项目内位置）。
+        // 外置模式下隔离区在主根之外，老断言（必须在会话根之下）会把正常丢弃一并拒掉；
+        // 收窄成「路径 == 预期隔离目录」反而更紧：既认外置位置，又挡住别的隔离区与主根本身。
+        if (wt.path) {
+            const layout = await isolationLayoutOf(root);
+            const expected = expectedIsolationPaths(layout, root, wt.name);
+            const actual = legacyPathKey(wt.path);
+            if (!expected.length || !expected.some((item) => legacyPathKey(item) === actual)) {
+                flash('隔离区 ' + wt.name + ' 的登记路径（' + wt.path + '）与本工作区的隔离区位置不符：已拒绝丢弃', true);
+                return false;
+            }
         }
         worktreeBusy.add(session.id);
         try {
@@ -607,7 +701,8 @@ export function createAIWorktree(deps: WorktreeDeps) {
         const confirmed = await confirmDialog({
             title: '丢弃隔离工作区',
             messagePromise: statPromise.then((stat: any) => worktreeDialogBody(wt, worktreeStatTotals(stat),
-                isSnapshot(wt) ? '副本整体移入 .cadt/isolation-archive/，主目录文件不变。若需回灌，请先让 AI 执行 worktree_manage(action=export)。' : '丢弃将删除 worktree 与分支（丢弃前会自动把未导出改动存档为 .patch，可恢复）；主根不受影响。回灌先让 AI 执行 worktree_manage(action=export)。')),
+                isSnapshot(wt) ? '副本整体移入 .cadt/isolation-archive/，主目录文件不变。若需回灌，请先让 AI 执行 worktree_manage(action=export)。' : '丢弃将删除 worktree 与分支（丢弃前会自动把未导出改动存档为 .patch，可恢复）；主根不受影响。回灌先让 AI 执行 worktree_manage(action=export)。',
+                worktreeModelPrefix(wt, getScopeRoot(session)))),
             confirmLabel: '丢弃隔离区',
             danger: true,
         });
@@ -632,7 +727,8 @@ export function createAIWorktree(deps: WorktreeDeps) {
             title: '隔离工作区 ' + wt.name,
             cancelLabel: '关闭',
             messagePromise: statPromise.then((stat: any) => worktreeDialogBody(wt, worktreeStatTotals(stat),
-                isSnapshot(wt) ? '让 AI 执行 worktree_manage(action=export)，按文件审阅三方合并结果。丢弃时只归档副本。' : '回灌：让 AI 执行 worktree_manage(action=export)，在审批卡里逐文件审阅后应用。丢弃将删除 worktree 与分支（未导出改动会自动存档为 .patch，可恢复）。')),
+                isSnapshot(wt) ? '让 AI 执行 worktree_manage(action=export)，按文件审阅三方合并结果。丢弃时只归档副本。' : '回灌：让 AI 执行 worktree_manage(action=export)，在审批卡里逐文件审阅后应用。丢弃将删除 worktree 与分支（未导出改动会自动存档为 .patch，可恢复）。',
+                worktreeModelPrefix(wt, getScopeRoot(session)))),
             confirmLabel: '丢弃隔离区',
             danger: true,
         });
@@ -680,25 +776,37 @@ export function createAIWorktree(deps: WorktreeDeps) {
     async function blockFor(session: any, opts?: {readOnly?: boolean; isCurrent?: () => boolean}) {
         const wt = normalizeWorktreeState(session && session.worktree);
         if (!wt) return '';
-        // 老登记 / 残缺副本可能没有 path：先按「会话根 + 相对前缀」推导，别拿空串去 stat
-        //（空路径必然被后端判成不存在，会误清一条本来有效的登记）。
-        const probe = wt.path || (() => {
-            const root = getScopeRoot(session);
-            return root ? joinPath(root, worktreeRelPath(wt.name)) : '';
-        })();
-        let missing = false;
-        try {
-            if (backend.GetPathInfo) await backend.GetPathInfo(probe);
-        } catch (e) {
-            // 只有「明确不存在」才清登记：瞬时 IO / 权限 / 桥接异常一律按「暂时读不到」处理，
-            // 不动会话字段（事故：一次 stat 失败把会话的隔离区归属永久写没了，
-            // 目录与分支其实都还在，用户只看到胶囊消失、写闸失效）。
-            const msg = String(((e as Error)?.message) || e || '');
-            missing = /^path-not-found:/i.test(msg);
-            if (!missing) return worktreeBlockText(wt);
+        // 隔离区可能在数据根下（工作区数据外置），也可能在旧的项目内位置（历史隔离区）。
+        // 逐个探：任一存在即视为登记有效——老登记 / 残缺副本没有 path 时也能恢复。
+        const root = getScopeRoot(session);
+        const layout = await isolationLayoutOf(root);
+        const probes = isolationPathCandidates({
+            root,
+            dataRoot: layout ? layout.dataRoot : '',
+            name: wt.name,
+            path: wt.path,
+        });
+        if (!probes.length) return worktreeBlockText(wt, root);
+        let missing = true;
+        for (const probe of probes) {
+            try {
+                if (backend.GetPathInfo) await backend.GetPathInfo(probe);
+                missing = false;
+                break;
+            } catch (e) {
+                // 只有「明确不存在」才清登记：瞬时 IO / 权限 / 桥接异常一律按「暂时读不到」处理，
+                // 不动会话字段（事故：一次 stat 失败把会话的隔离区归属永久写没了，
+                // 目录与分支其实都还在，用户只看到胶囊消失、写闸失效）。
+                const msg = String(((e as Error)?.message) || e || '');
+                if (!/^path-not-found:/i.test(msg)) return worktreeBlockText(wt, root);
+            }
         }
         if (opts?.isCurrent && !opts.isCurrent()) return '';
-        if (!missing) return worktreeBlockText(wt);
+        if (!missing) {
+            // 读根登记：隔离区在自己的草稿区里，读回它不该被应用数据敏感性闸逐次拦下
+            if (!opts?.readOnly) grantIsolationReadRoot(session, wt);
+            return worktreeBlockText(wt, root);
+        }
         if (opts?.readOnly) return '<worktree>登记的隔离工作区暂不可用；预览未修改会话登记。</worktree>';
         if (isSnapshot(wt)) return '<worktree>目录副本缺失，禁止写入主目录或在主目录重试。请先恢复副本。</worktree>';
         session.worktree = null;
@@ -750,7 +858,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
         if (!session) return '缺少会话上下文';
         if (currentScopeOf(session) === 'read') return '只读访问档不能创建、回灌或移除隔离区';
         const root = getScopeRoot(session);
-        if (!root) return '当前没有工作区范围：隔离工作区建在主根的 .cadt/worktree/ 下，请先打开文件夹';
+        if (!root) return '当前没有工作区范围：隔离工作区建在工作区数据根的 ' + WORKTREE_DATA_DIR_NAME + '/ 下，请先打开文件夹';
         return '';
     }
 
@@ -820,6 +928,10 @@ export function createAIWorktree(deps: WorktreeDeps) {
         } catch (e) {
             const msg = String(((e as Error)?.message) || e);
             settleWorktreeApproval(session, toolMessage, 'failed', msg);
+            if ((e as any)?.code === 'WORKTREE_LOCATION') {
+                return deny('WORKTREE_LOCATION', '隔离区位置校验未通过，已拒绝登记',
+                    msg + '\n（隔离区已建在别处，未被登记——需手动清理，可先用 worktree_manage(action=list) 查看）');
+            }
             return deny('WORKTREE_ADD', '创建失败', msg);
         } finally {
             worktreeBusy.delete(session.id);
@@ -837,12 +949,13 @@ export function createAIWorktree(deps: WorktreeDeps) {
         persistSessions();
         syncChip(currentSession() === session ? session : null);
         flash('已创建隔离工作区 ' + added.name);
-        if (isSnapshot(added)) return snapshotSummary(added) + '\n' + snapshotBlock(added.name);
+        if (isSnapshot(added)) return snapshotSummary(added, root) + '\n' + snapshotBlock(added, root);
+        const prefix = worktreeModelPrefix(added, root);
         return [
-            '已创建隔离工作区：' + worktreeRelPath(added.name) + '/（分支 ' + added.branch + '，基准 ' + added.baseSha.slice(0, 10) + '）。',
+            '已创建隔离工作区：' + prefix + '/（分支 ' + added.branch + '，基准 ' + added.baseSha.slice(0, 10) + '）。',
             '从现在起：',
-            '- 所有文件改动写到 ' + worktreeRelPath(added.name) + '/…（相对范围根），不要改主根同名文件。',
-            '- run_command / background_command 未显式传 cwd 时默认就在 ' + worktreeRelPath(added.name) + ' 里执行；要看主根用 cwd=\'.\'。',
+            '- 所有文件改动写到 ' + prefix + '/…' + isolationPrefixHint(prefix) + '，不要改主根同名文件。',
+            '- run_command / background_command 未显式传 cwd 时默认就在 ' + prefix + ' 里执行；要看主根用 cwd=\'.\'。',
             depsNoteOf(added),
             '- 隔离区只有 git 跟踪内容：依赖目录（如 frontend/node_modules）与构建产物（dist）不在其中——测试或构建前先在隔离区自举，例：cd frontend && npm install → npm run build（缺 dist 时 go build 报 embed 错误是在提示先构建前端）。测试「假失败」先怀疑缺生成物，不是代码错误。',
             '- 完成后调 worktree_manage(action=export) 生成补丁交用户审阅回灌；不要 commit 到隔离分支。',
@@ -907,13 +1020,18 @@ export function createAIWorktree(deps: WorktreeDeps) {
         try { provider = await isolationMode(backend, root, opts?.provider); }
         catch (e) { flash('无法确认隔离方式：' + String(e), true); return null; }
         const scope = currentScopeOf(session);
+        // 隔离区落点（外置模式 = 数据根的 worktree/，项目模式 = 主根的 .cadt/worktree/）：
+        // 确认卡要让人看见真实落点，别等改完才发现改到了别处。
+        const layout = await isolationLayoutOf(root);
+        const planRoot = layout && layout.ok ? layout.dir : '';
+        const planHint = planRoot ? planRoot + '/<slug>/' : WORKTREE_REL_DIR + '/<slug>/';
         let confirmed: any = true;
         if (scope !== 'full' && !(opts && opts.skipConfirm)) {
             confirmed = await confirmDialog({
                 title: '创建隔离工作区',
                 message: provider === 'snapshot'
-                    ? '复制当前可纳入的文件到 .cadt/worktree/ 下的独立目录，保留私有基线。排除内部目录、常见敏感文件和依赖。回灌前逐文件确认。'
-                    : '在当前工作区建一个隔离 git worktree：之后的改动落在 ' + WORKTREE_REL_DIR + '/<slug>/（新分支 cadt/wt/<slug>），'
+                    ? '复制当前可纳入的文件到 ' + planHint + ' 下的独立目录，保留私有基线。排除内部目录、常见敏感文件和依赖。回灌前逐文件确认。'
+                    : '在当前工作区建一个隔离 git worktree：之后的改动落在 ' + planHint + '（新分支 cadt/wt/<slug>），'
                     + '不影响主根；完成后经补丁审批卡审阅回灌。',
                 confirmLabel: '创建',
                 danger: false,
@@ -932,7 +1050,10 @@ export function createAIWorktree(deps: WorktreeDeps) {
         try {
             added = await createIsolation(backend, root, aiTextOf(label).trim().slice(0, 80), session.id || '', carry, provider);
         } catch (e) {
-            flash('创建隔离工作区失败：' + (((e as Error)?.message) || e), true);
+            const msg = String(((e as Error)?.message) || e);
+            const locationIssue = (e as any)?.code === 'WORKTREE_LOCATION';
+            flash((locationIssue ? '隔离区位置校验未通过：' : '创建隔离工作区失败：') + msg
+                + (locationIssue ? '（已建的隔离区未被登记，需手动清理）' : ''), true);
             return null;
         } finally {
             worktreeBusy.delete(session.id);
@@ -952,11 +1073,12 @@ export function createAIWorktree(deps: WorktreeDeps) {
         flash('已创建隔离工作区 ' + added.name);
         // 会话历史留痕（对齐 ZCode 的「已创建 worktree」timeline part）：重启后可查来龙去脉
         if (isSnapshot(added)) {
-            recordToolEvent(session, {action: 'create', provider, label: aiTextOf(label).trim().slice(0, 80)}, snapshotSummary(added));
+            recordToolEvent(session, {action: 'create', provider, label: aiTextOf(label).trim().slice(0, 80)}, snapshotSummary(added, root));
             return added;
         }
+        const prefix = worktreeModelPrefix(added, root);
         const summaryLines = [
-            '已创建隔离工作区：' + worktreeRelPath(added.name) + '/（分支 ' + added.branch + '，基准 ' + String(added.baseSha || '').slice(0, 10) + '）。',
+            '已创建隔离工作区：' + prefix + '/（分支 ' + added.branch + '，基准 ' + String(added.baseSha || '').slice(0, 10) + '）。',
             '改动只落在隔离区，主根零改动；完成后 AI 经 worktree_manage(action=export) 生成补丁审阅回灌。',
         ];
         if (carry && (added.carried || 0) > 0) summaryLines.push('已带入主根未提交改动 ' + added.carried + ' 个文件（快照 commit 作为基准）。');
@@ -995,7 +1117,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
         const root = getScopeRoot(session);
         if (!root) return deny('WORKTREE_CONTEXT', '当前没有工作区范围');
         try {
-            const copies = (await backend.IsolationList?.(root) || []).map(w => '目录快照 · ' + worktreeRelPath(w.name) + '/');
+            const copies = (await backend.IsolationList?.(root) || []).map(w => '目录快照 · ' + worktreeModelPrefix(w, root) + '/');
             if (isSnapshot(session?.worktree) || await isolationMode(backend, root) === 'snapshot') {
                 return copies.join('\n') || '当前没有目录快照。';
             }
@@ -1024,7 +1146,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
         }
         const wt = target.wt;
         try {
-            if (isSnapshot(wt)) return snapshotStatus(await protectPreview(await backend.IsolationStatus(root, wt.name), deps, session, root, wt.name));
+            if (isSnapshot(wt)) return snapshotStatus(await protectPreview(await backend.IsolationStatus(root, wt.name), deps, session, root, isolationDirOf(wt, root)));
             const stat = await backend.GitWorktreeStat(root, wt.name, wt.baseSha);
             if (!String(stat || '').trim()) {
                 return 'worktree 没有改动（相对创建基准无差异）。';
@@ -1072,9 +1194,9 @@ export function createAIWorktree(deps: WorktreeDeps) {
         }
     }
 
-    async function exportSnapshot(session: any, toolMessage: any, root: string, id: string) {
+    async function exportSnapshot(session: any, toolMessage: any, root: string, id: string, copyDir: string) {
         let preview;
-        try { preview = await protectPreview(await backend.IsolationPreview(root, id), deps, session, root, id); }
+        try { preview = await protectPreview(await backend.IsolationPreview(root, id), deps, session, root, copyDir); }
         catch (e) { return deny('WORKTREE_PREVIEW', '无法预览目录快照', String(e)); }
         const ready = new Set(preview.files.filter(f => f.status === 'ok').map(f => f.relPath));
         if (!preview.files.length) return '没有待回灌的改动。';
@@ -1096,7 +1218,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
         let result;
         try {
             const chosen = new Set<string>(selected);
-            const checked = await protectPreview(preview, deps, session, root, id);
+            const checked = await protectPreview(preview, deps, session, root, copyDir);
             const eligible = checked.files.filter(f => chosen.has(f.relPath) && f.status === 'ok').map(f => f.relPath);
             const blocked = checked.files.filter(f => chosen.has(f.relPath) && f.status === 'blocked');
             if (!eligible.length || toolHalted(toolMessage) || requireWriteSession(session) || getScopeRoot(session) !== root ||
@@ -1144,7 +1266,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
             return deny('WORKTREE_NONE', '本会话没有隔离工作区', '先 worktree_manage(action=create) 创建');
         }
         const wt = target.wt;
-        if (isSnapshot(wt)) return exportSnapshot(session, toolMessage, root, wt.name);
+        if (isSnapshot(wt)) return exportSnapshot(session, toolMessage, root, wt.name, isolationDirOf(wt, root));
         let diffText = '';
         try {
             diffText = await backend.GitWorktreeDiff(root, wt.name, wt.baseSha);

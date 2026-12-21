@@ -18,7 +18,8 @@ import (
 // Deps 宿主注入。v3 起能力槽由前端按后端列表路由，旧的「内置服务商」不再注入；
 // Provider 仅为存量 External* 绑定保留形状，P2 随 HTTP 工具桥一起删除。
 type Deps struct {
-	Provider func(capability string) (Provider, error)
+	Provider      func(capability string) (Provider, error)
+	DataContainer func(workspace string) (string, error)
 }
 
 // Service 是联网工具与外部工具配置的绑定承载类型。
@@ -107,7 +108,15 @@ func (s *Service) ExternalTTS(workspace, text, voice string, timeoutMs int) (map
 	if err != nil {
 		return nil, err
 	}
-	return ProviderTTS(provider, workspace, text, voice, timeoutOfMs(timeoutMs))
+	container := ""
+	if s.deps.DataContainer != nil {
+		resolved, err := s.deps.DataContainer(workspace)
+		if err != nil {
+			return nil, err
+		}
+		container = resolved
+	}
+	return ProviderTTSWithContainer(provider, workspace, text, voice, timeoutOfMs(timeoutMs), container)
 }
 
 // ExternalASR 语音识别。wavBase64 非空时用转码后的音频，否则直接读 path（wav/opus）。

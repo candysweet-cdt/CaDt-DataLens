@@ -21,7 +21,11 @@ import (
 
 // ===== 搜索器与过滤规则 =====
 // Searcher 工作区检索与 glob 引擎（无状态）。
-type Searcher struct{}
+type Searcher struct {
+	// DataContainer returns the host-resolved workspace data container. nil keeps
+	// the legacy in-project .cadt lookup.
+	DataContainer func(workspace string) (string, error)
+}
 
 const (
 	searchMaxFileSize    = 4 << 20
@@ -1068,7 +1072,7 @@ func (s *Searcher) searchWorkspace(root, query string, spec *searchSpec) (*Searc
 	// IncludeIgnored=true 时留 nil：shouldSkip/globArgs 对 nil 安全返回 false/nil，
 	// 即本次临时放行全部目录忽略规则（仅内存、不写配置）；二进制与 worktree 跳过不受影响。
 	if !spec.includeIgnored {
-		spec.ignore = LoadIgnoreRules(root)
+		spec.ignore = s.ignoreRules(root)
 	}
 	// 根 .gitignore 只用于降权打分（不作为排除依据，includeIgnored 也不影响它）：
 	// 被忽略的目录仍可搜到，只是排到归档档——AI 需要能搜到 .cadt/memory / patches。

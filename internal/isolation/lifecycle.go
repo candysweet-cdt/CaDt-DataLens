@@ -15,10 +15,15 @@ import (
 
 type tree struct {
 	main, workspace, data *os.Root
-	state                 manifest
-	rules                 scopeRules
-	lease                 *sessionlock.FileLock
-	io                    journalIO
+	// container 是工作区数据容器（.cadt 之上的那一层）：隔离区、归档与工作区
+	// 权限规则都从它长出来。项目内模式它就是 main（同一棵树），外置模式是
+	// <应用数据>/workspaces/<id>。
+	container     *os.Root
+	containerPath string
+	state         manifest
+	rules         scopeRules
+	lease         *sessionlock.FileLock
+	io            journalIO
 }
 
 func (t *tree) close() {
@@ -29,10 +34,13 @@ func (t *tree) close() {
 			r.Close()
 		}
 	}
+	if t.container != nil && t.container != t.main {
+		t.container.Close()
+	}
 }
 func (t *tree) info() Info {
 	v := t.state
-	return Info{"snapshot", v.ID, filepath.Join(v.Root, folder, v.ID), v.ID, v.Skipped, len(v.Base)}
+	return Info{"snapshot", v.ID, filepath.Join(t.containerPath, filepath.FromSlash(folder), v.ID), v.ID, v.Skipped, len(v.Base)}
 }
 func openSub(r *os.Root, rel string, create bool) (*os.Root, error) {
 	path := ""
@@ -70,13 +78,25 @@ func (m *Manager) Create(dir, owner string) (Info, error) {
 	}
 	defer root.Close()
 	defer storeRoot.Close()
+	// A 类：隔离区与归档落工作区数据容器（项目内模式就是项目根本身）。
+	container, e := m.containerFor(dir)
+	if e != nil {
+		return Info{}, e
+	}
+	containerRoot, containerPath, e := m.openContainer(container, dir, root, true)
+	if e != nil {
+		return Info{}, e
+	}
+	if containerRoot != root {
+		defer containerRoot.Close()
+	}
 	ri, e := identity(root)
 	if e != nil {
 		return Info{}, e
 	}
 	// Validate limits and unsupported files before creating any writable
 	// stage or private blobs. The second pass verifies this initial view.
-	rules, e := projectRules(root)
+	rules, e := projectRules(containerRoot)
 	if e != nil {
 		return Info{}, e
 	}
@@ -96,7 +116,7 @@ func (m *Manager) Create(dir, owner string) (Info, error) {
 	if e = data.Mkdir("blobs", 0700); e != nil {
 		return Info{}, e
 	}
-	parent, e := openSub(root, folder, true)
+	parent, e := openSub(containerRoot, folder, true)
 	if e != nil {
 		return Info{}, e
 	}
@@ -150,7 +170,7 @@ func (m *Manager) Create(dir, owner string) (Info, error) {
 	if e = parent.Rename(temp, id); e != nil {
 		return Info{}, e
 	}
-	return (&tree{state: s}).info(), nil
+	return (&tree{state: s, container: containerRoot, containerPath: containerPath}).info(), nil
 }
 func (m *Manager) load(dir, id string) (*tree, error) {
 	return m.openTree(dir, id, false)
@@ -169,7 +189,16 @@ func (m *Manager) openTree(dir, id string, mutating bool) (*tree, error) {
 		return nil, e
 	}
 	defer meta.Close()
-	t := &tree{main: root, io: m.io}
+	// A 类：隔离区在工作区数据容器下（项目内模式就是项目根本身）。
+	container, e := m.containerFor(dir)
+	if e != nil {
+		return nil, e
+	}
+	containerRoot, containerPath, e := m.openContainer(container, dir, root, false)
+	if e != nil {
+		return nil, e
+	}
+	t := &tree{main: root, io: m.io, container: containerRoot, containerPath: containerPath}
 	success := false
 	defer func() {
 		if !success {
@@ -198,7 +227,7 @@ func (m *Manager) openTree(dir, id string, mutating bool) (*tree, error) {
 	if json.Unmarshal(raw, s) != nil || s.Schema != 1 || s.ID != id || s.Root != dir || s.Base == nil || s.Applied == nil {
 		return nil, errors.New("隔离登记损坏或工作区不匹配")
 	}
-	t.workspace, e = openSub(root, folder+"/"+id, false)
+	t.workspace, e = openSub(containerRoot, folder+"/"+id, false)
 	if e != nil {
 		return nil, e
 	}
@@ -225,7 +254,18 @@ func (m *Manager) List(dir string) ([]Info, error) {
 		return nil, e
 	}
 	defer main.Close()
-	parent, e := openSub(main, folder, false)
+	container, e := m.containerFor(dir)
+	if e != nil {
+		return nil, e
+	}
+	containerRoot, _, e := m.openContainer(container, dir, main, false)
+	if e != nil {
+		return nil, e
+	}
+	if containerRoot != main {
+		defer containerRoot.Close()
+	}
+	parent, e := openSub(containerRoot, folder, false)
 	if errors.Is(e, fs.ErrNotExist) {
 		return items, nil
 	}
@@ -264,20 +304,20 @@ func (m *Manager) Archive(dir, id string) (string, error) {
 	if e = t.recoverPending(); e != nil {
 		return "", e
 	}
-	a, e := openSub(t.main, archives, true)
+	a, e := openSub(t.container, archives, true)
 	if e != nil {
 		return "", e
 	}
 	a.Close()
 	name := archives + "/" + id + "-" + nonce()
-	if _, e := t.main.Lstat(name); !errors.Is(e, fs.ErrNotExist) {
+	if _, e := t.container.Lstat(name); !errors.Is(e, fs.ErrNotExist) {
 		return "", errors.New("归档路径已存在或无法确认")
 	}
 	if e = t.workspace.Close(); e != nil {
 		return "", e
 	}
 	t.workspace = nil
-	if e = t.main.Rename(folder+"/"+id, name); e != nil {
+	if e = t.container.Rename(folder+"/"+id, name); e != nil {
 		return "", e
 	}
 	for key, p := range m.plans {
@@ -285,5 +325,5 @@ func (m *Manager) Archive(dir, id string) (string, error) {
 			delete(m.plans, key)
 		}
 	}
-	return filepath.Join(dir, name), nil
+	return filepath.Join(t.containerPath, filepath.FromSlash(name)), nil
 }

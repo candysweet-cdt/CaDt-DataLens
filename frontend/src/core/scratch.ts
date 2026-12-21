@@ -11,6 +11,8 @@
 // 本模块只放纯函数与一次 IO 适配（listScratchDrafts），编排在 explorer-ops.js，
 // 自动保存的门在 writing-ui.js / editor-groups.js。
 
+import {workspaceDataRootForWrite, workspaceDataRootSync} from './workspace/workspace-profile-path.ts';
+
 export const SCRATCH_DIR_NAME = 'scratch';
 // 相对工作区的路径（提示文案与草稿架标题用，永远正斜杠）
 export const SCRATCH_SUBDIR = '.cadt/' + SCRATCH_DIR_NAME;
@@ -44,21 +46,41 @@ export function scratchExtFromName(name: unknown) {
     return normalizeScratchExt(base.slice(dot));
 }
 
-// scratchDir：草稿目录绝对路径；没有工作区时返回空串（调用方据此判「入口不可用」）。
+// scratchDir：草稿目录绝对路径；没有工作区、或工作区数据目录尚未确认时返回空串
+// （调用方据此判「入口不可用」）。未确认不等于「在主目录里」——写入路径见 scratchDirFor。
 /** @param {*} workspaceFolder */
 export function scratchDir(workspaceFolder: unknown) {
     const root = trimTrailingSlash(workspaceFolder);
-    return root ? root + '/' + SCRATCH_SUBDIR : '';
+    if (!root) return '';
+    const dataRoot = workspaceDataRootSync(root);
+    return dataRoot ? dataRoot + '/' + SCRATCH_DIR_NAME : '';
+}
+
+// scratchDirFor：写入用的草稿目录。先向宿主确认数据目录再拼路径，避免外置存储的
+// 工作区把草稿写进主目录的 .cadt。
+/** @param {*} backend @param {*} workspaceFolder */
+export async function scratchDirFor(backend: any, workspaceFolder: unknown): Promise<string> {
+    const root = trimTrailingSlash(workspaceFolder);
+    if (!root) return '';
+    const dataRoot = await workspaceDataRootForWrite(backend, root);
+    return dataRoot ? dataRoot + '/' + SCRATCH_DIR_NAME : '';
 }
 
 // isScratchPath：路径是否落在本工作区的草稿目录里（大小写不敏感，兼容反斜杠）。
 /** @param {*} workspaceFolder @param {*} path */
 export function isScratchPath(workspaceFolder: unknown, path: unknown) {
-    const dir = scratchDir(workspaceFolder);
-    if (!dir || !path) return false;
-    const prefix = dir.toLowerCase() + '/';
+    if (!path) return false;
+    const root = trimTrailingSlash(workspaceFolder);
     const target = String(path).replace(/\\/g, '/').toLowerCase();
-    return target.startsWith(prefix);
+    const candidates: string[] = [];
+    const confirmed = scratchDir(workspaceFolder);
+    if (confirmed) candidates.push(confirmed);
+    // 数据目录尚未确认时，仍按旧的项目内布局识别（只影响草稿标记，不决定写入位置）。
+    if (root) candidates.push(root + '/' + SCRATCH_SUBDIR);
+    return candidates.some(dir => {
+        const prefix = dir.toLowerCase() + '/';
+        return target.startsWith(prefix);
+    });
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -90,8 +112,16 @@ export function isBlankDraftText(text: unknown) {
 // io.readDir(path, limit) 就是后端 ReadDir（返回 {entries:[{name,path,isDir,mtime,size}]}）；
 // 目录不存在或读取失败一律当「没有草稿」，草稿架不该因为一次 IO 失败就报错。
 type ScratchEntry = { name: string; path: string; isDir: boolean; mtime: unknown; size: unknown; };
-export async function listScratchDrafts(io: { readDir: (dir: string, limit: number) => Promise<{ entries: ScratchEntry[]; }>; }, workspaceFolder: unknown, limit: number = 200) {
-    const dir = scratchDir(workspaceFolder);
+export async function listScratchDrafts(io: { readDir: (dir: string, limit: number) => Promise<{ entries: ScratchEntry[]; }>; }, workspaceFolder: unknown, limit: number = 200, backend?: any) {
+    let dir = scratchDir(workspaceFolder);
+    if (!dir && backend) {
+        // 目录尚未确认时向宿主要一次（读侧失败即当「没有草稿」）。
+        try {
+            dir = await scratchDirFor(backend, workspaceFolder);
+        } catch (e) {
+            return [];
+        }
+    }
     if (!dir || !io || typeof io.readDir !== 'function') return [];
     let listing = null;
     try {

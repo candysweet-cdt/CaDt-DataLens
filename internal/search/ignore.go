@@ -73,6 +73,15 @@ var ignoreCache = struct {
 // 注意：LoadIgnoreRulesAt 保持纯解析、不注入默认——cognition 的 .cogignore 复用它，
 // 两份排除文件刻意解耦（可搜索 ≠ 可索引）。
 func LoadIgnoreRules(root string) *IgnoreRules {
+	return loadIgnoreRulesContainer(root, "")
+}
+
+// LoadIgnoreRulesWithContainer 从宿主的 workspace 数据容器读取用户排除表。
+func LoadIgnoreRulesWithContainer(root, container string) *IgnoreRules {
+	return loadIgnoreRulesContainer(root, container)
+}
+
+func loadIgnoreRulesContainer(root, container string) *IgnoreRules {
 	merged := &IgnoreRules{}
 	for _, name := range defaultIgnoreNames {
 		merged.rules = append(merged.rules, ignoreRule{pattern: name, byName: true})
@@ -82,13 +91,27 @@ func LoadIgnoreRules(root string) *IgnoreRules {
 		renumberRules(merged.rules)
 		return merged
 	}
+	base := root
+	if container = strings.TrimSpace(container); container != "" {
+		base = container
+	}
 	// 用户部分来自缓存实例：拼接到新 slice，绝不 append 到缓存实例本身（避免污染缓存、
 	// 让默认规则在下次调用重复叠加）。
-	if user := LoadIgnoreRulesAt(filepath.Join(root, filepath.FromSlash(ignoreRelPath))); user != nil {
+	if user := LoadIgnoreRulesAt(filepath.Join(base, filepath.FromSlash(ignoreRelPath))); user != nil {
 		merged.rules = append(merged.rules, user.rules...)
 	}
 	renumberRules(merged.rules)
 	return merged
+}
+
+func (s *Searcher) ignoreRules(root string) *IgnoreRules {
+	container := ""
+	if s != nil && s.DataContainer != nil {
+		if resolved, err := s.DataContainer(root); err == nil {
+			container = resolved
+		}
+	}
+	return loadIgnoreRulesContainer(root, container)
 }
 
 // renumberRules 按合并后的最终顺序重编 order（默认规则在前、用户规则在后），

@@ -14,6 +14,7 @@ import {el} from '../../core/dom.ts';
 import {formatBytes} from '../../core/humanize.ts';
 import {stripTrailingSlashes, toPosixPath} from '../../core/path-key.ts';
 import {formatBackupTime, resolveDep} from './settings-pane-wipeguard.ts';
+import {trackDestructiveOperation} from '../../core/settings/close-settlement.ts';
 import type {ConfirmDialogFn} from '../../types/dialogs.d';
 
 /** 分类 → 徽标色调。 */
@@ -390,8 +391,13 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
         let markerFailure = false;
         try {
             const items = selected.map(({name, mtimeMs}) => ({name, mtimeMs}));
-            results = await backend.StorageClearPlanFiles(root, items) || [];
-            await applySessionCleanup(results, selected);
+            await trackDestructiveOperation('清除计划文件', async () => {
+                // 先记下删除回执再等防复活落盘：落盘失败时仍要如实报「已清理但标记失败」，
+                // 不能因为后面的 Promise 拒绝就把已发生的删除当成未发生。
+                const cleared = await backend.StorageClearPlanFiles(root, items) || [];
+                results = cleared;
+                await applySessionCleanup(cleared, selected);
+            });
         } catch (e) {
             markerFailure = !!results;
             if (isCurrent(generation)) {

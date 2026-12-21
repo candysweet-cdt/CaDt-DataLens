@@ -6,6 +6,8 @@ import {createBadge, createSelect, createSwitch} from '../../core/ui/public.ts';
 import {formatBytes} from '../../core/humanize.ts';
 import {kvGet} from '../../core/kv-store.ts';
 import {AUTO_CLEAN_LAST_KEY} from '../../core/storage-keys.ts';
+import {trackDestructiveOperation} from '../../core/settings/close-settlement.ts';
+import {createWorkspaceDataPane} from './settings-pane-workspace-data.ts';
 
 // ---- 纯函数（测试见 settings-pane-storage.test.ts）----
 
@@ -181,6 +183,10 @@ export function createSettingsPaneStorage(deps: StoragePaneDeps) {
         autoDesc: document.getElementById('stg-auto-desc'),
     };
     const picked = new Set();
+    const workspaceData = createWorkspaceDataPane({
+        backend: deps.backend, root: workspaceRoot, flash: deps.flash,
+        enhanceSetSelects: typeof enhanceSetSelects === 'function' ? enhanceSetSelects : undefined,
+    });
     let report: any = null;
     let busy = false;
     let errorText = '';
@@ -211,9 +217,10 @@ export function createSettingsPaneStorage(deps: StoragePaneDeps) {
         if (!deps.backend.StorageScan) {
             errorText = '当前后端版本不支持存储统计';
             paint();
+            await workspaceData.render();
             return;
         }
-        await rescan();
+        await Promise.all([rescan(), workspaceData.render()]);
     }
 
     async function rescan() {
@@ -431,7 +438,7 @@ export function createSettingsPaneStorage(deps: StoragePaneDeps) {
             busy = true;
             paint();
             try {
-                const result = await deps.backend.StorageClear(ids, workspaceRoot());
+                const result = await trackDestructiveOperation('清除存储数据', () => deps.backend.StorageClear(ids, workspaceRoot()));
                 deps.flash(clearReportText(result));
                 for (const id of ids) picked.delete(id);
                 report = await deps.backend.StorageScan(workspaceRoot());

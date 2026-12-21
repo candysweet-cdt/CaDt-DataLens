@@ -81,7 +81,7 @@ func TestDiskFullAtPublicationBoundaries(t *testing.T) {
 				readBack(t, d, "x", before)
 			}
 			// A new process has no access to the old one-shot approval or IO hooks.
-			fresh := New()
+			fresh := New(Deps{})
 			fresh.home = m.home
 			again := preview(t, fresh, d, w)
 			if published {

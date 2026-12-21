@@ -9,6 +9,7 @@
 
 import {createSelect} from '../../core/ui/public.ts';
 import {pageHeader, commandBar, stateBlock, copyButton, relativeTime, formatFullTime} from '../../core/ui-kit.ts';
+import {trackDestructiveOperation} from '../../core/settings/close-settlement.ts';
 
 // ===== 活动页面入口与筛选 =====
 // 页面骨架：筛选栏 + 列表 + 状态 + 分页 + 记录管理动作。
@@ -380,7 +381,7 @@ function clearActivity() {
     if (!deps.backend.ActivityClear) return deps.flash('当前版本不支持操作记录', true);
     deps.openConfirmDialog('将删除全部操作记录（包括按月分文件与滚动分段），只保留一条「已清空」标记。确定继续吗？', async () => {
         try {
-            await deps.backend.ActivityClear();
+            await trackDestructiveOperation('清空操作记录', () => deps.backend.ActivityClear());
             deps.flash('操作记录已清空');
             renderActivityPane();
         } catch (e: any) {

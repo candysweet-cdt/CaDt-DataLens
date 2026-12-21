@@ -21,6 +21,8 @@ export type AIPlanIoDeps = {
         projectRoot: (session: any) => string;
         join: (root: string, rel: string) => string;
         normalize: (path: string) => string;
+        /** Resolves the host workspace data root (.cadt directory) when available. */
+        dataRoot?: (session: any) => Promise<string>;
     };
     /** 计划清理（墓碑）：被清除的计划两个分支都拦。 */
     cleanup: {
@@ -70,6 +72,17 @@ export function createAIPlanIo(deps: AIPlanIoDeps): AIPlanIo {
         };
     }
 
+    async function resolvedTargetOf(sessionOverride?: any): Promise<any> {
+        const target = targetOf(sessionOverride);
+        if (!target || !deps.paths.dataRoot) return target;
+        const session = sessionOverride || deps.sessions.current();
+        const dataRoot = await deps.paths.dataRoot(session);
+        if (!dataRoot) return target;
+        const dir = deps.paths.normalize(deps.paths.join(dataRoot, 'plan'));
+        const name = target.rel.split('/').pop();
+        return {...target, dir, abs: deps.paths.normalize(deps.paths.join(dir, name))};
+    }
+
     // 走 SaveFileAtomic（同目录临时文件 + 原子替换），视图里正在预览计划时也不会读到半截正文；
     // 老宿主没有该绑定就退回 SaveFile。缺绑定返回 false——调用方据此提示「未批准生效」，不许静默吞。
     function write(target: any): Promise<boolean> {
@@ -99,7 +112,7 @@ export function createAIPlanIo(deps: AIPlanIoDeps): AIPlanIo {
             return false;
         }
         if (plan.status === 'approved') {
-            const target = targetOf(session);
+            const target = await resolvedTargetOf(session);
             if (target) {
                 try {
                     const stat = deps.io.stat ? await deps.io.stat(target.abs).catch(() => null) : null;
@@ -137,7 +150,7 @@ export function createAIPlanIo(deps: AIPlanIoDeps): AIPlanIo {
             // 没有待批准的计划：不拦（可能已被别的路径批准过）
             return true;
         }
-        const target = targetOf(session);
+        const target = await resolvedTargetOf(session);
         if (!target) {
             deps.ui.flash('计划落盘失败：当前会话没有可用的工作区目录', true);
             return false;

@@ -152,7 +152,7 @@ func (s *Searcher) FindFiles(root, pattern string, maxResults int) (*FindFilesRe
 		maxResults = findFilesDefaultMax
 	}
 	deadline := time.Now().Add(searchBudget)
-	ignore := LoadIgnoreRules(root)
+	ignore := s.ignoreRules(root)
 	result := &FindFilesResult{Files: []FileMatch{}}
 	visited := 0
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {

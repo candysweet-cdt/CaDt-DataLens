@@ -66,7 +66,7 @@ func reviewCandidate(root, rel, private string) (string, bool) {
 	}
 	ext := strings.ToLower(filepath.Ext(clean))
 	switch ext {
-	case ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", ".css", ".scss", ".less", ".py", ".rs", ".java", ".kt", ".kts", ".c", ".cc", ".cpp", ".h", ".hpp", ".cs", ".swift", ".lua", ".rb", ".dart", ".md", ".txt", ".html", ".xml", ".json", ".yaml", ".yml", ".toml", ".sql", ".sh", ".ps1", ".bat", ".cmd":
+	case ".go", ".cdt", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", ".css", ".scss", ".less", ".py", ".rs", ".java", ".kt", ".kts", ".c", ".cc", ".cpp", ".h", ".hpp", ".cs", ".swift", ".lua", ".rb", ".dart", ".md", ".txt", ".html", ".xml", ".json", ".yaml", ".yml", ".toml", ".sql", ".sh", ".ps1", ".bat", ".cmd":
 	default:
 		return "", false
 	}

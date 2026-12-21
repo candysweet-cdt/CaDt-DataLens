@@ -32,7 +32,11 @@ func diskFreeBytes(dir string) (uint64, error) {
 // lockPatchWorkspace 用锁文件把「同一工作区的补丁写入」串行化（跨进程）。
 // 锁文件固定放在 .cadt/patches/.lock，进程退出由内核释放。
 func lockPatchWorkspace(root string, timeout time.Duration) (func(), error) {
-	dir := filepath.Join(root, ".cadt", "patches")
+	return lockPatchStore(PatchStoreRoot(root), timeout)
+}
+
+func lockPatchStore(store string, timeout time.Duration) (func(), error) {
+	dir := store
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}

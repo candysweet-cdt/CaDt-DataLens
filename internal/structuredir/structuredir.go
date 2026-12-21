@@ -170,11 +170,17 @@ func ResolveRoot(dir string) (string, string, error) {
 
 // Render 生成目录结构文本（目录名在首行，子项用 ├──/└── 连接）。
 func Render(dir string) (string, error) {
+	return RenderWithContainer(dir, "")
+}
+
+// RenderWithContainer uses the host-resolved workspace data container for the
+// user search-ignore table while scanning the project directory tree.
+func RenderWithContainer(dir, container string) (string, error) {
 	clean, rootName, err := ResolveRoot(dir)
 	if err != nil {
 		return "", err
 	}
-	children, err := structureChildren(clean, "", search.LoadIgnoreRules(clean))
+	children, err := structureChildren(clean, "", search.LoadIgnoreRulesWithContainer(clean, container))
 	if err != nil {
 		return "", err
 	}

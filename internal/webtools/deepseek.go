@@ -254,6 +254,10 @@ func ProviderOCR(p Provider, path, purpose string, timeout time.Duration) (map[s
 // ProviderTTS 调 DeepSeek 语音合成，音频流边读边写临时文件，完成后原子改名到
 // <workspace>/.cadt/gen/tts/。
 func ProviderTTS(p Provider, workspace, text, voice string, timeout time.Duration) (map[string]interface{}, error) {
+	return ProviderTTSWithContainer(p, workspace, text, voice, timeout, "")
+}
+
+func ProviderTTSWithContainer(p Provider, workspace, text, voice string, timeout time.Duration, container string) (map[string]interface{}, error) {
 	started := time.Now()
 	ctx, cancel := providerBudget(context.Background(), timeout)
 	defer cancel()
@@ -279,7 +283,11 @@ func ProviderTTS(p Provider, workspace, text, voice string, timeout time.Duratio
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(wsAbs, ".cadt", "gen", "tts")
+	base := wsAbs
+	if container != "" {
+		base = filepath.Clean(container)
+	}
+	dir := filepath.Join(base, ".cadt", "gen", "tts")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}

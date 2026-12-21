@@ -193,8 +193,11 @@ test('worktreeBlockText：临时文件与重定向指引（2026-11-17 实测补�
     // 隔离区没有主根 .cadt；路径一律相对主根，与命令 cwd 无关
     assert.ok(block.includes('隔离区里没有主根的 .cadt/'));
     assert.ok(block.includes('相对范围根（主根）'));
-    // 临时产物用 write_file 写主根 .cadt/tmp，不要用 ../ 猜
-    assert.ok(block.includes('write_file 写到主根 .cadt/tmp/'));
+    // 临时产物用 write_file 写到工作区数据目录的 tmp/（写作 .cadt/tmp/，由数据根映射决定落点：
+    // 项目内模式 = 主根 .cadt/tmp；外置模式 = 应用数据目录，不在主根内），不要用 ../ 猜
+    assert.ok(block.includes('write_file 写到工作区数据目录的 tmp/'));
+    assert.ok(block.includes('写作 .cadt/tmp/ 即可'));
+    assert.ok(block.includes('外置存储时 .cadt/tmp/ 指向应用数据目录，不在主根内'));
     assert.ok(block.includes('不要在命令里用 ../ 猜路径'));
     // 不要用重定向把测试日志写文件再读（否则复合命令转人工）
     assert.ok(block.includes('不要用输出重定向把日志写文件再 sed 读'));
