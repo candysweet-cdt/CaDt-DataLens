@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {aceModeFor, defaultMediaMode, isKnownCodeFileName, isSupportedFile} from '../../src/core/formats.ts';
+import {aceModeFor, defaultMediaMode, detectFormat, isKnownCodeFileName, isSupportedFile} from '../../src/core/formats.ts';
 
 test('仓库元信息约定名受支持且按代码文件名处理', () => {
     for (const name of ['LICENSE', 'licence', 'NOTICE', 'COPYING', 'AUTHORS', 'CONTRIBUTORS',
@@ -28,6 +28,18 @@ test('既有映射不受影响，普通未知名仍回退 text', () => {
     assert.equal(aceModeFor('randomfile'), 'ace/mode/text');
     assert.ok(!isKnownCodeFileName('randomfile'));
     assert.ok(!isSupportedFile('randomfile'));
+});
+
+test('CaDt（.cdt）：扩展名识别、大小写、约定名文件与格式驱动', () => {
+    assert.equal(aceModeFor('main.cdt'), 'ace/mode/cadt');
+    assert.equal(aceModeFor('MAIN.CDT'), 'ace/mode/cadt');
+    assert.equal(aceModeFor('D:\\work\\中文路径\\main.cdt'), 'ace/mode/cadt');
+    // 约定名（Makefile / Dockerfile）不得截走已登记的扩展名
+    assert.equal(aceModeFor('Makefile.cdt'), 'ace/mode/cadt');
+    assert.equal(aceModeFor('Dockerfile.cdt'), 'ace/mode/cadt');
+    assert.ok(isSupportedFile('main.cdt'));
+    assert.equal((detectFormat('main.cdt', 'print(1)') as {id?: string}).id, 'cadt');
+    assert.equal((detectFormat('MAIN.CDT', '') as {name?: string}).name, 'CaDt');
 });
 
 test('defaultMediaMode：媒体文档首屏用媒体视图，非媒体返回空', () => {

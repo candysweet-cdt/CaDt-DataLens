@@ -91,6 +91,8 @@ func defaultVersionArgs(kind string) []string {
 		return []string{"-version"} // 版本输出走 stderr，CombinedOutput 能接到
 	case "lua":
 		return []string{"-v"}
+	case "cadt":
+		return []string{"capabilities"} // cadt 无 --version，capabilities 首行是 "CaDt <版本> (<方言>)"
 	default:
 		return []string{"--version"}
 	}
@@ -113,6 +115,8 @@ func candidateExes(kind string) []string {
 		return []string{"yarn"}
 	case "go":
 		return []string{"go"}
+	case "cadt":
+		return []string{"cadt"}
 	case "java":
 		return []string{"java"}
 	case "maven":
@@ -178,6 +182,13 @@ func toolchainGlobs(kind string) []string {
 			filepath.Join(local, "Programs", "Go", "bin", "go.exe"),
 		}
 		return appendEnvGlobs(globs, homeEnvGlob("GOROOT", "bin", "go.exe"))
+	case "cadt":
+		// CaDt 语言工具链：CADT_HOME 指向安装根，另补常见安装目录。
+		return appendEnvGlobs([]string{
+			filepath.Join(`C:\Program Files\CaDt`, "cadt.exe"),
+			filepath.Join(local, "Programs", "CaDt", "cadt.exe"),
+			filepath.Join(home, ".cadt", "bin", "cadt.exe"),
+		}, homeEnvGlob("CADT_HOME", "cadt.exe"), homeEnvGlob("CADT_HOME", "bin", "cadt.exe"))
 	case "java":
 		// JAVA_HOME 已在 scanToolchain 里单独 check；这里补其它常见的 JDK 安装根环境变量。
 		return appendEnvGlobs([]string{

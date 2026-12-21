@@ -26,8 +26,8 @@ test('缺省配置 = 当前内置顺序与全集（零迁移）', () => {
     assert.deepEqual(top.map((item) => item.id), DEFAULT_ORDER);
     assert.deepEqual(more.map((item) => item.id), DEFAULT_MORE_ORDER);
     assert.deepEqual(top.slice(0, 3).map((item) => item.id), SPECIAL_IDS);
-    assert.equal(BUILTIN_FILE_TYPES.length, 25);
-    assert.equal(DEFAULT_MORE_ORDER.length, 15);
+    assert.equal(BUILTIN_FILE_TYPES.length, 26);
+    assert.equal(DEFAULT_MORE_ORDER.length, 16);
 });
 
 test('hidden 真正消失；order 之外的内置类型收进「更多」', () => {

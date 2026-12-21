@@ -40,6 +40,7 @@ export const BUILTIN_FILE_TYPES = [
     {id: 'type.bat', label: '批处理文件', name: '新建文件.bat', group: 'more'},
     {id: 'type.kt', label: 'Kotlin 文件', name: '新建文件.kt', group: 'more'},
     {id: 'type.lua', label: 'Lua 脚本', name: '新建文件.lua', group: 'more'},
+    {id: 'type.cdt', label: 'CaDt 文件', name: '新建文件.cdt', group: 'more'},
     {id: 'type.yaml', label: 'YAML 文件', name: '新建文件.yaml', group: 'more'},
     {id: 'type.xml', label: 'XML 文件', name: '新建文件.xml', group: 'more'},
     {id: 'type.toml', label: 'TOML 文件', name: '新建文件.toml', group: 'more'},

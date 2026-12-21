@@ -16,6 +16,7 @@ export const formatDefs = [
     // 代码语言组（formats.js 里与 text 拆开）：indent/view 为该组默认值
     {id: 'python', name: 'Python', indent: '4', view: 'code'},
     {id: 'golang', name: 'Go', indent: 'tab', view: 'code'},
+    {id: 'cadt', name: 'CaDt', indent: '4', view: 'code'},
     {id: 'web', name: 'Web 前端', indent: '2', view: 'code'},
     {id: 'clang', name: 'C/C++', indent: '4', view: 'code'},
     {id: 'jvm', name: 'Java/Kotlin/C#', indent: '4', view: 'code'},

@@ -24,6 +24,29 @@ test('长历史围栏可延迟着色，正文先完整转义，行号、别名�
     }
 });
 
+test('CaDt 围栏：cadt / cdt 别名着色、中文与 HTML 转义、字符串内 //、未知语言纯文本', () => {
+    const {renderMarkdownCodeBlock} = createMarkdownRenderer({mdLineNumbers: () => false});
+    const source = 'fn show(self) {\n    print("数量 // 不是注释")\n    print("<a & b>")\n    print("a//b\\t\\"ok\\"\\\\") // tail\n}';
+    for (const lang of ['cadt', 'cdt', 'CaDt']) {
+        const html = renderMarkdownCodeBlock(source, lang, {});
+        assert.match(html, /hljs-keyword/, lang + ' 应有关键字着色');
+        assert.match(html, /hljs-title function_/, lang + ' 应标出函数名');
+        assert.match(html, /hljs-built_in/, lang + ' 应标出 print');
+        assert.match(html, /hljs-string/, lang + ' 应标出字符串');
+        assert.match(html, /&lt;a &amp; b&gt;/, 'HTML 特殊字符必须转义');
+        assert.ok(html.includes('数量 // 不是注释'), '字符串内的 // 保持原样');
+        assert.match(html, /hljs-comment[^>]*>\/\/ tail/, '字符串外的 // 是注释');
+        const text = html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, '&');
+        assert.equal(text.replace(/\n$/, ''), source, '去标签后原文必须逐字一致（复制不丢字符）');
+    }
+    const unclosed = renderMarkdownCodeBlock('print("open\nprint("ok")', 'cadt', {});
+    assert.match(unclosed, /hljs-invalid/, '未闭合字符串应标非法');
+    assert.match(unclosed, /hljs-string[^>]*>&quot;ok&quot;/, '下一行字符串应恢复');
+    const unknown = renderMarkdownCodeBlock(source, 'no-such-lang-xyz', {});
+    assert.doesNotMatch(unknown, /hljs-keyword|hljs-string/, '未知语言按纯文本兜底，不猜语言');
+    assert.ok(unknown.includes('&lt;a &amp; b&gt;'));
+});
+
 test('远跳首帧前着色；原文、几何、选区保持且释放后不再改 DOM', t => {
     inBrowser(t, ['./src/core/render/markdown.ts'], async (api, check) => {
         const {renderMarkdownCodeBlock} = api.createMarkdownRenderer();
@@ -203,6 +226,8 @@ test('resolveHighlightLanguage：大小写不敏感、别名归一、未知语�
     assert.equal(resolveHighlightLanguage('Go'), 'go');
     assert.equal(resolveHighlightLanguage('PYTHON'), 'python');
     assert.equal(resolveHighlightLanguage('PowerShell'), 'powershell');
+    assert.equal(resolveHighlightLanguage('cadt'), 'cadt');
+    assert.equal(resolveHighlightLanguage('cdt'), 'cdt');
     assert.equal(resolveHighlightLanguage('mysql'), 'sql');
     assert.equal(resolveHighlightLanguage('sqlite'), 'sql');
     assert.equal(resolveHighlightLanguage('conf'), 'ini');

@@ -13,7 +13,7 @@ export function buildOutlineMaintainPrompt(root: string): string {
         '工作区：' + ws,
         '',
         '为本工作区值得建大纲的源码文件建立分节注释（跨语言，工具会自动识别语言）：',
-        '1. 先用 glob / list_dir 摸清工作区里的源码文件（.js/.ts/.go/.py/.java/.c/.cpp/.cs/.rs/.rb/.php/.swift/.kt/.sql/.sh 等）。跳过 node_modules / dist / .git / vendor / 依赖目录与二进制文件。',
+        '1. 先用 glob / list_dir 摸清工作区里的源码文件（.js/.ts/.go/.cdt/.py/.java/.c/.cpp/.cs/.rs/.rb/.php/.swift/.kt/.sql/.sh 等）。跳过 node_modules / dist / .git / vendor / 依赖目录与二进制文件。',
         '2. 对每个候选文件先 code_outline {path, sectionsOnly:true} 看行数与是否已有分节注释。只对「值得建大纲的大文件」处理，判定标准：源码文件且（>500 行或 >20KB）且尚无分节注释。小文件、已有分节的文件一律跳过，不要画蛇添足。',
         '3. 对每个入选文件：先 code_outline {path, action:read} 拿完整函数/类清单，再把它们归纳成 5~10 个语义分区（每区一个语义标题 + 该区首个符号名 startName，或符号名列表 symbolNames）。标题要有意义（如「配置与启动」「解析与格式化」「工具执行」），不要只写「函数」。',
         '4. 用 code_outline {path, action:maintain, sections:[...]} 写入分节注释。工具会按语言自动选注释符（JS/Go/Java 用 //，Python/Shell/YAML 用 #，SQL 用 --，HTML/XML 用 <!-- -->），把注释插到各区首个符号前，写入会弹 diff 预览与审批——逐个确认，不要跳过审批或绕过工具直接改文件。',

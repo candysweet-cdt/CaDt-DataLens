@@ -73,6 +73,7 @@ var assocGroups = []assocGroup{
 	{"bat", []string{"bat", "cmd"}},
 	{"sql", []string{"sql"}},
 	{"go", []string{"go"}},
+	{"cadt", []string{"cdt"}},
 	{"java", []string{"java"}},
 	{"kotlin", []string{"kt", "kts"}},
 	{"lua", []string{"lua"}},

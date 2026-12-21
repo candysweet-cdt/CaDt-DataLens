@@ -11,6 +11,7 @@ const extensionAceModes = {
     sh: 'sh', bash: 'sh', zsh: 'sh', ksh: 'sh', bat: 'batchfile', cmd: 'batchfile',
     ps1: 'powershell', psm1: 'powershell', psd1: 'powershell',
     go: 'golang', mod: 'gomod', work: 'gomod', sum: 'gosum',
+    cdt: 'cadt',
     java: 'java', kt: 'kotlin', kts: 'kotlin', lua: 'lua', sql: 'sql',
     toml: 'toml', ini: 'ini', properties: 'properties', conf: 'ini', cfg: 'ini',
     c: 'c_cpp', h: 'c_cpp', cpp: 'c_cpp', cc: 'c_cpp', cxx: 'c_cpp', 'c++': 'c_cpp',
@@ -45,9 +46,13 @@ export const fileNameAceModes = {
  */
 export function aceModeFor(fileName: string, driver?: {aceMode?: string} | null): string {
     const base = (String(fileName || '').split(/[\\/]/).pop() || '').toLowerCase();
-    const nameMode = (fileNameAceModes as Record<string, string>)[base] || (fileNameAceModes as Record<string, string>)[base.replace(/\.[^.]*$/, '')];
     const dot = base.lastIndexOf('.');
     const ext = dot < 0 ? '' : base.slice(dot + 1);
-    return 'ace/mode/' + (nameMode || (extensionAceModes as Record<string, string>)[ext] || driver?.aceMode || 'text');
+    const table = fileNameAceModes as Record<string, string>;
+    // 优先级：完整文件名 → 已登记扩展名 → 去扩展名后的约定名（Makefile.cdt 必须走扩展名，
+    // 不能被 makefile 约定名截走）→ 格式驱动 → 纯文本。
+    const nameMode = table[base] || (extensionAceModes as Record<string, string>)[ext]
+        || (dot > 0 ? table[base.slice(0, dot)] : '');
+    return 'ace/mode/' + (nameMode || driver?.aceMode || 'text');
 }
 

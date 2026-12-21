@@ -7,6 +7,8 @@ import {detectLanguage, outlineForLanguage, planSectionComments, applySectionEdi
 
 test('detectLanguage：按扩展名识别，未知回退 plaintext', () => {
     assert.equal(detectLanguage('a.go').id, 'go');
+    assert.equal(detectLanguage('main.cdt').id, 'cadt');
+    assert.equal(detectLanguage('main.cdt').label, 'CaDt');
     assert.equal(detectLanguage('D:\\ws\\sub\\app.py').id, 'python');
     assert.equal(detectLanguage('Main.java').id, 'java');
     assert.equal(detectLanguage('x.tsx').id, 'typescript');

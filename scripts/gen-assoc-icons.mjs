@@ -52,6 +52,7 @@ const GROUPS = {
     bat: ['bat', 'cmd'],
     sql: ['sql'],
     go: ['go'],
+    cadt: ['cdt'],
     java: ['java'],
     kotlin: ['kt', 'kts'],
     lua: ['lua'],
@@ -71,7 +72,7 @@ const EXPECTED_ID = {
     json: 'json', jsonl: 'jsonl', yaml: 'yaml', xml: 'xml', csv: 'csv', toml: 'toml',
     ini: 'ini', md: 'md', text: 'text', log: 'log', patch: 'patch', image: 'image',
     video: 'video', audio: 'audio', binary: 'binary', js: 'js', ts: 'ts', html: 'html',
-    css: 'css', py: 'py', sh: 'sh', ps: 'ps', bat: 'bat', sql: 'sql', go: 'go',
+    css: 'css', py: 'py', sh: 'sh', ps: 'ps', bat: 'bat', sql: 'sql', go: 'go', cadt: 'cadt',
     java: 'java', kotlin: 'kotlin', lua: 'lua', vue: 'vue', php: 'php', rust: 'rust',
     cpp: 'cpp', csharp: 'csharp', docker: 'docker', make: 'make', cmake: 'cmake',
 };

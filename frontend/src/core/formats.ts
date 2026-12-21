@@ -246,6 +246,13 @@ export const formats = {
         aceMode: 'go',
         rawOnly: true,
     },
+    cadt: {
+        id: 'cadt',
+        name: 'CaDt',
+        extensions: ['cdt'],
+        aceMode: 'cadt',
+        rawOnly: true,
+    },
     web: {
         id: 'web',
         name: 'Web 前端',

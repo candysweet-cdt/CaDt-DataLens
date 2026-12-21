@@ -48,6 +48,11 @@ const LANG_RULES: Record<string, LangRule> = {
         functions: [/^\s{0,4}(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+|extern\s+)*fn\s+([A-Za-z_]\w*)\s*\(/],
         classes: [/^\s{0,4}(?:pub\s+)?(?:struct|enum|trait|impl)\s+([A-Za-z_]\w*)/],
     },
+    cadt: {
+        label: 'CaDt', lineComment: '//', blockComment: null,
+        functions: [/^\s{0,4}(?:pub\s+)?fn\s+([A-Za-z_]\w*)\s*\(/],
+        classes: [/^\s{0,4}(?:pub\s+)?(?:struct|class|enum|impl)\s+([A-Za-z_]\w*)/],
+    },
     ruby: {
         label: 'Ruby', lineComment: '#', blockComment: null,
         functions: [/^\s{0,4}def\s+([A-Za-z_]\w*[?!]?)/],
@@ -91,6 +96,7 @@ const EXT_LANG: Record<string, string> = {
     go: 'go', py: 'python', pyw: 'python',
     java: 'java', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp',
     cs: 'csharp', rs: 'rust', rb: 'ruby', php: 'php', swift: 'swift', kt: 'kotlin', kts: 'kotlin',
+    cdt: 'cadt',
     sql: 'sql', sh: 'shell', bash: 'shell', zsh: 'shell',
     md: 'markdown', markdown: 'markdown', html: 'html', htm: 'html', xml: 'xml', svg: 'xml',
     yaml: 'yaml', yml: 'yaml',

@@ -42,6 +42,10 @@ test('配方表：C/C++/Rust 走两段式，语言与工具对应', () => {
 test('配方表：解释型参数顺序正确', () => {
     assert.deepEqual(RECIPES.py.run({file: 'a.py', args: ['1']}), ['-u', 'a.py', '1']);
     assert.deepEqual(RECIPES.go.run({file: 'a.go', args: []}), ['run', 'a.go']);
+    assert.equal(RECIPES.cdt.tool, 'cadt');
+    assert.equal(RECIPES.cdt.lang, 'cadt');
+    assert.deepEqual(RECIPES.cdt.run({file: 'main.cdt', args: []}), ['run', 'main.cdt', '--']);
+    assert.deepEqual(RECIPES.cdt.run({file: 'main.cdt', args: ['a', 'b']}), ['run', 'main.cdt', '--', 'a', 'b']);
     assert.deepEqual(RECIPES.java.run({file: 'A.java', args: []}), ['A.java']);
     assert.deepEqual(RECIPES.ps1.run({file: 'a.ps1', args: []}), ['-NoLogo', '-NoProfile', '-File', 'a.ps1']);
 });
