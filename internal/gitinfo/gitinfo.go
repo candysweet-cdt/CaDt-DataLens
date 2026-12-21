@@ -94,6 +94,10 @@ func gitSubcommand(args []string) string {
 // 「切分支」会删掉当前分支独有文件，不静默会被工作区破坏防护当成大范围文件消失。
 type Deps struct {
 	OnMutateWorktree func() (done func())
+	// DataContainer 解析工作区数据容器（追加 .cadt 即工作区数据根）。
+	// A 类落点（回滚备份 / 隔离 worktree / 导出报告 / 补丁快照）按它走；
+	// nil = 保持项目内 .cadt（项目内模式，路径逐字不变）。
+	DataContainer func(workspace string) (string, error)
 }
 
 // gitRunMut 是 gitRun 的写命令包装：只有会改写工作树的子命令才进入静默门。
@@ -226,6 +230,10 @@ type GitBranchesResult struct {
 	Local     []GitBranchInfo `json:"local"`
 	Remote    []GitBranchInfo `json:"remote"`
 	Tags      []string        `json:"tags"`
+	// Remotes 是本仓库已配置的远端名（git remote 的输出，只有名字、没有地址，
+	// 凭据因此不会外泄）。远程分支列表只反映**已抓取**的引用，没抓过分支的远端
+	// 不在其中——目标选择界面要列全远端就得看这一份。
+	Remotes []string `json:"remotes"`
 }
 
 type GitOperationResult struct {
@@ -374,6 +382,13 @@ func BranchesFor(dir string, includeRemote bool) (*GitBranchesResult, error) {
 	if includeRemote {
 		if raw, c, _ := gitRun(dir, []string{"for-each-ref", "--format=%(refname)%09%(symref)", "refs/remotes"}, 10000); c == 0 {
 			result.Remote = parseRemoteRefLines(raw)
+		}
+	}
+	if raw, c, _ := gitRun(dir, []string{"remote"}, 10000); c == 0 {
+		for _, line := range strings.Split(raw, "\n") {
+			if name := strings.TrimSpace(line); name != "" {
+				result.Remotes = append(result.Remotes, name)
+			}
 		}
 	}
 	if raw, c, _ := gitRun(dir, []string{"for-each-ref", "--sort=-creatordate", "--count=200", "--format=%(refname:short)", "refs/tags"}, 10000); c == 0 {
@@ -683,12 +698,13 @@ func gitPathInRoot(root, path string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// backupRollbackTargets 把即将被回滚的文件原样复制到 .cadt/rollback-backup/<时间戳>/。
+// backupRollbackTargets 把即将被回滚的文件原样复制到 <数据根>/rollback-backup/<时间戳>/。
 // 返回备份目录；没有任何文件可备份时返回空串。文件读不出来（已被删/被锁）就跳过——
 // 备份是尽力而为，不能因为它失败就让回滚整体不可用。
-func backupRollbackTargets(root string, rels []string) (string, error) {
+// A 类：备份副本是工作区私有数据，跟随工作区数据根（外置模式主目录里不产生 .cadt）。
+func backupRollbackTargets(root string, rels []string, container string) (string, error) {
 	stamp := time.Now().Format("20060102-150405")
-	dest := filepath.Join(root, ".cadt", "rollback-backup", stamp)
+	dest := filepath.Join(dataRootIn(root, container), "rollback-backup", stamp)
 	saved := 0
 	for _, rel := range rels {
 		src := rel
@@ -719,7 +735,14 @@ func backupRollbackTargets(root string, rels []string) (string, error) {
 }
 
 // RollbackFor 回滚指定文件：已跟踪还原到 HEAD，未跟踪直接删除。
+// 备份落项目内 .cadt/rollback-backup/（项目内模式的历史行为）；外置模式走 RollbackForIn。
 func RollbackFor(dir string, paths []string, untracked []string, mut func() func()) error {
+	return RollbackForIn(dir, paths, untracked, mut, "")
+}
+
+// RollbackForIn 回滚指定文件；container 是工作区数据容器（追加 .cadt 即数据根）。
+// A 类：回滚前的备份副本跟随数据根，外置模式主目录里不产生 .cadt。
+func RollbackForIn(dir string, paths []string, untracked []string, mut func() func(), container string) error {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return fmt.Errorf("缺少目录")
@@ -735,10 +758,10 @@ func RollbackFor(dir string, paths []string, untracked []string, mut func() func
 		}
 	}
 	if len(paths) > 0 {
-		// 回滚前先把当前内容备份到 .cadt/rollback-backup/<时间戳>/：
+		// 回滚前先把当前内容备份到 <数据根>/rollback-backup/<时间戳>/：
 		// `git checkout HEAD --` 会把工作区改动整份丢弃，同文件多会话叠加的改动
 		// 再也拿不回来（AGENTS.md 记载过同型事故）。备份失败不阻断，但错误里带上路径。
-		backupDir, backupErr := backupRollbackTargets(dir, paths)
+		backupDir, backupErr := backupRollbackTargets(dir, paths, container)
 		if _, code, err := gitRunMut(mut, dir, append([]string{"checkout", "HEAD", "--"}, paths...), 30000); err != nil {
 			return err
 		} else if code != 0 {

@@ -2,6 +2,7 @@
 // 菜单只负责把提示词注入当前会话，具体提交/推送/拉取由 AI 通过
 // run_command / ask_user / write_file 完成，权限与审批沿用当前会话设置。
 import {buildOutlineMaintainPrompt} from './ai-outline.ts';
+import type {GitRepoPlan} from '../git/git-repo-plan.ts';
 
 // 每个工作区自己的提交风格配置（相对范围根）；首次提交时由 AI 询问用户后写入。
 export const GIT_COMMIT_STYLE_PATH = '.cadt/config/git-commit-style.json';
@@ -188,4 +189,31 @@ export function buildGitActionPrompt(id: string, context?: { root?: string; bran
         case 'outline-maintain': return buildOutlineMaintainPrompt(root);
         default: return '';
     }
+}
+
+// 多仓库流程的**提交信息请求**：模型只产出提交信息文本（可选指认要提交哪些文件），
+// 不参与决定目标——仓库集合 / 分支 / 远端 / 目标分支都由宿主冻结并执行。
+// 与单仓库流程的区别：这里的模型回合**不允许执行任何命令**，改动清单由宿主给全。
+export function buildGitRepoMessagePrompt(plan: GitRepoPlan): string {
+    const lines: string[] = [];
+    lines.push('［Git 快捷操作 · 生成提交信息］');
+    lines.push('');
+    lines.push('本次要操作的仓库已经由用户确认（仓库集合、分支、推送目标都已冻结，不容更改）。');
+    lines.push('你的任务只有一个：为每个仓库各写一条提交信息。');
+    lines.push('');
+    lines.push('要求：');
+    lines.push('1. 不要执行任何命令（不要 git status / git add / git commit / git push）——改动清单已经给你，提交与推送由应用执行。');
+    lines.push('2. 只输出一个 JSON 对象，形如 {"仓库名": "提交信息"}；仓库名必须与下面清单里的完全一致。');
+    lines.push('3. 也可以用 {"仓库名": {"message": "提交信息", "files": ["路径"]}} 的形态指认本次要提交的文件（只能是下面清单里的路径）。');
+    lines.push('4. 提交信息写一行、不超过 72 个字符，说明「为什么改」而不只是「改了什么」。');
+    lines.push('5. 不要写出远端地址（地址里可能带凭据），也不要提其它仓库。');
+    lines.push('');
+    lines.push('仓库与改动清单：');
+    for (const entry of plan.entries) {
+        lines.push('- ' + entry.name + '（分支 ' + (entry.branch || '未知') + ' → 推送目标 ' +
+            (entry.remote ? entry.remote + '/' + (entry.remoteBranch || entry.branch) : '（不推送）') + '）');
+        const files = entry.commitPaths || [];
+        lines.push('  改动文件（' + files.length + '）：' + (files.length ? files.join('、') : '（无改动）'));
+    }
+    return lines.join('\n');
 }

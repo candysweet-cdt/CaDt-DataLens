@@ -7,14 +7,16 @@
 //
 // 快照是纯 plumbing：不碰真 index（git stash 内部同做法，add -A 直接跑会毁掉用户暂存区）、
 // 不碰 HEAD、不建分支，只往共享对象库写 tree/commit 对象。路径排除 .cadt/（产物/日志/
-// 隔离区本体，永不进快照）与 reparse 点（junction 会把主根依赖内容整个索引进去，复查实测）。
+// 隔离区本体，永不进快照；D 类：这是项目内排除字面量，外置模式下项目里本就没有 .cadt，
+// reset 的 pathspec 匹配不到时静默通过）与 reparse 点（junction 会把主根依赖内容整个索引进去，复查实测）。
 // 三栏分类（全集 = theirs 相对 base 的改动文件）：
 //
 //	已应用 = ours 与 theirs 内容一致（主根已包含该改动，无需重做）
 //	真冲突 = merge-tree --write-tree 的 Conflicted file info
 //	可应用 = 其余
 //
-// 全量报告落盘 <主根>/.cadt/export-reports/（必须主根侧：隔离区随 discard 删除）。
+// 全量报告落盘 <数据根>/export-reports/（A 类：工作区私有产物，跟随工作区数据根；
+// 不放隔离区里——隔离区随 discard 删除）。
 // 版本门槛：merge-tree --write-tree 需 git ≥2.38，低版本返回 Supported=false 交前端降级。
 package gitinfo
 
@@ -423,12 +425,18 @@ func runMergeCore(root, wtPath, baseSha string) (*mergeCoreResult, error) {
 // 不写主根任何工作区文件、不碰任何真 index/HEAD/分支；只在共享对象库留临时 tree/commit
 // 对象（git gc 自然回收）。git <2.38 或快照失败时 Supported=false，前端降级走兜底链路。
 func WorktreeMergePreview(root, name, baseSha string) (*GitWorktreeMergePreviewResult, error) {
+	return WorktreeMergePreviewIn(root, name, baseSha, "")
+}
+
+// WorktreeMergePreviewIn 同 WorktreeMergePreview；container 是工作区数据容器。
+// A 类：全量报告落 <容器>/.cadt/export-reports/（外置模式主目录里不产生 .cadt）。
+func WorktreeMergePreviewIn(root, name, baseSha, container string) (*GitWorktreeMergePreviewResult, error) {
 	root = strings.TrimSpace(root)
 	baseSha = strings.TrimSpace(baseSha)
 	res := &GitWorktreeMergePreviewResult{
 		Applicable: []string{}, AlreadyApplied: []string{}, Conflicted: []GitMergeConflictFile{},
 	}
-	wtPath, err := worktreePathOf(root, strings.TrimSpace(name))
+	wtPath, err := worktreePathOfIn(root, strings.TrimSpace(name), container)
 	if err != nil {
 		return nil, err
 	}
@@ -448,18 +456,24 @@ func WorktreeMergePreview(root, name, baseSha string) (*GitWorktreeMergePreviewR
 	res.Conflicted = core.conflictedFiles
 	res.Applicable = core.applicable
 	res.AlreadyApplied = core.alreadyApplied
-	res.ReportPath, res.ReportErr = writeExportReport(root, strings.TrimSpace(name), baseSha, core.oursSha, core.theirsSha, res)
+	res.ReportPath, res.ReportErr = writeExportReportIn(root, strings.TrimSpace(name), baseSha, core.oursSha, core.theirsSha, res, container)
 	return res, nil
 }
 
 // writeExportReport 全量报告落盘 <主根>/.cadt/export-reports/<name>-<时间戳>.md。
 // 每次导出一份、不覆盖（多次 export 可比对「这次和上次差在哪」）；失败不致命（ReportErr 记录）。
 func writeExportReport(root, name, baseSha, oursSha, theirsSha string, res *GitWorktreeMergePreviewResult) (string, string) {
-	dir := filepath.Join(root, ".cadt", "export-reports")
+	return writeExportReportIn(root, name, baseSha, oursSha, theirsSha, res, "")
+}
+
+// writeExportReportIn 同 writeExportReport；container 是工作区数据容器。
+// A 类：报告是工作区私有产物，落 <容器>/.cadt/export-reports/。
+func writeExportReportIn(root, name, baseSha, oursSha, theirsSha string, res *GitWorktreeMergePreviewResult, container string) (string, string) {
+	dir := filepath.Join(dataRootIn(root, container), "export-reports")
 	var b strings.Builder
 	b.WriteString("# worktree export 预检报告\n\n")
 	b.WriteString("- 时间：" + time.Now().Format("2006-01-02 15:04:05") + "\n")
-	b.WriteString("- 隔离区：.cadt/worktree/" + name + "\n")
+	b.WriteString("- 隔离区：" + worktreeDisplayPath(root, container, name) + "\n")
 	b.WriteString("- 基准（merge-base）：" + baseSha + "\n")
 	b.WriteString("- ours 主根快照：" + oursSha + "\n")
 	b.WriteString("- theirs 隔离区快照：" + theirsSha + "\n")
@@ -664,13 +678,18 @@ func applyMergeOne(root, treeSha, path string, del bool) error {
 // paths 来自补丁审批卡的勾选集（相对主根的 slash 路径）；冲突文件不写入，只报 status。
 // 重新跑 runMergeCore（不用预检缓存）：审批有间隔，主根可能又变——保证应用瞬间的一致性。
 func WorktreeMergeApply(root, name, baseSha string, paths []string, mode string) (*GitWorktreeMergeApplyResult, error) {
+	return WorktreeMergeApplyIn(root, name, baseSha, paths, mode, "")
+}
+
+// WorktreeMergeApplyIn 同 WorktreeMergeApply；container 是工作区数据容器（隔离区所在的数据根）。
+func WorktreeMergeApplyIn(root, name, baseSha string, paths []string, mode string, container string) (*GitWorktreeMergeApplyResult, error) {
 	root = strings.TrimSpace(root)
 	baseSha = strings.TrimSpace(baseSha)
 	res := &GitWorktreeMergeApplyResult{Mode: "partial", Files: []GitMergeApplyFile{}}
 	if mode == "atomic" {
 		res.Mode = "atomic"
 	}
-	wtPath, err := worktreePathOf(root, strings.TrimSpace(name))
+	wtPath, err := worktreePathOfIn(root, strings.TrimSpace(name), container)
 	if err != nil {
 		return nil, err
 	}
@@ -790,17 +809,23 @@ func WorktreeMergeApply(root, name, baseSha string, paths []string, mode string)
 // 它对「没有任何文件可应用」会删补丁文件（patch_save.go），保底存档绝不能被删。
 // 返回补丁路径；隔离区无改动返回 ErrWorktreeNoChanges。
 func WorktreeSnapshotPatch(root, name, baseSha string) (string, error) {
+	return WorktreeSnapshotPatchIn(root, name, baseSha, "")
+}
+
+// WorktreeSnapshotPatchIn 同 WorktreeSnapshotPatch；container 是工作区数据容器。
+// A 类：补丁快照落 <容器>/.cadt/patches/（外置模式主目录里不产生 .cadt）。
+func WorktreeSnapshotPatchIn(root, name, baseSha, container string) (string, error) {
 	root = strings.TrimSpace(root)
 	name = strings.TrimSpace(name)
 	base := strings.TrimSpace(baseSha)
 	if !shaRe.MatchString(base) {
 		base = "HEAD" // 登记丢失时退化为相对分支 HEAD（worktree 不 commit，两者等价）
 	}
-	diff, err := WorktreeDiff(root, name, base)
+	diff, err := WorktreeDiffIn(root, name, base, container)
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(root, ".cadt", "patches")
+	dir := filepath.Join(dataRootIn(root, container), "patches")
 	if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
 		return "", mkErr
 	}

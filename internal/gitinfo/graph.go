@@ -304,6 +304,11 @@ type GitGraphRefsResult struct {
 
 // GraphRefs 返回图谱左栏数据：当前 HEAD、本地/远程分支、标签、各 worktree 的 HEAD。
 func GraphRefs(dir string) (*GitGraphRefsResult, error) {
+	return GraphRefsIn(dir, "")
+}
+
+// GraphRefsIn 同 GraphRefs；container 是工作区数据容器（AI 隔离区所在的数据根）。
+func GraphRefsIn(dir, container string) (*GitGraphRefsResult, error) {
 	res := &GitGraphRefsResult{Local: []GitGraphRef{}, Remote: []GitGraphRef{}, Tags: []GitGraphRef{}, Worktrees: []GitGraphRef{}}
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
@@ -396,7 +401,7 @@ func GraphRefs(dir string) (*GitGraphRefsResult, error) {
 		}
 	}
 	// worktree HEAD（主根之外的检出）
-	if wl, err := WorktreeList(dir); err == nil && wl != nil {
+	if wl, err := WorktreeListIn(dir, container); err == nil && wl != nil {
 		for _, w := range wl.Items {
 			if w.Bare || !w.UnderCadt {
 				continue

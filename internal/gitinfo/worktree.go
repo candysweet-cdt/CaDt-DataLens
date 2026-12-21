@@ -1,5 +1,7 @@
 // worktree.go：AI 隔离工作区引擎——git worktree 的创建/列表/删除/清理与草稿 diff 导出。
-// worktree 一律建在 <主根>/.cadt/worktree/<slug> 下（工作区内，AI 写路径闸天然放行、不用切工作区），分支 cadt/wt/<slug>。slug 由 label + 会话 id 在 Go 侧派生，不信任前端路径。
+// worktree 一律建在 <数据根>/worktree/<slug> 下（项目内模式即 <主根>/.cadt/worktree/<slug>，
+// AI 写路径闸天然放行、不用切工作区；外置模式落在 <应用数据>/workspaces/<id>/.cadt/worktree/<slug>），
+// 分支 cadt/wt/<slug>。slug 由 label + 会话 id 在 Go 侧派生，不信任前端路径。
 // 回灌不做在这里：WorktreeDiff 只出补丁文本，PatchSave/审批/应用仍走既有 patch 壳与前端。
 package gitinfo
 
@@ -19,7 +21,7 @@ import (
 var ErrWorktreeNoChanges = errors.New("worktree 没有改动")
 
 const (
-	worktreeDirName = ".cadt/worktree" // 主根下的固定父目录（正斜杠语义）
+	worktreeDirName = ".cadt/worktree" // 数据根下的固定父目录（正斜杠语义）；D 类：字面量，落点由 worktreeRootIn 决定
 	worktreeBranchP = "cadt/wt/"       // 隔离分支前缀；分支不保留，随 worktree 一起删
 )
 
@@ -405,8 +407,13 @@ func applyCarryPatch(wtPath, patch string, index bool, mut func() func()) error 
 // 草稿语义）；为空或非法时对比 HEAD（该 worktree 自己的未提交改动——外部 worktree /
 // 会话登记丢失时仍可用）。
 func WorktreeStat(root, name, baseSha string) (string, error) {
+	return WorktreeStatIn(root, name, baseSha, "")
+}
+
+// WorktreeStatIn 同 WorktreeStat；container 是工作区数据容器（隔离区所在的数据根）。
+func WorktreeStatIn(root, name, baseSha, container string) (string, error) {
 	root = strings.TrimSpace(root)
-	path, err := worktreePathOf(root, strings.TrimSpace(name))
+	path, err := worktreePathOfIn(root, strings.TrimSpace(name), container)
 	if err != nil {
 		return "", err
 	}
@@ -485,8 +492,15 @@ func alnumTail(s string, n int) string {
 	return string(kept)
 }
 
-// worktreePathOf 校验 name 并返回 worktree 绝对路径；name 白名单 + 相对路径双保险防穿越。
+// worktreePathOf 校验 name 并返回 worktree 绝对路径（项目内 .cadt/worktree/ 下）。
 func worktreePathOf(root, name string) (string, error) {
+	return worktreePathOfIn(root, name, "")
+}
+
+// worktreePathOfIn 校验 name 并返回 worktree 绝对路径；name 白名单 + 相对路径双保险防穿越。
+// A 类：隔离区是工作区私有数据，container 非空时落在 <容器>/.cadt/worktree/ 下
+// （外置模式主目录里不再产生 .cadt）。
+func worktreePathOfIn(root, name, container string) (string, error) {
 	if !filepath.IsAbs(strings.TrimSpace(root)) {
 		// 相对 root 会让 os.*（按进程 cwd）与 git（按 Dir）解析到不同位置
 		return "", fmt.Errorf("worktree 根目录必须是绝对路径：%s", root)
@@ -495,9 +509,10 @@ func worktreePathOf(root, name string) (string, error) {
 	if !worktreeSlugRe.MatchString(name) {
 		return "", fmt.Errorf("非法 worktree 名称：%s", name)
 	}
-	path := filepath.Join(root, filepath.FromSlash(worktreeDirName), name)
-	rel, err := filepath.Rel(root, path)
-	if err != nil || filepath.ToSlash(rel) != worktreeDirName+"/"+name {
+	base := worktreeRootIn(root, container)
+	path := filepath.Join(base, name)
+	rel, err := filepath.Rel(base, path)
+	if err != nil || filepath.ToSlash(rel) != name {
 		return "", fmt.Errorf("worktree 路径越界：%s", name)
 	}
 	return path, nil
@@ -513,6 +528,12 @@ func worktreeRepoReady(root string) bool {
 // WorktreeList 解析 git worktree list --porcelain：主根、bare、detached 一并列出，
 // 由 UnderCadt 区分 AI 隔离区。孤儿判定（不在任何会话登记里）由前端算，引擎保持纯净。
 func WorktreeList(dir string) (*GitWorktreeListResult, error) {
+	return WorktreeListIn(dir, "")
+}
+
+// WorktreeListIn 同 WorktreeList；container 是工作区数据容器（隔离区所在的数据根）。
+// A 类：隔离区落在数据根下时 UnderCadt 仍为真（外置模式隔离区已不在主目录里）。
+func WorktreeListIn(dir, container string) (*GitWorktreeListResult, error) {
 	result := &GitWorktreeListResult{Items: []GitWorktreeInfo{}}
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
@@ -535,12 +556,13 @@ func WorktreeList(dir string) (*GitWorktreeListResult, error) {
 		result.Available = false
 		return result, nil
 	}
-	result.Items = parseWorktreePorcelain(raw, dir)
+	result.Items = parseWorktreePorcelain(raw, dir, worktreeRootIn(dir, container))
 	return result, nil
 }
 
 // parseWorktreePorcelain 按 NUL 分段：worktree <path> / HEAD <sha> / branch <ref> / bare / detached。
-func parseWorktreePorcelain(raw, root string) []GitWorktreeInfo {
+// isolationRoot 是 AI 隔离区所在目录（数据根下的 worktree/）；落在它里面的即 UnderCadt。
+func parseWorktreePorcelain(raw, root, isolationRoot string) []GitWorktreeInfo {
 	items := []GitWorktreeInfo{}
 	for _, block := range strings.Split(raw, "\n\n") {
 		var info GitWorktreeInfo
@@ -568,7 +590,9 @@ func parseWorktreePorcelain(raw, root string) []GitWorktreeInfo {
 		} else {
 			info.RelPath = filepath.ToSlash(info.Path)
 		}
-		info.UnderCadt = info.RelPath == worktreeDirName || strings.HasPrefix(info.RelPath, worktreeDirName+"/")
+		// A 类：隔离区判定按「是否落在隔离区根目录之下」，不按相对路径前缀——
+		// 外置模式隔离区在主目录之外，相对路径是 ../.. 形态。
+		info.UnderCadt = pathUnder(isolationRoot, info.Path)
 		items = append(items, info)
 	}
 	return items
@@ -579,6 +603,12 @@ func parseWorktreePorcelain(raw, root string) []GitWorktreeInfo {
 // carry=true 时把主根当前未提交改动带入（binary patch + 未跟踪拷贝，对齐 ZCode fork），
 // 并打机器快照 commit 推进 baseSha——export 的 diff 只含 AI 的草稿改动，不回灌用户原有改动。
 func WorktreeAdd(root, label, sessionKey string, carry bool, mut func() func()) (*GitWorktreeAddResult, error) {
+	return WorktreeAddIn(root, label, sessionKey, carry, mut, "")
+}
+
+// WorktreeAddIn 同 WorktreeAdd；container 是工作区数据容器。
+// A 类：隔离区落 <容器>/.cadt/worktree/<slug>（外置模式主目录里不再产生 .cadt）。
+func WorktreeAddIn(root, label, sessionKey string, carry bool, mut func() func(), container string) (*GitWorktreeAddResult, error) {
 	root = strings.TrimSpace(root)
 	if root == "" {
 		return nil, fmt.Errorf("缺少目录")
@@ -596,7 +626,7 @@ func WorktreeAdd(root, label, sessionKey string, carry bool, mut func() func()) 
 		if !worktreeSlugRe.MatchString(slug) {
 			continue
 		}
-		path := filepath.Join(root, filepath.FromSlash(worktreeDirName), slug)
+		path := filepath.Join(worktreeRootIn(root, container), slug)
 		if _, err := os.Stat(path); err == nil {
 			continue // 目录已存在
 		}
@@ -655,8 +685,13 @@ func WorktreeAdd(root, label, sessionKey string, carry bool, mut func() func()) 
 // 先递归摘掉所有 reparse 点（含 AI 手动建在子目录里的 junction；只删链接，目标绝不受影响），
 // 再交 git 删目录——Windows 上 git 的递归删除会跟进 junction 清空主根依赖（实测）。
 func WorktreeRemove(root, name string, deleteBranch bool) error {
+	return WorktreeRemoveIn(root, name, deleteBranch, "")
+}
+
+// WorktreeRemoveIn 同 WorktreeRemove；container 是工作区数据容器（隔离区所在的数据根）。
+func WorktreeRemoveIn(root, name string, deleteBranch bool, container string) error {
 	root = strings.TrimSpace(root)
-	path, err := worktreePathOf(root, name)
+	path, err := worktreePathOfIn(root, name, container)
 	if err != nil {
 		return err
 	}
@@ -680,7 +715,7 @@ func WorktreeRemove(root, name string, deleteBranch bool) error {
 	if code != 0 {
 		// 重复 discard / 记录已被移走时 git 会报 not a working tree：列表里确实没有它，
 		// 就按「已删除」继续清分支；仍在列表里才是真失败。
-		if list, lerr := WorktreeList(root); lerr == nil && list.Available {
+		if list, lerr := WorktreeListIn(root, container); lerr == nil && list.Available {
 			present := false
 			for _, item := range list.Items {
 				if strings.EqualFold(filepath.Clean(item.Path), filepath.Clean(path)) {
@@ -735,12 +770,17 @@ func WorktreePrune(root string) error {
 // 删除文件也在 diff 里；忽略文件（构建产物等）不会出现。baseSha 由调用方传会话里记录的
 // 创建基准（40 位或缩写十六进制）。
 func WorktreeDiff(root, name, baseSha string) (string, error) {
+	return WorktreeDiffIn(root, name, baseSha, "")
+}
+
+// WorktreeDiffIn 同 WorktreeDiff；container 是工作区数据容器（隔离区所在的数据根）。
+func WorktreeDiffIn(root, name, baseSha, container string) (string, error) {
 	root = strings.TrimSpace(root)
 	baseSha = strings.TrimSpace(baseSha)
 	if !shaRe.MatchString(baseSha) {
 		return "", fmt.Errorf("缺少有效的基准 commit（baseSha）")
 	}
-	path, err := worktreePathOf(root, name)
+	path, err := worktreePathOfIn(root, name, container)
 	if err != nil {
 		return "", err
 	}

@@ -1,6 +1,11 @@
 package gitinfo
 
-import "datalens/internal/isolation"
+import (
+	"fmt"
+	"strings"
+
+	"datalens/internal/isolation"
+)
 
 // service.go：Wails 绑定承载类型（原根 gitinfo_app.go，37 条 Git 绑定）。
 // App 匿名嵌入 *Service 后方法自动进 *App 方法集，前端 FQN 仍是 main.App.Git<x>。
@@ -19,7 +24,23 @@ type Service struct {
 
 // New 构造绑定承载类型。
 func New(deps Deps) *Service {
-	return &Service{snapshots: isolation.New(), deps: deps, status: newStatusCache(), headText: newHeadTextCache(), run: gitRunOut}
+	return &Service{snapshots: isolation.New(isolation.Deps{DataContainer: deps.DataContainer}), deps: deps,
+		status: newStatusCache(), headText: newHeadTextCache(), run: gitRunOut}
+}
+
+// dataContainer 解析工作区数据容器（追加 .cadt 即工作区数据根）。
+// A 类落点（回滚备份 / 隔离区 / 导出报告 / 补丁快照）都经它解析。
+// 宿主未注入时返回空串 = 项目内 .cadt（路径与改造前逐字一致）；
+// 注入但解析失败时把错误抛给调用方——绝不在主目录里另开 .cadt 兜底。
+func (s *Service) dataContainer(workspace string) (string, error) {
+	if s.deps.DataContainer == nil {
+		return "", nil
+	}
+	container, err := s.deps.DataContainer(workspace)
+	if err != nil {
+		return "", fmt.Errorf("工作区数据目录不可用：%w", err)
+	}
+	return strings.TrimSpace(container), nil
 }
 
 // touch 标记一次会改动仓库状态的操作：前后各让状态缓存失效一次。
@@ -88,10 +109,26 @@ func (s *Service) GitCommitChanges(dir string, message string, paths []string, a
 	return CommitChanges(dir, message, paths, amend, push)
 }
 
+// ===== 宿主受控执行 =====
+//
+// 生产绑定在根（app_field_bindings.go）：必须带调用窗口 ctx 与短期计划票据，
+// 由宿主核实工作区档案 / 配置修订 / 仓库归属 / 实时分支与 HEAD / 提交文件集合 /
+// 推送目标后再调用 repoexec.go 的显式目标引擎。这里不把无约束的
+// GitCommitAndPushToFor 等暴露成 Service 方法，避免绕过宿主授权直接变成绑定。
+func TouchStatus(s *Service, dir string) {
+	if s != nil {
+		s.touch(dir)
+	}
+}
+
 func (s *Service) GitRollbackFor(dir string, paths []string, untracked []string) error {
 	s.touch(dir)
 	defer s.touch(dir)
-	return RollbackFor(dir, paths, untracked, s.deps.OnMutateWorktree)
+	container, err := s.dataContainer(dir)
+	if err != nil {
+		return err
+	}
+	return RollbackForIn(dir, paths, untracked, s.deps.OnMutateWorktree, container)
 }
 
 func (s *Service) GitFileHistoryFor(dir string, path string, limit int) (string, error) {
@@ -109,15 +146,27 @@ func (s *Service) GitDiffFor(dir string, path string) (*GitDiffResult, error) {
 // ===== AI 隔离 worktree（引擎在 internal/gitinfo/worktree.go；回灌审批仍走 patch 壳与前端） =====
 
 func (s *Service) GitWorktreeList(dir string) (*GitWorktreeListResult, error) {
-	return WorktreeList(dir)
+	container, err := s.dataContainer(dir)
+	if err != nil {
+		return nil, err
+	}
+	return WorktreeListIn(dir, container)
 }
 
 func (s *Service) GitWorktreeAdd(dir, label, sessionKey string, carry bool) (*GitWorktreeAddResult, error) {
-	return WorktreeAdd(dir, label, sessionKey, carry, s.deps.OnMutateWorktree)
+	container, err := s.dataContainer(dir)
+	if err != nil {
+		return nil, err
+	}
+	return WorktreeAddIn(dir, label, sessionKey, carry, s.deps.OnMutateWorktree, container)
 }
 
 func (s *Service) GitWorktreeRemove(dir, name string, deleteBranch bool) error {
-	return WorktreeRemove(dir, name, deleteBranch)
+	container, err := s.dataContainer(dir)
+	if err != nil {
+		return err
+	}
+	return WorktreeRemoveIn(dir, name, deleteBranch, container)
 }
 
 func (s *Service) GitWorktreePrune(dir string) error {
@@ -125,17 +174,29 @@ func (s *Service) GitWorktreePrune(dir string) error {
 }
 
 func (s *Service) GitWorktreeDiff(dir, name, baseSha string) (string, error) {
-	return WorktreeDiff(dir, name, baseSha)
+	container, err := s.dataContainer(dir)
+	if err != nil {
+		return "", err
+	}
+	return WorktreeDiffIn(dir, name, baseSha, container)
 }
 
 func (s *Service) GitWorktreeStat(dir, name, baseSha string) (string, error) {
-	return WorktreeStat(dir, name, baseSha)
+	container, err := s.dataContainer(dir)
+	if err != nil {
+		return "", err
+	}
+	return WorktreeStatIn(dir, name, baseSha, container)
 }
 
 // GitWorktreeMergePreview export 的零副作用三方合并预检（L1 dry-run；快照/merge-tree/报告
 // 落盘都在引擎内）。Supported=false 时前端降级走 PatchPreviewText/PatchSave 兜底链路。
 func (s *Service) GitWorktreeMergePreview(dir, name, baseSha string) (*GitWorktreeMergePreviewResult, error) {
-	return WorktreeMergePreview(dir, name, baseSha)
+	container, err := s.dataContainer(dir)
+	if err != nil {
+		return nil, err
+	}
+	return WorktreeMergePreviewIn(dir, name, baseSha, container)
 }
 
 // GitPatchID diff 文本的稳定指纹（L0 已应用识别的第一层，stdin 喂给 git patch-id --stable）。
@@ -146,13 +207,21 @@ func (s *Service) GitPatchID(diffText string) (string, error) {
 // GitWorktreeMergeApply 审批通过后的应用换轨（S2）：按三方合并结果把选中文件写回主根
 // 工作区。与预检共用同一引擎（runMergeCore），应用瞬间重新跑合并保证一致性；不碰 index。
 func (s *Service) GitWorktreeMergeApply(dir, name, baseSha string, paths []string, mode string) (*GitWorktreeMergeApplyResult, error) {
-	return WorktreeMergeApply(dir, name, baseSha, paths, mode)
+	container, err := s.dataContainer(dir)
+	if err != nil {
+		return nil, err
+	}
+	return WorktreeMergeApplyIn(dir, name, baseSha, paths, mode, container)
 }
 
-// GitWorktreeSnapshotPatch discard 保底快照（S3）：隔离区当前 diff 原样落盘 .cadt/patches/，
+// GitWorktreeSnapshotPatch discard 保底快照（S3）：隔离区当前 diff 原样落盘 <数据根>/patches/，
 // 绕开 PatchSave 的「不可应用即删」；无改动返回 ErrWorktreeNoChanges。
 func (s *Service) GitWorktreeSnapshotPatch(dir, name, baseSha string) (string, error) {
-	return WorktreeSnapshotPatch(dir, name, baseSha)
+	container, err := s.dataContainer(dir)
+	if err != nil {
+		return "", err
+	}
+	return WorktreeSnapshotPatchIn(dir, name, baseSha, container)
 }
 
 // GitWorktreeDiffSinceBase 主根相对基准的单文件 diff（S3 conflict_detail 按需通道，行数封顶）。
@@ -167,7 +236,11 @@ func (s *Service) GitGraphCommits(dir, ref string, limit, skip int) (*GitGraphPa
 }
 
 func (s *Service) GitGraphRefs(dir string) (*GitGraphRefsResult, error) {
-	return GraphRefs(dir)
+	container, err := s.dataContainer(dir)
+	if err != nil {
+		return nil, err
+	}
+	return GraphRefsIn(dir, container)
 }
 
 func (s *Service) GitGraphCheckout(dir, ref string) (*GitOperationResult, error) {
