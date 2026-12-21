@@ -21,6 +21,7 @@ import {createBridgeDatabaseView} from './views/bridge-database-view.ts';
 import {createBridgeOrchestrationView} from './views/bridge-orchestration-view.ts';
 import {createBridgeDesktopOpsView} from './views/bridge-desktop-ops-view.ts';
 import {createSandboxStartupCheck} from '../ai/security/ai-sandbox-startup-check.ts';
+import {WINDOW_BOOTED_KEY} from '../core/storage-keys.ts';
 
 export function createBridgeUI(deps: any) {
 
@@ -433,11 +434,34 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
         // 缺这一步的后果（实测）：重启后模式是多工作区、会话也恢复了，但文件树是空的、
         // 面包屑「未打开文件」——因为 followSessionWorkspace 只挂在会话切换回调上，
         // 而启动恢复是直接设 current、不经过切换通知。
-        if (harnessWindow && typeof deps.followActiveSession === 'function') {
+        //
+        // 但带显式启动目标（目录 / 文件）的窗口不能跟随全局恢复的会话：多工作区窗口的
+        // 活动会话 key 为空，启动恢复回退到全局值（别的窗口最后写入的会话），会把刚打开的
+        // 目标根又切走（实测：OpenDirInNewWindow(后端目录) 的窗口被切回另一个窗口的工作区）。
+        // 这类窗口改为把面板聚焦到目标根自己的会话（复用 / 新建；不换视图根）。
+        if (harnessWindow) {
             try {
                 if (deps.aiPanel && deps.aiPanel.whenReady) await deps.aiPanel.whenReady();
-                deps.followActiveSession();
-            } catch (e) { /* 跟随失败不影响启动 */ }
+            } catch (e) { /* 等待失败仍继续尝试 */ }
+            // 页面重载（F5 / 恢复刷新）不是「新窗口打开」：sessionStorage 标记同窗首次启动，
+            // 重载时沿用按活动会话跟随（恢复重载前的上下文），否则会拿启动目标重建空会话。
+            let reloadBoot = false;
+            try {
+                if (typeof sessionStorage !== 'undefined') {
+                    reloadBoot = sessionStorage.getItem(WINDOW_BOOTED_KEY) === '1';
+                    if (!reloadBoot) sessionStorage.setItem(WINDOW_BOOTED_KEY, '1');
+                }
+            } catch (e) { reloadBoot = false; }
+            let focusedTarget = false;
+            const startupRoot = !reloadBoot && targets && targets.length
+                ? String((typeof deps.currentRoot === 'function' ? deps.currentRoot() : '') || '').trim()
+                : '';
+            if (startupRoot && deps.aiPanel && typeof deps.aiPanel.bridgeFocusStartupWorkspace === 'function') {
+                try { focusedTarget = !!deps.aiPanel.bridgeFocusStartupWorkspace(startupRoot); } catch (e) { focusedTarget = false; }
+            }
+            if (!focusedTarget && typeof deps.followActiveSession === 'function') {
+                try { deps.followActiveSession(); } catch (e) { /* 跟随失败不影响启动 */ }
+            }
         }
         // 快捷便签定位点：CLI --memo 启动直达（工作区已恢复，memoApi 自己处理作用域切换）
         if (startupMemoLocator && memoMod.memoApi && memoMod.memoApi.jumpToLocator) {

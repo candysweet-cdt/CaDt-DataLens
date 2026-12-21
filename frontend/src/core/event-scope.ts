@@ -39,8 +39,10 @@ export const EVENT_SCOPES = Object.freeze({
     'ai-timer-stopped': 'app',
     // 终端独立窗口关闭：payload.target 指定由哪个主窗口把会话接回去
     'term-popout-closed': 'app',
-    // --quit 优雅退出（外部重建脚本）：每个窗口结算自己的 AI 回合后 ack
+    // --quit 优雅退出（外部重建脚本）：每个窗口结算自己的 AI 回合后按轮次 ack
     'app-graceful-quit': 'app',
+    // 最终确认超时/交接失败取消本轮：只解冻匹配轮次的窗口，不关窗、不抢焦点
+    'app-graceful-quit-canceled': 'app',
     // 版本更新下载进度（Go 侧 internal/update 的 UpdateProgressEvent）：全局事件——
     // 所有窗口的更新面板都该看到同一份进度，别在多窗口下各说一套
     'app-update-progress': 'app',
@@ -76,6 +78,7 @@ export const EVENT_SCOPES = Object.freeze({
     // 窗口控制命令
     'confirm-close': 'window',
     'memo-close-review': 'window',
+    'memo-workspace-changed': 'window',
     'memo-close-abort': 'window',
     'close-choice': 'window',
     'app-quit-request': 'window',
@@ -89,6 +92,8 @@ export const EVENT_SCOPES = Object.freeze({
     'light-close-request': 'window',
     'light-close-cancel': 'window',
     'settings-window-navigate': 'window',
+    'settings-save-review': 'window',
+    'settings-save-abort': 'window',
     'settings-owner-page': 'window',
     'settings-directory-open': 'window',
     'settings-directory-hidden': 'window',

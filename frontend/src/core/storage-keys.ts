@@ -54,8 +54,12 @@ export const AI_AGENT_PRESET_GRANT_KEY_PREFIX = 'cadt.ai.agent-preset-grant.';
 // 空工作区布局会污染普通窗口的下次启动（读取侧对空 workspace 不做归属校验）。
 export const WINDOW_SESSION_KEY = 'cadt.session.v1';
 export const WINDOW_SESSION_HARNESS_KEY = 'cadt.session.harness.v1';
+// 多工作区窗口首开标记（sessionStorage，同窗重载用于区分「新开窗」与「页面刷新」）。
+export const WINDOW_BOOTED_KEY = 'cadt.window.booted';
 // 按工作区保存的环境（软切换 / 新窗口打开另一工作区时恢复该工作区上次的布局）。
 // 跨窗口工作区外观/成员变更通知通道。只传失效通知，不写 localStorage。
+// 插件主题首帧快照（独立窗口启动脚本在主题系统加载前读取）。
+export const THEME_SNAPSHOT_KEY = 'datalens-theme-snapshot';
 export const WORKSPACE_PROFILE_CHANNEL = 'cadt.workspace.profiles-changed.v1';
 export const WORKSPACE_SESSIONS_KEY = 'cadt.workspace-sessions.v1';
 // 浏览器标签页的恢复快照 + 「哪个窗口持有」标记（多窗口下同一批标签页只恢复一次）。

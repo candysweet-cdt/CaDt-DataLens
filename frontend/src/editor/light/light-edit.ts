@@ -144,6 +144,9 @@ async function run(installWindow: InstallWindow) {
     let composing = false;
     let hold = '';
     let disposed = false;
+    let quitRound = '';
+    let quitLastRound = '';
+    const quitInFlight = new Set<string>();
     let queue: Promise<void> = Promise.resolve();
     let latestDraft = -1;
     let viewTimer = 0;
@@ -448,10 +451,41 @@ async function run(installWindow: InstallWindow) {
                 lock();notify(errorText(e),true);
             }
         }),
-        bridge.onApp('app-graceful-quit',async()=>{
-            writing=true;lock();
-            await flush();
-            await rt.Call.ByName('main.App.AppGracefulQuitAck');
+        bridge.onApp('app-graceful-quit', async (payload: unknown) => {
+            const round = typeof payload === 'string' ? payload :
+                payload && typeof payload === 'object' && typeof (payload as {round?: unknown}).round === 'string'
+                    ? (payload as {round: string}).round : '';
+            if (!round || round === quitLastRound || quitInFlight.has(round)) return;
+            quitInFlight.add(round);
+            quitRound = round;
+            const priorWriting = writing;
+            writing = true; lock();
+            try {
+                await flush();
+                if (state.dirty && latestDraft !== state.revision) {
+                    throw new Error('草稿尚未写入');
+                }
+                if (quitRound !== round) return;
+                await rt.Call.ByName('main.App.AppGracefulQuitAck', round);
+                quitLastRound = round;
+            } catch (e) {
+                if (quitRound === round) {
+                    quitRound = '';
+                    writing = priorWriting; lock();
+                    notify('退出前保存失败：' + errorText(e), true);
+                }
+            } finally {
+                quitInFlight.delete(round);
+            }
+        }),
+        bridge.onApp('app-graceful-quit-canceled', (payload: unknown) => {
+            const round = typeof payload === 'string' ? payload :
+                payload && typeof payload === 'object' && typeof (payload as {round?: unknown}).round === 'string'
+                    ? (payload as {round: string}).round : '';
+            if (!round || quitRound !== round) return;
+            quitRound = '';
+            writing = false; lock();
+            notify('退出已取消，编辑已保留。');
         }),
     ];
     window.addEventListener('pagehide',()=>{

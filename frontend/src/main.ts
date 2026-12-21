@@ -1,4 +1,5 @@
 import {createEditorCollapse} from './editor/engine/editor-collapse.ts';
+import {createMemoPluginConverters} from './plugin/host/memo-plugin-converters.ts';
 import {createAiPanelHost} from './shell/ai-panel-host.ts';
 import {createAppPagesHost, createAppPageMounters} from './shell/app-pages-host.ts';
 import {buildAIPanelDeps} from './shell/ai-panel-deps.ts';
@@ -23,6 +24,8 @@ import {createAppReadActions} from './shell/actions/app-action-read.ts';
 import {createDevWindowModes} from './shell/windows/dev-window-modes.ts';
 import {createStructureTreeActions} from './editor/structure/structure-tree-actions.ts';
 import {installWindowCloseHandlers, installWindowShutdown} from './shell/windows/window-close.ts';
+import {settleSettingsForClose, settingsCloseFailureHint, attachSettingsCloseLedgerReporter} from './core/settings/close-settlement.ts';
+import {installSettingsSaveReview, createInertFreeze} from './settings/runtime/settings-save-review.ts';
 import {createWindowLifetime} from './shell/windows/window-lifetime.ts';
 import {installWindowCommands, installWorkspaceEvents} from './shell/windows/window-events.ts';
 import {createQuickSwitchEntries} from './shell/palette/quick-switch-entries.ts';
@@ -34,6 +37,14 @@ import './core/range-fill.ts'; // 滑杆自绘的填充比例同步（--slider-f
 // 生产环境仍是单个 bundle（Vite 打包），拆分只影响源码定位，不影响运行时。
 import './styles/base.css';         // @font-face + :root 变量（必须最先）
 import './styles/tokens.css';       // L0 几何令牌（主题无关，紧跟 base 之后）
+// 公共组件基础样式：主窗口与每个独立窗口共用的同一份（按钮 / 表单控件 / 下拉 /
+// 弹窗 / 菜单与提示 / 状态原子）。业务 CSS 只保留自身特有的布局与视觉差异。
+import './styles/components/buttons.css';   // 按钮族
+import './styles/components/inputs.css';    // 输入与表单控件族
+import './styles/components/select.css';    // 自绘下拉族
+import './styles/components/dialogs.css';   // 模态对话框族
+import './styles/components/overlays.css';  // 操作菜单与提示浮层族
+import './styles/components/feedback.css';  // 进度条 / 空状态 / 徽标
 import './styles/app.css';          // 主应用布局
 import './styles/ai.css';           // AI 助手面板全族
 import './styles/terminal.css';     // 终端独立窗口
@@ -54,6 +65,10 @@ import {installTooltip, setTooltipActionHandler} from './core/ui/tooltip.ts';
 import {createExplorer} from './explorer/explorer.ts';
 import {createWorkspaceFilePreview} from './shell/workspace/workspace-file-preview.ts';
 import {invalidateWorkspaceRepoOwnership} from './shell/workspace/workspace-repo-ownership.ts';
+import {workspaceCandidateFromCanonicalPath, workspaceReferenceAbsolutePath} from './core/workspace/workspace-profile-path.ts';
+import type {WorkspaceReference} from './core/workspace/workspace-profile-path.ts';
+import {memberTabName} from './core/workspace/workspace-member-fs.ts';
+import {createWorkspaceMemberUiOps} from './explorer/workspace/workspace-member-ops.ts';
 import {browseWorkspaceFolder, observeWorkspaceProfiles, workspaceProfileForPath, watchWorkspaceMembers} from './shell/workspace/workspace-profile-view.ts';
 import {createOnboardingView, installOnboardingInputLock} from './onboarding/onboarding-view.ts';
 import {desktopNotifyTargets} from './ai/core/ai-notify-policy.ts';
@@ -298,6 +313,18 @@ const appEvents = createAppEventBridge({
 });
 window.__appEvents = appEvents;
 const windowLifetime = createWindowLifetime(window, appEvents);
+// 本窗设置结算账本上报（真实窗口实例归属由 Go 校验）；设置窗候选入口走自己的接线。
+windowLifetime.add(attachSettingsCloseLedgerReporter(backend));
+if (!settingsEntry && typeof backend?.SettingsSaveVote === 'function') {
+    installSettingsSaveReview({
+        events: windowLifetime.appEvents,
+        freeze: createInertFreeze(() => document.body),
+        settle: () => settleSettingsForClose(),
+        failureHint: () => settingsCloseFailureHint(),
+        vote: (id: string, status: 'saved' | 'failed') => backend.SettingsSaveVote(id, status),
+        notify: (text: string) => flash(text, true),
+    });
+}
 // 回放早于桥创建就排队的域模块订阅（run-ui 等在模块顶层 mount）。
 setAppEventBridge(appEvents);
 // 暴露给插件作者与调试：生产环境插件同样可以直接访问 window.go
@@ -555,6 +582,7 @@ const auxWindowModes = createAuxWindowModes({
     get openConfirmDialog() { return openConfirmDialog; },
     get prepareImagePayload() { return prepareImagePayload; },
     get docs() { return docSvc.docs; },
+    get memoConverters() { return createMemoPluginConverters({backend, flash}); },
 });
 
 async function refreshLogPath() {
@@ -655,6 +683,10 @@ const viewRootMod = createViewRoot({
     onRootChanged: (root: any) => {
         notifySearchRootChanged?.();
         invalidateWorkspaceRepoOwnership();
+        // 多工作区窗口也随视图根登记当前工作区：宿主票据（GitPrepareRepoExec）、文件投递路由
+        // 与快速切换都按「调用窗口当前登记的工作区」核对；不登记会让受控 Git 执行永远报
+        // 「窗口未登记工作区」。
+        try { syncWindowRegRegistration(root); } catch (e) { /* 登记失败不阻断切根 */ }
         pluginHostWiring.emitEvent(getPluginHookBus(), 'opened', root, null);
     },
 });
@@ -1947,6 +1979,7 @@ const docOpen = createDocOpen({
   findDocByPath, flash, detectFormat, getFormatSettings,
   get openFolderSmart() { return openFolderSmart; },
   openWithPluginImporter, createDoc, isScratchPath, currentRoot,
+  displayNameFor: memberDocDisplayName,
   addDocToFocusedGroup,
   get rememberRecentOpen() { return rememberRecentOpen; },
   activityLog, activateDoc, applyReadOnlyToDoc, syncTabReadOnly,
@@ -2324,6 +2357,53 @@ function createWindowPanel() {
     return deps ? createAIPanel(deps) : null;
 }
 
+// ===== 附加目录（成员）的文件管理 =====
+// 判定与文件操作在 core/workspace/workspace-member-ops.ts，界面编排在
+// explorer/workspace/workspace-member-ops.ts；这里只做接线与「成员引用 → 真实路径」的解析。
+// 成员根（relativePath 为空）是顶层项：可以往里新建，不能被重命名 / 删除 / 移动。
+function memberAbsolutePath(ref: WorkspaceReference, purpose: 'file' | 'directory'): string {
+    const profile = workspaceProfileForPath(currentRoot());
+    if (!profile) return '';
+    return workspaceReferenceAbsolutePath(profile, ref, purpose);
+}
+
+/** 同名标签区分：附加目录里的文件在标签标题上带来源短名（api · config.json）。 */
+function memberDocDisplayName(path: string): string | undefined {
+    const profile = workspaceProfileForPath(currentRoot());
+    if (!profile) return undefined;
+    const result = workspaceCandidateFromCanonicalPath(profile, path, 'file');
+    if (result.code !== 'OK' || result.target.isMajor) return undefined;
+    const alias = result.target.displayPath.split('::')[0] || '';
+    return memberTabName(alias, baseNameOf(path));
+}
+
+/** 重命名 / 移动后：打开的标签指向新路径，未保存的编辑跟着走（不丢脏状态）。 */
+function remapMemberDocPaths(oldPath: string, newPath: string): void {
+    let changed = false;
+    for (const doc of docSvc.docs) {
+        if (!doc.path) continue;
+        const next = explorerOps.remapPathValue(doc.path, oldPath, newPath);
+        if (next === doc.path) continue;
+        doc.path = next;
+        doc.name = memberDocDisplayName(next) || baseNameOf(next);
+        changed = true;
+    }
+    if (changed) renderTabs();
+}
+
+const workspaceMemberOps = createWorkspaceMemberUiOps({
+    get backend() { return backend; },
+    absolutePath: memberAbsolutePath,
+    openDocs: () => docSvc.docs,
+    remapPath: remapMemberDocPaths,
+    openNameDialog,
+    openConfirmDialog,
+    flash,
+    openPath: (path: string) => { void openPath(path, {}); },
+    copyText: (text: string, label: string) => copyText(text, label),
+    readOnlyMode: () => !!settings.readOnlyMode,
+});
+
 function initExplorer() {
     if (!els.sbBody) return;
     const explorer = createExplorer({
@@ -2336,6 +2416,20 @@ function initExplorer() {
                 (epoch: number, requests: Parameters<typeof watchWorkspaceMembers>[2]) => watchWorkspaceMembers(backend, epoch, requests) : undefined,
             copyPath: (path: string) => { void copyText(path, '工作区路径'); },
             preview: previewWorkspaceFile,
+            // 文件管理：新建 / 重命名 / 删除 / 复制剪切粘贴 / 拖放都走成员操作口。
+            ops: workspaceMemberOps,
+            openMenu: (items: any, x: number, y: number) => { openCtxMenu(items, x, y, undefined); },
+            readOnly: () => !!settings.readOnlyMode,
+            // 正常打开：按宿主发布的工作区配置把成员引用解析成真实绝对路径，再走常规编辑器。
+            open: (ref: any, revision: number, path: string) => {
+                const profile = workspaceProfileForPath(currentRoot());
+                const absolute = profile ? workspaceReferenceAbsolutePath(profile, ref, 'file') : '';
+                if (!absolute) {
+                    flash('该附加文件夹已失效或路径不可用。', true);
+                    return;
+                }
+                openPath(absolute, {});
+            },
         },
         refreshBtn: els.sbRefresh,
         revealBtn: els.sbReveal,
@@ -3232,6 +3326,7 @@ if (rt) {
     installWindowShutdown({
         lifetime: windowLifetime, backend, flushCsvCellEditor, clock: window,
         flushMemo: async () => (await auxWindowKind) === 'memo' ? auxWindowModes.prepareMemoShutdown() : memoApi?.flushAll?.(), panel: () => aiPanel,
+        settleSettings: () => settleSettingsForClose(),
         memoReview: {
             port: async () => (await auxWindowKind) === 'memo' ? auxWindowModes.requireMemoPort() : memoApi,
             vote: (id, status) => backend.MemoCloseVote(id, status),
@@ -3476,12 +3571,17 @@ const bridgeUI = createBridgeUI({
     get renderMarkdownHtml() { return renderMarkdownHtml; },
     get openConfirmDialog() { return openConfirmDialog; },
     get onPendingChange() { return memoPendingChanged; },
+    get memoConverters() { return createMemoPluginConverters({backend, flash}); },
     get consoleWindowMode() { return consoleWindowMode; },
     get terminalWindowMode() { return terminalWindowMode; },
     get aiFloatWindowMode() { return aiFloatWindowMode; },
     settingsEntry, auxWindowKind,
     get startSettingsWindowMode() { return () => startStandaloneSettings({
         getRoute: () => backend.GetSettingsWindowRoute(),
+        closeReview: hasWails ? {
+            events: windowLifetime.appEvents,
+            vote: (id, status) => backend.SettingsSaveVote(id, status),
+        } : undefined,
         ownerGeneration: generation => { settingsOwnerGeneration = generation; },
         workspace: path => { setWindowWorkspaceFolderForSearch(path); windowPanes.syncPlanWorkspace(); },
         onNavigate: fn => {
