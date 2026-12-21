@@ -26,6 +26,9 @@ type DocOpenDeps = {
   activityLog: {log: AnyFn};
   activateDoc: AnyFn;
   applyReadOnlyToDoc: AnyFn;
+  // 同名标签区分：附加目录里的文件在标题里带来源短名（api · config.json）。
+  // 返回空串表示沿用原文件名。
+  displayNameFor?: (path: string) => string | undefined;
   syncTabReadOnly: AnyFn;
   refreshPatchView: AnyFn;
   patchViewContext: AnyFn;
@@ -114,6 +117,10 @@ async function openList(list: string[], intent: {readOnly: boolean}) {
                 continue;
             }
             const doc = deps.createDoc(intent.readOnly ? {...data, readOnly: true} : data);
+            // 同名标签区分：两个源文件夹里都有 config.json 时，标题必须能看出来源。
+            // 前缀放在扩展名之前，扩展名识别（图标 / 语法 / 表格视图）不受影响。
+            const display = deps.displayNameFor?.(doc.path || path);
+            if (display) doc.name = display;
             // 草稿目录里的文件天然是草稿：不管从「新建 → 临时文件」、草稿架还是最近打开进来，
             // 都拿到 doc.draft（静默落盘 / 关闭空草稿自动删只认这个标记）。
             if (deps.isScratchPath(deps.currentRoot(), doc.path)) doc.draft = true;

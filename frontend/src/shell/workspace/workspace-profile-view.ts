@@ -1,5 +1,6 @@
 import type {WorkspaceProfile, WorkspaceReference} from '../../core/workspace/workspace-profile-path.ts';
 import {legacyPathKey} from '../../core/path-key.ts';
+import {workspaceProfileForPath} from '../../core/workspace/workspace-profile-registry.ts';
 import {IS_WINDOWS} from '../../core/platform/platform.ts';
 
 export type MemberDirectoryEntry = {name: string; relativePath: string; isDir: boolean};
@@ -17,22 +18,9 @@ export async function watchWorkspaceMembers(backend: WatchPort, epoch: number, r
 
 type BrowsePort = {WorkspaceBrowseFolder?: (ref: WorkspaceReference, revision: number, limit: number) => Promise<unknown>};
 
-let index = new Map<string, WorkspaceProfile>();
-const subscriptions = new Set<() => void>();
-
-export function publishWorkspaceProfiles(profiles: readonly WorkspaceProfile[]) {
-    const next = new Map<string, WorkspaceProfile>();
-    for (const p of profiles) {
-        const major = p.roots.find(root => root.id === p.major);
-        if (major) next.set(legacyPathKey(major.path), p);
-    }
-    index = next;
-    for (const listener of subscriptions) listener();
-}
-
-export function workspaceProfileForPath(path: string): WorkspaceProfile | undefined {
-    return index.get(legacyPathKey(path));
-}
+// 配置快照索引下沉到 core（core/workspace/workspace-profile-registry.ts）：
+// AI 域等其它域也要读同一份快照，域模块之间不互相 import，所以索引放在 core。
+export {publishWorkspaceProfiles, workspaceProfileForPath, observeWorkspaceProfiles} from '../../core/workspace/workspace-profile-registry.ts';
 
 function gitHintPathKey(path: string, isWindows: boolean): string {
     // Only fold verified Windows drive/UNC syntax. POSIX names preserve their case.
@@ -49,11 +37,6 @@ export function workspaceQuickGitMainOnlyHint(viewRoot: string, gitRoot: string,
     const major = profile?.roots.find(root => root.id === profile.major);
     return !!profile && !!major && gitHintPathKey(major.path, isWindows) === view
         && profile.roots.some(root => root.id !== profile.major);
-}
-
-export function observeWorkspaceProfiles(listener: () => void) {
-    subscriptions.add(listener);
-    return () => subscriptions.delete(listener);
 }
 
 function isDirectoryEntry(raw: unknown): raw is MemberDirectoryEntry {

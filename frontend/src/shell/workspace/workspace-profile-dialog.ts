@@ -1,25 +1,23 @@
 import {workspaceProfilePalette} from '../../core/workspace/workspace-profile-appearance.ts';
 import {el} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {createBadge, createButton, createIconButton, createInput, createModal} from '../../core/ui/public.ts';
+import {createBadge, createButton, createIconButton, createInput, createModal, createSwitch} from '../../core/ui/public.ts';
 import {fsPathContains, fsPathEquals, stripTrailingSlashes} from '../../core/path-key.ts';
 import {
     parseWorkspacePath, resolveWorkspaceReference, suggestWorkspaceAlias, validWorkspaceAlias,
-    type WorkspaceMember, type WorkspaceProfile,
+    type WorkspaceMember, type WorkspaceProfile, type WorkspaceProfileDraft,
 } from '../../core/workspace/workspace-profile-path.ts';
 
-export type WorkspaceProfileDraft = {
-    id: string;
-    expectedRevision: number;
-    name: string;
-    icon: string;
-    color: string;
-    majorIndex: number;
-    roots: WorkspaceMember[];
-};
+export type {WorkspaceProfileDraft} from '../../core/workspace/workspace-profile-path.ts';
 
 export type WorkspaceProfileDialogDeps = {
     allowMultiple?: boolean;
+    dataLocation?: {
+        // Use the host's prepared/confirmed write route, never the legacy save fallback.
+        save: (draft: WorkspaceProfileDraft) => Promise<WorkspaceProfile | null>;
+        // A cached, verified host path for this profile/revision; never a filesystem probe.
+        appPath?: (profile: WorkspaceProfile) => string | undefined;
+    };
     pickFolder: () => Promise<string | undefined | null>;
     save: (draft: WorkspaceProfileDraft) => Promise<WorkspaceProfile>;
     // The write cannot be cancelled once dispatched. Background completions must
@@ -107,6 +105,48 @@ function createChoices(label: string, options: ChoiceOption[], changed: (value: 
     };
 }
 
+function createDataLocationField(
+    draft: WorkspaceProfileDraft, existing: WorkspaceProfile | undefined,
+    policy: NonNullable<WorkspaceProfileDialogDeps['dataLocation']>, refresh: () => void,
+) {
+    const row = el('div', 'workspace-profile-data-location');
+    const description = el('div', 'workspace-profile-data-location-copy');
+    const label = el('label', 'workspace-profile-label', '在主目录中保存工作区数据（.cadt）');
+    label.id = 'workspace-profile-data-location-label';
+    label.setAttribute('for', 'workspace-profile-data-location');
+    const guide = el('p', 'workspace-profile-message',
+        '关闭后，工作区数据将独立保存在应用数据目录中，不在项目目录创建 .cadt 文件夹。');
+    guide.id = 'workspace-profile-data-location-guide';
+    const preview = el('output', 'workspace-profile-data-location-preview');
+    preview.setAttribute('aria-live', 'polite');
+    const {element, control}: {element: HTMLElement; control: HTMLInputElement} = createSwitch({
+        id: 'workspace-profile-data-location', checked: draft.workspaceDataLocation === 'project',
+        attrs: {role: 'switch', 'aria-labelledby': label.id, 'aria-describedby': guide.id},
+        onChange: () => {
+            if (control.disabled) return;
+            draft.workspaceDataLocation = control.checked ? 'project' : 'app';
+            refresh();
+        },
+    });
+    // Consult the trusted, read-only projection once, not on every draft keystroke.
+    const knownAppPath = existing && policy.appPath?.(existing);
+    description.append(label, guide, preview);
+    row.append(description, element);
+    return {
+        row,
+        update(busy: boolean) {
+            const main = draft.roots[draft.majorIndex]?.path;
+            const checked = draft.workspaceDataLocation === 'project';
+            control.checked = checked;
+            control.disabled = busy;
+            const value = !main ? '' : checked ?
+                stripTrailingSlashes(main) + (main.includes('\\') ? '\\' : '/') + '.cadt' :
+                knownAppPath || '本机应用数据目录 · 仅此工作区';
+            if (preview.textContent !== value) preview.textContent = value;
+        },
+    };
+}
+
 export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
     let active: {focus: () => void; saving: boolean} | undefined;
     let pendingSave = false;
@@ -121,6 +161,12 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
         if (pendingSave || pendingPick) return;
 
         const draft = draftFrom(existing);
+        const policy = deps.dataLocation;
+        const storedLocation = existing?.workspaceDataLocation;
+        const invalidLocation = storedLocation !== undefined && storedLocation !== 'project' && storedLocation !== 'app';
+        const unavailableLocation = storedLocation === 'app' && !policy;
+        const locationBlocked = invalidLocation || unavailableLocation;
+        if (policy && !locationBlocked) draft.workspaceDataLocation = storedLocation ?? 'project';
         const snapshot = () => JSON.stringify({...draft, name: draft.name.trim()});
         const baseline = snapshot();
         const removed: WorkspaceMember[] = [];
@@ -189,6 +235,14 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
             refresh();
         });
         appearance.append(el('h3', 'workspace-profile-label', '图标和颜色'), glyphs.group, colors.group);
+        const storage = !policy || locationBlocked ? undefined : createDataLocationField(draft, existing, policy, refresh);
+        if (storage) appearance.append(storage.row);
+        if (locationBlocked) {
+            const warning = el('p', 'workspace-profile-message workspace-profile-error', invalidLocation ?
+                '工作区数据存放位置无法识别，请先修复设置。' : '此版本无法安全更新外置工作区数据设置。');
+            warning.setAttribute('role', 'status');
+            appearance.append(warning);
+        }
 
         const saveStatus = el('p', 'workspace-profile-message workspace-profile-error');
         saveStatus.setAttribute('role', 'alert');
@@ -403,7 +457,7 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
             const validAliases = validateAliases(busy);
             const atLimit = multiple && draft.roots.length >= MAX_ROOTS;
             if (atLimit && !rootStatus.textContent) rootStatus.textContent = '最多添加 ' + MAX_ROOTS + ' 个文件夹。';
-            confirm.disabled = picking || busy || draft.majorIndex < 0 || !validName(name.value) || !validAliases ||
+            confirm.disabled = locationBlocked || picking || busy || draft.majorIndex < 0 || !validName(name.value) || !validAliases ||
                 (!!existing && snapshot() === baseline);
             name.disabled = busy;
 
@@ -412,6 +466,7 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
             sample.disabled = busy;
             glyphs.update(draft.icon, busy);
             colors.update(draft.color, busy);
+            storage?.update(busy || picking);
             const tint = workspaceProfilePalette.find(([value]) => value === draft.color)?.[2];
             preview.style.setProperty('--workspace-profile-swatch', tint ?? 'var(--accent)');
             if (preview.dataset.icon !== draft.icon) {
@@ -557,9 +612,9 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
             }))};
             saveStatus.textContent = '';
             refresh();
-            let saved: WorkspaceProfile;
+            let saved: WorkspaceProfile | null;
             try {
-                saved = await deps.save(payload);
+                saved = await (policy ? policy.save(payload) : deps.save(payload));
             } catch (error) {
                 if (active === state) {
                     saveStatus.textContent = error instanceof Error ? error.message : '无法保存工作区，请重试。';
@@ -570,6 +625,7 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
                 state.saving = pendingSave = false;
                 if (active === state) refresh();
             }
+            if (!saved) return;
             const foreground = active === state;
             if (foreground) dismiss();
             deps.onSaved(saved, {foreground, created: !existing});

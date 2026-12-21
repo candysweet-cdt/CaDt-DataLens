@@ -24,6 +24,8 @@ class Element extends EventTarget {
     id = '';
     value = '';
     disabled = false;
+    checked = false;
+    type = '';
     tabIndex = 0;
     innerHTML = '';
     parentNode: Element | null = null;
@@ -481,4 +483,400 @@ test('workspace menu click is the only inspection trigger; hides paths, ignores 
     calls[8]!.resolve(response(records[0]!));
     await wait();
     assert.equal(fakeDocument.body.children.length, 0);
+});
+
+const dataLocationSwitch = () => one(node => node.id === 'workspace-profile-data-location');
+const dataLocationPreview = () => one(node => node.classList.contains('workspace-profile-data-location-preview'));
+function changeDataLocation(checked: boolean): void {
+    const control = dataLocationSwitch();
+    control.checked = checked;
+    control.dispatchEvent(new Event('change'));
+}
+
+test('workspace data preview stays a draft: common switch defaults on, then shows the app hint without writing', async () => {
+    const dialog = createWorkspaceProfileDialog({
+        pickFolder: async () => 'D:\\作品\\项目',
+        save: () => assert.fail('must not write through the legacy host'),
+        dataLocation: {save: () => assert.fail('editing/preview/cancel must not write')},
+        onSaved: () => assert.fail('cancelled'),
+    });
+    dialog.open();
+    const control = dataLocationSwitch();
+    assert.equal(control.type, 'checkbox');
+    assert.equal(control.tabIndex, 0);
+    assert.equal(control.attributes.get('role'), 'switch');
+    assert.equal(one(node => node.id === control.attributes.get('aria-labelledby')).textContent,
+        '在主目录中保存工作区数据（.cadt）');
+    assert.match(one(node => node.id === control.attributes.get('aria-describedby')).textContent, /不在项目目录创建 .cadt 文件夹/);
+    assert.equal(control.checked, true);
+    assert.equal(dataLocationPreview().textContent, '');
+    add().click();
+    await wait();
+    assert.equal(dataLocationPreview().textContent, 'D:\\作品\\项目\\.cadt');
+    control.focus();
+    changeDataLocation(false);
+    assert.equal(fakeDocument.activeElement, control);
+    assert.equal(control.checked, false);
+    assert.equal(dataLocationPreview().textContent, '本机应用数据目录 · 仅此工作区');
+    btn('取消').click();
+    assert.equal(fakeDocument.body.children.length, 0);
+});
+
+test('editing external workspace restores host path; cancelled migration leaves draft available for retry', async () => {
+    const preset = {...profile, workspaceDataLocation: 'app'} as const;
+    const drafts: WorkspaceProfileDraft[] = [];
+    let cachedReads = 0;
+    const destination = 'C:\\Private data\\workspaces\\opaque-host-id\\.cadt';
+    const dialog = createWorkspaceProfileDialog({
+        pickFolder: () => assert.fail('not requested'),
+        save: () => assert.fail('position is only saved through the trusted host'),
+        dataLocation: {
+            appPath: existing => { assert.equal(existing, preset); cachedReads++; return destination; },
+            save: async d => {
+                drafts.push(d);
+                return drafts.length === 1 ? null : {...preset, workspaceDataLocation: 'project'};
+            },
+        },
+        onSaved: saved => assert.equal(saved.workspaceDataLocation, 'project'),
+    });
+    dialog.open(preset);
+    assert.equal(dataLocationSwitch().checked, false);
+    assert.equal(dataLocationPreview().textContent, destination);
+    assert.equal(btn('保存').disabled, true);
+    changeDataLocation(true);
+    assert.equal(dataLocationPreview().textContent, 'D:\\工作\\代码\\.cadt');
+    btn('保存').click();
+    await wait();
+    assert.equal(dataLocationSwitch().checked, true);
+    assert.equal(btn('保存').disabled, false);
+    btn('保存').click();
+    await wait();
+    assert.equal(cachedReads, 1);
+    assert.deepEqual(drafts.map(d => [d.id, d.expectedRevision, d.workspaceDataLocation]),
+        [[profile.id, 7, 'project'], [profile.id, 7, 'project']]);
+    assert.equal(fakeDocument.body.children.length, 0);
+});
+
+test('editing app profile without capability or a corrupt value never degrades to the legacy save', async () => {
+    for (const value of ['app', 'broken'] as const) {
+        const dialog = createWorkspaceProfileDialog({
+            pickFolder: () => assert.fail('not requested'),
+            save: () => assert.fail('must not change storage placement'),
+            dataLocation: value === 'broken' ? {save: () => assert.fail('corrupt policy')} : undefined,
+            onSaved: () => assert.fail('no saves'),
+        });
+        dialog.open({...profile, workspaceDataLocation: value as 'app'});
+        assert.equal(fakeDocument.body.find(node => node.attributes.get('role') === 'switch'), undefined);
+        name().value = '新名称';
+        name().dispatchEvent(new Event('input'));
+        assert.equal(btn('保存').disabled, true);
+        btn('取消').click();
+        assert.equal(fakeDocument.body.children.length, 0);
+    }
+});
+
+test('creating an external workspace hands off the location and lets the host allocate the ID', async () => {
+    let calls = 0;
+    const dialog = createWorkspaceProfileDialog({
+        pickFolder: async () => 'D:\\fixture\\example',
+        save: () => assert.fail('legacy save must not receive app'),
+        dataLocation: {save: async draft => {
+            calls++;
+            assert.equal(draft.id, '');
+            assert.equal(draft.expectedRevision, 0);
+            assert.equal(draft.workspaceDataLocation, 'app');
+            return {...profile, workspaceDataLocation: 'app'};
+        }},
+        onSaved: (saved, context) => {
+            assert.equal(saved.workspaceDataLocation, 'app');
+            assert.deepEqual(context, {foreground: true, created: true});
+        },
+    });
+    dialog.open();
+    add().click();
+    await wait();
+    changeDataLocation(false);
+    assert.equal(calls, 0);
+    btn('创建').click();
+    await wait();
+    assert.equal(calls, 1);
+    assert.equal(fakeDocument.body.children.length, 0);
+});
+
+// —— 新建外置存储工作区的状态机（P0-1）——
+// 未确认前不落任何可见的工作区配置；「取消创建」与「关闭确认框」都不得被解释成
+// 用户同意改回主目录。
+
+type NewMoveHarness = {
+    menu: ReturnType<typeof buildWorkspaceProfileMenu>;
+    calls: string[];
+    flashes: string[];
+};
+
+function newMoveHarness(opts: {files: number; retained: boolean; migrateError?: string}): NewMoveHarness {
+    const calls: string[] = [];
+    const flashes: string[] = [];
+    const saved: WorkspaceProfile = {
+        id: 'ws-new', name: '新工作区', major: 'r1', revision: 1, icon: 'folder', color: 'blue',
+        roots: [{id: 'r1', path: 'D:\\工作\\代码', alias: '代码'}],
+        retiredAliases: [], workspaceDataLocation: 'app',
+    };
+    const backend: any = {
+        WorkspaceProfiles: async () => [],
+        WorkspaceSaveProfile: async (draft: any) => {
+            calls.push('save:' + (draft.workspaceDataLocation || 'project'));
+            return {...saved, workspaceDataLocation: draft.workspaceDataLocation || 'project'};
+        },
+        WorkspaceSaveProfileWithDataMove: async (draft: any, ticket: string) => {
+            calls.push('move:' + ticket);
+            if (opts.migrateError) throw new Error(opts.migrateError);
+            return saved;
+        },
+        WorkspacePrepareProfileDataMove: async (draft: any, location: string) => {
+            calls.push('prepare:' + location);
+            return {
+                ticket: 'dm-1', from: 'D:\\工作\\代码\\.cadt', to: '<app>\\workspaces\\ws-new\\.cadt',
+                files: opts.files, bytes: opts.files * 128, retained: opts.retained, adoptCopy: false,
+                reservedId: 'ws-new', adopt: opts.files > 0,
+            };
+        },
+        WorkspacePrepareDataMove: async () => assert.fail('existing profile switch is not used here'),
+        WorkspaceCancelDataMove: async (ticket: string) => { calls.push('cancel:' + ticket); },
+        WorkspaceRemoveProfile: async () => {},
+    };
+    const menu = buildWorkspaceProfileMenu({
+        backend,
+        pickFolder: async () => 'D:\\工作\\代码',
+        open: () => {},
+        flash: (message: string) => { flashes.push(message); },
+    });
+    return {menu, calls, flashes};
+}
+
+// 上一条用例留下的弹窗会干扰下一条（one() 会命中旧按钮）：开场先把弹层栈与 DOM 清空。
+function resetOverlayDom(): void {
+    for (let i = 0; i < 3; i++) {
+        overlayStack.dispatchEscape(Object.assign(new Event('keydown', {cancelable: true}),
+            {key: 'Escape'}) as KeyboardEvent);
+    }
+    fakeDocument.body.children.length = 0;
+}
+
+async function openExternalDraft(menu: ReturnType<typeof buildWorkspaceProfileMenu>): Promise<void> {
+    menu.createWorkspace();
+    await wait();
+    add().click();
+    await wait();
+    changeDataLocation(false);
+    await wait();
+}
+
+test('新建外置工作区：主目录没有已有数据时直接创建 app 模式，不落 project 中间态', async () => {
+    resetOverlayDom();
+    const {menu, calls} = newMoveHarness({files: 0, retained: false});
+    await openExternalDraft(menu);
+    btn('创建').click();
+    await wait();
+    assert.deepEqual(calls, ['prepare:app', 'save:app']);
+    assert.equal(calls.includes('save:project'), false, '不能先落一份 project 配置再迁移');
+    assert.equal(fakeDocument.body.children.length, 0);
+});
+
+test('新建外置工作区：主目录已有数据时先确认，取消创建不落任何配置', async () => {
+    resetOverlayDom();
+    const {menu, calls, flashes} = newMoveHarness({files: 12, retained: true});
+    await openExternalDraft(menu);
+    btn('创建').click();
+    await wait();
+    assert.ok(btn('迁移并使用应用目录'), '确认框提供迁移选项');
+    assert.ok(btn('继续使用主目录'), '确认框提供保留选项');
+    assert.ok(btn('取消创建'), '确认框提供取消选项');
+    btn('取消创建').click();
+    await wait();
+    assert.deepEqual(calls, ['prepare:app', 'cancel:dm-1']);
+    assert.equal(calls.includes('save:project'), false, '取消不得被解释成同意改回主目录');
+    assert.equal(calls.includes('save:app'), false);
+    assert.equal(calls.includes('move:dm-1'), false);
+    assert.equal(flashes.length, 1);
+    // 弹窗仍在：草稿保留，用户可以改主意再保存。
+    assert.ok(btn('创建'));
+});
+
+test('新建外置工作区：关闭确认框等同于取消，不落任何配置', async () => {
+    resetOverlayDom();
+    const {menu, calls} = newMoveHarness({files: 3, retained: true});
+    await openExternalDraft(menu);
+    btn('创建').click();
+    await wait();
+    overlayStack.dispatchEscape(Object.assign(new Event('keydown', {cancelable: true}),
+        {key: 'Escape'}) as KeyboardEvent);
+    await wait();
+    assert.deepEqual(calls, ['prepare:app', 'cancel:dm-1']);
+    assert.equal(calls.includes('save:project'), false);
+    assert.equal(calls.includes('move:dm-1'), false);
+});
+
+test('新建外置工作区：明确选择保留在主目录时按 project 落一份配置', async () => {
+    resetOverlayDom();
+    const {menu, calls} = newMoveHarness({files: 3, retained: true});
+    await openExternalDraft(menu);
+    btn('创建').click();
+    await wait();
+    btn('继续使用主目录').click();
+    await wait();
+    assert.deepEqual(calls, ['prepare:app', 'cancel:dm-1', 'save:project']);
+    assert.equal(calls.includes('move:dm-1'), false);
+});
+
+test('新建外置工作区：确认迁移时只走迁移票据，不再单独落配置', async () => {
+    resetOverlayDom();
+    const {menu, calls} = newMoveHarness({files: 3, retained: true});
+    await openExternalDraft(menu);
+    btn('创建').click();
+    await wait();
+    btn('迁移并使用应用目录').click();
+    await wait();
+    assert.deepEqual(calls, ['prepare:app', 'move:dm-1']);
+    assert.equal(calls.includes('save:project'), false);
+    assert.equal(calls.includes('save:app'), false);
+    assert.equal(fakeDocument.body.children.length, 0);
+});
+
+test('新建外置工作区：迁移失败保留草稿并显示原因，允许安全重试', async () => {
+    resetOverlayDom();
+    const {menu, calls} = newMoveHarness({files: 3, retained: true, migrateError: '目标目录被占用'});
+    await openExternalDraft(menu);
+    btn('创建').click();
+    await wait();
+    btn('迁移并使用应用目录').click();
+    await wait();
+    assert.equal(one(node => node.attributes.get('role') === 'alert').textContent, '目标目录被占用');
+    assert.ok(btn('创建'), '失败后弹窗保留，用户可以重试');
+    // 重试不再重新分配预留 ID：票据语义保持一致，不产生第二份配置。
+    btn('创建').click();
+    await wait();
+    btn('迁移并使用应用目录').click();
+    await wait();
+    assert.deepEqual(calls.filter(item => item.startsWith('move:')), ['move:dm-1', 'move:dm-1']);
+    assert.equal(calls.filter(item => item.startsWith('save:')).length, 0);
+});
+
+test('移除工作区：说明影响并保留数据，二次确认后只移除配置', async () => {
+    resetOverlayDom();
+    const calls: string[] = [];
+    const flashes: string[] = [];
+    const menu = buildWorkspaceProfileMenu({
+        backend: {
+            WorkspaceProfiles: async () => [profile],
+            WorkspaceSaveProfile: async () => assert.fail('remove must not save'),
+            WorkspaceRemoveProfile: async (id: string, revision: number) => { calls.push(`remove:${id}:${revision}`); },
+            WorkspaceDataOverview: async () => ({entries: []}),
+        },
+        pickFolder: async () => '',
+        open: () => {},
+        flash: (message: string) => { flashes.push(message); },
+    });
+    menu.removeWorkspaceProfile?.(profile);
+    await wait();
+    const text = fakeDocument.body.textContent;
+    assert.match(text, /确定移除「保存名」的工作区配置吗/);
+    assert.match(text, /不会删除项目源文件/);
+    assert.match(text, /工作区数据可以稍后重新恢复/);
+    assert.match(text, /工作区数据：保留/);
+    assert.match(text, /设置 → 存储与清理 → 工作区数据/);
+    btn('取消').click();
+    await wait();
+    assert.equal(calls.length, 0);
+    assert.equal(fakeDocument.body.children.length, 0);
+    menu.removeWorkspaceProfile?.(profile);
+    await wait();
+    btn('移除工作区').click();
+    await wait();
+    assert.deepEqual(calls, [`remove:${profile.id}:${profile.revision}`]);
+    assert.match(flashes.join('\n'), /已移除工作区配置，工作区数据已保留/);
+});
+
+test('新建工作区发现已移除工作区的数据：默认恢复走新配置与新数据导入，不写旧配置', async () => {
+    resetOverlayDom();
+    const calls: string[] = [];
+    const opened: string[] = [];
+    const restored: WorkspaceProfile = {
+        id: 'ws-restored', name: '商城联调', major: 'r-new', revision: 1, icon: 'folder', color: 'blue',
+        roots: [{id: 'r-new', path: 'D:\工作\代码', alias: '代码'}], retiredAliases: [], workspaceDataLocation: 'app',
+    };
+    const menu = buildWorkspaceProfileMenu({
+        backend: {
+            WorkspaceProfiles: async () => [],
+            WorkspaceSaveProfile: async () => assert.fail('restore must not call legacy save'),
+            WorkspaceRemoveProfile: async () => {},
+            WorkspaceDiscoverData: async (workspace: string) => {
+                calls.push('discover:' + workspace);
+                return [{
+                    workspaceId: 'ws-old', workspaceName: '商城联调', majorPath: 'D:\工作\代码',
+                    location: 'app', files: 12, bytes: 2048, updatedAt: 1700000000000,
+                    categories: [{key: 'memory', label: '项目记忆', files: 3, bytes: 100}], sensitiveCount: 1,
+                }];
+            },
+            WorkspacePrepareRestoreData: async (draft: any, sourceKind: string, sourceId: string) => {
+                calls.push(`prepare-restore:${sourceKind}:${sourceId}:${draft.workspaceDataLocation}:${draft.name}`);
+                return {ticket: 'di-1', sourceKind, sourceId, from: 'old', to: 'new'};
+            },
+            WorkspaceApplyRestoreData: async (ticket: string, draft: any) => {
+                calls.push(`apply-restore:${ticket}:${draft.name}`);
+                return {profile: restored, skippedCount: 1};
+            },
+        },
+        pickFolder: async () => 'D:\工作\代码',
+        open: (path: string) => { opened.push(path); },
+        flash: () => {},
+    });
+    menu.createWorkspace();
+    await wait();
+    add().click();
+    await wait();
+    btn('创建').click();
+    await wait();
+    assert.match(fakeDocument.body.textContent, /发现已有工作区数据/);
+    assert.match(fakeDocument.body.textContent, /商城联调/);
+    assert.match(fakeDocument.body.textContent, /项目记忆/);
+    assert.match(fakeDocument.body.textContent, /是否恢复原有工作区数据/);
+    btn('继续').click();
+    await wait();
+    assert.deepEqual(calls, [
+        'discover:D:\工作\代码',
+        'prepare-restore:retired:ws-old:app:商城联调',
+        'apply-restore:di-1:商城联调',
+    ]);
+    assert.deepEqual(opened, ['D:\工作\代码']);
+});
+
+test('发现已有工作区数据时取消：不创建配置、不写数据', async () => {
+    resetOverlayDom();
+    const calls: string[] = [];
+    const menu = buildWorkspaceProfileMenu({
+        backend: {
+            WorkspaceProfiles: async () => [],
+            WorkspaceSaveProfile: async () => assert.fail('cancel must not save'),
+            WorkspaceRemoveProfile: async () => {},
+            WorkspaceDiscoverData: async () => {
+                calls.push('discover');
+                return [{workspaceId: 'ws-old', workspaceName: '旧工作区', majorPath: 'D:\工作\代码', files: 1, bytes: 1}];
+            },
+            WorkspacePrepareRestoreData: async () => assert.fail('cancel must not prepare restore'),
+            WorkspaceApplyRestoreData: async () => assert.fail('cancel must not apply restore'),
+        },
+        pickFolder: async () => 'D:\工作\代码',
+        open: () => {},
+        flash: () => {},
+    });
+    menu.createWorkspace();
+    await wait();
+    add().click();
+    await wait();
+    btn('创建').click();
+    await wait();
+    btn('取消').click();
+    await wait();
+    assert.deepEqual(calls, ['discover']);
+    assert.ok(btn('创建'), '发现弹窗取消后主弹窗保留草稿');
 });

@@ -27,3 +27,15 @@
     color: var(--text);
     margin: 0;
 }
+/* 多选与拖放：只在成员树自己的类名作用域内生效，不碰全局 .dialog / .sb-row。 */
+.workspace-member-tree .workspace-member-file-row.selected,
+.workspace-member-tree summary.selected {
+    background: var(--accent-weak);
+}
+.workspace-member-tree .workspace-member-file.selected {
+    color: var(--accent);
+}
+.workspace-member-tree details.workspace-member-drop-target > summary {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+}

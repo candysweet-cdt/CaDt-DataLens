@@ -303,6 +303,8 @@ test('搜索栏输入框无边框且不画焦点外圈', () => {
     const frontendRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
     const appCss = readFileSync(join(frontendRoot, 'src', 'styles', 'app.css'), 'utf8');
     const settingsCss = readFileSync(join(frontendRoot, 'src', 'styles', 'settings.css'), 'utf8');
+    // 样式拆分后表单控件规则位于 components/inputs.css（settings.css 仍保留同目录兼容层）。
+    const inputsCss = readFileSync(join(frontendRoot, 'src', 'styles', 'components', 'inputs.css'), 'utf8');
     const indexHtml = readFileSync(join(frontendRoot, 'index.html'), 'utf8');
 
     // ① 尾部「表单焦点只画外圈」名单不得再包含搜索栏选择器
@@ -314,8 +316,9 @@ test('搜索栏输入框无边框且不画焦点外圈', () => {
     // ② 豁免规则存在且压过 settings.css 的 .dlg-input:focus-visible（命令面板封装）
     assert.match(appCss, /\.gs-search input:focus-visible,\s*\.gs-search \.dlg-input:focus-visible\s*\{\s*outline:\s*none;\s*\}/,
         '应有 .gs-search 输入框焦点环豁免');
-    assert.match(settingsCss, /\.dlg-input:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\)/,
-        '前置条件：settings.css 仍有 .dlg-input:focus-visible 外圈（豁免必须能压过它）');
+    // 样式拆分后外圈规则迁到 components/inputs.css；豁免必须仍能压过它。
+    assert.match(settingsCss + '\n' + inputsCss, /\.dlg-input:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\)/,
+        '前置条件：样式里仍有 .dlg-input:focus-visible 外圈（豁免必须能压过它）');
 
     // ③ 三个搜索框共用无边框外观：都在 .gs-search 内，且外观规则覆盖裸控件与封装
     for (const id of ['gs-input', 'jp-input', 'palette-input']) {

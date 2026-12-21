@@ -201,3 +201,104 @@ test('only the current host acknowledgement admits buffered changes; revocation 
     notice(retry, true);
     assert.equal(seen, 2, 'an explicit manual retry may reinstall a watched branch');
 });
+
+test('member tree wires file management: multi-select, context menu, shortcuts, drag & drop, member removal', t => {
+    inBrowser(t, ['./src/explorer/workspace/workspace-member-tree.ts'], async (api, check) => {
+        type Ref = {rootId: string; relativePath: string; workspaceId: string};
+        const calls: any[] = [];
+        const menus: any[][] = [];
+        const entries: Record<string, any[]> = {
+            'a/': [
+                {name: 'one.txt', relativePath: 'one.txt', isDir: false},
+                {name: 'two.txt', relativePath: 'two.txt', isDir: false},
+                {name: 'sub', relativePath: 'sub', isDir: true},
+            ],
+        };
+        const tree = api.createWorkspaceMemberTree({
+            browse: async ({ref}: {ref: Ref}) => ({
+                entries: entries[ref.rootId + '/' + ref.relativePath] || [], truncated: false,
+            }),
+            copyPath: () => {},
+            open: () => { calls.push(['open']); },
+            ops: {
+                absolutePath: () => 'D:/fake',
+                displayPath: (target: any) => target.alias + '::' + target.relativePath,
+                promptCreate: () => { calls.push(['create']); },
+                promptRename: (target: any) => { calls.push(['rename', target.name]); },
+                remove: (list: any[]) => { calls.push(['remove', list.map((item: any) => item.name)]); },
+                copy: (list: any[]) => { calls.push(['copy', list.map((item: any) => item.name)]); },
+                cut: (list: any[]) => { calls.push(['cut', list.map((item: any) => item.name)]); },
+                paste: (dest: any) => { calls.push(['paste', dest.relativePath]); return Promise.resolve(); },
+                move: (list: any[], dest: any) => {
+                    calls.push(['move', list.map((item: any) => item.name), dest.relativePath]);
+                    return Promise.resolve();
+                },
+                showInFolder: () => { calls.push(['show']); },
+                openTarget: () => { calls.push(['openTarget']); },
+                copyText: (text: string) => { calls.push(['copyText', text]); },
+                subscribeChanges: () => () => {},
+            },
+            openMenu: (items: any[]) => { menus.push(items); },
+        });
+        const base = {
+            id: 'w', revision: 7, name: 'folder', icon: 'folder', color: 'blue', major: 'p', retiredAliases: [],
+            roots: ['p', 'a'].map(id => ({id, alias: id, path: 'D:/fixture/' + id})),
+        };
+        document.body.append(tree.element);
+        tree.setProfile(base);
+        const find = <E extends Element = HTMLElement>(css: string, node: ParentNode = document) => node.querySelector<E>(css)!;
+        const wait = (ms = 25) => new Promise<void>(done => setTimeout(done, ms));
+        const branch = find<HTMLDetailsElement>('.workspace-member-tree > details:nth-child(1)');
+        find('summary', branch).click();
+        await wait();
+        const one = find<HTMLButtonElement>('.workspace-member-file', branch);
+        const two = Array.from(branch.querySelectorAll<HTMLButtonElement>('.workspace-member-file')).find(b => b.textContent === 'two.txt')!;
+        check(one.textContent === 'one.txt', 'file rows rendered');
+
+        // 单击：选中 + 正常打开。
+        one.click();
+        check(tree.getSelection().length === 1 && tree.getSelection()[0].name === 'one.txt', 'click selects the node');
+        check(calls.some(call => call[0] === 'open'), 'click still opens the file');
+
+        // Ctrl+点击：多选。
+        two.dispatchEvent(new MouseEvent('click', {bubbles: true, ctrlKey: true}));
+        check(tree.getSelection().length === 2, 'ctrl+click extends the selection: ' + tree.getSelection().length);
+
+        // 右键菜单：文件节点有全套动作。
+        one.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 5, clientY: 6}));
+        const fileMenu = menus[0];
+        const labels = fileMenu.map((item: any) => item.label || '');
+        check(labels.includes('打开') && labels.includes('复制') && labels.includes('剪切') && labels.includes('粘贴') &&
+            labels.includes('重命名…') && labels.includes('删除') && labels.includes('复制工作区路径') &&
+            labels.includes('在文件管理器中显示'), 'file menu is fully wired: ' + labels.join('/'));
+
+        // 右键菜单：成员根只有安全动作（可新建，不可重命名 / 删除）。
+        find('summary', branch).dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true}));
+        const rootLabels = menus[1].map((item: any) => item.label || '');
+        check(rootLabels.includes('新建'), 'member root can create inside: ' + rootLabels.join('/'));
+        check(!rootLabels.includes('删除') && !rootLabels.includes('重命名…'), 'member root cannot be deleted or renamed');
+
+        // 快捷键：Delete / F2 / Ctrl+C。
+        one.focus();
+        one.dispatchEvent(new KeyboardEvent('keydown', {key: 'Delete', bubbles: true, cancelable: true}));
+        check(calls.some(call => call[0] === 'remove'), 'Delete deletes the selection');
+        one.dispatchEvent(new KeyboardEvent('keydown', {key: 'F2', bubbles: true, cancelable: true}));
+        check(calls.some(call => call[0] === 'rename'), 'F2 renames the single selection');
+        one.dispatchEvent(new KeyboardEvent('keydown', {key: 'c', ctrlKey: true, bubbles: true, cancelable: true}));
+        check(calls.some(call => call[0] === 'copy'), 'Ctrl+C copies the selection');
+
+        // 拖放：把文件拖到成员内的另一个目录。
+        const transfer = new DataTransfer();
+        one.dispatchEvent(new DragEvent('dragstart', {bubbles: true, dataTransfer: transfer}));
+        const sub = find<HTMLDetailsElement>('details', branch);
+        sub.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+        const moves = calls.filter(call => call[0] === 'move');
+        check(moves.length === 1 && moves[0][2] === 'sub', 'drop only handled by the innermost directory (no bubbling to the root): ' + JSON.stringify(moves));
+
+        // 成员移除：分支消失、选择清空，但不触发任何写盘动作。
+        const before = calls.length;
+        tree.setProfile({...base, revision: 8, roots: [base.roots[0]]});
+        check(tree.element.childElementCount === 0 && tree.getSelection().length === 0, 'removed member disappears with its selection');
+        check(calls.length === before, 'removing a member performs no file operation');
+    }, '', '', {strict: true});
+});

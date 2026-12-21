@@ -90,6 +90,9 @@ export function createShortcutRouter(deps: ShortcutRouterDeps) {
     }
 
     function treeShortcutSelection() {
+        // 焦点在附加文件夹（成员树）里时，复制 / 剪切 / 粘贴由成员树自己处理：
+        // 主文件树的选择不能抢走这组快捷键。
+        if (document.querySelector('.workspace-member-tree[data-active="1"]')) return null;
         const explorer = deps.explorer();
         const selected = explorer && explorer.getSelection();
         if (!selected || !selected.length || !explorer.hasFocus() || isTypingTarget() || isDialogOpen()) return null;

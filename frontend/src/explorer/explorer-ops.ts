@@ -6,7 +6,7 @@
 // 原 main.js 裸标识符引用已按 deps 名重写为 deps.X。
 import {createExplorerHistory} from './explorer-history.ts';
 import {BUILTIN_FILE_TYPES, fileTypeMenuItem, resolveNewFileMenu} from './new-file-menu.ts';
-import {normalizeScratchExt, scratchDraftName, scratchDir} from '../core/scratch.ts';
+import {normalizeScratchExt, scratchDraftName, scratchDirFor} from '../core/scratch.ts';
 import {iconSvg} from '../core/icons.ts';
 import {legacyPathKey} from '../core/path-key.ts';
 import {el} from '../core/dom.ts';
@@ -607,7 +607,18 @@ async function createScratchFile(dirPath: any, ext: any, opts: any = {}) {
         deps.flash('当前版本不支持临时文件', true);
         return '';
     }
-    const dir = scratchDir(ws);
+    // 写入路径必须先确认数据目录：外置存储的工作区不能把草稿写进主目录的 .cadt。
+    let dir = '';
+    try {
+        dir = await scratchDirFor(deps.backend, ws);
+    } catch (e) {
+        deps.flash('无法确认工作区数据目录：' + e, true);
+        return '';
+    }
+    if (!dir) {
+        deps.flash('无法确认工作区数据目录', true);
+        return '';
+    }
     const usedExt = normalizeScratchExt(ext);
     const content = opts && opts.content != null ? String(opts.content) : '';
     try {

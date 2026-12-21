@@ -250,3 +250,27 @@ test('缩放：Ctrl+加号在图片模式下走图片缩放并拦截', () => {
     assert.ok(e._pd);
     assert.deepEqual(calls, [['zoomImage', file, -1]]);
 });
+
+
+test('成员树内的 F2 不触发全局书签快捷键（留给成员树重命名）', () => {
+    const {handler: handle, calls} = makeHarness();
+    const memberTree = {closest: (sel) => (sel === '.workspace-member-tree' ? {} : null)};
+    const e = keyEvent('edit.nextBookmark', {key: 'F2', target: memberTree});
+    handle(e);
+    assert.equal(calls.some(([name]) => name === 'jumpBookmark'), false, '成员树里按 F2 不能跳书签');
+    assert.equal(e._pd, false, '不应 preventDefault，事件要继续冒泡给成员树');
+    // 对照：普通目标下 F2 仍是书签快捷键
+    const plain = keyEvent('edit.nextBookmark', {key: 'F2', target: {closest: () => null}});
+    handle(plain);
+    assert.ok(calls.some(([name]) => name === 'jumpBookmark'), '成员树外 F2 仍应触发书签');
+    assert.equal(plain._pd, true);
+});
+
+test('成员树内的 Shift+F2 同样让位给成员树', () => {
+    const {handler: handle, calls} = makeHarness();
+    const memberTree = {closest: (sel) => (sel === '.workspace-member-tree' ? {} : null)};
+    const e = keyEvent('edit.prevBookmark', {key: 'F2', shiftKey: true, target: memberTree});
+    handle(e);
+    assert.equal(calls.some(([name]) => name === 'jumpBookmark'), false);
+    assert.equal(e._pd, false);
+});

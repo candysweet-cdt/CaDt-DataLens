@@ -229,9 +229,9 @@ export function createGlobalKeydown(deps: GlobalKeydownDeps): (e: any) => void {
             stop(e);
             const file = deps.getFile();
             if (file && file.path) deps.openInNewWindows([file.path]);
-        } else if (deps.keymap.is(kb, 'edit.nextBookmark')) { stop(e); deps.jumpBookmark(1); }
+        } else if (deps.keymap.is(kb, 'edit.nextBookmark') && !inMemberTree(e)) { stop(e); deps.jumpBookmark(1); }
         else if (deps.keymap.is(kb, 'edit.bookmarkList')) { stop(e); deps.openBookmarkList(); }
-        else if (deps.keymap.is(kb, 'edit.prevBookmark')) { stop(e); deps.jumpBookmark(-1); }
+        else if (deps.keymap.is(kb, 'edit.prevBookmark') && !inMemberTree(e)) { stop(e); deps.jumpBookmark(-1); }
         else return 'none';
         // 原链这一段的分支都没有 `return;`：命中即停止 else-if，但仍会落到插件快捷键。
         return 'matched';
@@ -240,6 +240,12 @@ export function createGlobalKeydown(deps: GlobalKeydownDeps): (e: any) => void {
     function toggleSidebarViewAndStop(e: any, view: string) {
         stop(e);
         deps.toggleSidebarView(view);
+    }
+
+    // 焦点/目标在附加文件夹成员树里时，F2 / Shift+F2 归成员树（重命名），不能先被全局书签快捷键吃掉。
+    function inMemberTree(e: any): boolean {
+        const target = e && e.target;
+        return !!(target && typeof target === 'object' && typeof target.closest === 'function' && target.closest('.workspace-member-tree'));
     }
 
     // ── 段 4：文件树 ────────────────────────────────────────────────────

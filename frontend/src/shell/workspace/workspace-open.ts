@@ -4,6 +4,7 @@
 // 模块内函数互调直接调；switchRootLight（MB14）留在 main.js，不迁入本模块。
 
 import {createLogger} from '../../core/logger.ts';
+import {workspaceDataRoot} from '../../core/workspace/workspace-profile-path.ts';
 
 const log = createLogger('workspace');
 
@@ -118,6 +119,9 @@ function openFolderWorkspace(dir: string) {
             .catch((e: any) => console.error('lifecycle: 关闭执行失败', e));
     }
     deps.workspaceFolder = dir;
+    // 工作区数据目录预热：草稿目录等同步视图依赖宿主的确认结果。未确认前这些入口
+    // 显示为不可用，所以换根后立刻向宿主要一次（失败只影响入口显示，不阻断打开）。
+    void workspaceDataRoot(deps.backend as any, dir).catch((e: any) => console.warn('workspace-data-root: 预热失败', e));
     // 窗口注册表：本窗口可匹配工作区更新（fire-and-forget；失败由日志吸收）
     syncWindowRegRegistration(dir);
     // 插件 opened：单工作区不走 applyViewRoot，这里显式发；多工作区由 onRootChanged 钩子发
