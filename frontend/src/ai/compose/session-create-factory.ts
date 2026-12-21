@@ -20,6 +20,7 @@
 //      aiWorkspaceKey / aiTextOf / isMultiWorkspace / showNewSessionPicker），不占端口键。
 import {
     isNoWorkspaceSession,
+    isWorkspaceEligibleSession,
     normalizePath as aiNormalizePath,
     workspaceKey as aiWorkspaceKey,
 } from '../session/ai-session-scope.ts';
@@ -98,6 +99,7 @@ export type SessionCreateDomain = {
     newSessionInWorkspace: (group: any) => void;
     requestNewSession: () => void;
     requestNewSessionHere: (anchor?: any) => void;
+    focusStartupWorkspace: (rootIn: any) => boolean;
 };
 
 export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCreateDomain {
@@ -300,11 +302,50 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
         });
     }
 
+    // 多工作区窗口带显式目录启动（OpenDirInNewWindow / CLI 目标）时，让面板聚焦该根自己的会话。
+    // 不能再无条件 followActiveSession：多工作区窗口的 key 为空，活动会话启动时回退到全局值
+    // （别的窗口最后写入的会话），会把新窗口的视图根又改回别的工作区。这里只对齐会话，不换视图根：
+    //   1) 当前会话已属于该根 → 保持；
+    //   2) 该根已有可用会话 → 切到最近一条（视图跟随同根 → 无变化）；
+    //   3) 否则新建一条绑定该根的空会话（不动当前会话、不删任何空会话）。
+    function focusStartupWorkspace(rootIn: any): boolean {
+        if (!isMultiWorkspace()) return false;
+        const root = aiNormalizePath(aiTextOf(rootIn).trim()).replace(/\/+$/, '');
+        const key = aiWorkspaceKey(root);
+        if (!key) return false;
+        const current = currentSession();
+        if (current && !isNoWorkspaceSession(current) && aiWorkspaceKey(sessionWorkspacePath(current)) === key) return true;
+        const pool = (sessionList() || []).filter((item: any) =>
+            isWorkspaceEligibleSession(item) && aiWorkspaceKey(sessionWorkspacePath(item)) === key);
+        if (pool.length) {
+            pool.sort((a: any, b: any) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+            const target = pool[0];
+            if (!current || target.id !== current.id) {
+                Promise.resolve(switchSession(target.id, 'workspace-startup')).catch((e: unknown) => { console.warn('workspace startup switch failed', e); });
+            }
+            revealSession(target.id, target);
+            return true;
+        }
+        const session = createSessionData('', {});
+        session.workspace = root;
+        clearPendingEdit();
+        sessionRegistry.add(session);
+        setActiveSessionId(session.id, 'new-session');
+        saveConfig();
+        loadComposerDraft(session.id, null);
+        persistSessions();
+        logActivity('ai.session', session.id, {op: 'create', title: session.title || ''}, {actor: 'user', source: 'user'});
+        revealSession(session.id, session);
+        syncActiveSessionUI();
+        return true;
+    }
+
     return {
         newNoWorkspaceSession,
         showNewSessionMenu,
         newSessionInWorkspace,
         requestNewSession,
         requestNewSessionHere,
+        focusStartupWorkspace,
     };
 }

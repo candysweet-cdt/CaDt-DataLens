@@ -5,6 +5,10 @@
 // 以 <system-reminder> 落盘（系统提示词保持每轮一致，前缀缓存可整段命中）。
 // 从 ai-panel.js 迁出（提示词组装域收敛，ai-panel 只减不增）；面板闭包状态经 ctx getter 注入。
 import {AI_SCOPES, AI_WRITE_SCOPES, aiTextOf, aiFormatDuration, aiFormatIsoOffset, aiLocalTimeZone} from './ai-constants.ts';
+import {workspaceProfileForScope, workspaceSourceListText, workspaceSourceSignature} from './ai-workspace-sources.ts';
+// 工作区数据目录（.cadt）：外置存储时它不在项目目录内，模型必须知道真实落点，
+// 否则临时产物会写进项目、凭空长出一个 .cadt。
+import {workspaceDataRootState, workspaceDataRootSync} from '../../core/workspace/workspace-profile-path.ts';
 import {escapeXmlText, normalizePersona, personaSegments, PERSONA_GUARD_DATA, styleOf} from './ai-persona.ts';
 import {remindersForPrompt} from '../chat/ai-reminders.ts';
 import {isReadableImagePath} from '../tools/ai-image-encode.ts';
@@ -161,7 +165,11 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
             sessionRoot(session),
         ]);
         // 预算是数值项（上面的 flags 只映射布尔开关），必须单列进 digest：调大 / 调小时稳定区要重算。
-        return contextDigest([base, flags, clampBudgetKb(settings.aiAgentsBudgetKb), personaSig, sessionSig, aiTextOf(catalog)].join('\u0001'));
+        // 源文件夹清单同样进 digest：成员增删或修订号变化后，旧清单不能留在 warm cache 里。
+        const sourceSig = workspaceSourceSignature(workspaceProfileForScope(sessionRoot(session)));
+        // 数据目录位置进 digest：存放位置改了必须重算稳定区，旧的数据目录不能留在缓存里。
+        const dataSig = workspaceDataRootSync(sessionRoot(session)) || '';
+        return contextDigest([base, flags, clampBudgetKb(settings.aiAgentsBudgetKb), personaSig, sessionSig, sourceSig, dataSig, aiTextOf(catalog)].join('\u0001'));
     }
 
     // 会话根（AI 作用域的唯一取根入口）：有面板注入的 ctx.scopeRootOf(session) 时**完全信任它**
@@ -187,12 +195,28 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
                 : full
                     ? 'Full access: you may read and modify files inside and outside the workspace; writes and terminal commands no longer ask for approval. Act strictly on the user\'s intent and avoid destructive changes.'
                     : 'Read-only access: you may list directories, read files, search text, search the web, and read/write persistent memory; do not modify workspace files or run commands.';
+        // 源文件夹清单（多源工作区）：与范围根同一个开关门控——关掉范围根注入时不得
+        // 另行枚举短名。单根工作区没有清单，旧行为逐字不变。
+        const sourceText = (ctx.settings && ctx.settings.aiInjectRoot !== false)
+            ? workspaceSourceListText(workspaceProfileForScope(root))
+            : '';
+        // 外置存储：显式给出工作区数据目录的真实位置。模型据此把临时产物写进数据目录，
+        // 而不是项目目录里的 .cadt。项目内模式不注入这一行（旧行为逐字不变）。
+        const dataRoot = root ? workspaceDataRootSync(root) : '';
+        const externalData = !!dataRoot && workspaceDataRootState(root) === 'app';
+        const dataText = externalData
+            ? 'Workspace data directory: ' + dataRoot + ' — the app\'s private storage for this workspace. '
+                + 'File tools resolve ".cadt/..." paths here. Put temporary files, logs and intermediate output under '
+                + dataRoot + '/tmp/ ; never create a ".cadt" folder inside the project directory.'
+            : '';
         const lines = [
             '<workspace_rules>',
             // 范围根受「不注入范围根」设置门控；<workspace_context> 不再重复同一行（去重：此行为唯一出处）
             ...(ctx.settings && ctx.settings.aiInjectRoot !== false
                 ? ['Scope root: ' + (root ? ctx.aiDisplayRootLabel(root) + ' (tool paths are relative to this root)' : '(no workspace open)')]
                 : []),
+            ...(sourceText ? [sourceText] : []),
+            ...(dataText ? [dataText] : []),
             scopeText + (planMode ? ' (currently in plan mode: read-only exploration, see <plan_mode>)' : ''),
             'Tool rules:',
             full ? '- Path arguments may be absolute; relative paths resolve against the scope root. The app data directory (API keys / session data) is accessible in this tier.' : '- Path arguments are relative to the scope root. Paths outside it need authorization: reads are direct for named paths and already-approved directories, and the auto-approve tier reads them directly; the read-only and ask-every-time tiers ask each time. Writes outside the workspace always show an approval card first in every non-full tier (already-approved files are not asked again). The app data directory (API keys / session data) is refused in the read-only tier and asks for approval in the edit/auto tiers.',
@@ -600,7 +624,10 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         const body = typeof personaText === 'string' ? personaText : undefined;
         const instruction = typeof customInstructions === 'string' ? customInstructions : undefined;
         const payload = JSON.stringify([
-            discussion ? '' : sessionRoot(session), session?.workspace, session?.noWorkspace, session?.sideOf, session?.sideChatMode,
+            discussion ? '' : sessionRoot(session),
+            // 源文件夹清单进授权戳：成员增删或修订号变化后，本轮的可见来源集合已变。
+            discussion ? '' : workspaceSourceSignature(workspaceProfileForScope(sessionRoot(session))),
+            session?.workspace, session?.noWorkspace, session?.sideOf, session?.sideChatMode,
             session?.worktree?.name, session?.worktree?.path, ctx.currentScopeOf(session), !!session?.planMode,
             session?.approvedPaths, session?.readRoots, cfg.approvedPaths, cfg.approvedReadRoots,
             ordinary ? personaRest : persona, body === undefined ? personaText : null,

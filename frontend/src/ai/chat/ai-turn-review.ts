@@ -37,14 +37,8 @@ export function normalizeTurnReviewRef(value: unknown): string {
     return typeof value === 'string' && /^tr-[a-z0-9-]{16,80}$/.test(value) ? value : '';
 }
 
-export function normalizeTurnReviewPolicy(raw: unknown): ReviewPolicy {
-    const rec = raw && typeof raw === 'object' ? raw as Partial<ReviewPolicy> : {};
-    const history = rec.history === true;
-    const quota = (v: unknown, lo: number, hi: number, fallback: number) =>
-        typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.floor(v))) : fallback;
-    // Native capture is opt-in until the long-run performance rollout gate passes.
-    return {capture: rec.capture === true, history, maxTurns: quota(rec.maxTurns, 1, 500, 100), days: quota(rec.days, 1, 365, history ? 30 : 7)};
-}
+import {normalizeTurnReviewPolicy} from '../../core/ai-settings/permissions.ts';
+export {normalizeTurnReviewPolicy} from '../../core/ai-settings/permissions.ts';
 
 function recordOf(value: unknown): Record<string, unknown> | null {
     return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;

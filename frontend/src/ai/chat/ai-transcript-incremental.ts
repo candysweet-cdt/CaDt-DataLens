@@ -336,6 +336,21 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         return null;
     }
 
+    /** 工具卡追加进引用块后通知组体重算高度遮罩（scroll 监听挂在 .ai-step-block-body 上）。 */
+    function notifyStepBlockScroll(node: HostLike): void {
+        let current: HostLike | null = node;
+        for (let depth = 0; depth < 6 && current; depth++) {
+            const cls = ' ' + String(current.className || '') + ' ';
+            if (cls.includes(' ai-step-block-body ')) {
+                if (typeof current.dispatchEvent === 'function' && typeof Event === 'function') {
+                    current.dispatchEvent(new Event('scroll'));
+                }
+                return;
+            }
+            current = (current.parentNode as HostLike) || null;
+        }
+    }
+
     function placeToolCard(host: HostLike, session: SessionLike, wrap: HostLike, messageIndex: number): boolean {
         const state = states.get(host);
         if (!state || state.sessionId !== sessionIdOf(session) || !state.turns.length) return false;
@@ -348,6 +363,7 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
             const chain = lastChainOf(body);
             if (chain) {
                 chain.appendChild(wrap);
+                notifyStepBlockScroll(chain);
             } else {
                 // 末尾是中间回复 / 提问卡：另起一条步骤链，与整轮渲染（ensureBody）的分组口径一致。
                 // 直接 append 到 body 会造出「链外孤卡」，下次重绘又被收进链里——位置会跳一下。

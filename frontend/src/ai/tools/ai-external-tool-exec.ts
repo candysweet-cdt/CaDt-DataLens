@@ -19,6 +19,7 @@
 // 落留痕——那两条都在宿主侧实现，模块不碰留痕容器本身。
 
 import {matchCommandRule} from '../security/ai-command-rules.ts';
+import {workspaceDataContainer} from '../../core/workspace/workspace-profile-path.ts';
 import {decidePermission} from '../security/ai-permissions.ts';
 import {toolErrorText} from '../chat/ai-tool-failure-guard.ts';
 import {externalAvailableBackends, externalBackendPublicName} from './ai-external-tools.ts';
@@ -371,6 +372,10 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
             sessionId: session && session.id ? session.id : '',
             origin: PLUGIN_CTX_ORIGINS.tool,
         }), {
+            // 外置存储时把工作区数据容器一并交给执行侧：宿主解析后注入，模型给的值会被覆盖，
+            // 且该字段不会发给远端工具（与 workspace 同待遇）。只在这里加——插件 ctx 基座的
+            // 「恒有四键」契约（plugin / workspace / sessionId / origin）不动。
+            dataContainer: workspaceDataContainer(sessionScopeRoot(session) || ''),
             scope,
             signal: ctx && ctx.signal,
             // 只有长任务工具拿得到：普通工具给 undefined，避免「以为提示发出去了」。
@@ -459,6 +464,8 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         delete out.model;
         // model / timeoutMs / workspace 都是执行侧调度参数，绝不发给远端 MCP 工具。
         delete out.timeoutMs;
+        // dataContainer 是执行侧调度参数（宿主解析的数据容器），绝不由模型指定。
+        delete out.dataContainer;
         for (const [from, to] of Object.entries(backend && backend.rename || {})) {
             if (Object.prototype.hasOwnProperty.call(out, from)) {
                 out[String(to)] = out[from];

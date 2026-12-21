@@ -10,7 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {createAITranscriptBlocks, processItemKind} from '../../../src/ai/chat/ai-transcript-blocks.ts';
+import {createAITranscriptBlocks, processItemKind, resolveStepBlockScrollMask} from '../../../src/ai/chat/ai-transcript-blocks.ts';
 
 // ---------- 最小假 DOM ----------
 // 假元素只实现本模块用到的那一小撮 API（append / classList / dataset / listeners…），
@@ -704,6 +704,14 @@ test('引用块独立折叠：每组自带摘要头与开合状态，默认收�
     assert.equal(done.blocks[1].children[0].getAttribute('aria-expanded'), 'false');
     assert.equal(done.blocks[0].classList.contains('collapsed'), false, '手动展开的前组不被完成态改掉');
 }));
+
+test('引用块滚动遮罩：未溢出 none；可上滚 top、可下滚 bottom、中间 both', () => {
+    assert.equal(resolveStepBlockScrollMask(300, 200, 0), 'none', '内容未溢出');
+    assert.equal(resolveStepBlockScrollMask(300, 900, 0), 'bottom', '顶部起始只能向下滚');
+    assert.equal(resolveStepBlockScrollMask(300, 900, 300), 'both', '滚动到中间两侧都可滚');
+    assert.equal(resolveStepBlockScrollMask(300, 900, 600), 'top', '滚到底部只能向上滚');
+    assert.equal(resolveStepBlockScrollMask(0, 0, 0), 'none', '折叠隐藏时不显示遮罩');
+});
 
 test('中间回复的思考拆进所属引用块，正文在链外且不重复渲染思考', withDom(async () => {
     const host = fakeEl();

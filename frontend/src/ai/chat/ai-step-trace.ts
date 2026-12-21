@@ -87,7 +87,7 @@ const SAFE_COMMAND_PROGRAMS = new Set([
     'node', 'npm', 'npx', 'pnpm', 'yarn', 'bun', 'deno', 'corepack', 'tsc', 'tsx',
     'vite', 'vitest', 'jest', 'eslint', 'prettier', 'esbuild', 'rollup', 'webpack', 'turbo', 'nx',
     // Go / Wails
-    'go', 'gofmt', 'wails', 'wails3',
+    'go', 'gofmt', 'wails', 'wails3', 'cadt',
     // Python
     'python', 'python3', 'pip', 'pip3', 'pipx', 'uv', 'poetry', 'pytest', 'ruff', 'mypy',
     // JVM / .NET / C / C++ / Rust

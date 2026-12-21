@@ -2,6 +2,8 @@
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // 依赖（opts 常量、const Map、面板函数）均引用稳定，经 ctx 注入。
 import {isSnapshot} from '../tools/isolation-provider.ts';
+// 附加目录成员的限定名（api::src/x.json）：变更列表显示它，真实路径仍由 path 承载。
+import {workspaceMemberLabel} from '../core/ai-workspace-paths.ts';
 import {normalizeTurnReviewRef, parseTurnReviewResult, type TurnReviewBridge} from './ai-turn-review.ts';
 import {formatTurnReviewFile, groupConfirmedReview} from './ai-turn-review-view.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
@@ -79,6 +81,23 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
     const flash = ctx.flash;
     function inSnapshot(session: SessionLike | null) { return isSnapshot(session?.worktree); }
 
+    // 变更记录的显示名：附加目录成员显示限定名（api::src/x.json）；主目录与工作区外保持旧显示。
+    function changeLabel(change: any, session: SessionLike | null): string {
+        const abs = String((change && change.path) || '');
+        if (!abs) return '';
+        const root = (scopeRootOf && scopeRootOf(session)) || getScopeRoot();
+        return workspaceMemberLabel(root, abs) || '';
+    }
+
+    // 改动是否落在**主目录审阅范围**内：附加目录的改动没有主目录的 Git 基线，
+    // 首版不提供跨根差异审阅与撤销——不能显示成「可审阅 / 可撤销」。
+    function insideReviewRoot(session: SessionLike | null, path: string): boolean {
+        const root = String(((scopeRootOf && scopeRootOf(session)) || getScopeRoot() || '').replace(/\\/g, '/').replace(/[\\/]+$/, '').toLowerCase());
+        const target = String(path || '').replace(/\\/g, '/').toLowerCase();
+        if (!root || !target) return false;
+        return target === root || target.startsWith(root + '/');
+    }
+
     function updateChangesUI() {
         if (!el.changesBtn) return;
         const session = currentSession();
@@ -109,7 +128,8 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
             row.className = 'ai-change-row';
             const path = document.createElement('span');
             path.className = 'ai-change-path';
-            path.textContent = change.relPath || change.path;
+            path.textContent = changeLabel(change, session) || change.relPath || change.path;
+            path.dataset.tip = change.path || '';
             const stat = document.createElement('span');
             stat.className = 'ai-change-stat';
             const add = document.createElement('span');
@@ -240,9 +260,13 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         heading.append(title, stat);
         const actions = document.createElement('div');
         actions.className = 'ai-changes-card-actions';
+        // 全部改动都在附加目录时：首版没有跨根差异审阅/撤销，不能显示成可审阅的按钮
+        const crossRootOnly = !isTurnReview && changes.length > 0 &&
+            changes.every((file: any) => !insideReviewRoot(session, file.path));
         const reviewBtn = createButton({
             variant:'primary', className:'ai-changes-card-review',
-            label:isTurnReview ? '审阅本轮差异' : inSnapshot(session) ? '查看已记录的文件' : '查看当前 Git 差异',
+            label:isTurnReview ? '审阅本轮差异' : inSnapshot(session) ? '查看已记录的文件'
+                : (crossRootOnly ? '附加目录改动 · 不在主目录审阅范围' : '查看当前 Git 差异'),
         });
         reviewBtn.addEventListener('click', () => {
             if (isTurnReview) void renderTrackedReview(card, session, reviewTurn);
@@ -264,8 +288,9 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
             row.className = 'ai-changes-card-row';
             const name = document.createElement('span');
             name.className = 'ai-changes-card-path';
-            name.textContent = file.relPath;
-            name.dataset.tip = file.relPath;
+            const fileLabel = changeLabel(file, session) || file.relPath;
+            name.textContent = fileLabel;
+            name.dataset.tip = fileLabel;
             const nums = document.createElement('span');
             nums.className = 'ai-changes-card-nums';
             const fAdd = document.createElement('span');
@@ -401,8 +426,12 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         const blocks: any[] = [];
         const notes: string[] = ['以下比较的是当前文件与 Git 基线，不是本轮完整变更。'];
         for (const file of limited) {
-            const label = file.relPath + '  （+' + file.added + ' −' + file.removed + '）';
+            const label = (changeLabel(file, session) || file.relPath) + '  （+' + file.added + ' −' + file.removed + '）';
             let body = '';
+            if (!insideReviewRoot(session, file.path)) {
+                notes.push(label + '：本次修改不在主目录审阅范围内（附加目录的改动没有主目录的 Git 基线，首版不提供跨根差异审阅与撤销）');
+                continue;
+            }
             try {
                 const result = root && backend.GitDiffFor
                     ? (await backend.GitDiffFor(root, file.relPath)) as GitDiffLike | null

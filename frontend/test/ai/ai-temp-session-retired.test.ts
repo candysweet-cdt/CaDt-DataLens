@@ -40,6 +40,6 @@ test('历史 meta.temp 档案的读边界隐藏仍在（两处 + 计划索引跳
     assert.match(disk, /!includeTemp && meta\.temp === true/, '磁盘读盘隐藏历史 temp 档案');
     const persistence = readFileSync(join(srcRoot, 'ai/session/ai-session-persistence.ts'), 'utf8');
     assert.match(persistence, /if \(item && typeof item === 'object' && item\.temp === true\) return;/, 'legacy 旧缓存过滤历史 temp 档案');
-    const cleanup = readFileSync(join(srcRoot, 'ai/core/plan-cleanup.ts'), 'utf8');
+    const cleanup = readFileSync(join(srcRoot, 'core/settings/plan-cleanup.ts'), 'utf8');
     assert.match(cleanup, /if \(src\.temp === true\) continue;/, '计划索引跳过历史 temp 档案');
 });

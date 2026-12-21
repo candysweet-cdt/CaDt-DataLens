@@ -238,6 +238,8 @@ export type AITakeoverDeps = {
     positionOverlays: () => void;
     /** 项目级命令授权规则文件路径；空串 = 没有项目规则文件。 */
     projectRulesPath: () => string;
+    /** 当前会话是否有项目作用域（与规则文件路径无关：数据目录未确认时作用域仍在）。 */
+    hasProjectScope: () => boolean;
     scrollToBottom: (smooth?: boolean) => void;
     setApprovalTakeoverCollapsed: (collapsed: boolean) => void;
     setApprovalTakeoverKey: (key: string) => void;
@@ -318,6 +320,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     const currentSystemTakeoverEntry = ctx.currentSystemTakeoverEntry;
     const systemTakeoverHost = ctx.systemTakeoverHost;
     const projectRulesPath = ctx.projectRulesPath;
+    const hasProjectScope = ctx.hasProjectScope;
     const scrollToBottom = ctx.scrollToBottom;
     const setScope = ctx.setScope;
     const streamOf = ctx.streamOf;
@@ -658,7 +661,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             alwaysBox.type = 'checkbox';
             alwaysLabel.append(alwaysBox, document.createTextNode(' 总是允许' + noun));
             options.append(sessionLabel, alwaysLabel);
-            if (projectRulesPath()) {
+            if (hasProjectScope()) {
                 const projectLabel = document.createElement('label');
                 projectFileBox = document.createElement('input');
                 projectFileBox.type = 'checkbox';
@@ -695,7 +698,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
                 familyBox.dataset.aiCommandRemember = 'family';
                 familyLabel.append(familyBox, document.createTextNode(' 本会话允许同类命令（' + commandFamily.signature + '）'));
                 options.appendChild(familyLabel);
-                if (projectRulesPath()) {
+                if (hasProjectScope()) {
                     const projectLabel = document.createElement('label');
                     projectFamilyBox = document.createElement('input');
                     projectFamilyBox.type = 'checkbox';

@@ -147,9 +147,9 @@ export function regexHintFor(query: any, regex: any) {
  * count:   每文件命中数。
  */
 // 把每条命中渲染成一组行（content 模式含前后文）。返回 string[]，每组是一条完整命中。
-function hitGroups(hits: any, rootNorm: any) {
+function hitGroups(hits: any, rootNorm: any, pathPrefix = '') {
     return hits.map((hit: any) => {
-        const group = [relativeToRoot(hit.path, rootNorm) + ':' + hit.line + ': ' + textOf(hit.preview)];
+        const group = [pathPrefix + relativeToRoot(hit.path, rootNorm) + ':' + hit.line + ': ' + textOf(hit.preview)];
         for (const ctx of hit.before || []) group.push('    ' + ctx.line + '- ' + textOf(ctx.text));
         for (const ctx of hit.after || []) group.push('    ' + ctx.line + '+ ' + textOf(ctx.text));
         return group;
@@ -207,6 +207,9 @@ function pagingNote(result: any, shown: any, offset: any, {hasBudgetDrop = false
 
 export function formatSearchAnswer(result: any, opts: any = {}, meta: any = {}) {
     const rootNorm = textOf(meta.rootNorm);
+    // 限定路径前缀：多源工作区里结果路径要拼回限定名（api::src/x.json）才能被模型直接回填。
+    // 空串（单根工作区 / 非成员路径）→ 逐字保持旧形态。
+    const pathPrefix = textOf(meta.pathPrefix);
     const start = textOf(meta.start);
     const scopeNote = textOf(meta.scopeNote);
     const filterNote = textOf(meta.filterNote);
@@ -228,19 +231,19 @@ export function formatSearchAnswer(result: any, opts: any = {}, meta: any = {}) 
     let groups: any[] = [];
     if (mode === 'files') {
         const files = (result && result.fileList) || [];
-        const budgeted = budgetGroups(files.map((path: any) => [relativeToRoot(path, rootNorm)]), budget);
+        const budgeted = budgetGroups(files.map((path: any) => [pathPrefix + relativeToRoot(path, rootNorm)]), budget);
         dropped = budgeted.dropped;
         groups = budgeted.groups;
         shown = groups.length;
     } else if (mode === 'count') {
         const counts = (result && result.counts) || [];
-        const budgeted = budgetGroups(counts.map((item: any) => [relativeToRoot(item.path, rootNorm) + ': ' + item.count]), budget);
+        const budgeted = budgetGroups(counts.map((item: any) => [pathPrefix + relativeToRoot(item.path, rootNorm) + ': ' + item.count]), budget);
         dropped = budgeted.dropped;
         groups = budgeted.groups;
         shown = groups.length;
     } else {
         const hits = (result && result.hits) || [];
-        const budgeted = budgetGroups(hitGroups(hits, rootNorm), budget);
+        const budgeted = budgetGroups(hitGroups(hits, rootNorm, pathPrefix), budget);
         dropped = budgeted.dropped;
         groups = budgeted.groups;
         shown = groups.length;

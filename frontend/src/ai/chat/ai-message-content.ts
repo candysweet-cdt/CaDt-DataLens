@@ -15,7 +15,7 @@ export type AIMessageContentDeps = {
     images: Pick<AIImageViewDeps, 'sessions' | 'readRootsOf' | 'approvedReadRoots'> & {
         backend: AIImageViewDeps['backend'] & ReturnType<Files['backend']>;
     };
-    files: Pick<Files, 'getWorkspaceContext' | 'aiResolveScopePath'>;
+    files: Pick<Files, 'getWorkspaceContext' | 'aiResolveScopePath' | 'scopeRootOf'>;
     preview: Omit<Preview, 'backend'>;
     documents: Pick<Attachments, 'openAttachmentDoc' | 'openTargets'>;
     cards: Omit<Message, 'renderAppMessage' | 'appendUserImages' | 'appendUserVideos' | 'appendUserAttachmentCards'>;

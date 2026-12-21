@@ -12,6 +12,7 @@
 import {AI_BUILTIN_SKILLS} from '../core/ai-constants.ts';
 // C 类纯函数：路径拼接（依赖倒置 R1）。
 import {aiJoinPath} from '../core/ai-path.ts';
+import {workspaceDataRoot} from '../../core/workspace/workspace-profile-path.ts';
 import {workspaceKey as aiWorkspaceKey, normalizePath as aiNormalizePath} from '../session/ai-session-scope.ts';
 
 export type AISkillScanDeps = {
@@ -98,7 +99,8 @@ export function createAISkillScan(deps: AISkillScanDeps) {
         const dirs = [];
         const project = deps.session.projectRoot(sessionOverride || deps.session.current());
         if (project) {
-            dirs.push({source: 'workspace', dir: aiNormalizePath(aiJoinPath(project, '.cadt/skills')), rank: AI_SKILL_RANKS.workspace});
+            const dataRoot = await workspaceDataRoot(deps.backend, project);
+            dirs.push({source: 'workspace', dir: aiNormalizePath(aiJoinPath(dataRoot, 'skills')), rank: AI_SKILL_RANKS.workspace});
             dirs.push({source: 'workspace-agents', dir: aiNormalizePath(aiJoinPath(project, '.agents/skills')), rank: AI_SKILL_RANKS.workspaceAgents});
         }
         const app = aiNormalizePath(await deps.dirs.app());

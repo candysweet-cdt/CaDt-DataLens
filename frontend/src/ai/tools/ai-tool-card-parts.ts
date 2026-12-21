@@ -6,12 +6,14 @@ import {desktopApprovalNote} from '../desktop/app-approval.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/render/widget.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
+import {workspaceDataSubPath} from '../../core/workspace/workspace-profile-path.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
 import {diffNoDigits} from '../chat/ai-diff-view.ts';
 import {agentLevelText} from '../group/ai-team-model.ts';
 import {formatCommandDuration} from './ai-terminal-tools.ts';
 import {answerThinkingDefaultCollapsed} from '../chat/ai-always-collapse.ts';
 import {CONTINUATION_PROMPT, truncatedNotice} from '../chat/ai-truncation.ts';
+import {isolationPrefixHint, worktreeModelPrefix} from './ai-worktree.ts';
 
 // ── 本文件内容 ──
 // 从宿主文件机器筛选外提：不碰任何可变状态、不调用其他工厂内函数。
@@ -60,7 +62,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
             flash('当前环境不支持另存为', true);
             return;
         }
-        const dir = root.replace(/[\\/]+$/, '') + '/.cadt/answers';
+        const dir = await workspaceDataSubPath(backend, root, 'answers');
         const suffix = globalThis.crypto?.randomUUID?.() || (++widgetSaveSeq).toString(36);
         const path = dir + '/card-' + Date.now().toString(36) + '-' + suffix + '.' + (payload.ext || 'html');
         await backend.AIEnsureDir(dir);
@@ -667,10 +669,16 @@ export function planApprovalInstruction(inWorktree: any, session: any) {
     const base = '计划已批准，请立即按你通过 submit_plan 提交的计划开始执行，不要重复计划内容。' +
         '计划模式已随批准自动退出，不要再调用 plan_mode。';
     if (!inWorktree) return base;
-    const name = (session && session.worktree && session.worktree.name) || '';
-    const prefix = name ? '.cadt/worktree/' + name + '/' : '.cadt/worktree/<slug>/';
+    const wt = (session && session.worktree) || null;
+    const name = (wt && wt.name) || '';
+    // 隔离区的真实位置：外置模式（工作区数据存应用数据目录）下隔离区不在主根里，
+    // 相对写法会落到主根——那时提示必须给绝对路径。
+    const prefix = (wt && wt.path)
+        ? worktreeModelPrefix(wt, (session && session.workspace) || '') + '/'
+        : (name ? '.cadt/worktree/' + name + '/' : '.cadt/worktree/<slug>/');
+    const hint = (wt && wt.path) ? isolationPrefixHint(prefix.replace(/\/$/, '')) : '（相对范围根）';
     return base + '\n\n' +
-        '本次已按你的选择先创建隔离工作区：所有文件改动写到 ' + prefix + '（相对范围根），不要改主根同名文件；' +
+        '本次已按你的选择先创建隔离工作区：所有文件改动写到 ' + prefix + hint + '，不要改主根同名文件；' +
         '隔离期间主根只读，回灌只能在完成后经 worktree_manage(action=export) 生成补丁交用户审阅。' +
         'run_command / background_command 未显式传 cwd 时默认在隔离区里执行。';
 }

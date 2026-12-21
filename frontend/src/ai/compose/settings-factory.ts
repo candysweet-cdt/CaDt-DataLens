@@ -215,6 +215,8 @@ export type SettingsDomain = {
     addCommandApprovalRule: any;
     matchCommandApproval: any;
     projectRulesPath: any;
+    /** 当前会话是否有项目作用域（与规则文件路径无关）。 */
+    hasProjectScope: any;
     ensureProjectRules: any;
     refreshChatSettings: any;
     refreshMemoryPath: any;
@@ -516,6 +518,7 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         addCommandApprovalRule: (...args: any[]) => settingsDialog.addCommandApprovalRule(...args),
         matchCommandApproval: (...args: any[]) => settingsDialog.matchCommandApproval(...args),
         projectRulesPath: (...args: any[]) => settingsDialog.projectRulesPath(...args),
+        hasProjectScope: (...args: any[]) => settingsDialog.hasProjectScope(...args),
         ensureProjectRules: (...args: any[]) => settingsDialog.ensureProjectRules(...args),
         refreshChatSettings: (...args: any[]) => settingsDialog.refreshChatSettings(...args),
         refreshMemoryPath: (...args: any[]) => settingsDialog.refreshMemoryPath(...args),

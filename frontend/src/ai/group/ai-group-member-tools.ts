@@ -13,13 +13,31 @@
 //   ③ **应用数据目录额外拦截**（memberAppDataDeny）：扫描类工具多一层「起点包含 appDir」判定；
 //   ④ 任何异常都转成文案返回（成员工具失败不能让整轮讨论崩掉）。
 
+import type {GroupWorkspaceBinding} from '../tools/ai-file-tools.ts';
+import {workspaceProfileForPath} from '../../core/workspace/workspace-profile-registry.ts';
+import {workspaceScanPrefix} from '../core/ai-workspace-paths.ts';
+
 type BackendLike = any;
+
+/**
+ * 群聊自己的限定路径绑定：只按群 meta 绑定的工作区路径去找已发布配置，
+ * 不读取前台窗口 / 当前面板根（避免群成员借用前台权限）。
+ * 没有多源配置快照 → null（限定路径明确拒绝，普通相对路径保持旧行为）。
+ */
+function groupWorkspaceBinding(root: string): GroupWorkspaceBinding | null {
+    const profile = workspaceProfileForPath(root);
+    if (!profile || profile.roots.length < 2) return null;
+    return {
+        profile,
+        allowedAliases: profile.roots.map((item) => String(item.alias || '').trim()).filter(Boolean),
+    };
+}
 
 export type AIGroupMemberToolsDeps = {
     /** 后端（惰性取：面板构造期可能还没注入）。 */
     backend: () => BackendLike;
     /** 把相对路径解析进群工作区；越界返回 {ok:false, error}。 */
-    resolveWithinRoot: (root: string, rel: string) => {ok: boolean; path?: string; error?: string};
+    resolveWithinRoot: (root: string, rel: string, binding?: GroupWorkspaceBinding | null) => {ok: boolean; path?: string; error?: string};
     /**
      * 应用数据目录的准入判定（返回 {verdict}）。群成员一律按只读档且**没有审批通道**，
      * 敏感路径确定性拒绝——否则群工作区若是用户主目录，成员模型能绕过主会话的档位闸
@@ -64,9 +82,10 @@ export function createAIGroupMemberTools(deps: AIGroupMemberToolsDeps) {
         }
         const aiText = (v: any) => String(v == null ? '' : v);
         const backend = deps.backend() || {};
+        const binding = groupWorkspaceBinding(workspace);
         try {
             if (name === 'read_file') {
-                const resolved = deps.resolveWithinRoot(workspace, aiText(input.path));
+                const resolved = deps.resolveWithinRoot(workspace, aiText(input.path), binding);
                 if (!resolved.ok) return resolved.error;
                 const appDeny = await memberAppDataDeny(resolved.path as string);
                 if (appDeny) return appDeny;
@@ -91,7 +110,7 @@ export function createAIGroupMemberTools(deps: AIGroupMemberToolsDeps) {
             if (name === 'list_dir') {
                 const rel = aiText(input.path).trim() || '.';
                 const depth = Math.max(1, Math.min(8, Math.round(Number(input.depth) || 1)));
-                const resolved = deps.resolveWithinRoot(workspace, rel);
+                const resolved = deps.resolveWithinRoot(workspace, rel, binding);
                 if (!resolved.ok) return resolved.error;
                 const appDeny = await memberAppDataDeny(resolved.path as string, depth > 1 ? {scanRoot: true} : undefined);
                 if (appDeny) return appDeny;
@@ -121,7 +140,7 @@ export function createAIGroupMemberTools(deps: AIGroupMemberToolsDeps) {
                 const query = aiText(input.query).trim();
                 if (!query) return '搜索内容为空';
                 const start = aiText(input.path).trim();
-                const resolved = deps.resolveWithinRoot(workspace, start || '.');
+                const resolved = deps.resolveWithinRoot(workspace, start || '.', binding);
                 if (!resolved.ok) return resolved.error;
                 const appDeny = await memberAppDataDeny(resolved.path as string, {scanRoot: true});
                 if (appDeny) return appDeny;
@@ -152,10 +171,13 @@ export function createAIGroupMemberTools(deps: AIGroupMemberToolsDeps) {
                 const rootNorm = deps.normalizePath(root).replace(/\/+$/, '');
                 const filtered = deps.filterSearchResult(result, opts.pattern, rootNorm, deps.globMatchPath);
                 if (!opts.pattern) filtered.note = '';
+                // 多源工作区：结果路径拼回限定名（api::src/x.json），成员模型才能直接回填其它工具。
+                const pathPrefix = binding ? workspaceScanPrefix(workspace, root) : '';
                 return deps.formatSearchAnswer(filtered.result, opts, {
                     rootNorm,
                     start,
                     query,
+                    pathPrefix,
                     filterNote: filtered.note,
                     scopeNote: start ? '搜索起点：' + start + '（路径相对该起点）' : '',
                 });
@@ -165,7 +187,7 @@ export function createAIGroupMemberTools(deps: AIGroupMemberToolsDeps) {
                 if (!pattern) return 'pattern 不能为空（如 *.md、正文/第00*.md）';
                 if (!backend.FindFiles) return '当前版本不支持文件发现（请重新构建或更新应用）';
                 const start = aiText(input.path).trim();
-                const resolved = deps.resolveWithinRoot(workspace, start || '.');
+                const resolved = deps.resolveWithinRoot(workspace, start || '.', binding);
                 if (!resolved.ok) return resolved.error;
                 const appDeny = await memberAppDataDeny(resolved.path as string, {scanRoot: true});
                 if (appDeny) return appDeny;
@@ -175,9 +197,11 @@ export function createAIGroupMemberTools(deps: AIGroupMemberToolsDeps) {
                 if (!files.length) {
                     return '没有匹配的文件：' + pattern + '；可放宽 pattern，或先用 list_dir 确认目录。';
                 }
+                const pathPrefix = binding ? workspaceScanPrefix(workspace, resolved.path as string) : '';
                 const head = '匹配 ' + files.length + ' 个文件（pattern: ' + pattern +
-                    (start ? '，起点：' + start : '') + '；以下路径相对该起点：';
-                const lines = files.map((file: any) => file.path + (file.size ? '  ' + deps.humanSizeBytes(file.size) : ''));
+                    (start ? '，起点：' + start : '') +
+                    (pathPrefix ? '；以下为可回填的限定路径（可直接交给其它工具）' : '；以下路径相对该起点') + '：';
+                const lines = files.map((file: any) => pathPrefix + file.path + (file.size ? '  ' + deps.humanSizeBytes(file.size) : ''));
                 if (result && result.truncated) lines.push('…（结果已截断：缩小 pattern 或用 path 限定目录）');
                 return head + '\n' + lines.join('\n');
             }

@@ -18,6 +18,7 @@ import {createAIBgJobs} from './ai-bg-jobs.ts';
 import {createAITeamView} from '../group/ai-team-view.ts';
 import {agentTreeText} from '../group/ai-team-model.ts';
 import {createAgentIsolation, isSnapshot, snapshotMeta} from '../tools/isolation-provider.ts';
+import {addReadRoot} from '../security/ai-read-roots.ts';
 import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
 import {aiClampInt, aiNowId, aiTextOf, AI_COMPACT_SYSTEM_PROMPT, AI_SCOPES, AI_SUB_ROUNDS_WARN_EVERY} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
@@ -856,6 +857,11 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const commandOn = !!(caps && caps.execution && caps.execution.command === 'sandboxed');
         const allow = new Set(caps && caps.tools && Array.isArray(caps.tools.allow) ? caps.tools.allow : []);
         const canWriteFiles = allow.has('write_file') || allow.has('edit_file');
+        // 隔离区（worktree）的真实位置：能力快照的 writableRoots 就是本次隔离目录（派单时定死）。
+        // 外置模式（工作区数据存应用数据目录）下隔离区不在主根里——提示必须给真实路径，
+        // 相对写法会落到主根，等于没隔离。
+        const isoRoot = hasWorktree && Array.isArray(fs.writableRoots) ? (fs.writableRoots[0] || '') : '';
+        const isoPrefix = isoRoot ? isoRoot + '/' : '.cadt/worktree/<slug>/';
         // 开场白按实际工具面选（见上方三套头部常量的注释）：写工具在 → WRITE / FULL；
         // 没有写工具 → READONLY（命令段措辞随 execution.command 联动）。
         let text;
@@ -880,7 +886,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 + '要向上汇报请写在最终结论里，主代理会收到。';
         }
         if (hasWorktree) {
-            text += '\n你有一个隔离工作区（目录快照或 Git worktree）作为草稿工作区：所有文件改动写到 .cadt/worktree/<slug>/…（相对范围根，路径见派单信息），写操作自动应用（隔离区即审批边界）。'
+            text += '\n你有一个隔离工作区（目录快照或 Git worktree）作为草稿工作区：所有文件改动写到 ' + isoPrefix + '…（隔离区的真实路径，可能不在主根内），写操作自动应用（隔离区即审批边界）。'
                 + '\n不要执行 Git 初始化、提交或绕过隔离直接写主目录；完成后在结论里列出你改动的文件清单，由主代理决定是否导出补丁回灌主根。';
         }
         if (commandOn) {
@@ -888,7 +894,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             // ls / grep / sed 然后一头撞死。命令边界来自快照 fs.mode（§5.4）。
             text += '\n你可以用 run_command 验证结论（跑测试、git log、查版本、看构建是否还过）。命令在 OS 沙箱里执行：'
                 + (hasWorktree
-                    ? '写效应只允许落在你的隔离 worktree（.cadt/worktree/<slug>/）内'
+                    ? '写效应只允许落在你的隔离 worktree（' + isoPrefix + '）内'
                     : '写效应只允许落在本次任务的工作区根内')
                 + '，其余写入由系统拒绝。'
                 + '\n**沙箱里的 shell 是 PowerShell，不是 bash**：用 PowerShell 语法（Get-ChildItem / Select-String / Test-Path），不要用 ls / grep / sed / awk；git、go、npm 等外部命令本身不受影响。'
@@ -1323,8 +1329,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             throw new Error('子代理能力合成失败：' + (((e as Error)?.message) || e));
         }
         // 隔离 worktree（spawn isolation='worktree'）：给子代理一份独立草稿区，写效应圈定在
-        // .cadt/worktree/<slug>/ 内。创建失败让 spawn 直接报错——静默降级会让子代理把改动
-        // 写进主根，违背隔离承诺。label 用子代理名（Go 侧 slugify + sub.id 尾段保证唯一）。
+        // 本次隔离目录内（项目模式 = <主根>/.cadt/worktree/<slug>/；工作区数据外置时 =
+        // <数据根>/worktree/<slug>/，不在主根内）。创建失败让 spawn 直接报错——静默降级会让
+        // 子代理把改动写进主根，违背隔离承诺。label 用子代理名（Go 侧 slugify + sub.id 尾段保证唯一）。
         // getScopeRoot 读工厂闭包（工具 ctx 没有它，见上方遮蔽注释）。
         if (String(aiTextOf(input && input.isolation)).trim() === 'worktree') {
             try {
@@ -1334,6 +1341,12 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 throw new Error('创建子代理隔离 worktree 失败：' + (((e as Error)?.message) || e));
             }
             sub.session.worktree = sub.worktree;
+            // 隔离区读根登记：外置模式下隔离区在应用数据目录内，读侧的应用数据敏感性闸会把它
+            // 当成敏感路径（子代理没有审批通道 → 连自己的草稿都读不到）。登记成会话读根，
+            // 范围只限这一个目录，不扩大到整个应用数据目录。
+            if (sub.worktree && sub.worktree.path) {
+                sub.session.readRoots = addReadRoot(sub.session.readRoots, sub.worktree.path);
+            }
         }
         // 能力快照合成（§3 / §10.3）：preset × 派单参数 × 父级约束在派单时一次算死，运行期
         // 不可变（deep freeze）、续跑不能扩大。相对可写根在这里相对会话工作区解析为绝对路径

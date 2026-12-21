@@ -203,6 +203,20 @@ test('引用块之间独立可折叠（对齐 ZCode 连续摘要组）：独立�
         '步骤组收起时摘要头箭头应转向');
 });
 
+test('引用块滚动：组体有高度上限与内部滚动，边缘按 scroll-mask 淡出', () => {
+    const css = read('src/styles/ai.css');
+    assert.match(css,
+        /\.ai-tool-chain-quote \.ai-step-block-body \{[\s\S]{0,400}max-height: calc\(16lh \+ 120px\);[\s\S]{0,200}overflow-y: auto;/,
+        '引用块组体必须有高度上限并内部滚动（对齐 ZCode 连续摘要组）');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-step-block-body \{[\s\S]{0,400}overscroll-behavior: contain;/,
+        '组内滚动到边界不应带动整条消息滚动');
+    for (const mode of ['top', 'bottom', 'both']) {
+        assert.match(css,
+            new RegExp(`\\.ai-tool-chain-quote \\.ai-step-block-body\\[data-scroll-mask="${mode}"\\] \\{\\s*-webkit-mask-image: linear-gradient\\(to bottom,[^;]+;\\s*mask-image: linear-gradient\\(to bottom,[^;]+;`),
+            `缺少滚动淡出遮罩 ${mode}`);
+    }
+});
+
 // ---- 引用块流式思考：等待占位不进引用块 + 单行跑马灯 ----
 
 test('等待模型响应占位：未收到思考 token 时在引用块下隐藏（交给底部流式状态条）', () => {

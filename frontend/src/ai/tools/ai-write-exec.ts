@@ -19,6 +19,8 @@
 import type {SessionLike} from '../session/ai-session-normalize.ts';
 import type {AIPathFn} from '../core/ai-contract-types.ts';
 import {aiPathDir} from '../core/ai-path.ts';
+// 附加目录成员的限定名（api::src/x.json）：写侧回执与审批卡显示它，真实目标仍由 path 承载。
+import {workspaceMemberLabel} from '../core/ai-workspace-paths.ts';
 import type {
     decidePermission as decidePermissionFn,
     evaluatePermissionRules as evaluateRulesFn,
@@ -147,6 +149,9 @@ export function createAIWriteExec(deps: AIWriteExecDeps) {
         }
         const relRaw = deps.relPathOf(deps.scopeRootOf(session), info.path);
         const rel = deps.ruleSubject(relRaw);
+        // 显示用名字：附加目录成员显示限定名（api::src/x.json），主目录与工作区外保持旧显示。
+        // **规则主体仍用 relRaw**（授权口径不变：限定路径不扩大任何规则的匹配面）。
+        const shownPath = workspaceMemberLabel(deps.scopeRootOf(session), info.path) || info.relPath;
         // 主会话隔离写闸：隔离区开启期间主根只读（全档生效，含完全权限）——回灌只能走
         // worktree_manage(export) 的补丁审批卡。否则导出预检冲突时模型会「直接改主根对齐」
         // 把未审阅内容写进主根（真机）。/init 是应用代发的用户动作，不在此列。
@@ -234,7 +239,7 @@ export function createAIWriteExec(deps: AIWriteExecDeps) {
                 state: 'approved',
                 tool: info.tool,
                 path: info.path,
-                relPath: info.relPath,
+                relPath: shownPath,
                 added: info.added,
                 removed: info.removed,
                 newFile: info.newFile,
@@ -316,7 +321,7 @@ export function createAIWriteExec(deps: AIWriteExecDeps) {
         }
         deps.recordChange(session, info);
         deps.notifyFileChanged(info.path);
-        return '已应用更改：' + info.relPath + '（+' + info.added + ' −' + info.removed + '）';
+        return '已应用更改：' + shownPath + '（+' + info.added + ' −' + info.removed + '）';
     }
 
     return {applyWorkspaceWrite};

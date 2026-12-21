@@ -52,7 +52,7 @@ export type AIInputTakeoverDeps = {
     sessions: SessionAccess & Pick<Takeover, 'compactOf' | 'currentScopeOf' | 'persistSessions' | 'setScope' | 'streamOf'>;
     approvals: ReturnType<typeof createApprovalWorkflow>['takeover'];
     decisions: Pick<Takeover, 'decideApproval' | 'decideEnvCreation' | 'toolMeta' | 'notifyWaiting'>;
-    plans: Pick<Takeover, 'openPlan' | 'projectRulesPath' | 'acceptPlan' | 'getDismissedPlanApproval' | 'setDismissedPlanApproval'>;
+    plans: Pick<Takeover, 'openPlan' | 'projectRulesPath' | 'hasProjectScope' | 'acceptPlan' | 'getDismissedPlanApproval' | 'setDismissedPlanApproval'>;
     questions: Questions;
     systemTakeoverHost: SystemHost;
 };
@@ -61,7 +61,7 @@ export function createAIInputTakeover(deps: AIInputTakeoverDeps) {
     const {approvals, questions: askFacade, systemTakeoverHost} = deps;
     const {ui: aiUiPort, el, flash, positionOverlays, scrollToBottom, openPath} = deps.view;
     const {compactOf, currentSession, currentScopeOf, persistSessions, setScope, streamOf} = deps.sessions;
-    const {openPlan, projectRulesPath, acceptPlan, getDismissedPlanApproval, setDismissedPlanApproval} = deps.plans;
+    const {openPlan, projectRulesPath, hasProjectScope, acceptPlan, getDismissedPlanApproval, setDismissedPlanApproval} = deps.plans;
     const {decideApproval, decideEnvCreation, toolMeta, notifyWaiting} = deps.decisions;
     const {currentPendingAskEntry, currentSystemTakeoverEntry} = createPendingInput(deps.sessions, askFacade, systemTakeoverHost);
     const AI_CHEVRON_SVG = iconSvg('chevron-down');
@@ -84,6 +84,7 @@ export function createAIInputTakeover(deps: AIInputTakeoverDeps) {
         currentSystemTakeoverEntry,
         systemTakeoverHost,
         projectRulesPath,
+        hasProjectScope,
         scrollToBottom,
         setScope,
         // 提问的三个写口已归窗口服务（B21），宿主只交薄转发；submit 返回 false 只可能来自「一题都没答」（已结算的卡片不会再调它）。

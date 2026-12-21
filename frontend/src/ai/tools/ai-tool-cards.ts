@@ -2,6 +2,9 @@
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // 折叠状态 Map 与转录 Map 经 ctx 注入（引用稳定）；dismissedPlanApproval 经 setDismissedPlanApproval 写。
 import {createToolCardParts, planApprovalInstruction, toolIsLive} from './ai-tool-card-parts.ts';
+import {isWorkspaceQualifiedPath} from '../../core/workspace/workspace-profile-path.ts';
+// 限定路径的正向解析（限定名 → 真实目标）与反向查名共用同一内核，避免两套解析实现。
+import {resolveWorkspacePathBinding, workspaceMemberLabel} from '../core/ai-workspace-paths.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 // 这两个仍从本模块导出（测试按 ai-tool-cards 路径引用）
 export {planApprovalInstruction, toolIsLive};
@@ -189,6 +192,13 @@ export function toolFileOpenTarget(message: any, info: any, root: any) {
     if (message.approval && message.approval.path) return message.approval.path;
     const args = parseJson(message.arguments, {}) || {};
     const raw = aiTextOf(args.path).trim();
+    // 限定路径（短名::相对路径）：解析成真实目标再打开。
+    // 解析不了（成员被移除 / 越界 / 未知短名）就不给链接——绝不剥前缀回落主目录，
+    // 否则历史记录恢复后会指向主目录里的同名文件。
+    if (isWorkspaceQualifiedPath(raw)) {
+        const resolution = resolveWorkspacePathBinding(String(root || ''), raw, 'file');
+        return resolution.code === 'OK' ? resolution.binding.absolutePath : '';
+    }
     if (/^(?:[A-Za-z]:[\\/]|[\\/])/.test(raw)) return raw;
     const rel = (info.dir ? info.dir + '/' : '') + info.primary;
     const base = String(root || '').replace(/[\\/]+$/, '');
@@ -324,6 +334,16 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
 
     // 通用动作审批（危险设置 / 装删插件）：已裁决后只给一句结果，完整过程在 composer 接管卡。
 
+    // 审批卡的路径显示口径：附加目录成员显示限定名（api::src/x.json），
+    // 真实绝对路径仍由 approval.path 承载（悬停提示 + 跳转目标）。
+    // 主目录与工作区外路径返回空串 → 卡片沿用旧显示，逐字不变。
+    function approvalPathLabel(approval: any): string {
+        const abs = String((approval && approval.path) || '');
+        if (!abs) return '';
+        const root = (scopeRootOf && scopeRootOf(currentSession())) || getScopeRoot();
+        return workspaceMemberLabel(root, abs) || '';
+    }
+
     function renderApprovalBody(container: any, message: any, approval: any, opts: any) {
         if (approval.state === 'pending') {
             ctx.ui.renderPendingApprovalPlaceholder(container, approval);
@@ -360,7 +380,9 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             meta.className = 'ai-approval-meta';
             const path = document.createElement('span');
             path.className = 'ai-approval-path';
-            path.textContent = approval.relPath || approval.path;
+            // 附加目录的成员显示限定名（api::src/x.json），真实绝对路径挂悬停提示；
+            // 主目录与工作区外路径保持旧显示，逐字不变。
+            path.textContent = approvalPathLabel(approval) || approval.relPath || approval.path;
             path.dataset.tip = approval.path || '';
             // diff 统计只有写类审批才有（read 审批如 list_dir / read_file 没有 added/removed，
             // 直接拼会出「+undefined −undefined」）；与头部统计的判定保持一致。
@@ -681,8 +703,11 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         }
         if (info.primary) {
             // 文件链接和折叠键是同级按钮，按 Enter 打开文件不触发折叠。
+            // 根用**会话根**（harness 下与窗口根不同）：限定名的反查要按会话所在工作区找成员快照
+            const cardRoot = (scopeRootOf && scopeRootOf(currentSession())) ||
+                (typeof getScopeRoot === 'function' ? getScopeRoot() : '');
             const target = toolShowsFileLink(message) && !info.remote && openTargets
-                ? toolFileOpenTarget(message, info, typeof getScopeRoot === 'function' ? getScopeRoot() : '') : '';
+                ? toolFileOpenTarget(message, info, cardRoot) : '';
             if (target && openTargets) {
                 const primary = Button({label: String(info.primary).trim() || '打开文件', appearance: 'plain',
                     className: 'ai-tool-primary ai-tool-link', tip: '点击打开文件' + (Number(message.targetLine) > 1 ? '（跳到读取起始行）' : ''),

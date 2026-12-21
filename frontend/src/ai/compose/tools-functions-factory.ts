@@ -16,6 +16,7 @@
 //      不在本文件存副本（compose-boundary ③）；
 //   ③ 安全路径的搬迁有行为测试兜底：读授权链 test/ai/security/ai-read-approval.test.ts
 //      （B11 起），桌面输入闸与联网闸 test/ai/tools/ai-tools-guards.test.ts（本批新增）。
+import {workspaceDataRelativePath} from '../../core/workspace/workspace-profile-path.ts';
 import {
     appDataAccessVerdict,
     isArtifactPath,
@@ -43,9 +44,12 @@ export type ReadApprovalPorts = {
     currentScopeOf: (session: any) => any;
     sessionById: (id: any) => any;
     /** 工作区作用域路径解析（越界抛 {outOfWorkspace:true, absPath}）。 */
-    aiResolveScopePath: (value: any, session: any) => string;
+    aiResolveScopePath: (value: any, session: any, purpose?: any) => string;
     /** 应用数据根（宿主缓存的 Promise，见 ai-panel.js 的 getAIAppDir）。 */
     getAIAppDir: () => Promise<string>;
+    /** 确认会话工作区自己的数据目录（.cadt）。外置模式下它在工作区范围之外，
+     * 但它是工作区的私有存储：按工作区范围对待，不走应用数据敏感性闸。 */
+    ensureWorkspaceDataRoot?: (session: any) => Promise<string>;
     /** config.approvedReadRoots 的活引用（审批卡「总是」记住的读根）。 */
     approvedReadRoots: () => any;
     /** 审批卡登记（宿主 pending 链路的唯一入口）。 */
@@ -62,7 +66,7 @@ export type ReadApprovalResolver = {
 
 export function createReadApprovalResolver(ports: ReadApprovalPorts): ReadApprovalResolver {
     const {currentScopeOf, sessionById, aiResolveScopePath, getAIAppDir, approvedReadRoots,
-        registerPendingApproval, ensureProjectRules, logPermission} = ports;
+        registerPendingApproval, ensureProjectRules, logPermission, ensureWorkspaceDataRoot} = ports;
 
     function readRootsOf(session: any) {
         return normalizeReadRoots(session && session.readRoots);
@@ -83,10 +87,15 @@ export function createReadApprovalResolver(ports: ReadApprovalPorts): ReadApprov
     async function resolveReadPathWithApproval(ctx: any, toolName: string, inputPath: any, opts?: any) {
         const session = ctx && ctx.session;
         const scope = currentScopeOf(session);
+        // 先确认工作区自己的数据目录：.cadt/... 的读路径按已确认的数据根解析，
+        // 且该目录按工作区范围对待（外置模式它在应用数据目录内，但不是「应用数据目录」）。
+        const ownDataRoot = ensureWorkspaceDataRoot ? await ensureWorkspaceDataRoot(session) : '';
         let abs = '';
         let inScope = false;
         try {
-            abs = aiResolveScopePath(inputPath, session);
+            // 目录类工具（list_dir / 扫描起点）允许指向源文件夹根本身；文件类工具不允许。
+            const purpose = (opts && opts.scanRoot) || toolName === 'list_dir' ? 'directory' : 'file';
+            abs = aiResolveScopePath(inputPath, session, purpose);
             inScope = true;
         } catch (e) {
             const err = e as any;
@@ -97,7 +106,10 @@ export function createReadApprovalResolver(ports: ReadApprovalPorts): ReadApprov
         if (opts?.lightWindow && !appDir && scope !== 'full') return {ok: false};
         // 应用数据目录档位裁决必须先于「在范围内」提前返回：full 档下 appdata 路径
         // inScope=true，read 档下若工作区恰好是 appdata 的祖先也会 inScope=true，漏了顺序就绕开。
-        const verdict = appDataAccessVerdict(scope, abs, appDir, 'read', opts);
+        const inOwnData = !!ownDataRoot && !!workspaceDataRelativePath(abs, ownDataRoot);
+        const verdict = inOwnData
+            ? {verdict: 'pass', reason: null}
+            : appDataAccessVerdict(scope, abs, appDir, 'read', opts);
         if (verdict.verdict === 'deny') return {ok: false, message: verdict.reason};
         // 产物子树是宿主给模型自己落盘的区域（appdata/ai-artifacts）：读它不需要
         // 工作区授权——路径天然在工作区外，走审批只会打断「读回上下文指针」这件事。
@@ -583,9 +595,11 @@ export type ToolsFunctionsPorts = {
     currentScopeOf: (session: any) => any;
     sessionById: (id: any) => any;
     /** 工作区作用域路径解析（越界抛 {outOfWorkspace:true, absPath}）。 */
-    aiResolveScopePath: (value: any, session: any) => string;
+    aiResolveScopePath: (value: any, session: any, purpose?: any) => string;
     /** 应用数据根（宿主缓存的 Promise）。 */
     getAIAppDir: () => Promise<string>;
+    /** 确认会话工作区自己的数据目录（.cadt）；缺省 = 没有该能力（行为不变）。 */
+    ensureWorkspaceDataRoot?: (session: any) => Promise<string>;
     /** 路径可见性：全局已授权读根、应用操作开关与对模型的脱敏显示共用宿主口径。 */
     readAccess: {
         approvedReadRoots: () => unknown;
@@ -641,12 +655,15 @@ export function createToolsFunctionsDomain(ports: ToolsFunctionsPorts): ToolsFun
         registerPendingApproval, ensureProjectRules, logPermission, sessionScopeRoot,
         commandRulesFor, aiPathKey, activity, desktopAvail, desktopInstalledCount,
         notices, subagents} = ports;
+    // 读侧的数据目录确认（宿主注入；缺省 = 没有该能力，行为不变）。
+    const ensureWorkspaceDataRoot = ports.ensureWorkspaceDataRoot;
 
     // B11：读授权链与 MCP 配置动作的执行体在本工厂内（原 ai-panel.js 闭包函数迁入，
     // 函数体逐字保持；宿主符号经端口）。
     const readApproval = createReadApprovalResolver({
         currentScopeOf, sessionById, aiResolveScopePath, getAIAppDir, approvedReadRoots,
         registerPendingApproval, ensureProjectRules, logPermission,
+        ensureWorkspaceDataRoot: ports.ensureWorkspaceDataRoot,
     });
     const {resolveReadPathWithApproval} = readApproval;
     const mcpConfigRunner = createMcpConfigRunner({
@@ -735,7 +752,7 @@ export function createToolsFunctionsDomain(ports: ToolsFunctionsPorts): ToolsFun
         }
         let abs = '';
         try {
-            abs = aiResolveScopePath(start, ctx && ctx.session);
+            abs = aiResolveScopePath(start, ctx && ctx.session, 'directory');
         } catch (e) {
             const err = e as any;
             if (!err || !err.outOfWorkspace) throw e;

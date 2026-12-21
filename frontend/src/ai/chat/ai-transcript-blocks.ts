@@ -119,6 +119,18 @@ export function processItemKind(message: any): 'step' | 'prose' {
     return aiTextOf(message.content).trim() ? 'prose' : 'step';
 }
 
+/** 引用块内部滚动的淡出遮罩状态：按当前滚动位置决定上/下边缘是否淡出。 */
+export function resolveStepBlockScrollMask(clientHeight: number, scrollHeight: number, scrollTop: number): 'none' | 'top' | 'bottom' | 'both' {
+    const maxScrollTop = Math.max(0, Number(scrollHeight) - Number(clientHeight));
+    if (maxScrollTop <= 1) return 'none';
+    const showTop = Number(scrollTop) > 1;
+    const showBottom = Number(scrollTop) < maxScrollTop - 1;
+    if (showTop && showBottom) return 'both';
+    if (showTop) return 'top';
+    if (showBottom) return 'bottom';
+    return 'none';
+}
+
 export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
     // ---- 模块自持状态（宿主不再持有）----
     const processFoldState = new Map<string, boolean>();   // 轮次折叠开合记忆（中途手动折叠保留到结束后）
@@ -302,7 +314,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                 let pendingRun: RunEntry[] = [];
                 // 用 ref 容器而不是裸 let：赋值发生在 renderStepBlock 闭包里，TS 控制流分析
                 // 看不到闭包内的写入，会把后面读取的 lastBlock 收窄成 never。
-                const lastBlockRef: {current: {block: HTMLElement; chain: HTMLElement; head: HTMLElement; entries: RunEntry[]} | null} = {current: null};
+                const lastBlockRef: {current: {block: HTMLElement; chain: HTMLElement; head: HTMLElement; blockBody: HTMLElement; entries: RunEntry[]} | null} = {current: null};
                 const renderStepBlock = (run: RunEntry[]) => {
                     if (!run.length) return;
                     const block = document.createElement('div');
@@ -334,21 +346,42 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                         processFoldState.set(blockKey, nextExpanded);
                         block.classList.toggle('collapsed', !nextExpanded);
                         head.setAttribute('aria-expanded', String(nextExpanded));
+                        // 展开后布局才可量：立即重算一次遮罩状态（折叠时保持 none）
+                        if (nextExpanded) {
+                            const state = resolveStepBlockScrollMask(blockBody.clientHeight, blockBody.scrollHeight, blockBody.scrollTop);
+                            blockBody.dataset.scrollMask = state;
+                        }
                     });
                     const blockBody = document.createElement('div');
                     blockBody.className = 'ai-step-block-body';
+                    blockBody.dataset.scrollMask = 'none';
                     const chain = document.createElement('div');
                     chain.className = 'ai-chain';
                     blockBody.appendChild(chain);
                     block.append(head, blockBody);
                     processBody.appendChild(block);
+                    const syncMask = () => {
+                        const state = resolveStepBlockScrollMask(blockBody.clientHeight, blockBody.scrollHeight, blockBody.scrollTop);
+                        if (blockBody.dataset.scrollMask !== state) blockBody.dataset.scrollMask = state;
+                    };
+                    blockBody.addEventListener('scroll', syncMask, {passive: true});
+                    // 内容高度变化（增量追加工具卡 / 卡片展开）后重算遮罩；折叠隐藏时不改。
+                    if (typeof ResizeObserver !== 'undefined') {
+                        const observer = new ResizeObserver(() => {
+                            if (!blockBody.isConnected) { observer.disconnect(); return; }
+                            syncMask();
+                        });
+                        observer.observe(blockBody);
+                        observer.observe(chain);
+                    }
                     for (const entry of run) {
                         // 过程折叠展开时，中间轮次的思考链**不再**跟着强制展开（2026-12-19 作者口径：
                         // 思考结束就默认收起，点开各自那行才看正文——历史里一屏摊开上万字思考太占空间）。
                         if (entry.thinkOnly) chain.appendChild(deps.blocks.thinking(entry.message, entry.index, session));
                         else deps.blocks.message(entry.message, entry.index, session, chain, turnOptions);
                     }
-                    lastBlockRef.current = {block, chain, head, entries: run};
+                    syncMask();
+                    lastBlockRef.current = {block, chain, head, blockBody, entries: run};
                 };
                 const flushRun = () => {
                     if (!pendingRun.length) return;

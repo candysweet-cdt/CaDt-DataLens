@@ -430,6 +430,8 @@ export function gitFlowSafeCommand(command: any, gitRoot: any, cwd: any) {
     if (!root || !dir || (dir !== root && !dir.startsWith(root + '/'))) return false;
     // AI 隔离 worktree（.cadt/worktree/）内令牌豁免失效：cwd 在隔离区时 git 命令作用于
     // 草稿分支，「Git 快捷操作」的静默放行会误导用户以为在改主根——回退逐条审批。
+    // 工作区数据外置时隔离区在数据根的 worktree/ 下（不在 git 根内），上面的「cwd 必须在
+    // git 根内」判定已经先让豁免失效——两条路径都不会静默放行隔离区里的 git 命令。
     const relInRoot = dir.slice(root.length + 1);
     if (relInRoot === '.cadt/worktree' || relInRoot.startsWith('.cadt/worktree/')) return false;
     const rest = args.slice(args.indexOf(sub) + 1);

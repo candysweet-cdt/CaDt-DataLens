@@ -562,14 +562,14 @@ test('表格浮动工具条接线：enhanceAITables 定义、两处挂载、去�
     assert.match(src, /enhanceAITables,\s*\n\s*enhanceAnswerBody,/, '工厂返回值必须导出 enhanceAITables');
 });
 
-test('表格浮动工具条样式：包层预留间距、工具条浮在表格上方、悬停/聚焦显形、触屏常驻', () => {
+test('表格浮动工具条样式：浮在表格上方不占高度、悬停/聚焦显形、触屏常驻', () => {
     const css = readAllStyles();
     assert.match(css, /\.ai-table-wrap \{[^}]*position: relative;/,
         '包层必须是定位上下文，工具条才能浮在表格上方');
-    assert.match(css, /\.ai-table-wrap \{[^}]*padding-top: var\(--sp-7\);/,
-        '包层顶部必须预留一条间距，工具条浮在这条间距里、不压表头');
-    assert.match(css, /\.ai-table-wrap > \.block-toolbar \{[^}]*position: absolute;[^}]*top: 0;[^}]*right: 0;/,
-        '工具条必须绝对定位在包层右上角上方');
+    assert.ok(!/\.ai-table-wrap \{[^}]*padding-top:/.test(css),
+        '包层不得用 padding 预留间距（工具条必须浮动在文档之上，不占文档流高度）');
+    assert.match(css, /\.ai-table-wrap > \.block-toolbar \{[^}]*position: absolute;[^}]*top: calc\(-1 \* \(var\(--ctl-h-sm\) \+ 2 \* var\(--sp-1\) \+ 2px\)\);[^}]*right: 0;[^}]*z-index: var\(--ai-z-base\);/,
+        '工具条必须绝对定位浮在表格上边框之外的上方（负 top 整条落表外）并抬层，防内容层盖住点击');
     assert.match(css, /\.ai-table-wrap > \.block-toolbar \{[^}]*opacity: 0;[^}]*pointer-events: none;/,
         '工具条默认隐藏');
     assert.match(css, /\.ai-table-wrap:hover > \.block-toolbar,\s*\.ai-table-wrap:focus-within > \.block-toolbar \{[^}]*opacity: 1;[^}]*pointer-events: auto;/,

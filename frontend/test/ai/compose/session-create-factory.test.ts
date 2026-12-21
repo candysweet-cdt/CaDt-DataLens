@@ -175,3 +175,65 @@ test('requestNewSessionHere：没有锚点时静默不弹（选择器要 DOM，�
     domain.requestNewSessionHere();
     assert.deepEqual(names(calls), [], '没有锚点就不弹选择器，也不该顺手建会话');
 });
+
+// —— focusStartupWorkspace（多工作区窗口带显式目录启动）——
+function withMultiWorkspace(fn: () => void) {
+    const g = globalThis as any;
+    const had = Object.prototype.hasOwnProperty.call(g, 'window');
+    const prev = g.window;
+    g.window = {...(prev || {}), __harnessWindow: true};
+    try { fn(); } finally {
+        if (had) g.window = prev; else delete g.window;
+    }
+}
+
+test('focusStartupWorkspace：多工作区下优先切到目标根已有会话，不新建', () => {
+    withMultiWorkspace(() => {
+        const sessions = [
+            {id: 'w1', title: 'web 会话', workspace: '/repo/web', updatedAt: 10},
+            {id: 'b1', title: '后端会话', workspace: '/repo/backend', updatedAt: 20},
+        ];
+        const {domain, calls} = makeDomain({
+            sessions, currentSession: {id: 'w1', title: 'web 会话', workspace: '/repo/web'}, viewRoot: '/repo/backend',
+        });
+        assert.equal(domain.focusStartupWorkspace('/repo/backend/'), true);
+        assert.deepEqual(argOf(calls, 'switchSession'), ['b1', 'workspace-startup']);
+        assert.deepEqual(argOf(calls, 'reveal')[0], 'b1');
+        assert.equal(calls.some((c) => c.name === 'createSession'), false, '已有会话时不应新建');
+    });
+});
+
+test('focusStartupWorkspace：目标根无会话时新建绑定该根的空会话，不动当前会话', () => {
+    withMultiWorkspace(() => {
+        const {domain, calls, madeSession} = makeDomain({
+            sessions: [{id: 'w1', title: 'web 会话', workspace: '/repo/web', updatedAt: 10}],
+            currentSession: {id: 'w1', title: 'web 会话', workspace: '/repo/web', messages: [{role: 'user'}]},
+            viewRoot: '/repo/backend',
+        });
+        assert.equal(domain.focusStartupWorkspace('/repo/backend'), true);
+        assert.deepEqual(argOf(calls, 'createSession'), ['', {}]);
+        assert.equal(madeSession.workspace, '/repo/backend');
+        assert.deepEqual(argOf(calls, 'setActive'), ['new-1', 'new-session']);
+        assert.ok(names(calls).includes('registryAdd'));
+        assert.ok(names(calls).includes('persist'));
+        assert.equal(calls.some((c) => c.name === 'discardVirgin'), false, '不能顺手删掉别的窗口正在用的空会话');
+        assert.equal(calls.some((c) => c.name === 'switchSession'), false);
+    });
+});
+
+test('focusStartupWorkspace：当前会话已属于目标根时什么都不做', () => {
+    withMultiWorkspace(() => {
+        const {domain, calls} = makeDomain({
+            sessions: [{id: 'b1', workspace: '/repo/backend', updatedAt: 20}],
+            currentSession: {id: 'b1', workspace: '/repo/backend'}, viewRoot: '/repo/backend',
+        });
+        assert.equal(domain.focusStartupWorkspace('/repo/backend'), true);
+        assert.deepEqual(names(calls), []);
+    });
+});
+
+test('focusStartupWorkspace：单工作区返回 false 且不动作', () => {
+    const {domain, calls} = makeDomain({viewRoot: '/repo/backend'});
+    assert.equal(domain.focusStartupWorkspace('/repo/backend'), false);
+    assert.deepEqual(names(calls), []);
+});
