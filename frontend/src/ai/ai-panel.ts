@@ -12,7 +12,11 @@ import {setPermissionLifecycleHook} from './approval/index.ts';
 import {GIT_ACTIONS} from './tools/ai-git.ts';
 import {iconSvg} from '../core/icons.ts';
 import {isMultiWorkspace} from '../core/root-scope.ts';
-import {isWorkspaceQualifiedPath} from '../core/workspace/workspace-profile-path.ts';
+import {workspaceDataRoot, workspaceDataRootState, workspaceDataRootSync, workspaceDataSubPath,
+    workspaceDataAbsolutePath, workspaceDataRelativePath, classifyWorkspaceDataPath,
+    protectedWorkspaceDataPath,
+    type WorkspacePathPurpose} from '../core/workspace/workspace-profile-path.ts';
+import {resolveWorkspaceSourcePath} from './core/ai-workspace-sources.ts';
 import {formatOutlineText} from '../core/file-outline.ts';
 
 import {mergePluginAIRequest, pluginAIAccounts} from '../plugin/registries/plugin-ai-providers.ts';
@@ -264,7 +268,8 @@ import {createAIToolDefs, AI_TOOL_CATALOG, AI_TOOL_DEFS} from './tools/ai-tool-d
 import {missingRequiredParams} from './tools/ai-tool-args.ts';
 import {createAISystemContext} from './core/ai-system-context.ts';
 import {createAICognition} from './settings/ai-cognition.ts';
-import {normalizeWorktreeState, worktreeRelPath, mainRootWriteVerdict} from './tools/ai-worktree.ts';
+import {normalizeWorktreeState, worktreeRelPath, worktreeModelPrefix, mainRootWriteVerdict} from './tools/ai-worktree.ts';
+import {isolationPathOf} from './tools/ai-worktree-paths.ts';
 import {subWriteVerdict} from './agent/agent-capabilities.ts';
 
 import {createScrollGesture, createShrinkBurst} from './chat/ai-scroll-follow.ts';
@@ -1883,7 +1888,7 @@ export function createAIPanel(options: AIPanelOptions) {
         aiAddUnique, commandRulesFor, addProjectRule, setSettingsStatus,
         clampThinkingBudget, refreshSettingsPane, renderPresetSelect,
         refreshPromptSettings, renderModelList, refreshUsageLine, closeModelEditor, bindSettingsPane,
-        isPathApproved, addCommandApprovalRule, matchCommandApproval, projectRulesPath,
+        isPathApproved, addCommandApprovalRule, matchCommandApproval, projectRulesPath, hasProjectScope,
         ensureProjectRules, refreshChatSettings, refreshMemoryPath, providerLabelFor,
         commandApprovalRules,
         renderScheduleSettings, openScheduleEditor, aiDelay, handleScheduleFire,
@@ -2200,7 +2205,9 @@ export function createAIPanel(options: AIPanelOptions) {
             backend, sessions: {current: currentSession, byId: id => sessionById(id)},
             readRootsOf, approvedReadRoots: () => config.approvedReadRoots,
         },
-        files: {getWorkspaceContext: () => getWorkspaceContext(), aiResolveScopePath: (path, session) => aiResolveScopePath(path, session)},
+        files: {getWorkspaceContext: () => getWorkspaceContext(), aiResolveScopePath: (path, session, purpose) => aiResolveScopePath(path, session, purpose),
+            // 限定名的反查要会话根（成员快照按主目录索引）
+            scopeRootOf: (session: any) => sessionScopeRoot(session)},
         preview: {
             panel: () => panel, flash: (message, error) => flash(message, error),
             openAIDialog: (title, nodes, buttons) => openAIDialog(title, nodes, buttons),
@@ -2381,6 +2388,10 @@ export function createAIPanel(options: AIPanelOptions) {
             projectRoot: (session: any) => aiProjectRoot(session),
             join: (root, rel) => aiJoinPath(root, rel),
             normalize: (path) => aiNormalizePath(path),
+            dataRoot: (session: any) => {
+                const root = aiTextOf(session && session.workspace) || aiProjectRoot(session);
+                return root ? workspaceDataRoot(backend, root) : Promise.resolve('');
+            },
         },
         cleanup: {
             blocksOpen: (clearedAt: any, plan: any) => planCleanupMod.blocksOpen(clearedAt, plan),
@@ -2466,13 +2477,17 @@ export function createAIPanel(options: AIPanelOptions) {
     const sessionBackingWorkspace = (session: any) => backingWsMod.sessionBackingWorkspace(session);
 
     function sessionScopeRoot(session: any) {
-        return scopeRootOf(session || currentSession(), {
+        const root = scopeRootOf(session || currentSession(), {
             windowWorkspace: getWindowWorkspaceForScope(),
             activeFileDir: getActiveFileDirForScope(),
             // harness 窗口标记由 bridge-ui 启动时设置（--harness 窗口不恢复工作区）
             isHarness: !!isMultiWorkspace(),
             backingWorkspaceOf: (s: any) => sessionBackingWorkspace(s),
         });
+        // 数据目录未确认时先问一次宿主（仅缓存未命中才走 IPC）：.cadt/... 必须按已确认的
+        // 数据根改指，凭猜测落点等于把工作区数据写回项目目录。
+        if (root) void warmWorkspaceDataRoot(root);
+        return root;
     }
 
     // 当前会话的根（供宿主 / 其它域取根，如 main.js 的 watcher 换根）。
@@ -2481,25 +2496,106 @@ export function createAIPanel(options: AIPanelOptions) {
         return sessionScopeRoot(currentSession());
     }
 
-    function aiResolveScopePath(value: any, session: any) {
+    // 数据目录确认：缓存命中直接用；缓存失效（配置变更 / 切换工作区）时向宿主重新确认。
+    // 宿主拒绝 / 迁移中 / 配置损坏 → 抛错（写侧 fail-closed），绝不悄悄落回项目目录。
+    async function ensureWorkspaceDataRoot(root: string): Promise<string> {
+        if (!root) return '';
+        if (workspaceDataRootState(root) !== 'unresolved') return workspaceDataRootSync(root);
+        return workspaceDataRoot(backend, root, {fresh: true});
+    }
+
+    // 预热：会话根确定后问一次宿主（仅缓存未命中才走 IPC）。.cadt/... 的路径按已确认的
+    // 数据根改指，猜测落点等于把数据写回项目目录。
+    const dataRootWarmInFlight = new Map<string, Promise<string>>();
+    function warmWorkspaceDataRoot(root: string): Promise<string> {
+        if (!root) return Promise.resolve('');
+        if (workspaceDataRootState(root) !== 'unresolved') return Promise.resolve(workspaceDataRootSync(root));
+        const running = dataRootWarmInFlight.get(root);
+        if (running) return running;
+        const task = workspaceDataRoot(backend, root)
+            .catch((e: unknown) => {
+                console.warn('workspace data root warm failed', e);
+                return '';
+            })
+            .finally(() => { dataRootWarmInFlight.delete(root); });
+        dataRootWarmInFlight.set(root, task);
+        return task;
+    }
+
+    // 本工作区自己的数据目录（.cadt）：项目内模式在范围根内，外置模式在应用数据目录内。
+    // 它是工作区的私有存储，按「工作区范围」对待（不是「应用数据目录」）。
+    function isWorkspaceDataPath(root: string, path: string): boolean {
+        if (!root || !path) return false;
+        const dataRoot = workspaceDataRootSync(root);
+        return !!dataRoot && !!workspaceDataRelativePath(path, dataRoot);
+    }
+
+    // 规则主体用的相对路径：路径落在工作区自己的数据目录内时按数据根折算成 '.cadt/…'，
+    // 外置模式下才算得出与项目内模式同口径的规则文本（相对范围根会算成 ../../…）。
+    function workspaceAwareRelPath(root: any, path: any): string {
+        const dataRoot = workspaceDataRootSync(String(root || ''));
+        const dataRel = dataRoot ? workspaceDataRelativePath(String(path || ''), dataRoot) : '';
+        return dataRel || aiRelPath(root, path);
+    }
+
+    // aiResolveScopePath：把一条「声明为本地路径」的输入解析成真实绝对路径。
+    // 限定路径（短名::根内路径）先分类再解析：保留原始输入，绝不先做普通归一化
+    // （实测 normalizePath 会把 api::src/../../main.go 变成 main.go，前缀与越界一起丢）。
+    // 解析出的真实目标仍交给原有范围判定：附加目录在范围外，照旧走越界审批链，
+    // 不因多源而放宽授权。
+    function aiResolveScopePath(value: any, session: any, purpose?: WorkspacePathPurpose) {
         const root = sessionScopeRoot(session || currentSession()) || '';
-        const rel = aiTextOf(value).trim() || '.';
-        if (isWorkspaceQualifiedPath(rel)) throw new Error('该工具当前不支持工作区限定路径；不会改用主目录。');
+        let rel = aiTextOf(value).trim() || '.';
+        // 隔离区（worktree）路径解析：会话登记的隔离区可能落在范围根之外（工作区数据外置时
+        // 隔离区在数据根的 worktree/ 下）。指向隔离区的两种写法都归到**真实位置**：
+        // 逻辑前缀 .cadt/worktree/<slug>/… 与宿主登记的真实绝对路径。隔离区是本会话被授予的
+        // 唯一可写区，解析后按「在范围内」处理——不报越界（否则隔离期每次写都要走越界审批链）。
+        const targetSession = session || currentSession();
+        const isolationPath = isolationPathOf(normalizeWorktreeState(targetSession && targetSession.worktree), rel);
+        if (isolationPath) return isolationPath;
+        const source = resolveWorkspaceSourcePath(root, rel, purpose || 'file');
+        if (source.code === 'REJECTED') throw new Error(source.message || '限定路径无法解析。');
+        let display = rel;
+        if (source.code === 'OK') {
+            rel = source.absolutePath || rel;
+            display = source.displayPath || rel;
+        }
         const absolute = aiIsAbsolutePath(rel);
+        // 工作区自己的数据目录（.cadt/...）：真实落点由宿主确认的数据根决定。
+        // 项目内模式 = <项目>/.cadt（与旧行为逐字一致）；外置模式 = <应用数据>/workspaces/<id>/.cadt，
+        // 绝不在项目目录里另长一个 .cadt。限定路径（短名::…）不参与——成员根下的 .cadt 属于该成员。
+        let dataPath = '';
+        if (source.code !== 'OK' && !absolute && root) {
+            const dataRel = classifyWorkspaceDataPath(rel);
+            if (dataRel.kind === 'invalid') throw new Error('数据目录路径无效：' + rel);
+            if (dataRel.kind !== 'none') dataPath = workspaceDataAbsolutePath(rel, workspaceDataRootSync(root));
+        }
         if (currentScopeOf(session || currentSession()) === 'full') {
             if (!root && !absolute) throw new Error('完全权限下没有工作区，请提供绝对路径');
+            if (dataPath) return aiNormalizePath(dataPath);
             return absolute ? aiNormalizePath(rel) : aiNormalizePath(aiJoinPath(root, rel));
         }
         if (!root) throw new Error('当前没有工作区范围，请先打开文件或文件夹');
+        // 数据目录是工作区私有存储：落在已确认的数据根内即视为工作区内（外置模式下它在应用数据目录内）。
+        if (dataPath) return aiNormalizePath(dataPath);
         const path = absolute ? aiNormalizePath(rel) : aiNormalizePath(aiJoinPath(root, rel));
         if (!aiPathInside(root, path)) {
             // 读工具（read_file / list_dir）捕获该标记走授权链 resolveReadPathWithApproval；写工具经 resolveWritePath 捕获后继续走既有 diff 审批管线。
-            const err: any = new Error('路径超出工作区范围：' + rel);
+            const err: any = new Error('路径超出工作区范围：' + display);
             err.outOfWorkspace = true;
             err.absPath = path;
             throw err;
         }
         return path;
+    }
+
+    // 路径是否落在本会话的隔离区里（真实位置）。隔离区是本会话被授予的唯一可写区——
+    // 外置模式下它在应用数据目录内，写侧的应用数据敏感性闸要按它**精确**豁免
+    // （只放行这一个目录，不扩大到整个应用数据目录）。
+    function isSessionIsolationPath(session: any, path: any) {
+        const wt = normalizeWorktreeState(session && session.worktree);
+        if (!wt || !wt.path) return false;
+        return aiPathInside(wt.path, path);
     }
 
     // 写工具（write_file / edit_file / code_outline maintain）的路径解析：工作区内直接返回；工作区外捕获越界标记继续走管线
@@ -2508,6 +2604,9 @@ export function createAIPanel(options: AIPanelOptions) {
     async function resolveWritePath(inputPath: any, session: any) {
         let abs = '';
         let outOfWorkspace = false;
+        // 写入前先确认数据目录：宿主拒绝 / 缓存失效 / 迁移中 / 配置损坏时必须拒写，
+        // 不能悄悄把工作区数据落回项目目录。
+        await ensureWorkspaceDataRoot(sessionScopeRoot(session || currentSession()));
         try {
             abs = aiResolveScopePath(inputPath, session);
         } catch (e) {
@@ -2518,7 +2617,27 @@ export function createAIPanel(options: AIPanelOptions) {
             abs = out.absPath as string;
             outOfWorkspace = true;
         }
-        const verdict = appDataAccessVerdict(currentScopeOf(session), abs, await getAIAppDir(), 'write');
+        // 工作区数据目录里由专用通道维护的区域（权限规则 / 认知卷 / 锁文件）不能被普通写工具
+        // 绕过：即使数据根被豁免为「工作区内」，这些路径仍必须经各自专用工具/绑定修改。
+        const dataScopeRoot = sessionScopeRoot(session || currentSession());
+        const dataRootForProtect = workspaceDataRootSync(dataScopeRoot);
+        let dataRelForProtect = dataRootForProtect ? workspaceDataRelativePath(abs, dataRootForProtect) : '';
+        if (!dataRelForProtect) {
+            const directRel = aiRelPath(dataScopeRoot, abs);
+            if (/^\.cadt(?:\/|$)/i.test(directRel)) dataRelForProtect = directRel;
+        }
+        const protectedReason = protectedWorkspaceDataPath(dataRelForProtect);
+        if (protectedReason) throw new Error(protectedReason);
+        // 隔离区是本会话被授予的唯一可写区：外置模式下它在应用数据目录内，应用数据敏感性闸
+        // 会把它当成敏感路径（edit/auto 每次弹卡、子代理直接拒）。这里按**本次隔离目录**精确
+        // 豁免——范围只限这一个目录，绝不扩大到整个应用数据目录。
+        const isolationWrite = isSessionIsolationPath(session, abs);
+        // 工作区自己的数据目录（.cadt）：私有存储，按工作区范围对待，不走应用数据敏感性闸
+        // （只放行本工作区这一个目录，绝不扩大到整个应用数据目录）。
+        const dataWrite = isWorkspaceDataPath(sessionScopeRoot(session || currentSession()), abs);
+        const verdict = isolationWrite || dataWrite
+            ? {verdict: 'pass', reason: null}
+            : appDataAccessVerdict(currentScopeOf(session), abs, await getAIAppDir(), 'write');
         if (verdict.verdict === 'deny') throw new Error(verdict.reason as any);
         return {path: abs, outOfWorkspace, appDataSensitive: verdict.verdict === 'ask'};
     }
@@ -2529,8 +2648,13 @@ export function createAIPanel(options: AIPanelOptions) {
         const raw = aiTextOf(value).trim();
         const wt = normalizeWorktreeState(session && session.worktree);
         try {
-            if (!raw && wt) return aiResolveScopePath(worktreeRelPath(wt.name), session);
-            return aiResolveScopePath(raw || '.', session);
+            if (!raw && wt) {
+                // 默认 cwd 落在隔离区（隔离语义 = 主根只读），但路径要用**真实位置**——
+                // 外置模式下隔离区在数据根下，相对写法会指回主根。
+                const scopeRoot = sessionScopeRoot(session || currentSession());
+                return aiResolveScopePath(worktreeModelPrefix(wt, scopeRoot), session, 'directory');
+            }
+            return aiResolveScopePath(raw || '.', session, 'directory');
         } catch (e) {
             const hint = commandCwdHint(e);
             if (hint) throw new Error(hint);
@@ -2563,7 +2687,8 @@ export function createAIPanel(options: AIPanelOptions) {
         const project = aiProjectRoot(sessionOverride || currentSession());
         if (config.memoryMode === 'workspace') {
             if (!project) return {dir: '', mode: 'none', project: ''};
-            return {dir: aiNormalizePath(aiJoinPath(project, '.cadt/memory')), mode: 'workspace', project};
+            const memoryDir = await workspaceDataSubPath(backend, project, 'memory');
+            return {dir: aiNormalizePath(memoryDir), mode: 'workspace', project};
         }
         const app = aiNormalizePath(await getAIAppDir());
         if (!app) throw new Error('无法定位应用数据目录');
@@ -3000,7 +3125,16 @@ export function createAIPanel(options: AIPanelOptions) {
     // risky 判定按「会话根」折算相对路径（会话根与窗口根不同时必须同源，否则 .cadt / AGENTS.md
     // 的豁免与风险判定会跟着窗口根漂）。session 缺省时按面板当前会话取根。
     function isAutoWriteRisky(path: any, session: any) {
-        const rel = aiRelPath(sessionScopeRoot(session), path).toLowerCase();
+        // 隔离区是 AI 的草稿区（炸了不伤主根）：auto 档免逐写审批。外置模式下隔离区在数据根下、
+        // 不在范围根内，相对路径判定认不出来——先按真实位置认一次。
+        const wt = normalizeWorktreeState(session && session.worktree);
+        if (wt && wt.path && aiPathInside(wt.path, path)) return false;
+        const scopeRoot = sessionScopeRoot(session);
+        // 外置模式下工作区自己的数据目录在范围根之外：按数据根折算相对路径，
+        // 否则 .cadt/tmp 的免审豁免认不出来（相对范围根算出来是 ../../…）。
+        const dataRoot = workspaceDataRootSync(scopeRoot);
+        const dataRel = dataRoot ? workspaceDataRelativePath(path, dataRoot) : '';
+        const rel = (dataRel || aiRelPath(scopeRoot, path)).toLowerCase();
         if (rel === 'agents.md' || rel.endsWith('/agents.md')) return true;
         if (rel === '.git' || rel.startsWith('.git/') || rel.includes('/.git/')) return true;
         // .cadt/worktree 是 AI 隔离 worktree（草稿区，炸了不伤主根）：auto 档免逐写审批。豁免必须精确到 worktree/ 前缀
@@ -3024,7 +3158,7 @@ export function createAIPanel(options: AIPanelOptions) {
         isAutoWriteRisky: (path, session) => isAutoWriteRisky(path, session),
         projectRules: (force, session?: any) => ensureProjectRules(force, session),
         toolHalted: (toolMessage) => toolHalted(toolMessage),
-        relPathOf: (root: any, path: any) => aiRelPath(root, path),
+        relPathOf: (root: any, path: any) => workspaceAwareRelPath(root, path),
         scopeRootOf: (session) => sessionScopeRoot(session),
         ruleSubject: (relPath) => writeRuleSubject(relPath),
         normalizeWorktree: (value: any) => normalizeWorktreeState(value),
@@ -3068,7 +3202,7 @@ export function createAIPanel(options: AIPanelOptions) {
         projectRules: (force, session?: any) => ensureProjectRules(force, session),
         toolHalted: (toolMessage: any) => toolHalted(toolMessage),
         scopeRootOf: (session: any) => sessionScopeRoot(session),
-        relPathOf: (root, path) => aiRelPath(root, path),
+        relPathOf: (root, path) => workspaceAwareRelPath(root, path),
         ruleSubject: (relPath) => writeRuleSubject(relPath),
         normalizeWorktree: (value: any) => normalizeWorktreeState(value),
         mainRootWriteVerdict: (worktree: any, relPath) => mainRootWriteVerdict(worktree, relPath),
@@ -3573,6 +3707,7 @@ export function createAIPanel(options: AIPanelOptions) {
     }, {
         suggestion: el.suggestion, input: el.input,
         attachmentCount: () => (getAttachments() || []).length, composing: () => inputBindings.composing(),
+        onLayout: () => positionOverlays(),
     });
 
     const roundRunner = createAIRoundRunner({
@@ -4969,7 +5104,7 @@ export function createAIPanel(options: AIPanelOptions) {
         view: {ui: aiUiPort, el, flash, positionOverlays, scrollToBottom, openPath},
         sessions: {compactOf, currentSession, sessionById, currentScopeOf, persistSessions, setScope, streamOf},
         approvals: approvals.takeover, questions: askFacade, systemTakeoverHost,
-        plans: {openPlan, projectRulesPath, ...planDismissal, acceptPlan: (...args) => acceptPlan(...args)},
+        plans: {openPlan, projectRulesPath, hasProjectScope, ...planDismissal, acceptPlan: (...args) => acceptPlan(...args)},
         decisions: {
             decideApproval, decideEnvCreation,
             toolMeta: (...args) => toolMeta(...args),
@@ -5221,6 +5356,12 @@ export function createAIPanel(options: AIPanelOptions) {
         // 闭包函数，bare 引用即活引用（B11 口径沿用）
         aiResolveScopePath,
         getAIAppDir,
+        // 读侧同样要先确认工作区自己的数据目录（.cadt）：外置模式它在应用数据目录内，
+        // 按工作区私有存储对待（精确到这一个目录，不放开整个应用数据目录）。
+        // 端口契约是 (session) => Promise<dataRoot>（读授权链按会话取根），不是路径字符串：
+        // 直接透传会把 session 对象当路径传给 WorkspaceDataRoots（真实应用读工具全报
+        // 「工作区配置参数无效」），必须在这里按会话根解析一次。
+        ensureWorkspaceDataRoot: (session: any) => ensureWorkspaceDataRoot(sessionScopeRoot(session)),
         readAccess: {appControlOn, aiDisplayPath, approvedReadRoots: () => config.approvedReadRoots},
         registerPendingApproval,
         ensureProjectRules,
@@ -5600,7 +5741,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // executeToolInner 分开更安全；白名单 / 工作区限制 / 应用数据目录拦截都在模块里，宿主只提供成品能力。
     const groupMemberTools = createAIGroupMemberTools({
         backend: () => backend,
-        resolveWithinRoot: (root, rel) => resolveWithinRoot(root, rel),
+        resolveWithinRoot: (root, rel, binding) => resolveWithinRoot(root, rel, binding),
         appDataAccessVerdict: (kind: any, path: any, appDir: any, scope: any, opts: any) => appDataAccessVerdict(kind, path, appDir, scope, opts),
         appDataDir: () => getAIAppDir(),
         readTextFile: (path, encoding: any) => readTextFile(path, encoding),
@@ -6018,6 +6159,8 @@ export function createAIPanel(options: AIPanelOptions) {
         // 多工作区「打开 / 切换到新工作区」后把**空会话**改绑到该根（返回是否改绑）。只认没动过的空会话；
         // 判定与理由见 session/ai-session-scope.ts 的 virginRetargetRootOf。
         bridgeAdoptEmptySessionToRoot: (path: any) => workspaceNav.adoptEmptySessionToRoot(path),
+        // 多工作区窗口带显式目录启动时：让面板聚焦该目录自己的会话（不切视图根，不动别的窗口的会话）。
+        bridgeFocusStartupWorkspace: (root: any) => sessionCreateMod.focusStartupWorkspace(root),
         // 关闭工作区后：若当前会话归属被隐藏的工作区，切到第一条可见会话；一条可见会话都没有就新建一条「无工作区沙盒」
         // ——绝不 newSession()，否则它的根可能仍是刚隐藏的目录（活动文件父目录 / 多工作区焦点根），建出来立刻又被过滤掉。
         bridgeEnsureVisibleSession: () => workspaceNav.ensureVisible(),
