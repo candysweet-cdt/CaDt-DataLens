@@ -304,6 +304,33 @@ test('toolResultFailure: 同命令同类报错签名相同，不同报错签名�
         '退出码不同应视为不同类失败（127 参数错误 vs 1 通用错误）');
 });
 
+test('run_command 失败熔断只拦同一条命令，别的命令不受影响', () => {
+    const guard = createToolFailureGuard({maxAttempts: 3});
+    const args = {command: 'node build-a.js'};
+    for (let i = 0; i < 3; i += 1) guard.recordCall('run_command', args, FFMPEG_RESULT, null, 's1');
+    assert.equal(guard.checkCall('run_command', args, 's1')!.kind, 'failure', '同一条命令达阈值应被拦');
+    assert.equal(guard.checkCall('run_command', {command: 'node build-b.js'}, 's1'), null, '换别的命令不受影响');
+    assert.equal(guard.checkCall('run_command', {command: 'node build-a.js --verbose'}, 's1'), null, '命令文本变了就是另一个失败桶');
+});
+
+test('toolResultFailure: 有 stderr 才计失败，且取第一个非空行做错误类', () => {
+    // 实测误熔断（session-mxxgsw59zwbmo）：复合命令以最后一段的退出码为准，grep -c 零匹配 exit 1
+    const poll = '命令：wc -l a.jsonl; grep -c "fail" a.jsonl\nShell：Git Bash · 退出码：1 · 用时：12 ms\nstdout：\n68 a.jsonl\n0';
+    assert.equal(toolResultFailure('run_command', poll), null, '无 stderr 的非零退出只是退出码数据，不算失败');
+    const grepNoFile = '命令：grep -c fail a.jsonl\nShell：Git Bash · 退出码：1 · 用时：9 ms\nstderr：\ngrep: a.jsonl: No such file or directory';
+    assert.match(String(toolResultFailure('run_command', grepNoFile)), /no such file or directory/,
+        'stderr 正文要进签名，不能被「stderr：」后的换行吃掉');
+    assert.match(String(toolResultFailure('run_command', FFMPEG_RESULT)), /invalid stream specifier/);
+});
+
+test('无 stderr 的非零退出不触成熔断（重复交给循环桶兜底）', () => {
+    const guard = createToolFailureGuard({maxAttempts: 3});
+    const args = {command: 'wc -l a.jsonl; grep -c "fail" a.jsonl'};
+    const result = (n: number) => '命令：wc -l a.jsonl; grep -c "fail" a.jsonl\nShell：Git Bash · 退出码：1 · 用时：12 ms\nstdout：\n' + n + ' a.jsonl\n0';
+    for (let i = 0; i < 6; i += 1) guard.recordCall('run_command', args, result(40 + i), null, 's1');
+    assert.equal(guard.checkCall('run_command', args, 's1'), null, '退出码只是数据的轮询不得累计成失败熔断');
+});
+
 test('toolResultFailure: 统一前缀与补丁形态', () => {
     assert.equal(toolResultFailure('search_text', toolErrorText('DENY', '路径不在工作区范围')), 'code DENY');
     assert.equal(toolResultFailure('ocr', toolErrorText('NO_BACKEND', '当前版本不支持')), 'code NO_BACKEND');
@@ -752,12 +779,33 @@ test('toolAttachedMediaSignature: 内容指纹口径（图同则同、图异则�
 
 test('非观察类同参数第 9 次命中参数兜底', () => {
     const guard = createToolFailureGuard();
-    const args = {command: 'npm test'};
-    for (let i = 0; i < PARAM_CAP; i += 1) guard.recordCall('run_command', args, '进度 ' + i, null, 's1');
-    const hit = guard.checkCall('run_command', args, 's1');
+    const args = {text: 'hello', targetLang: 'zh-CN'};
+    for (let i = 0; i < PARAM_CAP; i += 1) guard.recordCall('translate_text', args, '译文 ' + i, null, 's1');
+    const hit = guard.checkCall('translate_text', args, 's1');
     assert.ok(hit);
     assert.equal(hit.kind, 'repeat-params');
     assert.equal(hit.count, PARAM_CAP);
+});
+
+test('run_command 结果驱动：同命令轮询结果在变不被 ③ 参数兜底误拦', () => {
+    assert.ok(isObserveTool('run_command'), 'run_command 与观察类同口径：结果在变就是有新信息');
+    const guard = createToolFailureGuard();
+    const args = {command: 'wc -l a.jsonl; grep -c "fail" a.jsonl'};
+    const result = (n: number) => '命令：wc -l a.jsonl; grep -c "fail" a.jsonl\nShell：Git Bash · 退出码：1 · 用时：12 ms\nstdout：\n' + n + ' a.jsonl\n0';
+    for (let i = 0; i < PARAM_CAP + 4; i += 1) guard.recordCall('run_command', args, result(40 + i), null, 's1');
+    assert.equal(guard.checkCall('run_command', args, 's1'), null, '轮询进度超过 8 次不得被 ③ 误拦');
+    assert.equal(guard.loopStats()[0].paramCount, 1, '结果变化必须把 paramCount 重置为 1');
+});
+
+test('run_command 同命令同结果仍被 ② 拦（结果在变才放行）', () => {
+    const guard = createToolFailureGuard();
+    const args = {command: 'cat log.txt'};
+    for (let i = 0; i < REPEAT; i += 1) guard.recordCall('run_command', args, '相同的日志正文', null, 's1');
+    const probe = guard.checkCall('run_command', args, 's1');
+    assert.ok(probe && probe.probe, '同结果第 4 次先探测放行');
+    guard.recordCall('run_command', args, '相同的日志正文', null, 's1');
+    const hit = guard.checkCall('run_command', args, 's1');
+    assert.ok(hit && !hit.probe && hit.kind === 'repeat-result', '同结果第 5 次硬拦');
 });
 
 test('豁免名单只作用于循环桶，失败桶照常累加', () => {
@@ -926,6 +974,17 @@ test('toolFailureGiveupText: propose_patch 分支保留「改用逐文件修改�
     const text = toolFailureGiveupText('propose_patch', {patch: 'x'}, {count: 5, sig: 'patch hunk_conflict'});
     assert.match(text, /write_file \/ edit_file 逐文件修改/);
     assert.match(text, /不要重复提交同一补丁/);
+});
+
+test('toolFailureGiveupText: run_command 给命令向出路，不复用 edit_file 的 oldString 指引', () => {
+    const text = toolFailureGiveupText('run_command', {command: 'wc -l a.jsonl; grep -c fail a.jsonl'},
+        {count: 5, sig: 'exit 1 grep:<file>: no such file'});
+    assert.match(text, /退出码/);
+    assert.match(text, /stdout \/ stderr/);
+    assert.match(text, /换别的命令不受影响/);
+    assert.match(text, /停止本轮/);
+    assert.doesNotMatch(text, /oldString/);
+    assert.doesNotMatch(text, /重试这个工具/, 'run_command 熔断按单条命令表述，不能说成封杀整个工具');
 });
 
 test('toolFailureToolResultText: 极简，指向随后的应用消息，不重复完整指引', () => {

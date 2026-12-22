@@ -64,6 +64,10 @@ export function createToolLoopCardHost(deps: ToolLoopCardDeps): ToolLoopCardHost
     function cardDetail(name: any, args: any, hit: Dict): string {
         const scope = toolFailureScope(name, args);
         if (hit.kind === 'failure') {
+            if (String(name) === 'run_command') {
+                return scope + ' · 同一条命令已连续 ' + hit.count + ' 次同一类失败（' + (hit.lastSig || '未知错误')
+                    + '）。只拦这一条命令，换别的命令不受影响；先看报错原文再决定下一步。';
+            }
             return scope + ' · 已连续 ' + hit.count + ' 次同一类失败（' + (hit.lastSig || '未知错误')
                 + '）。换参数、换路径通常也绕不过去，先确认目标是否存在、是否在工作区范围内。';
         }

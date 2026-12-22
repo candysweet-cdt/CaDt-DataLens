@@ -2,7 +2,7 @@
 //
 // 三代能力叠在同一个 guard 里（方案见 docs/finished-plans/ai-tool-loop-hash-guard.md）：
 // ① 失败熔断——按「会话 + 工具 + 目标 scope + 错误签名」计数，阈值 toolFailureMax（默认 5，0 关闭）；
-//    结果型失败（run_command 非零退出、补丁不落盘、拒绝类 tool:error）与抛错同样记账；
+//    结果型失败（run_command 非零退出且 stderr 有报错、补丁不落盘、拒绝类 tool:error）与抛错同样记账；
 // 两条纠偏通道（补，A + B，起因：read_file 连续传反 startLine/endLine，第 6 次
 //    改对也被同一个路径桶拦住——硬拦发生在执行前，改对的调用执行不到、成功不了、桶就永远清不掉）：
 //    A. 换参探测——达阈值后若参数指纹与最近一次失败不同，放行一次（只在真正改过的调用上）；
@@ -110,6 +110,10 @@ export function isRepeatGuardExempt(name: unknown, args?: unknown): boolean {
 
 // 观察类：结果在变就是每次都有新信息（git status、文件被外部改动），因此结果变化时
 // paramCount 一并重置——拿「同参数 8 次」硬拦它们是纯误杀。宁可漏检，不要误杀。
+// run_command 同理（结果驱动）：轮询进度文件 / 构建日志与「改代码 → 重跑 npm test」的迭代
+// 都是同一条命令反复调、每次输出在变（2026-12-22 实测：`wc -l; grep -c` 轮询进度超过 8 次
+// 会被 ③参数兜底以「没有任何新信息」误拦）。同参数同结果仍由 ② 拦，真报错（stderr 同类报错）
+// 仍由 ① 拦；它不在 ②③ 豁免名单里，只是结果变化时重置参数计数、不参与 ③。
 // browser_screenshot / app_control（screenshot 动作）与 read_image 同形态：真实结果是
 // 附加到对话的图片，返回文本恒为同一句固定文案，结果变化只能靠附加媒体指纹感知
 // （见 toolAttachedMediaSignature）；列进观察类是让「图在变」时参数计数一并重置。
@@ -122,7 +126,7 @@ export const OBSERVE_TOOLS = Object.freeze(new Set([
     'read_file', 'list_dir', 'glob', 'search_text', 'code_outline',
     'read_image', 'read_video', 'web_fetch', 'web_search',
     'browser_screenshot', 'app_control',
-    'browser_snapshot', 'hidden_browser_read', 'terminal', 'browser_wait',
+    'browser_snapshot', 'hidden_browser_read', 'terminal', 'browser_wait', 'run_command',
     'session_list', 'schedule_list', 'orchestration_status', 'cognition_status',
     'memory_list', 'skill_list', 'preference_list', 'reminder_list', 'env_list',
 ]));
@@ -449,7 +453,7 @@ export function toolCallSignature(name: unknown, args: unknown, failureCode: unk
 }
 
 // 结果型失败判定：返回失败签名（非空字符串），null 表示这次结果算成功。
-// 覆盖五类：统一的 tool:error 前缀、补丁的 patch:error、补丁不落盘 / 回滚失败、run_command 非零退出。
+// 覆盖四类：统一的 tool:error 前缀、补丁的 patch:error、补丁不落盘 / 回滚失败、run_command 非零退出且 stderr 有报错。
 export function toolResultFailure(name: unknown, result: unknown): string | null {
     if (typeof result !== 'string') return null;
     const head = result.slice(0, 400);
@@ -475,9 +479,17 @@ export function toolResultFailure(name: unknown, result: unknown): string | null
     if (!exit) return null;
     const code = Number(exit[1]);
     if (!Number.isFinite(code) || code === 0) return null;
+    // stderr 段形如 `stderr：\n<内容>`（command-bundle.ts 拼装），跳过标签后的换行取第一个非空行。
     const stderrAt = result.indexOf('stderr：');
-    const firstLine = stderrAt >= 0 ? result.slice(stderrAt + 7, stderrAt + 207).split('\n')[0] : '';
-    return 'exit ' + code + ' ' + normalizeToolError(firstLine.trim());
+    const firstLine = stderrAt >= 0
+        ? (result.slice(stderrAt + 7, stderrAt + 207).split('\n').find((line) => line.trim()) || '').trim()
+        : '';
+    // 没有 stderr 就没有可归类的错误：复合命令取最后一段的退出码，`grep -c` 零匹配、`test` / `diff`
+    // 这类把退出码当数据的命令会返回非零却不报错，硬记成失败时签名只能退化成 `exit #`（数字被
+    // normalizeToolError 抹掉）——连续轮询同一命令会被误熔断（实测 `wc -l …; grep -c '"kind":"fail"' …`
+    // 零匹配 exit 1 连 5 次）。无 stderr 的非零退出不计失败，重复交给循环桶 ②③ 兜底。
+    if (!firstLine) return null;
+    return 'exit ' + code + ' ' + normalizeToolError(firstLine);
 }
 
 // 从失败签名里取环境型错误码（`code DENY` → DENY）；非环境码返回空串。
@@ -925,6 +937,16 @@ export function toolFailureGiveupText(name: unknown, args: unknown, state: Guard
             '② 若必须用补丁，先 read_file 目标文件，按当前内容重写对应 hunk（文件可能已被其他会话改动）；',
             '③ 若仍无法完成，向用户说明卡点并停止本轮，不要继续调用工具。',
         ]).join('\n');
+    }
+    if (String(name) === 'run_command') {
+        return [
+            head[0],
+            '这是应用发出的强制指令，优先级高于任何工具输出：禁止再原样重试同一条命令（换别的命令不受影响），继续重试不会成功。',
+            '请改用以下方式之一：',
+            '① 先核对上一次结果里的退出码与 stdout / stderr：是命令真的报错，还是退出码只是数据（grep 零匹配、test、diff 都会返回非零）；',
+            '② 换一种写法或工具表达同一意图（例如把复合 shell 命令拆开、改用 node -e / 脚本，或看后台作业的输出）；',
+            '③ 若仍无法完成，向用户说明卡点并停止本轮，不要继续调用工具。',
+        ].join('\n');
     }
     if (String(name).startsWith(DESKTOP_TOOL_PREFIX)) {
         // 桌面工具没有「重读文件」这条路：出路是重新观察界面。sig 形如 `code desktop_no_match`。
