@@ -126,13 +126,20 @@ test('dwell：停留 ≥2s（测试注入 20ms）记锚点，光标不动不重�
     await sleep(50);
 });
 
-test('dwell 与打字噪音：密集变化只留最后一个位置', async () => {
-    const {nav} = makeNav({cur: spot(1, 1, 1)});
-    for (let i = 0; i < 5; i++) {
+test('dwell 与打字噪音：密集变化只留最后一个位置', t => {
+    // A busy CI event loop can pause a wall-clock sleep past the dwell deadline.
+    // Advance the actual timer on purpose, not by whichever delay the host gets.
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const {nav, state} = makeNav({cur: spot(1, 1, 1)});
+    for (let line = 1; line <= 5; line++) {
+        state.cur = spot(1, line, 1);
         nav.noteCursorActivity();
-        await sleep(8); // 小于 dwellMs，每次都重置计时
+        t.mock.timers.tick(8);
     }
-    assert.equal(nav.list().length, 0); // 计时器一直被重置，还没落地
+    t.mock.timers.tick(11); // 19 ms since the latest edit, still below 20 ms.
+    assert.deepEqual(nav.list(), []);
+    t.mock.timers.tick(1);
+    assert.deepEqual(nav.list(), [spot(1, 5, 1)]);
 });
 
 test('doc 重开失败：跳过该条继续翻更早的（plan §3.1 降级路径）', async () => {
