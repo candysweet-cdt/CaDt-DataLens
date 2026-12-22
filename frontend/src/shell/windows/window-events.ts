@@ -7,6 +7,9 @@ type WindowCommandDeps = {
     appEvents: Pick<WindowEvents, 'onWindow'>;
     openSettingsDirectoryPage: (payload: unknown) => void;
     openSettingsOwnerPage: (page: unknown) => void;
+    settingsOwnerAction?: (payload: unknown) => void;
+    settingsOwnerActionInvalidated?: (payload: unknown) => void;
+    settingsOwnerActionBlocked?: (payload: unknown) => void;
     openTargets: (targets: any) => void;
     handleNotifyActivation: (payload: unknown) => void;
     openMemo: (locator: unknown) => void;
@@ -19,6 +22,9 @@ export function installWindowCommands(deps: WindowCommandDeps) {
     const {appEvents} = deps;
     appEvents.onWindow('settings-directory-open', payload => deps.openSettingsDirectoryPage(payload));
     appEvents.onWindow('settings-owner-page', page => deps.openSettingsOwnerPage(page));
+    appEvents.onWindow('settings-owner-action', payload => deps.settingsOwnerAction?.(payload));
+    appEvents.onWindow('settings-owner-action-invalidated', payload => deps.settingsOwnerActionInvalidated?.(payload));
+    appEvents.onWindow('settings-owner-action-blocked', payload => deps.settingsOwnerActionBlocked?.(payload));
     appEvents.onWindow('open-targets', targets => deps.openTargets(targets));
     appEvents.onWindow('ai-notify-activate', payload => deps.handleNotifyActivation(payload));
     appEvents.onWindow('app-open-memo', locator => deps.openMemo(locator));

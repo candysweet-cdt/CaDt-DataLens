@@ -232,9 +232,11 @@ import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from './core/rea
 import {listScratchDrafts, isScratchPath, scratchDir} from './core/scratch.ts';
 import {tabKindOf} from './core/tab-kinds.ts';
 import {APP_PAGES, appPageGroups, appPageOf, setPluginPageResolver} from './core/app-pages.ts';
-import {awaitSettingsDirectoryHidden, presentSettingsDiagnostic, presentSettingsDirectoryPage, settingsOwnerRequest, settingsOwnerView} from './settings/runtime/settings-owner-destination.ts';
+import {awaitSettingsDirectoryHidden, presentSettingsDiagnostic, presentSettingsDirectoryPage, waitForOwnerPanel, settingsOwnerRequest, settingsOwnerView} from './settings/runtime/settings-owner-destination.ts';
+import {forwardSettingsOwnerReceipt, presentSettingsOwnerAction, invalidateSettingsOwnerAction, settingsOwnerActionBlockedMessage} from './settings/runtime/settings-owner-action.ts';
+import {presentSettingsOwnerInlinePage} from './settings/runtime/settings-owner-inline.ts';
 import {requestPluginCenterMarket} from './settings/panes/settings-pane-plugins.ts';
-import {requestExternalVoiceConfig} from './settings/panes/settings-pane-external-tools.ts';
+import {requestExternalGenConfig, requestExternalVoiceConfig} from './settings/panes/settings-pane-external-tools.ts';
 import {overlayStack} from './core/ui/overlay-stack.ts';
 import {createDialogDrag} from './core/ui/dialog-drag.ts';
 import {loadWailsRuntime, createRuntimeAdapter, createBackendProxy} from './core/wails-runtime.ts';
@@ -3287,21 +3289,112 @@ if (rt) {
             receipt: (id, stage) => backend.SettingsDirectoryReceipt(id, stage),
             error: message => flash(message, true),
         }),
-        openSettingsOwnerPage: page => {
-            const view = settingsOwnerView(page);
-            if (!view) return;
+        openSettingsOwnerPage: payload => {
+            const request = payload && typeof payload === 'object'
+                ? {id: String((payload as any).id || ''), page: (payload as any).page}
+                : {id: '', page: payload};
+            const receipt = (status: string) => {
+                if (!request.id) return;
+                const call = (backend as any).SettingsOwnerPageReceipt;
+                if (typeof call !== 'function') return;
+                void Promise.resolve(call(request.id, status)).catch((error: unknown) => {
+                    console.warn('设置来源页面回执失败', error);
+                });
+            };
+            const view = settingsOwnerView(request.page);
+            if (!view) { receipt('failed'); return; }
             if (view.diagnostic) {
                 presentSettingsDiagnostic(view.diagnostic, {scope: () => wsSvc.folder || '', confirm: openConfirmDialog,
                     run: lang => {
                         if (typeof runController.selfTest !== 'function') throw new Error('当前编辑窗口无法运行自检');
                         return runController.selfTest(lang);
                     }, error: text => flash(text, true)});
+                receipt('opened');
                 return;
             }
-            if (view.page === 'onboarding') { onboardingView.open(); return; }
+            if (view.page === 'classifier-manager' || view.page === 'inject-preview' || view.page === 'project-rules-editor' || view.page.startsWith('control-')) {
+                presentSettingsOwnerInlinePage(view.page, {showLocalSettings: settingsUI.showLocalSettings, flash, receipt});
+                return;
+            }
+            if (view.page === 'onboarding') {
+                onboardingView.open();
+                onboardingView.resume();
+                const target = document.getElementById('onboarding-view')?.querySelector('#ob-title');
+                receipt(target?.getClientRects().length ? 'opened' : 'failed');
+                return;
+            }
+            if (view.page === 'memory-manager') {
+                try {
+                    const panel = ensureAiPanel() as any;
+                    const openPanel = panel?.open;
+                    const memoryDialog = panel?.showMemoryDialog;
+                    if (!panel || typeof openPanel !== 'function' || typeof memoryDialog !== 'function') {
+                        flash('来源编辑窗口暂时无法打开记忆管理', true);
+                        receipt('failed');
+                        return;
+                    }
+                    openPanel.call(panel, true);
+                    void Promise.resolve(memoryDialog.call(panel)).then(opened => receipt(opened === true ? 'opened' : 'failed')).catch((error: unknown) => {
+                        console.warn('打开记忆管理失败', error);
+                        flash('打开记忆管理失败：' + String((error as any)?.message || error), true);
+                        receipt('failed');
+                    });
+                } catch (error) {
+                    console.warn('打开记忆管理失败', error);
+                    flash('打开记忆管理失败：' + String((error as any)?.message || error), true);
+                    receipt('failed');
+                }
+                return;
+            }
             if (view.market !== undefined) requestPluginCenterMarket(view.market);
             if (view.voice) requestExternalVoiceConfig(view.voice);
-            openAppPageTab(view.page);
+            if (view.gen) requestExternalGenConfig();
+            void Promise.resolve(openAppPageTabAndWait(view.page)).then(async doc => {
+                const root = doc?.appPageRoot;
+                const current = () => !!doc && doc.appPage === view.page && doc.appPageRoot === root && typeof doc.tabUnmount === 'function';
+                const opened = !!root && await waitForOwnerPanel(view, root, current);
+                if (!opened) flash('来源窗口未能打开目标页面：' + view.page, true);
+                receipt(opened ? 'opened' : 'failed');
+            }).catch((error: unknown) => {
+                console.warn('打开来源页面失败', error);
+                flash('打开来源页面失败：' + String((error as any)?.message || error), true);
+                receipt('failed');
+            });
+        },
+        settingsOwnerAction: payload => {
+            presentSettingsOwnerAction(payload as any, {
+                session: () => {
+                    const panel: any = ensureAiPanel();
+                    return panel && typeof panel.settingsOwnerSession === 'function' ? panel.settingsOwnerSession() : null;
+                },
+                claim: (ticket, sessionId, root) => {
+                    const call = (backend as any).SettingsOwnerActionClaim;
+                    if (typeof call !== 'function') return {status: 'failed', message: '当前版本不支持确认会话操作许可'};
+                    return call(ticket, sessionId, root);
+                },
+                clearGrants: (id, root) => {
+                    const panel: any = ensureAiPanel();
+                    if (!panel || typeof panel.settingsOwnerClearGrants !== 'function') {
+                        return {status: 'failed', message: '当前编辑窗口不支持清除会话授权'};
+                    }
+                    return panel.settingsOwnerClearGrants(id, root);
+                },
+                clearTurnReview: async (id, root) => {
+                    const panel: any = ensureAiPanel();
+                    if (!panel || typeof panel.settingsOwnerClearTurnReview !== 'function') {
+                        return {status: 'failed', message: '当前编辑窗口不支持清理差异正文'};
+                    }
+                    return await panel.settingsOwnerClearTurnReview(id, root);
+                },
+                receipt: (ticket, status, message) => forwardSettingsOwnerReceipt((backend as any).SettingsOwnerActionResult, ticket, status, message),
+                notify: (message, isError) => flash(message, isError),
+            });
+        },
+        settingsOwnerActionInvalidated: payload => {
+            invalidateSettingsOwnerAction(payload);
+        },
+        settingsOwnerActionBlocked: payload => {
+            flash(settingsOwnerActionBlockedMessage(payload), true);
         },
         openMemo: locator => memoJumpHook?.(locator),
         openTerminal: () => toggleDockView('terminal'),

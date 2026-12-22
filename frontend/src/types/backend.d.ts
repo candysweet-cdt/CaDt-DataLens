@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，587 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，595 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 360 / 含 unknown 227 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 362 / 含 unknown 233 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -128,6 +128,10 @@ export interface Backend {
     AIImageLimits(): Promise<unknown>;
     /** @go AIListModels(cfg aitransport.Config) → ([]string, error) // 待补: Config */
     AIListModels(cfg: unknown): Promise<string[]>;
+    /** @go AIMemoryList(ctx context.Context, generation string) → (MemoryListResult, error) // 待补: MemoryListResult */
+    AIMemoryList(generation: string): Promise<unknown>;
+    /** @go AIMemoryRead(ctx context.Context, generation string, id string) → (MemoryReadResult, error) // 待补: MemoryReadResult */
+    AIMemoryRead(generation: string, id: string): Promise<unknown>;
     AIMemoryWrite(dir: string, name: string, content: string): Promise<string>;
     /** @go AIModelCatalogCached() → (*Blob, error) // 待补: Blob */
     AIModelCatalogCached(): Promise<unknown>;
@@ -143,6 +147,8 @@ export interface Backend {
     AIOAuthQuotaSetProxy(providerID: string, accountID: string, useProxy: boolean): Promise<string>;
     /** @go AIOAuthQuotaStatus(providerID string, accountID string) → (StatusResult) // 待补: StatusResult */
     AIOAuthQuotaStatus(providerID: string, accountID: string): Promise<unknown>;
+    /** @go AIProjectRulesRead(ctx context.Context, generation string) → (RulesReadResult, error) // 待补: RulesReadResult */
+    AIProjectRulesRead(generation: string): Promise<unknown>;
     AIProjectRulesWrite(root: string, jsonText: string): Promise<string>;
     /** @go AIRunShellCommand(command string, cwd string, timeoutMs int, runId string, shell string) → (*AIShellCommandResult, error) // 待补: AIShellCommandResult */
     AIRunShellCommand(command: string, cwd: string, timeoutMs: number, runId: string, shell: string): Promise<unknown>;
@@ -199,6 +205,8 @@ export interface Backend {
     AISessionVacuum(id: string, force: boolean): Promise<unknown>;
     AISessionWatch(id: string): Promise<void>;
     AISessionWriteMeta(id: string, data: string): Promise<void>;
+    /** @go AISettingsClassifierStatus(ctx context.Context, generation string) → (SettingsClassifierStatus, error) // 待补: SettingsClassifierStatus */
+    AISettingsClassifierStatus(generation: string): Promise<unknown>;
     AIStop(sessionId: string): Promise<void>;
     AIStopShellRun(id: string): Promise<void>;
     /** @go AITestConnection(cfg aitransport.Config) → (string, error) // 待补: Config */
@@ -754,6 +762,12 @@ export interface Backend {
     SetWindowCollapsed(collapsed: boolean): Promise<void>;
     SettingsCloseLedger(generation: string, revision: number, present: boolean): Promise<boolean>;
     SettingsDirectoryReceipt(id: string, stage: string): Promise<boolean>;
+    /** @go SettingsOwnerAction(ctx context.Context, action string, generation string, requestID string) → (SettingsOwnerActionResult, error) // 待补: SettingsOwnerActionResult */
+    SettingsOwnerAction(action: string, generation: string, requestID: string): Promise<unknown>;
+    /** @go SettingsOwnerActionClaim(ctx context.Context, ticket string, sessionID string, sessionRoot string) → (SettingsOwnerActionClaimResult, error) // 待补: SettingsOwnerActionClaimResult */
+    SettingsOwnerActionClaim(ticket: string, sessionID: string, sessionRoot: string): Promise<unknown>;
+    SettingsOwnerActionResult(ticket: string, status: string, message: string): Promise<boolean>;
+    SettingsOwnerPageReceipt(id: string, status: string): Promise<boolean>;
     SettingsSaveVote(id: string, status: string): Promise<boolean>;
     ShowInFolder(path: string): Promise<void>;
     ShowOpenFileDialog(title: string, filter: string): Promise<string>;

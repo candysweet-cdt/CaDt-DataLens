@@ -1,5 +1,6 @@
 // Wire scope: only fixed product destinations. Keep this allowlist aligned with window_aux.go.
 import {APP_PAGES} from '../../core/app-pages.ts';
+import {ownerControlPage} from './settings-owner-controls.ts';
 import {pathKey} from '../../core/event-scope.ts';
 
 export const SETTINGS_DIAGNOSTIC_LANGUAGES = Object.freeze([
@@ -11,9 +12,11 @@ type SettingsOwnerView = Readonly<{
     diagnostic?: Diagnostic;
     market?: '' | 'offline-voice-input' | 'onnx' | 'dataset';
     voice?: 'mcp' | 'caps';
+    gen?: boolean;
 }>;
 
 export function settingsOwnerView(key: unknown): SettingsOwnerView | null {
+    if (ownerControlPage(key)) return {page: key as string};
     const diagnostic = SETTINGS_DIAGNOSTIC_LANGUAGES.find(ext => key === 'run-selftest-' + ext);
     if (diagnostic) return {page: 'run-diagnostic', diagnostic};
     switch (key) {
@@ -23,10 +26,66 @@ export function settingsOwnerView(key: unknown): SettingsOwnerView | null {
         case 'plugins-market-dataset': return {page: 'plugins', market: 'dataset'};
         case 'external-tools-voice-mcp': return {page: 'external-tools', voice: 'mcp'};
         case 'external-tools-voice-caps': return {page: 'external-tools', voice: 'caps'};
+        case 'external-tools-gen-models': return {page: 'external-tools', gen: true};
         case 'onboarding': return {page: 'onboarding'};
+        case 'memory-manager': return {page: 'memory-manager'};
+        case 'classifier-manager': return {page: 'classifier-manager'};
+        case 'inject-preview': return {page: 'inject-preview'};
+        case 'project-rules-editor': return {page: 'project-rules-editor'};
         default:
             return typeof key === 'string' && APP_PAGES.some(page => page.id === key) ? {page: key} : null;
     }
+}
+
+// The application tab alone is not a receipt for a requested tool, plugin
+// segment or preset. Verify the owner's already-mounted surface, without running it.
+export function ownerPanelMounted(view: SettingsOwnerView, root: HTMLElement): boolean {
+    const visible = (selector: string): HTMLElement | null => {
+        const el = root.querySelector<HTMLElement>(selector);
+        return el?.isConnected && el.getClientRects().length && el.getBoundingClientRect().height > 0
+            && getComputedStyle(el).visibility !== 'hidden' ? el : null;
+    };
+    if (view.page === 'plugins') {
+        if (!visible('.plc-body')) return false;
+        if (view.market === undefined) return true;
+        const search = visible('#plugin-market-search') as HTMLInputElement | null;
+        return !!search && search.value === view.market;
+    }
+    if (view.page === 'external-tools') {
+        if (!visible('#extcap-tabs')) return false;
+        if (view.voice === 'mcp') return !!visible('[data-extcap-sec="mcp"] #ai-opt-mcp-add');
+        if (view.voice === 'caps') return !!visible('[data-extcap-sec="caps"] [data-cap="asr"]');
+        if (view.gen) return !!(visible('[data-extcap-sec="caps"] [data-cap="image"]') || visible('[data-extcap-sec="caps"] [data-cap="video"]'));
+    }
+    return true;
+}
+
+// Rendering a tab and populating its source configuration are separate promises.
+// Accept only the originally matched visible root and exact target; keep the
+// independent host ticket's ten-second expiry unchanged.
+export function waitForOwnerPanel(view: SettingsOwnerView, root: HTMLElement, current: () => boolean, budgetMs = 2500): Promise<boolean> {
+    const live = (): boolean => root.isConnected && root.getClientRects().length > 0 && current();
+    if (!live()) return Promise.resolve(false);
+    if (ownerPanelMounted(view, root)) return Promise.resolve(true);
+    if (view.page !== 'plugins' && view.page !== 'external-tools') return Promise.resolve(false);
+    return new Promise(resolve => {
+        const deadline = performance.now() + budgetMs;
+        const finish = (ok: boolean): void => {
+            observer.disconnect();
+            root.removeEventListener('input', inspect, true);
+            clearTimeout(timer);
+            resolve(ok);
+        };
+        const inspect = (): void => {
+            if (!live() || performance.now() >= deadline) finish(false);
+            else if (ownerPanelMounted(view, root)) finish(true);
+        };
+        const observer = new MutationObserver(inspect);
+        const timer = setTimeout(() => finish(false), budgetMs);
+        root.addEventListener('input', inspect, true);
+        observer.observe(root, {subtree: true, childList: true, attributes: true});
+        inspect();
+    });
 }
 
 export function settingsOwnerRequest(destination: string, generation: string | undefined): string {

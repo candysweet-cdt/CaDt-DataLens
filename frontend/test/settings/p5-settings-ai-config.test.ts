@@ -148,8 +148,12 @@ test('源码守卫：唯一 writer 下沉 core、偏好页共用同一实现、�
     assert.match(entry, /createSettingsPaneWipeguard/, '候选必须装配工作区防护（复用 trackDestructiveOperation 的既有实现）');
     assert.match(entry, /createSettingsPanePlanCleanup/, '候选必须装配计划清理（复用既有实现）');
     assert.ok(!entry.includes('createSettingsPaneExternalTools'), '候选不得装配外部工具面板（DOM 不在独立设置候选）');
-    assert.match(entry, /pluginSettingsPane: \(\) => flash\(/, '插件设置面板缺能力时显式提示并保留旧入口');
+    assert.match(entry, /pluginSettingsPane: \(pane: string\) => \{[\s\S]{0,400}openOwnerDestination\('plugins'\)/, '插件设置面板经来源窗插件中心打开（保留代次校验与留窗语义）');
+    assert.match(entry, /pane === 'gen-models'[\s\S]{0,400}openOwnerDestination\('external-tools-gen-models'\)/, 'gen-models 经来源窗外部工具页的生成能力子项打开');
     assert.match(entry, /storage-standalone-unavailable/, '存储页对外部工具/插件应用页面不在候选给出明确提示');
+    assert.match(entry, /storage-open-external-tools/, '存储页提供打开来源窗外部工具页的真实动作');
+    assert.match(entry, /storage-open-plugins/, '存储页提供打开来源窗插件中心的真实动作');
+    assert.match(entry, /storage-open-agents/, '存储页提供打开来源窗智能体页的真实动作');
     const pagesHost = read('settings/runtime/ai-settings-pages.ts');
     assert.match(pagesHost, /ai-opt-clear-sessions/, '清空全部 AI 会话必须保持禁用（页面禁用）');
     // 窄端口不开通用能力。
@@ -167,4 +171,101 @@ test('AI 偏好页（真 DOM）：读改存重开闭环、失败重试、读取�
         await verifyAIPreferencesLoadFailureAndSecretRedaction(check);
         await verifyAttemptGuardLateSuccess(check);
     }, '', '', STRICT);
+});
+
+test('账号分组 CRUD：唯一 CAS、成员调整/组内模型/未知字段/密钥保留、删除回退、失败重试', async () => {
+    const storeDeps = memoryStore();
+    let disk = JSON.stringify({
+        profiles: [
+            {id: 'acc-1', name: '账号一', apiKey: 'sk-synthetic-secret-1001', models: [{id: 'm1', model: 'model-a'}], lastModelId: 'm1', extraField: 'keep-1'},
+            {id: 'acc-2', name: '账号二', models: [], extraField: 'keep-2'},
+        ],
+        profileGroups: [],
+        activeGroupId: '',
+        activeProfileId: 'acc-1',
+        activeModelId: 'm1',
+        unknownRoot: 'keep-root',
+        preferences: [],
+    });
+    let writes = 0;
+    let fail = false;
+    let conflict = false;
+    const backend = {
+        AIConfigRead: async () => disk,
+        AIConfigWrite: async () => { throw Error('should use CAS'); },
+        AIConfigWriteIfUnchanged: async (base: string, data: string) => {
+            writes++;
+            if (fail) throw Error('synthetic disk denied');
+            if (conflict) {
+                conflict = false;
+                const external = JSON.parse(disk);
+                external.theirsField = 'external';
+                disk = JSON.stringify(external);
+                return {written: false, current: disk};
+            }
+            if (disk !== String(base || '')) return {written: false, current: disk};
+            disk = data;
+            return {written: true, current: ''};
+        },
+        AIConfigBackupSealed: async () => 'bak',
+    };
+    const flashes: Array<[string, boolean]> = [];
+    const store = createAIPageConfigStore({
+        backend,
+        store: storeDeps,
+        flash: (m: string, e?: boolean) => flashes.push([m, !!e]),
+        now: () => 3000,
+        id: (() => { let n = 0; return (prefix: string) => prefix + String(++n); })(),
+    });
+    assert.equal(await store.load(), true);
+    assert.deepEqual(store.accountGroups(), [], '初始无分组');
+
+    // 新建分组：成员为独立账号，模型归分组，密钥与未知字段保留。
+    assert.equal(await store.saveGroup({name: '轮换组', rotation: true, memberIds: ['acc-1']}), true, '新建分组应落盘');
+    const created = store.accountGroups()[0];
+    assert.equal(created.memberCount, 1);
+    assert.deepEqual(store.groupForEdit(created.id)?.models, ['model-a'], '首个成员模型应提升为分组清单');
+    const groupedDisk = JSON.parse(disk);
+    const member = groupedDisk.profiles.find((p: any) => p.id === 'acc-1');
+    assert.equal(member.groupId, created.id);
+    assert.deepEqual(member.models, [], '组内成员模型清单应清空（归分组）');
+    assert.equal(member.apiKey, 'sk-synthetic-secret-1001', '成员密钥不得被分组写入改动');
+    assert.equal(member.extraField, 'keep-1', '成员未知字段保留');
+    assert.equal(groupedDisk.unknownRoot, 'keep-root', '根未知字段保留');
+    assert.ok(!storeDeps.mirror().includes('sk-synthetic-secret-1001'), '镜像不得包含密钥');
+
+    // 编辑分组：改名/关闭轮换/调整模型与成员；默认引用随当前成员对齐。
+    assert.equal(await store.saveGroup({id: created.id, name: '轮换组B', rotation: false, modelIds: ['model-b', 'model-a'], memberIds: ['acc-1', 'acc-2'], currentMemberId: 'acc-2'}), true);
+    const edited = store.groupForEdit(created.id);
+    assert.equal(edited?.name, '轮换组B');
+    assert.equal(edited?.rotation, false);
+    assert.deepEqual(edited?.models, ['model-b', 'model-a']);
+    assert.deepEqual(edited?.members.map(m => m.id), ['acc-1', 'acc-2']);
+    const afterEdit = JSON.parse(disk);
+    assert.equal(afterEdit.profiles.find((p: any) => p.id === 'acc-2').groupId, created.id, '第二个成员加入分组');
+
+    // CAS 冲突合并后保存仍成功（同一写入口，不改值重试）。
+    conflict = true;
+    assert.equal(await store.saveGroup({id: created.id, name: '轮换组C'}), true, '冲突后应重试保存成功');
+    const afterConflict = JSON.parse(disk);
+    assert.equal(afterConflict.theirsField, 'external', '外部字段保留');
+    assert.equal(afterConflict.profileGroups[0].name, '轮换组C');
+
+    // 保存失败：内存保留修改、磁盘保持旧值，可重试。
+    fail = true;
+    assert.equal(await store.saveGroup({id: created.id, name: '轮换组D'}), false, '写盘失败应返回 false');
+    fail = false;
+    assert.equal(JSON.parse(disk).profileGroups[0].name, '轮换组C', '失败期间磁盘保持旧值');
+    assert.equal(await store.retry(), true, '不改值重试应成功');
+    assert.equal(JSON.parse(disk).profileGroups[0].name, '轮换组D');
+
+    // 删除分组：成员变回独立账号并继承模型，账号与密钥保留。
+    assert.equal(await store.deleteGroup(created.id), true);
+    const afterDelete = JSON.parse(disk);
+    assert.deepEqual(afterDelete.profileGroups, []);
+    const released = afterDelete.profiles.find((p: any) => p.id === 'acc-1');
+    assert.equal(released.groupId, '');
+    assert.deepEqual(released.models.map((m: any) => m.model), ['model-b', 'model-a'], '成员继承分组模型');
+    assert.equal(released.apiKey, 'sk-synthetic-secret-1001');
+    assert.deepEqual(store.accountGroups(), [], '删除后分组清空');
 });

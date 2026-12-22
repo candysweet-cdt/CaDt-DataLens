@@ -20,11 +20,11 @@
 import {CONTEXT_WINDOW_MAX, CONTEXT_WINDOW_MIN, MODALITY_KEYS, OUTPUT_WINDOW_MAX, OUTPUT_WINDOW_MIN} from './ai-config-model.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
 import {normalizeReasoningLevels} from '../../core/reasoning/levels.ts';
+import {CATALOG_URL_DEFAULT, CATALOG_URL_GITHUB} from '../../core/ai-settings/model-catalog-summary.ts';
 
 // 远端单文件仓库的默认地址（Gitee raw，公开组织 cadt-datalens-data）；设置页可覆盖。
-export const CATALOG_URL_DEFAULT = 'https://gitee.com/cadt-datalens-data/model-catalog/raw/main/catalog.json';
-// GitHub 镜像的默认地址；「设置 → 插件 → 数据源」切到 GitHub 时走这条。
-export const CATALOG_URL_GITHUB = 'https://raw.githubusercontent.com/cadt-datalens-data/model-catalog/main/catalog.json';
+// 常量已下沉 core/ai-settings/model-catalog-summary.ts（独立设置候选共用），这里转出。
+export {CATALOG_URL_DEFAULT, CATALOG_URL_GITHUB};
 
 // 超过这个时长就认为缓存过期（自动同步只在过期时触发）。
 export const CATALOG_STALE_MS = 7 * 24 * 3600 * 1000;

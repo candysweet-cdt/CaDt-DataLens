@@ -1,6 +1,7 @@
 // p5-settings-pages-fixture.ts：P5 Batch 4 独立设置 AI 页面 / 存储防护与计划清理真 DOM 夹具。
 // 只用合成配置、假后端、假危险动作；不连 Wails、不读写真实用户配置/密钥、不执行真实清理/还原。
 import {installModalStack} from '../../src/core/ui/public.ts';
+import {createVoiceInputSettings, voiceInputPreferences} from '../../src/settings/panes/voice-input-settings.ts';
 import {createStandaloneAIPagesHost} from '../../src/settings/runtime/ai-settings-pages.ts';
 import {createSettingsPaneWipeguard} from '../../src/settings/panes/settings-pane-wipeguard.ts';
 import {createSettingsPanePlanCleanup} from '../../src/settings/panes/settings-pane-plan-cleanup.ts';
@@ -22,6 +23,11 @@ function makeBackend(initialText: string) {
     let writes = 0;
     let failNext = false;
     let gate: ReturnType<typeof deferred<void>> | null = null;
+    let catalogText = '';
+    let catalogFetchedAt = 0;
+    let catalogFail = false;
+    let catalogSyncGate: ReturnType<typeof deferred<void>> | null = null;
+    const syncCalls: string[] = [];
     const backend = {
         AIConfigRead: async () => diskText,
         AIConfigWrite: async () => { throw Error('should use CAS'); },
@@ -34,6 +40,16 @@ function makeBackend(initialText: string) {
             return {written: true, current: ''};
         },
         AIConfigBackupSealed: async () => 'synthetic-sealed-backup',
+        AIModelCatalogCached: async () => ({text: catalogText, fetchedAt: catalogFetchedAt}),
+        AIModelCatalogSync: async (url: string) => {
+            syncCalls.push(url);
+            if (catalogSyncGate) await catalogSyncGate.promise;
+            if (catalogFail) throw Error('synthetic catalog sync denied');
+            catalogText = JSON.stringify({version: 'probe-9', models: [{id: 'm-sync-1'}, {id: 'm-sync-2'}]});
+            catalogFetchedAt = 1700000100;
+            return {text: catalogText, fetchedAt: catalogFetchedAt};
+        },
+        GetDataSource: async () => 'gitee',
     };
     return {
         backend,
@@ -42,6 +58,9 @@ function makeBackend(initialText: string) {
         writes: () => writes,
         fail(value: boolean) { failNext = value; },
         setGate(next: ReturnType<typeof deferred<void>> | null) { gate = next; },
+        syncCalls: () => syncCalls,
+        failCatalog(value: boolean) { catalogFail = value; },
+        setCatalogSyncGate(next: ReturnType<typeof deferred<void>> | null) { catalogSyncGate = next; },
     };
 }
 
@@ -133,7 +152,11 @@ function seedConfig() {
             id: 'acct1', name: '合成账号', provider: 'openai', baseURL: 'https://secret.example/v1',
             apiKey: 'sk-synthetic-secret-9001', extraHeaders: {Authorization: 'Bearer synthetic-header'},
             models: [{id: 'm1', model: '合成模型A'}],
+        }, {
+            id: 'acct2', name: '组内账号', provider: 'openai', groupId: 'g1',
+            apiKey: 'sk-synthetic-group-9002', models: [],
         }],
+        profileGroups: [{id: 'g1', name: '分组甲', models: [{id: 'gm1', model: '分组模型乙'}]}],
         persona: {userLabel: '原称呼', assistantName: {custom: ''}, replyStyle: 'professional', personaText: '旧人设', customInstructions: '旧指令'},
         prompts: [{id: 'custom1', name: '自定义模板', content: '自定义正文', builtin: false}],
         defaultScope: 'read', defaultScopeExplicit: true, autoClassifier: true,
@@ -277,7 +300,9 @@ export async function verifyAIPagesPersonaAndContext(check: Check) {
     change(skill);
     await tick(30);
     check(JSON.parse(made.disk()).skillIndexMaxUser === 42, '技能索引上限应落盘');
-    check((document.getElementById('ai-opt-inject-preview')?.textContent || '').includes('注入预览依赖主窗口会话'), '注入预览应明确说明未接原因');
+    check((document.getElementById('ai-opt-inject-preview')?.textContent || '').includes('来源窗口查看注入预览'), '注入预览改为委托来源窗口并说明边界');
+    const previewOpen = document.getElementById('ai-opt-inject-preview-open');
+    check(!!previewOpen && (previewOpen as HTMLButtonElement).dataset.tip?.includes('委托来源编辑窗口'), '注入预览提供来源窗口委托入口');
 
     // 跨窗冲突：磁盘被另一窗口修改后本窗保存应合并两边改动。
     const external = JSON.parse(made.disk());
@@ -313,7 +338,7 @@ export async function verifyAIPagesModelsPermissionsAndGuards(check: Check) {
     const made = makeBackend(seedConfig());
     const settings = defaultSettings();
     let applies = 0;
-    const host = createStandaloneAIPagesHost({
+    let host = createStandaloneAIPagesHost({
         backend: made.backend,
         flash: (message: string, isError?: boolean) => flashes.push([message, !!isError]),
         getSettings: () => settings,
@@ -348,11 +373,204 @@ export async function verifyAIPagesModelsPermissionsAndGuards(check: Check) {
     catalogUrl.value = ' https://catalog.example/catalog.json ';
     change(catalogUrl);
     check(settings.aiCatalogURL === 'https://catalog.example/catalog.json', '同步地址应 trim 后写入设置快照');
-    for (const id of ['ai-model-create-group', 'ai-model-create', 'ai-opt-preset', 'ai-opt-preset-add', 'ai-catalog-sync', 'ai-model-export', 'ai-model-import']) {
+    for (const id of ['ai-opt-preset', 'ai-opt-preset-add', 'ai-model-export', 'ai-model-import']) {
         const control = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
         check(control.disabled === true, '模型页未接控件应禁用：' + id);
         check((control.dataset.tip || '').length > 0, '模型页禁用控件应解释原因：' + id);
     }
+    const groupBtn = el<HTMLButtonElement>('ai-model-create-group');
+    check(groupBtn.disabled === false && (groupBtn.dataset.tip || '').includes('新建账号分组'), '账号分组新建入口应可用并说明边界');
+    groupBtn.click();
+    await tick(10);
+    check(!!document.getElementById('ai-group-name'), '账号分组编辑器应打开');
+    const groupCancel = document.getElementById('ai-group-cancel') as HTMLButtonElement | null;
+    if (groupCancel) groupCancel.click();
+    await tick(10);
+    check(!document.getElementById('ai-group-name'), '取消应关闭账号分组编辑器');
+    const createBtn = el<HTMLButtonElement>('ai-model-create');
+    const syncBtn = el<HTMLButtonElement>('ai-catalog-sync');
+    check(createBtn.disabled === false, '新建模型账号应可用');
+    check(syncBtn.disabled === false, '同步模型配置表应可用');
+
+    // 目录同步：本地缓存为空 → 手动同步成功 → 自定义地址 / 失败保留旧缓存 / 单飞防重复点击。
+    await tick(10);
+    check((document.getElementById('ai-catalog-status')?.textContent || '').includes('尚未同步'), '无缓存时应显示尚未同步');
+    settings.aiCatalogURL = '';
+    syncBtn.click();
+    await tick(30);
+    check(made.syncCalls().length === 1 && made.syncCalls()[0].includes('gitee.com'), '同步应使用默认远端地址');
+    check((document.getElementById('ai-catalog-status')?.textContent || '').includes('probe-9') &&
+        (document.getElementById('ai-catalog-status')?.textContent || '').includes('2 个模型'), '同步成功应显示版本与模型数');
+    check(flashes.some(([m, error]) => !error && m.includes('模型配置表已同步')), '同步成功应有可见提示');
+    settings.aiCatalogURL = 'https://custom.example/catalog.json';
+    made.failCatalog(true);
+    syncBtn.click();
+    await tick(30);
+    check(made.syncCalls().length === 2 && made.syncCalls()[1] === 'https://custom.example/catalog.json', '自定义同步地址应传给后端');
+    check((document.getElementById('ai-catalog-status')?.textContent || '').includes('同步失败'), '同步失败应显示失败状态');
+    check(flashes.some(([m, error]) => error && m.includes('同步模型配置表失败')), '同步失败应有可见错误提示');
+    made.failCatalog(false);
+    settings.aiCatalogURL = '';
+    const catalogGate = deferred<void>();
+    made.setCatalogSyncGate(catalogGate);
+    const beforeBurst = made.syncCalls().length;
+    syncBtn.click();
+    syncBtn.click();
+    await tick(10);
+    check(made.syncCalls().length === beforeBurst + 1, '同步进行中重复点击不应重复请求');
+    catalogGate.resolve();
+    made.setCatalogSyncGate(null);
+    await tick(30);
+    check(made.syncCalls().length === beforeBurst + 1, '单飞释放后同步结束');
+    check((document.getElementById('ai-catalog-status')?.textContent || '').includes('已同步'), '重试同步成功后恢复成功状态');
+
+    // 账号与密钥编辑：新建 → 保存落盘 → 密钥不回显/不进 DOM/不进提示 → 编辑留空保留原密钥 → 清除密钥。
+    const newKey = 'sk-synthetic-new-9101';
+    createBtn.click();
+    await tick(5);
+    check(!!document.getElementById('ai-account-name-input'), '新建账号应打开编辑对话框');
+    check(document.getElementById('ai-account-apikey-input')?.getAttribute('type') === 'password', '密钥输入必须为密码框');
+    el<HTMLInputElement>('ai-account-name-input').value = '新合成账号';
+    el<HTMLSelectElement>('ai-account-provider-select').value = 'anthropic';
+    el<HTMLInputElement>('ai-account-baseurl-input').value = 'https://new-synthetic.example/v1';
+    el<HTMLInputElement>('ai-account-apikey-input').value = newKey;
+    el<HTMLTextAreaElement>('ai-account-models-input').value = 'model-x\nmodel-y\nmodel-x';
+    el<HTMLButtonElement>('ai-account-save').click();
+    await tick(40);
+    let diskProfiles = JSON.parse(made.disk()).profiles as any[];
+    const createdAcct = diskProfiles.find(p => p.name === '新合成账号');
+    check(!!createdAcct, '新建账号应落盘');
+    check(createdAcct.provider === 'anthropic' && createdAcct.baseURL === 'https://new-synthetic.example/v1', '新建账号字段应写入');
+    check(createdAcct.apiKey === newKey, '新密钥应单向写入配置');
+    check(createdAcct.models.length === 2 && createdAcct.models[0].model === 'model-x', '模型清单应去重保序写入');
+    check(JSON.parse(made.disk()).activeProfileId === createdAcct.id, '新建账号应成为当前账号');
+    check(!document.body.innerHTML.includes(newKey), '页面 DOM 不得包含新密钥');
+    check(!JSON.stringify(flashes).includes(newKey), '提示不得包含新密钥');
+    await tick(10);
+    const listAfterCreate = document.getElementById('ai-model-list')?.textContent || '';
+    check(listAfterCreate.includes('新合成账号') && listAfterCreate.includes('2 个模型') &&
+        listAfterCreate.includes('API Key：已配置（不显示）'), '列表应显示新建账号摘要');
+    check(!listAfterCreate.includes(newKey), '账号摘要不得包含密钥');
+
+    // 编辑（留空密钥保持原值）：打开时密钥框为空且不预填。
+    el<HTMLButtonElement>('ai-model-edit-' + createdAcct.id).click();
+    await tick(5);
+    check(el<HTMLInputElement>('ai-account-apikey-input').value === '', '编辑时密钥框必须为空（不回显）');
+    check(el<HTMLTextAreaElement>('ai-account-models-input').value.split('\n').length === 2, '编辑时应回填模型清单');
+    el<HTMLInputElement>('ai-account-name-input').value = '新合成账号改';
+    el<HTMLTextAreaElement>('ai-account-models-input').value = 'model-x\nmodel-z';
+    el<HTMLButtonElement>('ai-account-save').click();
+    await tick(40);
+    diskProfiles = JSON.parse(made.disk()).profiles as any[];
+    let editedAcct = diskProfiles.find(p => p.id === createdAcct.id);
+    check(editedAcct.name === '新合成账号改' && editedAcct.apiKey === newKey, '留空密钥应保留已保存密钥');
+    check(editedAcct.models.length === 2 && editedAcct.models[1].model === 'model-z', '编辑应更新模型清单');
+
+    // 清除密钥：勾选清除后保存，密钥清空、摘要显示未配置。
+    el<HTMLButtonElement>('ai-model-edit-' + createdAcct.id).click();
+    await tick(5);
+    const clearCheck = el<HTMLInputElement>('ai-account-clearkey-check');
+    check(!!clearCheck, '已配置密钥时应提供清除密钥勾选');
+    clearCheck.checked = true;
+    el<HTMLButtonElement>('ai-account-save').click();
+    await tick(40);
+    editedAcct = JSON.parse(made.disk()).profiles.find((p: any) => p.id === createdAcct.id);
+    check(editedAcct.apiKey === '', '勾选清除密钥后应写入空串');
+    await tick(10);
+    check((document.getElementById('ai-model-list')?.textContent || '').includes('未配置'), '清空密钥后摘要应显示未配置');
+
+    // 参数校验：空名称 / 空模型清单 → 提示并保留对话框；取消关闭不写盘。
+    const writesBeforeInvalid = made.writes();
+    createBtn.click();
+    await tick(5);
+    el<HTMLInputElement>('ai-account-name-input').value = '  ';
+    el<HTMLTextAreaElement>('ai-account-models-input').value = 'only-model';
+    el<HTMLButtonElement>('ai-account-save').click();
+    await tick(5);
+    check(flashes.some(([m, error]) => error && m.includes('账号名称不能为空')), '空名称应有可见错误');
+    check(!!document.getElementById('ai-account-name-input'), '校验失败应保留对话框');
+    el<HTMLInputElement>('ai-account-name-input').value = '校验账号';
+    el<HTMLTextAreaElement>('ai-account-models-input').value = '';
+    el<HTMLButtonElement>('ai-account-save').click();
+    await tick(5);
+    check(flashes.some(([m, error]) => error && m.includes('至少填写一个模型 ID')), '空模型清单应有可见错误');
+    el<HTMLButtonElement>('ai-account-cancel').click();
+    await tick(5);
+    check(made.writes() === writesBeforeInvalid, '取消 / 校验失败不得写盘');
+
+    // 保存失败：保留内存修改、不冒充落盘；不改值重试落盘并清失败态。
+    made.fail(true);
+    el<HTMLButtonElement>('ai-model-edit-' + createdAcct.id).click();
+    await tick(5);
+    el<HTMLInputElement>('ai-account-name-input').value = '失败保留账号名';
+    el<HTMLButtonElement>('ai-account-save').click();
+    await tick(40);
+    const failBanner = document.getElementById('ai-pages-save-status') as HTMLElement | null;
+    check(!!failBanner && !failBanner.hidden && failBanner.dataset.state === 'save-failed', '账号保存失败应显示保存失败横幅');
+    check(flashes.some(([m, error]) => error && m.includes('模型账号未保存')), '账号保存失败应有错误提示');
+    check(JSON.parse(made.disk()).profiles.find((p: any) => p.id === createdAcct.id).name === '新合成账号改', '失败时磁盘保持旧名');
+    await tick(10);
+    check((document.getElementById('ai-model-list')?.textContent || '').includes('失败保留账号名'), '失败后列表保留内存修改');
+    const writesAtAcctFail = made.writes();
+    made.fail(false);
+    el<HTMLButtonElement>('ai-pages-retry').click();
+    await tick(40);
+    check(made.writes() === writesAtAcctFail + 1, '不改值重试应恰好再写一次');
+    check(JSON.parse(made.disk()).profiles.find((p: any) => p.id === createdAcct.id).name === '失败保留账号名', '重试成功后账号修改落盘');
+    check(!host.store().failed() && !!failBanner && failBanner.hidden, '重试成功后失败态清除');
+
+    // 重开读回：新宿主读取落盘账号，密钥仍不出现。
+    const writesBeforeAcctReopen = made.writes();
+    host.dispose();
+    fillPagesFixture();
+    const hostReopen = createStandaloneAIPagesHost({
+        backend: made.backend, flash: () => {}, getSettings: () => settings, applySettings: () => {},
+    });
+    await hostReopen.open('models');
+    await tick(20);
+    const reopenedText = document.getElementById('ai-model-list')?.textContent || '';
+    check(reopenedText.includes('失败保留账号名') && !reopenedText.includes(newKey), '重开应读回账号且不含密钥');
+    check(made.writes() === writesBeforeAcctReopen, '重开读取不得触发写盘');
+    hostReopen.dispose();
+
+    // 重建宿主继续后续权限页断言（沿用同一份磁盘与假后端）。
+    fillPagesFixture();
+    host = createStandaloneAIPagesHost({
+        backend: made.backend,
+        flash: (message: string, isError?: boolean) => flashes.push([message, !!isError]),
+        getSettings: () => settings, applySettings: () => { applies++; },
+    });
+    await host.open('models');
+    await tick(20);
+    // 组内成员：模型清单只读（归分组），名称 / 密钥可改。
+    const groupedCard = [...document.querySelectorAll('.ai-model-standalone-card')].find(n => (n.textContent || '').includes('组内账号'));
+    check(!!groupedCard, '应展示组内成员账号');
+    el<HTMLButtonElement>('ai-model-edit-acct2').click();
+    await tick(5);
+    check(el<HTMLTextAreaElement>('ai-account-models-input').disabled === true, '组内成员模型清单应只读');
+    check((document.body.textContent || '').includes('分组甲'), '组内成员模型只读应说明所属分组');
+    el<HTMLInputElement>('ai-account-name-input').value = '组内账号改';
+    el<HTMLButtonElement>('ai-account-save').click();
+    await tick(40);
+    check(JSON.parse(made.disk()).profiles.find((p: any) => p.id === 'acct2').name === '组内账号改', '组内成员名称可改');
+    check(JSON.parse(made.disk()).profileGroups[0].models[0].model === '分组模型乙', '组内成员保存不得改写分组模型清单');
+
+    // 删除账号：取消不删；确认后落盘移除。
+    const deleteId = createdAcct.id;
+    const writesBeforeDelete = made.writes();
+    el<HTMLButtonElement>('ai-model-delete-' + deleteId).click();
+    await tick(5);
+    check(!!document.getElementById('ai-account-delete-ok'), '删除应弹确认框');
+    el<HTMLButtonElement>('ai-account-delete-cancel').click();
+    await tick(10);
+    check(made.writes() === writesBeforeDelete && JSON.parse(made.disk()).profiles.some((p: any) => p.id === deleteId), '取消删除不得写盘');
+    el<HTMLButtonElement>('ai-model-delete-' + deleteId).click();
+    await tick(5);
+    el<HTMLButtonElement>('ai-account-delete-ok').click();
+    await tick(40);
+    check(!JSON.parse(made.disk()).profiles.some((p: any) => p.id === deleteId), '确认删除后账号应从磁盘移除');
+    await tick(10);
+    check(!(document.getElementById('ai-model-list')?.textContent || '').includes('失败保留账号名'), '删除后列表不应再显示该账号');
 
     await host.open('permissions');
     await tick(5);
@@ -400,7 +618,7 @@ export async function verifyAIPagesModelsPermissionsAndGuards(check: Check) {
     await host.store().save();
     await tick(20);
     check(JSON.parse(made.disk()).approvedPaths?.[0] === 'D:/approved/path', '已授权路径为只读字段，页面赋值不得清空');
-    for (const id of ['ai-opt-perm-save', 'ai-opt-perm-reload', 'ai-opt-sandbox-scan', 'ai-opt-sandbox-revoke', 'ai-opt-approved-clear', 'ai-opt-local-semantic', 'ai-opt-local-refresh', 'ai-opt-local-test', 'ai-opt-local-reset', 'ai-opt-local-clear', 'ai-opt-local-export']) {
+    for (const id of ['ai-opt-sandbox-scan', 'ai-opt-sandbox-revoke', 'ai-opt-approved-clear', 'ai-opt-local-semantic', 'ai-opt-local-refresh', 'ai-opt-local-test', 'ai-opt-local-reset', 'ai-opt-local-clear', 'ai-opt-local-export']) {
         const control = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
         check(control.disabled === true, '权限页未接控件应禁用：' + id);
         check((control.dataset.tip || '').length > 0, '权限页禁用控件应解释原因：' + id);
@@ -439,6 +657,83 @@ export async function verifyAIPagesModelsPermissionsAndGuards(check: Check) {
     check(settings.aiSessionRail === false, '聊天显示设置应写入设置快照');
     check(!JSON.stringify(flashes).includes('sk-synthetic-secret-9001'), '提示不得包含合成密钥');
     host.dispose();
+}
+
+export async function verifyVoiceInputWiring(check: Check) {
+    document.body.innerHTML = ''
+        + '<input type="checkbox" id="ai-opt-voice-enabled">'
+        + '<input type="checkbox" id="ai-opt-voice-waveform">'
+        + '<input type="checkbox" id="ai-opt-voice-punctuation">'
+        + '<input type="checkbox" id="ai-opt-voice-hold">'
+        + '<div id="ai-voice-source-controls"></div>'
+        + '<div id="ai-voice-mcp-controls"></div>'
+        + '<div id="ai-voice-mcp-row"></div>'
+        + '<div id="ai-voice-mcp-status"></div>'
+        + '<div id="ai-voice-source-detail"></div>';
+    const settings: any = {voiceInput: undefined};
+    const writes: any[] = [];
+    const opened: string[] = [];
+    let listCalls = 0;
+    const voice = createVoiceInputSettings({
+        read: () => settings.voiceInput,
+        write: prefs => { settings.voiceInput = prefs; writes.push(prefs); },
+        listMcpTools: async () => { listCalls++; return ['mcp__synthetic_transcribe']; },
+        openSource: source => { opened.push(source); },
+        refreshSelect: () => {},
+    });
+    voice.refresh();
+    const enabled = el<HTMLInputElement>('ai-opt-voice-enabled');
+    check(enabled.checked === true, '语音偏好默认开启');
+    const source = el<HTMLSelectElement>('ai-opt-voice-source');
+    check(!!source && source.value === 'offline', '语音来源控件由真实 select 工厂生成并回显默认来源');
+    const sourceControls = document.getElementById('ai-voice-source-controls')!;
+    const actionButton = [...sourceControls.querySelectorAll('button')].find(b => b.textContent?.trim() === '查看离线插件');
+    check(!!actionButton, '语音来源应有动作按钮');
+    actionButton!.click();
+    check(opened[opened.length - 1] === 'offline', '点击来源动作应按当前来源走 owner / 插件入口');
+
+    enabled.checked = false;
+    change(enabled);
+    check(writes.length === 1 && settings.voiceInput.enabled === false, '关闭语音输入应写入 settings.voiceInput');
+    check(el<HTMLSelectElement>('ai-opt-voice-source').disabled === true, '关闭后来源控件应禁用');
+    check(el<HTMLInputElement>('ai-opt-voice-waveform').disabled === true, '关闭后波形开关应禁用');
+
+    enabled.checked = true;
+    change(enabled);
+    const source2 = el<HTMLSelectElement>('ai-opt-voice-source');
+    source2.value = 'mcp';
+    change(source2);
+    await tick(10);
+    check(settings.voiceInput.source === 'mcp', '切换到指定 MCP 工具应写入设置');
+    check(listCalls === 1, '切到 MCP 来源应读取一次可用转写工具');
+    check(!document.getElementById('ai-voice-mcp-row')!.classList.contains('hidden'), 'MCP 来源应显示工具选择行');
+    const toolSelect = el<HTMLSelectElement>('ai-opt-voice-mcp-tool');
+    check([...toolSelect.options].some(o => o.value === 'mcp__synthetic_transcribe'), 'MCP 工具下拉应列出既有窄绑定返回的工具名');
+    toolSelect.value = 'mcp__synthetic_transcribe';
+    change(toolSelect);
+    check(settings.voiceInput.mcpTool === 'mcp__synthetic_transcribe', '选中的 MCP 工具应写入设置');
+    const waveform = el<HTMLInputElement>('ai-opt-voice-waveform');
+    waveform.checked = false;
+    change(waveform);
+    const punctuation = el<HTMLInputElement>('ai-opt-voice-punctuation');
+    punctuation.checked = false;
+    change(punctuation);
+    const hold = el<HTMLInputElement>('ai-opt-voice-hold');
+    hold.checked = false;
+    change(hold);
+    const prefs = voiceInputPreferences(settings.voiceInput);
+    check(prefs.waveform === false && prefs.chinesePunctuation === false && prefs.holdToRecord === false, '语音子开关应逐项写入设置');
+    const source3 = el<HTMLSelectElement>('ai-opt-voice-source');
+    source3.value = 'provider';
+    change(source3);
+    check(settings.voiceInput.source === 'provider', '切回跟随外部工具应写入设置');
+    voice.selectSource('mcp');
+    await tick(10);
+    const action2 = [...document.getElementById('ai-voice-source-controls')!.querySelectorAll('button')]
+        .find(b => b.textContent?.trim() === '管理 MCP');
+    check(!!action2, 'MCP 来源动作按钮应随来源更新');
+    action2!.click();
+    check(opened[opened.length - 1] === 'mcp', 'MCP 来源动作应把来源传给宿主跳转');
 }
 
 export async function verifyStorageGuardAndPlanCleanupWiring(check: Check) {

@@ -121,6 +121,7 @@ test('设置窗把状态栏提示镜像到可见出口：清空不提示，错�
 test('设置窗只编码固定的站内导航；仅 owner 解释已知段落，不透传自由载荷', () => {
     assert.equal(settingsOwnerRequest('external-tools-voice-mcp', '0'), 'external-tools-voice-mcp:0');
     assert.deepEqual(settingsOwnerView('external-tools-voice-mcp'), {page: 'external-tools', voice: 'mcp'});
+    assert.deepEqual(settingsOwnerView('external-tools-gen-models'), {page: 'external-tools', gen: true});
     assert.deepEqual(settingsOwnerView('plugins-market-offline-voice-input'), {page: 'plugins', market: 'offline-voice-input'});
     assert.deepEqual(settingsOwnerView('onboarding'), {page: 'onboarding'});
     assert.deepEqual(settingsOwnerView('agent-config'), null);

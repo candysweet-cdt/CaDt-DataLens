@@ -5281,10 +5281,43 @@ const mockBackend: any = {
         window.__mockPermissionsWrites = (window.__mockPermissionsWrites || []).concat([{path, jsonText}]);
         return path;
     },
+    async AISettingsClassifierStatus(_generation: any) {
+        if (window.__mockClassifierStatusError) throw new Error(String(window.__mockClassifierStatusError));
+        return window.__mockClassifierStatus || {exists: false, fileCount: 0, bytes: 0, hasWeights: false, hasSamples: false, updatedAt: 0};
+    },
+    async AIProjectRulesRead(_generation: any) {
+        if (window.__mockProjectRulesReadError) throw new Error(String(window.__mockProjectRulesReadError));
+        const text = typeof window.__mockProjectRulesText === 'string' ? window.__mockProjectRulesText : '';
+        return {exists: !!text, text, size: text.length, displayPath: '.cadt/permissions.json'};
+    },
+    async AIMemoryList(_generation: any) {
+        if (window.__mockMemoryListError) throw new Error(String(window.__mockMemoryListError));
+        const entries = Array.isArray(window.__mockMemoryEntries) ? window.__mockMemoryEntries : [];
+        return {scope: window.__mockMemoryScope || 'workspace', entries};
+    },
+    async AIMemoryRead(_generation: any, id: any) {
+        if (window.__mockMemoryReadError) throw new Error(String(window.__mockMemoryReadError));
+        const texts = window.__mockMemoryTexts || {};
+        const name = window.__mockMemoryNames && window.__mockMemoryNames[String(id)];
+        if (!(String(id) in texts) || !name) throw new Error('记忆条目已失效或不属于当前工作区，请重新打开记忆列表');
+        return {id: String(id), name, text: String(texts[String(id)]), size: String(texts[String(id)]).length, modified: 1700000000000};
+    },
     async OpenAIFloatWindow(root: any) { window.__mockAIFloatRoot = root; return null; },
     async OpenSettingsWindow(pane: string, row: string) { this._calls.push('settings-window:' + pane + ':' + row); },
     async GetSettingsWindowRoute() { return {pane: window.__mockStartupSettings || 'general', workspace: '', row: '', generation: '0'}; },
     async SettingsDirectoryReceipt(_id: string, _stage: string) { return false; },
+    async SettingsOwnerPageReceipt(_id: string, _status: string) { return true; },
+    async SettingsOwnerAction(action: string, generation: string, requestId: string) {
+        this._calls.push('settings-owner-action:' + action + ':' + generation + ':' + requestId);
+        if (window.__mockSettingsOwnerActionError) throw new Error(String(window.__mockSettingsOwnerActionError));
+        return window.__mockSettingsOwnerActionResult || {status: 'ok', message: ''};
+    },
+    async SettingsOwnerActionClaim(ticket: string, sessionId: string, sessionRoot: string) {
+        this._calls.push('settings-owner-action-claim:' + ticket + ':' + sessionId);
+        if (window.__mockSettingsOwnerActionClaimError) throw new Error(String(window.__mockSettingsOwnerActionClaimError));
+        return window.__mockSettingsOwnerActionClaimResult || {status: 'claimed', claim: 'mock-claim', message: ''};
+    },
+    async SettingsOwnerActionResult(_ticket: string, _status: string, _message: string) { return true; },
     async OpenSettingsOwnerPage(page: string) { this._calls.push('settings-owner-page:' + page); },
     async OpenSettingsInMainWindow(pane: any) { window.__mockOpenSettingsInMain = pane; return null; },
     async ConsumeStartupSettings() { const pane = window.__mockStartupSettings || ''; window.__mockStartupSettings = ''; return pane; },

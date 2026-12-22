@@ -8,7 +8,7 @@ import {
     normalizeDefaultScope, normalizeLocalClassifierStrictness, normalizeTurnReviewPolicy,
     resolveStoredDefaultScope, type ReviewPolicy,
 } from './permissions.ts';
-import {normalizePreferenceList, type AIPreferenceItem} from './shared.ts';
+import {aiNowId, normalizePreferenceList, type AIPreferenceItem} from './shared.ts';
 
 export const AI_PAGE_CONFIG_KEYS = [
     'preferences', 'persona', 'outputLanguage', 'memoryMode', 'autoCompact', 'autoCompactThreshold',
@@ -315,4 +315,478 @@ function sanitizeModelRef(raw: Record<string, unknown>, value: unknown): string 
     if (!wanted) return '';
     const {modelOptions} = extractModelSurfaces(raw);
     return modelOptions.some((option) => option.ref === wanted) ? wanted : '';
+}
+
+// ---------- 模型账号编辑（脱敏读取 + 白名单写入；绝不把已有密钥暴露给页面） ----------
+
+export const AI_ACCOUNT_PROVIDERS = ['openai', 'anthropic', 'responses'] as const;
+export type AIAccountProvider = typeof AI_ACCOUNT_PROVIDERS[number];
+export type AIAccountEditModel = {id: string; model: string};
+export type AIAccountEditView = {
+    id: string;
+    name: string;
+    provider: string;
+    baseURL: string;
+    hasApiKey: boolean;
+    grouped: boolean;
+    groupName: string;
+    models: AIAccountEditModel[];
+    modelEditable: boolean;
+};
+export type AIAccountSaveInput = {
+    id?: string;
+    name: string;
+    provider: string;
+    baseURL: string;
+    /** 新填的密钥：空串 / 缺省 = 保留已保存的密钥（不读取、不回显）。 */
+    apiKey?: string;
+    /** 明确清除已保存密钥。 */
+    clearKey?: boolean;
+    /** 模型 ID 清单；组内成员（模型归分组）忽略。 */
+    modelIds?: string[];
+};
+
+type AccountRuntime = {now?: () => number; id?: (prefix: string) => string};
+
+function accountProfileList(raw: any): any[] {
+    return raw && Array.isArray(raw.profiles) ? raw.profiles : [];
+}
+
+function accountGroupOf(raw: any, profile: any): any {
+    const groupId = profile && typeof profile.groupId === 'string' ? profile.groupId : '';
+    if (!groupId || !raw || !Array.isArray(raw.profileGroups)) return null;
+    return raw.profileGroups.find((g: any) => g && String(g.id || '') === groupId) || null;
+}
+
+function accountModelEntries(raw: any, profile: any): any[] {
+    const group = accountGroupOf(raw, profile);
+    if (group && Array.isArray(group.models) && group.models.length) return group.models;
+    return profile && Array.isArray(profile.models) ? profile.models : [];
+}
+
+function editModelsOf(entries: any[]): AIAccountEditModel[] {
+    const out: AIAccountEditModel[] = [];
+    for (const entry of entries) {
+        if (!entry || typeof entry !== 'object') continue;
+        const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+        const model = typeof entry.model === 'string' ? entry.model.trim() : '';
+        if (!id && !model) continue;
+        out.push({id, model});
+    }
+    return out;
+}
+
+export function accountEditView(raw: any, id: string): AIAccountEditView | null {
+    const profile = accountProfileList(raw).find((p: any) => p && String(p.id || '') === String(id || ''));
+    if (!profile) return null;
+    const group = accountGroupOf(raw, profile);
+    return {
+        id: String(profile.id || ''),
+        name: String(profile.name || profile.id || ''),
+        provider: typeof profile.provider === 'string' ? profile.provider : 'openai',
+        baseURL: typeof profile.baseURL === 'string' ? profile.baseURL : '',
+        hasApiKey: typeof profile.apiKey === 'string' && profile.apiKey.trim() !== '',
+        grouped: !!group,
+        groupName: group && typeof group.name === 'string' ? group.name : '',
+        models: editModelsOf(accountModelEntries(raw, profile)),
+        modelEditable: !group,
+    };
+}
+
+export function editAccountViews(raw: any): AIAccountEditView[] {
+    const out: AIAccountEditView[] = [];
+    for (const profile of accountProfileList(raw)) {
+        const id = profile && String(profile.id || '').trim();
+        if (!id) continue;
+        const view = accountEditView(raw, id);
+        if (view) out.push(view);
+    }
+    return out;
+}
+
+/** 清洗模型 ID 清单：去空白行、去重、限长；返回 null 表示含非法字符。 */
+export function normalizeAccountModelIds(value: unknown): string[] | null {
+    const rawList = Array.isArray(value) ? value : (typeof value === 'string' ? value.split(/\r?\n/) : []);
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const item of rawList) {
+        const modelId = String(item == null ? '' : item).trim();
+        if (!modelId) continue;
+        if (modelId.length > 200 || /[\u0000-\u001f\u007f]/.test(modelId)) return null;
+        if (seen.has(modelId)) continue;
+        seen.add(modelId);
+        out.push(modelId);
+        if (out.length > 50) return null;
+    }
+    return out;
+}
+
+const ACCOUNT_DEFAULTS = {
+    temperature: 0, proxy: '', extraHeaders: {}, fullUrl: false, extraBody: {},
+    thinking: false, thinkingBudget: 8000, reasoningMode: 'default',
+    contextWindow: 128000, maxTokens: 4096, usage: {},
+} as const;
+
+function updateModelMirror(profile: any, entry: any) {
+    const model = entry && typeof entry.model === 'string' ? entry.model : '';
+    profile.model = model;
+    profile.maxTokens = Number(entry?.outputWindow ?? entry?.maxTokens) || ACCOUNT_DEFAULTS.maxTokens;
+    profile.contextWindow = Number(entry?.contextWindow) || ACCOUNT_DEFAULTS.contextWindow;
+    profile.thinking = entry?.thinking === true;
+    profile.thinkingBudget = Number(entry?.thinkingBudget) || ACCOUNT_DEFAULTS.thinkingBudget;
+    profile.reasoningMode = typeof entry?.reasoningMode === 'string' ? entry.reasoningMode : ACCOUNT_DEFAULTS.reasoningMode;
+    if (typeof entry?.reasoningEffort === 'string') profile.reasoningEffort = entry.reasoningEffort;
+    if (typeof entry?.reasoningCustom === 'string') profile.reasoningCustom = entry.reasoningCustom;
+}
+
+/** 把编辑结果写入底层配置对象；只动白名单字段与 profiles，未知字段/密钥（未改写时）原样保留。 */
+export function applyAccountSave(
+    raw: Record<string, unknown>,
+    input: AIAccountSaveInput,
+    runtime: AccountRuntime = {},
+): {ok: true} | {ok: false; error: string} {
+    const name = String(input.name == null ? '' : input.name).trim();
+    if (!name) return {ok: false, error: '账号名称不能为空'};
+    if (name.length > 80) return {ok: false, error: '账号名称过长（最多 80 字）'};
+    const providerRaw = String(input.provider == null ? '' : input.provider).trim();
+    const provider = (AI_ACCOUNT_PROVIDERS as readonly string[]).includes(providerRaw) ? providerRaw : 'openai';
+    const baseURL = String(input.baseURL == null ? '' : input.baseURL).trim();
+    if (baseURL.length > 2048 || /[\u0000-\u001f\u007f]/.test(baseURL)) {
+        return {ok: false, error: '接口地址包含非法字符或过长'};
+    }
+    const profiles: any[] = Array.isArray(raw.profiles) ? raw.profiles as any[] : [];
+    if (!Array.isArray(raw.profiles)) raw.profiles = profiles;
+    const editingId = input.id ? String(input.id) : '';
+    const existing = editingId ? profiles.find((p: any) => p && String(p.id || '') === editingId) : null;
+    if (editingId && !existing) return {ok: false, error: '账号不存在或已被删除'};
+
+    const makeId = runtime.id || aiNowId;
+    let modelIds: string[] | null = null;
+    if (input.modelIds !== undefined) {
+        modelIds = normalizeAccountModelIds(input.modelIds);
+        if (!modelIds) return {ok: false, error: '模型 ID 清单包含非法字符或超过 50 项'};
+    }
+
+    const groupedExisting = existing ? !!accountGroupOf(raw, existing) : false;
+    if (existing && !groupedExisting && modelIds !== null && !modelIds.length) {
+        return {ok: false, error: '至少填写一个模型 ID'};
+    }
+
+    if (existing) {
+        existing.name = name;
+        existing.provider = provider;
+        existing.baseURL = baseURL;
+        const nextKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+        if (nextKey) existing.apiKey = nextKey;
+        else if (input.clearKey === true) existing.apiKey = '';
+        if (!groupedExisting && modelIds !== null) {
+            const previous: any[] = Array.isArray(existing.models) ? existing.models : [];
+            const nextModels = modelIds.map(modelId => {
+                const old = previous.find((entry: any) => entry && String(entry.model || '').trim() === modelId);
+                return old ? {...old, model: modelId} : {id: makeId('model-'), model: modelId};
+            });
+            existing.models = nextModels;
+            existing.lastModelId = nextModels[0].id;
+            updateModelMirror(existing, nextModels[0]);
+        }
+        return {ok: true};
+    }
+
+    if (modelIds === null) modelIds = [];
+    if (!modelIds.length) return {ok: false, error: '至少填写一个模型 ID'};
+    let id = makeId('profile-');
+    while (profiles.some((p: any) => p && p.id === id)) id = makeId('profile-');
+    const models = modelIds.map(modelId => ({id: makeId('model-'), model: modelId}));
+    const profile: any = {
+        id, name, provider, baseURL,
+        apiKey: typeof input.apiKey === 'string' ? input.apiKey.trim() : '',
+        ...ACCOUNT_DEFAULTS,
+        extraHeaders: {}, extraBody: {}, usage: {},
+        models,
+        lastModelId: models[0].id,
+        model: models[0].model,
+        groupId: '',
+        note: '',
+    };
+    updateModelMirror(profile, models[0]);
+    profiles.push(profile);
+    raw.activeProfileId = id;
+    raw.activeModelId = models[0].id;
+    return {ok: true};
+}
+
+export function removeAccountFromConfig(raw: Record<string, unknown>, id: string): boolean {
+    const key = String(id || '');
+    if (!key || !Array.isArray(raw.profiles)) return false;
+    const profiles = raw.profiles as any[];
+    const index = profiles.findIndex((p: any) => p && String(p.id || '') === key);
+    if (index < 0) return false;
+    profiles.splice(index, 1);
+    if (raw.activeProfileId === key) {
+        const first = profiles.find((p: any) => p && String(p.id || ''));
+        raw.activeProfileId = first ? String(first.id) : '';
+        raw.activeModelId = '';
+    }
+    if (Array.isArray(raw.profileGroups)) {
+        for (const group of raw.profileGroups) {
+            if (group && group.currentMemberId === key) group.currentMemberId = '';
+        }
+    }
+    return true;
+}
+
+// ---------- 模型账号分组（脱敏读取 + 白名单写入，复用同一 CAS writer） ----------
+
+export type AIAccountGroupMemberView = {id: string; name: string; hasApiKey: boolean};
+export type AIAccountGroupEditView = {
+    id: string;
+    name: string;
+    rotation: boolean;
+    currentMemberId: string;
+    models: string[];
+    members: AIAccountGroupMemberView[];
+    candidates: Array<{id: string; name: string}>;
+};
+export type AIAccountGroupSaveInput = {
+    id?: string;
+    name: string;
+    rotation?: boolean;
+    modelIds?: string[];
+    memberIds?: string[];
+    currentMemberId?: string;
+};
+export type AIAccountGroupSummary = {
+    id: string;
+    name: string;
+    rotation: boolean;
+    memberCount: number;
+    modelCount: number;
+    currentMemberName: string;
+};
+
+function groupList(raw: any): any[] {
+    return raw && Array.isArray(raw.profileGroups) ? raw.profileGroups : [];
+}
+
+function groupMembersOf(raw: any, groupId: string): any[] {
+    const gid = String(groupId || '');
+    if (!gid || !raw || !Array.isArray(raw.profiles)) return [];
+    return raw.profiles.filter((p: any) => p && String(p.groupId || '') === gid);
+}
+
+function groupModelsOf(meta: any): string[] {
+    const out: string[] = [];
+    const list = meta && Array.isArray(meta.models) ? meta.models : [];
+    for (const entry of list) {
+        const model = entry && typeof entry.model === 'string' ? entry.model.trim() : '';
+        if (model) out.push(model);
+    }
+    return out;
+}
+
+export function accountGroupEditView(raw: any, id: string): AIAccountGroupEditView | null {
+    const meta = groupList(raw).find((g: any) => g && String(g.id || '') === String(id || ''));
+    if (!meta) return null;
+    const gid = String(meta.id || '');
+    const members = groupMembersOf(raw, gid);
+    const candidates: Array<{id: string; name: string}> = [];
+    for (const profile of accountProfileList(raw)) {
+        const pid = profile && String(profile.id || '').trim();
+        if (!pid) continue;
+        const pg = String(profile.groupId || '');
+        if (pg && pg !== gid) continue;
+        candidates.push({id: pid, name: String(profile.name || pid)});
+    }
+    return {
+        id: gid,
+        name: String(meta.name || '账号分组'),
+        rotation: meta.rotation !== false,
+        currentMemberId: String(meta.currentMemberId || ''),
+        models: groupModelsOf(meta),
+        members: members.map((p: any) => ({
+            id: String(p.id || ''),
+            name: String(p.name || p.id || ''),
+            hasApiKey: typeof p.apiKey === 'string' && p.apiKey.trim() !== '',
+        })),
+        candidates,
+    };
+}
+
+export function accountGroupSummaries(raw: any): AIAccountGroupSummary[] {
+    const out: AIAccountGroupSummary[] = [];
+    for (const meta of groupList(raw)) {
+        if (!meta) continue;
+        const id = String(meta.id || '').trim();
+        if (!id) continue;
+        const members = groupMembersOf(raw, id);
+        const currentId = String(meta.currentMemberId || '');
+        const current = members.find((p: any) => String(p.id || '') === currentId) || members[0];
+        out.push({
+            id,
+            name: String(meta.name || '账号分组'),
+            rotation: meta.rotation !== false,
+            memberCount: members.length,
+            modelCount: groupModelsOf(meta).length,
+            currentMemberName: current ? String(current.name || current.id || '') : '',
+        });
+    }
+    return out;
+}
+
+function buildGroupModels(previous: any[], modelIds: string[], makeId: (prefix: string) => string): any[] {
+    const previousList = Array.isArray(previous) ? previous : [];
+    const out: any[] = [];
+    for (const modelId of modelIds) {
+        const old = previousList.find((entry: any) => entry && String(entry.model || '').trim() === modelId);
+        out.push(old ? {...old, model: modelId} : {id: makeId('model-'), model: modelId});
+    }
+    return out;
+}
+
+export function applyAccountGroupSave(
+    raw: Record<string, unknown>,
+    input: AIAccountGroupSaveInput,
+    runtime: AccountRuntime = {},
+): {ok: true} | {ok: false; error: string} {
+    const name = String(input.name == null ? '' : input.name).trim();
+    if (!name) return {ok: false, error: '分组名称不能为空'};
+    if (name.length > 80) return {ok: false, error: '分组名称过长（最多 80 字）'};
+    const rotation = input.rotation !== false;
+    let modelIds: string[] | null = null;
+    if (input.modelIds !== undefined) {
+        modelIds = normalizeAccountModelIds(input.modelIds);
+        if (!modelIds) return {ok: false, error: '分组模型清单包含非法字符或超过 50 项'};
+    }
+    const profiles: any[] = Array.isArray(raw.profiles) ? raw.profiles as any[] : [];
+    if (!Array.isArray(raw.profiles)) raw.profiles = profiles;
+    const groups: any[] = Array.isArray(raw.profileGroups) ? raw.profileGroups as any[] : [];
+    if (!Array.isArray(raw.profileGroups)) raw.profileGroups = groups;
+    const editingId = input.id ? String(input.id) : '';
+    const existing = editingId ? groups.find((g: any) => g && String(g.id || '') === editingId) : null;
+    if (editingId && !existing) return {ok: false, error: '账号分组不存在或已被删除'};
+    const makeId = runtime.id || aiNowId;
+    let gid = editingId;
+    if (!existing) {
+        gid = makeId('agroup-');
+        while (groups.some((g: any) => g && String(g.id || '') === gid)) gid = makeId('agroup-');
+    }
+    let memberIds: string[] | null = null;
+    if (input.memberIds !== undefined) {
+        if (!Array.isArray(input.memberIds)) return {ok: false, error: '成员清单无效'};
+        const out: string[] = [];
+        const seen = new Set<string>();
+        for (const rawId of input.memberIds) {
+            const id = String(rawId == null ? '' : rawId).trim();
+            if (!id || seen.has(id)) continue;
+            const profile = profiles.find((p: any) => p && String(p.id || '') === id);
+            if (!profile) return {ok: false, error: '成员账号不存在或已被删除'};
+            const pg = String(profile.groupId || '');
+            if (pg && pg !== gid) return {ok: false, error: '账号已属于其他分组：' + String(profile.name || id)};
+            seen.add(id);
+            out.push(id);
+        }
+        memberIds = out;
+    }
+    let meta: any;
+    if (existing) {
+        meta = existing;
+        meta.name = name;
+        meta.rotation = rotation;
+    } else {
+        meta = {id: gid, name, rotation, currentMemberId: '', models: [], lastModelId: ''};
+        groups.push(meta);
+    }
+    if (!Array.isArray(meta.models)) meta.models = [];
+    if (modelIds !== null) {
+        meta.models = buildGroupModels(meta.models, modelIds, makeId);
+    }
+    const beforeMemberIds = profiles.filter((p: any) => p && String(p.groupId || '') === gid).map((p: any) => String(p.id || ''));
+    const wantedIds = memberIds !== null ? memberIds : beforeMemberIds;
+    const wanted = new Set(wantedIds);
+    for (const profile of profiles) {
+        if (!profile) continue;
+        const pid = String(profile.id || '');
+        const pg = String(profile.groupId || '');
+        if (wanted.has(pid)) {
+            if (pg !== gid) {
+                profile.groupId = gid;
+                if (!meta.models.length && Array.isArray(profile.models) && profile.models.length) {
+                    meta.models = JSON.parse(JSON.stringify(profile.models));
+                    if (!meta.lastModelId) meta.lastModelId = String(profile.lastModelId || '');
+                }
+            }
+            profile.models = [];
+            profile.lastModelId = '';
+        } else if (pg === gid) {
+            profile.groupId = '';
+            profile.models = JSON.parse(JSON.stringify(meta.models));
+            profile.lastModelId = String(meta.lastModelId || '');
+        }
+    }
+    const members = profiles.filter((p: any) => p && String(p.groupId || '') === gid);
+    let currentId = input.currentMemberId !== undefined
+        ? String(input.currentMemberId == null ? '' : input.currentMemberId).trim()
+        : String(meta.currentMemberId || '');
+    if (!currentId || !members.some((p: any) => String(p.id || '') === currentId)) {
+        currentId = members[0] ? String(members[0].id || '') : '';
+    }
+    meta.currentMemberId = currentId;
+    if (meta.models.length) {
+        const validLast = meta.lastModelId && meta.models.some((entry: any) => entry && String(entry.id || '') === String(meta.lastModelId));
+        if (!validLast) meta.lastModelId = String(meta.models[0].id || '');
+    } else {
+        meta.lastModelId = '';
+    }
+    if (String(raw.activeGroupId || '') === gid) {
+        if (currentId) {
+            raw.activeProfileId = currentId;
+            const activeId = String(raw.activeModelId || '');
+            if (!meta.models.some((entry: any) => entry && String(entry.id || '') === activeId)) {
+                raw.activeModelId = String(meta.lastModelId || (meta.models[0] ? meta.models[0].id : '') || '');
+            }
+        } else {
+            raw.activeGroupId = '';
+        }
+    }
+    const activeProfile = profiles.find((p: any) => p && String(p.id || '') === String(raw.activeProfileId || ''));
+    if (activeProfile && String(activeProfile.groupId || '') === gid && meta.models.length) {
+        const activeModel = String(raw.activeModelId || '');
+        if (!meta.models.some((entry: any) => entry && String(entry.id || '') === activeModel)) {
+            raw.activeModelId = String(meta.lastModelId || meta.models[0].id || '');
+        }
+    }
+    return {ok: true};
+}
+
+export function removeAccountGroupFromConfig(raw: Record<string, unknown>, id: string): boolean {
+    const gid = String(id || '');
+    if (!gid || !Array.isArray(raw.profileGroups)) return false;
+    const groups = raw.profileGroups as any[];
+    const index = groups.findIndex((g: any) => g && String(g.id || '') === gid);
+    if (index < 0) return false;
+    const meta = groups[index];
+    const models = Array.isArray(meta.models) ? JSON.parse(JSON.stringify(meta.models)) : [];
+    const lastModelId = String(meta.lastModelId || '');
+    groups.splice(index, 1);
+    if (Array.isArray(raw.profiles)) {
+        for (const profile of raw.profiles as any[]) {
+            if (!profile || String(profile.groupId || '') !== gid) continue;
+            profile.groupId = '';
+            profile.models = JSON.parse(JSON.stringify(models));
+            profile.lastModelId = lastModelId;
+        }
+    }
+    if (String(raw.activeGroupId || '') === gid) {
+        raw.activeGroupId = '';
+        const activeProfile = Array.isArray(raw.profiles)
+            ? (raw.profiles as any[]).find((p: any) => p && String(p.id || '') === String(raw.activeProfileId || ''))
+            : null;
+        if (activeProfile) {
+            const modelsOfActive = Array.isArray(activeProfile.models) ? activeProfile.models : [];
+            if (!modelsOfActive.some((entry: any) => entry && String(entry.id || '') === String(raw.activeModelId || ''))) {
+                raw.activeModelId = String(modelsOfActive[0]?.id || '');
+            }
+        }
+    }
+    return true;
 }

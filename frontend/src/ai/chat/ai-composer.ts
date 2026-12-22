@@ -23,6 +23,7 @@ import {snapshotPasteFiles, isPastedFiles} from '../../core/clipboard.ts';
 import {createShiftDoubleTap} from '../../core/ui/shift-double-tap.ts';
 import {openEditMenu} from '../../core/ui/edit-menu.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
+import {workspaceDataRootForWrite} from '../../core/workspace/workspace-profile-path.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {sessionImageBytes} from '../panel/pure-metrics.ts';
 import {ELEMENT_MAX_ATTACHMENTS, elementDedupKeys} from './ai-element-attachment.ts';
@@ -487,8 +488,9 @@ export function createAIComposer(ctx: AIComposerDeps) {
 
     // ---------- 超长粘贴：转附件（超过正文上限 / 超过附件单件上限） ----------
 
-    // 落盘目录（工作区内，随 .cadt 临时目录整体回收）。
-    const PASTE_TMP_REL = '.cadt/tmp/paste';
+    // 落盘目录：工作区**数据根**下的 tmp/paste（不是项目根下的 .cadt）。
+    // 外置存储的工作区必须落应用数据目录——按项目根拼会在主目录里长出一个 .cadt。
+    const PASTE_TMP_REL = 'tmp/paste';
     let pasteFileSeq = 0;
 
     // 工作区根 + 相对路径拼接（Windows 根用 \ 时沿用，mock:// 前缀保持 /）。
@@ -507,11 +509,20 @@ export function createAIComposer(ctx: AIComposerDeps) {
         const root = aiTextOf(getScopeRoot());
         const atomic = typeof backend.SaveFileAtomic === 'function';
         if (!root || !backend.AIEnsureDir || (!atomic && typeof backend.SaveFile !== 'function')) return '';
+        // 数据目录必须由宿主确认：宿主拒绝 / 缓存失效 / 迁移中 / 配置损坏时一律不落盘，
+        // 绝不回落到项目根（那会在主目录里长出一个 .cadt）。
+        let dataRoot = '';
+        try {
+            dataRoot = await workspaceDataRootForWrite(backend, root);
+        } catch (e) {
+            throw new Error('无法确认工作区数据目录（宿主拒绝或配置正在变更），长文本未落盘。请稍后重试。');
+        }
+        if (!dataRoot) throw new Error('无法确认工作区数据目录，长文本未落盘。请稍后重试。');
         const now = new Date();
         const pad = (n: any) => String(n).padStart(2, '0');
         const stamp = '' + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + '-' +
             pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + '-' + now.getMilliseconds();
-        const dir = scopePath(root, PASTE_TMP_REL);
+        const dir = scopePath(dataRoot, PASTE_TMP_REL);
         const path = scopePath(dir, 'paste-' + stamp + '-' + (++pasteFileSeq) + '.txt');
         try {
             await backend.AIEnsureDir(dir);
@@ -521,7 +532,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             return path;
         } catch (e: any) {
             // 交由调用方提示失败，保留已有草稿与剪贴板
-            return '';
+            throw new Error('长文本未能保存为附件（' + ((e && e.message) || e) + '）。');
         }
     }
 
@@ -536,7 +547,14 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 kind: 'file', label, content: value, source: 'paste', previewKind: 'text',
             }, opts);
         }
-        const path = await writePasteTempFile(value);
+        let path = '';
+        try {
+            path = await writePasteTempFile(value);
+        } catch (e: any) {
+            if (!sameComposerSession(sessionId)) return false;
+            flash('长文本未能保存为附件，未截断或发送。' + String((e && e.message) || e), true);
+            return false;
+        }
         if (!sameComposerSession(sessionId)) return false;
         if (opts?.isCurrent && !opts.isCurrent()) return false;
         if (path) {

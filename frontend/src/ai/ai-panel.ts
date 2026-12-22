@@ -5783,6 +5783,37 @@ export function createAIPanel(options: AIPanelOptions) {
         // 这里若不导出，那边的 typeof 守卫会恒假、回落到 window.workspaceFolder —— harness 下两者皆空，防护的主信号与长驻保护会一起
         // 静默失效（预审 §🔴1）。函数名与内部实现同名，直接简写导出。
         currentSessionScopeRoot,
+        // Fixed, source-window-only editor; never forwards a session file or data port.
+        showMemoryDialog: () => showMemoryDialog({top: true}),
+        // Narrow owner-verified session actions delegated from the settings window.
+        settingsOwnerSession: () => {
+            const session = currentSession();
+            if (!session || !session.id) return null;
+            return {id: String(session.id), root: String(sessionScopeRoot(session) || ''), title: String(session.title || '')};
+        },
+        settingsOwnerClearGrants: (id: string, root: string) => {
+            const session = currentSession();
+            if (!session || String(session.id) !== id || String(sessionScopeRoot(session) || '') !== root) {
+                return {status: 'rejected', message: '目标会话已变化，请重新发起'};
+            }
+            const had = commandApprovalRules.delete(session.id);
+            return {status: 'ok', message: had ? '已清除当前会话的命令授权' : '当前会话没有可清除的命令授权'};
+        },
+        settingsOwnerClearTurnReview: async (id: string, root: string) => {
+            const session = currentSession();
+            if (!session || String(session.id) !== id || String(sessionScopeRoot(session) || '') !== root) {
+                return {status: 'rejected', message: '目标会话已变化，请重新发起'};
+            }
+            if (!root) return {status: 'rejected', message: '当前会话未绑定工作区，无法清理差异正文'};
+            if (isSessionBusy(session.id)) return {status: 'busy', message: '当前会话正在运行，请先停止回合再清理差异正文'};
+            if (!backend.AITurnReviewClear) return {status: 'failed', message: '当前版本不支持清理会话差异正文'};
+            try {
+                await backend.AITurnReviewClear(id, root);
+                return {status: 'ok', message: '已清理当前会话的差异正文'};
+            } catch (error) {
+                return {status: 'failed', message: '未能清理当前会话的差异正文：' + String((error as any)?.message || error)};
+            }
+        },
         // wipe-guard（工作区破坏防护）：某个根上「有没有正在跑的 AI」——main.js 的 wipeguard 控制器用它判 critical 要不要插队投递，
         // 以及 LRU 淘汰时的「活跃根」标记。语义是**按根查询**，不是拿当前会话去比对：A 会话在 A 根删文件、用户已切到 B 会话时，
         // fireAlarm 传的仍是 A 根——若按「当前会话根」比对会得出 false，告警投不出去、A 根还会被当成空闲根优先淘汰（方案 §6.1 D3 的验收场景）。

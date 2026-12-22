@@ -264,6 +264,8 @@ async function boot() {
         store: aiPageStore,
         getSettings: () => settingsObj,
         applySettings: () => settingsUI.applySettings(),
+        getGeneration: () => settingsOwnerGeneration,
+        openOwnerDestination: destination => openOwnerDestination(destination),
     });
     let storageNoticeShown = false;
     const appendStorageUnavailableNotice = () => {
@@ -276,8 +278,35 @@ async function boot() {
         card.id = 'storage-standalone-unavailable';
         const desc = document.createElement('div');
         desc.className = 'set-desc';
-        desc.textContent = '外部工具配置与插件设置面板位于应用页面（DOM 不在独立设置候选），请在原设置窗口或应用页面打开。';
-        card.appendChild(desc);
+        desc.textContent = '外部工具配置、插件设置面板与智能体位于应用页面（DOM 不在独立设置候选）：可在来源编辑窗口打开对应页面。';
+        const actions = document.createElement('div');
+        actions.className = 'set-control';
+        const openExternal = createButton({
+            label: '打开外部工具页',
+            size: 'sm',
+            onClick: () => {
+                void openOwnerDestination('external-tools').then(ok => { if (ok) settingsUI?.closeDialogs?.(); });
+            },
+        });
+        openExternal.id = 'storage-open-external-tools';
+        const openPlugins = createButton({
+            label: '打开插件中心',
+            size: 'sm',
+            onClick: () => {
+                void openOwnerDestination('plugins').then(ok => { if (ok) settingsUI?.closeDialogs?.(); });
+            },
+        });
+        openPlugins.id = 'storage-open-plugins';
+        const openAgents = createButton({
+            label: '打开智能体页',
+            size: 'sm',
+            onClick: () => {
+                void openOwnerDestination('agents').then(ok => { if (ok) settingsUI?.closeDialogs?.(); });
+            },
+        });
+        openAgents.id = 'storage-open-agents';
+        actions.append(openExternal, openPlugins, openAgents);
+        card.append(desc, actions);
         pane.appendChild(card);
     };
     const activityPane = createActivityPane({
@@ -322,7 +351,11 @@ async function boot() {
             fmtTable: () => langPane.renderFmtTable(),
             formatPane: (id: string) => langPane.renderFormatPane(id),
             langPane: (id: string) => langPane.renderLangPane(id),
-            pluginSettingsPane: () => flash('插件设置面板不在独立设置候选开放，请使用原设置窗口。', true),
+            pluginSettingsPane: (pane: string) => {
+                flash('插件设置面板在来源编辑窗口的插件中心打开。');
+                void openOwnerDestination('plugins').then(ok => { if (ok) settingsUI?.closeDialogs?.(); });
+                return pane;
+            },
             run: () => runPane.renderRunPane(),
             lifecycle: () => lifecyclePane.renderLifecyclePane(),
             usageStats: () => usageStatsPane.renderUsageStatsPane(),
@@ -350,7 +383,8 @@ async function boot() {
                 else if (pane === 'ai' || pane === 'persona' || pane === 'context' || pane === 'models' || pane === 'permissions') {
                     void aiPagesHost.open(pane);
                 } else if (pane === 'gen-models') {
-                    flash('生图/视频配置已迁至外部工具页，独立设置候选不提供此页，请使用原设置窗口。', true);
+                    flash('生图/视频配置已迁至外部工具页，正在请求在来源编辑窗口打开。');
+                    void openOwnerDestination('external-tools-gen-models').then(ok => { if (ok) settingsUI?.closeDialogs?.(); });
                 } else flash(UNWIRED_PAGES, true);
             },
             applyDisplaySettings: () => {},

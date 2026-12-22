@@ -12,7 +12,11 @@ import {
     AI_FAILURE_NOTICE_COOLDOWN_MS, normalizePreferenceList,
 } from './shared.ts';
 import {
-    AI_PAGE_CONFIG_KEYS, readPageField, writePageField, type PageConfigView,
+    AI_PAGE_CONFIG_KEYS, readPageField, writePageField,
+    accountEditView, applyAccountSave, removeAccountFromConfig,
+    accountGroupEditView, accountGroupSummaries, applyAccountGroupSave, removeAccountGroupFromConfig,
+    type PageConfigView, type AIAccountEditView, type AIAccountSaveInput,
+    type AIAccountGroupEditView, type AIAccountGroupSaveInput, type AIAccountGroupSummary,
 } from './page-fields.ts';
 import {AI_CONFIG_MODE_KEY} from '../storage-keys.ts';
 
@@ -52,6 +56,20 @@ export type AIPageConfigStore = {
     pending: () => boolean;
     failed: () => boolean;
     subscribe: (listener: () => void) => () => void;
+    /** 账号编辑视图：只含非密钥字段（不返回已保存的密钥 / 请求头 / 用量密钥）。 */
+    accountForEdit: (id: string) => AIAccountEditView | null;
+    /** 新建 / 更新账号；密钥只在输入时单向写入，空串保持原密钥。走同一 CAS writer。 */
+    saveAccount: (input: AIAccountSaveInput) => Promise<boolean>;
+    /** 删除账号（UI 必须确认后调用）；走同一 CAS writer。 */
+    deleteAccount: (id: string) => Promise<boolean>;
+    /** 账号分组脱敏摘要（不返回密钥或成员完整档案）。 */
+    accountGroups: () => AIAccountGroupSummary[];
+    /** 分组编辑视图（成员只含非密钥摘要 + 可加入候选账号）。 */
+    groupForEdit: (id: string) => AIAccountGroupEditView | null;
+    /** 新建 / 更新分组与成员（模型归分组）；走同一 CAS writer。 */
+    saveGroup: (input: AIAccountGroupSaveInput) => Promise<boolean>;
+    /** 删除分组：成员变回独立账号并继承分组模型清单，不删除账号；走同一 CAS writer。 */
+    deleteGroup: (id: string) => Promise<boolean>;
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -234,6 +252,71 @@ export function createAIPageConfigStore(deps: AIPageConfigStoreDeps): AIPageConf
         return save();
     }
 
+    function accountForEdit(id: string): AIAccountEditView | null {
+        if (!loaded) return null;
+        return accountEditView(config, id);
+    }
+
+    function saveAccount(input: AIAccountSaveInput): Promise<boolean> {
+        if (!loaded) {
+            flash('AI 配置尚未成功读取，无法保存账号；请先重试读取。', true);
+            return Promise.resolve(false);
+        }
+        const result = applyAccountSave(config, input, runtime);
+        if (!result.ok) {
+            flash(result.error, true);
+            return Promise.resolve(false);
+        }
+        return save();
+    }
+
+    function deleteAccount(id: string): Promise<boolean> {
+        if (!loaded) {
+            flash('AI 配置尚未成功读取，无法删除账号；请先重试读取。', true);
+            return Promise.resolve(false);
+        }
+        if (!removeAccountFromConfig(config, id)) {
+            flash('账号不存在或已被删除', true);
+            return Promise.resolve(false);
+        }
+        return save();
+    }
+
+    function accountGroups(): AIAccountGroupSummary[] {
+        if (!loaded) return [];
+        return accountGroupSummaries(config);
+    }
+
+    function groupForEdit(id: string): AIAccountGroupEditView | null {
+        if (!loaded) return null;
+        return accountGroupEditView(config, id);
+    }
+
+    function saveGroup(input: AIAccountGroupSaveInput): Promise<boolean> {
+        if (!loaded) {
+            flash('AI 配置尚未成功读取，无法保存分组；请先重试读取。', true);
+            return Promise.resolve(false);
+        }
+        const result = applyAccountGroupSave(config, input, runtime);
+        if (!result.ok) {
+            flash(result.error, true);
+            return Promise.resolve(false);
+        }
+        return save();
+    }
+
+    function deleteGroup(id: string): Promise<boolean> {
+        if (!loaded) {
+            flash('AI 配置尚未成功读取，无法删除分组；请先重试读取。', true);
+            return Promise.resolve(false);
+        }
+        if (!removeAccountGroupFromConfig(config, id)) {
+            flash('账号分组不存在或已被删除', true);
+            return Promise.resolve(false);
+        }
+        return save();
+    }
+
     return {
         load: readConfig,
         isLoaded: () => loaded,
@@ -247,5 +330,12 @@ export function createAIPageConfigStore(deps: AIPageConfigStoreDeps): AIPageConf
             listeners.add(listener);
             return () => { listeners.delete(listener); };
         },
+        accountForEdit,
+        saveAccount,
+        deleteAccount,
+        accountGroups,
+        groupForEdit,
+        saveGroup,
+        deleteGroup,
     };
 }

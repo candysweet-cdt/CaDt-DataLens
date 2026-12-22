@@ -22,8 +22,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -34,6 +36,8 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"datalens/internal/aiconfig"
+	"datalens/internal/aimemory"
 	"datalens/internal/appconfig"
 	"datalens/internal/launchargs"
 	"datalens/internal/lightedit"
@@ -121,6 +125,7 @@ func (a *App) OpenSettingsWindow(ctx context.Context, pane, row string) error {
 	}
 	if st := a.winReg.Get("settings"); st != nil {
 		st.SetSettingsRoute(origin, ws, pane, row, a.winReg.Get(origin))
+		a.invalidateSettingsOwnerActions(st, nil, "设置窗口路由已变化，已取消本轮会话操作")
 		if w := st.Window(); w != nil {
 			emitWindowEventTo(w, "settings-window-navigate", nil)
 			activateWindow(w)
@@ -132,7 +137,9 @@ func (a *App) OpenSettingsWindow(ctx context.Context, pane, row string) error {
 }
 
 // OpenSettingsOwnerPage delivers a fixed UI destination to the originating editor.
-// The binding signature is unchanged. New callers send destination:generation.
+// It returns success only after the live owner window confirms the matching
+// destination actually opened; timeout, rejection, stale generation or a
+// replaced same-name window keeps the settings window open.
 func (a *App) OpenSettingsOwnerPage(ctx context.Context, page string) error {
 	if request, ok := strings.CutPrefix(page, "directory/"); ok {
 		t, err := a.prepareSettingsDirectory(ctx, request, time.Now())
@@ -143,18 +150,925 @@ func (a *App) OpenSettingsOwnerPage(ctx context.Context, page string) error {
 		return nil // dispatch only; the editor must authorize each subsequent stage
 	}
 	a.settingsOpenMu.Lock()
-	defer a.settingsOpenMu.Unlock()
-	owner, destination, err := a.resolveSettingsOwnerDestination(ctx, page)
+	t, err := a.reserveSettingsOwnerPageLocked(ctx, page, time.Now())
 	if err != nil {
+		a.settingsOpenMu.Unlock()
 		return err
 	}
-	w := owner.Window()
-	if w == nil {
-		return errors.New("没有可接收此页面的编辑窗口")
+	emitWindowEventTo(t.ownerView, "settings-owner-page", map[string]string{"id": t.id, "page": t.destination})
+	activateWindow(t.ownerView)
+	a.settingsOpenMu.Unlock()
+	timer := time.NewTimer(settingsOwnerPageWait)
+	defer timer.Stop()
+	status := ""
+	select {
+	case status = <-t.done:
+	case <-timer.C:
+		status = "timeout"
 	}
-	emitWindowEventTo(w, "settings-owner-page", destination)
-	activateWindow(w)
-	return nil
+	a.clearSettingsOwnerPageTicket(t)
+	switch status {
+	case "opened":
+		return nil
+	case "timeout":
+		return errors.New("等待来源窗口打开页面超时，设置窗口仍保留")
+	case "failed":
+		return errors.New("来源窗口未能打开此页面")
+	default:
+		return errors.New("来源窗口拒绝打开此页面")
+	}
+}
+
+const settingsOwnerPageWait = 10 * time.Second
+
+type settingsOwnerPageTx struct {
+	seq    uint64
+	active *settingsOwnerPageTicket
+}
+
+type settingsOwnerPageTicket struct {
+	id, destination         string
+	generation              uint64
+	workspace               string
+	settings, owner         *windowState
+	settingsView, ownerView *application.WebviewWindow
+	expires                 time.Time
+	completed               bool
+	done                    chan string
+}
+
+func (a *App) reserveSettingsOwnerPageLocked(ctx context.Context, request string, now time.Time) (*settingsOwnerPageTicket, error) {
+	owner, destination, err := a.resolveSettingsOwnerDestination(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	w := callerWindow(ctx)
+	st := a.winReg.Get(w.Name())
+	if st == nil || st.Window() != w || owner.Window() == nil {
+		return nil, errors.New("设置来源已改变")
+	}
+	spec := st.Startup()
+	if active := a.settingsOwnerPage.active; active != nil && !active.completed && now.Before(active.expires) {
+		return nil, errors.New("正在打开页面，请稍后重试")
+	}
+	a.settingsOwnerPage.seq++
+	t := &settingsOwnerPageTicket{
+		id:           strconv.FormatUint(a.settingsOwnerPage.seq, 10),
+		destination:  destination,
+		generation:   spec.SettingsGeneration,
+		workspace:    spec.Workspace,
+		settings:     st,
+		owner:        owner,
+		settingsView: w,
+		ownerView:    owner.Window(),
+		expires:      now.Add(settingsOwnerPageWait),
+		done:         make(chan string, 1),
+	}
+	a.settingsOwnerPage.active = t
+	return t, nil
+}
+
+func (a *App) clearSettingsOwnerPageTicket(t *settingsOwnerPageTicket) {
+	a.settingsOpenMu.Lock()
+	defer a.settingsOpenMu.Unlock()
+	if a.settingsOwnerPage.active == t {
+		a.settingsOwnerPage.active = nil
+	}
+}
+
+// acceptSettingsOwnerPageReceipt verifies a one-shot opened/failed receipt
+// from the authenticated live owner window for the current settings route.
+func (a *App) acceptSettingsOwnerPageReceipt(ctx context.Context, id, status string, now time.Time) *settingsOwnerPageTicket {
+	if status != "opened" && status != "failed" {
+		return nil
+	}
+	a.settingsOpenMu.Lock()
+	defer a.settingsOpenMu.Unlock()
+	t := a.settingsOwnerPage.active
+	if t == nil || t.id != id || t.completed || !now.Before(t.expires) || callerWindow(ctx) != t.ownerView {
+		return nil
+	}
+	if a.quitRequested.Load() || a.teardownDone.Load() || systemShuttingDown() {
+		return nil
+	}
+	owner := a.winReg.Get(t.owner.Name())
+	settings := a.winReg.Get(t.settings.Name())
+	if owner != t.owner || settings != t.settings || t.owner.Window() != t.ownerView || t.settings.Window() != t.settingsView ||
+		t.owner.ForceClosed() || t.settings.ForceClosed() || t.owner.Startup().Mode != windowModeMain ||
+		t.owner.Workspace() != t.workspace || t.settings.SettingsOwner() != t.owner {
+		return nil
+	}
+	spec := t.settings.Startup()
+	if spec.Mode != windowreg.ModeSettings || spec.SettingsGeneration != t.generation || spec.Workspace != t.workspace || t.settings.SettingsHidden() {
+		return nil
+	}
+	t.completed = true
+	a.settingsOwnerPage.active = nil
+	select {
+	case t.done <- status:
+	default:
+	}
+	return t
+}
+
+// SettingsOwnerPageReceipt records whether the authentic editor actually
+// opened the requested destination. Duplicate, stale or wrong-window receipts
+// are rejected.
+func (a *App) SettingsOwnerPageReceipt(ctx context.Context, id, status string) bool {
+	if wailsApp == nil {
+		return false
+	}
+	return a.acceptSettingsOwnerPageReceipt(ctx, id, status, time.Now()) != nil
+}
+
+const (
+	settingsOwnerActionWait     = 45 * time.Second
+	settingsOwnerActionExecWait = 2 * time.Minute
+	settingsOwnerActionRetain   = 2 * time.Minute
+	settingsOwnerActionMaxMsg   = 200
+)
+
+const (
+	settingsOwnerActionPending   = "pending"
+	settingsOwnerActionExecuting = "executing"
+	settingsOwnerActionDone      = "done"
+)
+
+// SettingsOwnerActionResult is returned only to the requesting settings window.
+type SettingsOwnerActionResult struct {
+	Status  string `json:"status"`
+	Message string `json:"message"`
+}
+
+// SettingsOwnerActionClaimResult is the atomic pending->executing decision for
+// a single owner action ticket. Only Status=="claimed" permits execution.
+type SettingsOwnerActionClaimResult struct {
+	Status  string `json:"status"`
+	Message string `json:"message"`
+	Claim   string `json:"claim,omitempty"`
+}
+
+type settingsOwnerActionTx struct {
+	mu    sync.Mutex
+	seq   uint64
+	byKey map[string]*settingsOwnerActionRecord
+	byID  map[string]*settingsOwnerActionRecord
+}
+
+type settingsOwnerActionRecord struct {
+	id, key, action, requestID string
+	generation                 uint64
+	workspace                  string
+	settingsIdentity           string
+	settings, owner            *windowState
+	settingsView, ownerView    *application.WebviewWindow
+	expires                    time.Time
+	dispatched                 bool
+	state                      string
+	claimID                    string
+	sessionID, sessionRoot     string
+	result                     SettingsOwnerActionResult
+	done                       chan struct{}
+	execTimer                  *time.Timer
+}
+
+func validSettingsOwnerAction(action string) bool {
+	switch action {
+	case "session-clear-grants", "turn-review-clear":
+		return true
+	}
+	return false
+}
+
+func validSettingsOwnerRequestID(id string) bool {
+	if len(id) == 0 || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func validSettingsOwnerSessionIdentity(id, root string) bool {
+	if id == "" || len(id) > 128 || strings.TrimSpace(id) != id {
+		return false
+	}
+	if len(root) > 1024 || strings.TrimSpace(root) != root {
+		return false
+	}
+	for _, r := range id + root {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func sanitizeSettingsOwnerActionMessage(message string) string {
+	message = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\t' {
+			return ' '
+		}
+		if r < 0x20 {
+			return -1
+		}
+		return r
+	}, message))
+	runes := []rune(message)
+	if len(runes) > settingsOwnerActionMaxMsg {
+		message = string(runes[:settingsOwnerActionMaxMsg]) + "…"
+	}
+	return message
+}
+
+func settingsOwnerActionResultMessage(status, message string) string {
+	msg := sanitizeSettingsOwnerActionMessage(message)
+	if msg != "" {
+		return msg
+	}
+	switch status {
+	case "ok":
+		return "操作已完成"
+	case "rejected", "canceled":
+		return "已在来源窗口取消操作"
+	case "busy":
+		return "来源窗口正忙，请稍后重试"
+	case "partial":
+		return "操作仅部分完成，请核对结果"
+	case "timeout":
+		return "等待来源窗口确认超时，已取消本轮会话操作"
+	case "unknown":
+		return "操作结果待核对，请核对实际状态后再重试"
+	default:
+		return "来源窗口未能完成操作"
+	}
+}
+
+type settingsOwnerActionNotice struct {
+	view                    *application.WebviewWindow
+	ticket, reason, message string
+}
+
+func (a *App) emitSettingsOwnerActionNotice(notice *settingsOwnerActionNotice) {
+	if notice == nil || notice.view == nil {
+		return
+	}
+	payload := map[string]string{
+		"ticket": notice.ticket, "reason": notice.reason, "message": notice.message,
+	}
+	if a.closeEventSink != nil {
+		a.closeEventSink(notice.view, "settings-owner-action-invalidated", payload)
+		return
+	}
+	if wailsApp == nil {
+		return
+	}
+	a.emitWindowEventTo(notice.view, "settings-owner-action-invalidated", payload)
+}
+
+// finishSettingsOwnerActionLocked moves a record to its single terminal state,
+// closes waiters exactly once, releases any execution timer and optionally
+// returns an invalidation notice for the original owner window. Caller holds
+// tx.mu; notices must be emitted after unlocking.
+func (a *App) finishSettingsOwnerActionLocked(rec *settingsOwnerActionRecord, status, message string, now time.Time, notify bool) *settingsOwnerActionNotice {
+	if rec == nil || rec.state == settingsOwnerActionDone {
+		return nil
+	}
+	rec.state = settingsOwnerActionDone
+	rec.result = SettingsOwnerActionResult{Status: status, Message: settingsOwnerActionResultMessage(status, message)}
+	rec.expires = now.Add(settingsOwnerActionRetain)
+	if rec.execTimer != nil {
+		rec.execTimer.Stop()
+		rec.execTimer = nil
+	}
+	close(rec.done)
+	if !notify {
+		return nil
+	}
+	return &settingsOwnerActionNotice{view: rec.ownerView, ticket: rec.id, reason: status, message: rec.result.Message}
+}
+
+// settingsOwnerActionPendingTargetValid re-checks that the pending request
+// still belongs to the live matching settings and owner window instances, same
+// workspace, generation, visibility and owner binding.
+func (a *App) settingsOwnerActionPendingTargetValid(rec *settingsOwnerActionRecord) bool {
+	if rec == nil || rec.settings == nil || rec.owner == nil || rec.settingsView == nil || rec.ownerView == nil {
+		return false
+	}
+	if a.teardownDone.Load() || systemShuttingDown() {
+		return false
+	}
+	owner := a.winReg.Get(rec.owner.Name())
+	settings := a.winReg.Get(rec.settings.Name())
+	if owner != rec.owner || settings != rec.settings || rec.owner.Window() != rec.ownerView ||
+		rec.settings.Window() != rec.settingsView || rec.owner.ForceClosed() || rec.settings.ForceClosed() ||
+		rec.owner.Startup().Mode != windowModeMain || rec.owner.Workspace() != rec.workspace ||
+		rec.settings.SettingsOwner() != rec.owner {
+		return false
+	}
+	spec := rec.settings.Startup()
+	if spec.Mode != windowreg.ModeSettings || spec.SettingsGeneration != rec.generation ||
+		spec.Workspace != rec.workspace || rec.settings.SettingsHidden() {
+		return false
+	}
+	return true
+}
+
+// settingsOwnerActionExecutingOwnerValid checks that an admitted action still
+// reports through its original live owner window instance. A later settings
+// route change never cancels an already admitted action.
+func (a *App) settingsOwnerActionExecutingOwnerValid(rec *settingsOwnerActionRecord) bool {
+	if rec == nil || rec.owner == nil || rec.ownerView == nil {
+		return false
+	}
+	if a.teardownDone.Load() || systemShuttingDown() {
+		return false
+	}
+	owner := a.winReg.Get(rec.owner.Name())
+	return owner == rec.owner && rec.owner.Window() == rec.ownerView && !rec.owner.ForceClosed() &&
+		rec.owner.Startup().Mode == windowModeMain && rec.owner.Workspace() == rec.workspace
+}
+
+func (a *App) cleanupSettingsOwnerActionsLocked(now time.Time) []*settingsOwnerActionNotice {
+	tx := &a.settingsOwnerActions
+	var notices []*settingsOwnerActionNotice
+	for key, rec := range tx.byKey {
+		switch rec.state {
+		case settingsOwnerActionPending:
+			if !now.Before(rec.expires) {
+				if n := a.finishSettingsOwnerActionLocked(rec, "timeout", "", now, true); n != nil {
+					notices = append(notices, n)
+				}
+			}
+		case settingsOwnerActionExecuting:
+			if !now.Before(rec.expires) {
+				if n := a.finishSettingsOwnerActionLocked(rec, "unknown",
+					"会话操作结果待核对：来源窗口未在时限内回报结果，请核对实际状态后重试", now, true); n != nil {
+					notices = append(notices, n)
+				}
+			}
+		default:
+			if !now.Before(rec.expires) {
+				delete(tx.byKey, key)
+				delete(tx.byID, rec.id)
+			}
+		}
+	}
+	return notices
+}
+
+func (a *App) emitSettingsOwnerActionNotices(notices []*settingsOwnerActionNotice) {
+	for _, n := range notices {
+		a.emitSettingsOwnerActionNotice(n)
+	}
+}
+
+func (a *App) reserveSettingsOwnerAction(ctx context.Context, action, generation, requestID string, now time.Time) (*settingsOwnerActionRecord, error) {
+	if !validSettingsOwnerAction(action) {
+		return nil, errors.New("不支持的会话操作")
+	}
+	if !validSettingsOwnerRequestID(requestID) {
+		return nil, errors.New("请求标识无效")
+	}
+	if a.quitRequested.Load() {
+		return nil, errors.New("应用正在退出，不能发起会话操作")
+	}
+	target, err := a.resolveSettingsReadTarget(ctx, generation)
+	if err != nil {
+		return nil, err
+	}
+	owner := a.winReg.Get(target.Spec.Origin)
+	settings := a.winReg.Get(callerWindowName(ctx))
+	if owner == nil || settings == nil || owner.Window() == nil || settings.Window() == nil ||
+		owner != settings.SettingsOwner() || owner.Workspace() != target.Spec.Workspace {
+		return nil, errors.New("设置窗来源已变化，请重新打开")
+	}
+	key := target.Identity + "|" + generation + "|" + action + "|" + requestID
+	tx := &a.settingsOwnerActions
+	tx.mu.Lock()
+	notices := a.cleanupSettingsOwnerActionsLocked(now)
+	if rec := tx.byKey[key]; rec != nil {
+		tx.mu.Unlock()
+		a.emitSettingsOwnerActionNotices(notices)
+		return rec, nil
+	}
+	for _, existing := range tx.byID {
+		if existing.state != settingsOwnerActionDone && existing.settingsIdentity == target.Identity && now.Before(existing.expires) {
+			tx.mu.Unlock()
+			a.emitSettingsOwnerActionNotices(notices)
+			return nil, errors.New("已有会话操作等待确认或正在执行，请稍后重试")
+		}
+	}
+	if tx.byKey == nil {
+		tx.byKey = make(map[string]*settingsOwnerActionRecord)
+		tx.byID = make(map[string]*settingsOwnerActionRecord)
+	}
+	tx.seq++
+	rec := &settingsOwnerActionRecord{
+		id:               strconv.FormatUint(tx.seq, 10),
+		key:              key,
+		action:           action,
+		requestID:        requestID,
+		generation:       target.Spec.SettingsGeneration,
+		workspace:        target.Spec.Workspace,
+		settingsIdentity: target.Identity,
+		settings:         settings,
+		owner:            owner,
+		settingsView:     settings.Window(),
+		ownerView:        owner.Window(),
+		expires:          now.Add(settingsOwnerActionWait),
+		state:            settingsOwnerActionPending,
+		done:             make(chan struct{}),
+	}
+	tx.byKey[key] = rec
+	tx.byID[rec.id] = rec
+	tx.mu.Unlock()
+	a.emitSettingsOwnerActionNotices(notices)
+	return rec, nil
+}
+
+// expireSettingsOwnerAction enforces the single host-side deadline: a pending
+// ticket times out after 45s, an admitted executing action after its longer
+// execution bound. Both transitions happen under tx.mu before notifying.
+func (a *App) expireSettingsOwnerAction(id string, now time.Time) {
+	tx := &a.settingsOwnerActions
+	tx.mu.Lock()
+	rec := tx.byID[id]
+	if rec == nil || rec.state == settingsOwnerActionDone || now.Before(rec.expires) {
+		tx.mu.Unlock()
+		return
+	}
+	var notice *settingsOwnerActionNotice
+	switch rec.state {
+	case settingsOwnerActionPending:
+		notice = a.finishSettingsOwnerActionLocked(rec, "timeout", "", now, true)
+	case settingsOwnerActionExecuting:
+		notice = a.finishSettingsOwnerActionLocked(rec, "unknown",
+			"会话操作结果待核对：来源窗口未在时限内回报结果，请核对实际状态后重试", now, true)
+	}
+	tx.mu.Unlock()
+	a.emitSettingsOwnerActionNotice(notice)
+}
+
+func (a *App) armSettingsOwnerActionExecTimer(rec *settingsOwnerActionRecord) {
+	if rec == nil {
+		return
+	}
+	deadline := rec.expires
+	timer := time.AfterFunc(settingsOwnerActionExecWait, func() {
+		a.expireSettingsOwnerAction(rec.id, time.Now())
+	})
+	tx := &a.settingsOwnerActions
+	tx.mu.Lock()
+	if rec.state == settingsOwnerActionExecuting && rec.expires.Equal(deadline) {
+		rec.execTimer = timer
+		tx.mu.Unlock()
+		return
+	}
+	tx.mu.Unlock()
+	timer.Stop()
+}
+
+// claimSettingsOwnerAction atomically moves a matching, unexpired, uncancelled
+// and unclaimed pending ticket into executing and binds the authoritative
+// source window's captured session identity. Any failure is terminal for the
+// pending ticket; no side effect may run without Status=="claimed".
+func (a *App) claimSettingsOwnerAction(ctx context.Context, ticket, sessionID, sessionRoot string, now time.Time) (SettingsOwnerActionClaimResult, *settingsOwnerActionRecord) {
+	ticket = strings.TrimSpace(ticket)
+	tx := &a.settingsOwnerActions
+	tx.mu.Lock()
+	// 生产调用在拿到锁后再取时间，等待锁期间也可能跨过确认截止点。
+	if now.IsZero() {
+		now = time.Now()
+	}
+	rec := tx.byID[ticket]
+	if rec == nil {
+		tx.mu.Unlock()
+		return SettingsOwnerActionClaimResult{Status: "failed", Message: "操作请求不存在或已失效"}, nil
+	}
+	if callerWindow(ctx) != rec.ownerView {
+		tx.mu.Unlock()
+		return SettingsOwnerActionClaimResult{Status: "rejected", Message: "无权确认该会话操作"}, nil
+	}
+	if rec.state == settingsOwnerActionDone {
+		res := rec.result
+		tx.mu.Unlock()
+		return SettingsOwnerActionClaimResult{Status: res.Status, Message: res.Message}, rec
+	}
+	if rec.state == settingsOwnerActionExecuting {
+		tx.mu.Unlock()
+		return SettingsOwnerActionClaimResult{Status: "busy", Message: "该操作正在执行，请勿重复确认"}, rec
+	}
+	if !now.Before(rec.expires) {
+		notice := a.finishSettingsOwnerActionLocked(rec, "timeout", "", now, true)
+		msg := rec.result.Message
+		tx.mu.Unlock()
+		a.emitSettingsOwnerActionNotice(notice)
+		return SettingsOwnerActionClaimResult{Status: "timeout", Message: msg}, rec
+	}
+	if a.quitRequested.Load() || !a.settingsOwnerActionPendingTargetValid(rec) {
+		notice := a.finishSettingsOwnerActionLocked(rec, "canceled", "来源窗口或设置窗口已变化，已取消本轮会话操作", now, true)
+		msg := rec.result.Message
+		tx.mu.Unlock()
+		a.emitSettingsOwnerActionNotice(notice)
+		return SettingsOwnerActionClaimResult{Status: "canceled", Message: msg}, rec
+	}
+	if !validSettingsOwnerSessionIdentity(sessionID, sessionRoot) {
+		notice := a.finishSettingsOwnerActionLocked(rec, "failed", "来源窗口未提供有效的当前会话身份，未能执行操作", now, true)
+		msg := rec.result.Message
+		tx.mu.Unlock()
+		a.emitSettingsOwnerActionNotice(notice)
+		return SettingsOwnerActionClaimResult{Status: "failed", Message: msg}, rec
+	}
+	rec.state = settingsOwnerActionExecuting
+	rec.dispatched = true
+	rec.claimID = rec.id + "-c1"
+	rec.sessionID = sessionID
+	rec.sessionRoot = sessionRoot
+	rec.expires = now.Add(settingsOwnerActionExecWait)
+	claimID := rec.claimID
+	tx.mu.Unlock()
+	a.armSettingsOwnerActionExecTimer(rec)
+	return SettingsOwnerActionClaimResult{Status: "claimed", Claim: claimID}, rec
+}
+
+// SettingsOwnerActionClaim is the owner window's only permission to execute a
+// delegated one-shot session action.
+func (a *App) SettingsOwnerActionClaim(ctx context.Context, ticket, sessionID, sessionRoot string) (SettingsOwnerActionClaimResult, error) {
+	if wailsApp == nil {
+		return SettingsOwnerActionClaimResult{}, errors.New("窗口服务尚未就绪")
+	}
+	result, _ := a.claimSettingsOwnerAction(ctx, ticket, sessionID, sessionRoot, time.Time{})
+	return result, nil
+}
+
+// SettingsOwnerAction delegates only two current-session actions to the
+// authentic originating editor. The settings page carries no session id, path
+// or scope; the owner displays its real current session and confirms there.
+func (a *App) SettingsOwnerAction(ctx context.Context, action, generation, requestID string) (SettingsOwnerActionResult, error) {
+	if wailsApp == nil {
+		return SettingsOwnerActionResult{}, errors.New("窗口服务尚未就绪")
+	}
+	now := time.Now()
+	rec, err := a.reserveSettingsOwnerAction(ctx, action, generation, requestID, now)
+	if err != nil {
+		return SettingsOwnerActionResult{}, err
+	}
+	tx := &a.settingsOwnerActions
+	tx.mu.Lock()
+	if rec.state == settingsOwnerActionDone {
+		res := rec.result
+		tx.mu.Unlock()
+		return res, nil
+	}
+	created := !rec.dispatched
+	if created {
+		rec.dispatched = true
+	}
+	ownerView := rec.ownerView
+	tx.mu.Unlock()
+	if created {
+		a.emitWindowEventTo(ownerView, "settings-owner-action", map[string]string{
+			"ticket": rec.id, "action": action, "requestId": requestID,
+		})
+		activateWindow(ownerView)
+	}
+	for {
+		tx.mu.Lock()
+		if rec.state == settingsOwnerActionDone {
+			res := rec.result
+			tx.mu.Unlock()
+			return res, nil
+		}
+		wait := time.Until(rec.expires)
+		tx.mu.Unlock()
+		if wait <= 0 {
+			a.expireSettingsOwnerAction(rec.id, time.Now())
+			continue
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-rec.done:
+			timer.Stop()
+			tx.mu.Lock()
+			res := rec.result
+			tx.mu.Unlock()
+			return res, nil
+		case <-timer.C:
+			a.expireSettingsOwnerAction(rec.id, time.Now())
+		}
+	}
+}
+
+// SettingsClassifierStatus is the restricted summary of local classifier
+// learning data (no samples or commands are returned).
+type SettingsClassifierStatus struct {
+	Exists     bool  `json:"exists"`
+	FileCount  int   `json:"fileCount"`
+	Bytes      int64 `json:"bytes"`
+	HasWeights bool  `json:"hasWeights"`
+	HasSamples bool  `json:"hasSamples"`
+	UpdatedAt  int64 `json:"updatedAt"`
+}
+
+func readClassifierStatus(appRoot string) (SettingsClassifierStatus, error) {
+	result := SettingsClassifierStatus{}
+	if appRoot == "" || !filepath.IsAbs(appRoot) {
+		return result, errors.New("无法定位应用数据目录")
+	}
+	appRoot = filepath.Clean(appRoot)
+	dir := filepath.Join(appRoot, "local-classifier")
+	if err := confineDir(dir, appRoot); err != nil {
+		return result, err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return result, nil
+		}
+		return result, fmt.Errorf("读取分类器学习数据失败：%w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return result, errors.New("分类器学习数据目录不可用")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return result, fmt.Errorf("读取分类器学习数据失败：%w", err)
+	}
+	result.Exists = true
+	for _, entry := range entries {
+		name := entry.Name()
+		if name != "weights.json" && name != "samples.jsonl" {
+			continue
+		}
+		fi, lerr := os.Lstat(filepath.Join(dir, name))
+		if lerr != nil {
+			if errors.Is(lerr, os.ErrNotExist) {
+				continue
+			}
+			return result, fmt.Errorf("读取分类器学习数据失败：%w", lerr)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+			continue
+		}
+		result.FileCount++
+		result.Bytes += fi.Size()
+		if name == "weights.json" {
+			result.HasWeights = true
+		} else {
+			result.HasSamples = true
+		}
+		if ms := fi.ModTime().UnixMilli(); ms > result.UpdatedAt {
+			result.UpdatedAt = ms
+		}
+	}
+	return result, nil
+}
+
+// AISettingsClassifierStatus returns a restricted, read-only status summary of
+// the app-data local-classifier directory for the real settings window route.
+func (a *App) AISettingsClassifierStatus(ctx context.Context, generation string) (SettingsClassifierStatus, error) {
+	if _, err := a.resolveSettingsReadTarget(ctx, generation); err != nil {
+		return SettingsClassifierStatus{}, err
+	}
+	return readClassifierStatus(strings.TrimSpace(a.GetAppDataDir()))
+}
+
+// acceptSettingsOwnerActionReceipt validates an at-most-once terminal receipt
+// from the live owner window instance. A pending ticket may only be cancelled
+// or fail before claiming; an "ok" or "partial" result requires a granted claim.
+func (a *App) acceptSettingsOwnerActionReceipt(ctx context.Context, ticket, status, message string, now time.Time) *settingsOwnerActionRecord {
+	switch status {
+	case "ok", "rejected", "busy", "failed", "partial":
+	default:
+		return nil
+	}
+	ticket = strings.TrimSpace(ticket)
+	tx := &a.settingsOwnerActions
+	tx.mu.Lock()
+	rec := tx.byID[ticket]
+	if rec == nil || rec.state == settingsOwnerActionDone || callerWindow(ctx) != rec.ownerView {
+		tx.mu.Unlock()
+		return nil
+	}
+	if a.teardownDone.Load() || systemShuttingDown() {
+		tx.mu.Unlock()
+		return nil
+	}
+	if !now.Before(rec.expires) {
+		var notice *settingsOwnerActionNotice
+		if rec.state == settingsOwnerActionPending {
+			notice = a.finishSettingsOwnerActionLocked(rec, "timeout", "", now, true)
+		} else {
+			notice = a.finishSettingsOwnerActionLocked(rec, "unknown",
+				"会话操作结果待核对：来源窗口未在时限内回报结果，请核对实际状态后重试", now, true)
+		}
+		tx.mu.Unlock()
+		a.emitSettingsOwnerActionNotice(notice)
+		return nil
+	}
+	if rec.state == settingsOwnerActionPending {
+		if !a.settingsOwnerActionPendingTargetValid(rec) {
+			notice := a.finishSettingsOwnerActionLocked(rec, "canceled", "来源窗口或设置窗口已变化，已取消本轮会话操作", now, true)
+			tx.mu.Unlock()
+			a.emitSettingsOwnerActionNotice(notice)
+			return nil
+		}
+		if status == "ok" || status == "partial" {
+			tx.mu.Unlock()
+			return nil
+		}
+	} else if rec.state == settingsOwnerActionExecuting {
+		if !a.settingsOwnerActionExecutingOwnerValid(rec) {
+			tx.mu.Unlock()
+			return nil
+		}
+	} else {
+		tx.mu.Unlock()
+		return nil
+	}
+	rec.state = settingsOwnerActionDone
+	rec.result = SettingsOwnerActionResult{Status: status, Message: settingsOwnerActionResultMessage(status, message)}
+	rec.expires = now.Add(settingsOwnerActionRetain)
+	if rec.execTimer != nil {
+		rec.execTimer.Stop()
+		rec.execTimer = nil
+	}
+	close(rec.done)
+	out := rec
+	tx.mu.Unlock()
+	return out
+}
+
+// SettingsOwnerActionResult records the owner window's one-shot result.
+func (a *App) SettingsOwnerActionResult(ctx context.Context, ticket, status, message string) bool {
+	if wailsApp == nil {
+		return false
+	}
+	return a.acceptSettingsOwnerActionReceipt(ctx, ticket, status, message, time.Now()) != nil
+}
+
+const settingsOwnerActionExitWait = 6 * time.Second
+
+// prepareSettingsOwnerActionsForExit integrates one-shot owner actions with
+// the existing exit precheck: pending confirmations are invalidated (so they
+// can never execute) and admitted executing actions are only awaited, never
+// triggered, retried or replayed. Unknown results block this normal exit once
+// and remain recoverable for the next attempt.
+func (a *App) prepareSettingsOwnerActionsForExit(st *windowState, all bool) bool {
+	tx := &a.settingsOwnerActions
+	now := time.Now()
+	var notices []*settingsOwnerActionNotice
+	var waitIDs []string
+	blockedUnknown := false
+	tx.mu.Lock()
+	for _, rec := range tx.byID {
+		if !all && st != nil && rec.settings != st && rec.owner != st {
+			continue
+		}
+		switch rec.state {
+		case settingsOwnerActionPending:
+			if !now.Before(rec.expires) {
+				if n := a.finishSettingsOwnerActionLocked(rec, "timeout", "", now, true); n != nil {
+					notices = append(notices, n)
+				}
+			} else if n := a.finishSettingsOwnerActionLocked(rec, "canceled",
+				"应用正在退出，已取消尚未确认的会话操作", now, true); n != nil {
+				notices = append(notices, n)
+			}
+		case settingsOwnerActionExecuting:
+			if !now.Before(rec.expires) {
+				if n := a.finishSettingsOwnerActionLocked(rec, "unknown",
+					"会话操作结果待核对：来源窗口未在时限内回报结果，请核对实际状态后重试", now, true); n != nil {
+					notices = append(notices, n)
+				}
+				blockedUnknown = true
+			} else if !a.settingsOwnerActionExecutingOwnerValid(rec) {
+				if n := a.finishSettingsOwnerActionLocked(rec, "unknown",
+					"会话操作结果待核对：来源窗口已关闭，未能取得操作结果，请核对后重试", now, true); n != nil {
+					notices = append(notices, n)
+				}
+				blockedUnknown = true
+			} else {
+				waitIDs = append(waitIDs, rec.id)
+			}
+		}
+	}
+	tx.mu.Unlock()
+	a.emitSettingsOwnerActionNotices(notices)
+	if blockedUnknown {
+		writeAppLog("info", "退出诊断：会话操作结果不明，已阻止本次正常退出，请核对")
+		return false
+	}
+	if len(waitIDs) == 0 {
+		return true
+	}
+	budget := a.closeWaitBudget
+	if budget <= 0 {
+		budget = settingsOwnerActionExitWait
+	}
+	deadline := time.Now().Add(budget)
+	for {
+		var waitCh chan struct{}
+		tx.mu.Lock()
+		for _, id := range waitIDs {
+			if rec := tx.byID[id]; rec != nil && rec.state == settingsOwnerActionExecuting {
+				waitCh = rec.done
+				break
+			}
+		}
+		tx.mu.Unlock()
+		if waitCh == nil {
+			return true
+		}
+		wait := time.Until(deadline)
+		if wait <= 0 {
+			break
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-waitCh:
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+	// Budget exhausted while action is still executing. Same-round unknown
+	// cases were already finalized above; live but unresolved ones stay in
+	// flight and block only this exit attempt.
+	var blockedNotices []*settingsOwnerActionNotice
+	var views []*application.WebviewWindow
+	tx.mu.Lock()
+	for _, id := range waitIDs {
+		rec := tx.byID[id]
+		if rec == nil || rec.state != settingsOwnerActionExecuting {
+			continue
+		}
+		if !time.Now().Before(rec.expires) {
+			if n := a.finishSettingsOwnerActionLocked(rec, "unknown",
+				"会话操作结果待核对：来源窗口未在时限内回报结果，请核对实际状态后重试", time.Now(), true); n != nil {
+				blockedNotices = append(blockedNotices, n)
+			}
+			continue
+		}
+		if !a.settingsOwnerActionExecutingOwnerValid(rec) {
+			if n := a.finishSettingsOwnerActionLocked(rec, "unknown",
+				"会话操作结果待核对：来源窗口已关闭，未能取得操作结果，请核对后重试", time.Now(), true); n != nil {
+				blockedNotices = append(blockedNotices, n)
+			}
+			continue
+		}
+		if rec.settingsView != nil {
+			views = append(views, rec.settingsView)
+		}
+		if rec.ownerView != nil && rec.ownerView != rec.settingsView {
+			views = append(views, rec.ownerView)
+		}
+	}
+	tx.mu.Unlock()
+	a.emitSettingsOwnerActionNotices(blockedNotices)
+	for _, view := range views {
+		payload := map[string]string{
+			"message": "会话操作仍在执行，本次退出已取消，请等待结果或核对后再重试",
+		}
+		if a.closeEventSink != nil {
+			a.closeEventSink(view, "settings-owner-action-blocked", payload)
+		} else if wailsApp != nil {
+			a.emitWindowEventTo(view, "settings-owner-action-blocked", payload)
+		}
+	}
+	writeAppLog("info", "退出诊断：会话操作仍在执行且结果未决，已阻止本次正常退出")
+	return false
+}
+
+// invalidateSettingsOwnerActions cancels pending confirmations whose settings
+// or owner window instance/route became invalid, then notifies the original
+// owner window to close the matching dialog. Admitted executing actions are
+// left to finish independently.
+func (a *App) invalidateSettingsOwnerActions(settings, owner *windowState, reason string) {
+	tx := &a.settingsOwnerActions
+	var notices []*settingsOwnerActionNotice
+	now := time.Now()
+	tx.mu.Lock()
+	for _, rec := range tx.byID {
+		if rec.state != settingsOwnerActionPending {
+			continue
+		}
+		if settings != nil && rec.settings != settings {
+			continue
+		}
+		if owner != nil && rec.owner != owner {
+			continue
+		}
+		if n := a.finishSettingsOwnerActionLocked(rec, "canceled", reason, now, true); n != nil {
+			notices = append(notices, n)
+		}
+	}
+	tx.mu.Unlock()
+	a.emitSettingsOwnerActionNotices(notices)
 }
 
 // Directory tickets contain no caller-provided window, workspace or command.
@@ -330,6 +1244,7 @@ func (a *App) commitSettingsDirectoryHide(t *settingsDirectoryTicket, now time.T
 	}
 	if hide(t.settingsView) {
 		t.hidden = true
+		a.invalidateSettingsOwnerActions(t.settings, nil, "设置窗口已隐藏，已取消本轮会话操作")
 		a.reserveSettingsDirectoryExpiry(t, now)
 		return true
 	}
@@ -337,6 +1252,7 @@ func (a *App) commitSettingsDirectoryHide(t *settingsDirectoryTicket, now time.T
 	// A failed physical hide is not a close receipt. Restore the same route with
 	// a fresh generation; caller refreshes that generation before the next click.
 	t.settings.SetSettingsRoute(spec.Origin, spec.Workspace, spec.SettingsPane, spec.SettingsRow, t.owner)
+	a.invalidateSettingsOwnerActions(t.settings, nil, "设置窗口已变化，已取消本轮会话操作")
 	return false
 }
 
@@ -388,14 +1304,28 @@ func (a *App) resolveSettingsOwnerDestination(ctx context.Context, request strin
 	}
 	destination, version, hasVersion := strings.Cut(request, ":")
 	switch destination {
-	case "onboarding", "orchestration", "external-tools", "agents", "cognition", "plugins", "http-client",
+	case "control-ai-opt-display-mode", "control-ai-opt-chatfont-en", "control-ai-opt-chatfont-cjk",
+		"control-ai-opt-chatfont-code", "control-ai-opt-long-paste-host", "control-ai-opt-open-memory",
+		"control-ai-opt-open-skills", "control-ai-opt-open-logs", "control-ai-opt-notify-test",
+		"control-ai-opt-export-keys", "control-ai-opt-export-persona", "control-ai-opt-export",
+		"control-ai-opt-import", "control-ai-opt-preset", "control-ai-opt-preset-add",
+		"control-ai-model-export", "control-ai-model-import", "control-ai-opt-default-desktop",
+		"control-ai-opt-perm-add-kind", "control-ai-opt-perm-add-behavior", "control-ai-opt-perm-add-pattern",
+		"control-ai-opt-perm-add-btn", "control-ai-opt-perm-allow", "control-ai-opt-perm-ask",
+		"control-ai-opt-perm-deny", "control-ai-opt-sandbox-scan", "control-ai-opt-sandbox-revoke",
+		"control-ai-opt-approved-clear", "control-ai-opt-local-semantic", "control-ai-opt-local-refresh",
+		"control-ai-opt-local-market", "control-ai-opt-local-test", "control-ai-opt-local-reset",
+		"control-ai-opt-local-clear", "control-ai-opt-local-export":
+		// Navigation only: fixed settings controls, never selector or action input.
+	case "onboarding", "memory-manager", "classifier-manager", "inject-preview", "project-rules-editor",
+		"orchestration", "external-tools", "agents", "cognition", "plugins", "http-client",
 		"codec-toolbox", "usage-stats", "schedules", "activity", "patches":
 		// Fixed built-in destinations, always bound to their displayed generation.
 	case "run-selftest-py", "run-selftest-js", "run-selftest-ts", "run-selftest-go", "run-selftest-java",
 		"run-selftest-c", "run-selftest-cpp", "run-selftest-rs", "run-selftest-php", "run-selftest-rb",
 		"run-selftest-lua", "run-selftest-bat", "run-selftest-ps1", "run-selftest-sh",
 		"plugins-market", "plugins-market-offline-voice-input", "plugins-market-onnx", "plugins-market-dataset",
-		"external-tools-voice-mcp", "external-tools-voice-caps":
+		"external-tools-voice-mcp", "external-tools-voice-caps", "external-tools-gen-models":
 		if !hasVersion {
 			return nil, "", errors.New("设置页位置已变化，请重试")
 		}
@@ -410,6 +1340,194 @@ func (a *App) resolveSettingsOwnerDestination(ctx context.Context, request strin
 		return nil, "", errors.New("没有可接收此页面的编辑窗口")
 	}
 	return owner, destination, nil
+}
+
+// settingsReadTarget is the validated identity of a live settings window route.
+type settingsReadTarget struct {
+	Spec     windowSpec
+	Identity string
+}
+
+// resolveSettingsReadTarget validates the real calling window instance, the
+// settings route generation and the pinned originating editor/workspace.
+func (a *App) resolveSettingsReadTarget(ctx context.Context, generation string) (settingsReadTarget, error) {
+	if a == nil || a.winReg == nil {
+		return settingsReadTarget{}, errors.New("窗口服务尚未就绪")
+	}
+	w := callerWindow(ctx)
+	if w == nil {
+		return settingsReadTarget{}, errors.New("仅设置窗口可读取此数据")
+	}
+	st := a.winReg.Get(w.Name())
+	if st == nil || st.Window() != w || st.SettingsHidden() || st.ForceClosed() {
+		return settingsReadTarget{}, errors.New("设置窗口已关闭")
+	}
+	spec := st.Startup()
+	if spec.Mode != windowreg.ModeSettings {
+		return settingsReadTarget{}, errors.New("仅设置窗口可读取此数据")
+	}
+	if generation == "" || len(generation) > 20 {
+		return settingsReadTarget{}, errors.New("设置页位置已变化，请重试")
+	}
+	for i := 0; i < len(generation); i++ {
+		if generation[i] < '0' || generation[i] > '9' {
+			return settingsReadTarget{}, errors.New("设置页位置已变化，请重试")
+		}
+	}
+	want, err := strconv.ParseUint(generation, 10, 64)
+	if err != nil || want != spec.SettingsGeneration {
+		return settingsReadTarget{}, errors.New("设置页位置已变化，请重试")
+	}
+	owner := st.SettingsOwner()
+	if owner == nil || owner != a.winReg.Get(spec.Origin) || owner.Startup().Mode != windowModeMain ||
+		owner.Window() == nil || owner.ForceClosed() || owner.Workspace() != spec.Workspace {
+		return settingsReadTarget{}, errors.New("设置窗来源已变化，请重新打开")
+	}
+	if a.quitRequested.Load() || a.teardownDone.Load() || systemShuttingDown() {
+		return settingsReadTarget{}, errors.New("应用正在退出，暂不能读取设置数据")
+	}
+	return settingsReadTarget{Spec: spec, Identity: callerWindowIdentity(ctx)}, nil
+}
+
+func (a *App) settingsProjectRulesRoot(ctx context.Context, generation string) (string, error) {
+	target, err := a.resolveSettingsReadTarget(ctx, generation)
+	if err != nil {
+		return "", err
+	}
+	workspace := strings.TrimSpace(target.Spec.Workspace)
+	if workspace == "" || !filepath.IsAbs(workspace) {
+		return "", errors.New("当前设置窗没有绑定工作区，无法读取项目规则")
+	}
+	return filepath.Clean(workspace), nil
+}
+
+// settingsMemoryMode reads the AI config memoryMode without exposing secrets.
+func (a *App) settingsMemoryMode() (string, error) {
+	text, err := aiconfig.Read()
+	if err != nil {
+		return "", fmt.Errorf("读取 AI 配置失败：%w", err)
+	}
+	if strings.TrimSpace(text) == "" {
+		return "workspace", nil
+	}
+	var cfg struct {
+		MemoryMode string `json:"memoryMode"`
+	}
+	if err := json.Unmarshal([]byte(text), &cfg); err != nil {
+		return "", errors.New("AI 配置格式无效，无法确定记忆位置")
+	}
+	if cfg.MemoryMode == "app" {
+		return "app", nil
+	}
+	return "workspace", nil
+}
+
+func foldConfinePath(p string) string {
+	p = filepath.Clean(p)
+	p = strings.ReplaceAll(p, "\\", "/")
+	return strings.ToLower(p)
+}
+
+func pathInside(base, target string) bool {
+	b, t := foldConfinePath(base), foldConfinePath(target)
+	return t == b || strings.HasPrefix(t, strings.TrimRight(b, "/")+"/")
+}
+
+// confineDir resolves the nearest existing path and rejects symlink/junction
+// escapes outside the expected data root.
+func confineDir(dir, base string) error {
+	baseAbs, err := filepath.Abs(base)
+	if err != nil {
+		return err
+	}
+	dirAbs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if !pathInside(baseAbs, dirAbs) {
+		return errors.New("记忆目录超出允许的数据根")
+	}
+	info, err := os.Lstat(baseAbs)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("工作区数据目录不可用")
+	}
+	realBase, err := filepath.EvalSymlinks(baseAbs)
+	if err != nil {
+		return fmt.Errorf("解析工作区数据目录失败：%w", err)
+	}
+	probe := dirAbs
+	var tail []string
+	for {
+		real, e := filepath.EvalSymlinks(probe)
+		if e == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			if !pathInside(realBase, real) {
+				return errors.New("记忆目录超出允许的数据根")
+			}
+			return nil
+		}
+		if !errors.Is(e, os.ErrNotExist) {
+			if _, le := os.Lstat(probe); le == nil {
+				return errors.New("记忆目录包含无法解析的链接")
+			}
+			return e
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			return e
+		}
+		tail = append(tail, filepath.Base(probe))
+		probe = parent
+	}
+}
+
+// settingsMemoryTarget resolves the memory directory for the real settings
+// window route and current memory mode; returns no absolute path to callers.
+func (a *App) settingsMemoryTarget(ctx context.Context, generation string) (aimemory.MemoryTarget, error) {
+	target, err := a.resolveSettingsReadTarget(ctx, generation)
+	if err != nil {
+		return aimemory.MemoryTarget{}, err
+	}
+	mode, err := a.settingsMemoryMode()
+	if err != nil {
+		return aimemory.MemoryTarget{}, err
+	}
+	if mode == "app" {
+		appRoot := strings.TrimSpace(a.GetAppDataDir())
+		if appRoot == "" || !filepath.IsAbs(appRoot) {
+			return aimemory.MemoryTarget{}, errors.New("无法定位应用数据目录")
+		}
+		appRoot = filepath.Clean(appRoot)
+		dir := filepath.Join(appRoot, "ai-memory")
+		if err := confineDir(dir, appRoot); err != nil {
+			return aimemory.MemoryTarget{}, err
+		}
+		key := target.Identity + "|" + generation + "|app|" + foldConfinePath(dir)
+		return aimemory.MemoryTarget{Dir: dir, Scope: "app", ScopeKey: key}, nil
+	}
+	workspace := strings.TrimSpace(target.Spec.Workspace)
+	if workspace == "" || !filepath.IsAbs(workspace) {
+		return aimemory.MemoryTarget{}, errors.New("请先打开工作区，或把记忆模式改为应用级记忆")
+	}
+	container, err := a.workspaceDataContainer(workspace)
+	if err != nil {
+		return aimemory.MemoryTarget{}, err
+	}
+	container = filepath.Clean(container)
+	dir := filepath.Join(container, ".cadt", "memory")
+	if err := confineDir(dir, container); err != nil {
+		return aimemory.MemoryTarget{}, err
+	}
+	key := target.Identity + "|" + generation + "|workspace|" + foldConfinePath(workspace) + "|" + foldConfinePath(dir)
+	return aimemory.MemoryTarget{Dir: dir, Scope: "workspace", ScopeKey: key}, nil
 }
 
 // ---- 全局热键 ----
@@ -763,6 +1881,9 @@ func (a *App) PopOutMemo(ctx context.Context, scope, workspace string) error {
 	if a.gracefulQuit.MemoClose.Active() || a.settingsSaveReview.Active() || a.quitRequested.Load() {
 		return fmt.Errorf("正在确认便签是否可以关闭，请稍后重试")
 	}
+	if scope == "plugin-export" {
+		return a.openMemoPluginExportCompatibility(ctx, workspace)
+	}
 	scope = windowreg.NormalizeMemoScope(scope)
 	workspace = strings.TrimSpace(workspace)
 	if scope == "workspace" && workspace == "" {
@@ -793,6 +1914,90 @@ func (a *App) PopOutMemo(ctx context.Context, scope, workspace string) error {
 		return fmt.Errorf("正在确认便签是否可以关闭，请稍后重试")
 	}
 	return nil
+}
+
+// Plugin export stays in a real editor, where the normal plugin registry is
+// initialized. Never load all plugins in a memo renderer, or pass note data
+// or arbitrary destinations from that renderer to another window.
+func (a *App) openMemoPluginExportCompatibility(ctx context.Context, rendererPath string) error {
+	source := callerWindow(ctx)
+	if rendererPath != "" || source == nil || !windowreg.UseStandaloneMemoEntry() {
+		return fmt.Errorf("插件导出只接受当前独立便签的作用域")
+	}
+	from := a.winReg.Get(source.Name())
+	if from == nil || from.Window() != source || from.ForceClosed() || from.Startup().Mode != windowModeMemo {
+		return fmt.Errorf("无可验证的来源便签")
+	}
+	start := from.Startup()
+	root := ""
+	switch start.MemoScope {
+	case "workspace":
+		root = start.Workspace
+		if root == "" {
+			return fmt.Errorf("便签工作区不可用")
+		}
+	case "global":
+	default:
+		return fmt.Errorf("便签作用域不可用")
+	}
+	payload, err := json.Marshal(map[string]string{"intent": "plugin-export", "scope": start.MemoScope, "workspace": root})
+	if err != nil {
+		return err
+	}
+	locator := "@memo-plugin-export:" + string(payload)
+	matches := func(st *windowState) bool {
+		return st != nil && st.Window() != nil && !st.ForceClosed() && st.Startup().Mode == windowModeMain &&
+			a.winReg.Get(st.Name()) == st && (root == "" || pathKeyForCompare(st.Workspace()) == pathKeyForCompare(root))
+	}
+	deliver := func(st *windowState) {
+		st.QueueMemoPluginExportLocator(locator)
+		emitWindowEventTo(st.Window(), "app-open-memo", map[string]string{"intent": "pull-plugin-export"})
+		activateWindow(st.Window())
+	}
+	for _, st := range a.winReg.List() {
+		if matches(st) {
+			deliver(st)
+			return nil // dispatch only; there is no success notice or window dismissal in the sender
+		}
+	}
+	// The registry's initial Workspace metadata is not a startup open target.
+	// An editor booting from a lone memo must restore the same workspace, using
+	// the existing directory-open path and validation before any window starts.
+	var targets []launchargs.OpenTarget
+	if root != "" {
+		dir, err := validateWindowDir(root)
+		if err != nil {
+			return err
+		}
+		targets = []launchargs.OpenTarget{{Path: dir}}
+	}
+	name := from.Name() + "-plugin-export"
+	var pending, already *windowState
+	if !a.gracefulQuit.MemoClose.AdmitWriter(func() {
+		if a.quitRequested.Load() || a.teardownDone.Load() || a.settingsSaveReview.Active() ||
+			a.winReg.Get(from.Name()) != from || from.ForceClosed() {
+			return
+		}
+		if st := a.winReg.Get(name); st != nil {
+			already = st
+			return
+		}
+		pending = a.winReg.AddMemoWriter(windowSpec{
+			Name: name, Mode: windowModeMain, Workspace: root, Targets: targets, Origin: from.Name(),
+		})
+		pending.QueueMemoPluginExportLocator(locator)
+	}) || (pending == nil && already == nil) {
+		return fmt.Errorf("便签正在关窗或退出，请稍后重试")
+	}
+	if pending != nil {
+		a.createRegisteredWindow(pending)
+		return nil
+	}
+	if matches(already) {
+		deliver(already)
+		return nil
+	}
+	return fmt.Errorf("兼容编辑窗正在加载或工作区已改变，请重试")
 }
 
 // PopOutSession 把一个 AI 会话/群聊弹为监控窗（只读镜像，不改归属）。

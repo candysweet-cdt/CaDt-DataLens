@@ -368,12 +368,12 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
             // （独立审查 🟡）。这里直接按「不可用」收口，不进入后续流程。
             if (!mem || !mem.dir) {
                 showNote('当前会话未绑定工作区，记忆不可用：请先绑定工作区，或把记忆模式改为「应用数据」', true);
-                return;
+                return false;
             }
             if (backend.AIEnsureDir) await backend.AIEnsureDir(mem.dir);
         } catch (e) {
             showNote('读取记忆目录失败：' + ((e as Error)?.message || e), true);
-            return;
+            return false;
         }
         const pathBox = dialogNode('div', 'ai-mgr-path', '模式：' + mem.mode + '\n目录：' + mem.dir);
         pathBox.style.whiteSpace = 'pre-wrap';
@@ -462,6 +462,8 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         ];
         openAIDialog('记忆管理', [pathBox, list, newRow], footer, {top});
         await reload();
+        // Confirm this request's newly allocated body, never an older dialog.
+        return pathBox.isConnected && !!el.dialog?.contains(pathBox) && pathBox.getClientRects().length > 0;
     }
 
 

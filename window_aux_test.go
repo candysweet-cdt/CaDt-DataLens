@@ -6,8 +6,11 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -529,5 +532,544 @@ func TestSettingsDirectoryHideOnly(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSettingsOwnerPageReceiptTicket(t *testing.T) {
+	type ctxState struct {
+		ctx   context.Context
+		state *windowState
+	}
+	win := func(a *App, name string, mode windowreg.Mode, root string) ctxState {
+		w := application.NewWindow(application.WebviewWindowOptions{Name: name})
+		st := a.winReg.Add(windowSpec{Name: name, Mode: mode, Workspace: root})
+		st.SetWindow(w)
+		return ctxState{context.WithValue(context.Background(), application.WindowKey, w), st}
+	}
+	newFixture := func(t *testing.T) (*App, ctxState, ctxState) {
+		a := &App{winReg: windowreg.New[*application.WebviewWindow]()}
+		t.Cleanup(func() {
+			a.settingsOpenMu.Lock()
+			a.settingsOwnerPage.active = nil
+			a.settingsOpenMu.Unlock()
+		})
+		owner := win(a, "main", windowModeMain, "/workspace")
+		settings := win(a, "settings", windowreg.ModeSettings, "/workspace")
+		settings.state.SetSettingsRoute(owner.state.Name(), owner.state.Workspace(), "models", "", owner.state)
+		return a, owner, settings
+	}
+	request := func(settings ctxState) string {
+		return "external-tools:" + strconv.FormatUint(settings.state.Startup().SettingsGeneration, 10)
+	}
+	reserve := func(a *App, ctx context.Context, req string, now time.Time) (*settingsOwnerPageTicket, error) {
+		a.settingsOpenMu.Lock()
+		defer a.settingsOpenMu.Unlock()
+		return a.reserveSettingsOwnerPageLocked(ctx, req, now)
+	}
+
+	t.Run("only matching live owner receipt opens", func(t *testing.T) {
+		a, owner, settings := newFixture(t)
+		now := time.Now()
+		ticket, err := reserve(a, settings.ctx, request(settings), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ticket.destination != "external-tools" || ticket.ownerView != owner.state.Window() {
+			t.Fatalf("unexpected ticket: %+v", ticket)
+		}
+		if _, err := reserve(a, settings.ctx, request(settings), now); err == nil {
+			t.Fatal("second reserve while active must be busy")
+		}
+		if got := a.acceptSettingsOwnerPageReceipt(settings.ctx, ticket.id, "opened", now); got != nil {
+			t.Fatal("settings caller must not be able to forge owner receipt")
+		}
+		if got := a.acceptSettingsOwnerPageReceipt(owner.ctx, ticket.id, "bogus", now); got != nil {
+			t.Fatal("unknown status must be rejected")
+		}
+		if got := a.acceptSettingsOwnerPageReceipt(owner.ctx, ticket.id, "opened", now); got != ticket {
+			t.Fatal("authentic owner receipt must be accepted once")
+		}
+		select {
+		case status := <-ticket.done:
+			if status != "opened" {
+				t.Fatalf("status = %q", status)
+			}
+		default:
+			t.Fatal("accepted receipt must notify waiter")
+		}
+		if got := a.acceptSettingsOwnerPageReceipt(owner.ctx, ticket.id, "opened", now); got != nil {
+			t.Fatal("duplicate receipt must be rejected")
+		}
+	})
+
+	t.Run("stale generation rejects late receipt", func(t *testing.T) {
+		a, owner, settings := newFixture(t)
+		now := time.Now()
+		ticket, err := reserve(a, settings.ctx, request(settings), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings.state.SetSettingsRoute(owner.state.Name(), owner.state.Workspace(), "models", "", owner.state)
+		if got := a.acceptSettingsOwnerPageReceipt(owner.ctx, ticket.id, "opened", now); got != nil {
+			t.Fatal("receipt for old generation must be rejected")
+		}
+		a.clearSettingsOwnerPageTicket(ticket)
+		if got := a.acceptSettingsOwnerPageReceipt(owner.ctx, ticket.id, "opened", now); got != nil {
+			t.Fatal("late receipt after timeout/clear must be rejected")
+		}
+	})
+
+	t.Run("same-name owner replacement rejects receipt", func(t *testing.T) {
+		a, owner, settings := newFixture(t)
+		now := time.Now()
+		ticket, err := reserve(a, settings.ctx, request(settings), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.winReg.Remove(owner.state.Name())
+		_ = win(a, "main", windowModeMain, "/workspace")
+		if got := a.acceptSettingsOwnerPageReceipt(owner.ctx, ticket.id, "opened", now); got != nil {
+			t.Fatal("original window object must not be accepted after replacement")
+		}
+	})
+
+	t.Run("expired then failed completion", func(t *testing.T) {
+		a, owner, settings := newFixture(t)
+		now := time.Now()
+		ticket, err := reserve(a, settings.ctx, request(settings), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := a.acceptSettingsOwnerPageReceipt(owner.ctx, ticket.id, "opened", now.Add(settingsOwnerPageWait+time.Millisecond)); got != nil {
+			t.Fatal("expired receipt must be rejected")
+		}
+		if got := a.acceptSettingsOwnerPageReceipt(owner.ctx, ticket.id, "failed", now); got != ticket {
+			t.Fatal("failed receipt should complete ticket")
+		}
+	})
+}
+
+func TestSettingsReadTargetGuards(t *testing.T) {
+	type ctxState struct {
+		ctx   context.Context
+		state *windowState
+	}
+	mk := func(a *App, name string, mode windowreg.Mode, root string) ctxState {
+		w := application.NewWindow(application.WebviewWindowOptions{Name: name})
+		st := a.winReg.Add(windowSpec{Name: name, Mode: mode, Workspace: root})
+		st.SetWindow(w)
+		return ctxState{context.WithValue(context.Background(), application.WindowKey, w), st}
+	}
+	a := &App{winReg: windowreg.New[*application.WebviewWindow]()}
+	ws := filepath.Join(t.TempDir(), "workspace")
+	wsOther := filepath.Join(t.TempDir(), "other")
+	owner := mk(a, "main", windowModeMain, ws)
+	other := mk(a, "other", windowModeMain, wsOther)
+	settings := mk(a, "settings", windowreg.ModeSettings, ws)
+	settings.state.SetSettingsRoute(owner.state.Name(), owner.state.Workspace(), "models", "", owner.state)
+	gen := strconv.FormatUint(settings.state.Startup().SettingsGeneration, 10)
+	cur, err := strconv.ParseUint(gen, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleGen := strconv.FormatUint(cur+1, 10)
+
+	if _, err := a.resolveSettingsReadTarget(settings.ctx, gen); err != nil {
+		t.Fatalf("valid route rejected: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		gen  string
+	}{
+		{"no caller", context.Background(), gen},
+		{"main caller", owner.ctx, gen},
+		{"empty generation", settings.ctx, ""},
+		{"non numeric generation", settings.ctx, "1x"},
+		{"stale generation", settings.ctx, staleGen},
+		{"future generation", settings.ctx, "999"},
+	} {
+		if _, err := a.resolveSettingsReadTarget(tc.ctx, tc.gen); err == nil {
+			t.Errorf("%s accepted", tc.name)
+		}
+	}
+	if _, err := a.resolveSettingsReadTarget(owner.ctx, gen); err == nil {
+		t.Fatal("wrong caller window accepted")
+	}
+
+	settings.state.SetSettingsRoute(other.state.Name(), other.state.Workspace(), "models", "", other.state)
+	if _, err := a.resolveSettingsReadTarget(settings.ctx, gen); err == nil {
+		t.Fatal("stale generation after owner switch accepted")
+	}
+	gen2 := strconv.FormatUint(settings.state.Startup().SettingsGeneration, 10)
+	if _, err := a.resolveSettingsReadTarget(settings.ctx, gen2); err != nil {
+		t.Fatalf("rebound route should validate: %v", err)
+	}
+	other.state.SetWorkspace(filepath.Join(t.TempDir(), "changed"))
+	if _, err := a.settingsProjectRulesRoot(settings.ctx, gen2); err == nil {
+		t.Fatal("workspace mismatch should reject")
+	}
+
+	owner.state.SetWorkspace(ws)
+	settings.state.SetSettingsRoute(owner.state.Name(), owner.state.Workspace(), "permissions", "", owner.state)
+	gen = strconv.FormatUint(settings.state.Startup().SettingsGeneration, 10)
+	if root, err := a.settingsProjectRulesRoot(settings.ctx, gen); err != nil || root != filepath.Clean(ws) {
+		t.Fatalf("rules root = %q err=%v", root, err)
+	}
+	settings.state.SetSettingsRoute(owner.state.Name(), "", "permissions", "", owner.state)
+	gen = strconv.FormatUint(settings.state.Startup().SettingsGeneration, 10)
+	if _, err := a.settingsProjectRulesRoot(settings.ctx, gen); err == nil {
+		t.Fatal("empty workspace accepted for project rules")
+	}
+	if !settings.state.HideSettings() {
+		t.Fatal("expected settings hidden")
+	}
+	gen = strconv.FormatUint(settings.state.Startup().SettingsGeneration, 10)
+	if _, err := a.resolveSettingsReadTarget(settings.ctx, gen); err == nil {
+		t.Fatal("hidden settings accepted")
+	}
+}
+
+type ownerActionCtx struct {
+	ctx   context.Context
+	state *windowState
+}
+
+type ownerActionFixture struct {
+	app      *App
+	owner    ownerActionCtx
+	settings ownerActionCtx
+	ws       string
+}
+
+func newOwnerActionFixture(t *testing.T) *ownerActionFixture {
+	t.Helper()
+	a := &App{winReg: windowreg.New[*application.WebviewWindow]()}
+	ws := filepath.Join(t.TempDir(), "ws")
+	mk := func(name string, mode windowreg.Mode, root string) ownerActionCtx {
+		w := application.NewWindow(application.WebviewWindowOptions{Name: name})
+		st := a.winReg.Add(windowSpec{Name: name, Mode: mode, Workspace: root})
+		st.SetWindow(w)
+		return ownerActionCtx{ctx: context.WithValue(context.Background(), application.WindowKey, w), state: st}
+	}
+	owner := mk("main", windowModeMain, ws)
+	settings := mk("settings", windowreg.ModeSettings, ws)
+	settings.state.SetSettingsRoute(owner.state.Name(), owner.state.Workspace(), "permissions", "", owner.state)
+	return &ownerActionFixture{app: a, owner: owner, settings: settings, ws: ws}
+}
+
+func (f *ownerActionFixture) gen() string {
+	return strconv.FormatUint(f.settings.state.Startup().SettingsGeneration, 10)
+}
+
+func TestSettingsOwnerActionTicketSingleFlight(t *testing.T) {
+	f := newOwnerActionFixture(t)
+	now := time.Now()
+	if _, err := f.app.reserveSettingsOwnerAction(f.owner.ctx, "session-clear-grants", f.gen(), "r1", now); err == nil {
+		t.Fatal("non-settings caller accepted")
+	}
+	if _, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "clear-all-sessions", f.gen(), "r1", now); err == nil {
+		t.Fatal("non-whitelisted action accepted")
+	}
+	if _, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "session-clear-grants", f.gen(), "bad id!", now); err == nil {
+		t.Fatal("invalid request id accepted")
+	}
+	if _, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "session-clear-grants", "999", "r1", now); err == nil {
+		t.Fatal("stale generation accepted")
+	}
+
+	rec, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "session-clear-grants", f.gen(), "r1", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dup, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "session-clear-grants", f.gen(), "r1", now)
+	if err != nil || dup != rec {
+		t.Fatalf("duplicate request must reuse record: %v", err)
+	}
+	if _, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "turn-review-clear", f.gen(), "r2", now); err == nil {
+		t.Fatal("second pending action on same settings instance must be busy")
+	}
+	if got := f.app.acceptSettingsOwnerActionReceipt(f.settings.ctx, rec.id, "ok", "forged", now); got != nil {
+		t.Fatal("settings caller must not forge owner receipt")
+	}
+	if got := f.app.acceptSettingsOwnerActionReceipt(f.owner.ctx, rec.id, "bogus", "x", now); got != nil {
+		t.Fatal("unknown status accepted")
+	}
+	if got, _ := f.app.claimSettingsOwnerAction(f.settings.ctx, rec.id, "sess-1", "/ws", now); got.Status == "claimed" {
+		t.Fatal("settings caller must not claim")
+	}
+	if claim, _ := f.app.claimSettingsOwnerAction(f.owner.ctx, rec.id, "sess-1", "/ws", now); claim.Status != "claimed" {
+		t.Fatalf("owner claim rejected: %+v", claim)
+	}
+	if again, _ := f.app.claimSettingsOwnerAction(f.owner.ctx, rec.id, "sess-1", "/ws", now); again.Status != "busy" {
+		t.Fatalf("duplicate claim must be busy: %+v", again)
+	}
+	if got := f.app.acceptSettingsOwnerActionReceipt(f.owner.ctx, rec.id, "ok", "已清除", now); got != rec {
+		t.Fatal("authentic owner receipt rejected")
+	}
+	if got := f.app.acceptSettingsOwnerActionReceipt(f.owner.ctx, rec.id, "ok", "again", now); got != nil {
+		t.Fatal("duplicate receipt must be rejected")
+	}
+	replay, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "session-clear-grants", f.gen(), "r1", now.Add(time.Second))
+	if err != nil || replay != rec || replay.result.Status != "ok" || replay.result.Message != "已清除" {
+		t.Fatalf("replay must return cached result: %+v %v", replay, err)
+	}
+}
+
+func TestSettingsOwnerActionReceiptGuards(t *testing.T) {
+	t.Run("timeout then late receipt rejected", func(t *testing.T) {
+		f := newOwnerActionFixture(t)
+		now := time.Now()
+		rec, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "turn-review-clear", f.gen(), "a", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f.app.acceptSettingsOwnerActionReceipt(f.owner.ctx, rec.id, "ok", "late", now.Add(settingsOwnerActionWait+time.Second)); got != nil {
+			t.Fatal("expired receipt accepted")
+		}
+		if rec.state != settingsOwnerActionDone || rec.result.Status != "timeout" {
+			t.Fatalf("expired ticket must be terminal timeout: state=%s result=%+v", rec.state, rec.result)
+		}
+		if got, _ := f.app.claimSettingsOwnerAction(f.owner.ctx, rec.id, "sess-1", "/ws", now); got.Status == "claimed" {
+			t.Fatal("expired ticket must not be claimable")
+		}
+	})
+
+	t.Run("generation change rejects late receipt", func(t *testing.T) {
+		f := newOwnerActionFixture(t)
+		now := time.Now()
+		rec, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "turn-review-clear", f.gen(), "b", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.settings.state.SetSettingsRoute(f.owner.state.Name(), f.ws, "permissions", "", f.owner.state)
+		if got := f.app.acceptSettingsOwnerActionReceipt(f.owner.ctx, rec.id, "ok", "late", now); got != nil {
+			t.Fatal("receipt after generation change accepted")
+		}
+	})
+
+	t.Run("same-name owner replacement rejects receipt", func(t *testing.T) {
+		f := newOwnerActionFixture(t)
+		now := time.Now()
+		rec, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "session-clear-grants", f.gen(), "c", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.app.winReg.Remove("main")
+		w := application.NewWindow(application.WebviewWindowOptions{Name: "main"})
+		replacement := f.app.winReg.Add(windowSpec{Name: "main", Mode: windowModeMain, Workspace: f.ws})
+		replacement.SetWindow(w)
+		if got := f.app.acceptSettingsOwnerActionReceipt(f.owner.ctx, rec.id, "ok", "late", now); got != nil {
+			t.Fatal("receipt from replaced owner accepted")
+		}
+	})
+
+	t.Run("message sanitized and bounded", func(t *testing.T) {
+		f := newOwnerActionFixture(t)
+		now := time.Now()
+		rec, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "session-clear-grants", f.gen(), "d", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		long := strings.Repeat("长", settingsOwnerActionMaxMsg+20) + "\n\t"
+		if got := f.app.acceptSettingsOwnerActionReceipt(f.owner.ctx, rec.id, "failed", long, now); got == nil {
+			t.Fatal("expected receipt accepted")
+		}
+		msg := rec.result.Message
+		if strings.ContainsAny(msg, "\n\t") || len([]rune(msg)) > settingsOwnerActionMaxMsg+1 {
+			t.Fatalf("message not sanitized/bounded: len=%d", len([]rune(msg)))
+		}
+	})
+}
+
+func TestSettingsOwnerActionClaimUsesHostTime(t *testing.T) {
+	f := newOwnerActionFixture(t)
+	rec, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "turn-review-clear", f.gen(), "expired-host", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &f.app.settingsOwnerActions
+	tx.mu.Lock()
+	rec.expires = time.Now().Add(-time.Second)
+	tx.mu.Unlock()
+	got, _ := f.app.claimSettingsOwnerAction(f.owner.ctx, rec.id, "sess", "/ws", time.Time{})
+	if got.Status != "timeout" || got.Claim != "" {
+		t.Fatalf("expired host claim granted: %+v", got)
+	}
+}
+
+func TestSettingsOwnerActionClaimExpiryBoundaries(t *testing.T) {
+	f := newOwnerActionFixture(t)
+	now := time.Now()
+	rec, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "turn-review-clear", f.gen(), "long-exec", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimAt := now.Add(10 * time.Second)
+	claim, _ := f.app.claimSettingsOwnerAction(f.owner.ctx, rec.id, "sess-9", "/ws-a", claimAt)
+	if claim.Status != "claimed" || rec.sessionID != "sess-9" || rec.sessionRoot != "/ws-a" {
+		t.Fatalf("claim/bind failed: %+v rec=%+v", claim, rec)
+	}
+	after45 := now.Add(50 * time.Second)
+	f.app.expireSettingsOwnerAction(rec.id, after45)
+	if rec.state != settingsOwnerActionExecuting {
+		t.Fatal("admitted action must not time out at 45s confirmation deadline")
+	}
+	if got := f.app.acceptSettingsOwnerActionReceipt(f.owner.ctx, rec.id, "ok", "已完成", after45); got != rec {
+		t.Fatalf("receipt after confirmation deadline rejected: %+v", got)
+	}
+	if rec.result.Status != "ok" || rec.result.Message != "已完成" {
+		t.Fatalf("unexpected result: %+v", rec.result)
+	}
+	if got := f.app.acceptSettingsOwnerActionReceipt(f.owner.ctx, rec.id, "failed", "late", after45.Add(time.Second)); got != nil {
+		t.Fatal("duplicate result overwrote terminal state")
+	}
+
+	rec2, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "session-clear-grants", f.gen(), "exec-unknown", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claim, _ := f.app.claimSettingsOwnerAction(f.owner.ctx, rec2.id, "sess-2", "/ws", now); claim.Status != "claimed" {
+		t.Fatalf("second claim failed: %+v", claim)
+	}
+	expired := now.Add(settingsOwnerActionExecWait + time.Second)
+	f.app.expireSettingsOwnerAction(rec2.id, expired)
+	if rec2.state != settingsOwnerActionDone || rec2.result.Status != "unknown" || !strings.Contains(rec2.result.Message, "待核对") {
+		t.Fatalf("execution timeout must become verifiable unknown: %+v", rec2.result)
+	}
+	if got := f.app.acceptSettingsOwnerActionReceipt(f.owner.ctx, rec2.id, "ok", "late", expired.Add(time.Second)); got != nil {
+		t.Fatal("late receipt accepted after unknown")
+	}
+	next, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "session-clear-grants", f.gen(), "next", expired.Add(2*time.Second))
+	if err != nil || next == nil || next == rec2 {
+		t.Fatalf("unknown record permanently blocked next action: %+v %v", next, err)
+	}
+	replay, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "session-clear-grants", f.gen(), "exec-unknown", expired.Add(3*time.Second))
+	if err != nil || replay != rec2 || replay.result.Status != "unknown" {
+		t.Fatalf("replay after unknown must stay unknown: %+v %v", replay, err)
+	}
+}
+
+func TestSettingsOwnerActionExitIntegration(t *testing.T) {
+	t.Run("pending is cancelled without executing", func(t *testing.T) {
+		f := newOwnerActionFixture(t)
+		f.app.closeWaitBudget = 40 * time.Millisecond
+		rec, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "session-clear-grants", f.gen(), "exit-pending", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !f.app.prepareSettingsOwnerActionsForExit(f.settings.state, true) {
+			t.Fatal("pending action must not block exit")
+		}
+		if rec.result.Status != "canceled" {
+			t.Fatalf("pending action not canceled: %+v", rec.result)
+		}
+		if got, _ := f.app.claimSettingsOwnerAction(f.owner.ctx, rec.id, "sess", "/ws", time.Now()); got.Status == "claimed" {
+			t.Fatal("exit-cancelled action was claimed")
+		}
+	})
+
+	t.Run("executing waits for existing result", func(t *testing.T) {
+		f := newOwnerActionFixture(t)
+		f.app.closeWaitBudget = 500 * time.Millisecond
+		rec, _ := f.app.reserveSettingsOwnerAction(f.settings.ctx, "turn-review-clear", f.gen(), "exit-wait", time.Now())
+		f.app.claimSettingsOwnerAction(f.owner.ctx, rec.id, "sess", "/ws", time.Now())
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			f.app.acceptSettingsOwnerActionReceipt(f.owner.ctx, rec.id, "ok", "已完成", time.Now())
+		}()
+		if !f.app.prepareSettingsOwnerActionsForExit(f.settings.state, true) || rec.result.Status != "ok" {
+			t.Fatalf("exit did not wait for existing result: %+v", rec.result)
+		}
+	})
+
+	t.Run("executing timeout blocks once then recovers", func(t *testing.T) {
+		f := newOwnerActionFixture(t)
+		f.app.closeWaitBudget = 25 * time.Millisecond
+		rec, _ := f.app.reserveSettingsOwnerAction(f.settings.ctx, "session-clear-grants", f.gen(), "exit-block", time.Now())
+		f.app.claimSettingsOwnerAction(f.owner.ctx, rec.id, "sess", "/ws", time.Now())
+		if f.app.prepareSettingsOwnerActionsForExit(f.settings.state, true) {
+			t.Fatal("unresolved executing action must block normal exit")
+		}
+		if rec.state != settingsOwnerActionExecuting {
+			t.Fatal("blocked exit must not cancel executing action")
+		}
+		f.app.acceptSettingsOwnerActionReceipt(f.owner.ctx, rec.id, "ok", "done", time.Now())
+		if !f.app.prepareSettingsOwnerActionsForExit(f.settings.state, true) {
+			t.Fatal("next exit should pass after result arrives")
+		}
+	})
+
+	t.Run("dead owner becomes unknown and next exit passes", func(t *testing.T) {
+		f := newOwnerActionFixture(t)
+		rec, _ := f.app.reserveSettingsOwnerAction(f.settings.ctx, "turn-review-clear", f.gen(), "exit-owner", time.Now())
+		f.app.claimSettingsOwnerAction(f.owner.ctx, rec.id, "sess", "/ws", time.Now())
+		f.app.winReg.Remove("main")
+		if f.app.prepareSettingsOwnerActionsForExit(f.settings.state, true) {
+			t.Fatal("unknown result must block this exit round")
+		}
+		if rec.result.Status != "unknown" {
+			t.Fatalf("dead owner must resolve unknown: %+v", rec.result)
+		}
+		if !f.app.prepareSettingsOwnerActionsForExit(f.settings.state, true) {
+			t.Fatal("unknown record must not permanently block exit")
+		}
+	})
+}
+
+func TestSettingsOwnerActionRouteInvalidation(t *testing.T) {
+	f := newOwnerActionFixture(t)
+	var events []string
+	f.app.closeEventSink = func(_ *application.WebviewWindow, name string, _ ...any) { events = append(events, name) }
+	rec, err := f.app.reserveSettingsOwnerAction(f.settings.ctx, "session-clear-grants", f.gen(), "route-inv", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.invalidateSettingsOwnerActions(f.settings.state, nil, "设置窗口已变化")
+	if rec.result.Status != "canceled" {
+		t.Fatalf("route invalidation did not cancel pending: %+v", rec.result)
+	}
+	if len(events) != 1 || events[0] != "settings-owner-action-invalidated" {
+		t.Fatalf("owner invalidation event missing: %v", events)
+	}
+	if got, _ := f.app.claimSettingsOwnerAction(f.owner.ctx, rec.id, "sess", "/ws", time.Now()); got.Status == "claimed" {
+		t.Fatal("invalidated ticket claimed")
+	}
+}
+
+func TestReadClassifierStatusSummary(t *testing.T) {
+	appRoot := t.TempDir()
+	got, err := readClassifierStatus(appRoot)
+	if err != nil || got.Exists || got.FileCount != 0 {
+		t.Fatalf("missing dir: %+v %v", got, err)
+	}
+	dir := filepath.Join(appRoot, "local-classifier")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "weights.json"), []byte("{\"delta\":{}}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "samples.jsonl"), []byte("line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "other.txt"), []byte("ignore-me-long-content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err = readClassifierStatus(appRoot)
+	if err != nil || !got.Exists || got.FileCount != 2 || got.Bytes != 17 || !got.HasWeights || !got.HasSamples || got.UpdatedAt <= 0 {
+		t.Fatalf("summary: %+v %v", got, err)
+	}
+	if _, err := readClassifierStatus(""); err == nil {
+		t.Fatal("empty app root accepted")
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, dir); err == nil {
+		if _, err := readClassifierStatus(appRoot); err == nil {
+			t.Fatal("symlinked classifier dir accepted")
+		}
 	}
 }

@@ -33,6 +33,8 @@ AIGroupWriteMeta
 AIHomeDir
 AIImageLimits
 AIListModels
+AIMemoryList
+AIMemoryRead
 AIMemoryWrite
 AIModelCatalogCached
 AIModelCatalogSync
@@ -42,6 +44,7 @@ AIOAuthQuotaLogout
 AIOAuthQuotaProviders
 AIOAuthQuotaSetProxy
 AIOAuthQuotaStatus
+AIProjectRulesRead
 AIProjectRulesWrite
 AIRunShellCommand
 AIRunShellCommandConfined
@@ -84,6 +87,7 @@ AISessionUnwatch
 AISessionVacuum
 AISessionWatch
 AISessionWriteMeta
+AISettingsClassifierStatus
 AIStop
 AIStopShellRun
 AITestConnection
@@ -491,6 +495,10 @@ SetWindowBg
 SetWindowCollapsed
 SettingsCloseLedger
 SettingsDirectoryReceipt
+SettingsOwnerAction
+SettingsOwnerActionClaim
+SettingsOwnerActionResult
+SettingsOwnerPageReceipt
 SettingsSaveVote
 ShowInFolder
 ShowOpenFileDialog

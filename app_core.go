@@ -162,7 +162,9 @@ type (
 
 // ===== App 结构与构造 =====
 type App struct {
-	settingsDirectory settingsDirectoryTransaction // guarded by settingsOpenMu
+	settingsDirectory    settingsDirectoryTransaction // guarded by settingsOpenMu
+	settingsOwnerPage    settingsOwnerPageTx          // guarded by settingsOpenMu
+	settingsOwnerActions settingsOwnerActionTx
 
 	settingsOpenMu         sync.Mutex            // serialize singleton creation and navigation
 	*reading.Reader                              // 阅读模式引擎（internal/reading），提升方法即 Wails 绑定
@@ -283,6 +285,8 @@ type App struct {
 	// settingsRoundMu 保护当前活动设置审查票据（供 SettingsSaveVote 校验窗口实例/代次/修订）。
 	settingsRoundMu sync.Mutex
 	settingsRound   *settingsCloseTicket
+	// 退出诊断：ForceQuitAll / 退出流程调用序号（只用于日志区分轮次，不参与行为）。
+	exitDiagSeq atomic.Uint64
 	// 测试接缝：nil 时走真实 Wails 窗口事件与激活。正常退出逻辑只用这两个出口。
 	closeEventSink  func(*application.WebviewWindow, string, ...any)
 	closeFocusSink  func(*application.WebviewWindow)
@@ -416,7 +420,7 @@ func NewApp() *App {
 		PrepareServer: func(cfg mcp.MCPServerConfig) {
 			mcpsamples.EnsureServerScript(cfg, sampleDeps)
 		},
-	}), memoService: memoSvc, activityService: activity.NewService(activity.Deps{Logf: writeAppLog}), usagestatsService: usagestats.New(usagestats.Deps{Logf: writeAppLog}), previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, shellexecService: shellexec.Service{}, clipboardService: clipboard.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), presetCatalogService: presetcatalog.New(presetcatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion, DataContainer: dataContainerFn}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog, DataContainer: dataContainerFn}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: aipermissions.New(aipermissions.Deps{DataContainer: dataContainerFn}), workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
+	}), memoService: memoSvc, activityService: activity.NewService(activity.Deps{Logf: writeAppLog}), usagestatsService: usagestats.New(usagestats.Deps{Logf: writeAppLog}), previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, shellexecService: shellexec.Service{}, clipboardService: clipboard.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), presetCatalogService: presetcatalog.New(presetcatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion, DataContainer: dataContainerFn}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog, DataContainer: dataContainerFn}), workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
 		Logf:          func(format string, args ...any) { applog.Write("info", "cognition: "+format, args...) },
 		OwnerForCall:  callerWindowName,
 		DataContainer: dataContainerFn,
@@ -441,6 +445,13 @@ func NewApp() *App {
 	a.Hub = peerchat.New(peerchat.Deps{
 		Root: appDataRoot, Provider: peerchat.Demo{},
 		Notify: func(room string) { emitAppEvent("peerchat:changed", room) },
+	})
+	// Restricted settings read channels: targets are resolved from the real
+	// calling settings window, route generation and workspace data root.
+	a.aiMemoryService = aimemory.New(aimemory.Deps{ResolveSettings: a.settingsMemoryTarget})
+	a.aiPermissionsService = aipermissions.New(aipermissions.Deps{
+		DataContainer:   dataContainerFn,
+		ResolveSettings: a.settingsProjectRulesRoot,
 	})
 	// App 已建好：更新安装必须走联合退出预检与提交前复核后才启动。
 	installUpdateAfterReview = a.installUpdateAfterReview
@@ -594,7 +605,18 @@ func NewApp() *App {
 		},
 	})
 	a.winReg = winReg
-	a.startupBindings = windowreg.NewStartupBindings(winReg, stateForCaller)
+	a.startupBindings = windowreg.NewStartupBindings(winReg, stateForCaller,
+		func(reg *windowreg.Registry[*application.WebviewWindow], ctx context.Context) *windowState {
+			w := callerWindow(ctx)
+			if w == nil {
+				return nil
+			}
+			st := reg.Get(w.Name())
+			if st == nil || st.Window() != w {
+				return nil
+			}
+			return st
+		})
 	a.geom = newWindowGeometryManager(winReg)
 	a.notifyDeps = notifyDeps
 	toastActivation = a.onToastActivation

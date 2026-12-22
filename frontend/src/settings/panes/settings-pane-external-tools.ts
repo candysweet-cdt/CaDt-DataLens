@@ -52,9 +52,15 @@ type ExternalToolsDeps = {
 // 与插件中心的深链一致：首次打开由 mount 消费；已打开时直接定位。
 // 能力卡片随配置异步绘制，不依赖下一帧就能找到按钮。
 let pendingVoiceSection: 'caps' | 'mcp' | null = null;
+let pendingCapFocus: string | null = null;
 let locateVoiceSection: (() => void) | null = null;
 export function requestExternalVoiceConfig(section: 'caps' | 'mcp') {
     pendingVoiceSection = section;
+    locateVoiceSection?.();
+}
+export function requestExternalGenConfig() {
+    pendingVoiceSection = 'caps';
+    pendingCapFocus = 'image';
     locateVoiceSection?.();
 }
 
@@ -111,9 +117,13 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         activeSec = pendingVoiceSection;
         applySec();
         const target = activeSec === 'mcp' ? document.getElementById('ai-opt-mcp-add')
-            : els.list?.querySelector('[data-cap="asr"]')?.closest<HTMLElement>('.ap-cap-card, .extcap-tile');
+            : pendingCapFocus
+                ? els.list?.querySelector(`[data-cap="${pendingCapFocus}"]`)?.closest<HTMLElement>('.ap-cap-card, .extcap-tile')
+                    || els.list?.querySelector('[data-cap="video"]')?.closest<HTMLElement>('.ap-cap-card, .extcap-tile')
+                : els.list?.querySelector('[data-cap="asr"]')?.closest<HTMLElement>('.ap-cap-card, .extcap-tile');
         if (!target && !errorText) return;
         pendingVoiceSection = null;
+        pendingCapFocus = null;
         if (!target) return;
         requestAnimationFrame(() => {
             if (!target.isConnected || !target.getClientRects().length) return;
@@ -139,6 +149,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             ariaLabel: '外部工具分区',
             onChange: (value) => {
                 pendingVoiceSection = null;
+                pendingCapFocus = null;
                 activeSec = value;
                 applySec();
             },
@@ -1773,6 +1784,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         return () => {
             locateVoiceSection = null;
             pendingVoiceSection = null;
+            pendingCapFocus = null;
             tabsControl?.destroy();
             tabsControl = null;
             // 页头是 mount 时新建的、不属于停靠区：单独移除，避免残留到下次挂载。
