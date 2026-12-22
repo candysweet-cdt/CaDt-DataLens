@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -98,6 +99,7 @@ func (a *App) hideSettingsOnClose(st *windowState) bool {
 	if w == nil || !st.HideSettings() {
 		return false
 	}
+	a.invalidateSettingsOwnerActions(st, nil, "设置窗口已隐藏，已取消本轮会话操作")
 	w.Hide()
 	// 引导页依赖逻辑关闭通知恢复显示。
 	emitAppEvent("settings-window-closed")
@@ -297,29 +299,55 @@ func (a *App) QuitApp() {
 	activateWindow(st.Window())
 }
 
+// windowDiagSummary 生成退出诊断用的窗口清单：只含窗口名、形态、实例键与强关标记，
+// 不含工作区路径、正文或密钥。排序保证日志可比。
+func windowDiagSummary(reg *windowreg.Registry[*application.WebviewWindow]) string {
+	if reg == nil {
+		return "[]"
+	}
+	states := reg.List()
+	parts := make([]string, 0, len(states))
+	for _, st := range states {
+		parts = append(parts, fmt.Sprintf("%s(%s,%s,force=%v)", st.Name(), st.Startup().Mode, gracefulQuitKey(st), st.ForceClosed()))
+	}
+	sort.Strings(parts)
+	return "[" + strings.Join(parts, " ") + "]"
+}
+
 // ForceQuitAll 前端确认退出后调用：关闭全部窗口。应用级服务在这里先收口一次
 // （幂等），不依赖最后一个窗口的钩子跑在前面。
 func (a *App) ForceQuitAll() {
-	if !a.lightHost().ReviewClose(nil, true) {
+	seq := a.exitDiagSeq.Add(1)
+	start := time.Now()
+	writeAppLog("info", "退出诊断：ForceQuitAll 请求 #%d 窗口=%s quitRequested=%v", seq, windowDiagSummary(a.winReg), a.quitRequested.Load())
+	reviewed := a.lightHost().ReviewClose(nil, true)
+	writeAppLog("info", "退出诊断：ForceQuitAll #%d lightReview=%v 用时=%dms", seq, reviewed, time.Since(start).Milliseconds())
+	if !reviewed {
 		go a.runSettingsThenMemoClose(nil, true, func() bool { a.forceQuitNow(); return true })
 	}
 }
 
 func (a *App) forceQuitNow() {
+	start := time.Now()
 	a.quitRequested.Store(true)
 	states := a.winReg.List()
+	writeAppLog("info", "退出诊断：forceQuitNow 开始 窗口=%s", windowDiagSummary(a.winReg))
 	if len(states) == 0 {
+		writeAppLog("info", "退出诊断：forceQuitNow 无窗口，调用 quitApp")
 		quitApp()
 		return
 	}
 	hideWindowsBeforeTeardown(a.winReg)
 	a.teardownAppServices()
+	writeAppLog("info", "退出诊断：forceQuitNow 收尾完成 用时=%dms，开始请求关闭 %d 个窗口", time.Since(start).Milliseconds(), len(states))
 	for _, st := range states {
 		st.MarkForceClose()
 		st.SetDirty(false)
 		st.SetAIRunning(false)
+		writeAppLog("info", "退出诊断：请求关闭窗口 %s（%s）", st.Name(), gracefulQuitKey(st))
 		closeWindow(st.Window())
 	}
+	writeAppLog("info", "退出诊断：forceQuitNow 请求发送完成 用时=%dms", time.Since(start).Milliseconds())
 }
 
 // appQuitReasons 是显式退出前汇总的「有风险」状态（跨全部窗口 + 进程级任务）。
@@ -460,6 +488,7 @@ func (a *App) finishGracefulQuit() bool {
 // handoff 只在全部回执收齐后调用（应用内更新在此时才启动安装器），失败会撤销本轮、
 // 解冻窗口并返回错误以便重试。
 func (a *App) finishGracefulQuitHandoff(handoff func() error) error {
+	start := time.Now()
 	targets := a.winReg.List()
 	quitTargets := make([]windowreg.GracefulQuitTarget, 0, len(targets))
 	for _, st := range targets {
@@ -467,8 +496,10 @@ func (a *App) finishGracefulQuitHandoff(handoff func() error) error {
 	}
 	round, ok := a.gracefulQuit.Begin(quitTargets)
 	if !ok {
+		writeAppLog("info", "退出诊断：最终确认拒绝（已有活动轮次）")
 		return errors.New("已有退出流程正在进行")
 	}
+	writeAppLog("info", "退出诊断：最终确认开始 round=%s targets=%v", round, windowDiagSummary(a.winReg))
 	if len(quitTargets) > 0 {
 		a.emitAppEvent("app-graceful-quit", map[string]any{"round": round})
 		if a.closeTestHook != nil {
@@ -477,17 +508,21 @@ func (a *App) finishGracefulQuitHandoff(handoff func() error) error {
 		// Memo and settings prechecks already settled and remain frozen for the handoff.
 		// An ACK timeout cancels this normal exit instead of force-closing windows.
 		if !a.waitGracefulQuit() {
+			writeAppLog("info", "退出诊断：最终确认超时 round=%s 用时=%dms", round, time.Since(start).Milliseconds())
 			a.emitAppEvent("app-graceful-quit-canceled", map[string]any{"round": round})
 			return errors.New("等待窗口退出确认超时，已取消本次退出")
 		}
+		writeAppLog("info", "退出诊断：最终确认收齐 round=%s 用时=%dms", round, time.Since(start).Milliseconds())
 	}
 	if handoff != nil {
 		if err := handoff(); err != nil {
+			writeAppLog("info", "退出诊断：交接失败 round=%s err=%v", round, err)
 			a.gracefulQuit.Reset(round)
 			a.emitAppEvent("app-graceful-quit-canceled", map[string]any{"round": round})
 			return err
 		}
 	}
+	writeAppLog("info", "退出诊断：最终确认进入 forceQuitNow round=%s 用时=%dms", round, time.Since(start).Milliseconds())
 	a.forceQuitNow()
 	return nil
 }
@@ -542,12 +577,21 @@ func (a *App) deferMemoWindowClose(st *windowState) bool {
 	if len(a.memoCloseTargets(st, all)) == 0 && len(a.settingsReviewTarget(st, all)) == 0 {
 		return false
 	}
+	writeAppLog("info", "退出诊断：窗口关闭延后审查 %s all=%v 窗口=%s", st.Name(), all, windowDiagSummary(a.winReg))
 	go a.runSettingsThenMemoClose(st, all, func() bool { a.closeReviewedWindow(st); return true })
 	return true
 }
 
 func (a *App) runSettingsThenMemoClose(st *windowState, all bool, finish func() bool) {
+	seq := a.exitDiagSeq.Add(1)
+	start := time.Now()
+	window := ""
+	if st != nil {
+		window = st.Name()
+	}
+	writeAppLog("info", "退出诊断：联合预检开始 #%d all=%v window=%q quitRequested=%v", seq, all, window, a.quitRequested.Load())
 	if a.quitRequested.Load() {
+		writeAppLog("info", "退出诊断：联合预检跳过 #%d（quitRequested 已置位）", seq)
 		return
 	}
 	if !all && len(a.settingsReviewTarget(st, all)) == 0 {
@@ -556,29 +600,44 @@ func (a *App) runSettingsThenMemoClose(st *windowState, all bool, finish func() 
 	}
 	hold, ok := a.prepareSettingsThenMemoHeld(st, all)
 	if !ok {
+		writeAppLog("info", "退出诊断：联合预检未通过 #%d 用时=%dms", seq, time.Since(start).Milliseconds())
 		return
 	}
+	writeAppLog("info", "退出诊断：联合预检通过 #%d 用时=%dms，进入提交", seq, time.Since(start).Milliseconds())
 	if finish() {
 		hold.release()
+		writeAppLog("info", "退出诊断：提交完成 #%d 用时=%dms", seq, time.Since(start).Milliseconds())
 		return
 	}
 	hold.cancelCanceled()
+	writeAppLog("info", "退出诊断：提交失败已取消 #%d 用时=%dms", seq, time.Since(start).Milliseconds())
 }
 
 func (a *App) runMemoReviewedClose(st *windowState, all bool, finish func() bool) {
+	seq := a.exitDiagSeq.Add(1)
+	start := time.Now()
+	window := ""
+	if st != nil {
+		window = st.Name()
+	}
+	writeAppLog("info", "退出诊断：便签单窗预检开始 #%d all=%v window=%q", seq, all, window)
 	if a.quitRequested.Load() {
+		writeAppLog("info", "退出诊断：便签单窗预检跳过 #%d（quitRequested）", seq)
 		return
 	}
 	attempt, ok := a.beginMemoReview(st, all)
 	if !ok {
+		writeAppLog("info", "退出诊断：便签单窗预检未通过 #%d 用时=%dms", seq, time.Since(start).Milliseconds())
 		return
 	}
 	if finish() {
 		attempt.release()
+		writeAppLog("info", "退出诊断：便签单窗提交完成 #%d 用时=%dms", seq, time.Since(start).Milliseconds())
 		return
 	}
 	attempt.allowDiscard = false
 	attempt.abort()
+	writeAppLog("info", "退出诊断：便签单窗提交失败已取消 #%d 用时=%dms", seq, time.Since(start).Milliseconds())
 }
 
 type memoCloseAttempt struct {
@@ -634,16 +693,21 @@ func (a *App) beginMemoReview(st *windowState, all bool) (*memoCloseAttempt, boo
 	gate := &a.gracefulQuit.MemoClose
 	review, ok := gate.Begin(names, single, all)
 	if !ok {
+		writeAppLog("info", "退出诊断：便签预检拒绝（已有活动便签审查） targets=%v single=%q all=%v", names, single, all)
 		return nil, false
 	}
+	writeAppLog("info", "退出诊断：便签预检开始 id=%s targets=%v single=%q all=%v", review.ID, names, single, all)
 	attempt := &memoCloseAttempt{app: a, st: st, all: all, targets: targets, review: review}
 	for _, target := range targets {
 		a.emitWindowEventTo(target.Window(), "memo-close-review", map[string]any{"id": review.ID, "canDiscard": target.Name() == single})
 	}
+	waitStart := time.Now()
 	voted := a.waitMemoReview(review)
 	if voted && a.memoAttemptUnchanged(attempt) {
+		writeAppLog("info", "退出诊断：便签预检通过 id=%s 用时=%dms", review.ID, time.Since(waitStart).Milliseconds())
 		return attempt, true
 	}
+	writeAppLog("info", "退出诊断：便签预检未通过 id=%s voted=%v unchanged=%v 用时=%dms", review.ID, voted, voted && a.memoAttemptUnchanged(attempt), time.Since(waitStart).Milliseconds())
 	attempt.allowDiscard = !voted
 	attempt.abort()
 	return nil, false
@@ -875,6 +939,11 @@ func (a *App) closeScopeFor(st *windowState, all bool) windowCloseScope {
 }
 
 func (a *App) prepareSettingsClose(st *windowState, all bool) (*settingsCloseTicket, bool) {
+	if !a.prepareSettingsOwnerActionsForExit(st, all) {
+		writeAppLog("info", "退出诊断：设置预检拒绝（会话一次性操作未决或结果待核对） all=%v", all)
+		return nil, false
+	}
+	start := time.Now()
 	scope := a.closeScopeFor(st, all)
 	a.settingsOpenMu.Lock()
 	states := a.settingsReviewTarget(st, all)
@@ -891,19 +960,28 @@ func (a *App) prepareSettingsClose(st *windowState, all bool) (*settingsCloseTic
 	review, ok := a.settingsSaveReview.BeginOwners(owners)
 	if !ok {
 		a.settingsOpenMu.Unlock()
+		writeAppLog("info", "退出诊断：设置预检拒绝（已有活动设置审查或不可开始） all=%v targets=%d", all, len(targets))
 		return nil, false
 	}
 	a.settingsOpenMu.Unlock()
 	ticket := &settingsCloseTicket{review: review, targets: targets, scope: scope}
 	a.setSettingsRound(ticket)
 	if len(targets) == 0 {
+		writeAppLog("info", "退出诊断：设置预检无需等待 id=%s all=%v 用时=%dms", review.ID, all, time.Since(start).Milliseconds())
 		return ticket, true
 	}
+	names := make([]string, 0, len(targets))
+	for _, target := range targets {
+		names = append(names, fmt.Sprintf("%s(gen=%d)", target.state.Name(), target.generation))
+	}
+	writeAppLog("info", "退出诊断：设置预检开始 id=%s all=%v targets=%v", review.ID, all, names)
 	for _, target := range targets {
 		a.emitWindowEventTo(target.window, "settings-save-review", review.ID)
 	}
 	saved := a.waitSettingsReview(review)
-	if saved && a.settingsRosterMatches(ticket, st, all) {
+	roster := a.settingsRosterMatches(ticket, st, all)
+	writeAppLog("info", "退出诊断：设置预检结果 id=%s saved=%v roster=%v 用时=%dms", review.ID, saved, roster, time.Since(start).Milliseconds())
+	if saved && roster {
 		return ticket, true
 	}
 	a.finishSettingsAbort(ticket, a.settingsAbortReasons(ticket, saved))
@@ -945,6 +1023,7 @@ func (a *App) finishSettingsAbort(ticket *settingsCloseTicket, reasons map[*wind
 			if reason == "" {
 				reason = "canceled"
 			}
+			writeAppLog("info", "退出诊断：设置预检否决 id=%s window=%s reason=%s", ticket.review.ID, target.state.Name(), reason)
 			a.emitWindowEventTo(target.window, "settings-save-abort", map[string]string{
 				"id":         ticket.review.ID,
 				"generation": strconv.FormatUint(target.generation, 10),
@@ -1001,13 +1080,16 @@ func (a *App) validateCloseCommit(st *windowState, all bool, ticket *settingsClo
 		return false
 	}
 	if !a.settingsRosterMatches(ticket, st, all) {
+		writeAppLog("info", "退出诊断：提交前复核失败（设置目标名单/实例/代次/账本变化） all=%v", all)
 		return false
 	}
 	if st != nil {
 		if a.winReg.Get(st.Name()) != st {
+			writeAppLog("info", "退出诊断：提交前复核失败（窗口实例已被替换） window=%s", st.Name())
 			return false
 		}
 		if a.windowCloseScope(st) != ticket.scope {
+			writeAppLog("info", "退出诊断：提交前复核失败（关闭作用域变化） window=%s", st.Name())
 			return false
 		}
 	} else if !all {
@@ -1015,6 +1097,7 @@ func (a *App) validateCloseCommit(st *windowState, all bool, ticket *settingsClo
 	}
 	current := a.memoCloseTargets(st, all)
 	if len(current) != len(attempt.targets) {
+		writeAppLog("info", "退出诊断：提交前复核失败（便签目标数量变化） %d→%d", len(attempt.targets), len(current))
 		return false
 	}
 	checked := make(map[*windowState]struct{}, len(attempt.targets))
@@ -1023,6 +1106,7 @@ func (a *App) validateCloseCommit(st *windowState, all bool, ticket *settingsClo
 	}
 	for _, target := range current {
 		if _, ok := checked[target]; !ok {
+			writeAppLog("info", "退出诊断：提交前复核失败（便签目标实例变化） window=%s", target.Name())
 			return false
 		}
 	}
@@ -1066,16 +1150,23 @@ func (a *App) prepareSettingsThenMemo(st *windowState, all bool) (func(), bool) 
 // 核验窗口实例、设置代次与账本修订；不带路径、值或舍弃能力，旧 id/错窗/无 sender 全拒绝。
 func (a *App) SettingsSaveVote(ctx context.Context, id, status string) bool {
 	if status != "saved" && status != "failed" {
+		writeAppLog("info", "退出诊断：设置回执拒绝（状态非法） id=%s", id)
 		return false
 	}
 	w := callerWindow(ctx)
 	if w == nil {
+		writeAppLog("info", "退出诊断：设置回执拒绝（无 sender） id=%s", id)
 		return false
 	}
+	return a.settingsSaveVoteFromLocked(w, id, status)
+}
+
+func (a *App) settingsSaveVoteFromLocked(w *application.WebviewWindow, id, status string) bool {
 	a.settingsRoundMu.Lock()
 	defer a.settingsRoundMu.Unlock()
 	ticket := a.settingsRound
 	if ticket == nil || ticket.review == nil || ticket.review.ID != id {
+		writeAppLog("info", "退出诊断：设置回执拒绝（轮次不匹配或已结束） window=%s id=%s", w.Name(), id)
 		return false
 	}
 	var owner *settingsReviewTarget
@@ -1090,11 +1181,14 @@ func (a *App) SettingsSaveVote(ctx context.Context, id, status string) bool {
 		break
 	}
 	if owner == nil {
+		writeAppLog("info", "退出诊断：设置回执拒绝（窗口/代次/账本不可投票） window=%s id=%s", w.Name(), id)
 		return false
 	}
 	// 投票即确认本窗 settle 已覆盖当前页面账本；之后的写入会继续推进修订并由提交前复核拒绝。
 	owner.ledger = owner.state.SettingsLedger()
-	return a.settingsSaveReview.Vote(owner.state, id, status == "saved")
+	accepted := a.settingsSaveReview.Vote(owner.state, id, status == "saved")
+	writeAppLog("info", "退出诊断：设置回执 window=%s id=%s status=%s accepted=%v", w.Name(), id, status, accepted)
+	return accepted
 }
 
 func validSettingsLedgerGeneration(value string) bool {
@@ -1134,31 +1228,38 @@ func (a *App) SettingsCloseLedger(ctx context.Context, generation string, revisi
 func (a *App) MemoCloseVote(ctx context.Context, id, status string) bool {
 	caller := callerWindow(ctx)
 	if caller == nil {
+		writeAppLog("info", "退出诊断：便签回执拒绝（无 sender） id=%s", id)
 		return false
 	}
 	st := a.winReg.Get(caller.Name())
 	if !memoCloseParticipant(st) || st.Window() != caller {
+		writeAppLog("info", "退出诊断：便签回执拒绝（窗口不可投票/已强关） window=%s id=%s", caller.Name(), id)
 		return false
 	}
 	gate := &a.gracefulQuit.MemoClose
 	switch status {
 	case "saved", "failed":
-		return gate.Vote(st.Name(), id, status == "saved")
+		accepted := gate.Vote(st.Name(), id, status == "saved")
+		writeAppLog("info", "退出诊断：便签回执 window=%s id=%s status=%s accepted=%v", st.Name(), id, status, accepted)
+		return accepted
 	case "discard":
 		if st.Startup().Mode != windowModeMemo {
 			return false
 		}
 		claim, ok := gate.ClaimDiscard(id, st.Name())
 		if !ok {
+			writeAppLog("info", "退出诊断：便签舍弃拒绝（无匹配授权或已有活动审查） window=%s id=%s", st.Name(), id)
 			return false
 		}
 		_, sameScope := gate.DiscardForClose(st.Name(), a.windowCloseScope(st).exitsApp)
 		if !sameScope || a.winReg.Get(st.Name()) != st {
 			gate.End(claim, false)
+			writeAppLog("info", "退出诊断：便签舍弃拒绝（作用域或窗口实例已变） window=%s id=%s", st.Name(), id)
 			return false
 		}
 		// Keep the reserved grant until the async Windows hook actually consumes
 		// it. If it never arrives, the unchanged budget expires the reservation.
+		writeAppLog("info", "退出诊断：便签舍弃授权 window=%s id=%s", st.Name(), id)
 		go closeWindow(st.Window())
 		return true
 	default:
@@ -1171,13 +1272,16 @@ func (a *App) MemoCloseVote(ctx context.Context, id, status string) bool {
 func (a *App) AppGracefulQuitAck(ctx context.Context, round string) {
 	w := callerWindow(ctx)
 	if w == nil || a.winReg == nil {
+		writeAppLog("info", "退出诊断：最终 ACK 拒绝（无 sender） round=%s", round)
 		return
 	}
 	st := a.winReg.Get(w.Name())
 	if st == nil || st.Window() != w || st.ForceClosed() {
+		writeAppLog("info", "退出诊断：最终 ACK 拒绝（窗口实例不符或已强关） window=%s round=%s", w.Name(), round)
 		return
 	}
-	a.gracefulQuit.Ack(round, w.Name(), gracefulQuitKey(st))
+	accepted := a.gracefulQuit.Ack(round, w.Name(), gracefulQuitKey(st))
+	writeAppLog("info", "退出诊断：最终 ACK window=%s round=%s accepted=%v", w.Name(), round, accepted)
 }
 
 // hideWindowsBeforeTeardown 退出收尾前先把全部窗口从屏幕上摘掉。

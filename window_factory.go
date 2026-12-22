@@ -112,11 +112,14 @@ func (a *App) createRegisteredWindow(st *windowState) *application.WebviewWindow
 	// 终端窗口收回不发交还事件，用户实测）。钩子先于 v3 内部关闭
 	// 监听器执行，e.Cancel() 可以同时拦住两条路径。
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		hookStart := time.Now()
 		writeAppLog("info", "WindowClosing 钩子触发：%s", st.Name())
 		// 关窗前采集一次并同步落盘：拖拽刚结束就关窗时防抖计时器可能还没到点。
 		a.geom.capture(st)
 		a.geom.flush()
-		if a.beforeCloseWindow(st) {
+		cancelled := a.beforeCloseWindow(st)
+		writeAppLog("info", "退出诊断：WindowClosing 决策：%s cancel=%v force=%v quit=%v elapsed=%dms", st.Name(), cancelled, st.ForceClosed(), a.quitRequested.Load(), time.Since(hookStart).Milliseconds())
+		if cancelled {
 			e.Cancel()
 			return
 		}
@@ -136,6 +139,11 @@ func (a *App) createRegisteredWindow(st *windowState) *application.WebviewWindow
 		if spec.Mode != windowModeTerminal {
 			a.winReg.Remove(st.Name())
 		}
+		if spec.Mode == windowreg.ModeSettings {
+			a.invalidateSettingsOwnerActions(st, nil, "设置窗口已关闭，已取消本轮会话操作")
+		} else if spec.Mode == windowModeMain {
+			a.invalidateSettingsOwnerActions(nil, st, "来源窗口已关闭，已取消本轮会话操作")
+		}
 		if spec.Mode == windowreg.ModeSettings && !st.SettingsHidden() {
 			emitAppEvent("settings-window-closed")
 		}
@@ -153,6 +161,7 @@ func (a *App) createRegisteredWindow(st *windowState) *application.WebviewWindow
 				setMainWindow(nil)
 			}
 		}
+		writeAppLog("info", "退出诊断：WindowClosing 处理完成：%s elapsed=%dms", st.Name(), time.Since(hookStart).Milliseconds())
 	})
 	if spec.Mode == windowreg.ModeCapture && a.screenCap != nil {
 		// 遮罩被最小化（Win+D / Win+M）= 取消截图：屏幕已经解冻而引擎还以为在进行中，工具窗又
