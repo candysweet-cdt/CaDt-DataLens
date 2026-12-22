@@ -102,7 +102,9 @@ async function boot() {
         renderMarkdownHtml: renderer.renderMarkdownHtml,
         copyText: (text: string) => copyTextToClipboard(text, {goCopy: text => backend.CopyText(text)}),
         openConfirmDialog: confirmAction, prepareImagePayload, normalizeTermText,
-        memoConverters: {list: () => [], unavailable: () => '插件转换暂不可用：尚未接通已验证的转换宿主'},
+        // Choose and run any converter in the matching editor. This window
+        // exposes neither plugin execution nor a converter context.
+        openCompatibleExport: () => backend.PopOutMemo('plugin-export', ''),
         strictTermOwnership: {windowName, appEvents: bridge},
     });
     port = view.memoApi;

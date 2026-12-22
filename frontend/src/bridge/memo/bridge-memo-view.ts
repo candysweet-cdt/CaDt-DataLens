@@ -3,6 +3,8 @@
 // run() → memo-store.mutate（缓存 + 防抖 CAS 保存 + 广播），AI 工具
 // （memoApi）走同一套 store，保证用户与 AI 的编辑互相可见。
 import {iconSvg} from '../../core/icons.ts';
+import {pathKey} from '../../core/event-scope.ts';
+import {createMemoExportCoordinator} from '../../state/memo/export-coordinator.ts';
 import {copyImageUrlToClipboard, dataUrlToFile} from '../../core/image-clipboard.ts';
 import {createInput, createTextarea} from '../../core/ui/form-controls.ts';
 import {createSegmentedControl} from '../../core/ui/segmented-control.ts';
@@ -39,6 +41,7 @@ import {createMemoTerm, formatTermStatus} from './memo-term.ts';
 import {workspaceDataSubPath} from '../../core/workspace/workspace-profile-path.ts';
 
 export function createBridgeMemoView(deps: any) {
+const exportNavigation = createMemoExportCoordinator();
 
 const SCOPE_STORAGE_KEY = MEMO_SCOPE_KEY;
 
@@ -577,6 +580,7 @@ function buildTopBar(view: any) {
             {label: '导出 HTML（单文件，图片内嵌）', icon: 'export', action: () => exportMemo(view, 'html')},
             {label: '导出 Word（.docx 原生，图片内嵌）', icon: 'export', action: () => exportMemo(view, 'docx')},
             ...(pluginItems.length ? [{sep: true}, ...pluginItems] : []),
+            ...(deps.openCompatibleExport ? [{label: '在编辑窗使用插件导出…', icon: 'export', action: () => openCompatibleExport()}] : []),
             ...(unavailable ? [{label: unavailable, disabled: true}] : []),
         ], x, y);
     });
@@ -1682,6 +1686,19 @@ async function exportMemoMarkdownFile(view: any, doc: any, scopeLabel: any, path
     deps.flash('已导出 Markdown：' + path);
 }
 
+async function openCompatibleExport(): Promise<void> {
+    try {
+        await exportNavigation.run('request', async () => {
+            // The matching editor reads the same persisted memo. Never pass a
+            // snapshot, skip a failed save or release this window's writer lease.
+            await memoApi.flushAll();
+            await deps.openCompatibleExport();
+        });
+    } catch (error) {
+        deps.flash?.('无法打开插件导出：' + String(error), true);
+    }
+}
+
 // buildMemoHtml 便签 → 完整 HTML 文档。urls 传 Map（rel→dataURL）= 单文件内嵌形态；
 // 传 null = 相对引用形态（img/xxx.png 原样保留，供 doc 转换器写旁侧文件后使用）。
 function buildMemoHtml(doc: any, scopeLabel: any, urls: any) {
@@ -1824,7 +1841,59 @@ function memoLocator(scope: any, kind: any, id: any) {
 
 // jumpToLocator 解析定位点并跳转：开面板/切作用域/必要时展开折叠块/滚动+高亮。
 // 返回给调用方的串仅用于调试；UI/CLI 路径不依赖返回值。
+async function revealCompatibleMemoExport(request: {scope?: unknown; workspace?: unknown}) {
+    const scope = request.scope;
+    if (scope !== 'global' && scope !== 'workspace') return '插件导出作用域无效';
+    const current = () => scope === 'global' ? request.workspace === ''
+        : scope === 'workspace' && typeof request.workspace === 'string' && !!request.workspace
+            && pathKey(request.workspace) === pathKey(workspaceRootOf());
+    if (deps.standaloneMemo) return '插件导出窗口不可用';
+    const fail = (message: string) => { deps.flash?.(message, true); return message; };
+    if (!current()) return fail('插件导出未打开：编辑窗已切换工作区');
+    return exportNavigation.run('show', async () => {
+        openMemoTab();
+        const view = findOpenView();
+        if (!view || view.disposed) return fail('插件导出未打开：便签面板不可用');
+        if (view.scope !== scope && !await switchScope(view, scope)) return '便签切换失败';
+        if (!current() || view.disposed || view.scope !== scope) return fail('插件导出作用域已变化');
+        await commitActive(view);
+        const save = await store.flush(scope);
+        if (save && !save.ok) return fail('插件导出未打开：' + (save.error || '便签保存失败'));
+        if (!current() || view.disposed || view.scope !== scope) return fail('插件导出作用域已变化');
+        // Reread the saved source bytes even if this editor had a stale cache.
+        // load guards against replacing a draft modified during the disk read.
+        const loaded = await store.load(scope, {force: true, workspace: String(request.workspace || '')});
+        if (!current() || view.disposed || view.scope !== scope) return fail('插件导出作用域已变化');
+        if (loaded.error) return fail('插件导出读取失败：' + loaded.error);
+        render(view);
+        const button = view.root.querySelector('.memo-export-btn') as HTMLButtonElement | null;
+        if (!button?.getClientRects().length) return fail('插件导出未打开：导出按钮不可见');
+        button.focus();
+        button.classList.add('settings-hit');
+        setTimeout(() => button.classList.remove('settings-hit'), 1500);
+        deps.flash?.('已定位到对应便签。请点「导出」选择已安装的插件。');
+        return '已定位到插件导出';
+    });
+}
+
 async function jumpToLocator(locator: any) {
+    const prefix = '@memo-plugin-export:';
+    if (locator && typeof locator === 'object' && locator.intent === 'pull-plugin-export') {
+        if (deps.standaloneMemo || !deps.backend.GetStartupMemoLocator) return '插件导出窗口不可用';
+        try { locator = await deps.backend.GetStartupMemoLocator(); }
+        catch { deps.flash?.('插件导出位置读取失败，可重试', true); return '插件导出位置读取失败'; }
+        if (typeof locator !== 'string' || !locator.startsWith(prefix)) return '待定位的插件导出已处理';
+    }
+    if (typeof locator === 'string' && locator.startsWith(prefix)) {
+        try { locator = JSON.parse(locator.slice(prefix.length)); }
+        catch { return '插件导出位置无效'; }
+    }
+    if (locator && typeof locator === 'object' && locator.intent === 'plugin-export') {
+        return revealCompatibleMemoExport(locator).catch(e => {
+            deps.flash?.('无法定位插件导出：' + String(e), true);
+            return '无法定位插件导出';
+        });
+    }
     const m = /^cadt-memo:\/\/(workspace|global)\/(block|item)\/([A-Za-z0-9-]+)\s*$/.exec(String(locator || '').trim());
     if (!m) {
         deps.flash('无法识别的便签定位点：' + String(locator || ''), true);

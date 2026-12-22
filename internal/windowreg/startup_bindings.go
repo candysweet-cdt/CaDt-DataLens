@@ -10,13 +10,14 @@ import (
 // StartupBindings 仅暴露前端的启动查询，不提升 Registry 或 State 的其他方法。
 // 每次调用都重新定位窗口；不能在建窗时缓存 Spec（工作区会变，设置页只能消费一次）。
 type StartupBindings struct {
-	snapshot        func(context.Context) (Spec, bool)
-	consumeSettings func(context.Context) string
+	snapshot          func(context.Context) (Spec, bool)
+	consumeSettings   func(context.Context) string
+	consumeMemoExport func(context.Context) string
 }
 
 // NewStartupBindings 的调用者识别及主窗回退由宿主统一决定。
 // 读快照与原子消费分开，避免两个并发调用都取得同一设置页。
-func NewStartupBindings[W any](reg *Registry[W], resolve func(*Registry[W], context.Context) *State[W]) *StartupBindings {
+func NewStartupBindings[W any](reg *Registry[W], resolve func(*Registry[W], context.Context) *State[W], exact ...func(*Registry[W], context.Context) *State[W]) *StartupBindings {
 	if reg == nil || resolve == nil {
 		panic("windowreg: missing startup registry or caller resolver")
 	}
@@ -26,6 +27,16 @@ func NewStartupBindings[W any](reg *Registry[W], resolve func(*Registry[W], cont
 				return st.Startup(), true
 			}
 			return Spec{}, false
+		},
+		consumeMemoExport: func(ctx context.Context) string {
+			// The ordinary startup resolver can fall back to the main window.
+			// A delayed cross-window navigation may be consumed only by its exact WebView.
+			if len(exact) == 1 {
+				if st := exact[0](reg, ctx); st != nil {
+					return st.takeMemoPluginExportLocator()
+				}
+			}
+			return ""
 		},
 		consumeSettings: func(ctx context.Context) string {
 			if st := resolve(reg, ctx); st != nil {
@@ -46,6 +57,11 @@ func (b *StartupBindings) GetStartupAISession(ctx context.Context) string {
 }
 
 func (b *StartupBindings) GetStartupMemoLocator(ctx context.Context) string {
+	if b.consumeMemoExport != nil {
+		if locator := b.consumeMemoExport(ctx); locator != "" {
+			return locator
+		}
+	}
 	spec, _ := b.snapshot(ctx)
 	return spec.MemoLocator
 }

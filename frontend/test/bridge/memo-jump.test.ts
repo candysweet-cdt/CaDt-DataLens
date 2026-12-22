@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {readAllStyles} from '../_helpers/css.ts';
+import {createMemoExportCoordinator} from '../../src/state/memo/export-coordinator.ts';
 
 const view = readFileSync(new URL('../../src/bridge/memo/bridge-memo-view.ts', import.meta.url), 'utf8');
 
@@ -50,4 +51,21 @@ test('style.css：搜索框与结果浮层样式存在，不手写 z-index', () 
     assert.ok(/\.memo-jump-row\s*\{/.test(css));
     const panelBlock = css.match(/\.memo-jump-panel\s*\{[^}]*\}/);
     assert.ok(panelBlock && !/z-index/.test(panelBlock[0]), '浮层 z-index 由 overlay-stack 分配，不手写');
+});
+
+test('memo export navigation gates each direction and releases it after failure', async () => {
+    const firstWindow = createMemoExportCoordinator();
+    const secondWindow = createMemoExportCoordinator();
+    let end!: () => void;
+    const gate = new Promise<void>(resolve => { end = resolve; });
+    let deliveries = 0;
+    const first = firstWindow.run('request', async () => { deliveries++; await gate; return true; });
+    assert.equal(await firstWindow.run('request', async () => { deliveries++; }), undefined);
+    assert.equal(await secondWindow.run('request', async () => 'other window'), 'other window');
+    assert.equal(await firstWindow.run('show', async () => 'local show'), 'local show');
+    end();
+    assert.equal(await first, true);
+    assert.equal(deliveries, 1);
+    await assert.rejects(firstWindow.run('show', async () => { throw new Error('synthetic'); }), /synthetic/);
+    assert.equal(await firstWindow.run('show', async () => 'recovered'), 'recovered');
 });

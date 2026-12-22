@@ -103,8 +103,9 @@ type State[W any] struct {
 	geometryApplied      bool
 	// shownOnce：窗口只 Show/Maximise 一次。托盘隐藏的窗口遇到 reload（HMR /
 	// location.reload）时不能被 windowReady 重新弹出（审查 P2-4）。
-	shownOnce      bool
-	settingsHidden bool
+	shownOnce               bool
+	settingsHidden          bool
+	memoPluginExportLocator string
 	// 前端设置结算账本：页面代次 + 检查集合修订 + 是否持有设置写入域。
 	// 换代重置修订；同代修订必须单调递增，拒绝迟到的旧上报。
 	settingsLedgerGeneration string
@@ -112,6 +113,27 @@ type State[W any] struct {
 	settingsLedgerPresent    bool
 	initialGeom              windowgeom.Rect
 	hasInitialGeom           bool
+}
+
+// QueueMemoPluginExportLocator keeps a fixed navigation request for this
+// editor until either its live event handler or its initial boot consumes it.
+func (s *State[W]) QueueMemoPluginExportLocator(locator string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.spec.Mode == ModeMain && !s.forceClose {
+		s.memoPluginExportLocator = locator
+	}
+}
+
+func (s *State[W]) takeMemoPluginExportLocator() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.spec.Mode != ModeMain || s.forceClose {
+		return ""
+	}
+	locator := s.memoPluginExportLocator
+	s.memoPluginExportLocator = ""
+	return locator
 }
 
 // Name 返回窗口名（唯一键，同时是 v3 事件的 sender）。

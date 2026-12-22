@@ -138,3 +138,28 @@ func TestTrayMaximiseOnlyOnFirstReveal(t *testing.T) {
 		t.Fatal("saved maximisation must survive background navigation and apply only once")
 	}
 }
+
+func TestMemoPluginExportStartupIntentRequiresExactEditorAndIsSingleUse(t *testing.T) {
+	reg := New[uintptr]()
+	main := reg.Add(Spec{Name: "main", Mode: ModeMain, MemoLocator: "cadt-memo://global/item/ordinary"})
+	other := reg.Add(Spec{Name: "other", Mode: ModeMain})
+	caller := ""
+	binding := NewStartupBindings(reg, func(_ *Registry[uintptr], _ context.Context) *State[uintptr] { return main },
+		func(_ *Registry[uintptr], _ context.Context) *State[uintptr] { return reg.Get(caller) })
+	queued := "@memo-plugin-export:{\"scope\":\"global\"}"
+	main.QueueMemoPluginExportLocator(queued)
+	if got := binding.GetStartupMemoLocator(context.Background()); got == queued {
+		t.Fatal("unknown caller consumed a queued request via ordinary fallback")
+	}
+	caller = other.Name()
+	if got := binding.GetStartupMemoLocator(context.Background()); got == queued {
+		t.Fatal("another editor consumed the intended editor's request")
+	}
+	caller = main.Name()
+	if got := binding.GetStartupMemoLocator(context.Background()); got != queued {
+		t.Fatalf("editor boot did not consume queued request: %q", got)
+	}
+	if got := binding.GetStartupMemoLocator(context.Background()); got != "cadt-memo://global/item/ordinary" {
+		t.Fatalf("queued request replayed or ordinary locator overwritten: %q", got)
+	}
+}
