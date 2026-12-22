@@ -1,9 +1,8 @@
 package windowreg
 
-// settingsBootRoute 控制设置窗独立入口是否启用；默认保持旧路由，只有显式
-// -X datalens/internal/windowreg.settingsBootRoute=standalone 的隔离实验构建才切入
-// /settings-standalone.html，不改变绑定、持久化与运行期设置。
-var settingsBootRoute = "legacy"
+// settingsBootRoute 默认使用 /settings-standalone.html，不改变绑定、持久化与运行期设置。
+// 构建时可显式传入 -X datalens/internal/windowreg.settingsBootRoute=legacy 回退旧入口。
+var settingsBootRoute = "standalone"
 
 // UseStandaloneSettingsEntry 决定 ModeSettings 是否装配独立设置入口。
 func UseStandaloneSettingsEntry() bool { return settingsBootRoute == "standalone" }

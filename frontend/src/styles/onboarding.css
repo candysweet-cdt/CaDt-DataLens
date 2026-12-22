@@ -11,7 +11,7 @@
 #onboarding-view.hidden { display: none; }
 
 /* 工作区和浮层保留各自的打开状态，退出向导后由原布局显示。 */
-body:has(#onboarding-view:not(.hidden)) > :not(#app, #app-splash),
+body:not(.memo-only):has(#onboarding-view:not(.hidden)) > :not(#app, #app-splash),
 #app:has(> #onboarding-view:not(.hidden)) > :not(#toolbar, #onboarding-view),
 #app:has(> #onboarding-view:not(.hidden)) > #toolbar > :not(#app-logo, .spacer, #win-controls) {
     display: none !important;

@@ -606,6 +606,14 @@ test('便签浮窗：启动作用域与本地偏好不同时仍显示已加载�
         await page.navigate(state.server.url + '?memoScope');
         await page.waitFor(`document.body.classList.contains('memo-only')
             && document.querySelector('.memo-item strong')?.textContent === '便签加载正常'`);
+        const memoHit = await page.evaluate(`(() => {
+            const label = document.querySelector('.memo-item strong');
+            const r = label.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return {ok: r.width > 0 && r.height > 0 && label.contains(hit), top: r.top,
+                height: r.height, viewport: innerHeight, hit: hit?.className, tag: hit?.tagName};
+        })()`);
+        assert.equal(memoHit.ok, true, '便签正文必须在视口内并可点击 ' + JSON.stringify(memoHit));
         assert.equal(await page.evaluate("localStorage.getItem('cadt-memo-scope')"), 'workspace');
         assert.deepEqual(await page.evaluate('window.__early || []'), []);
     } finally {

@@ -1193,6 +1193,8 @@ body.diff-only {
     height: 100vh;
     overflow: hidden;
 }
+/* 便签头部和正文挂在 #app 的同级。只隐藏内部控件会留下 100vh 的空壳。 */
+body.memo-only > #app,
 body.memo-only #toolbar,
 body.memo-only #activity-bar,
 body.memo-only #sidebar,

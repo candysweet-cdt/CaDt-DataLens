@@ -111,7 +111,7 @@ func TestSettingsWindowEntry(t *testing.T) {
 		mode windowreg.Mode
 		url  string
 	}{
-		{windowreg.ModeSettings, "/settings.html"},
+		{windowreg.ModeSettings, "/settings-standalone.html"},
 		{windowreg.ModeLight, "/light-view.html"},
 		{windowreg.ModeLightEdit, "/light-edit.html"},
 		{windowreg.ModePreview, "/preview.html"},
@@ -121,16 +121,16 @@ func TestSettingsWindowEntry(t *testing.T) {
 		{windowreg.ModeMonitor, "/monitor.html"},
 		{windowreg.ModeFloat, "/"},
 		{windowreg.ModeMain, "/"},
-		{windowreg.ModeMemo, "/"},
+		{windowreg.ModeMemo, "/memo.html"},
 	} {
 		opts := windowOptionsFor(windowSpec{Mode: tc.mode}, windowgeom.Rect{}, false)
 		if opts.URL != tc.url || !opts.Hidden || !opts.Frameless {
 			t.Fatalf("%s: URL=%q hidden=%v", tc.mode, opts.URL, opts.Hidden)
 		}
 	}
-	// 设置窗默认走旧入口，且与 windowreg 的编译期开关一致。
-	if windowreg.SettingsBootURL() != "/settings.html" || windowreg.UseStandaloneSettingsEntry() {
-		t.Fatalf("P5 默认必须保留旧设置入口：%q", windowreg.SettingsBootURL())
+	// 两个原生窗口默认走独立入口；本函数同时校验 URL 及工厂的隐藏/无边框约定。
+	if !windowreg.UseStandaloneMemoEntry() || !windowreg.UseStandaloneSettingsEntry() || windowreg.SettingsBootURL() != "/settings-standalone.html" {
+		t.Fatalf("默认入口：memo standalone=%v，settings URL=%q", windowreg.UseStandaloneMemoEntry(), windowreg.SettingsBootURL())
 	}
 }
 
