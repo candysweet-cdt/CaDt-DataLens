@@ -152,8 +152,41 @@ func NewChromium() *Chromium {
 	return e
 }
 
-func (e *Chromium) ShuttingDown() {
+// MarkShuttingDown quiesces event dispatch without claiming ownership of Close.
+// Embedded browser hosts use this before closing their own controller.
+func (e *Chromium) MarkShuttingDown() {
 	e.shuttingDown = true
+}
+
+// ShuttingDown is called by the Wails WM_CLOSE handler on the WebView owner STA.
+// 本地补丁：HWND destruction alone need not break the controller/event COM cycle.
+// Initiate the documented synchronous Close while the owner can still service it;
+// browser process reaping remains asynchronous. Do not kill or poll other apps.
+func (e *Chromium) ShuttingDown() {
+	if e.shuttingDown {
+		return
+	}
+	e.MarkShuttingDown()
+	// A re-entrant native callback observes shutdown before we close. The late
+	// Embed completion path releases an unclaimed controller rather than opening it.
+	atomic.StoreUint32(&e.embedAborted, 1)
+	controller, view, env := e.controller, e.webview, e.environment
+	e.controller, e.webview, e.environment = nil, nil, nil
+	atomic.StoreUintptr(&e.inited, 0)
+	if controller != nil {
+		if err := e.closeController(controller); err != nil {
+			log.Printf("[WebView2] controller close failed: %v", err)
+		}
+	}
+	if view != nil {
+		view.Release()
+	}
+	if controller != nil {
+		controller.Release()
+	}
+	if env != nil {
+		env.vtbl.Release.Call(uintptr(unsafe.Pointer(env)))
+	}
 }
 
 func (e *Chromium) errorCallback(err error) {
@@ -173,6 +206,13 @@ func (e *Chromium) guardCallback(name string, fn func()) {
 		}
 	}()
 	fn()
+}
+
+// Runtime events already queued during Close must never resume application work.
+func (e *Chromium) guardRuntimeCallback(name string, fn func()) {
+	if !e.shuttingDown {
+		e.guardCallback(name, fn)
+	}
 }
 
 func (e *Chromium) SetErrorCallback(callback func(error)) {
@@ -283,8 +323,6 @@ const (
 	embedDefaultTimeout = 60 * time.Second
 	// embedPollInterval 是等待循环的单次阻塞时长：回调经窗口消息到达，轮询只为兜超时。
 	embedPollInterval = 50 * time.Millisecond
-	// wvControllerSlotClose 是 ICoreWebView2Controller::Close 的 vtable 槽位（IUnknown 3 个之后的方法里排第 21，从 0 数）。
-	wvControllerSlotClose = 24
 	// qsAllInput = QS_ALLINPUT：任何输入消息（含已投递的消息）都唤醒等待。
 	qsAllInput = 0x04FF
 )
@@ -325,11 +363,13 @@ func (e *Chromium) embedFail(err error) {
 	e.errorCallback(err)
 }
 
-// closeController 调 ICoreWebView2Controller::Close。库没导出 Close（vtable 镜像只到
-// NotifyParentWindowPositionChanged）：按 COM IDL 顺序直调第 24 槽。本地补丁。
-func (e *Chromium) closeController(controller *ICoreWebView2Controller) {
-	syscall.SyscallN(unsafe.Slice((*uintptr)(unsafe.Pointer(controller.vtbl)), 32)[wvControllerSlotClose],
-		uintptr(unsafe.Pointer(controller)))
+// closeController calls the named Close slot from the controller's IDL layout.
+func (e *Chromium) closeController(controller *ICoreWebView2Controller) error {
+	hr, _, _ := controller.vtbl.Close.Call(uintptr(unsafe.Pointer(controller)))
+	if int32(hr) < 0 {
+		return syscall.Errno(hr)
+	}
+	return nil
 }
 
 // releasePartial 释放创建半途留下的引用：环境已建、控制器没建成时，不还掉环境的引用，
@@ -380,7 +420,7 @@ func (e *Chromium) ResizeWithBounds(bounds *Rect) {
 }
 
 func (e *Chromium) Resize() {
-	if e.hwnd == 0 {
+	if e.hwnd == 0 || e.shuttingDown {
 		return
 	}
 
@@ -425,12 +465,20 @@ func (e *Chromium) Eval(script string) {
 	}
 }
 
-func (e *Chromium) Show() error {
-	return e.controller.PutIsVisible(true)
-}
+func (e *Chromium) Show() error { return e.setVisible(true) }
 
-func (e *Chromium) Hide() error {
-	return e.controller.PutIsVisible(false)
+func (e *Chromium) Hide() error { return e.setVisible(false) }
+
+func (e *Chromium) setVisible(visible bool) error {
+	if e.controller == nil {
+		// 本地补丁：Wails 的延迟显示计时器可能在 HWND 已关闭后才调 Show。
+		// 只把真正停机后的旧请求当作空操作；未建成的控件仍回报错误。
+		if e.shuttingDown {
+			return nil
+		}
+		return errors.New("WebView2 controller is not available")
+	}
+	return e.controller.PutIsVisible(visible)
 }
 
 func (e *Chromium) QueryInterface(_, _ uintptr) uintptr {
@@ -530,7 +578,7 @@ func (e *Chromium) createControllerCompleted(res uintptr, controller *ICoreWebVi
 		return
 	}
 
-	e.webview.vtbl.AddRef.Call(uintptr(unsafe.Pointer(e.webview)))
+	// GetCoreWebView2 already transfers one COM reference to this owner.
 	err = e.webview.AddWebMessageReceived(e.webMessageReceived, &token)
 	if err != nil {
 		e.errorCallback(err)
@@ -565,7 +613,7 @@ func (e *Chromium) createControllerCompleted(res uintptr, controller *ICoreWebVi
 }
 
 func (e *Chromium) ContainsFullScreenElementChanged(sender *ICoreWebView2, args *ICoreWebView2ContainsFullScreenElementChangedEventArgs) uintptr {
-	e.guardCallback("ContainsFullScreenElementChanged", func() {
+	e.guardRuntimeCallback("ContainsFullScreenElementChanged", func() {
 		if e.ContainsFullScreenElementChangedCallback != nil {
 			e.ContainsFullScreenElementChangedCallback(sender, args)
 		}
@@ -574,7 +622,7 @@ func (e *Chromium) ContainsFullScreenElementChanged(sender *ICoreWebView2, args 
 }
 
 func (e *Chromium) MessageReceived(sender *ICoreWebView2, args *ICoreWebView2WebMessageReceivedEventArgs) uintptr {
-	e.guardCallback("MessageReceived", func() {
+	e.guardRuntimeCallback("MessageReceived", func() {
 		message, err := args.TryGetWebMessageAsString()
 		if err != nil {
 			e.errorCallback(err)
@@ -638,7 +686,7 @@ func (e *Chromium) SetGlobalPermission(state CoreWebView2PermissionState) {
 }
 
 func (e *Chromium) PermissionRequested(_ *ICoreWebView2, args *iCoreWebView2PermissionRequestedEventArgs) uintptr {
-	e.guardCallback("PermissionRequested", func() {
+	e.guardRuntimeCallback("PermissionRequested", func() {
 		kind, err := args.GetPermissionKind()
 		if err != nil {
 			e.errorCallback(err)
@@ -662,7 +710,7 @@ func (e *Chromium) PermissionRequested(_ *ICoreWebView2, args *iCoreWebView2Perm
 }
 
 func (e *Chromium) WebResourceRequested(sender *ICoreWebView2, args *ICoreWebView2WebResourceRequestedEventArgs) uintptr {
-	e.guardCallback("WebResourceRequested", func() {
+	e.guardRuntimeCallback("WebResourceRequested", func() {
 		req, err := args.GetRequest()
 		if err != nil {
 			// 本地补丁：上游这里是 log.Fatal(err)，直接 os.Exit(1)——
@@ -697,7 +745,7 @@ func (e *Chromium) AcceleratorKeyPressed(sender *ICoreWebView2Controller, args *
 	if e.AcceleratorKeyCallback == nil {
 		return 0
 	}
-	e.guardCallback("AcceleratorKeyPressed", func() {
+	e.guardRuntimeCallback("AcceleratorKeyPressed", func() {
 		eventKind, _ := args.GetKeyEventKind()
 		if eventKind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN ||
 			eventKind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN {
@@ -736,7 +784,7 @@ func boolToInt(input bool) int {
 }
 
 func (e *Chromium) NavigationCompleted(sender *ICoreWebView2, args *ICoreWebView2NavigationCompletedEventArgs) uintptr {
-	e.guardCallback("NavigationCompleted", func() {
+	e.guardRuntimeCallback("NavigationCompleted", func() {
 		if e.NavigationCompletedCallback != nil {
 			e.NavigationCompletedCallback(sender, args)
 		}
@@ -745,7 +793,7 @@ func (e *Chromium) NavigationCompleted(sender *ICoreWebView2, args *ICoreWebView
 }
 
 func (e *Chromium) ProcessFailed(sender *ICoreWebView2, args *ICoreWebView2ProcessFailedEventArgs) uintptr {
-	e.guardCallback("ProcessFailed", func() {
+	e.guardRuntimeCallback("ProcessFailed", func() {
 		if e.ProcessFailedCallback != nil {
 			e.ProcessFailedCallback(sender, args)
 		}
@@ -763,6 +811,9 @@ func (e *Chromium) NotifyParentWindowPositionChanged() error {
 }
 
 func (e *Chromium) Focus() {
+	if e.controller == nil {
+		return
+	}
 	err := e.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
 	if err != nil {
 		e.errorCallback(err)
@@ -770,6 +821,9 @@ func (e *Chromium) Focus() {
 }
 
 func (e *Chromium) PutZoomFactor(zoomFactor float64) {
+	if e.controller == nil {
+		return
+	}
 	err := e.controller.PutZoomFactor(zoomFactor)
 	if err != nil {
 		e.errorCallback(err)

@@ -14,6 +14,8 @@
 | 6 | 2026-12-06 | `chromium.go` `Embed` 及其辅助 | `Embed` 等待带上限（`EmbedTimeout`，默认 60s）：`MsgWaitForMultipleObjects + PeekMessage` 轮询；创建期失败立即结束等待（`createFailed` / `embedFail`）；`BrowserPath` 不存在时直接返回；`releasePartial()` 释放半成品引用；`closeController()`；`EmbedErr()` 带出失败原因 | 环境 / 控制器创建失败时 `Embed` 永不返回，唯一的宿主线程被占死 |
 | 7 | 2026-12-06 | `chromium.go` 的 `embedAborted` 与 `embedPending` | `Embed` 放弃（超时返回）之后：迟到的环境回调不再建控制器；迟到的控制器就地 Close 并释放；在途期间回调对象登记保活 | 窗口上留下一个没人持有、关不掉的控制器和整组浏览器进程；回调对象被 GC 回收后是释放后使用 |
 
+| 8 | 2026-12-22 | `chromium.go` `ShuttingDown` | Wails 最终 WM_CLOSE 在 WebView 所属线程显式 Close 控制器、释放本实例拥有的引用并挡回排队回调/已关窗后的迟到显隐；嵌入浏览器保留自身关闭，先 `MarkShuttingDown` | 原生窗销毁与 WebView 控制器关闭不同步，共用 profile 的浏览器进程可在宿主退出后继续清理 |
+
 ## 已知但没在这里打补丁的上游问题
 
 - `ICoreWebView2Deferral.Release()` 调的是 `AddRef`（上游 bug）。`internal/browser` 的请求拦截自己按 `IUnknown::Release` 放引用，不走它；要改上游的话是那一处。

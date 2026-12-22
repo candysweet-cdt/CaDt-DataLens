@@ -1327,7 +1327,7 @@ func browserDestroyOnHost(inst *browserInstance) {
 		return
 	}
 	if inst.chromium != nil {
-		inst.chromium.ShuttingDown()
+		inst.chromium.MarkShuttingDown()
 		// Embed 就没成功的实例没有控制器（库里已置空），库的 Hide() 会对它空指针
 		if inst.chromium.GetController() != nil {
 			_ = inst.chromium.Hide()

@@ -108,7 +108,7 @@ func hiddenCloseOnHost(inst *hiddenInstance) {
 		return
 	}
 	if inst.chromium != nil {
-		inst.chromium.ShuttingDown()
+		inst.chromium.MarkShuttingDown()
 		_ = inst.chromium.Hide()
 	}
 	ctrl := inst.controller
