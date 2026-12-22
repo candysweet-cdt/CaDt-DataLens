@@ -14,12 +14,18 @@ type Composer = {
     suggestion: HTMLElement;
     attachmentCount: () => number;
     composing: () => boolean;
+    /** 布局刷新（输入区被建议撑高 / 收回后重排底部堆叠区）。 */
+    onLayout?: () => void;
 };
 
 // 在后台会话也可以生成，但不能抢走起轮 / 压缩 / 子代理的请求额度。
 // 输入法与附件仅影响当前可见的提示；不参与后台请求判定。
 export function createPanelSuggestion(model: Model, sessions: Sessions, composer: Composer) {
-    const overlay = createAISuggestionOverlay({suggestion: composer.suggestion, input: composer.input});
+    const overlay = createAISuggestionOverlay({
+        suggestion: composer.suggestion,
+        input: composer.input,
+        onLayout: composer.onLayout,
+    });
     return createAINextSuggestion({
         ...model,
         sessionById: sessions.sessionById,
