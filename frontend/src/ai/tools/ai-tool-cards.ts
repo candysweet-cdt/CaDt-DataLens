@@ -1523,7 +1523,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         if (options?.archived || !session?.id || session !== currentSession?.()) return undefined;
         if (!messageKeys.has(message)) messageKeys.set(message, ++nextMessage);
         const workspace = (scopeRootOf ? scopeRootOf(session) : getScopeRoot?.()) || '';
-        const modes = {allocation:settings.aiWidgetAllocation !== false, model:settings.aiWidgetModel !== false,
+        const modes = {model:settings.aiWidgetModel !== false,
             echarts:settings.aiWidgetChart !== false, html:settings.aiWidgetHtml !== false};
         return {
             key: JSON.stringify(['main-answer', session.id, messageKeys.get(message), workspace, modes]), modes,

@@ -3,7 +3,6 @@
 import {checkedSnapshot} from './widget-snapshot.ts';
 import {createBlockToolbar, type BlockToolbarAction} from '../ui/public.ts';
 import {VISUAL_BUDGET} from './visual-spec.ts';
-import {mountAllocation, parseAllocation} from './widget-allocation.ts';
 import type {WidgetHost, WidgetView, WidgetState} from './widget-host.ts';
 import type {WidgetMode} from './widget-fence.ts';
 
@@ -24,7 +23,7 @@ type DynamicOptions = {
     openModelPreview?: (code: string, label: string) => void;
     notify?: (text: string, error: boolean) => void;
 };
-const labels = {allocation: '显存分配', model: '三维模型', echarts: '图表'};
+const labels = {model: '三维模型', echarts: '图表'};
 // key 为宿主签发的对象令牌，内容修订/归属改变后即失效。状态表不保存 DOM、原文或实例。
 const offscreen = new Map<object, WidgetState>();
 const evicted = new WeakSet<object>();
@@ -129,12 +128,7 @@ export function mountDynamicWidget(node: HTMLElement, mode: Mode, code: string, 
         canSnapshot = ready; changed();
     }};
     async function mount() {
-        if (mode === 'allocation') {
-            const spec = parseAllocation(code);
-            ext = 'json';
-            view = mountAllocation(host, spec);
-            canSnapshot = true;
-        } else if (mode === 'echarts') {
+        if (mode === 'echarts') {
             const chart = await import('./widget-chart.ts');
             if (disposed) return;
             const spec = chart.parseLiveChart(code);

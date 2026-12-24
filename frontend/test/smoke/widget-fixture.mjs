@@ -23,7 +23,6 @@ async function until(predicate, label) {
 }
 const chart = {xAxis:{type:'category',data:['A','B','C','D']},yAxis:{type:'value'},series:[
     {name:'First',type:'line',data:[1,2,3,4]},{name:'Second',type:'bar',data:[5,6,7,8]}]};
-const allocation = {version:1,kind:'allocation',unit:'GiB',capacity:24,allocated:{value:8,step:.5}};
 const model = 'v -10 -1 0\nv 10 -1 0\nv 10 1 0\nv -10 1 0\nf 1 2 3 4';
 const fence = (info, data) => '~~~' + info + '\n' + (typeof data === 'string' ? data : JSON.stringify(data)) + '\n~~~\n\n';
 const gpu = new Set();
@@ -73,67 +72,6 @@ function render(content, stream = false) {
 function slide(el, n) {
     el.value = String(n);
     el.dispatchEvent(new Event('input', {bubbles:true}));
-}
-async function checkAllocation() {
-    const full = fence('allocation', allocation);
-    const tail = '\n' + 'tail'.repeat(24);
-    render(full.slice(0,-5), true);
-    assert(!query('input'), 'unclosed streaming fence mounted');
-    render(full.slice(0,-5));
-    assert(!query('input') && query('.ai-widget-src:not([hidden])'), 'unclosed final fence hidden');
-    render(full + tail, true);
-    const slider = query('input');
-    assert(slider && slider.value === '16', 'allocation initial');
-    slide(slider, 24);
-    query('.ai-widget-save-btn').click();
-    query('.ai-widget-fullscreen-btn').click();
-    query('.ai-widget-decl-btn').click();
-    await wait(5);
-    assert(writes[0]?.path.endsWith('.svg') && writes[0].text.includes('剩余 12 GiB') && writes[0].text === images[0], 'current SVG');
-    assert(writes[1]?.path.endsWith('.json') && JSON.parse(writes[1].text).allocated.value === 8, 'source export');
-    const offline = new Image();
-    offline.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(images[0]);
-    await offline.decode();
-    assert(offline.naturalWidth === 680, 'offline SVG');
-    render(full + tail + 'more', true);
-    render(full + tail + 'more');
-    assert(query('input') === slider && slider.value === '24', 'park/restore lost value');
-    await wait(75);
-    wrap.innerHTML = '<div class="ai-bubble"><div class="ai-md"></div></div>';
-    render(full + tail + 'more');
-    assert(query('input').value === '24', 'virtualized answer lost state');
-    render(full.replace('"value":8', '"value":9') + tail + 'more');
-    assert(query('input').value === '18', 'same-length source edit missed');
-    render(full + full);
-    slide(query('input'), 30);
-    assert(document.querySelectorAll('input')[1].value === '16', 'duplicate cards shared state');
-    render(full);
-    assert(query('input').value === '16', 'ambiguous deletion');
-    slide(query('input'), 23);
-    query('.ai-widget-control').click();
-    assert(query('input').value === '16', 'reset failed');
-    beforeWrite = () => { workspace = 'fixture:/another'; };
-    query('.ai-widget-save-btn').click();
-    await wait(5);
-    assert(writes.length === 2, 'workspace change leaked a write');
-    beforeWrite = () => {}; workspace = '';
-    render(full + '\nnone');
-    assert(query('.ai-widget-save-btn').disabled, 'no workspace save');
-    workspace = 'fixture:/root';
-    const other = document.createElement('article');
-    other.innerHTML = renderMarkdown(full);
-    tools.enhanceAnswerBody(other, {});
-    document.body.append(other);
-    assert(!other.querySelector('input') && other.innerText.includes('已分配'), 'secondary surface became interactive');
-    other.remove();
-    settings.aiWidgetAllocation = false;
-    render(full);
-    assert(!query('input') && query('.ai-widget-allocation'), 'independent mode switch');
-    settings.aiWidgetAllocation = true;
-    render(full);
-    assert(!!query('input'), 're-enable');
-    render(fence('allocation no-widget', allocation));
-    assert(!query('.ai-widget'), 'no-widget not honored');
 }
 // 卡内脚本用 parent.postMessage({probe:…}) 回传观测结果；metrics 是只记录不断言的度量。
 const probes = [];
@@ -587,7 +525,6 @@ async function checkModel() {
 // A genuinely hidden Wails window must not activate cards. Measure the actual GPU
 // separately with the production scene/lease kernel, without faking document.hidden.
 async function checkHiddenNative() {
-    await checkAllocation();
     render(fence('chart interactive',chart) + fence('model interactive',model) + fence('html', '<script>parent.postMessage({hiddenLive:true},"*")</script>'));
     await until(() => query('.ai-widget-chart img') && query('.ai-widget-model-stage'), 'native static views');
     assert(created === 0 && !query('.ai-widget-live canvas') && !query('.ai-widget-html-frame'), 'background UI mounted a context');
@@ -615,7 +552,7 @@ async function run() {
     if (document.body.dataset.native && document.hidden && !visibleMode) await checkHiddenNative();
     else {
         await checkLiveHtml();
-        if (!params.has('cold')) { await checkAllocation(); await checkChart(); }
+        if (!params.has('cold')) { await checkChart(); }
         await checkModel();
         await checkLiveHtmlEdge();
         await checkLeakChannels();

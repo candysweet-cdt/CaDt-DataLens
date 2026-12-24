@@ -19,7 +19,7 @@ export const VISUAL_BUDGET = {
     maxPerMessage: 8,
     maxWidgetChars: 200 * 1024,
     maxCssChars: 24 * 1024,
-    allocationTicks: 10_000, liveSeries: 8, livePoints: 2000, liveLabel: 128,
+    liveSeries: 8, livePoints: 2000, liveLabel: 128,
     liveCharts: 2, parkedStates: 128, canvasPixels: 2_000_000, maxDpr: 2,
     modelCovers: 12, modelCoverBytes: 32 * 1024 * 1024,
     galleryMaxItems: 60,
@@ -29,7 +29,7 @@ export const VISUAL_BUDGET = {
 
 // 可视化围栏语言清单（单一来源）：widget.js 的卡片渲染与 AI 工具名的「围栏误用」识别共用。
 // 这些是正文围栏的语言标记，不是可调用工具；模型偶尔会把它们误发成 function_call。
-export const WIDGET_LANGS = new Set(['svg', 'html', 'htm', 'mermaid', 'echarts', 'chart', 'graph', 'wordcloud', 'model', 'allocation', 'gallery']);
+export const WIDGET_LANGS = new Set(['svg', 'html', 'htm', 'mermaid', 'echarts', 'chart', 'graph', 'wordcloud', 'model', 'gallery']);
 
 // 活 HTML 卡片（widget-live.ts）里页面可以加载的 CDN 白名单：对齐 ZCode 的内联宿主，去掉它自家的 zcode.z.ai。
 // 只作用于 script / style / img / font / media；提示词里报给模型的清单也取自这里（单一来源）。
@@ -317,7 +317,7 @@ const INLINE_VISUAL_BASE = [
     '',
     '## 3. 围栏怎么写',
     '',
-    '- 语言标记只认 svg / html（htm 也行）/ mermaid / echarts / graph / wordcloud / model / allocation / gallery；写成其它语言就是普通代码块。',
+    '- 语言标记只认 svg / html（htm 也行）/ mermaid / echarts / graph / wordcloud / model / gallery；写成其它语言就是普通代码块。',
     '- 一个围栏 = 一张卡片；一条回答最多 3 张，只留最关键的（单条上限 8 张，单块上限 200 KB）。',
     '- 卡片在整轮回答结束后挂载，流式期间显示「正在生成可视化」；不要为此把一张图拆成多段输出。',
     '- 想让它保持代码形态：围栏信息里加 no-widget，如 ```html no-widget。',
@@ -578,10 +578,6 @@ const MODEL_TEMPLATE = [
 
 const LIVE_TEMPLATE = [
     '## 15. 主回答的动态卡片（其他界面仅显示静态图或源码，必须闭合围栏）',
-    '- 仅演示显存分配，不读写设备。固定结构，GiB 数值最多三位小数，容量和初值必须对齐正步长，不超过 ' + VISUAL_BUDGET.allocationTicks + ' 档。',
-    '```allocation',
-    '{"version":1,"kind":"allocation","unit":"GiB","capacity":24,"allocated":{"value":8,"step":1}}',
-    '```',
     '- 用 ```model interactive 代替普通 model 标记，仍只写 ASCII STL / OBJ。用户点击后可旋转，预览页视角独立。',
     '- 下例为图例与区间联动的完整允许字段。折线和柱形必须等长；散点图改用双 value 轴和 [x,y] 点对。系列名唯一非空；最多 ' +
         VISUAL_BUDGET.liveSeries + ' 个系列、' + VISUAL_BUDGET.livePoints + ' 个点；不添加 tooltip、样式、链接或其他 option。',

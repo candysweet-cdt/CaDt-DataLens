@@ -5,7 +5,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createMarkdownRenderer} from '../../src/core/render/markdown.ts';
-import {parseAllocation, allocationValues, allocationSvg} from '../../src/core/render/widget-allocation.ts';
 import {widgetMode} from '../../src/core/render/widget-fence.ts';
 import {galleryGridLayout, galleryRatioValue, justifiedRows, parseGalleryFence} from '../../src/core/render/widget-gallery.ts';
 import {acquireModelLease, modelDistance, modelPixelRatio, waitModelCover} from '../../src/core/render/model-scene.ts';
@@ -199,7 +198,6 @@ test('动态模式：独立标志、别名、冲突和 no-widget', () => {
     for (const info of ['chart interactive no-widget','chart interactive static','chart interactive version=2','chart interactive interactive']) {
         assert.equal(widgetMode(info, 'echarts'), null);
     }
-    assert.equal(widgetMode('allocation', 'allocation'), 'allocation');
     assert.equal(widgetMode('model', 'model'), 'static');
     // html / htm 默认是活卡（对齐 ZCode / Codex 的内嵌 HTML）；static 退回纯 CSS 静态卡
     for (const info of ['html', 'htm', 'html interactive', 'html kind=mockup', 'html title="demo"']) {
@@ -224,30 +222,10 @@ test('动态卡启用依赖实际 fence 收尾，不能靠 JSON 有效或模型�
         }
         assert.doesNotMatch(render(source + f, false), /ai-widget/);
         assert.doesNotMatch(render(source.replace('interactive', 'interactive no-widget') + f), /ai-widget/);
-        assert.match(render(source.replace('chart interactive', 'allocation') + f), /data-widget-mode="allocation"/);
+        // allocation（显存试算）已下线：即使围栏闭合也只当普通代码块，不再挂可视化卡片
+        assert.doesNotMatch(render(source.replace('chart interactive', 'allocation') + f), /ai-widget/);
         assert.doesNotMatch(render(source.replace('chart interactive', 'json') + f), /ai-widget/);
     }
-});
-
-const allocation = {version: 1, kind: 'allocation', unit: 'GiB', capacity: 24, allocated: {value: 8, step: .5}};
-test('显存分配：定点档位统一驱动读数、差额与独立 SVG', () => {
-    const spec = parseAllocation(JSON.stringify(allocation));
-    assert.ok(Object.isFrozen(spec));
-    assert.equal(allocationValues(spec, spec.initial).percent, '33.3%');
-    assert.equal(allocationValues(spec, 0).free, '24 GiB');
-    assert.equal(allocationValues(spec, spec.max).free, '0 GiB');
-    assert.deepEqual(allocationValues(spec, 24), {used:'12 GiB', free:'12 GiB', capacity:'24 GiB', fraction:.5, percent:'50%', change:'+4 GiB'});
-    assert.match(allocationSvg(spec, 24), /剩余 12 GiB.*相对初值 \+4 GiB/);
-    assert.throws(() => allocationValues(spec, .1));
-    assert.equal(parseAllocation(JSON.stringify({...allocation, capacity: 1.001, allocated:{value: .003, step:.001}})).max, 1001);
-});
-test('显存分配：拒绝额外绑定、隐式类型转换、错档、越界与不精确数字', () => {
-    for (const fields of [{version: '1'}, {unit: 'GB'}, {capacity: '24'}, {capacity: 0}, {extra: []},
-        ...[0,5,.0001,.001,true,'1'].map(step => ({allocated:{value:8,step}})),
-        ...[-1,25,3.8,null].map(value => ({allocated:{value,step:.5}})), {allocated:{value:0, step:1, label:'x'}}]) {
-        assert.throws(() => parseAllocation(JSON.stringify({...allocation, ...fields})));
-    }
-    assert.throws(() => parseAllocation(JSON.stringify(allocation).replace('24', '24.000000000000000001')));
 });
 import {
     buildWidgetPlaceholder,

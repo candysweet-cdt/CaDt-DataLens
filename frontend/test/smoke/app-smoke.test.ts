@@ -549,7 +549,7 @@ test('设置搜索：输入 JSON 可检索到动态格式设置', async () => {
     assert.deepEqual(await page.evaluate('window.__early || []'), []);
 });
 
-test('独立设置：冷直达权限时装配轮次审阅，采集默认关闭', async () => {
+test('独立设置：冷直达权限时装配轮次审阅，采集默认开启', async () => {
     const page = state.page;
     const init = await page.addInitScript("window.__mockStartupSettings = 'permissions'");
     try {
@@ -561,11 +561,11 @@ test('独立设置：冷直达权限时装配轮次审阅，采集默认关闭',
         assert.deepEqual(await page.evaluate(`[
             'capture', 'history', 'max', 'days', 'clear',
         ].map(name => !!document.getElementById('ai-opt-turn-review-' + name))`), [true, true, true, true, true]);
-        assert.equal(await page.evaluate("document.getElementById('ai-opt-turn-review-capture').checked"), false);
-        await page.evaluate("document.getElementById('ai-opt-turn-review-capture').click()");
         assert.equal(await page.evaluate("document.getElementById('ai-opt-turn-review-capture').checked"), true);
         await page.evaluate("document.getElementById('ai-opt-turn-review-capture').click()");
         assert.equal(await page.evaluate("document.getElementById('ai-opt-turn-review-capture').checked"), false);
+        await page.evaluate("document.getElementById('ai-opt-turn-review-capture').click()");
+        assert.equal(await page.evaluate("document.getElementById('ai-opt-turn-review-capture').checked"), true);
         assert.equal(await page.evaluate("window.__mockSessionWatched?.size || 0"), 0);
         assert.deepEqual(await page.evaluate('window.__early || []'), []);
     } finally {

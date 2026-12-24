@@ -149,7 +149,7 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         aiShowQuotaPill: false,
         aiAssistantCard: false,
         aiInlineWidgets: true,
-        aiWidgetAllocation: true, aiWidgetModel: true, aiWidgetChart: true,
+        aiWidgetModel: true, aiWidgetChart: true,
         // html 围栏活卡：脚本在沙箱 iframe 里运行（默认开；关闭后退回静态卡片）
         aiWidgetHtml: true,
         // 任务清单默认展开（默认收起：只占一行进度摘要，设置页可改）

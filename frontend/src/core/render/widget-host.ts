@@ -11,7 +11,6 @@ export type WidgetHost = {
     notify: (message: string) => void;
 };
 export type WidgetState =
-    | {version: 1; mode: 'allocation'; tick: number}
     | {version: 1; mode: 'model'; yaw: number; pitch: number}
     | {version: 1; mode: 'echarts'; from: number; to: number; shown: readonly boolean[]};
 export type WidgetView = {

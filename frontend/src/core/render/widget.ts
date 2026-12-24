@@ -27,8 +27,8 @@ const MAX_WIDGET_CSS_CHARS = VISUAL_BUDGET.maxCssChars;
 // chart 是 echarts 的兼容别名；显式 kind= 修饰优先于按语言推导的默认形态。
 export const WIDGET_KINDS = new Set(['diagram', 'chart', 'mockup', 'card']);
 const KIND_LABELS: Record<string, any> = {diagram: '图示', chart: '图表', mockup: '示意', card: '卡片'};
-const LANG_LABELS: Record<string, any> = {svg: 'SVG', html: 'HTML', mermaid: 'Mermaid', echarts: 'ECharts', graph: 'Graph', wordcloud: 'WordCloud', model: '3D', allocation: '显存分配', gallery: '图集'};
-const LANG_DEFAULT_KIND: Record<string, any> = {svg: 'diagram', mermaid: 'diagram', echarts: 'chart', graph: 'diagram', wordcloud: 'chart', model: 'diagram', html: 'card', allocation: 'card', gallery: 'card'};
+const LANG_LABELS: Record<string, any> = {svg: 'SVG', html: 'HTML', mermaid: 'Mermaid', echarts: 'ECharts', graph: 'Graph', wordcloud: 'WordCloud', model: '3D', gallery: '图集'};
+const LANG_DEFAULT_KIND: Record<string, any> = {svg: 'diagram', mermaid: 'diagram', echarts: 'chart', graph: 'diagram', wordcloud: 'chart', model: 'diagram', html: 'card', gallery: 'card'};
 
 // 语言归一化：chart 是 echarts 的兼容别名；不在集合里返回空串。
 function normalizeWidgetLang(lang: any) {
@@ -151,7 +151,7 @@ export function buildWidgetPlaceholder(code: any, lang?: any, kind?: any, meta?:
     const text = String(code || '');
     const safeLang = normalizeWidgetLang(lang) || 'html';
     const safeKind = WIDGET_KINDS.has(kind) ? kind : (LANG_DEFAULT_KIND[safeLang] || 'card');
-    const mode = meta?.mode || (safeLang === 'allocation' ? 'allocation' : 'static');
+    const mode = meta?.mode || 'static';
     const fence = String(meta?.fence || '');
     // gallery 的布局参数在围栏信息行里：把信息行并进缓存签名，参数改动时不会被当成同一张卡复用。
     const signature = mode === 'static'
@@ -705,7 +705,7 @@ export function enhanceWidgets(root: any, opts: any = {}) {
                 return;
             }
             node.classList.remove('ai-widget-pending');
-            if (node.dataset.widgetSpec !== '1' || mode !== lang || !['allocation','model','echarts'].includes(mode)) {
+            if (node.dataset.widgetSpec !== '1' || mode !== lang || !['model','echarts'].includes(mode)) {
                 node.dataset.widgetStatus = 'fallback';
                 node.querySelector('.ai-widget-src').hidden = false;
                 return;
