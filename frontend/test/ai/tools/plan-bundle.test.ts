@@ -114,12 +114,14 @@ test('ask_user：严格校验与 schema 逐层对齐（三层未知键 / 字段�
     await assert.rejects(() => handlers.ask_user(base({
         question: 'q', options: [{label: 'A', recommended: 'yes'}, {label: 'B'}],
     }), ctx), /recommended 必须是布尔值/);
-    // 数量：options 2–8
-    await assert.rejects(() => handlers.ask_user(base({question: 'q', options: []}), ctx), /options 必须是 2–8 项/);
+    // 数量：options 2–8（0 项 = 纯开放题，与省略等价；1 项仍是残缺选择）
     await assert.rejects(() => handlers.ask_user(base({question: 'q', options: [{label: 'A'}]}), ctx), /options 必须是 2–8 项/);
     await assert.rejects(() => handlers.ask_user(base({
         question: 'q', options: Array.from({length: 9}, (_, i) => ({label: 'O' + i})),
     }), ctx), /options 必须是 2–8 项/);
+    await assert.rejects(() => handlers.ask_user(base({
+        question: 'q', options: [], allow_custom: false,
+    }), ctx), /allow_custom:false/);
 });
 
 test('ask_user：合法输入放行——带选项 / 纯开放问题 / 全部声明字段', async () => {
@@ -129,6 +131,7 @@ test('ask_user：合法输入放行——带选项 / 纯开放问题 / 全部声
         questions: [{question: '选哪个？', options: [{label: 'A'}, {label: 'B', recommended: true}]}],
     }, ctx), 'main');
     assert.equal(await handlers.ask_user({questions: [{question: '你怎么看？'}]}, ctx), 'main', '纯开放问题仍可省略 options');
+    assert.equal(await handlers.ask_user({questions: [{question: '你怎么看？', options: []}]}, ctx), 'main', 'options: [] 与省略等价（填空题）');
     assert.equal(await handlers.ask_user({
         timeoutSec: 30,
         timeoutAction: 'wait',
@@ -137,7 +140,7 @@ test('ask_user：合法输入放行——带选项 / 纯开放问题 / 全部声
             options: [{label: 'A', description: '说明', recommended: false}, {label: 'B'}],
         }],
     }, ctx), 'main', 'schema 声明的字段与类型全部放行');
-    assert.equal(log.asked.length, 3);
+    assert.equal(log.asked.length, 4);
 });
 
 test('plan_mode：同态幂等；切换失败要报错', async () => {

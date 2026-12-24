@@ -143,8 +143,15 @@ function assertAskUserInput(input: any): void {
             throw new Error(at + '.options 必须是数组 [{label, description?, recommended?}]，收到 ' +
                 typeof question.options + '。');
         }
+        // 0 项与省略 options 等价（纯开放题，面板只剩输入框让用户填空）；1 项仍是残缺的选择题，拒绝
+        if (question.options.length === 0) {
+            if (question.allow_custom === false) {
+                throw new Error(at + '：options 为空且 allow_custom:false，用户没有可作答的入口。');
+            }
+            return;
+        }
         if (question.options.length < 2 || question.options.length > 8) {
-            throw new Error(at + '.options 必须是 2–8 项，当前 ' + question.options.length + ' 项。');
+            throw new Error(at + '.options 必须是 2–8 项（纯开放题可省略或传 []），当前 ' + question.options.length + ' 项。');
         }
         question.options.forEach((option: any, optionIndex: number) => {
             const atOption = at + '.options[' + optionIndex + ']';
