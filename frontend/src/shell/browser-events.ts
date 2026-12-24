@@ -18,6 +18,8 @@ export interface BrowserEventsDeps {
     window: any;
     /** 页面元素拾取回传（browser-pick）：doc 是本窗口的浏览器标签，payload 是页面载荷。 */
     onBrowserPick?: (doc: any, payload: any) => void;
+    /** Go 侧回收了实例（满额淘汰的 browser-closed）：收掉本窗口仍留着的那张失效标签页。 */
+    onBrowserClosed?: (doc: any) => void;
     /** 定时器默认走全局；测试注入假实现以断言注册/清理。 */
     setInterval?: (fn: () => void, ms: number) => any;
     clearInterval?: (id: any) => void;
@@ -63,6 +65,14 @@ export function subscribeBrowserEvents(deps: BrowserEventsDeps): () => void {
         if (doc) deps.flash('浏览器进程异常，标签页可能需要重新打开', true);
     });
 
+    // browser-closed：Go 侧主动回收了实例（可见标签满额时淘汰最久未用的后台实例）。
+    // 本窗口若还留着那张标签页（后台标签 / 已退回后台的 stowed 视图），实例已经不在，
+    // 留着点开只是空壳——收掉它（closeDocNow 带 closeBrowserInstance，BrowserClose 幂等）。
+    const offClosed = deps.appEvents.onWindowOrBroadcast('browser-closed', (data: any) => {
+        const doc = findDoc(data);
+        if (doc && typeof deps.onBrowserClosed === 'function') deps.onBrowserClosed(doc);
+    });
+
     // 页面元素拾取回传（Go 的 MessageCallback → browser-pick）：只把本窗口标签页的载荷交给会话。
     const offPick = deps.appEvents.onWindowOrBroadcast('browser-pick', (data: any) => {
         const doc = findDoc(data);
@@ -83,7 +93,7 @@ export function subscribeBrowserEvents(deps: BrowserEventsDeps): () => void {
         if (disposed) return;
         disposed = true;
         // 同名事件还可能有别的消费者，只移除本次注册的处理器。
-        for (const off of [offNav, offTitle, offError, offPick]) {
+        for (const off of [offNav, offTitle, offError, offPick, offClosed]) {
             if (typeof off === 'function') off();
         }
         clearIntervalFn(timer);

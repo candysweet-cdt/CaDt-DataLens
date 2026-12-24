@@ -44,7 +44,7 @@ func TestRetiredProfileRejectedBeforeClaim(t *testing.T) {
 		return 0
 	}})
 	for _, key := range []string{"steward-old", "  STEWARD-old  "} {
-		if _, err := h.BrowserOpen(context.Background(), "retired-profile-probe", "about:blank", key); err == nil || !strings.Contains(err.Error(), "已停用") {
+		if _, err := h.BrowserOpen(context.Background(), "retired-profile-probe", "about:blank", key, false); err == nil || !strings.Contains(err.Error(), "已停用") {
 			t.Fatalf("unexpected result for retired profile: %q: %v", key, err)
 		}
 	}

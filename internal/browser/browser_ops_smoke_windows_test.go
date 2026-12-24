@@ -47,7 +47,7 @@ func TestBrowserActionNative(t *testing.T) {
 	}})
 	ctx := context.Background()
 	const id = "t-action"
-	if _, err := app.BrowserOpen(ctx, id, "about:blank", "sess-local"); err != nil {
+	if _, err := app.BrowserOpen(ctx, id, "about:blank", "sess-local", false); err != nil {
 		t.Fatal(err)
 	}
 	defer browserTestCloseProfile(t, app, id)

@@ -733,6 +733,17 @@ export function createAITimer(ctx: AITimerDeps) {
         return snapshotTimersForTree(timers, (id?: any) => sessions.get(id) || '', sessionIds, Date.now());
     }
 
+    // 按会话查是否还有运行中的计时器：浏览器自动回收（browser-idle-reaper）的「会话没停」判定之一
+    // ——有计时器说明到点还会唤醒这个会话继续干活，不能回收它的浏览器。
+    function hasSessionTimer(sessionId?: any) {
+        const sid = String(sessionId || '');
+        if (!sid) return false;
+        for (const id of timers.keys()) {
+            if ((sessions.get(id) || '') === sid) return true;
+        }
+        return false;
+    }
+
     // markTimer 给运行中的计时器打时刻标记（可选备注）：攒在 Go 注册表里，
     // 停止 / 到点时随事件一次性投递给绑定会话（逐针唤醒 AI 既贵又吵，攒批后给完整时间线）。
     async function markTimer(id?: any, note?: any) {
@@ -788,5 +799,5 @@ export function createAITimer(ctx: AITimerDeps) {
 
     // render 必须导出：ai-panel 的 switchSession 会调它按目标会话重绘头部胶囊
     // （漏导出会让每次切会话抛 "timerMod.render is not a function"，定时任务跨会话唤醒随之失败）。
-    return {start, stop, sync, syncFromBackend, snapshot, onFired, onStopped, render, renderPop, openCreateDialog, closeCreateDialog};
+    return {start, stop, sync, syncFromBackend, snapshot, hasSessionTimer, onFired, onStopped, render, renderPop, openCreateDialog, closeCreateDialog};
 }

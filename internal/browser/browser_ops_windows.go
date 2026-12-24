@@ -167,6 +167,7 @@ func (h *Host) BrowserAction(ctx context.Context, id, epoch, opID, request strin
 	if inst == nil {
 		return reject("wrong_owner")
 	}
+	inst.markUsed()
 	switch r.Kind {
 	case "snapshot", "probe", "cursor":
 	case "check", "apply":

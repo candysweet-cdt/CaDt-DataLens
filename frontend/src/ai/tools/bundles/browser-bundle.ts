@@ -49,8 +49,8 @@ export type BrowserBundleDeps = {
     backend: any;
     /** 标签页生命周期。 */
     tabs: {
-        /** 取（或惰性创建）本会话的浏览器标签页；mode=background 时创建无标签页的后台实例。 */
-        ensure: (session: any, options?: {mode?: 'tab' | 'background'}) => Promise<{id: string}>;
+        /** 取（或惰性创建）本会话的浏览器标签页；mode=background 时创建无标签页的后台实例；persist=true 建持久化浏览器。 */
+        ensure: (session: any, options?: {mode?: 'tab' | 'background'; persist?: boolean}) => Promise<{id: string}>;
         /** 宿主浏览器视图（调整视口用；可能为 null）。 */
         host: any;
     };
@@ -149,6 +149,7 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             }
             const tab = await tabs.ensure(ctx.session, {
                 mode: aiTextOf(input.mode).trim().toLowerCase() === 'background' ? 'background' : 'tab',
+                persist: input.persist === true,
             });
             await backend.BrowserNavigate(tab.id, url);
             // BrowserNavigate already waits for NavigationCompleted (up to 3 s).
@@ -431,6 +432,7 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             if (!closedByHost && backend.BrowserClose) await backend.BrowserClose(tabId);
             ctx.session.browserTabId = '';
             ctx.session.browserTabAdopted = false;
+            ctx.session.browserTabPersist = false;
             persistSessions();
             return '已关闭浏览器标签页。';
         },

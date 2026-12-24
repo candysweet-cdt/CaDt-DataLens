@@ -28,7 +28,7 @@ import {normalizeFileUrlTarget} from '../ai-file-tools.ts';
 import {isLightWindowAction, type createLightWindowDomain} from '../ai-light-windows.ts';
 import {normalizeAppMessage} from '../../security/ai-app-message.ts';
 import {checkRequestBudget} from '../ai-image-policy.ts';
-import {resolveSessionBrowserTabId, resolveBrowserTabAdoption} from '../ai-browser-tools.ts';
+import {resolveSessionBrowserTabId, resolveBrowserTabAdoption, resolveBrowserTabPersist} from '../ai-browser-tools.ts';
 import type {ImageLimits} from '../ai-image-policy.ts';
 
 /** 宿主动作桥的返回：视觉 / 贴图两类后处理消费的字段 + 其余动作的透传载荷。 */
@@ -303,10 +303,13 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
             if (ctx && ctx.session && (action === 'open_browser_tab' || action === 'adopt_browser_tab' || action === 'close_browser_tab')) {
                 const nextId = resolveSessionBrowserTabId(action, params, result, ctx.session.browserTabId);
                 const nextAdopted = resolveBrowserTabAdoption(action, result, ctx.session.browserTabAdopted);
+                const nextPersist = resolveBrowserTabPersist(action, params, result, ctx.session.browserTabPersist);
                 const previous=ctx.session.browserTabId;
-                if (nextId !== ctx.session.browserTabId || nextAdopted !== ctx.session.browserTabAdopted) {
+                if (nextId !== ctx.session.browserTabId || nextAdopted !== ctx.session.browserTabAdopted
+                    || nextPersist !== (ctx.session.browserTabPersist === true)) {
                     ctx.session.browserTabId = nextId;
                     ctx.session.browserTabAdopted = nextAdopted;
+                    ctx.session.browserTabPersist = nextPersist;
                     deps.persistSessions();
                     // A pending receipt must never continue into an adopted tab.
                     for (const id of new Set([previous,nextAdopted?nextId:null])) {

@@ -78,6 +78,11 @@ func (h *Host) emit(event string, data any) {
 
 const browserMaxInstances = 4
 
+// browserReclaimGraceMs：满额淘汰的宽限期——最近这么久内被页面操作过（导航 / 求值 / 点击 /
+// 截图）的后台实例不淘汰。Go 侧不知道会话是否正在跑 AI 轮次（AI 默认在后台离屏实例上操作），
+// 宽限期就是它的替代保护：正在被 AI 使用的浏览器不会因为别的会话开了新浏览器被挤掉。
+const browserReclaimGraceMs int64 = 120_000
+
 // ProfileRoot 内嵌浏览器每个实例的 WebView2 用户数据根目录名（在应用数据目录下）。
 // 关掉标签页不会回收这些目录，「存储与清理」按它列出可清除的实例数据（见 storage_app.go）。
 const ProfileRoot = "BrowserSessions"

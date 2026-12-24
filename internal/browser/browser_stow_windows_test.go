@@ -87,7 +87,7 @@ func TestBrowserStowLifecycle(t *testing.T) {
 	defer func() { browserParentHWND = origParent }()
 
 	app := &Host{deps: Deps{VisibleProfileRoot: filepath.Join(t.TempDir(), "BrowserSessions")}}
-	if _, err := app.BrowserOpen(nil, "t-stow", "about:blank", "test"); err != nil {
+	if _, err := app.BrowserOpen(nil, "t-stow", "about:blank", "test", false); err != nil {
 		t.Fatalf("BrowserOpen: %v", err)
 	}
 	defer browserTestCloseProfile(t, app, "t-stow")
@@ -200,7 +200,7 @@ func TestBrowserRecoversPlacement(t *testing.T) {
 
 	app := &Host{deps: Deps{VisibleProfileRoot: filepath.Join(t.TempDir(), "BrowserSessions")}}
 	const id = "t-recover-placement"
-	if _, err := app.BrowserOpen(nil, id, "about:blank", "test"); err != nil {
+	if _, err := app.BrowserOpen(nil, id, "about:blank", "test", false); err != nil {
 		t.Fatal(err)
 	}
 	defer browserTestCloseProfile(t, app, id)

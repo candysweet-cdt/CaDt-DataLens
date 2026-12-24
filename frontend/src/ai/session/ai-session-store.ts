@@ -703,6 +703,8 @@ export function buildSessionMeta(session: any) {
         browserTabId: textOf(session && session.browserTabId),
         // 用户交给 AI 的标签（禁止 AI 关闭）：与 browserTabId 一起持久化
         browserTabAdopted: (session && session.browserTabAdopted) === true,
+        // 模型以 persist=true 建的会话浏览器（不占名额、不自动回收）：随会话持久化
+        browserTabPersist: (session && session.browserTabPersist) === true,
         // 本会话「AI 自己的浏览器标签页全部操作已授权」（含页面脚本）：随会话持久化
         browserBackgroundGrant: (session && session.browserBackgroundGrant) === true,
         round: Number(session && session.round) || 0,

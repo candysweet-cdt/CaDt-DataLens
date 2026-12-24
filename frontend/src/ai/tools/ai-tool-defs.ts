@@ -398,7 +398,7 @@ export const AI_TOOL_DEFS = {
                             detail: {type: 'string', description: 'Optional extra detail'},
                             options: {
                                 type: 'array',
-                                description: '2–8 options, each {label, description?, recommended?}; the panel always appends a "type your own" option. Omit options only for a genuinely open-ended question — a choice question without options leaves the user nothing to pick',
+                                description: '2–8 options, each {label, description?, recommended?}; the panel always appends a "type your own" option. Omit options (or pass []) only for a genuinely open-ended question — the panel then shows just a free-text input. A choice question without options leaves the user nothing to pick',
                                 items: {
                                     type: 'object',
                                     properties: {
@@ -822,7 +822,7 @@ export const AI_TOOL_DEFS = {
     },
     browser_navigate: {
         name: 'browser_navigate',
-        description: 'Open a URL in this session\'s browser. By default it creates a normal tab that runs in the background: the page keeps rendering (timers and animations do not pause) so navigation, clicks, scripts, and screenshots work even while the user is not looking at it. It is only moved into the content area on first creation when the content area is empty and the AI panel is showing this session, and it never steals focus afterwards. Set mode=background to create a tab-less background browser instead: it never appears in the tab bar, is not visible by default, but is listed in the AI panel\'s terminal chip, where the user can open it as a tab or close it. mode only applies when this session\'s browser is first created; an existing browser is reused. Supports http/https/about:blank/data: and local files (file://, under read permission: files inside the workspace open directly, while outside paths follow the same authorization chain as read_file). Returns the page title and status. For a one-off read of a JS-rendered page, prefer hidden_browser_read when it is available: it opens no browser.',
+        description: 'Open a URL in this session\'s browser. By default it creates a normal tab that runs in the background: the page keeps rendering (timers and animations do not pause) so navigation, clicks, scripts, and screenshots work even while the user is not looking at it. It is only moved into the content area on first creation when the content area is empty and the AI panel is showing this session, and it never steals focus afterwards. Set mode=background to create a tab-less background browser instead: it never appears in the tab bar, is not visible by default, but is listed in the AI panel\'s terminal chip, where the user can open it as a tab or close it. Set persist=true to make this session\'s browser persistent: it does not count toward the 4-browser cap and is not reclaimed automatically when the session goes idle — without it, once the session stops and has no running timers, scheduled tasks, queued messages or background jobs, the browser is reclaimed automatically (a later call recreates it, losing the page but keeping the login profile). mode and persist only apply when this session\'s browser is first created; an existing browser is reused. Supports http/https/about:blank/data: and local files (file://, under read permission: files inside the workspace open directly, while outside paths follow the same authorization chain as read_file). Returns the page title and status. For a one-off read of a JS-rendered page, prefer hidden_browser_read when it is available: it opens no browser.',
         parameters: {
             type: 'object',
             properties: {
@@ -831,6 +831,10 @@ export const AI_TOOL_DEFS = {
                     type: 'string',
                     enum: ['tab', 'background'],
                     description: 'tab (default): normal browser tab. background: tab-less background browser — not in the tab bar, not visible by default, still listed in the AI panel terminal chip. Only applies on first creation; an existing session browser is reused.',
+                },
+                persist: {
+                    type: 'boolean',
+                    description: 'true = persistent session browser: exempt from the 4-browser cap and from automatic reclamation when the session is idle with no timers / scheduled tasks / queued messages / background jobs. Default false. Only applies on first creation; an existing session browser is reused.',
                 },
             },
             required: ['url'],

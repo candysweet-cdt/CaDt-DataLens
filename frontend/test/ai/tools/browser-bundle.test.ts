@@ -211,13 +211,15 @@ test('navigate：只走项目 Web 规则，不被「网页抓取来源」开关�
     assert.deepEqual(calls.webTarget, [], '内嵌浏览器导航不该走联网来源开关（gateWebTarget）');
 });
 
-test('navigate：mode=background 透传给标签页创建（无标签后台实例）', async () => {
+test('navigate：mode=background / persist 透传给标签页创建', async () => {
     const {deps} = makeDeps();
     let seen: any = null;
     (deps.tabs as any).ensure = async (session, options) => { seen = options; return {id: 'tab-bg'}; };
     const h = createBrowserToolHandlers(deps);
     await h.browser_navigate({url: 'about:blank', mode: 'background'}, {session: {}});
-    assert.deepEqual(seen, {mode: 'background'});
+    assert.deepEqual(seen, {mode: 'background', persist: false});
+    await h.browser_navigate({url: 'about:blank', persist: true}, {session: {}});
+    assert.deepEqual(seen, {mode: 'tab', persist: true});
 });
 
 test('navigate：about:blank / file:// 不走项目 Web 规则', async () => {

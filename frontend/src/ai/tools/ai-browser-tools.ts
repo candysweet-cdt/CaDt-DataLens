@@ -249,6 +249,21 @@ export function resolveSessionBrowserTabId(action: unknown, params: unknown, res
     return current;
 }
 
+// 持久化标记（session.browserTabPersist）：模型显式 persist=true 创建的浏览器不占名额、
+// 不被自动回收；接管 / 关闭 / 普通新建一律回到非持久。
+//   · open_browser_tab 成功返回有效 id → params.persist === true；
+//   · adopt_browser_tab / close_browser_tab → false；
+//   · 其它动作 / 失败 → 保持原值。
+export function resolveBrowserTabPersist(action: unknown, params: unknown, result: unknown, currentPersist: unknown): boolean {
+    if (action === 'open_browser_tab') {
+        const id = (result as Dict | null)?.browserTab?.id;
+        if (typeof id !== 'string' || !id) return currentPersist === true;
+        return (params as Dict | null)?.persist === true;
+    }
+    if (action === 'adopt_browser_tab' || action === 'close_browser_tab') return false;
+    return currentPersist === true;
+}
+
 // 接管态（session.browserTabAdopted）归一：区分「用户交给 AI 的标签」与「会话自建标签」。
 // 接管态的标签禁止 AI 关闭（browser_close / close_browser_tab 双路径拦截），且随会话落盘。
 //   · adopt_browser_tab 拿到有效 id → true；

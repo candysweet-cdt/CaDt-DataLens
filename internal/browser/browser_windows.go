@@ -285,6 +285,29 @@ type browserInstance struct {
 	picking      bool
 	pickScriptID string
 	emit         func(event string, data interface{})
+	// persist：模型显式要求持久化的浏览器（工具参数 persist=true）——不占可见标签的
+	// browserMaxInstances 名额，也不会被满额淘汰。
+	persist bool
+	// attached：控件当前是否挂进内容区（宿主线程写、其它线程 atomic 读）。false = 后台
+	// 离屏态（stowed/detached），满额淘汰只动这种实例。
+	attached atomic.Bool
+	// lastUsedMs：最近一次页面操作（导航 / 求值 / 点击 / 截图）的 unix 毫秒，满额淘汰
+	// 按它挑最久未用的后台实例。BrowserState 这类探活不刷新它（否则 HUD 轮询会让
+	// 每个会话的浏览器永远「刚刚用过」）。
+	lastUsedMs atomic.Int64
+}
+
+// markUsed 记一次页面操作时间（满额淘汰的 LRU 依据）。
+func (i *browserInstance) markUsed() {
+	if i != nil {
+		i.lastUsedMs.Store(time.Now().UnixMilli())
+	}
+}
+
+// setPlace 更新控件的呈现状态，并同步跨线程可读的 attached 标记（只在宿主线程调用）。
+func (i *browserInstance) setPlace(place string) {
+	i.place = place
+	i.attached.Store(place == browserPlaceAttached)
 }
 
 func (i *browserInstance) logf(level, format string, args ...any) {
@@ -611,7 +634,49 @@ func browserCreateOnHost(inst *browserInstance, hwnd uintptr) error {
 
 // ---- App 绑定方法 ----
 
-func (h *Host) BrowserOpen(ctx context.Context, id, url, profileKey string) (map[string]string, error) {
+// browserVisibleCountLocked 当前占用可见标签名额的实例数（persist 实例不占名额）。
+func browserVisibleCountLocked() int {
+	n := 0
+	for _, inst := range browserInstances {
+		if inst != nil && !inst.persist {
+			n++
+		}
+	}
+	return n
+}
+
+// browserAttachedCountLocked 非持久实例里挂在内容区（attached）的个数。
+func browserAttachedCountLocked() int {
+	n := 0
+	for _, inst := range browserInstances {
+		if inst != nil && !inst.persist && inst.attached.Load() {
+			n++
+		}
+	}
+	return n
+}
+
+// browserReclaimVictimLocked 满额时挑一个可自动回收的后台实例：非持久、没挂进内容区
+// （stowed / detached）、且 lastUsedMs 距今不少于 browserReclaimGraceMs（宽限期内不淘汰：
+// 正在使用的后台实例留着）。最久未用的优先；一个都没有返回 nil。
+func browserReclaimVictimLocked(nowMs int64) *browserInstance {
+	var victim *browserInstance
+	for _, inst := range browserInstances {
+		if inst == nil || inst.persist || inst.attached.Load() {
+			continue
+		}
+		used := inst.lastUsedMs.Load()
+		if used > 0 && nowMs-used < browserReclaimGraceMs {
+			continue // 宽限期：刚被操作过（可能正在一轮 AI 里用着）
+		}
+		if victim == nil || used < victim.lastUsedMs.Load() {
+			victim = inst
+		}
+	}
+	return victim
+}
+
+func (h *Host) BrowserOpen(ctx context.Context, id, url, profileKey string, persist bool) (map[string]string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, fmt.Errorf("id 不能为空")
@@ -632,25 +697,52 @@ func (h *Host) BrowserOpen(ctx context.Context, id, url, profileKey string) (map
 	if strings.HasPrefix(strings.ToLower(id), hiddenIDPrefix) {
 		return nil, fmt.Errorf("实例 id 前缀 %s 保留给后台浏览器", hiddenIDPrefix)
 	}
-	browserMu.Lock()
-	if len(browserInstances) >= browserMaxInstances {
-		browserMu.Unlock()
-		return nil, fmt.Errorf("浏览器标签页最多同时 %d 个，请先关闭一些", browserMaxInstances)
-	}
-	if browserInstances[id] != nil {
-		browserMu.Unlock()
-		return nil, fmt.Errorf("浏览器标签页 %s 已存在", id)
-	}
-	// 不同 id 经目录字符清洗、截断、大小写折叠后也可能共享一份登录态。
-	for _, existing := range browserInstances {
-		if strings.EqualFold(sanitizeBrowserProfileKey(id+"_"+profileKey), sanitizeBrowserProfileKey(existing.id+"_"+existing.profileKey)) {
+	var inst *browserInstance
+	for {
+		browserMu.Lock()
+		// persist 实例不占名额：只有普通实例超限时才需要腾地方 / 拒绝。
+		if !persist && browserVisibleCountLocked() >= browserMaxInstances {
+			visible := browserVisibleCountLocked()
+			nowMs := time.Now().UnixMilli()
+			victim := browserReclaimVictimLocked(nowMs)
+			if victim == nil {
+				attached := browserAttachedCountLocked()
+				browserMu.Unlock()
+				if attached >= visible {
+					return nil, fmt.Errorf("浏览器标签页最多同时 %d 个（当前 %d 个都在内容区里打开着，没有可自动回收的后台实例）：请先关闭一个浏览器标签，或用 persist=true 创建不占名额的持久化浏览器", browserMaxInstances, visible)
+				}
+				return nil, fmt.Errorf("浏览器标签页最多同时 %d 个：后台的 %d 个实例最近 %d 秒内刚被使用过，暂不自动回收；请稍后再试，或关闭一个不需要的浏览器标签、用 persist=true 创建不占名额的持久化浏览器", browserMaxInstances, visible-attached, browserReclaimGraceMs/1000)
+			}
+			delete(browserInstances, victim.id)
+			browserMu.Unlock()
+			h.logf("INFO", "浏览器满额：自动回收最久未用的后台实例 browser-%s（闲置 %ds），为新实例 %s 腾名额",
+				victim.id, (nowMs-victim.lastUsedMs.Load())/1000, id)
+			_ = browserHostRun(func() { browserDestroyOnHost(victim) })
+			victim.emit("browser-closed", map[string]interface{}{"id": victim.id, "reason": "capacity"})
+			continue
+		}
+		if browserInstances[id] != nil {
+			browserMu.Unlock()
+			return nil, fmt.Errorf("浏览器标签页 %s 已存在", id)
+		}
+		// 不同 id 经目录字符清洗、截断、大小写折叠后也可能共享一份登录态。
+		collide := false
+		for _, existing := range browserInstances {
+			if strings.EqualFold(sanitizeBrowserProfileKey(id+"_"+profileKey), sanitizeBrowserProfileKey(existing.id+"_"+existing.profileKey)) {
+				collide = true
+				break
+			}
+		}
+		if collide {
 			browserMu.Unlock()
 			return nil, fmt.Errorf("浏览器分区已占用，请重新创建标签页")
 		}
+		inst = &browserInstance{deps: h.deps, id: id, profileKey: profileKey, url: url, emit: h.emit, persist: persist}
+		inst.markUsed()
+		browserInstances[id] = inst
+		browserMu.Unlock()
+		break
 	}
-	inst := &browserInstance{deps: h.deps, id: id, profileKey: profileKey, url: url, emit: h.emit}
-	browserInstances[id] = inst
-	browserMu.Unlock()
 
 	hwnd := h.parentFor(ctx)
 	if hwnd == 0 {
@@ -701,6 +793,7 @@ func (h *Host) BrowserNavigate(id string, url string) error {
 			taskErr = fmt.Errorf("浏览器标签页不存在或未就绪：%s", id)
 			return
 		}
+		inst.markUsed()
 		inst.loading = true
 		if taskErr = wvNavigate(inst.webview, url); taskErr != nil {
 			return
@@ -734,6 +827,7 @@ func (h *Host) BrowserGoBack(id string) error {
 			taskErr = browserWrapErr(id, nil)
 			return
 		}
+		inst.markUsed()
 		taskErr = wvGoBack(inst.webview)
 	})
 	if jobErr != nil {
@@ -750,6 +844,7 @@ func (h *Host) BrowserGoForward(id string) error {
 			taskErr = browserWrapErr(id, nil)
 			return
 		}
+		inst.markUsed()
 		taskErr = wvGoForward(inst.webview)
 	})
 	if jobErr != nil {
@@ -766,6 +861,7 @@ func (h *Host) BrowserReload(id string) error {
 			taskErr = browserWrapErr(id, nil)
 			return
 		}
+		inst.markUsed()
 		inst.loading = true
 		taskErr = wvReload(inst.webview)
 		if taskErr == nil {
@@ -814,6 +910,7 @@ func (h *Host) BrowserState(id string) (map[string]interface{}, error) {
 			// 呈现状态：attached=挂在当前内容区 / stowed=后台离屏渲染 / detached=隐藏。
 			// HUD「终端」弹层据此显示「后台运行 / 你正在查看」。
 			"place": inst.place, "visible": inst.visible,
+			"persist": inst.persist,
 			"pageEpoch": inst.ops.version(), "picking": inst.picking,
 			"batchEnabled": !inst.ops.disableBatch, "actionCursor": inst.ops.cursor,
 		}
@@ -834,6 +931,7 @@ func (h *Host) BrowserEval(id string, script string) (string, error) {
 			taskErr = browserWrapErr(id, nil)
 			return
 		}
+		inst.markUsed()
 		handler, taskErr = wvCallExecScriptStart(inst.webview, script)
 		if taskErr != nil {
 			return
@@ -870,6 +968,7 @@ func (h *Host) BrowserCaptureScreenshot(id string) (string, error) {
 			taskErr = browserWrapErr(id, nil)
 			return
 		}
+		inst.markUsed()
 		if inst.ops.capturing {
 			taskErr = fmt.Errorf("页面正在抓取")
 			return
@@ -1072,7 +1171,7 @@ func browserStowControl(inst *browserInstance, viewportWidth int, viewportHeight
 		_ = inst.chromium.Show()
 		inst.visible = true
 	}
-	inst.place = browserPlaceStowed
+	inst.setPlace(browserPlaceStowed)
 }
 
 // browserAttachControl 把控件挂进内容区（宿主线程调用）。
@@ -1090,7 +1189,7 @@ func browserAttachControl(inst *browserInstance, x int, y int, w int, h int, vie
 		_ = inst.chromium.Show()
 		inst.visible = true
 	}
-	inst.place = browserPlaceAttached
+	inst.setPlace(browserPlaceAttached)
 	browserRaiseControl(inst)
 	if resumed {
 		browserRepaintOnResume(inst, bounds)
@@ -1155,7 +1254,7 @@ func browserDetachControl(inst *browserInstance) {
 		_ = inst.chromium.Hide()
 		inst.visible = false
 	}
-	inst.place = browserPlaceDetached
+	inst.setPlace(browserPlaceDetached)
 }
 
 // BrowserStow 把标签页的原生控件停靠到父窗口客户区之外并保持 Show（页面继续渲染）。

@@ -305,7 +305,7 @@ func TestHiddenWinReadAndReuse(t *testing.T) {
 	if err := env.h.BrowserSetBounds("hidden-sess-a", 0, 0, 100, 100, 0, 0); err == nil {
 		t.Fatal("BrowserSetBounds 不应能摆位隐藏实例")
 	}
-	if _, err := env.h.BrowserOpen(nil, "hidden-x", "about:blank", "p"); err == nil {
+	if _, err := env.h.BrowserOpen(nil, "hidden-x", "about:blank", "p", false); err == nil {
 		t.Fatal("可见标签页不应能使用 hidden- 前缀")
 	}
 	// 同会话第二次调用复用实例（同一个浏览器主进程）

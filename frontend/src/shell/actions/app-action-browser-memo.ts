@@ -49,9 +49,10 @@ export function createAppBrowserMemoActions(deps: AppBrowserMemoDeps): Record<st
             const callerSessionId = String(ctx.callerSessionId || p.aiSessionId || '');
             // mode=background：建一个不占标签页的后台实例（AI 多步自动化用，不打扰用户标签栏）。
             // 只由 browser_navigate 在首次创建时下发；用户仍可在「终端」胶囊看到它并从那里打开查看。
+            const persist = p.persist === true;
             if (p.mode === 'background' && callerSessionId) {
                 await deps.releaseBackgroundBrowser(callerSessionId);
-                const opened = deps.openBackgroundBrowser(p.url || 'about:blank', p.profileKey || '');
+                const opened = deps.openBackgroundBrowser(p.url || 'about:blank', p.profileKey || '', persist);
                 if (opened && opened.browserOpenPromise) await opened.browserOpenPromise;
                 clearOtherAIBindings(callerSessionId, opened && opened.id);
                 return {browserTab: {id: opened.id, name: opened.name, url: opened.browserUrl}};
@@ -68,6 +69,7 @@ export function createAppBrowserMemoActions(deps: AppBrowserMemoDeps): Record<st
                 activate,
                 aiSessionId: p.aiSessionId || callerSessionId,
                 aiSessionTitle: p.aiSessionTitle || '',
+                persist,
             });
             clearOtherAIBindings(callerSessionId, doc && doc.id);
             // 必须等 Go 侧 WebView2 创建完成再返回：否则 AI 拿到 id 立刻 BrowserNavigate，

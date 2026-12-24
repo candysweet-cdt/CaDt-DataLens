@@ -9,7 +9,7 @@ import (
 	"fmt"
 )
 
-func (h *Host) BrowserOpen(ctx context.Context, id, url, profileKey string) (map[string]string, error) {
+func (h *Host) BrowserOpen(ctx context.Context, id, url, profileKey string, persist bool) (map[string]string, error) {
 	return nil, fmt.Errorf("当前平台不支持内嵌浏览器")
 }
 

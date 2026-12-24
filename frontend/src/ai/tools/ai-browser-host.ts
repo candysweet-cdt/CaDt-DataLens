@@ -178,7 +178,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
         return answer.cancelled ? '用户已停止生成，页面操作未执行。' : '用户拒绝了本次页面操作，未执行。';
     }
 
-    async function ensureBrowserTab(session: any, options?: {mode?: 'tab' | 'background'}) {
+    async function ensureBrowserTab(session: any, options?: {mode?: 'tab' | 'background'; persist?: boolean}) {
         if (!view) throw new Error('浏览器宿主不可用');
         if (session.browserTabId) {
             const boundId=session.browserTabId;
@@ -199,6 +199,9 @@ export function createBrowserHost(deps: BrowserHostDeps) {
             activate = !!(deps.autoShow && deps.autoShow.shouldShow(session.id));
         } catch (e) { activate = false; }
         const mode = options && options.mode === 'background' ? 'background' : 'tab';
+        // persist：模型显式要求的持久化浏览器（不占名额、不被自动回收）。只在首次创建生效；
+        // 已有会话浏览器时不会被「升级」，沿用创建时的选择。
+        const persist = !!(options && options.persist === true);
         const opened = await appActions.run('open_browser_tab', {
             url: 'about:blank',
             profileKey: 'sess-' + session.id,
@@ -208,11 +211,13 @@ export function createBrowserHost(deps: BrowserHostDeps) {
             mode,
             aiSessionId: session.id,
             aiSessionTitle: session.title || '',
+            persist,
         });
         session.browserTabId = opened && opened.browserTab ? opened.browserTab.id : '';
         if (!session.browserTabId) throw new Error('浏览器标签页创建失败');
         // 惰性重建的标签是会话自建的，不再是用户接管的标签（用户可能已手动关掉旧标签）
         session.browserTabAdopted = false;
+        session.browserTabPersist = persist;
         sessionPort.persist();
         return {id: session.browserTabId, state: null};
     }

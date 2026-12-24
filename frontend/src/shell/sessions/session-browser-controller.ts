@@ -12,6 +12,8 @@ export type SessionBrowserDoc = {
     browserAITakenOver?: boolean;
     browserBgMaterialized?: boolean;
     browserViewport?: {mode: string; width: number; height: number};
+    /** 持久化浏览器（工具参数 persist=true）：不占名额、不被自动回收。 */
+    browserKeep?: boolean;
 };
 type ActivePanel = {
     isOpen: () => boolean;
@@ -58,7 +60,7 @@ export function createSessionBrowserController(deps: SessionBrowserDeps) {
     // 否则一个会话先后建多个 mode=background 实例会留下看不见的孤儿实例。
     // 同一实例可快速收起、重新挂出、再次收起。每次登记都是独立凭据，
     // 异步探活只能操作发起探活时的那次登记，不能把刚挂出的标签又停靠掉。
-    const backgroundBrowserSessions = new Map<string, {sessionId: string}>();
+    const backgroundBrowserSessions = new Map<string, {sessionId: string; persist: boolean}>();
     function releaseBackgroundBrowserForSession(sessionId: string) {
         const sid = String(sessionId || '');
         if (!sid) return Promise.resolve();
@@ -73,7 +75,14 @@ export function createSessionBrowserController(deps: SessionBrowserDeps) {
         }
         return Promise.resolve();
     }
-    function openBackgroundBrowserTab(url: string, profileKey: string) {
+    // 自动回收（browser-idle-reaper）收走无标签的后台实例后清掉归属登记。
+    function forgetBackgroundBrowser(id: string) {
+        return backgroundBrowserSessions.delete(String(id || ''));
+    }
+    function isBackgroundBrowser(id: string) {
+        return backgroundBrowserSessions.has(String(id || ''));
+    }
+    function openBackgroundBrowserTab(url: string, profileKey: string, persist = false) {
         if (!backend.BrowserOpen) {
             deps.flash('当前环境不支持内嵌浏览器', true);
             throw new Error('当前环境不支持内嵌浏览器');
@@ -83,8 +92,8 @@ export function createSessionBrowserController(deps: SessionBrowserDeps) {
         const target = String(url || '').trim() || 'about:blank';
         const profile = String(profileKey || '').trim() || ('tab-' + id);
         const sessionMatch = /^sess-(.+)$/.exec(profile);
-        if (sessionMatch) backgroundBrowserSessions.set(id, {sessionId: sessionMatch[1]});
-        const promise = backend.BrowserOpen(id, target, profile).then((info) => ({
+        if (sessionMatch) backgroundBrowserSessions.set(id, {sessionId: sessionMatch[1], persist: !!persist});
+        const promise = backend.BrowserOpen(id, target, profile, !!persist).then((info) => ({
             id,
             url: (info && info.url) || target,
             title: (info && info.title) || '',
@@ -106,7 +115,7 @@ export function createSessionBrowserController(deps: SessionBrowserDeps) {
         const id = String((doc && doc.id) || '').trim();
         const sid = String((doc && doc.aiSessionId) || '').trim();
         if (!id || !sid) return false;
-        const registration = {sessionId: sid};
+        const registration = {sessionId: sid, persist: !!(doc && doc.browserKeep)};
         backgroundBrowserSessions.set(id, registration);
         // 停靠带 doc 的固定视口（与 editor-browser-tab 的 browserStowViewport 同口径）：
         // 只发 0x0 会让固定视口标签页的 media query 跟物理尺寸漂
@@ -170,7 +179,7 @@ export function createSessionBrowserController(deps: SessionBrowserDeps) {
 
     return {
         browserShouldAutoShow, openBackgroundBrowserTab, releaseBackgroundBrowserForSession,
-        stowAIBrowserTab, showBrowserTab, closeBrowserTabById,
+        stowAIBrowserTab, showBrowserTab, closeBrowserTabById, forgetBackgroundBrowser, isBackgroundBrowser,
     };
 }
 

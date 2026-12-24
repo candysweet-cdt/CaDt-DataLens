@@ -29,8 +29,11 @@ test('app_control 分支在 open/adopt/close 后同步会话标签页身份与�
     // 接管态同步：调 resolveBrowserTabAdoption 并写回 session.browserTabAdopted
     assert.match(panel, /resolveBrowserTabAdoption\(action,\s*result,\s*ctx\.session\.browserTabAdopted\)/);
     assert.match(panel, /ctx\.session\.browserTabAdopted\s*=\s*nextAdopted/);
-    // 且只在身份或接管态变化时落盘，避免每轮无谓写盘
-    assert.match(panel, /if\s*\(nextId\s*!==\s*ctx\.session\.browserTabId\s*\|\|\s*nextAdopted\s*!==\s*ctx\.session\.browserTabAdopted\)[\s\S]{0,160}persistSessions\(\)/);
+    // 持久化标记同步：调 resolveBrowserTabPersist 并写回 session.browserTabPersist
+    assert.match(panel, /resolveBrowserTabPersist\(action,\s*params,\s*result,\s*ctx\.session\.browserTabPersist\)/);
+    assert.match(panel, /ctx\.session\.browserTabPersist\s*=\s*nextPersist/);
+    // 且只在身份 / 接管态 / 持久化标记变化时落盘，避免每轮无谓写盘
+    assert.match(panel, /if\s*\(nextId\s*!==\s*ctx\.session\.browserTabId[\s\S]{0,420}persistSessions\(\)/);
 });
 
 test('同步接线覆盖 open / adopt / close 三个动作', () => {

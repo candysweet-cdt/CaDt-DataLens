@@ -60,7 +60,7 @@ func TestBrowserViewportEmulation(t *testing.T) {
 
 	app := &Host{deps: Deps{VisibleProfileRoot: filepath.Join(t.TempDir(), "BrowserSessions")}}
 	url := "data:text/html,<html><body style='margin:0'>viewport</body></html>"
-	if _, err := app.BrowserOpen(nil, "t-vp", url, "test"); err != nil {
+	if _, err := app.BrowserOpen(nil, "t-vp", url, "test", false); err != nil {
 		t.Fatalf("BrowserOpen: %v", err)
 	}
 	defer app.BrowserClose("t-vp")

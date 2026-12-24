@@ -118,6 +118,9 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
     browserSeq += 1;
     const aiSessionId = opts && opts.aiSessionId ? String(opts.aiSessionId) : '';
     const aiSessionTitle = opts && opts.aiSessionTitle ? String(opts.aiSessionTitle) : '';
+    // 模型显式要求的持久化浏览器（工具参数 persist=true）：Go 侧不计入可见标签名额、
+    // 满额时也不会被淘汰；前端自动回收同样跳过它（见 shell/sessions/browser-idle-reaper.ts）。
+    const browserKeep = !!(opts && opts.persist);
     // activate === false：AI 在自己标签页里后台操作——照常建标签页但不抢内容区焦点。
     // 是否首次就切前台由调用方（AI 宿主）按「内容区空 && 面板正看着本会话」判断一次。
     const activate = !opts || opts.activate !== false;
@@ -131,6 +134,7 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
         extra: {
             // 个人浏览器（持久 profile）标记：新建标签页永远是隔离会话，两者语义不同
             browserPersist: personal,
+            browserKeep,
             browserUrl: target,
             browserProfile: personal ? 'user' : (profileKey || ''),
             // 绑定的 AI 会话（地址栏【AI】胶囊点击跳回；空串 = 用户自己开的普通标签页）
@@ -184,7 +188,7 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
     // 之前完全 fire-and-forget，AI 拿到 id 立刻 BrowserNavigate——两个绑定调用在 Go 侧
     // 并发排队，导航任务先到就命中「不存在或未就绪」守卫，模型只能重试一次白烧 token。
     // 约定：promise resolve ⇒ Go 侧 BrowserOpen 已返回、webview 已就绪。
-    const runOpen = (retryLeft: any) => deps.backend.BrowserOpen(doc.id, target, profileForOpen).then(onOpened).catch((e: any) => {
+    const runOpen = (retryLeft: any) => deps.backend.BrowserOpen(doc.id, target, profileForOpen, browserKeep).then(onOpened).catch((e: any) => {
         if (doc.browserPersist && retryLeft > 0 && deps.docs.includes(doc)) {
             return new Promise((resolve: any) => setTimeout(resolve, 800)).then(() => runOpen(retryLeft - 1));
         }

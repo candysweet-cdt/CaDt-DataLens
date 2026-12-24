@@ -55,7 +55,7 @@ func TestBrowserInitScriptRegisterAndRemove(t *testing.T) {
 	defer func() { browserParentHWND = origParent }()
 
 	app := &Host{deps: Deps{VisibleProfileRoot: filepath.Join(t.TempDir(), "BrowserSessions")}}
-	if _, err := app.BrowserOpen(nil, "t-pick-script", "about:blank", "test"); err != nil {
+	if _, err := app.BrowserOpen(nil, "t-pick-script", "about:blank", "test", false); err != nil {
 		t.Fatalf("BrowserOpen: %v", err)
 	}
 	defer app.BrowserClose("t-pick-script")
