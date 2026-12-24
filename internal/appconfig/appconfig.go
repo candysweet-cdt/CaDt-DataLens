@@ -35,6 +35,18 @@ type Config struct {
 	// Capture 是屏幕截图设置（config.json 的 capture 段）。取值合法性归 internal/screencap：
 	// 本包只管磁盘形状；nil = 还没有这一段，引擎按默认值处理。
 	Capture *Capture `json:"capture,omitempty"`
+	// GlobalHotkeys 是进程级全局快捷键设置（config.json 的 globalHotkeys 段）。
+	// 取值合法性归 internal/hotkeys：本包只管磁盘形状；nil = 全用默认键且启用。
+	GlobalHotkeys *GlobalHotkeys `json:"globalHotkeys,omitempty"`
+}
+
+// GlobalHotkeys 是 config.json 里 `globalHotkeys` 一项的原始形状。
+// 键名与 internal/hotkeys.Settings 的语义对应，由该包的测试钉住：
+//   - Enabled 为 nil = 未写，按开启处理；显式 false 才是关闭总开关；
+//   - Bindings 里缺某个动作 = 用默认键；显式空串 = 用户清除了该动作的快捷键。
+type GlobalHotkeys struct {
+	Enabled  *bool             `json:"enabled,omitempty"`
+	Bindings map[string]string `json:"bindings,omitempty"`
 }
 
 // Capture 是 config.json 里 `capture` 一项的原始形状。键名与 screencap.Settings 一一对应，
@@ -181,6 +193,8 @@ func readConfig() (Config, error) {
 	// 截图设置原样透传（取值合法性归 internal/screencap 判）；设置页任何一次「读回再写回」
 	// 都不能把用户手写的 capture 段静默抹掉。
 	cfg.Capture = stored.Capture
+	// 全局快捷键设置同样原样透传（语义归 internal/hotkeys 判）。
+	cfg.GlobalHotkeys = stored.GlobalHotkeys
 	return cfg, nil
 }
 

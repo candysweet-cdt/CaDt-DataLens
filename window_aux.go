@@ -39,6 +39,7 @@ import (
 	"datalens/internal/aiconfig"
 	"datalens/internal/aimemory"
 	"datalens/internal/appconfig"
+	"datalens/internal/hotkeys"
 	"datalens/internal/launchargs"
 	"datalens/internal/lightedit"
 	"datalens/internal/screencap"
@@ -1532,91 +1533,48 @@ func (a *App) settingsMemoryTarget(ctx context.Context, generation string) (aime
 
 // ---- 全局热键 ----
 
-// registerGlobalHotkeys 注册全局热键（v3 GlobalShortcutManager，Windows 走 RegisterHotKey）。
-// Run 之前注册的项由 v3 排队，消息循环起来后生效；退出时 v3 的 cleanup 会 UnregisterAll。
-//
-// 组合键被别的程序占用时注册必然失败，代码抢不回来——能做的是**别让它静默失效**：
-// 启动瞬间的冲突多半是瞬时的（上一个实例刚退出 / 系统助手正好在抢），1.5s 后重试一次，
-// 仍失败才给一条系统通知，用户至少知道「按了没反应」不是程序坏了（实机走查：
-// 两条热键长期被占，用户只能在启动日志里看到 ERROR）。
+// registerGlobalHotkeys 启动时把配置里的全局热键登记到系统（v3 GlobalShortcutManager，
+// Windows 走 RegisterHotKey）。启动流程早期 v3 还在收集 pending，Register 只是排队、恒返回 nil；
+// 真正的系统登记在紧接着的 flushPending 里发生，失败不会回传给这里——所以另起 verifyGlobalHotkeys
+// 延迟核对（见该函数）。
 func (a *App) registerGlobalHotkeys() {
-	if wailsApp == nil || wailsApp.GlobalShortcut == nil {
+	if a.globalHotkeys == nil {
 		return
 	}
-	hotkeys := []globalHotkey{
-		{accel: hotkeyAIFloat, desc: "AI 浮窗", fn: func() { a.ensureFloatWindow() }},
-		{accel: hotkeyTerminal, desc: "主窗口终端面板", fn: a.focusPrimaryTerminal},
-		{accel: hotkeyDebug, desc: "调试控制台", fn: func() { a.ensureDebugWindow() }},
-	}
-	// 屏幕截图热键（可经 config.json 的 capture 段改键 / 关闭）。
-	if a.screenCap.Enabled() {
-		hotkeys = append(hotkeys, globalHotkey{accel: a.screenCap.Hotkey(), desc: "屏幕截图", fn: a.startScreenCapture})
-	}
-	defer a.verifyCaptureHotkey() // 登记时的返回值说明不了截图热键的真实状态，见该函数注释
-	var mu sync.Mutex
-	register := func(accel, desc string, fn func()) bool {
-		if err := wailsApp.GlobalShortcut.Register(accel, fn); err != nil {
-			writeAppLog("warn", "全局热键注册失败 %s（%s）：%v", accel, desc, err)
-			return false
-		}
-		writeAppLog("info", "全局热键：%s → %s", accel, desc)
-		return true
-	}
-	var pending []int
-	for idx, hk := range hotkeys {
-		if !register(hk.accel, hk.desc, hk.fn) {
-			pending = append(pending, idx)
-		}
-	}
-	if len(pending) == 0 {
-		return
-	}
-	mu.Lock()
-	time.AfterFunc(1500*time.Millisecond, func() {
-		var still []string
-		stillPending := []int{}
-		for _, idx := range pending {
-			hk := hotkeys[idx]
-			if !register(hk.accel, hk.desc, hk.fn) {
-				stillPending = append(stillPending, idx)
-				still = append(still, hk.accel+"（"+hk.desc+"）")
-			}
-		}
-		if len(still) == 0 || a.Notifier == nil {
-			return
-		}
-		_ = a.Notifier.NotifySystemToast("全局热键不可用",
-			strings.Join(still, "、")+" 已被其他程序占用，请改用托盘菜单或任务栏入口；结束占用方后重启本程序可恢复。", "", false)
-	})
-	mu.Unlock()
+	a.globalHotkeys.Startup()
+	time.AfterFunc(globalHotkeyCheckDelay, a.verifyGlobalHotkeys)
 }
 
-// captureHotkeyRegistered 报告截图热键此刻是否真的注册在系统上：问 Wails 的实时登记表，不看登记
-// 那一刻的返回值。没开启截图（或不支持的平台）为假。
+// verifyGlobalHotkeys 启动后核对一次全部全局热键的真实登记状态。组合键被别的程序占用时，
+// 系统登记必然失败、代码抢不回来——能做的只有别让它静默失效：记日志 + 一条系统通知，
+// 用户至少知道「按了没反应」不是程序坏了；设置页里也能看到并改绑（设置 → 快捷键）。
+func (a *App) verifyGlobalHotkeys() {
+	// 正在退出（Wails 收尾时 UnregisterAll 会让登记表变空）不算数。
+	if a.globalHotkeys == nil || a.quitRequested.Load() || a.teardownDone.Load() || systemShuttingDown() {
+		return
+	}
+	failed := a.globalHotkeys.Verify()
+	if len(failed) == 0 {
+		return
+	}
+	parts := make([]string, 0, len(failed))
+	for _, f := range failed {
+		writeAppLog("warn", "全局热键 %s（%s）未能注册：%s", f.Accel, f.Label, f.Reason)
+		parts = append(parts, f.Accel+"（"+f.Label+"）")
+	}
+	if a.Notifier != nil {
+		_ = a.Notifier.NotifySystemToast("全局快捷键不可用",
+			strings.Join(parts, "、")+" 未能注册（可能已被其他程序占用，或与应用内其它动作重复），可在 设置 → 快捷键 的「全局快捷键」中更换。", "", false)
+	}
+}
+
+// captureHotkeyRegistered 报告截图热键此刻是否真的注册在系统上：问热键引擎的实时登记表
+// （不看登记那一刻的返回值）。没绑定截图热键（或不支持的平台）为假。
 func (a *App) captureHotkeyRegistered() bool {
-	if wailsApp == nil || wailsApp.GlobalShortcut == nil || a.screenCap == nil || !a.screenCap.Enabled() {
+	if a.screenCap == nil || a.globalHotkeys == nil {
 		return false
 	}
-	return wailsApp.GlobalShortcut.IsRegistered(a.screenCap.Hotkey())
-}
-
-// verifyCaptureHotkey 启动后核对一次截图热键的真实登记状态。热键在应用运行前登记，那时 Register
-// 只把绑定排进 Wails 的待处理队列（恒返回 nil），被别的程序占用要到启动流程里才暴露——所以
-// 登记时的失败清单永远是空的，上一段的重试与提示对截图热键并不生效。P0 没有设置页，这条
-// 通知是用户唯一能知道「按键为什么没反应」的渠道。
-func (a *App) verifyCaptureHotkey() {
-	time.AfterFunc(captureHotkeyCheckDelay, func() {
-		// 没开截图、或正在退出（Wails 收尾时 UnregisterAll 会让登记表变空）都不算数。
-		if a.screenCap == nil || !a.screenCap.Enabled() || a.quitRequested.Load() || a.teardownDone.Load() || systemShuttingDown() {
-			return
-		}
-		if a.captureHotkeyRegistered() {
-			return
-		}
-		hotkey := a.screenCap.Hotkey()
-		writeAppLog("warn", "截图热键 %s 未能注册（多半已被其他程序占用）", hotkey)
-		a.notifyCapture("截图热键不可用", hotkey+" 已被其他程序占用，屏幕截图暂时无法用热键唤起；可在 config.json 的 capture 段换一个热键后重启。")
-	})
+	return a.globalHotkeys.Registered(hotkeys.ActionCapture)
 }
 
 // focusPrimaryTerminal 把主窗口带到前台并打开终端面板；没有主窗口（浮窗/终端独立
@@ -1638,24 +1596,112 @@ func (a *App) focusPrimaryTerminal() {
 // 逐屏窗口能像素对齐），所以下面说的都是「一套遮罩」而不是「一扇」。方案与取舍见
 // docs/unfinished-plans/screen-capture.md。
 
-// 本应用其余全局热键：热键登记表与截图热键的撞车检查共用同一份常量。
+// 全局热键与截图宿主的常量。
 const (
-	hotkeyAIFloat  = "Ctrl+Alt+A"
-	hotkeyTerminal = "Ctrl+Alt+T"
-	hotkeyDebug    = "Ctrl+Alt+D"
-
 	// captureShowWait 是「等全部遮罩把冻结帧画好」的上限：某扇窗的页面起不来（渲染进程崩溃、
 	// 导航卡死）时不能让这一轮永远悬着——到点收起并提示。
 	captureShowWait = 12 * time.Second
-	// captureHotkeyCheckDelay 是启动后核对截图热键真实登记状态的延时：要晚于 Wails 启动流程里
+	// globalHotkeyCheckDelay 是启动后核对全局热键真实登记状态的延时：要晚于 Wails 启动流程里
 	// 给待处理热键做系统登记的那一步（ServiceStartup 之后紧接着，毫秒级）。
-	captureHotkeyCheckDelay = 1500 * time.Millisecond
+	globalHotkeyCheckDelay = 1500 * time.Millisecond
 )
 
-// globalHotkey 是一条全局热键的登记项。
-type globalHotkey struct {
-	accel, desc string
-	fn          func()
+// globalHotkeySettings 读 config.json 的 globalHotkeys 与 capture 段并合成统一配置：
+// 截图热键仍落在 capture 段（既有用户配置与 screencap 引擎共用），其余动作落在
+// globalHotkeys.bindings。缺省 = 总开关开启、各动作用默认键。
+func globalHotkeySettings() hotkeys.Settings {
+	settings := hotkeys.Settings{Enabled: true, Bindings: map[string]string{}}
+	cfg := appconfig.Read()
+	if gh := cfg.GlobalHotkeys; gh != nil {
+		if gh.Enabled != nil {
+			settings.Enabled = *gh.Enabled
+		}
+		for id, accel := range gh.Bindings {
+			settings.Bindings[id] = accel
+		}
+	}
+	captureEnabled := true
+	captureHotkey := ""
+	if c := cfg.Capture; c != nil {
+		if c.Enabled != nil {
+			captureEnabled = *c.Enabled
+		}
+		captureHotkey = c.Hotkey
+	}
+	if !captureEnabled {
+		settings.Bindings[hotkeys.ActionCapture] = ""
+	} else if strings.TrimSpace(captureHotkey) != "" {
+		settings.Bindings[hotkeys.ActionCapture] = captureHotkey
+	}
+	return settings
+}
+
+// saveGlobalHotkeySettings 把统一配置写回 config.json：截图动作回写 capture 段，
+// 其余动作写 globalHotkeys.bindings；不动 capture 的保存目录 / 保存后复制等其它字段。
+func saveGlobalHotkeySettings(settings hotkeys.Settings) error {
+	return appconfig.Update(func(c *appconfig.Config) {
+		enabled := settings.Enabled
+		bindings := map[string]string{}
+		for id, accel := range settings.Bindings {
+			if id == hotkeys.ActionCapture {
+				continue
+			}
+			bindings[id] = accel
+		}
+		c.GlobalHotkeys = &appconfig.GlobalHotkeys{Enabled: &enabled, Bindings: bindings}
+
+		captureAccel, captureSet := settings.Bindings[hotkeys.ActionCapture]
+		if !captureSet {
+			// 恢复默认会清空 map：缺项表示用默认键，不是「清除」。
+			captureAccel = hotkeys.DefaultAccel(hotkeys.ActionCapture)
+		}
+		if c.Capture == nil {
+			c.Capture = &appconfig.Capture{}
+		}
+		if strings.TrimSpace(captureAccel) == "" {
+			off := false
+			c.Capture.Enabled = &off
+			c.Capture.Hotkey = ""
+			return
+		}
+		on := true
+		c.Capture.Enabled = &on
+		c.Capture.Hotkey = hotkeys.NormalizeAccel(captureAccel)
+	})
+}
+
+// toggleMainWindows 全局热键「显示 / 隐藏主窗口」：有可见主窗口就全部隐藏并挂托盘，
+// 否则把主窗口找回前台；一个主窗口都没有时新开一个。
+func (a *App) toggleMainWindows() {
+	var mains []*windowState
+	showing := false
+	for _, st := range a.winReg.List() {
+		if st.Startup().Mode != windowModeMain {
+			continue
+		}
+		w := st.Window()
+		if w == nil {
+			continue
+		}
+		mains = append(mains, st)
+		if w.IsVisible() && !w.IsMinimised() {
+			showing = true
+		}
+	}
+	if len(mains) == 0 {
+		a.openMainWindow(windowSpec{Name: "main"})
+		return
+	}
+	if showing {
+		for _, st := range mains {
+			if w := st.Window(); w != nil && w.IsVisible() {
+				w.Hide()
+			}
+		}
+		a.showTray()
+		return
+	}
+	a.restoreFromTray()
 }
 
 // captureKeeper 是截图宿主的运行态，随 App 走。
@@ -1669,16 +1715,33 @@ type captureKeeper struct {
 	idle      *time.Timer // 空闲销毁计时
 }
 
-// captureSettings 读 config.json 的 capture 段并归一；与本应用其它全局热键撞车的键回落默认。
-func captureSettings() screencap.Settings {
-	settings := screencap.DefaultSettings()
-	if c := appconfig.Read().Capture; c != nil {
-		settings = screencap.Settings{
-			Enabled: c.Enabled == nil || *c.Enabled, // 没写 enabled = 开启
-			Hotkey:  c.Hotkey, SaveDir: c.SaveDir, CopyOnSave: c.CopyOnSave,
-		}
+// actionAvailable 是全局热键动作的平台门：目前唯一受平台限制的是截图
+// （非 Windows 没有 screencap 平台实现；热键注册了按下去也没反应）。
+// 同一份实现既注入 hotkeys 引擎（app_core.go 的 ActionAvailable），也给 captureSettings 用。
+func actionAvailable(actionID string) bool {
+	if actionID == hotkeys.ActionCapture {
+		return screencap.NativePlatform() != nil
 	}
-	return screencap.NormalizeSettings(settings, hotkeyAIFloat, hotkeyTerminal, hotkeyDebug)
+	return true
+}
+
+// captureSettings 给截图引擎的视图：保存 / 复制设置读 capture 段，热键与开关读统一配置。
+// 截图热键被清除（或总开关关闭 / 当前平台不可用）时 Enabled 为假，引擎不再把它登记到系统。
+func captureSettings() screencap.Settings {
+	raw := screencap.DefaultSettings()
+	if c := appconfig.Read().Capture; c != nil {
+		raw.SaveDir = c.SaveDir
+		raw.CopyOnSave = c.CopyOnSave
+	}
+	settings := screencap.NormalizeSettings(raw)
+	unified := globalHotkeySettings()
+	accel := ""
+	if actionAvailable(hotkeys.ActionCapture) {
+		accel = hotkeys.Binding(unified, hotkeys.ActionCapture)
+	}
+	settings.Hotkey = accel
+	settings.Enabled = accel != "" && unified.Enabled
+	return settings
 }
 
 // isCaptureOverlay 判定一个原生窗口句柄是不是截图遮罩：选区的自动识别要跳过遮罩自己，
@@ -1719,6 +1782,7 @@ func (a *App) startScreenCapture() {
 	// 必须在动轮次之前判——连按时第二下会改掉 seq，再被 Begin 的 ErrBusy 把 awaiting 清掉，
 	// 等于把第一下的看护关了；之后某扇页面起不来就永远悬着，热键与菜单从此只报 ErrBusy。
 	if !a.screenCap.Idle() || !a.capture.awaiting.CompareAndSwap(false, true) {
+		writeAppLog("info", "截图触发被忽略：上一轮仍在进行或遮罩尚未显示")
 		return
 	}
 	a.stopCaptureIdle()

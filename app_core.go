@@ -53,6 +53,7 @@ import (
 	"datalens/internal/fsops"
 	"datalens/internal/gitguard"
 	"datalens/internal/gitinfo"
+	"datalens/internal/hotkeys"
 	"datalens/internal/httpclient"
 	"datalens/internal/imageinfo"
 	"datalens/internal/integration"
@@ -99,7 +100,7 @@ import (
 	"datalens/internal/workspaceprofile"
 )
 
-const appVersion = "v1.4.5"
+const appVersion = "v1.4.8"
 
 // 绑定承载类型的别名：App 匿名嵌入后，包内 Service 的导出方法自动进 *App
 // 方法集（v3 的绑定面即方法集），前端 FQN 仍是 main.App.<Method>。
@@ -120,6 +121,7 @@ type (
 	shellexecService     = shellexec.Service
 	clipboardService     = clipboard.Service
 	screencapService     = screencap.Service
+	hotkeysService       = hotkeys.Service
 
 	aiArtifactService    = aiartifact.Service
 	aiBackingService     = aibacking.Service
@@ -204,6 +206,7 @@ type App struct {
 	shellexecService                               // 资源管理器定位 / 默认应用打开（internal/shellexec），提升方法即 ShowInFolder / OpenWithDefaultApp 绑定
 	clipboardService                               // 系统剪贴板图片与文件列表（internal/clipboard），提升方法即 GetClipboardImage / CopyFilesToClipboard / ReadClipboardFiles 绑定
 	*screencapService                              // 屏幕截图绑定面（internal/screencap），提升方法即 ScreenCapture* / GetScreenCaptureSettings 绑定
+	*hotkeysService                                // 全局快捷键绑定面（internal/hotkeys），提升方法即 GlobalHotkey* 绑定
 	*aiArtifactService                             // AI 工具结果大对象落盘区（internal/aiartifact）
 	*aiBackingService                              // 会话沙盒工作区（internal/aibacking）
 	*aiCatalogService                              // 模型配置表（internal/aicatalog）
@@ -254,6 +257,9 @@ type App struct {
 	// 绑定面在上方嵌入的 *screencapService。
 	screenCap *screencap.Engine
 	capture   captureKeeper // 截图宿主运行态：热键注册结果、本轮是否在等遮罩画好、空闲销毁计时
+	// 全局快捷键（internal/hotkeys）：引擎不嵌入——注册编排不产生 Wails 绑定，
+	// 绑定面在上方嵌入的 *hotkeysService。
+	globalHotkeys *hotkeys.Manager
 
 	notifyDeps    notify.Deps             // 系统通知依赖（启动登记在 startup 用）
 	resources     *watch.ResourceWatcher  // 资源目录监听（memo / ai-session 共用）
@@ -641,13 +647,56 @@ func NewApp() *App {
 				emitWindowEventTo(st.Window(), "capture-frame", info)
 			}
 		},
+		EmitOwner: func(info screencap.CaptureOwnerInfo) {
+			// 选区持有权变化（先起手屏锁定）：广播给全部遮罩窗，其余屏据此转被动。
+			emitAppEvent("capture-owner", info)
+		},
 		ClipboardWriteImage: clipboard.SetImage,
 		SaveDialog: func(ctx context.Context, defaultName string) (string, error) {
 			return a.ShowSaveFileDialog(ctx, "保存截图", defaultName, "*.png")
 		},
-		SessionEnded:    a.captureSessionEnded,
-		OverlaysReady:   a.captureOverlaysReady,
+		SessionEnded:  a.captureSessionEnded,
+		OverlaysReady: a.captureOverlaysReady,
+		FrameFailed: func(reason string) {
+			writeAppLog("warn", "screencap: %s", reason)
+			a.notifyCapture("截图失败", reason)
+		},
 		IsOverlayWindow: a.isCaptureOverlay,
+	})
+	// 全局快捷键引擎：动作回调、系统注册与配置读写全走注入；启动时在 startup 里登记。
+	a.hotkeysService, a.globalHotkeys = hotkeys.New(hotkeys.Deps{
+		Logf:      writeAppLog,
+		Supported: func() bool { return wailsApp != nil && wailsApp.GlobalShortcut != nil },
+		Load:      globalHotkeySettings,
+		Save:      saveGlobalHotkeySettings,
+		Register: func(accel string, fn func()) error {
+			if wailsApp == nil || wailsApp.GlobalShortcut == nil {
+				return errors.New("全局快捷键管理器不可用")
+			}
+			return wailsApp.GlobalShortcut.Register(accel, fn)
+		},
+		Unregister: func(accel string) error {
+			if wailsApp == nil || wailsApp.GlobalShortcut == nil {
+				return nil
+			}
+			return wailsApp.GlobalShortcut.Unregister(accel)
+		},
+		IsRegistered: func(accel string) bool {
+			return wailsApp != nil && wailsApp.GlobalShortcut != nil && wailsApp.GlobalShortcut.IsRegistered(accel)
+		},
+		Handlers: map[string]func(){
+			hotkeys.ActionMainWindow: a.toggleMainWindows,
+			hotkeys.ActionAIFloat:    func() { a.ensureFloatWindow() },
+			hotkeys.ActionTerminal:   a.focusPrimaryTerminal,
+			hotkeys.ActionDebug:      func() { a.ensureDebugWindow() },
+			hotkeys.ActionCapture:    a.startScreenCapture,
+		},
+		// 平台门：截图动作在非 Windows 不可用（没有 screencap 平台实现），
+		// 热键不注册、设置页该行标「当前平台不支持」、设键被拒（见 window_aux.go 的 actionAvailable）。
+		ActionAvailable: actionAvailable,
+		OnChange: func(view *hotkeys.HotkeyView) {
+			emitAppEvent("global-hotkeys-changed", view)
+		},
 	})
 	return a
 }

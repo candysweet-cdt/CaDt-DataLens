@@ -42,6 +42,7 @@ var goLeafPackages = map[string]bool{
 	"chardec":      true, // GBK/GB18030 编解码
 	"configdiag":   true, // 配置诊断报告与覆盖计算
 	"executil":     true, // 防黑窗 / 杀进程树
+	"keyaccel":     true, // 全局热键加速器写法归一（screencap 与 hotkeys 共用）
 	"pathkey":      true, // 路径比对键（windowreg / cognition 共用）
 	"procctl":      true, // 进程取消表
 	"redact":       true, // 敏感串脱敏
@@ -61,7 +62,7 @@ var goLeafPackages = map[string]bool{
 // aipermissions / sessionlock；管家复用 aitransport 的流、模型与工具协议。
 var goEnginePackages = map[string]bool{
 	"remoteworkspace": true, // 远程只读协议的有状态合成引擎（默认关闭；无 App/监听绑定）
-	"activity": true, "agentcli": true, "aiartifact": true, "aibacking": true, "aicatalog": true, "presetcatalog": true,
+	"activity":        true, "agentcli": true, "aiartifact": true, "aibacking": true, "aicatalog": true, "presetcatalog": true,
 	"aichat": true, "aiconfig": true, "aigen": true, "aigroups": true,
 	"aiimagepolicy": true, "aimemory": true, "aipermissions": true, "aischedule": true,
 	"aitimer": true, "aitransport": true, "aiusage": true, "aiworklog": true,
@@ -70,6 +71,7 @@ var goEnginePackages = map[string]bool{
 	"crashrecovery": true, "dbclient": true, "debugconsole": true, "desktopmcp": true,
 	"dpapi": true, "envvars": true, "eventowner": true, "filehash": true,
 	"fileio": true, "fsops": true, "gitguard": true, "gitinfo": true, "httpclient": true,
+	"hotkeys":      true, // 进程级全局快捷键引擎（配置归一、注册状态机、设置视图）
 	"imageinfo":    true,
 	"installercli": true, "integration": true, "isolation": true, "launchargs": true, "lightedit": true, "mavenproject": true,
 	"mcp": true, "mcpbridge": true, "mcpauth": true, "mcpregistry": true, "mcpsamples": true, "mcpserver": true, "memo": true, "netguard": true,

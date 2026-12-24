@@ -25,6 +25,8 @@ export const EVENT_SCOPES = Object.freeze({
     'schedules-changed': 'app',
     'mcp-tools-changed': 'app',
     'mcp-status-changed': 'app',
+    // AI 配置变更广播（跨窗口同步）：写盘成功后只发事件名，接收方各自读盘对齐内存与 CAS 基线。
+    'ai-config-changed': 'app',
     // 设置变更广播（多窗口）：任一窗口改设置后发全量快照，其他窗口原地合并内存副本并重绘。
     // app 级不按 sender 过滤——发出的窗口自己也收，接收方按值比较，无变化即跳过（幂等）。
     'settings-changed': 'app',
@@ -53,6 +55,12 @@ export const EVENT_SCOPES = Object.freeze({
     // 帧字节走资产路由不进事件；记 app 档是因为只读窗口套件的事件桥不按 sender 过滤，
     // 页面按载荷里的 target 自校验、只认发给自己的那一条。
     'capture-frame': 'app',
+    // 屏幕截图：全局只允许一个选区（先起手屏锁定）。Go 在持有权变化时广播 {sessionId, owner}，
+    // 其余遮罩页据此转被动（整屏压暗、不再起选区 / 标注）；owner 为空表示无人持有。
+    'capture-owner': 'app',
+    // 全局快捷键配置变更（Go 侧 internal/hotkeys 的 OnChange）：payload 是最新 View；
+    // 所有窗口的设置页收到后直接重绘该卡片，保持多窗口看到同一份绑定与注册状态。
+    'global-hotkeys-changed': 'app',
 
     // 工作区 / 资源
     'workspace-changed': 'workspace',
@@ -115,6 +123,7 @@ export const EVENT_SCOPES = Object.freeze({
     'browser-pick': 'owned',
     'browser-title': 'owned',
     'browser-error': 'owned',
+    'browser-closed': 'owned',
     'reading-search-progress': 'owned',
 });
 

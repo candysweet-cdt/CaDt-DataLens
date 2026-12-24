@@ -87,6 +87,14 @@ const STRUCT_INTERFACES = {
         ['supported', 'boolean'], ['enabled', 'boolean'], ['hotkey', 'string'], ['hotkeyRegistered', 'boolean'],
         ['saveDir', 'string'], ['copyOnSave', 'boolean'], ['defaultSaveDir', 'string'],
     ],
+    // internal/hotkeys（全局快捷键，设置 → 快捷键）：视图与条目字段全是基础类型。
+    HotkeyView: [
+        ['enabled', 'boolean'], ['supported', 'boolean'], ['items', 'HotkeyItem[]'],
+    ],
+    HotkeyItem: [
+        ['id', 'string'], ['label', 'string'], ['desc?', 'string'], ['defaultAccel', 'string'],
+        ['accel', 'string'], ['registered', 'boolean'], ['error?', 'string'],
+    ],
 };
 
 // 只在仓库根生效的跳过表：interior 目录一律要扫（internal/plugins 里就有绑定方法，

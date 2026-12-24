@@ -971,11 +971,11 @@ const mockBackend: any = {
     async AIOAuthQuotaProviders() {
         return [{id: 'sensenova', name: 'SenseNova'}];
     },
-    async AIOAuthQuotaLogin(providerID: any, accountId: any, username: any) {
-        return {ok: true, username: String(username || 'mock'), expiresAt: Math.floor(Date.now() / 1000) + 10800};
+    async AIOAuthQuotaLogin(providerID: any, accountId: any, username: any, password: any, remember: any) {
+        return {ok: true, username: String(username || 'mock'), expiresAt: Math.floor(Date.now() / 1000) + 10800, rememberPassword: !!remember};
     },
     async AIOAuthQuotaStatus(providerID: any, accountId: any) {
-        return {loggedIn: false, useProxy: false};
+        return {loggedIn: false, useProxy: false, rememberPassword: true, autoLoginFailures: 0, autoLoginBlocked: false};
     },
     async AIOAuthQuotaLogout(providerID: any, accountId: any) {
         return '';
@@ -2088,6 +2088,8 @@ const mockBackend: any = {
     async IsAIFloatWindow() { return false; },
     async IsDebugConsoleWindow() { return false; },
     async OpenDebugConsoleWindow() { return null; },
+    async CaDtRuntimeDiagnostics() { return false; },
+    async OpenCaDtDiagnosticSource() { return null; },
     async AITouchStream() { return null; },
     async AISessionSearch() { return []; },
     // 跨会话检索（session_search 工具 / 全局搜索的 AI 会话分类）：直接从 mock 会话日志里搜
@@ -3090,11 +3092,32 @@ const mockBackend: any = {
         return null;
     },
     async StopCommand() {},
-    async BrowserOpen(id: any, url: any, profileKey: any) {
+    async BrowserOpen(id: any, url: any, profileKey: any, persist: any) {
         if (!window.__mockBrowserTabs) window.__mockBrowserTabs = new Map();
-        if (window.__mockBrowserTabs.size >= 4) throw new Error('浏览器标签页最多同时 4 个');
+        // 与 Go 侧同口径：persist 实例不占 4 个名额；满额先淘汰最久未用、且不在 120s 宽限期内的后台实例
+        const taken = () => [...window.__mockBrowserTabs.values()].filter((t: any) => !t.persist);
+        if (!persist && taken().length >= 4) {
+            const now = Date.now();
+            const eligible = taken().filter((t: any) => {
+                const place = (window.__mockBrowserPlace && window.__mockBrowserPlace.get(t.id)) || {};
+                return place.place !== 'attached' && (!t.lastUsed || now - t.lastUsed >= 120000);
+            }).sort((a: any, b: any) => (a.lastUsed || 0) - (b.lastUsed || 0));
+            const victim = eligible[0];
+            if (!victim) {
+                const attached = taken().filter((t: any) => {
+                    const place = (window.__mockBrowserPlace && window.__mockBrowserPlace.get(t.id)) || {};
+                    return place.place === 'attached';
+                }).length;
+                throw new Error(attached >= taken().length
+                    ? '浏览器标签页最多同时 4 个（当前 4 个都在内容区里打开着，没有可自动回收的后台实例）：请先关闭一个浏览器标签，或用 persist=true 创建不占名额的持久化浏览器'
+                    : '浏览器标签页最多同时 4 个：后台的实例最近 120 秒内刚被使用过，暂不自动回收；请稍后再试，或关闭一个不需要的浏览器标签、用 persist=true 创建不占名额的持久化浏览器');
+            }
+            window.__mockBrowserTabs.delete(victim.id);
+            if (window.__mockBrowserPlace) window.__mockBrowserPlace.delete(victim.id);
+            if (rt && rt.EventsEmit) rt.EventsEmit('browser-closed', {id: victim.id, reason: 'capacity'});
+        }
         const title = (url && url !== 'about:blank') ? '[mock] ' + url.replace(/^https?:\/\//, '') : '[mock] 新标签页';
-        window.__mockBrowserTabs.set(id, {id, url: url || 'about:blank', title});
+        window.__mockBrowserTabs.set(id, {id, url: url || 'about:blank', title, persist: !!persist, lastUsed: Date.now()});
         // 与 Go 侧一致：创建后即离屏停靠（Show 但不在内容区），后台也能操作
         if (!window.__mockBrowserPlace) window.__mockBrowserPlace = new Map();
         window.__mockBrowserPlace.set(id, {place: 'stowed', visible: true});
@@ -3104,6 +3127,7 @@ const mockBackend: any = {
         const tab = window.__mockBrowserTabs && window.__mockBrowserTabs.get(id);
         if (!tab) throw new Error('浏览器标签页不存在');
         tab.url = url;
+        tab.lastUsed = Date.now();
         tab.dataset.tip = '[mock] ' + url.replace(/^https?:\/\//, '');
         return null;
     },
@@ -3115,7 +3139,7 @@ const mockBackend: any = {
         const tab = window.__mockBrowserTabs && window.__mockBrowserTabs.get(id);
         if (!tab) throw new Error('浏览器标签页不存在');
         const placeInfo = (window.__mockBrowserPlace && window.__mockBrowserPlace.get(id)) || {place: 'detached', visible: false};
-        return {id, url: tab.url, title: tab.title, canGoBack: false, canGoForward: false, loading: false, ...placeInfo};
+        return {id, url: tab.url, title: tab.title, canGoBack: false, canGoForward: false, loading: false, persist: !!tab.persist, ...placeInfo};
     },
     async BrowserAction() { return {status: 'not_sent', reason: 'native_browser_required'}; },
     async BrowserCancelAction() {},
@@ -5519,8 +5543,30 @@ const mockBackend: any = {
         return {ok: true, canceled: false, copied: action === 'copy', path: '', message: 'dev mock：没有真的' + (action === 'copy' ? '复制' : '保存')};
     },
     async ScreenCaptureDismiss() {},
+    async ScreenCaptureClaim() { return 'capture'; },
+    async ScreenCaptureRelease() {},
     async GetScreenCaptureSettings() {
         return {supported: false, enabled: true, hotkey: 'Ctrl+Alt+X', hotkeyRegistered: false, saveDir: '', copyOnSave: false, defaultSaveDir: ''};
+    },
+    // ---- 全局快捷键（internal/hotkeys）：dev mock 维护内存态，模拟改键 / 清除 / 恢复默认 ----
+    async GetGlobalHotkeys() { return mockHotkeyView(); },
+    async SetGlobalHotkeysEnabled(enabled: any) {
+        mockHotkeyState().enabled = !!enabled;
+        return mockHotkeyView();
+    },
+    async SetGlobalHotkey(action: any, accel: any) {
+        const state = mockHotkeyState();
+        const id = String(action || '');
+        if (!mockHotkeyDefs.some((d) => d.id === id)) throw new Error('未知的全局快捷键动作：' + id);
+        const raw = String(accel || '').trim();
+        state.bindings[id] = raw;
+        return mockHotkeyView();
+    },
+    async ResetGlobalHotkeys() {
+        const state = mockHotkeyState();
+        state.enabled = true;
+        state.bindings = {};
+        return mockHotkeyView();
     },
     async BrowserCloseByOwner(hwnd: any) { return 0; },
     async BrowserEnsureZ(id: any) { return null; },
@@ -5728,6 +5774,31 @@ const mockRt: any = {
 // 模块里此前没有 rt 绑定（浏览器 dev 下静默 ReferenceError，事件从未发出）。统一指向 mockRt。
 const rt = mockRt;
 window.__mockRt = mockRt;
+
+// dev mock 的全局快捷键内存态（设置页快捷键卡片用）。
+const mockHotkeyDefs = [
+    {id: 'mainWindow', label: '显示 / 隐藏主窗口', defaultAccel: 'Ctrl+Alt+W'},
+    {id: 'aiFloat', label: 'AI 浮窗', defaultAccel: 'Ctrl+Alt+A'},
+    {id: 'terminal', label: '主窗口终端面板', defaultAccel: 'Ctrl+Alt+T'},
+    {id: 'debug', label: '调试控制台', defaultAccel: 'Ctrl+Alt+D'},
+    {id: 'capture', label: '屏幕截图', defaultAccel: 'Ctrl+Alt+X'},
+];
+function mockHotkeyState() {
+    const w = window as any;
+    w.__mockGlobalHotkeys = w.__mockGlobalHotkeys || {enabled: true, bindings: {}};
+    return w.__mockGlobalHotkeys as {enabled: boolean; bindings: Record<string, string>};
+}
+function mockHotkeyView() {
+    const state = mockHotkeyState();
+    return {
+        enabled: state.enabled,
+        supported: true,
+        items: mockHotkeyDefs.map((d) => {
+            const accel = Object.prototype.hasOwnProperty.call(state.bindings, d.id) ? state.bindings[d.id] : d.defaultAccel;
+            return {id: d.id, label: d.label, defaultAccel: d.defaultAccel, accel: accel || '', registered: !!accel, error: ''};
+        }),
+    };
+}
 
 export {mockBackend, mockRt};
 

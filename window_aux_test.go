@@ -17,6 +17,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"datalens/internal/appconfig"
+	"datalens/internal/hotkeys"
 	"datalens/internal/screencap"
 	"datalens/internal/windowreg"
 )
@@ -117,8 +118,24 @@ func TestLightEditorRequiresRegisteredCaller(t *testing.T) {
 
 // ---- 屏幕截图宿主（window_aux.go）----
 
-// captureSettings：读 config.json 的 capture 段并归一；与本应用其它全局热键撞车时回落默认键。
-func TestCaptureSettingsReadConfigAndFallBackOnClash(t *testing.T) {
+// actionAvailable：唯一受平台限制的是截图动作，其可用性跟 screencap 平台实现一致。
+func TestActionAvailableMatchesScreencapSupport(t *testing.T) {
+	if got, want := actionAvailable(hotkeys.ActionCapture), screencap.NativePlatform() != nil; got != want {
+		t.Fatalf("截图动作可用性应与 screencap 平台一致：got %v want %v", got, want)
+	}
+	for _, a := range hotkeys.AllActions() {
+		if a.ID == hotkeys.ActionCapture {
+			continue
+		}
+		if !actionAvailable(a.ID) {
+			t.Fatalf("非截图动作应可用：%s", a.ID)
+		}
+	}
+}
+
+// captureSettings：读 config.json 的 capture 段（保存 / 复制）与统一热键配置（截图快捷键）。
+// 旧行为里「与 AI 浮窗热键撞车回落默认」已改为由统一热键引擎标记冲突（见 internal/hotkeys）。
+func TestCaptureSettingsReadConfigAndUnifiedHotkey(t *testing.T) {
 	t.Setenv("AppData", t.TempDir())
 	if got := captureSettings(); got != screencap.DefaultSettings() {
 		t.Fatalf("没有 capture 段应为默认值：%+v", got)
@@ -141,11 +158,13 @@ func TestCaptureSettingsReadConfigAndFallBackOnClash(t *testing.T) {
 	if got := captureSettings(); !got.Enabled || got.Hotkey != "Ctrl+Alt+Q" || got.SaveDir != `D:\shots` || !got.CopyOnSave {
 		t.Fatalf("capture 段应被读出并归一：%+v", got)
 	}
-	if err := appconfig.Update(func(c *appconfig.Config) { c.Capture.Hotkey = hotkeyAIFloat }); err != nil {
+	// 与其它全局热键相同的组合键不再静默改键：原样交给统一热键引擎，由它标冲突。
+	aiDefault := hotkeys.DefaultAccel(hotkeys.ActionAIFloat)
+	if err := appconfig.Update(func(c *appconfig.Config) { c.Capture.Hotkey = aiDefault }); err != nil {
 		t.Fatal(err)
 	}
-	if got := captureSettings(); got.Hotkey != screencap.DefaultHotkey {
-		t.Fatalf("与 AI 浮窗热键撞车应回落默认键：%+v", got)
+	if got := captureSettings(); got.Hotkey != aiDefault || !got.Enabled {
+		t.Fatalf("撞车应保留用户键并由统一热键引擎标记冲突：%+v", got)
 	}
 	disabled := false
 	if err := appconfig.Update(func(c *appconfig.Config) { c.Capture.Enabled = &disabled }); err != nil {
@@ -153,6 +172,85 @@ func TestCaptureSettingsReadConfigAndFallBackOnClash(t *testing.T) {
 	}
 	if captureSettings().Enabled {
 		t.Fatal("关掉开关后不应再启用截图热键")
+	}
+}
+
+// 统一热键配置与 capture 段的读写往返：截图动作回写 capture 段，其余写 globalHotkeys。
+func TestGlobalHotkeySettingsRoundTrip(t *testing.T) {
+	t.Setenv("AppData", t.TempDir())
+	initial := globalHotkeySettings()
+	if !initial.Enabled || hotkeys.Binding(initial, hotkeys.ActionCapture) != screencap.DefaultHotkey {
+		t.Fatalf("缺省配置应为开启 + 默认截图键：%+v", initial)
+	}
+	aiKey := "Ctrl+Alt+Q"
+	captureKey := "Ctrl+Shift+X"
+	if err := saveGlobalHotkeySettings(hotkeys.Settings{
+		Enabled: false,
+		Bindings: map[string]string{
+			hotkeys.ActionAIFloat:  aiKey,
+			hotkeys.ActionCapture:  captureKey,
+			hotkeys.ActionTerminal: "",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := appconfig.Read()
+	if cfg.GlobalHotkeys == nil || cfg.GlobalHotkeys.Enabled == nil || *cfg.GlobalHotkeys.Enabled {
+		t.Fatalf("globalHotkeys.enabled 应写为 false：%+v", cfg.GlobalHotkeys)
+	}
+	if cfg.GlobalHotkeys.Bindings[hotkeys.ActionAIFloat] != aiKey {
+		t.Fatalf("AI 浮窗覆盖键未写入：%+v", cfg.GlobalHotkeys.Bindings)
+	}
+	if _, exists := cfg.GlobalHotkeys.Bindings[hotkeys.ActionCapture]; exists {
+		t.Fatalf("截图动作不应写进 globalHotkeys.bindings：%+v", cfg.GlobalHotkeys.Bindings)
+	}
+	if cfg.Capture == nil || cfg.Capture.Hotkey != captureKey || cfg.Capture.Enabled == nil || !*cfg.Capture.Enabled {
+		t.Fatalf("截图动作应回写 capture 段：%+v", cfg.Capture)
+	}
+	loaded := globalHotkeySettings()
+	if loaded.Enabled || hotkeys.Binding(loaded, hotkeys.ActionAIFloat) != aiKey ||
+		hotkeys.Binding(loaded, hotkeys.ActionCapture) != captureKey ||
+		hotkeys.Binding(loaded, hotkeys.ActionTerminal) != "" {
+		t.Fatalf("读回的统一配置不对：%+v", loaded)
+	}
+	// 清除截图热键：回写 capture.enabled=false 且 hotkey 为空。
+	if err := saveGlobalHotkeySettings(hotkeys.Settings{
+		Enabled:  true,
+		Bindings: map[string]string{hotkeys.ActionCapture: ""},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := captureSettings(); got.Enabled || got.Hotkey != "" {
+		t.Fatalf("清除截图热键后不应再启用：%+v", got)
+	}
+	// 恢复默认（bindings 清空、截图动作缺项）：截图键回到默认并启用。
+	if err := saveGlobalHotkeySettings(hotkeys.Settings{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := captureSettings(); !got.Enabled || got.Hotkey != screencap.DefaultHotkey {
+		t.Fatalf("恢复默认后截图键应回到默认：%+v", got)
+	}
+}
+
+// 无 Wails 运行时（测试环境）下绑定面也能返回视图：标记为不支持，不报错、不改配置。
+func TestGetGlobalHotkeysWithoutRuntime(t *testing.T) {
+	t.Setenv("AppData", t.TempDir())
+	app := NewApp()
+	view := app.GetGlobalHotkeys()
+	if view == nil || view.Supported || len(view.Items) != len(hotkeys.AllActions()) {
+		t.Fatalf("默认视图不对：%+v", view)
+	}
+	for _, item := range view.Items {
+		if item.Registered || item.Error != "" || item.Accel == "" {
+			t.Fatalf("不支持平台不应有注册状态或错误：%+v", item)
+		}
+	}
+	// 设置非法快捷键应被拒绝且不落盘。
+	if _, err := app.SetGlobalHotkey(hotkeys.ActionAIFloat, "X"); err == nil {
+		t.Fatal("非法快捷键应报错")
+	}
+	if cfg := appconfig.Read(); cfg.GlobalHotkeys != nil {
+		t.Fatalf("被拒绝的修改不应落盘：%+v", cfg.GlobalHotkeys)
 	}
 }
 
@@ -199,6 +297,7 @@ func TestScreenCaptureStartIgnoresRepeatTrigger(t *testing.T) {
 	svc, engine := screencap.New(screencap.Deps{
 		Logf: func(string, string, ...any) {}, Platform: platform,
 		CallerName: func(context.Context) string { return "" }, EmitFrame: func(string, screencap.CaptureFrameInfo) {},
+		EmitOwner:           func(screencap.CaptureOwnerInfo) {},
 		LoadSettings:        func() screencap.Settings { return screencap.DefaultSettings() },
 		ClipboardWriteImage: func([]byte) error { return nil },
 		SaveDialog:          func(context.Context, string) (string, error) { return "", nil },
@@ -235,6 +334,7 @@ func TestScreenCaptureStartGuards(t *testing.T) {
 	svc, engine := screencap.New(screencap.Deps{
 		Logf: func(string, string, ...any) {}, Platform: fakeCapturePlatform{},
 		CallerName: func(context.Context) string { return "" }, EmitFrame: func(string, screencap.CaptureFrameInfo) {},
+		EmitOwner:           func(screencap.CaptureOwnerInfo) {},
 		LoadSettings:        func() screencap.Settings { return screencap.DefaultSettings() },
 		ClipboardWriteImage: func([]byte) error { return nil },
 		SaveDialog:          func(context.Context, string) (string, error) { return "", nil },

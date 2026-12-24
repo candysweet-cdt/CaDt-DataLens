@@ -153,6 +153,7 @@ BrowserState
 BrowserStop
 BrowserStopPick
 BrowserStow
+CaDtRuntimeDiagnostics
 CancelPluginInstall
 CancelReadingSearch
 CancelUpdateDownload
@@ -238,6 +239,7 @@ GetDeveloperMode
 GetEnvVars
 GetFileStat
 GetFileStatVersion
+GetGlobalHotkeys
 GetIntegrationStatus
 GetLogPath
 GetOnboarding
@@ -371,6 +373,7 @@ MoveEntry
 NotifyAttention
 NotifySystemToast
 OpenAIFloatWindow
+OpenCaDtDiagnosticSource
 OpenDebugConsoleWindow
 OpenDevTools
 OpenDiffWindow
@@ -442,6 +445,7 @@ ReadVideoAsDataURL
 RegisterEventOwner
 RegisterPreviewRoot
 RenameEntry
+ResetGlobalHotkeys
 ResolveRunShell
 ResolveSessionWorkspace
 RestoreEntry
@@ -463,10 +467,12 @@ SaveFileChecked
 SaveFileDialog
 SaveHttpCollection
 ScanReadingRoot
+ScreenCaptureClaim
 ScreenCaptureDismiss
 ScreenCaptureFinish
 ScreenCaptureProgress
 ScreenCaptureRegionAt
+ScreenCaptureRelease
 ScreenCaptureStart
 SearchReadingBook
 SearchWorkspace
@@ -485,6 +491,8 @@ SetDirty
 SetEnvVarEncrypted
 SetEnvVars
 SetFileAssociation
+SetGlobalHotkey
+SetGlobalHotkeysEnabled
 SetOnboarding
 SetOpenMode
 SetPathRegistered

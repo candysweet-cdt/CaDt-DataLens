@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，595 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，603 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 362 / 含 unknown 233 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 369 / 含 unknown 234 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -86,6 +86,20 @@ export interface CaptureSettingsView {
     copyOnSave: boolean;
     defaultSaveDir: string;
 }
+export interface HotkeyView {
+    enabled: boolean;
+    supported: boolean;
+    items: HotkeyItem[];
+}
+export interface HotkeyItem {
+    id: string;
+    label: string;
+    desc?: string;
+    defaultAccel: string;
+    accel: string;
+    registered: boolean;
+    error?: string;
+}
 export interface Backend {
     AIAppDir(): Promise<string>;
     AIArtifactClear(sessionID: string): Promise<void>;
@@ -139,8 +153,8 @@ export interface Backend {
     AIModelCatalogSync(rawURL: string): Promise<unknown>;
     /** @go AIOAuthQuotaFetch(providerID string, accountID string, rawURL string) → (FetchResult) // 待补: FetchResult */
     AIOAuthQuotaFetch(providerID: string, accountID: string, rawURL: string): Promise<unknown>;
-    /** @go AIOAuthQuotaLogin(providerID string, accountID string, username string, password string) → (LoginResult) // 待补: LoginResult */
-    AIOAuthQuotaLogin(providerID: string, accountID: string, username: string, password: string): Promise<unknown>;
+    /** @go AIOAuthQuotaLogin(providerID string, accountID string, username string, password string, remember bool) → (LoginResult) // 待补: LoginResult */
+    AIOAuthQuotaLogin(providerID: string, accountID: string, username: string, password: string, remember: boolean): Promise<unknown>;
     AIOAuthQuotaLogout(providerID: string, accountID: string): Promise<string>;
     /** @go AIOAuthQuotaProviders() → ([]struct) // 待补: struct */
     AIOAuthQuotaProviders(): Promise<unknown[]>;
@@ -274,7 +288,7 @@ export interface Backend {
     BrowserHiddenStatus(sessionID: string): Promise<Record<string, unknown>>;
     BrowserHiddenStop(sessionID: string): Promise<void>;
     BrowserNavigate(id: string, url: string): Promise<void>;
-    BrowserOpen(id: string, url: string, profileKey: string): Promise<Record<string, string>>;
+    BrowserOpen(id: string, url: string, profileKey: string, persist: boolean): Promise<Record<string, string>>;
     /** @go BrowserReadHidden(ctx context.Context, sessionID string, url string, waitMs int, maxChars int) → (map[string]any, error) */
     BrowserReadHidden(sessionID: string, url: string, waitMs: number, maxChars: number): Promise<Record<string, unknown>>;
     BrowserReload(id: string): Promise<void>;
@@ -288,6 +302,7 @@ export interface Backend {
     BrowserStop(id: string): Promise<void>;
     BrowserStopPick(id: string): Promise<void>;
     BrowserStow(id: string, viewportWidth: number, viewportHeight: number): Promise<void>;
+    CaDtRuntimeDiagnostics(exe: string): Promise<boolean>;
     CancelPluginInstall(target: string): Promise<boolean>;
     CancelReadingSearch(requestID: string): Promise<void>;
     /** @go CancelUpdateDownload() → (UpdateDownloadState) // 待补: UpdateDownloadState */
@@ -412,6 +427,7 @@ export interface Backend {
     GetFileStat(path: string): Promise<unknown>;
     /** @go GetFileStatVersion(path string) → (*FileStatInfo, error) // 待补: FileStatInfo */
     GetFileStatVersion(path: string): Promise<unknown>;
+    GetGlobalHotkeys(): Promise<HotkeyView | null>;
     /** @go GetIntegrationStatus() → (*IntegrationStatus, error) // 待补: IntegrationStatus */
     GetIntegrationStatus(): Promise<unknown>;
     GetLogPath(): Promise<string>;
@@ -592,6 +608,8 @@ export interface Backend {
     NotifyAttention(beep: boolean): Promise<void>;
     NotifySystemToast(title: string, body: string, payload: string, silent: boolean): Promise<void>;
     OpenAIFloatWindow(root: string): Promise<void>;
+    /** @go OpenCaDtDiagnosticSource(entry string, rel string, line int, scalar int, start int, end int, qstart int, qend int) → (*CaDtDiagnosticSource, error) // 待补: CaDtDiagnosticSource */
+    OpenCaDtDiagnosticSource(entry: string, rel: string, line: number, scalar: number, start: number, end: number, qstart: number, qend: number): Promise<unknown>;
     OpenDebugConsoleWindow(): Promise<void>;
     OpenDevTools(): Promise<void>;
     OpenDiffWindow(pathA: string, pathB: string): Promise<void>;
@@ -694,6 +712,7 @@ export interface Backend {
     RegisterEventOwner(kind: string, id: string): Promise<void>;
     RegisterPreviewRoot(dir: string): Promise<string>;
     RenameEntry(path: string, newName: string): Promise<string>;
+    ResetGlobalHotkeys(): Promise<HotkeyView | null>;
     /** @go ResolveRunShell(kind string) → (*RunShellInfo, error) // 待补: RunShellInfo */
     ResolveRunShell(kind: string): Promise<unknown>;
     ResolveSessionWorkspace(id: string): Promise<string>;
@@ -723,10 +742,12 @@ export interface Backend {
     SaveHttpCollection(payload: string): Promise<string>;
     /** @go ScanReadingRoot(root string, opts ReadingScanOptions) → (*ReadingScan, error) // 待补: ReadingScanOptions, ReadingScan */
     ScanReadingRoot(root: string, opts: unknown): Promise<unknown>;
+    ScreenCaptureClaim(): Promise<string>;
     ScreenCaptureDismiss(): Promise<void>;
     ScreenCaptureFinish(dataURL: string, action: string, hint: string): Promise<CaptureFinishResult | null>;
     ScreenCaptureProgress(stage: string): Promise<string>;
     ScreenCaptureRegionAt(x: number, y: number): Promise<CaptureRegion | null>;
+    ScreenCaptureRelease(): Promise<void>;
     ScreenCaptureStart(): Promise<void>;
     /** @go SearchReadingBook(requestID string, root string, query string, opts ReadingSearchOptions) → (*ReadingSearchResult, error) // 待补: ReadingSearchOptions, ReadingSearchResult */
     SearchReadingBook(requestID: string, root: string, query: string, opts: unknown): Promise<unknown>;
@@ -752,6 +773,8 @@ export interface Backend {
     /** @go SetEnvVars(inputs []EnvVarInput) → (error) // 待补: EnvVarInput */
     SetEnvVars(inputs: unknown[]): Promise<void>;
     SetFileAssociation(enabled: boolean): Promise<void>;
+    SetGlobalHotkey(action: string, accel: string): Promise<HotkeyView | null>;
+    SetGlobalHotkeysEnabled(enabled: boolean): Promise<HotkeyView | null>;
     SetOnboarding(mode: string): Promise<void>;
     SetOpenMode(mode: string): Promise<void>;
     SetPathRegistered(enabled: boolean): Promise<void>;
