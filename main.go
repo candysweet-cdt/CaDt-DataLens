@@ -245,7 +245,7 @@ func main() {
 			application.NewService(app),
 		},
 		Assets: application.AssetOptions{
-			// 截图冻结帧路由（internal/screencap，/__capture/<token>.bmp）裹在静态资源服务器外面、
+			// 截图冻结帧路由（internal/screencap，/__capture/<token>.png）裹在静态资源服务器外面、
 			// 所有中间件里面：token 只在一轮截图内有效，帧字节走这里而不进全窗口广播的事件。
 			Handler: app.screenCap.Middleware(application.BundledAssetFileServer(assets)),
 			// runtimeguard 在链首：/wails/runtime 只放行应用自身源的主文档，内嵌 frame 的盲调到不了绑定。

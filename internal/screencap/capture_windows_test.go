@@ -59,7 +59,7 @@ func TestWindowsMonitorsAndGrabEveryScreen(t *testing.T) {
 		t.Logf("显示器 %d %s：(%d,%d) %dx%d 缩放 %.2f", m.Index, m.Device, m.X, m.Y, m.Width, m.Height, m.Scale)
 	}
 
-	// 逐屏抓（主程序里是各屏并行，这里是串行上界），每一屏都要能包成 BMP、且不是整屏单色。
+	// 逐屏抓（主程序里是各屏并行，这里是串行上界），每一屏都要能编码成 PNG、且不是整屏单色。
 	total := time.Duration(0)
 	megapixels := 0.0
 	for _, m := range monitors {
@@ -76,8 +76,9 @@ func TestWindowsMonitorsAndGrabEveryScreen(t *testing.T) {
 		if frame.Width != m.Width || frame.Height != m.Height || len(frame.Pix) != frame.Width*frame.Height*4 {
 			t.Fatalf("帧与显示器不符：%dx%d（%d 字节），显示器 %dx%d", frame.Width, frame.Height, len(frame.Pix), m.Width, m.Height)
 		}
-		if len(bmpHeader(frame.Width, frame.Height)) != 66 {
-			t.Fatalf("%s 的帧包不出 BMP 头", m.Device)
+		pngData, err := encodeFramePNG(frame)
+		if err != nil || len(pngData) == 0 {
+			t.Fatalf("%s 的帧编码不成 PNG：%v", m.Device, err)
 		}
 		seen := map[byte]bool{}
 		for i := 0; i < len(frame.Pix); i += 4099 {

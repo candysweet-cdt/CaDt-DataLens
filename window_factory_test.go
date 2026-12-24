@@ -111,7 +111,7 @@ func TestSettingsWindowEntry(t *testing.T) {
 		mode windowreg.Mode
 		url  string
 	}{
-		{windowreg.ModeSettings, "/settings-standalone.html"},
+		{windowreg.ModeSettings, "/settings.html"},
 		{windowreg.ModeLight, "/light-view.html"},
 		{windowreg.ModeLightEdit, "/light-edit.html"},
 		{windowreg.ModePreview, "/preview.html"},
@@ -128,8 +128,9 @@ func TestSettingsWindowEntry(t *testing.T) {
 			t.Fatalf("%s: URL=%q hidden=%v", tc.mode, opts.URL, opts.Hidden)
 		}
 	}
-	// 两个原生窗口默认走独立入口；本函数同时校验 URL 及工厂的隐藏/无边框约定。
-	if !windowreg.UseStandaloneMemoEntry() || !windowreg.UseStandaloneSettingsEntry() || windowreg.SettingsBootURL() != "/settings-standalone.html" {
+	// 便签默认走独立入口；设置窗默认走与主窗口完全一致的 /settings.html 设置模式。
+	// 本函数同时校验 URL 及工厂的隐藏/无边框约定。
+	if !windowreg.UseStandaloneMemoEntry() || windowreg.UseStandaloneSettingsEntry() || windowreg.SettingsBootURL() != "/settings.html" {
 		t.Fatalf("默认入口：memo standalone=%v，settings URL=%q", windowreg.UseStandaloneMemoEntry(), windowreg.SettingsBootURL())
 	}
 }

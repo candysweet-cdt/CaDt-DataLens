@@ -25,12 +25,14 @@ import (
 const (
 	// DefaultHotkey 默认全局热键（X 取「剪取」；Ctrl+Alt+A 已是 AI 浮窗、Ctrl+Alt+S 是 JetBrains 的设置键）。
 	DefaultHotkey = "Ctrl+Alt+X"
-	// FramePrefix 是帧路由前缀：/<FramePrefix>/<token>.bmp。
+	// FramePrefix 是帧路由前缀：/<FramePrefix>/<token>.png。
 	FramePrefix = "/__capture/"
 
-	// 遮罩页回报的进度阶段。
+	// 遮罩页回报的进度阶段。painted / failed 可带 ":<sessionId>" 后缀标明是哪一轮，
+	// 带后缀时只认与当前会话匹配的那一条（上一轮的迟到回报不会误标或误杀新一轮）。
 	StageBooted  = "booted"  // 页面已启动、开始监听事件
 	StagePainted = "painted" // 本轮冻结帧已解码并画到页面上
+	StageFailed  = "failed"  // 本轮冻结帧加载 / 解码最终失败（页面重试后仍不行）
 
 	// maxPixels 单帧像素面积上限（与 internal/screenshot 同口径）：显示器热插拔、DPI 切换
 	// 瞬间可能报出离谱尺寸，照单分配就是 runtime fatal error。
@@ -41,6 +43,16 @@ const (
 	// 重载就来不了了，到点由引擎兜底收起。
 	finishGrace = 10 * time.Second
 )
+
+// PaintStage / FailStage 拼带会话 id 的进度串（前端 paintedStage / failedStage 与此一致）；裸 StagePainted 仍兼容。
+func PaintStage(sessionID string) string { return StagePainted + ":" + sessionID }
+func FailStage(sessionID string) string  { return StageFailed + ":" + sessionID }
+
+// splitStage 拆「stage:sid」，返回基础阶段与可选会话 id。
+func splitStage(raw string) (base, sid string) {
+	base, sid, _ = strings.Cut(raw, ":")
+	return base, sid
+}
 
 var (
 	// ErrUnsupported 当前平台不支持屏幕截图。
@@ -57,7 +69,7 @@ type Rect struct {
 }
 
 // Frame 是一块屏幕的冻结帧：自下而上存放的 32 位 BGRA（DIB 的原生行序），Stride = Width*4。
-// 像素在 Go 侧从不逐个解释——原样写进 BMP 交给 WebView 解码。
+// 抓帧后立即在本屏的并行 goroutine 里编码成 PNG（encodeFramePNG），路由只发 PNG 字节。
 type Frame struct {
 	Pix           []byte
 	Width, Height int
@@ -88,6 +100,8 @@ type Deps struct {
 	CallerName func(ctx context.Context) string
 	// EmitFrame 把帧元数据投给指定的遮罩窗。
 	EmitFrame func(windowName string, info CaptureFrameInfo)
+	// EmitOwner 在选区持有权变化时广播给全部遮罩窗（capture-owner 事件）。
+	EmitOwner func(info CaptureOwnerInfo)
 	// LoadSettings 读当前截图设置（config.json 的 capture 段）。
 	LoadSettings func() Settings
 	// HotkeyRegistered 报告截图热键当前是否注册成功（设置页回显用）。
@@ -100,6 +114,9 @@ type Deps struct {
 	SessionEnded func()
 	// OverlaysReady 在一轮截图里全部遮罩窗都把冻结帧画好时调用一次：根壳据此统一显示。
 	OverlaysReady func()
+	// FrameFailed 在页面回报本轮帧加载 / 解码失败、引擎已清会话并调过 SessionEnded 后调用
+	// （可选，nil 安全）：根壳据此写日志并发系统通知，而不是让用户干等看护超时。
+	FrameFailed func(reason string)
 	// IsOverlayWindow 判定一个原生窗口句柄是不是截图遮罩（可选）；nil 时区域识别保守跳过本进程全部窗口。
 	IsOverlayWindow func(hwnd uintptr) bool
 }
@@ -115,6 +132,13 @@ type CaptureFrameInfo struct {
 	Width     int     `json:"width"`
 	Height    int     `json:"height"`
 	Scale     float64 `json:"scale"` // 有效缩放比（96 dpi = 1）
+}
+
+// CaptureOwnerInfo 是选区持有权变化的广播载荷：全局只允许一个选区，先起手的遮罩窗持有，
+// 其余屏据此转被动（整屏压暗、不再起选区）。Owner 为空表示本轮尚无选区，各屏都可起手。
+type CaptureOwnerInfo struct {
+	SessionID string `json:"sessionId"`
+	Owner     string `json:"owner"`
 }
 
 // CaptureBegin 是 Begin 的结果：根壳据此增删遮罩窗，再调 Pump 投帧。
@@ -145,6 +169,7 @@ type Service struct {
 func New(deps Deps) (*Service, *Engine) {
 	for name, ok := range map[string]bool{
 		"Logf": deps.Logf != nil, "CallerName": deps.CallerName != nil, "EmitFrame": deps.EmitFrame != nil,
+		"EmitOwner":    deps.EmitOwner != nil,
 		"LoadSettings": deps.LoadSettings != nil, "ClipboardWriteImage": deps.ClipboardWriteImage != nil,
 		"SaveDialog": deps.SaveDialog != nil, "SessionEnded": deps.SessionEnded != nil,
 		"OverlaysReady": deps.OverlaysReady != nil,
@@ -167,12 +192,11 @@ type overlay struct {
 	Painted   bool // 它已把本轮的帧画上去
 }
 
-// frame 是会话里的一帧：BMP 头 + DIB 像素（零拷贝地写给路由）。
+// frame 是会话里的一帧：已编码好的 PNG 字节（与复用的 GDI 像素缓冲解耦，下一轮抓屏不会覆盖它）。
 type frame struct {
-	token  string
-	header []byte
-	pix    []byte
-	info   CaptureFrameInfo
+	token string
+	data  []byte
+	info  CaptureFrameInfo
 }
 
 // session 是一轮进行中的截图。
@@ -180,6 +204,7 @@ type session struct {
 	id       string
 	finished bool              // Finish 已成功，等页面收起
 	shown    bool              // 全部遮罩窗已统一显示（OverlaysReady 只通知一次）
+	owner    string            // 选区持有者（遮罩窗名）；"" = 本轮还没有选区，各屏都可起手
 	frames   map[string]*frame // 显示器设备名 → 帧
 }
 
@@ -248,7 +273,7 @@ func (e *Engine) Begin() (CaptureBegin, error) {
 		return CaptureBegin{}, errors.New("没有可用的显示器")
 	}
 	started := time.Now()
-	frames := make([]Frame, len(monitors))
+	pngs := make([][]byte, len(monitors))
 	errs := make([]error, len(monitors))
 	var wg sync.WaitGroup
 	for i := range monitors {
@@ -261,33 +286,39 @@ func (e *Engine) Begin() (CaptureBegin, error) {
 				errs[i] = err
 				return
 			}
-			frames[i], errs[i] = e.platform.Grab(m, buf)
+			f, err := e.platform.Grab(m, buf)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			// 页面按「帧的一个像素 = 显示器的一个物理像素」取图与导出，两者必须严格相等。
+			if f.Width != m.Width || f.Height != m.Height || len(f.Pix) != m.Width*m.Height*4 {
+				errs[i] = fmt.Errorf("帧与显示器尺寸不一致（帧 %dx%d、%d 字节；显示器 %dx%d）",
+					f.Width, f.Height, len(f.Pix), m.Width, m.Height)
+				return
+			}
+			// 编码放进本屏的并行 goroutine：多屏不串行叠加，编码完也不再把帧绑在复用的 GDI 缓冲上。
+			pngs[i], errs[i] = encodeFramePNG(f)
 		}(i)
 	}
 	wg.Wait()
+	var pngBytes int64
 	for i, err := range errs {
 		if err != nil {
 			e.abort()
 			return CaptureBegin{}, fmt.Errorf("抓取显示器 %s 失败：%w", monitors[i].Device, err)
 		}
+		pngBytes += int64(len(pngs[i]))
 	}
 
 	e.mu.Lock()
 	for i, m := range monitors {
-		f := frames[i]
-		// 页面按「帧的一个像素 = 显示器的一个物理像素」取图与导出，两者必须严格相等。
-		if f.Width != m.Width || f.Height != m.Height || len(f.Pix) != m.Width*m.Height*4 {
-			e.mu.Unlock()
-			e.abort()
-			return CaptureBegin{}, fmt.Errorf("显示器 %s 的帧与显示器尺寸不一致（帧 %dx%d、%d 字节；显示器 %dx%d）",
-				m.Device, f.Width, f.Height, len(f.Pix), m.Width, m.Height)
-		}
 		info := CaptureFrameInfo{
 			SessionID: s.id, X: m.X, Y: m.Y, Width: m.Width, Height: m.Height, Scale: m.Scale,
 		}
 		token := newToken(16)
-		info.URL = FramePrefix + token + ".bmp"
-		s.frames[m.Device] = &frame{token: token, header: bmpHeader(f.Width, f.Height), pix: f.Pix, info: info}
+		info.URL = FramePrefix + token + ".png"
+		s.frames[m.Device] = &frame{token: token, data: pngs[i], info: info}
 	}
 	create, destroy := reconcile(e.roster, monitors)
 	e.mu.Unlock()
@@ -302,7 +333,7 @@ func (e *Engine) Begin() (CaptureBegin, error) {
 	for _, m := range monitors {
 		pixels += m.Width * m.Height
 	}
-	e.logf("info", "抓帧完成：%d 块显示器共 %.1f 百万像素，耗时 %v", len(monitors), float64(pixels)/1e6, time.Since(started).Round(time.Millisecond))
+	e.logf("info", "抓帧完成：%d 块显示器共 %.1f 百万像素，PNG %.1f MB，耗时 %v", len(monitors), float64(pixels)/1e6, float64(pngBytes)/(1024*1024), time.Since(started).Round(time.Millisecond))
 	return CaptureBegin{SessionID: s.id, Monitors: monitors, Create: create, Destroy: destroy, CursorMonitor: cursor}, nil
 }
 
@@ -363,21 +394,23 @@ func (e *Engine) Overlays() []OverlayInfo {
 	return out
 }
 
-// Progress 处理遮罩页的进度回报：booted 只登记；painted 记账。全部遮罩窗都画好的那一刻
-// 经 OverlaysReady 通知根壳统一显示（一轮只通知一次），之后 show 恒为真。
+// Progress 处理遮罩页的进度回报：booted 只登记；painted 记账；failed 立即清会话并通知根壳收起与提示。
+// 全部遮罩窗都画好的那一刻经 OverlaysReady 通知根壳统一显示（一轮只通知一次），之后 show 恒为真。
+// painted / failed 带 ":<sessionId>" 时只作用于该会话，上一轮的迟到回报不会误标或误杀新一轮。
 // 返回调用方的窗口名——页面据此只认发给自己的 capture-frame。
 func (e *Engine) Progress(ctx context.Context, stage string) (name string, show bool, err error) {
 	name = e.deps.CallerName(ctx)
 	if name == "" {
 		return "", false, errors.New("无法识别调用方窗口")
 	}
+	base, sid := splitStage(stage)
 	e.mu.Lock()
 	ov := e.find(name)
 	if ov == nil {
 		e.mu.Unlock()
 		return "", false, errors.New("当前窗口不是截图遮罩")
 	}
-	switch stage {
+	switch base {
 	case StageBooted:
 		// 页面在一轮截图进行中重新启动（渲染进程崩溃后恢复）：这一扇按「还没投帧」重新记账，
 		// 下面的 Pump 会把本轮的帧再投一次——否则新页面拿不到帧，而已显示的置顶遮罩收不掉。
@@ -386,9 +419,28 @@ func (e *Engine) Progress(ctx context.Context, stage string) (name string, show 
 		}
 		ov.Booted = true
 	case StagePainted:
-		if ov.Delivered && e.session != nil {
+		if ov.Delivered && e.session != nil && (sid == "" || sid == e.session.id) {
 			ov.Painted = true
 		}
+	case StageFailed:
+		s := e.session
+		if s == nil || (sid != "" && sid != s.id) {
+			// 会话已不在或不是这一轮的失败回报：幂等忽略，绝不动正在跑的新一轮。
+			show = s != nil && s.shown
+			e.mu.Unlock()
+			return name, show, nil
+		}
+		e.session = nil
+		reason := fmt.Sprintf("窗口 %s 加载截图画面失败（已重试一次）", name)
+		e.mu.Unlock()
+		e.logf("warn", "截图帧加载失败，本轮收起：%s", reason)
+		// 与 Dismiss 同口径先清会话、调 SessionEnded（根壳据此清 awaiting、隐藏遮罩、起空闲计时），
+		// 再弹通知——用户不用等 12 秒看护超时，也不会因会话残留按热键没反应。
+		e.deps.SessionEnded()
+		if e.deps.FrameFailed != nil {
+			e.deps.FrameFailed(reason)
+		}
+		return name, false, nil
 	default:
 		e.mu.Unlock()
 		return "", false, fmt.Errorf("未知的进度阶段：%q", stage)
@@ -486,6 +538,54 @@ func (e *Engine) RegionAt(x, y int) *CaptureRegion {
 	return out
 }
 
+// Claim 认领本轮截图的选区：全局只允许一个选区，先起手的遮罩窗锁定为持有者，其余屏转被动。
+// 已有持有者时不做抢占，返回当前持有者窗口名；页面据返回值判断自己是不是起手屏。
+func (e *Engine) Claim(ctx context.Context) (string, error) {
+	name := e.deps.CallerName(ctx)
+	if name == "" {
+		return "", errors.New("无法识别调用方窗口")
+	}
+	e.mu.Lock()
+	s := e.session
+	if s == nil {
+		e.mu.Unlock()
+		return "", ErrNoSession
+	}
+	if e.find(name) == nil {
+		e.mu.Unlock()
+		return "", errors.New("当前窗口不是截图遮罩")
+	}
+	if s.owner != "" {
+		owner := s.owner
+		e.mu.Unlock()
+		return owner, nil
+	}
+	s.owner = name
+	info := CaptureOwnerInfo{SessionID: s.id, Owner: name}
+	e.mu.Unlock()
+	e.deps.EmitOwner(info)
+	return name, nil
+}
+
+// Release 让出选区持有权（持有者把选区取消 / 撤销回无选区时调用）；不是持有者时无操作。
+func (e *Engine) Release(ctx context.Context) error {
+	name := e.deps.CallerName(ctx)
+	if name == "" {
+		return errors.New("无法识别调用方窗口")
+	}
+	e.mu.Lock()
+	s := e.session
+	if s == nil || s.owner != name {
+		e.mu.Unlock()
+		return nil
+	}
+	s.owner = ""
+	info := CaptureOwnerInfo{SessionID: s.id, Owner: ""}
+	e.mu.Unlock()
+	e.deps.EmitOwner(info)
+	return nil
+}
+
 // Dismiss 收起本轮截图并通知根壳隐藏遮罩窗；帧路由随之失效。没有进行中的截图也照样通知——
 // 它是「确保没有截图在进行、没有遮罩露着」的幂等收口：万一遮罩在没有会话的情况下显示出来
 // （看护计时与统一显示前后脚、系统还原了它最小化的窗口），页面的 Esc 靠它把窗口藏回去。
@@ -515,11 +615,11 @@ func (e *Engine) buffer(device string, width, height int) ([]byte, error) {
 	return buf, nil
 }
 
-// Middleware 拦截帧路由（/<FramePrefix>/<token>.bmp），其余请求原样交给 next。
+// Middleware 拦截帧路由（/<FramePrefix>/<token>.png），其余请求原样交给 next。
 // token 只在签发它的那轮截图内有效；只收 GET / HEAD，响应不缓存。
 func (e *Engine) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, FramePrefix) || !strings.HasSuffix(r.URL.Path, ".bmp") {
+		if !strings.HasPrefix(r.URL.Path, FramePrefix) || !strings.HasSuffix(r.URL.Path, ".png") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -532,7 +632,7 @@ func (e *Engine) serveFrame(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	token := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, FramePrefix), ".bmp")
+	token := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, FramePrefix), ".png")
 	e.mu.Lock()
 	var f *frame
 	if e.session != nil {
@@ -548,18 +648,16 @@ func (e *Engine) serveFrame(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "image/bmp")
+	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Length", fmt.Sprint(len(f.header)+len(f.pix)))
+	w.Header().Set("Content-Length", fmt.Sprint(len(f.data)))
 	if r.Method == http.MethodHead {
 		// 显式写状态：Wails 的资产管线在处理器没写状态时默认回 501。
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	if _, err := w.Write(f.header); err != nil {
-		return
-	}
-	_, _ = w.Write(f.pix)
+	// 单次写完整个 PNG（约 4 MB，原 BMP 是 14.75 MB）：减少 WebView2 跨进程拉流与 buffer 拷贝。
+	_, _ = w.Write(f.data)
 }
 
 // CaptureRegion 是 ScreenCaptureRegionAt 的返回：点的自动识别结果（虚拟桌面物理坐标）。
@@ -697,8 +795,8 @@ func (e *Engine) settingsView() *CaptureSettingsView {
 
 // ---- 绑定面（Service：只放前端要调的方法）----
 
-// ScreenCaptureProgress 是遮罩页的进度握手：stage 取 booted / painted；返回本窗口名，
-// 页面据此只认发给自己的 capture-frame。
+// ScreenCaptureProgress 是遮罩页的进度握手：stage 取 booted / painted[:sessionId] / failed[:sessionId]；
+// 返回本窗口名，页面据此只认发给自己的 capture-frame。
 func (s *Service) ScreenCaptureProgress(ctx context.Context, stage string) (string, error) {
 	name, _, err := s.engine.Progress(ctx, stage)
 	return name, err
@@ -717,6 +815,17 @@ func (s *Service) ScreenCaptureFinish(ctx context.Context, dataURL, action, hint
 // ScreenCaptureDismiss 收起遮罩：取消截图，或完成后的收尾。
 func (s *Service) ScreenCaptureDismiss() error {
 	return s.engine.Dismiss()
+}
+
+// ScreenCaptureClaim 认领本轮截图的选区（先起手屏锁定）：返回当前持有者的窗口名，
+// 页面据此判断自己是不是起手屏（不是则转被动，不再起选区）。
+func (s *Service) ScreenCaptureClaim(ctx context.Context) (string, error) {
+	return s.engine.Claim(ctx)
+}
+
+// ScreenCaptureRelease 让出选区持有权（本页把选区清回无选区时）。
+func (s *Service) ScreenCaptureRelease(ctx context.Context) error {
+	return s.engine.Release(ctx)
 }
 
 // GetScreenCaptureSettings 读截图设置与热键的真实注册状态。

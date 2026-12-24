@@ -3,11 +3,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     type CaptureState, HISTORY_LIMIT, TOOLS, TOOL_KEYS,
-    adoptRegion, beginDraw, beginMove, beginResize, beginSelection, canRedo, canUndo, cancelOperation,
-    endDraw, endMove, endResize, endSelection, exportSelection, gestureInProgress, initialCaptureState, redo,
-    setColor, setStrokeCss, setTool, undo, updateDraw, updateMove, updateResize, updateSelection,
+    adoptRegion, beginDraw, beginMove, beginResize, beginSelection, beginText, canRedo, canUndo, cancelOperation,
+    endDraw, endMove, endResize, endSelection, endText, exportSelection, gestureInProgress, initialCaptureState, redo,
+    setColor, setSizePreset, setStrokeCss, setTool, sizePresetIndex, undo, updateDraw, updateMove, updateResize,
+    updateSelection, updateText,
 } from '../../src/capture/capture-state.ts';
-import {DEFAULT_COLOR} from '../../src/capture/capture-shapes.ts';
+import {CAPTURE_SIZE_PRESETS, DEFAULT_COLOR} from '../../src/capture/capture-shapes.ts';
 
 const BOUNDS = {w: 800, h: 600};
 
@@ -271,10 +272,12 @@ test('历史长度封顶：超出的旧步骤被丢掉，标注本身都在', ()
 });
 
 test('工具与外观：单键映射齐全，操作进行中不能换工具', () => {
-    assert.deepEqual(TOOLS, ['move', 'rect', 'arrow', 'pen']);
-    assert.deepEqual(TOOL_KEYS, {v: 'move', r: 'rect', a: 'arrow', p: 'pen'});
+    assert.deepEqual(TOOLS, ['move', 'rect', 'ellipse', 'arrow', 'pen', 'text', 'mosaic']);
+    assert.deepEqual(TOOL_KEYS, {v: 'move', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', t: 'text', m: 'mosaic'});
     for (const tool of TOOLS) assert.equal(setTool(initialCaptureState(BOUNDS), tool).tool, tool);
     assert.equal(setTool(selected(), 'pen').tool, 'pen');
+    assert.equal(setTool(selected(), 'text').tool, 'text');
+    assert.equal(setTool(selected(), 'mosaic').tool, 'mosaic');
     const moving = beginMove(selected(), {x: 150, y: 150});
     assert.equal(setTool(moving, 'pen').tool, 'move');
     const painted = setColor(setStrokeCss(selected(), 4), '#00FF00');
@@ -282,6 +285,73 @@ test('工具与外观：单键映射齐全，操作进行中不能换工具', ()
     assert.equal(painted.strokeCss, 4);
     const drawn = endDraw(beginDraw(setTool(painted, 'pen'), {x: 150, y: 120}, painted.strokeCss * 2));
     assert.deepEqual(drawn.shapes[0], {type: 'pen', points: [50, 20], color: '#00FF00', width: 8});
+});
+
+test('粗细 / 字号 / 马赛克档位一起切换，默认档与旧默认一致', () => {
+    const st = initialCaptureState(BOUNDS);
+    assert.equal(st.strokeCss, 2);
+    assert.equal(st.fontSizeCss, CAPTURE_SIZE_PRESETS[0].fontCss);
+    assert.equal(st.mosaicCss, CAPTURE_SIZE_PRESETS[0].mosaicCss);
+    assert.equal(sizePresetIndex(st), 0);
+    const big = setSizePreset(st, 2);
+    assert.equal(big.strokeCss, CAPTURE_SIZE_PRESETS[2].strokeCss);
+    assert.equal(big.fontSizeCss, CAPTURE_SIZE_PRESETS[2].fontCss);
+    assert.equal(big.mosaicCss, CAPTURE_SIZE_PRESETS[2].mosaicCss);
+    assert.equal(sizePresetIndex(big), 2);
+    // 越界档位回落第一档
+    assert.deepEqual(
+        {strokeCss: setSizePreset(st, 99).strokeCss, font: setSizePreset(st, 99).fontSizeCss},
+        {strokeCss: CAPTURE_SIZE_PRESETS[0].strokeCss, font: CAPTURE_SIZE_PRESETS[0].fontCss},
+    );
+});
+
+test('椭圆与马赛克：按外接框成形，马赛克块大小按 DPR 换算', () => {
+    const ellipse = endDraw(updateDraw(beginDraw(setTool(selected(), 'ellipse'), {x: 150, y: 120}, 4), {x: 250, y: 180}));
+    assert.deepEqual(ellipse.shapes, [{type: 'ellipse', x: 50, y: 20, w: 100, h: 60, color: DEFAULT_COLOR, width: 4}]);
+
+    const mosaic = setTool(setSizePreset(selected(), 1), 'mosaic');
+    const drawing = beginDraw(mosaic, {x: 150, y: 120}, 2, 2);
+    assert.equal(drawing.phase, 'drawing');
+    assert.deepEqual(drawing.draft, {type: 'mosaic', x: 50, y: 20, w: 0, h: 0, block: CAPTURE_SIZE_PRESETS[1].mosaicCss * 2});
+    const moved = updateDraw(drawing, {x: 260, y: 180});
+    assert.deepEqual(moved.draft, {type: 'mosaic', x: 50, y: 20, w: 110, h: 60, block: CAPTURE_SIZE_PRESETS[1].mosaicCss * 2});
+    const done = endDraw(moved);
+    assert.equal(done.shapes.length, 1);
+    // 没拖开的马赛克不提交
+    assert.equal(endDraw(beginDraw(mosaic, {x: 150, y: 120}, 2, 2)).shapes.length, 0);
+});
+
+test('文字标注：点击进入 typing，输入同步草稿；Enter 提交入历史，空白丢弃，可取消', () => {
+    const base = setTool(setSizePreset(selected(), 1), 'text');
+    const typing = beginText(base, {x: 160, y: 140}, 2);
+    assert.equal(typing.phase, 'typing');
+    assert.deepEqual(typing.draft, {
+        type: 'text', x: 60, y: 40, text: '', color: DEFAULT_COLOR, size: CAPTURE_SIZE_PRESETS[1].fontCss * 2,
+    });
+    // 出界被钳在选区内
+    assert.deepEqual(beginText(base, {x: 9999, y: 9999}, 2).draft, {
+        type: 'text', x: 200, y: 100, text: '', color: DEFAULT_COLOR, size: CAPTURE_SIZE_PRESETS[1].fontCss * 2,
+    });
+    const typed = updateText(updateText(typing, '你'), '你好');
+    assert.equal((typed.draft as {text: string}).text, '你好');
+    const done = endText(typed);
+    assert.equal(done.phase, 'selected');
+    assert.equal(done.draft, null);
+    assert.deepEqual(done.shapes, [{type: 'text', x: 60, y: 40, text: '你好', color: DEFAULT_COLOR, size: CAPTURE_SIZE_PRESETS[1].fontCss * 2}]);
+    assert.equal(done.past.length, base.past.length + 1, '提交文字入历史');
+    // 空白文字丢弃，不入历史
+    const blank = endText(updateText(beginText(base, {x: 160, y: 140}, 2), '   '));
+    assert.equal(blank.phase, 'selected');
+    assert.equal(blank.shapes.length, 0);
+    assert.equal(blank.past.length, base.past.length);
+    // 取消（cancelOperation / 右键语义）回到选区态
+    const cancelled = cancelOperation(typed);
+    assert.equal(cancelled.phase, 'selected');
+    assert.equal(cancelled.draft, null);
+    assert.equal(cancelled.shapes.length, 0);
+    // 非文字工具不能起文字草稿；文字工具不能走拖拽绘制
+    assert.equal(beginText(setTool(selected(), 'pen'), {x: 160, y: 140}, 2).phase, 'selected');
+    assert.equal(beginDraw(base, {x: 160, y: 140}, 2).phase, 'selected');
 });
 
 test('导出计划：只有选区落定时给出选区与标注；选区给拷贝', () => {

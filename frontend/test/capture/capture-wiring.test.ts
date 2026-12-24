@@ -14,7 +14,7 @@ const repo = join(frontend, '..');
 const read = (rel: string): string => readFileSync(join(repo, rel), 'utf8');
 
 const ENTRY = '/src/shell/windows/entries/capture-window.ts';
-const BINDINGS = ['ScreenCaptureStart', 'ScreenCaptureProgress', 'ScreenCaptureRegionAt', 'ScreenCaptureFinish', 'ScreenCaptureDismiss', 'GetScreenCaptureSettings'];
+const BINDINGS = ['ScreenCaptureStart', 'ScreenCaptureProgress', 'ScreenCaptureRegionAt', 'ScreenCaptureFinish', 'ScreenCaptureDismiss', 'GetScreenCaptureSettings', 'ScreenCaptureClaim', 'ScreenCaptureRelease'];
 
 test('独立入口：capture.html 只挂一个模块脚本，入口已登记进 Vite 的窗口入口表', () => {
     const html = read('frontend/capture.html');
@@ -35,6 +35,7 @@ test('入口走只读窗口套件并装配遮罩；帧事件经窗口生命周�
     assert.match(entry, /import \{createCaptureOverlay\} from '\.\.\/\.\.\/\.\.\/capture\/capture-overlay\.ts';/);
     assert.match(entry, /styles\/windows\/capture\.css/);
     assert.match(entry, /lifetime\.appEvents\.onApp\('capture-frame'/);
+    assert.match(entry, /lifetime\.appEvents\.onApp\('capture-owner'/, '选区持有权广播由入口桥接进遮罩页');
     assert.match(entry, /lifetime\.add\(overlay\.dispose\)/);
     assert.match(entry, /await overlay\.start\(\)/);
     // 入口不得把主窗口的组合根拉进独立窗口（guardWindowEntries 也会在构建期拦）。
@@ -68,6 +69,39 @@ test("事件登记：capture-frame 在 EVENT_SCOPES 的 app 档（只读窗口�
     assert.match(read('frontend/src/core/event-scope.ts'), /'capture-frame': 'app'/);
     assert.match(read('frontend/src/capture/capture-overlay.ts'), /parseCaptureFrame\(payload\)/, '载荷必须先过契约解析再认领');
     assert.match(read('frontend/src/capture/capture-overlay.ts'), /parsed\.target === myName/, '页面只认发给自己的那一条');
+    assert.match(read('frontend/src/core/event-scope.ts'), /'capture-owner': 'app'/);
+    assert.match(read('frontend/src/capture/capture-overlay.ts'), /parseCaptureOwner\(payload\)/, '持有权广播同样先过契约解析');
+    assert.match(read('frontend/src/capture/capture-overlay.ts'), /parsed\.sessionId !== sessionId/, '只认本轮会话的持有权广播');
+    assert.match(read('app_core.go'), /emitAppEvent\("capture-owner", info\)/);
+});
+
+test('全局只允许一个选区（先起手屏锁定）：起手认领、清空让出、其它屏转被动', () => {
+    const overlay = read('frontend/src/capture/capture-overlay.ts');
+    // 起手：从「本页没有选区」开始时向 Go 认领；已有选区（重选）不重复认领。
+    assert.match(overlay, /const needsClaim = !state\.selection;/);
+    assert.match(overlay, /if \(needsClaim\) claimSelection\(\);/);
+    assert.match(overlay, /backend\.ScreenCaptureClaim\(\)/);
+    // 认领失败（别的屏已起手）→ applyOwner 丢弃本地抢先画出的选区并转被动；不是持有者时不抢占。
+    assert.match(overlay, /function applyOwner\(owner: string\): void \{/);
+    assert.match(overlay, /if \(state\.selection\) dropLocalSelection\(\);/);
+    // 选区清回无选区（取消 / 撤销到底）时让出持有权。
+    assert.match(overlay, /function syncOwnership\(\): void \{/);
+    assert.match(overlay, /if \(disposed \|\| !sessionId \|\| claimPending \|\| !ownsSelection \|\| state\.selection\) return;/);
+    assert.match(overlay, /backend\.ScreenCaptureRelease\(\)/);
+    // 隐藏 / 恢复走 loadFrame / resetPage：新一轮重置持有态、按 sessionId 过滤旧广播。
+    assert.match(overlay, /sessionId = payload\.sessionId;\n\s+lockedByOther = false;\n\s+ownsSelection = false;/);
+    assert.match(overlay, /sessionId = '';\n\s+lockedByOther = false;/);
+    // 被动屏：指针 / 键盘 / 右键全不响应，压暗整屏、不亮悬停框与放大镜。
+    for (const fn of ['onSecondary', 'onPointerDown', 'onPointerMove', 'onPointerUp', 'onKeyDown']) {
+        const at = overlay.indexOf('function ' + fn + '(');
+        assert.ok(at >= 0, '找不到 ' + fn);
+        const head = overlay.slice(at + fn.length + 4, at + fn.length + 160);
+        assert.match(head, /\blockedByOther\b/, fn + ' 必须首先挡住被动的其它屏');
+    }
+    assert.match(overlay, /lockedByOther \? null : hover/);
+    assert.match(overlay, /root\.style\.cursor = lockedByOther \? 'default' : cursorNow\(\);/);
+    assert.match(overlay, /const live = !lockedByOther && !!frame/);
+    assert.match(overlay, /if \(!disposed && !lockedByOther && pointer && state\.phase === 'idle'\) fireProbe\(pointer\);/);
 });
 
 test('绑定税三处一致：绑定基线 ↔ dev mock ↔ 生成的类型声明', () => {
@@ -90,31 +124,38 @@ test('绑定税三处一致：绑定基线 ↔ dev mock ↔ 生成的类型声�
 
 test('图标注册：工具条用到的图标都已在注册表，遮罩页不内联 SVG、不用字符当图标', () => {
     const icons = read('frontend/src/core/icons.ts');
-    for (const name of ['cursor', 'crop', 'arrow-up-right', 'pen', 'undo', 'redo', 'save', 'copy', 'close']) {
+    for (const name of ['cursor', 'square', 'circle', 'arrow-up-right', 'pen', 'text', 'mosaic', 'chevron-down',
+        'undo', 'redo', 'download', 'copy', 'close']) {
         assert.match(icons, new RegExp(`'${name}': '<`), `图标未注册：${name}`);
     }
     const overlay = read('frontend/src/capture/capture-overlay.ts');
     assert.doesNotMatch(overlay, /<svg|innerHTML|textContent = ['"][>+v▸•▲▼]/, '图标一律走 createIconButton / iconSvg');
+    assert.match(overlay, /import \{iconSvg\} from '\.\.\/core\/icons\.ts';/);
 });
 
 test('Esc 走弹层栈：遮罩面经 public.ts 的 attachDismissibleLayer 登记，不自挂 Esc 监听、不深引 core/ui', () => {
     const overlay = read('frontend/src/capture/capture-overlay.ts');
     assert.match(overlay, /attachDismissibleLayer\(\{\s*id: 'capture-overlay'/);
-    assert.match(overlay, /import \{attachDismissibleLayer, createIconButton\} from '\.\.\/core\/ui\/public\.ts';/);
+    assert.match(overlay, /import \{attachDismissibleLayer, createIconButton, createInput, createMarkerButton\} from '\.\.\/core\/ui\/public\.ts';/);
     assert.doesNotMatch(overlay, /from '\.\.\/core\/ui\/(?!public\.ts')/, 'core/ui 只能从 public.ts 门面导入（ui-scan 的 deep-import 口径）');
-    assert.doesNotMatch(overlay, /Escape/, '页面不出现 Esc 键名的判定，统一交给弹层栈');
-    assert.doesNotMatch(overlay, /dispatchEscape|key === 'Esc'/);
+    assert.doesNotMatch(overlay, /dispatchEscape|key === 'Esc'/, '页面级 Esc 统一交给弹层栈');
+    // 唯一一处 Esc 判定是文字输入框的元素级语义：打了 data-esc-local 让弹层栈让路，不关整张遮罩。
+    assert.match(overlay, /'data-esc-local': ''/);
+    assert.doesNotMatch(overlay, /window\.addEventListener\('keydown'[\s\S]{0,120}Escape/, '不能自挂 window 级 Esc 监听');
     // Go 侧发射点写字面量：前端 event-contract-guard 按字面量与 event-scope 的登记对账。
     assert.match(read('app_core.go'), /emitWindowEventTo\(st\.Window\(\), "capture-frame", info\)/);
 });
 
-test('与 Go 的握手顺序：先订阅再报 booted 换窗口名；帧解码上屏后才报 painted', () => {
+test('与 Go 的握手顺序：先订阅再报 booted 换窗口名；帧解码上屏后才报带 sessionId 的 painted', () => {
     const overlay = read('frontend/src/capture/capture-overlay.ts');
     const subscribe = overlay.indexOf('deps.onFrame(onFrameEvent)');
     const booted = overlay.indexOf("ScreenCaptureProgress('booted')");
-    const painted = overlay.indexOf("ScreenCaptureProgress('painted')");
+    const painted = overlay.indexOf('ScreenCaptureProgress(paintedStage(payload.sessionId))');
     assert.ok(subscribe >= 0 && booted > subscribe, '订阅必须早于 booted：Go 会在处理 booted 时投帧');
     assert.ok(painted > overlay.indexOf('await frameEl.decode()'), 'painted 必须在冻结帧解码之后');
+    assert.ok(painted >= 0, 'painted 必须带 sessionId（防上一轮迟到回报误标新一轮）');
+    // 重试后仍失败要立即上报 failed，不能静默 return 让用户干等看护超时。
+    assert.ok(overlay.indexOf('ScreenCaptureProgress(failedStage(payload.sessionId))') > painted, '失败分支要上报 failedStage');
     // 隐藏窗口里 requestAnimationFrame 不触发：上屏握手不能依赖它。
     assert.doesNotMatch(overlay, /requestAnimationFrame/);
     // 完成 / 收起走绑定；Esc 与右键都收口到 dismiss。
@@ -225,7 +266,9 @@ test('完成与收起的失败路径：收起失败不清页面（Esc 可重试�
     const tryAt = body.indexOf('try {'), catchAt = body.indexOf('} catch (err) {'), resetAt = body.indexOf('resetPage()');
     assert.ok(tryAt >= 0 && catchAt > tryAt, '收起要有失败分支');
     assert.ok(resetAt > tryAt && resetAt < catchAt, '只有收起成功才清页面：帧一清，Esc / 右键全被「没有帧」挡住');
-    assert.match(overlay, /try \{\n\t\t\tawait backend\.ScreenCaptureProgress\('painted'\);\n\t\t\} catch/, 'painted 上报要兜住 rejection');
+    // 收起 IPC 在途时若开了新一轮，迟到的回复不能把新帧清掉。
+    assert.match(overlay, /if \(frameSeq === epoch\) resetPage\(\);/);
+    assert.match(overlay, /try \{\n\s+await backend\.ScreenCaptureProgress\(paintedStage\(payload\.sessionId\)\);\n\s+\} catch/, 'painted 上报要兜住 rejection');
     // 保存后提示停留片刻再收起：遮罩一收起窗口就被隐藏，立刻收起的话「存到哪儿了」没人看得见。
     assert.match(overlay, /if \(action !== 'copy'\) \{\n\s+showToast\(result\.message \|\| '已保存', toastMs\);\n\s+await pause\(toastMs\);/);
     // 保活期间主题变更会把窗口背景改回主题色：每轮帧画好后压回黑色。
@@ -245,6 +288,34 @@ test('帧元数据契约：Go 的 CaptureFrameInfo json 标签 ↔ 前端 Captur
     const tsKeys = [...ts.slice(tsStart, ts.indexOf('\n}', tsStart)).matchAll(/^\s*([A-Za-z]+): /gm)].map((m) => m[1]).sort();
     assert.deepEqual(goKeys, ['height', 'scale', 'sessionId', 'target', 'url', 'width', 'x', 'y']);
     assert.deepEqual(tsKeys, goKeys, '前端字段名要与 Go 的 json 标签一致');
+});
+
+test('工具条单行不折行：显示时才量自然宽、只写 transform 定位，不把四舍五入的整数宽写回', () => {
+    const overlay = read('frontend/src/capture/capture-overlay.ts');
+    const css = read('frontend/src/styles/windows/capture.css');
+    // CSS 层：nowrap + 子项 flex:none（flex-wrap: wrap 遇到 1px 宽度误差就会把最后的关闭按钮挤到下一行）。
+    assert.match(css, /\.capture-toolbar \{[^}]*flex-wrap: nowrap;/);
+    assert.doesNotMatch(css, /\.capture-toolbar \{[^}]*flex-wrap: wrap/);
+    assert.match(css, /\.capture-tool \{[^}]*flex: none;/);
+    assert.match(css, /\.capture-toolbar-sep \{[^}]*flex: none;/);
+    assert.match(css, /\.capture-tool\.capture-tool-primary \{[^}]*color: var\(--on-accent-fill\); background: var\(--accent-fill\);/);
+
+    // 前提顺序：render 先定 toolbar.hidden，再把 sel 交给 renderSelection。
+    assert.match(overlay, /toolbar\.hidden = !sel \|\| state\.phase === 'dragging';\n\s+if \(sel\) renderSelection\(sel, scale, vw, vh\);/);
+    const at = overlay.indexOf('function renderSelection(');
+    assert.ok(at >= 0, '找不到 renderSelection');
+    const body = overlay.slice(at, overlay.indexOf('\n\t}\n', at));
+    const measure = body.indexOf('toolbar.getBoundingClientRect()');
+    assert.ok(measure >= 0, '找不到工具条测量');
+    // 量之前必须已过「可见」闸门，且先清掉上一轮写死的内联宽高。
+    const guard = body.lastIndexOf('if (!toolbar.hidden) {', measure);
+    assert.ok(guard >= 0, '量工具条尺寸前必须确认 toolbar 没被 hidden（display:none 下量出 0）');
+    const block = body.slice(guard, measure);
+    assert.match(block, /toolbar\.style\.width = ''/);
+    assert.match(block, /toolbar\.style\.height = ''/);
+    const placeBlock = body.slice(guard, body.indexOf('\n\t\t}', guard));
+    assert.doesNotMatch(placeBlock, /place\(toolbar|toolbar\.style\.width = \w/, '不能再写死工具条内联宽高（offsetWidth 整数化会缩掉零点几个像素导致折行）');
+    assert.match(placeBlock, /toolbar\.style\.transform = 'translate\(/);
 });
 
 test('方案文档在位（未实施完在 unfinished-plans，收口后移入 finished-plans）', () => {

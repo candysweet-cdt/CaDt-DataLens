@@ -2,25 +2,27 @@
 // 测试直接喂坐标点就能走完整条链。坐标全是本屏本地的物理像素；标注存在选区坐标系里。
 //
 // 阶段：idle（还没选区）→ dragging（拖出新选区）→ selected（有选区）⇄ drawing / resizing /
-// moving（进行中的操作）。历史（撤销 / 重做）只在「提交」时入栈：拖选成立、画完一笔、
-// 调整尺寸、移动选区；半途松手没产生变化的不入栈。
+// moving / typing（进行中的操作）。历史（撤销 / 重做）只在「提交」时入栈：拖选成立、画完一笔、
+// 提交文字、调整尺寸、移动选区；半途松手没产生变化的不入栈。
 
 import {
 	type Bounds, type Handle, type Point, type Rect,
 	clampPoint, clampRect, clampRectInside, pointInRect, rectFromPoints, resizeRect, MIN_SELECTION,
 } from './capture-geometry.ts';
 import {
-	type Shape, beginPen, clampPointToRect, extendPen, isDegenerate, shapeFromDrag,
-	DEFAULT_COLOR, DEFAULT_STROKE_CSS,
+	type Shape, beginPen, beginTextShape, clampPointToRect, extendPen, isDegenerate, shapeFromDrag,
+	CAPTURE_SIZE_PRESETS, DEFAULT_COLOR, DEFAULT_FONT_CSS, DEFAULT_MOSAIC_CSS, DEFAULT_STROKE_CSS,
 } from './capture-shapes.ts';
 
 /** move = 不画标注，选区内拖动用来移动选区（QQ / 微信的默认态）。 */
-export type Tool = 'move' | 'rect' | 'arrow' | 'pen';
-export const TOOLS: readonly Tool[] = ['move', 'rect', 'arrow', 'pen'];
+export type Tool = 'move' | 'rect' | 'ellipse' | 'arrow' | 'pen' | 'text' | 'mosaic';
+export const TOOLS: readonly Tool[] = ['move', 'rect', 'ellipse', 'arrow', 'pen', 'text', 'mosaic'];
 /** 切换工具的单键。 */
-export const TOOL_KEYS: Readonly<Record<string, Tool>> = {v: 'move', r: 'rect', a: 'arrow', p: 'pen'};
+export const TOOL_KEYS: Readonly<Record<string, Tool>> = {
+	v: 'move', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', t: 'text', m: 'mosaic',
+};
 
-export type Phase = 'idle' | 'dragging' | 'selected' | 'drawing' | 'resizing' | 'moving';
+export type Phase = 'idle' | 'dragging' | 'selected' | 'drawing' | 'resizing' | 'moving' | 'typing';
 
 type Snapshot = {selection: Rect | null; shapes: readonly Shape[]};
 
@@ -40,6 +42,10 @@ export interface CaptureState {
 	color: string;
 	/** 线宽档位（CSS px 口径）；落笔时由调用方乘 DPR。 */
 	strokeCss: number;
+	/** 文字字号档位（CSS px 口径）。 */
+	fontSizeCss: number;
+	/** 马赛克块大小档位（CSS px 口径）。 */
+	mosaicCss: number;
 	/** 进行中操作的起点（屏幕本地物理像素）。 */
 	anchor: Point | null;
 	/** 落笔起点（选区坐标）。 */
@@ -58,7 +64,7 @@ export interface CaptureState {
 export function initialCaptureState(bounds: Bounds): CaptureState {
 	return {
 		phase: 'idle', bounds, selection: null, shapes: [], draft: null, tool: 'move',
-		color: DEFAULT_COLOR, strokeCss: DEFAULT_STROKE_CSS,
+		color: DEFAULT_COLOR, strokeCss: DEFAULT_STROKE_CSS, fontSizeCss: DEFAULT_FONT_CSS, mosaicCss: DEFAULT_MOSAIC_CSS,
 		anchor: null, anchorLocal: null, handle: null, moveFrom: null, prev: null, pressHover: null, past: [], future: [],
 	};
 }
@@ -134,21 +140,27 @@ export function adoptRegion(st: CaptureState, region: Rect): CaptureState {
 
 // ---- 画标注 ----
 
-/** 选区内按下且当前是画笔类工具：开始一笔。p 为屏幕本地物理像素，strokePx 为物理线宽。 */
-export function beginDraw(st: CaptureState, p: Point, strokePx: number): CaptureState {
-	if (st.phase !== 'selected' || !st.selection || st.tool === 'move') return st;
+/** 选区内按下且当前是拖拽类工具：开始一笔。p 为屏幕本地物理像素，strokePx 为物理线宽，scale 为 DPR。 */
+export function beginDraw(st: CaptureState, p: Point, strokePx: number, scale = 1): CaptureState {
+	if (st.phase !== 'selected' || !st.selection || st.tool === 'move' || st.tool === 'text') return st;
 	const local = clampPointToRect({x: p.x - st.selection.x, y: p.y - st.selection.y}, selectionFrame(st.selection));
 	const width = Math.max(1, Math.round(strokePx));
-	const draft = st.tool === 'pen' ? beginPen(local, st.color, width) : shapeFromDrag(st.tool, local, local, st.color, width);
+	const draft = st.tool === 'pen'
+		? beginPen(local, st.color, width)
+		: st.tool === 'mosaic'
+			? shapeFromDrag('mosaic', local, local, st.color, Math.max(2, Math.round(st.mosaicCss * (scale > 0 ? scale : 1))))
+			: shapeFromDrag(st.tool, local, local, st.color, width);
 	return {...st, phase: 'drawing', draft, anchorLocal: local};
 }
 
 export function updateDraw(st: CaptureState, p: Point): CaptureState {
 	if (st.phase !== 'drawing' || !st.selection || !st.draft || !st.anchorLocal) return st;
 	const local = clampPointToRect({x: p.x - st.selection.x, y: p.y - st.selection.y}, selectionFrame(st.selection));
-	const draft = st.draft.type === 'pen'
-		? extendPen(st.draft, local)
-		: shapeFromDrag(st.draft.type, st.anchorLocal, local, st.color, st.draft.width);
+	let draft: Shape;
+	if (st.draft.type === 'pen') draft = extendPen(st.draft, local);
+	else if (st.draft.type === 'mosaic') draft = shapeFromDrag('mosaic', st.anchorLocal, local, st.color, st.draft.block);
+	else if (st.draft.type === 'text') return st;
+	else draft = shapeFromDrag(st.draft.type, st.anchorLocal, local, st.color, st.draft.width);
 	return {...st, draft};
 }
 
@@ -157,6 +169,32 @@ export function endDraw(st: CaptureState): CaptureState {
 	if (st.phase !== 'drawing') return st;
 	const base: CaptureState = {...st, phase: 'selected', draft: null, anchorLocal: null};
 	if (!st.draft || isDegenerate(st.draft)) return base;
+	return {...base, shapes: [...st.shapes, st.draft], past: [...st.past, snapshot(st)].slice(-HISTORY_LIMIT), future: []};
+}
+
+// ---- 文字标注 ----
+
+/** 文字工具在选区内点击：落点作为文字左上角，进入 typing 阶段（输入框由遮罩页接管）。 */
+export function beginText(st: CaptureState, p: Point, scale = 1): CaptureState {
+	if (st.phase !== 'selected' || !st.selection || st.tool !== 'text') return st;
+	const local = clampPointToRect({x: p.x - st.selection.x, y: p.y - st.selection.y}, selectionFrame(st.selection));
+	const k = scale > 0 ? scale : 1;
+	const draft = beginTextShape(local, st.color, st.fontSizeCss * k);
+	return {...st, phase: 'typing', draft, anchorLocal: local};
+}
+
+/** 输入过程中同步草稿文字（不碰历史）。 */
+export function updateText(st: CaptureState, text: string): CaptureState {
+	if (st.phase !== 'typing' || !st.draft || st.draft.type !== 'text') return st;
+	if (st.draft.text === text) return st;
+	return {...st, draft: {...st.draft, text}};
+}
+
+/** 提交文字：空白文字丢弃；非空提交进历史并回 selected。 */
+export function endText(st: CaptureState): CaptureState {
+	if (st.phase !== 'typing') return st;
+	const base: CaptureState = {...st, phase: 'selected', draft: null, anchorLocal: null};
+	if (!st.draft || st.draft.type !== 'text' || isDegenerate(st.draft)) return base;
 	return {...base, shapes: [...st.shapes, st.draft], past: [...st.past, snapshot(st)].slice(-HISTORY_LIMIT), future: []};
 }
 
@@ -221,6 +259,18 @@ export function setStrokeCss(st: CaptureState, strokeCss: number): CaptureState 
 	return {...st, strokeCss};
 }
 
+/** 切换粗细 / 字号 / 马赛克档位（三者一起更新，工具条只放一个下拉）。 */
+export function setSizePreset(st: CaptureState, index: number): CaptureState {
+	const preset = CAPTURE_SIZE_PRESETS[index] ?? CAPTURE_SIZE_PRESETS[0];
+	return {...st, strokeCss: preset.strokeCss, fontSizeCss: preset.fontCss, mosaicCss: preset.mosaicCss};
+}
+
+/** 当前所处档位下标（没有精确命中返回 -1）。 */
+export function sizePresetIndex(st: CaptureState): number {
+	return CAPTURE_SIZE_PRESETS.findIndex((preset) => preset.strokeCss === st.strokeCss
+		&& preset.fontCss === st.fontSizeCss && preset.mosaicCss === st.mosaicCss);
+}
+
 /** 能否撤销 / 重做：只在选区落定（或还没选区）时，操作进行中不动历史。 */
 export function canUndo(st: CaptureState): boolean {
 	return (st.phase === 'idle' || st.phase === 'selected') && st.past.length > 0;
@@ -269,6 +319,7 @@ export function cancelOperation(st: CaptureState): CaptureState {
 	switch (st.phase) {
 		case 'dragging': return cancelSelection(st);
 		case 'drawing': return {...st, phase: 'selected', draft: null, anchorLocal: null};
+		case 'typing': return {...st, phase: 'selected', draft: null, anchorLocal: null};
 		case 'resizing': case 'moving':
 			return {...st, phase: 'selected', selection: st.moveFrom ?? st.selection, anchor: null, handle: null, moveFrom: null};
 		default: return st;

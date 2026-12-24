@@ -2,12 +2,13 @@ package screencap
 
 import (
 	"bytes"
-	"encoding/binary"
 	"errors"
-	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -120,74 +121,57 @@ func TestReconcileAgainstMonitorChanges(t *testing.T) {
 	}
 }
 
-// ---- BMP ----
+// ---- PNG ----
 
-func TestBMPHeaderLayout(t *testing.T) {
-	h := bmpHeader(4, 3)
-	if len(h) != 66 {
-		t.Fatalf("头长 %d，应为 66", len(h))
-	}
-	if h[0] != 'B' || h[1] != 'M' {
-		t.Fatal("文件魔数不对")
-	}
-	if got := binary.LittleEndian.Uint32(h[2:]); got != 66+4*3*4 {
-		t.Fatalf("文件大小 %d", got)
-	}
-	if got := binary.LittleEndian.Uint32(h[10:]); got != 66 {
-		t.Fatalf("像素偏移 %d，应为 66", got)
-	}
-	if got := binary.LittleEndian.Uint32(h[14:]); got != 40 {
-		t.Fatalf("信息头大小 %d", got)
-	}
-	if w, hh := binary.LittleEndian.Uint32(h[18:]), binary.LittleEndian.Uint32(h[22:]); w != 4 || hh != 3 {
-		t.Fatalf("宽高 %dx%d", w, hh)
-	}
-	if bc := binary.LittleEndian.Uint16(h[28:]); bc != 32 {
-		t.Fatalf("位深 %d", bc)
-	}
-	if comp := binary.LittleEndian.Uint32(h[30:]); comp != biBitFields {
-		t.Fatalf("压缩方式 %d，应为 BI_BITFIELDS", comp)
-	}
-	if r, g, b := binary.LittleEndian.Uint32(h[54:]), binary.LittleEndian.Uint32(h[58:]), binary.LittleEndian.Uint32(h[62:]); r != 0x00FF0000 || g != 0x0000FF00 || b != 0x000000FF {
-		t.Fatalf("颜色掩码 %#x %#x %#x", r, g, b)
-	}
-}
-
-// bmpBytes 把自下而上存放的 BGRA 像素拼成一份完整 BMP（测试用：主程序走零拷贝的头 + 像素两段写）。
-func bmpBytes(bgra []byte, width, height int) ([]byte, error) {
-	if width <= 0 || height <= 0 {
-		return nil, errors.New("BMP 尺寸无效")
-	}
-	if len(bgra) != width*height*4 {
-		return nil, fmt.Errorf("像素缓冲与尺寸不匹配（%dx%d，%d 字节）", width, height, len(bgra))
-	}
-	out := make([]byte, 0, bmpFileHeaderSize+bmpInfoHeaderSize+bmpMaskBytes+len(bgra))
-	out = append(out, bmpHeader(width, height)...)
-	return append(out, bgra...), nil
-}
-
-func TestBMPBytesAppendsPixelsVerbatim(t *testing.T) {
+func TestEncodeFramePNGFlipsRowsSwapsBGRAndForcesOpaque(t *testing.T) {
 	// 2×2，自下而上（内存第一行是图片最下面一行）。BGRA；第 4 字节是 DIB 里未定义的值，
-	// 因为头里只声明了 R/G/B 三个掩码，它不参与解码，所以原样透传、不在 Go 侧逐像素改写。
+	// 编码时必须强制 alpha=255，不能被 WebView 当成半透明像素。
 	pix := []byte{
 		0, 0, 255, 7, 0, 255, 0, 9, // 底行：左红、右绿
 		255, 0, 0, 3, 255, 255, 255, 1, // 顶行：左蓝、右白
 	}
-	raw, err := bmpBytes(pix, 2, 2)
+	raw, err := encodeFramePNG(Frame{Pix: pix, Width: 2, Height: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(raw) != 66+len(pix) || !bytes.Equal(raw[:66], bmpHeader(2, 2)) || !bytes.Equal(raw[66:], pix) {
-		t.Fatalf("BMP 应是 66 字节头 + 原样像素：len %d", len(raw))
+	if !bytes.HasPrefix(raw, []byte("\x89PNG\r\n\x1a\n")) {
+		t.Fatalf("产物不是 PNG：%x", raw[:8])
 	}
-	for _, bad := range []struct {
-		pix  []byte
-		w, h int
+	img, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("PNG 解码失败：%v", err)
+	}
+	if b := img.Bounds(); b.Dx() != 2 || b.Dy() != 2 {
+		t.Fatalf("解码尺寸 %dx%d，应为 2x2", b.Dx(), b.Dy())
+	}
+	want := map[image.Point]colorRGBA{
+		{0, 0}: {0, 0, 255, 255}, {1, 0}: {255, 255, 255, 255}, // 顶行：左蓝、右白
+		{0, 1}: {255, 0, 0, 255}, {1, 1}: {0, 255, 0, 255}, // 底行：左红、右绿
+	}
+	for pt, w := range want {
+		r, g, b, a := img.At(pt.X, pt.Y).RGBA()
+		got := colorRGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), uint8(a >> 8)}
+		if got != w {
+			t.Errorf("像素 (%d,%d) = %+v，应为 %+v", pt.X, pt.Y, got, w)
+		}
+	}
+}
+
+type colorRGBA struct{ r, g, b, a uint8 }
+
+func TestEncodeFramePNGRejectsInvalidFrames(t *testing.T) {
+	pix := make([]byte, 16)
+	for _, tc := range []struct {
+		f   Frame
+		sub string
 	}{
-		{pix, 3, 2}, {pix, 2, 3}, {nil, 0, 0},
+		{Frame{Pix: pix, Width: 3, Height: 2}, "不一致"},
+		{Frame{Pix: pix, Width: 2, Height: 3}, "不一致"},
+		{Frame{Pix: nil, Width: 0, Height: 0}, "尺寸无效"},
+		{Frame{Pix: nil, Width: 100000, Height: 100000}, "尺寸无效"},
 	} {
-		if _, err := bmpBytes(bad.pix, bad.w, bad.h); err == nil {
-			t.Errorf("尺寸 %dx%d 与缓冲不匹配时应报错", bad.w, bad.h)
+		if _, err := encodeFramePNG(tc.f); err == nil || !strings.Contains(err.Error(), tc.sub) {
+			t.Errorf("帧 %+v 应报含 %q 的错误，实际 %v", tc.f, tc.sub, err)
 		}
 	}
 }

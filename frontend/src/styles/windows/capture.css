@@ -89,21 +89,25 @@ body.capture-only #view-start a { color: var(--accent); }
     left: 0;
     top: 0;
     display: flex;
+    /* 单行不换行 + 子项不收缩：工具条位置按实测外宽贴屏，折行会把关闭按钮挤到第二行并溢出条外。 */
+    flex-wrap: nowrap;
     align-items: center;
-    gap: 2px;
-    padding: var(--sp-1);
+    gap: var(--sp-1);
+    max-width: calc(100vw - 16px);
+    padding: var(--sp-3);
     background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: var(--r-md);
+    border-radius: var(--r-lg);
     box-shadow: var(--elev-2);
     white-space: nowrap;
 }
 .capture-tool {
+    flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 36px;
+    height: 36px;
     padding: 0;
     border: none;
     border-radius: var(--r-sm);
@@ -112,11 +116,133 @@ body.capture-only #view-start a { color: var(--accent); }
     cursor: pointer;
     font: inherit;
 }
-.capture-tool:hover:not(:disabled) { background: var(--panel2); }
-.capture-tool.is-active { color: var(--accent); background: var(--panel2); }
+.capture-tool:hover:not(:disabled) { background: var(--hover); }
+.capture-tool.is-active { color: var(--accent); background: var(--accent-weak); }
+.capture-tool.capture-tool-primary { color: var(--on-accent-fill); background: var(--accent-fill); }
+.capture-tool.capture-tool-primary:hover:not(:disabled) { color: var(--on-accent-fill); background: var(--accent-fill-hover); }
+.capture-tool.capture-tool-close:hover:not(:disabled) { color: var(--danger); background: var(--danger-weak); }
 .capture-tool:disabled { color: var(--muted); opacity: 0.45; cursor: default; }
 .capture-tool:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.capture-toolbar-sep { width: 1px; height: 18px; margin: 0 var(--sp-1); background: var(--border); }
+.capture-toolbar-sep { flex: none; width: 1px; height: 20px; margin: 0 var(--sp-1); background: var(--border); }
+
+/* 颜色 / 粗细下拉触发器：主图标 + 小箭头 */
+.capture-picker { width: 48px; gap: var(--sp-1); }
+.capture-color-dot {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-full);
+}
+.capture-picker-arrow { display: inline-flex; flex: none; color: var(--muted); }
+.capture-picker[aria-expanded="true"] { background: var(--hover); }
+.capture-line-sample {
+    flex: none;
+    display: inline-block;
+    width: 18px;
+    height: 2px;
+    border-radius: var(--r-full);
+    background: currentColor;
+}
+
+/* 工具条下拉浮层（颜色 / 粗细）：z-index 由 overlay-stack 内联分配 */
+.capture-popover {
+    position: absolute;
+    left: 0;
+    top: 0;
+    padding: var(--sp-4);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    box-shadow: var(--elev-2);
+    color: var(--text);
+}
+.capture-swatch-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 26px);
+    gap: var(--sp-3);
+}
+.capture-swatch-btn {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--r-full);
+    cursor: pointer;
+}
+.capture-swatch-btn:hover { outline: 2px solid var(--border); outline-offset: 1px; }
+.capture-swatch-btn.is-active { outline: 2px solid var(--accent); outline-offset: 2px; }
+.capture-swatch-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.capture-color-custom {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    margin-top: var(--sp-4);
+    font-size: var(--fs-12);
+    color: var(--muted);
+    cursor: pointer;
+}
+.capture-color-input {
+    width: 32px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: none;
+    cursor: pointer;
+}
+.capture-size-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+    min-width: 132px;
+}
+.capture-size-option {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    height: 34px;
+    padding: 0 var(--sp-4);
+    border: none;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--text);
+    cursor: pointer;
+    font: inherit;
+    font-size: var(--fs-13);
+    text-align: left;
+}
+.capture-size-option:hover { background: var(--hover); }
+.capture-size-option.is-active { color: var(--accent); background: var(--accent-weak); }
+.capture-size-option:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.capture-size-sample {
+    flex: none;
+    display: inline-block;
+    width: 42px;
+    border-radius: var(--r-full);
+    background: currentColor;
+}
+.capture-size-label { flex: 1; }
+
+/* 文字标注编辑框：贴在选区坐标系里，提交后由画布按同一字体重画 */
+.capture-text-input {
+    position: absolute;
+    left: 0;
+    top: 0;
+    display: block;
+    margin: 0;
+    padding: 0 var(--sp-1);
+    border: 1px dashed var(--accent);
+    border-radius: var(--r-xs);
+    background: rgba(0, 0, 0, 0.22);
+    color: #fff;
+    font-family: var(--font-sans);
+    font-weight: 600;
+    line-height: 1.2;
+    outline: none;
+    pointer-events: auto;
+}
+.capture-text-input::placeholder { color: rgba(255, 255, 255, 0.6); }
 
 /* 放大镜：画布边长须与 capture-magnifier.ts 的 MAG_SIZE_CSS 一致。边框用 outline 画在盒外——
    border 会把内容区挤成 87px，位图被非整数缩放，像素格和网格线发虚。 */

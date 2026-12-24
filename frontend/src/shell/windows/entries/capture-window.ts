@@ -14,6 +14,8 @@ launchReadOnlyWindow('截图', async ({backend, lifetime}) => {
         win: window,
         // v3 的窗口事件是全窗口广播，事件桥不按 sender 过滤：由遮罩页按载荷里的 target 自校验。
         onFrame: (cb) => lifetime.appEvents.onApp('capture-frame', (payload: unknown) => cb(payload)),
+        // 选区持有权广播（全局只允许一个选区，先起手屏锁定）：按 sessionId 自校验。
+        onOwner: (cb) => lifetime.appEvents.onApp('capture-owner', (payload: unknown) => cb(payload)),
     });
     lifetime.add(overlay.dispose);
     await overlay.start();

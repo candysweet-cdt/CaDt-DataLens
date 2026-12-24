@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,8 +94,10 @@ type testEnv struct {
 	settings Settings
 
 	emitted []CaptureFrameInfo
+	owners  []CaptureOwnerInfo
 	ended   int
 	ready   int
+	failed  []string
 	clip    [][]byte
 	dialog  func(ctx context.Context, defaultName string) (string, error)
 }
@@ -115,6 +116,7 @@ func newEnv(t *testing.T) *testEnv {
 		Platform:            env.platform,
 		CallerName:          func(ctx context.Context) string { name, _ := ctx.Value(ctxName{}).(string); return name },
 		EmitFrame:           func(name string, info CaptureFrameInfo) { env.emitted = append(env.emitted, info) },
+		EmitOwner:           func(info CaptureOwnerInfo) { env.owners = append(env.owners, info) },
 		LoadSettings:        func() Settings { return env.settings },
 		HotkeyRegistered:    func() bool { return true },
 		ClipboardWriteImage: func(data []byte) error { env.clip = append(env.clip, data); return nil },
@@ -126,6 +128,7 @@ func newEnv(t *testing.T) *testEnv {
 		},
 		SessionEnded:  func() { env.ended++ },
 		OverlaysReady: func() { env.ready++ },
+		FrameFailed:   func(reason string) { env.failed = append(env.failed, reason) },
 	})
 	env.service, env.engine = svc, eng
 	env.engine.finishGrace = time.Hour // 默认 10 秒的「等页面收起」宽限会越过用例的寿命；专门的用例自己调短
@@ -291,22 +294,25 @@ func TestOverlayHandshakeShowsOnlyAfterEveryOverlayPainted(t *testing.T) {
 			t.Fatal("两块屏的帧 token 不该相同")
 		}
 		rec := fetchFrame(t, env.engine, info.URL, http.MethodGet)
-		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/bmp" || rec.Header().Get("Cache-Control") != "no-store" {
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || rec.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("帧路由响应不对：%d %v", rec.Code, rec.Header())
 		}
-		// 标准库没有 BMP 解码器（也不为测试引 golang.org/x/image）：按字节校验布局——
-		// 66 字节头 + 原样透传的像素。WebView2 能否解码由实机探针验证。
-		body := rec.Body.Bytes()
-		if len(body) != 66+want.Width*want.Height*4 {
-			t.Fatalf("窗口 %s 的帧长度 %d，应为 %d", info.Target, len(body), 66+want.Width*want.Height*4)
+		// PNG 直接交给标准库解码器读回：核对尺寸、压缩有效、纯色填充值来自对应那块屏。
+		if rec.Body.Len() >= 66+want.Width*want.Height*4 {
+			t.Fatalf("窗口 %s 的 PNG 帧比未压缩 BMP 还大：%d", info.Target, rec.Body.Len())
 		}
-		if w, h := binary.LittleEndian.Uint32(body[18:]), binary.LittleEndian.Uint32(body[22:]); int(w) != want.Width || int(h) != want.Height {
-			t.Fatalf("窗口 %s 的帧头尺寸 %dx%d，应为 %dx%d", info.Target, w, h, want.Width, want.Height)
+		img, err := png.Decode(rec.Body)
+		if err != nil {
+			t.Fatalf("窗口 %s 的帧 PNG 解码失败：%v", info.Target, err)
 		}
-		fill := byte(10 + want.Index)
-		for _, i := range []int{66, 67, len(body) / 2, len(body) - 3} { // B / G 与靠后的 R 通道
-			if body[i] != fill {
-				t.Fatalf("窗口 %s 的帧像素不对：body[%d] = %d，应为 %d（可能取到了别的屏的帧）", info.Target, i, body[i], fill)
+		if w, h := img.Bounds().Dx(), img.Bounds().Dy(); w != want.Width || h != want.Height {
+			t.Fatalf("窗口 %s 的帧尺寸 %dx%d，应为 %dx%d", info.Target, w, h, want.Width, want.Height)
+		}
+		fill := uint32(10+want.Index) * 257
+		for _, pt := range []image.Point{{0, 0}, {want.Width / 2, want.Height / 2}, {want.Width - 1, want.Height - 1}} {
+			r, g, b, _ := img.At(pt.X, pt.Y).RGBA()
+			if r != fill || g != fill || b != fill {
+				t.Fatalf("窗口 %s 的帧像素不对：(%d,%d) RGB=(%d,%d,%d)，应为 %d（可能取到了别的屏的帧）", info.Target, pt.X, pt.Y, r, g, b, fill)
 			}
 		}
 	}
@@ -322,22 +328,22 @@ func TestFrameRouteIsSessionScoped(t *testing.T) {
 	if rec := fetchFrame(t, env.engine, url, http.MethodPost); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST 应 405，实际 %d", rec.Code)
 	}
-	if rec := fetchFrame(t, env.engine, FramePrefix+"deadbeef.bmp", http.MethodGet); rec.Code != http.StatusNotFound {
+	if rec := fetchFrame(t, env.engine, FramePrefix+"deadbeef.png", http.MethodGet); rec.Code != http.StatusNotFound {
 		t.Fatalf("未知 token 应 404，实际 %d", rec.Code)
 	}
-	if rec := fetchFrame(t, env.engine, FramePrefix+strings.TrimSuffix(strings.TrimPrefix(url, FramePrefix), ".bmp"), http.MethodGet); rec.Code != http.StatusTeapot {
-		t.Fatalf("不带 .bmp 的路径不该被帧路由接管，实际 %d", rec.Code)
+	if rec := fetchFrame(t, env.engine, FramePrefix+strings.TrimSuffix(strings.TrimPrefix(url, FramePrefix), ".png"), http.MethodGet); rec.Code != http.StatusTeapot {
+		t.Fatalf("不带 .png 的路径不该被帧路由接管，实际 %d", rec.Code)
 	}
 	if rec := fetchFrame(t, env.engine, "/index.html", http.MethodHead); rec.Code != http.StatusTeapot {
 		t.Fatalf("其它路径应交给 next，实际 %d", rec.Code)
 	}
 	// token 只做整串相等比较：子路径、上级目录、大小写变体都取不到帧。
-	token := strings.TrimSuffix(strings.TrimPrefix(url, FramePrefix), ".bmp")
+	token := strings.TrimSuffix(strings.TrimPrefix(url, FramePrefix), ".png")
 	for _, bad := range []string{
-		FramePrefix + token + "/x.bmp",
-		FramePrefix + "..%2F" + token + ".bmp",
-		FramePrefix + strings.ToUpper(token) + ".bmp",
-		FramePrefix + token + ".BMP",
+		FramePrefix + token + "/x.png",
+		FramePrefix + "..%2F" + token + ".png",
+		FramePrefix + strings.ToUpper(token) + ".png",
+		FramePrefix + token + ".PNG",
 	} {
 		if rec := fetchFrame(t, env.engine, bad, http.MethodGet); rec.Code == http.StatusOK {
 			t.Errorf("%q 不该取到帧，实际 %d", bad, rec.Code)
@@ -615,7 +621,7 @@ func TestFinishGraceDoesNotFireWhenPageDismissed(t *testing.T) {
 // CaptureFrameInfo 的 json 形状是前端 capture-frame.ts 的 CaptureFramePayload 逐字段对应的契约；
 // 两侧没有共享的类型，拼错标签只有运行时才暴露——这里把键名钉死。
 func TestCaptureFrameInfoJSONShape(t *testing.T) {
-	raw, err := json.Marshal(CaptureFrameInfo{SessionID: "s", Target: "capture", URL: "/__capture/ab.bmp", X: -1, Y: 2, Width: 3, Height: 4, Scale: 1.5})
+	raw, err := json.Marshal(CaptureFrameInfo{SessionID: "s", Target: "capture", URL: "/__capture/ab.png", X: -1, Y: 2, Width: 3, Height: 4, Scale: 1.5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -743,11 +749,78 @@ func TestProgressRejectsStrangersAndLatePainted(t *testing.T) {
 	}
 }
 
+func TestProgressSessionScopedPaintedAndFailed(t *testing.T) {
+	t.Run("迟到的上一轮 painted 不误标新一轮", func(t *testing.T) {
+		env := newEnv(t)
+		first, err := env.engine.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.attachAll(first)
+		env.bootAll(t, "capture", "capture-2")
+		_ = env.engine.Dismiss()
+
+		second, err := env.engine.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if second.SessionID == first.SessionID {
+			t.Fatal("两轮会话 id 不应相同")
+		}
+		env.bootAll(t, "capture", "capture-2")
+		// 上一轮迟到的 painted（带旧 sessionId）：本轮帧虽投递过，也不该被记成已画好。
+		if _, show, err := env.engine.Progress(withName("capture"), PaintStage(first.SessionID)); err != nil || show {
+			t.Fatalf("旧会话 painted 不应触发显示：show %v err %v", show, err)
+		}
+		if _, show, _ := env.engine.Progress(withName("capture"), PaintStage(second.SessionID)); show {
+			t.Fatal("只有主屏画好，另一块屏没画，不该显示")
+		}
+		// 旧会话的 failed 也不能杀掉当前这一轮。
+		if _, _, err := env.engine.Progress(withName("capture"), FailStage(first.SessionID)); err != nil {
+			t.Fatal(err)
+		}
+		if env.engine.Idle() || env.ended != 1 || len(env.failed) != 0 {
+			t.Fatalf("旧会话 failed 误伤了新一轮：idle %v ended %d failed %d", env.engine.Idle(), env.ended, len(env.failed))
+		}
+		if _, show, _ := env.engine.Progress(withName("capture-2"), PaintStage(second.SessionID)); !show {
+			t.Fatal("本轮两扇都报当前会话的 painted 后应统一显示")
+		}
+	})
+
+	t.Run("当前轮 failed 立即清会话并只通知一次", func(t *testing.T) {
+		env := newEnv(t)
+		res, err := env.engine.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.attachAll(res)
+		env.bootAll(t, "capture")
+		endedBefore := env.ended
+		name, show, err := env.engine.Progress(withName("capture"), FailStage(res.SessionID))
+		if err != nil || name != "capture" || show {
+			t.Fatalf("failed = %q show %v err %v", name, show, err)
+		}
+		if !env.engine.Idle() || env.ended != endedBefore+1 || len(env.failed) != 1 {
+			t.Fatalf("failed 后应收尾：idle %v ended %d failed %d", env.engine.Idle(), env.ended, len(env.failed))
+		}
+		// 另一扇窗或本扇窗重发 failed：幂等，不再重复通知、不重复弹系统通知。
+		_, _, _ = env.engine.Progress(withName("capture-2"), FailStage(res.SessionID))
+		_, _, _ = env.engine.Progress(withName("capture"), StageFailed) // 裸 failed 在无会话时同样幂等
+		if env.ended != endedBefore+1 || len(env.failed) != 1 {
+			t.Fatalf("重复 failed 不应重复收尾：ended %d failed %d", env.ended, len(env.failed))
+		}
+		if _, err := env.engine.Begin(); err != nil {
+			t.Fatalf("failed 收尾后热键应立即可再触发，不该被残留会话卡住：%v", err)
+		}
+	})
+}
+
 func TestUnsupportedPlatformFailsClosed(t *testing.T) {
 	env := newEnv(t)
 	svc, eng := New(Deps{
 		Logf: func(string, string, ...any) {}, Platform: nil,
 		CallerName: func(context.Context) string { return "x" }, EmitFrame: func(string, CaptureFrameInfo) {},
+		EmitOwner:    func(CaptureOwnerInfo) {},
 		LoadSettings: func() Settings { return DefaultSettings() }, ClipboardWriteImage: func([]byte) error { return nil },
 		SaveDialog: func(context.Context, string) (string, error) { return "", nil }, SessionEnded: func() {},
 		OverlaysReady: func() {},
@@ -784,14 +857,15 @@ func TestSettingsViewReportsHotkeyState(t *testing.T) {
 func TestNewRequiresEveryDependency(t *testing.T) {
 	full := Deps{
 		Logf: func(string, string, ...any) {}, CallerName: func(context.Context) string { return "" },
-		EmitFrame: func(string, CaptureFrameInfo) {}, LoadSettings: func() Settings { return Settings{} },
+		EmitFrame: func(string, CaptureFrameInfo) {}, EmitOwner: func(CaptureOwnerInfo) {},
+		LoadSettings:        func() Settings { return Settings{} },
 		ClipboardWriteImage: func([]byte) error { return nil },
 		SaveDialog:          func(context.Context, string) (string, error) { return "", nil },
 		SessionEnded:        func() {},
 		OverlaysReady:       func() {},
 	}
 	New(full) // 齐全时不 panic
-	for _, missing := range []string{"Logf", "CallerName", "EmitFrame", "LoadSettings", "ClipboardWriteImage", "SaveDialog", "SessionEnded", "OverlaysReady"} {
+	for _, missing := range []string{"Logf", "CallerName", "EmitFrame", "EmitOwner", "LoadSettings", "ClipboardWriteImage", "SaveDialog", "SessionEnded", "OverlaysReady"} {
 		deps := full
 		switch missing {
 		case "Logf":
@@ -800,6 +874,8 @@ func TestNewRequiresEveryDependency(t *testing.T) {
 			deps.CallerName = nil
 		case "EmitFrame":
 			deps.EmitFrame = nil
+		case "EmitOwner":
+			deps.EmitOwner = nil
 		case "LoadSettings":
 			deps.LoadSettings = nil
 		case "ClipboardWriteImage":
@@ -819,5 +895,66 @@ func TestNewRequiresEveryDependency(t *testing.T) {
 			}()
 			New(deps)
 		}()
+	}
+}
+
+// 选区持有权：全局只允许一个选区，先起手屏锁定；另一屏认领拿回原持有者、不抢占；
+// 只有持有者释放才会广播空持有者；下一轮从零开始。
+func TestSelectionOwnerFirstClaimWinsUntilReleased(t *testing.T) {
+	env := newEnv(t)
+	if _, err := env.engine.Claim(withName("capture")); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("没有会话时认领应 ErrNoSession，实际 %v", err)
+	}
+	res, err := env.engine.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.attachAll(res)
+	if _, err := env.engine.Claim(withName("stranger")); err == nil {
+		t.Fatal("不是遮罩窗的调用方不能认领")
+	}
+
+	owner, err := env.engine.Claim(withName("capture-2"))
+	if err != nil || owner != "capture-2" {
+		t.Fatalf("先起手屏应认领成功：owner=%q err=%v", owner, err)
+	}
+	if len(env.owners) != 1 || env.owners[0].Owner != "capture-2" || env.owners[0].SessionID != res.SessionID {
+		t.Fatalf("认领成功应广播一次持有者：%+v", env.owners)
+	}
+
+	owner, err = env.engine.Claim(withName("capture"))
+	if err != nil || owner != "capture-2" {
+		t.Fatalf("后认领的屏应拿回当前持有者：owner=%q err=%v", owner, err)
+	}
+	if len(env.owners) != 1 {
+		t.Fatalf("没抢到不应再广播：%+v", env.owners)
+	}
+
+	if err := env.engine.Release(withName("capture")); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.owners) != 1 {
+		t.Fatalf("非持有者释放应无操作：%+v", env.owners)
+	}
+
+	if err := env.engine.Release(withName("capture-2")); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.owners) != 2 || env.owners[1].Owner != "" || env.owners[1].SessionID != res.SessionID {
+		t.Fatalf("持有者释放应广播空持有者：%+v", env.owners)
+	}
+	if owner, err := env.engine.Claim(withName("capture")); err != nil || owner != "capture" {
+		t.Fatalf("释放后另一屏应能认领：owner=%q err=%v", owner, err)
+	}
+
+	_ = env.engine.Dismiss()
+	if err := env.engine.Release(withName("capture")); err != nil {
+		t.Fatalf("会话已结束时释放应无操作：%v", err)
+	}
+	if _, err := env.engine.Begin(); err != nil {
+		t.Fatal(err)
+	}
+	if owner, err := env.engine.Claim(withName("capture-2")); err != nil || owner != "capture-2" {
+		t.Fatalf("新一轮的持有者应从零开始：owner=%q err=%v", owner, err)
 	}
 }

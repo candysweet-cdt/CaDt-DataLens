@@ -74,9 +74,9 @@ func (a *App) createRegisteredWindow(st *windowState) *application.WebviewWindow
 		a.light.Adopt(st.Name())
 	}
 	// 窗口激活后把焦点重新送回网页：修 WebView2 在激活过程中被同步 MoveFocus 打坏的
-	// TSF 输入状态（输入法候选框飘到屏幕左上角）。只给有网页输入区的主窗口 / AI 浮窗 / 轻量编辑窗挂，
-	// 终端、调试台、预览、对比等窗口没有这个场景，挂上只是多余动作。
-	if spec.Mode == windowModeMain || spec.Mode == windowModeFloat || spec.Mode == windowreg.ModeLightEdit || spec.Mode == windowreg.ModeSettings {
+	// TSF 输入状态（输入法候选框飘到屏幕左上角）。只给有网页输入区的主窗口 / AI 浮窗 / 轻量编辑窗 /
+	// 设置窗 / 截图遮罩（文字标注）挂；终端、调试台、预览、对比等窗口没有这个场景，挂上只是多余动作。
+	if spec.Mode == windowModeMain || spec.Mode == windowModeFloat || spec.Mode == windowreg.ModeLightEdit || spec.Mode == windowreg.ModeSettings || spec.Mode == windowreg.ModeCapture {
 		attachIMEFocusRepair(win)
 	}
 	installGeometryHooks(a.winReg, a.geom, win, st)
