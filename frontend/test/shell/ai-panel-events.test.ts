@@ -225,13 +225,29 @@ test('面板处理异常也不会吞掉群聊的结束事件', () => {
     assert.deepEqual(calls, [['group', 'ai-done', {id: 1}]]);
 });
 
+test('ai-config-changed：别窗写盘后强制重读；自己发出的（origin 同本窗名）跳过', () => {
+    const reloads: unknown[] = [];
+    const {deps, handlers} = makeHarness({
+        windowName: 'main-1',
+        getAiPanel: () => ({
+            reloadConfigFromDisk: (force: boolean) => { reloads.push(force); return Promise.resolve(); },
+        }),
+    });
+    subscribeAIPanelEvents(deps);
+    assert.equal(typeof handlers['ai-config-changed'], 'function', '跨窗口 AI 配置同步必须订阅');
+    handlers['ai-config-changed']({origin: 'settings'});
+    assert.deepEqual(reloads, [true], '别窗写盘 → 强制重读（绕过 2s 新鲜节流）');
+    handlers['ai-config-changed']({origin: 'main-1'});
+    assert.deepEqual(reloads, [true], '自己写盘的回声不触发重读');
+});
+
 test('runtime=false：只订设置相关事件，流 / 定时任务 / 计时 / 桌面授权一概不订', () => {
     const {deps, handlers, calls} = makeHarness();
     subscribeAIPanelEvents(deps, {runtime: false});
     for (const name of ['ai-chunk', 'ai-think', 'ai-done', 'ai-retry', 'sched-fire', 'ai-timer-fired', 'ai-timer-stopped', 'desktop-grant-changed']) {
         assert.equal(handlers[name], undefined, name + ' 是运行时事件，设置窗不该订阅');
     }
-    for (const name of ['schedules-changed', 'settings-changed', 'mcp-tools-changed', 'mcp-status-changed']) {
+    for (const name of ['schedules-changed', 'settings-changed', 'ai-config-changed', 'mcp-tools-changed', 'mcp-status-changed']) {
         assert.equal(typeof handlers[name], 'function', name + ' 设置窗仍要订阅');
     }
     // 面板存在后 settings-changed 的跨窗合并改由这里承担：漏订会让设置窗停在旧值

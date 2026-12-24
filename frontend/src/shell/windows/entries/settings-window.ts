@@ -11,6 +11,7 @@ import '../../../styles/components/dialogs.css';
 import '../../../styles/components/overlays.css';
 import '../../../styles/components/feedback.css';
 import '../../../styles/app.css';
+import '../../../styles/settings/common.css';
 import '../../../styles/settings.css';
 import '../../../styles/overlay.css';
 import '../../../styles/theme-light.css';
@@ -256,7 +257,23 @@ async function boot() {
     const usageStatsPane = createSettingsPaneUsageStats({backend, flash});
     // AI 各页共用同一个页级窄配置端口（唯一 AI 配置 CAS writer / 读世代）；
     // 偏好页与通用配置/个性化/上下文/模型/权限页共用同一份配置快照。
-    const aiPageStore = createStandaloneAIPageStore({backend, flash});
+    const aiPageStore = createStandaloneAIPageStore({
+        backend, flash,
+        // 跨窗口 AI 配置同步：本窗写盘成功后全窗广播（只带事件名，不带配置内容）。
+        onPersisted: () => {
+            try {
+                if (rt && typeof rt.EventsEmit === 'function') rt.EventsEmit('ai-config-changed', {origin: windowName || ''});
+            } catch (e) { console.warn('AI 配置变更广播失败', e); }
+        },
+    });
+    // 别窗（主窗口 / 旧设置窗）写盘后重读并刷新本窗模型页：对齐页级配置与 CAS 基线，
+    // 避免之后保存再基于旧基线触发「AI 配置已在另一窗口修改」合并提示。
+    windowLifetime.appEvents.onApp('ai-config-changed', (payload: unknown) => {
+        const origin = payload && typeof payload === 'object' ? (payload as {origin?: unknown}).origin : '';
+        if (origin && windowName && origin === windowName) return;
+        if (!aiPageStore.isLoaded() || aiPageStore.pending()) return;
+        void aiPageStore.load();
+    });
     const aiPreferencesHost = createStandaloneAIPreferencesHost({backend, flash, store: aiPageStore});
     const aiPagesHost = createStandaloneAIPagesHost({
         backend,
@@ -380,7 +397,8 @@ async function boot() {
             refreshPane: (pane: string) => {
                 if (pane === 'orchestration') mountOrchestration();
                 else if (pane === 'preferences') void aiPreferencesHost.open();
-                else if (pane === 'ai' || pane === 'persona' || pane === 'context' || pane === 'models' || pane === 'permissions') {
+                else if (pane === 'ai' || pane === 'persona' || pane === 'context' || pane === 'models' || pane === 'permissions'
+                    || pane === 'ai-runtime' || pane === 'ai-notify' || pane === 'permissions-classifier' || pane === 'permissions-advanced') {
                     void aiPagesHost.open(pane);
                 } else if (pane === 'gen-models') {
                     flash('生图/视频配置已迁至外部工具页，正在请求在来源编辑窗口打开。');

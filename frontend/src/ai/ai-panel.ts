@@ -275,6 +275,7 @@ import {subWriteVerdict} from './agent/agent-capabilities.ts';
 import {createScrollGesture, createShrinkBurst} from './chat/ai-scroll-follow.ts';
 
 import {createAIUsageUI, turnUsageTotal} from './usage/ai-usage-ui.ts';
+import {healUsageAuthErrors as healUsageAuthErrorsInQuota} from './usage/ai-usage-quota.ts';
 import {commandCwdHint, missingFileHint} from './tools/ai-path-hints.ts';
 import {createStreamEventHandlers} from './chat/ai-stream-event-handlers.ts';
 import {queuedCompactOf} from './session/ai-session-insight.ts';
@@ -847,6 +848,15 @@ export function createAIPanel(options: AIPanelOptions) {
         effects: {
             syncCatalog: () => modelCatalog.autoSync(), loadImagePolicy: () => imagePolicy.load(),
             onSaved: () => { if (nextSuggestion) nextSuggestion.invalidate('config-saved'); },
+            onPersisted: () => {
+                // 跨窗口配置同步：本窗写盘成功后全窗广播（只带事件名与发出窗口，不带配置内容；
+                // 各窗收到后自己读盘，不把含密钥的配置经事件层转发）。
+                try {
+                    if (typeof opts.emitAppEvent === 'function') {
+                        opts.emitAppEvent('ai-config-changed', {origin: typeof opts.windowName === 'string' ? opts.windowName : ''});
+                    }
+                } catch (e) { /* 忽略原因：广播失败只影响别窗晚一步重读，本窗写盘已成功 */ }
+            },
         },
         window: {events: window, floating: !!floatWindow, anyStreaming: () => anyStreaming()},
     });
@@ -4137,6 +4147,20 @@ export function createAIPanel(options: AIPanelOptions) {
     function usageQuota() {
         return settingsControls.usageQuota();
     }
+
+    // 配置读盘完成后的用量快照自愈：独立设置窗冷启动时 AI 面板首次刷新可能早于读盘完成，
+    // sweep 曾拿脱敏镜像（apiKey 为空）的账号查询，把假的「API Key 未配置 / HTTP 401」写进
+    // 与主窗口共享的快照缓存。实现下沉 usage 域（healUsageAuthErrors），宿主只留接线——
+    // 这里不再持有「已跑过」标志：boot() 与 bootSettings() 由 bootState.done 守卫、互斥且各跑一次，
+    // whenConfigReady() 也只 resolve 一次，重复执行本就不可能发生。
+    function healUsageAuthErrors() {
+        healUsageAuthErrorsInQuota({
+            profiles: () => (config.profiles || []) as any[],
+            quota: usageQuota,
+            refreshLine: refreshUsageLine,
+            renderPill: renderQuotaPill,
+        });
+    }
     function queryUsageForAccount(profile: any, anchor: any) {
         return settingsControls.queryUsageForAccount(profile, anchor);
     }
@@ -5555,6 +5579,7 @@ export function createAIPanel(options: AIPanelOptions) {
                 if (!target) return Promise.resolve();
                 target.browserTabId = '';
                 target.browserTabAdopted = false;
+                target.browserTabPersist = false;
                 persistSessions();
                 return Promise.resolve();
             },
@@ -5691,7 +5716,7 @@ export function createAIPanel(options: AIPanelOptions) {
         initSessionList(persistence.loadInitialSessions());
         bootState.scope = 'sessions';
         init();
-        whenConfigReady();
+        whenConfigReady().then(healUsageAuthErrors, () => {});
         // 排队消息快照恢复：读盘完成后一次（按 id 校验过滤已删 / 归档）；渲染走 queue 模块内部，胶囊角标在这里手动刷一次。
         whenSessionsReady().then(() => {
             queueMod.restorePersistedQueue((id: any) => {
@@ -5712,7 +5737,7 @@ export function createAIPanel(options: AIPanelOptions) {
         bootState.done = true;
         bootState.scope = 'settings';
         bindSettingsPane();
-        whenConfigReady();
+        whenConfigReady().then(healUsageAuthErrors, () => {});
         // 设置页三张表（MCP 工具 / 外部工具来源 / 桌面控制可用性）的数据来源，与会话无关。
         // 忽略原因：MCP 清单拉取失败不影响设置页，世代事件 mcp-status-changed 会补推
         Promise.resolve(mcpMod.refresh()).catch(() => {});
@@ -5878,6 +5903,9 @@ export function createAIPanel(options: AIPanelOptions) {
         planCleanup: planCleanupMod,
         // 设置窗只启动了设置域：等会话就绪会反过来触发读盘启动，那里只等配置。
         whenReady: () => Promise.all([whenConfigReady(), bootState.scope === 'settings' ? Promise.resolve([]) : whenSessionsReady()]).then(() => undefined),
+        // 跨窗口配置同步：别窗写盘后由宿主（main.ts 的 ai-config-changed 订阅）转调，强制从磁盘重读
+        // （force 绕过 reload 的 2s 新鲜节流——事件到达意味着磁盘已被别的窗口改过）。
+        reloadConfigFromDisk: (force?: boolean) => reloadAIConfigFromDisk(force ? {force: true} : undefined),
         harnessPreferences: createAIHarnessPreferences({
             ready: reloadAIConfigFromDisk,
             getConfig: () => config,
@@ -6212,5 +6240,39 @@ export function createAIPanel(options: AIPanelOptions) {
         // AI 弹窗已进全局弹层栈（openAIDialog/closeAIDialog 注册），Esc 层序由栈分发。
         // get_state 的完整投影在 session/ai-session-queries.ts：语义记在那边，宿主只转发。
         bridgeGetState: (callerSessionId?: string) => sessionQueries.getState(callerSessionId),
+        // 浏览器自动回收的会话快照（main.js 的 shell/sessions/browser-idle-reaper.ts）：
+        // 只给有浏览器绑定的会话；会话停了（idle）且没有计时器 / 定时任务 / 排队消息 /
+        // 活跃后台作业时，回收它的非持久浏览器实例（persist=true 的不回收、不占名额）。
+        bridgeBrowserReapSessions: () => {
+            const out = [];
+            for (const s of sessionList()) {
+                const sid = String((s && s.id) || '');
+                const tabId = String((s && s.browserTabId) || '');
+                if (!sid || !tabId) continue;
+                const queueItems = queueMod && typeof queueMod.itemsForSession === 'function' ? queueMod.itemsForSession(sid) : [];
+                out.push({
+                    id: sid,
+                    state: sessionQueries.stateOf(s),
+                    browserTabId: tabId,
+                    persist: (s && s.browserTabPersist) === true,
+                    adopted: (s && s.browserTabAdopted) === true,
+                    hasTimer: !!(timerMod && typeof timerMod.hasSessionTimer === 'function' && timerMod.hasSessionTimer(sid)),
+                    hasSchedule: !!(scheduleMod && typeof scheduleMod.tasksOf === 'function' && scheduleMod.tasksOf(sid).length > 0),
+                    hasQueue: Array.isArray(queueItems) && queueItems.length > 0,
+                    hasBgJob: !!(typeof sessionHasLiveBgJob === 'function' && sessionHasLiveBgJob(sid)),
+                });
+            }
+            return out;
+        },
+        // 自动回收后清会话绑定：仅当会话仍指向这个 tabId 时清（期间可能又建了新浏览器）。
+        bridgeForgetSessionBrowser: (sessionId: any, tabId: any) => {
+            const target = sessionById(String(sessionId || ''));
+            if (!target) return false;
+            if (String(target.browserTabId || '') !== String(tabId || '')) return false;
+            target.browserTabId = '';
+            target.browserTabPersist = false;
+            persistSessions();
+            return true;
+        },
     };
 }

@@ -49,6 +49,7 @@ import './styles/app.css';          // 主应用布局
 import './styles/ai.css';           // AI 助手面板全族
 import './styles/terminal.css';     // 终端独立窗口
 import './styles/writing.css';      // 写作模式
+import './styles/settings/common.css'; // 设置页共用业务样式（模型账号 / 权限页 / 每日目标输入）
 import './styles/settings.css';     // 设置页 + 表单控件 + 应用页面
 import './styles/onboarding.css';    // 首次启动向导 + 首屏示意图
 import './styles/overlay.css';      // 浮层动画 + AI 群聊 + 辅助独立窗
@@ -164,6 +165,7 @@ import {createNamedSessionStore} from './shell/sessions/named-session-store.ts';
 import {createNamedSessions} from './shell/sessions/named-sessions.ts';
 import {createNamedSessionUI} from './shell/sessions/named-session-ui.ts';
 import {createSessionBrowserController} from './shell/sessions/session-browser-controller.ts';
+import {startBrowserIdleReaper} from './shell/sessions/browser-idle-reaper.ts';
 import {createBrowserTabRestore} from './shell/sessions/browser-tab-restore.ts';
 import {decideSessionOpen} from './ai/session/ai-session-scope.ts';
 import {createAppActions} from './shell/actions/app-actions.ts';
@@ -769,7 +771,7 @@ const aiStartup = createWindowAI<
         windowLifetime.add(() => { if (window.__mockAiEmit === emit) delete window.__mockAiEmit; });
     },
     events: {
-        appEvents: windowLifetime.appEvents, rt, getDocs: () => docSvc.docs,
+        appEvents: windowLifetime.appEvents, rt, windowName: wailsWindowName, getDocs: () => docSvc.docs,
         applyRemoteSettings: values => applyRemoteSettings(values),
         refreshAppPagesNavIfVisible: () => refreshAppPagesNavIfVisible(),
         refreshCognitionPageIfVisible: () => refreshCognitionPageIfVisible(),
@@ -1160,9 +1162,16 @@ const settingsUI = createSettingsUI({
     ai: {
         refreshPane: () => {
             const panel = ensureAiPanel();
-            if (panel && typeof panel.refreshSettings === 'function') {
+            if (!panel || typeof panel.refreshSettings !== 'function') return;
+            const apply = () => {
                 try { panel.refreshSettings(); } catch (e) { flash('刷新 AI 设置失败：' + String(e), true); }
-            }
+            };
+            // 独立设置窗冷启动：AI 面板由设置页首次导航创建，bootSettings 的读盘是异步的；
+            // 立刻 refreshSettings 会拿尚未载完的脱敏镜像（apiKey 为空）画设置页，模型列表的
+            // sweep 随即把「API Key 未配置 / HTTP 401」错误快照写进跨窗口共享的用量缓存。
+            // 等配置就绪（whenReady 在设置窗只等 AI 配置，不等会话）再刷新。
+            if (typeof panel.whenReady === 'function') Promise.resolve(panel.whenReady()).then(apply, () => apply());
+            else apply();
         },
         applyDisplaySettings: () => aiPanel?.applySettings(),
     },
@@ -1464,6 +1473,25 @@ const sessionBrowser = createSessionBrowserController({
     materialize: (id, info) => materializeBrowserTab(id, info),
     closeDoc: (doc) => closeDocNow(doc, false),
     flash: (text, isErr) => flash(text, isErr),
+});
+
+// AI 会话浏览器的自动回收巡检（30 秒）：会话停了（idle）且没有计时器 / 定时任务 /
+// 排队消息 / 活跃后台作业时，回收它的非持久浏览器实例（persist=true 的不回收、不占名额）。
+// 判定快照与清理钩子都在 ai-panel 的桥里，这里只接线（见 shell/sessions/browser-idle-reaper.ts）。
+startBrowserIdleReaper({
+    BrowserClose: (id) => (backend.BrowserClose ? backend.BrowserClose(id) : undefined),
+    listSessions: () => (aiPanel && typeof aiPanel.bridgeBrowserReapSessions === 'function'
+        ? aiPanel.bridgeBrowserReapSessions() : []),
+    findDoc: (tabId) => docSvc.docs.find((doc: any) => doc.browser && doc.id === tabId),
+    // 用户正看着这张浏览器标签页 → 本轮不回收（切走后的下一轮再收）
+    isDocActive: (doc) => docSvc.file === doc,
+    // 只回收本窗口的浏览器实例（多窗口都加载同一批会话时，别关掉别的窗口正在用的浏览器）
+    ownsBrowser: (tabId) => docSvc.docs.some((doc: any) => doc.browser && doc.id === tabId)
+        || sessionBrowser.isBackgroundBrowser(tabId),
+    closeBrowserDoc: (doc) => closeDocNow(doc, false, {closeBrowserInstance: true}),
+    forgetSessionBrowser: (sessionId, tabId) => (aiPanel && typeof aiPanel.bridgeForgetSessionBrowser === 'function'
+        ? aiPanel.bridgeForgetSessionBrowser(sessionId, tabId) : false),
+    forgetBackgroundBrowser: (tabId) => sessionBrowser.forgetBackgroundBrowser(tabId),
 });
 
 const editorGroupsMod = createEditorGroups({
@@ -2296,6 +2324,7 @@ function initAIPanel() {
 function createWindowPanel() {
     const deps = buildAIPanelDeps({
         els, docSvc, wsSvc, hasWails, mockScenario, logFrontend, uiFonts, cjkFonts, editorFonts,
+        settingsEntry, windowName: wailsWindowName,
         get backend() { return backend; },
         get rt() { return rt; },
         get settings() { return settings; },
@@ -3438,6 +3467,8 @@ if (rt) {
         updateBrowserTitle: (doc, title) => updateBrowserTitle(doc, title), flash,
         syncAllBrowserTabs: () => syncAllBrowserTabs(), getActiveElement: () => document.activeElement,
         onBrowserPick: (doc, payload) => browserElementPickCtl?.deliverLive(doc.id, payload),
+        // Go 侧满额淘汰后台实例（browser-closed）：收掉本窗口那张已失效的标签页
+        onBrowserClosed: (doc) => closeDocNow(doc, false, {closeBrowserInstance: true}),
     }));
     subscribeTerminalEvents({
         appEvents: scopedEvents, getTerminalMod: () => terminalMod, getTerminalUI: () => terminalUI,
@@ -3580,7 +3611,7 @@ installTooltip();
 // 气泡动作链接分发（data-tip-actions，见 core/tooltip.js）：未知动作忽略。
 // ai:context-slim → 设置 → AI 助手，定位「上下文实时瘦身」开关
 setTooltipActionHandler((action: any) => {
-    if (action === 'ai:context-slim') openSettingsAtRow('ai', document.getElementById('ai-opt-context-slim'));
+    if (action === 'ai:context-slim') openSettingsAtRow('context', document.getElementById('ai-opt-context-slim'));
 });
 initContextMenus();
 if (!settingsEntry) {
