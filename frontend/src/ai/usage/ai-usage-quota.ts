@@ -224,6 +224,49 @@ export function usageStale(snapshot: any, intervalMin: any, now: any = Date.now(
     return (now - snapshot.at) >= interval * 60000;
 }
 
+// 凭据类失败（空密钥 / 401 / 403）且账号现在已有密钥：这类失败快照可能来自
+// 「配置尚未从磁盘载完」的窗口（内存只是脱敏镜像，apiKey 为空）——独立设置窗冷启动
+// 时 AI 面板刷新设置页会抢先 sweep。它不该被 autoIntervalMin 长节流当成新鲜结果。
+// 自动重试用短冷却，避免真失效密钥在页面反复重绘时连续打请求。
+export const USAGE_AUTH_RETRY_COOLDOWN_MS = 60000;
+const USAGE_AUTH_ERROR_RE = /API Key 未配置|HTTP\s*40[13](?=\D|$)/i;
+export function usageAuthErrorRetryable(snapshot: any, profile: any) {
+    if (!snapshot || snapshot.state !== 'error') return false;
+    const usageKey = profile && profile.usage && typeof profile.usage === 'object' ? profile.usage.apiKey : '';
+    const key = String(usageKey || (profile && profile.apiKey) || '').trim();
+    if (!key) return false;
+    return USAGE_AUTH_ERROR_RE.test(String(snapshot.error || ''));
+}
+export function usageAuthRetryDue(snapshot: any, profile: any, now: any = Date.now()) {
+    if (!usageAuthErrorRetryable(snapshot, profile)) return false;
+    return (now - Number(snapshot.at || 0)) >= USAGE_AUTH_RETRY_COOLDOWN_MS;
+}
+
+// 配置读盘完成后的用量快照自愈：独立设置窗冷启动时 AI 面板首次刷新可能早于读盘完成，
+// sweep 曾拿脱敏镜像（apiKey 为空）的账号查询，把假的「API Key 未配置 / HTTP 401」写进
+// 与主窗口共享的快照缓存。这里对「现在已有密钥、快照仍是凭据类失败」的账号后台重查一次。
+//
+// 纯接线：账号清单 / 查询管线 / 两个重绘入口全部由调用方注入（宿主是 ai-panel，它只转发）。
+// 不在这里记「已跑过」——调用点（boot / bootSettings）本身由 bootState.done 守卫且互斥。
+export function healUsageAuthErrors(deps: {
+    profiles: () => any[];
+    quota: () => { peek: (id: string) => any; queryAccountUsage: (profile: any, opts?: any) => Promise<unknown>; };
+    refreshLine: (profile: any) => void;
+    renderPill: () => void;
+}): void {
+    const quota = deps.quota();
+    for (const profile of deps.profiles() || []) {
+        if (!profile || !profile.usage || profile.usage.enabled !== true) continue;
+        if (!usageAuthErrorRetryable(quota.peek(profile.id), profile)) continue;
+        Promise.resolve(quota.queryAccountUsage(profile, {force: true})).then(() => {
+            deps.refreshLine(profile);
+            deps.renderPill();
+        }, () => {
+            // 忽略原因：自愈重查失败会落成快照，不打断启动（下次 sweep / 手动刷新再试）
+        });
+    }
+}
+
 // ===== 用量文本格式化 =====
 export function formatUsageAmount(value: any, unit: any) {
     if (value === -1) return '∞';
@@ -847,8 +890,11 @@ export function createAIUsageQuota(deps: UsageQuotaDeps) {
             const usage = normalizeUsageConfig(profile && profile.usage);
             if (!usage.enabled || inflight.has(profile.id)) continue;
             if (usage.template === 'official' && !officialSupported(profile, usage)) continue;
-            if (!usageStale(peek(profile.id), usage.autoIntervalMin, now)) continue;
-            jobs.push(queryAccountUsage(profile));
+            const cached = peek(profile.id);
+            // 凭据类失败但账号现在有密钥：上次可能用了未载完的脱敏配置，不能被长节流挡住重查。
+            const retryAuth = usageAuthRetryDue(cached, profile, now);
+            if (!retryAuth && !usageStale(cached, usage.autoIntervalMin, now)) continue;
+            jobs.push(retryAuth ? queryAccountUsage(profile, {force: true}) : queryAccountUsage(profile));
         }
         if (!jobs.length) return;
         Promise.all(jobs).then(() => {

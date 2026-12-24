@@ -62,6 +62,12 @@ interface OAuthStatus {
     canRenew?: boolean;
     expiresAt?: number;
     useProxy?: boolean;
+    /** 本地存有密码（「记住密码」开关的当前值）。 */
+    rememberPassword?: boolean;
+    /** 连续自动重登失败次数。 */
+    autoLoginFailures?: number;
+    /** 已达上限：停止自动重登，等用户手动登录（密码仍保留）。 */
+    autoLoginBlocked?: boolean;
 }
 interface OAuthResult {ok?: boolean; username?: string; error?: string}
 
@@ -71,7 +77,8 @@ interface OAuthResult {ok?: boolean; username?: string; error?: string}
 interface UsageDialogExtras {
     oauth?: {
         status: (id: unknown, accountId: unknown) => Promise<OAuthStatus>;
-        login: (id: unknown, accountId: unknown, user: string, pass: string) => Promise<OAuthResult>;
+        /** remember=true 时密码一并存进 DPAPI 加密的凭据文件（供失效后自动重登）。 */
+        login: (id: unknown, accountId: unknown, user: string, pass: string, remember: boolean) => Promise<OAuthResult>;
         logout: (id: unknown, accountId: unknown) => Promise<string | null>;
         setProxy?: (id: unknown, accountId: unknown, useProxy: boolean) => Promise<string>;
     };
@@ -257,8 +264,13 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
                             : status.expiresAt
                                 ? ' · 当前令牌至 ' + new Date(status.expiresAt * 1000).toLocaleString() + '（无续期凭据，到期需重登）'
                                 : '')
-                        : '未登录——填账号密码点「登录」');
+                        : (status.rememberPassword
+                            ? (status.autoLoginBlocked
+                                ? '未登录——已连续 ' + (status.autoLoginFailures || 0) + ' 次自动重登失败，请手动登录（密码已保留）'
+                                : '未登录——令牌失效，将用已保存的密码自动重登')
+                            : '未登录——填账号密码点「登录」'));
                 syncProxySwitch();
+                syncRememberSwitch();
                 return status;
             } catch (e) {
                 statusLine.textContent = '状态读取失败：' + String((e as {message?: string} | null)?.message || e);
@@ -298,6 +310,29 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
         const syncProxySwitch = () => {
             if (proxySwitch) proxySwitch.control.checked = !!(lastStatus && lastStatus.useProxy);
         };
+        // 记住密码：默认开（作者 2026-12-23 拍板）。存下的密码与 API key 同一安全等级——
+        // 都在 DPAPI 加密、绑定当前用户与本机的凭据文件里。作用是 refresh token 被判失效后
+        // 自动重登，而不是每次失效都让用户手填。
+        const rememberSwitch = createSwitch({
+            checked: true, // 初始态由 refreshStatus 按服务端值回填
+            onChange: () => {
+                // 只影响「下一次登录」是否存密码；已存的密码要等下次登录或登出才变。
+                if (!lastStatus || !lastStatus.loggedIn) return;
+                flash(rememberSwitch.control.checked
+                    ? '下次登录会记住密码（本机加密保存，用于令牌失效后自动重登）'
+                    : '下次登录不再保存密码（已保存的密码在下次登录时清除）');
+            },
+        });
+        const rememberRow = fieldRow('记住密码', rememberSwitch.element);
+        rememberRow.appendChild(dialogNode('div', 'ai-usage-hint',
+            '本机 DPAPI 加密保存，与 API Key 同级。令牌失效时用它自动重登，免去每次手填。'));
+        box.appendChild(rememberRow);
+        const syncRememberSwitch = () => {
+            // 未登录且没存过密码时保持默认开（首次登录即生效）
+            if (lastStatus && typeof lastStatus.rememberPassword === 'boolean') {
+                rememberSwitch.control.checked = lastStatus.rememberPassword;
+            }
+        };
         const userCtl = createInput({placeholder: '控制台账号', spellcheck: false, autocomplete: 'username'});
         const passCtl = createInput({type: 'password', placeholder: '密码（只用于本次登录）', autocomplete: 'current-password'});
         box.appendChild(fieldRow('账号', userCtl.control));
@@ -306,13 +341,16 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
             loginBtn.disabled = true;
             loginBtn.textContent = '登录中…';
             try {
-                const result = await oauth.login(providerID, accountId, userCtl.control.value, passCtl.control.value);
+                const remember = rememberSwitch.control.checked;
+                const result = await oauth.login(providerID, accountId, userCtl.control.value, passCtl.control.value, remember);
                 statusLine.textContent = result.ok
                     ? '登录成功' + (result.username ? '（' + result.username + '）' : '')
                     : '登录失败：' + (result.error || '未知错误');
                 if (result.ok) {
                     passCtl.control.value = ''; // 成功后清掉密码框
-                    flash('OAuth 控制台登录成功，可以测试脚本并保存配置了');
+                    flash(remember
+                        ? 'OAuth 控制台登录成功（密码已本机加密保存，令牌失效会自动重登）'
+                        : 'OAuth 控制台登录成功（未保存密码，令牌失效需手动重登）');
                 }
             } finally {
                 loginBtn.disabled = false;

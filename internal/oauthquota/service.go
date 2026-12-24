@@ -22,8 +22,9 @@ func (s *Service) AIOAuthQuotaProviders() []struct {
 }
 
 // AIOAuthQuotaLogin 账号密码登录 + 保存凭据（只回用户名/过期时间，不回 token）。
-func (s *Service) AIOAuthQuotaLogin(providerID, accountID, username, password string) LoginResult {
-	result, err := LoginAndSave(providerID, accountID, username, password)
+// remember=true 时密码一并存进 DPAPI 加密的凭据文件，供 refresh token 失效后自动重登。
+func (s *Service) AIOAuthQuotaLogin(providerID, accountID, username, password string, remember bool) LoginResult {
+	result, err := LoginAndSave(providerID, accountID, username, password, remember)
 	if err != nil {
 		return LoginResult{Error: err.Error()}
 	}

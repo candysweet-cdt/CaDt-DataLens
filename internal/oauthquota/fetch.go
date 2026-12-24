@@ -120,10 +120,16 @@ type StatusResult struct {
 	ExpiresAt int64  `json:"expiresAt,omitempty"` // 当前 access token 到期时间（会自动续，不是重登期限）
 	UseProxy  bool   `json:"useProxy"`            // 当前是否走系统代理
 	Error     string `json:"error,omitempty"`
+	// 记住密码（自动重登）相关：前端据此回填开关、并在失败达上限时给出提示。
+	RememberPassword  bool `json:"rememberPassword"`  // 本地存有密码（登录框开关的当前值）
+	AutoLoginFailures int  `json:"autoLoginFailures"` // 连续自动重登失败次数
+	AutoLoginBlocked  bool `json:"autoLoginBlocked"`  // 已达上限：停止自动尝试，等用户手动登录
 }
 
 // LoginAndSave 登录并保存凭据（按 provider + 账号隔离）。
-func LoginAndSave(providerID, accountID, username, password string) (LoginResult, error) {
+// remember=true 时把密码一并存进 DPAPI 加密的凭据文件，供 refresh token 失效后自动重登；
+// false 时只存 token（旧行为）。密码本身与 apiKey 同一安全等级，见 storedGrant 的注释。
+func LoginAndSave(providerID, accountID, username, password string, remember bool) (LoginResult, error) {
 	p, ok := ProviderByID(providerID)
 	if !ok {
 		return LoginResult{Error: "未知的 OAuth provider：" + providerID}, nil
@@ -143,17 +149,26 @@ func LoginAndSave(providerID, accountID, username, password string) (LoginResult
 		RefreshToken: granted.RefreshToken,
 		ExpiresAt:    granted.ExpiresAt.Unix(),
 	}
+	if remember {
+		stored.Password = password
+	}
+	// 手动登录成功 = 用户确认了凭据可用：连续失败计数清零（改回密码后无需重新勾选）。
 	if err := saveGrantKeepingProxy(p.ID, accountID, stored); err != nil {
 		return LoginResult{Error: "凭据保存失败：" + err.Error()}, nil
 	}
 	return LoginResult{OK: true, Username: stored.Username, ExpiresAt: stored.ExpiresAt}, nil
 }
 
-// saveGrantKeepingProxy 写入新 token 时保留用户既有的代理偏好。
-// 代理开关属于「环境设置」，登录/续期写凭据时不能顺手把它清掉。
+// saveGrantKeepingProxy 写入新 token 时保留用户既有的代理偏好与「记住密码」状态。
+// 代理开关属于「环境设置」，密码属于「自动重登设置」——登录 / 续期写凭据时都不能
+// 顺手把它们清掉（续期路径不传 Password，不保留就等于每次续期都把密码抹了）。
 func saveGrantKeepingProxy(providerID, accountID string, next storedGrant) error {
 	if prev, err := LoadCredential(providerID, accountID); err == nil {
 		next.UseProxy = prev.UseProxy
+		// 调用方显式给了密码就用调用方的；没给则沿用旧值（续期 / 标记失效等路径）。
+		if next.Password == "" {
+			next.Password = prev.Password
+		}
 	}
 	return SaveCredential(providerID, accountID, next)
 }
@@ -179,6 +194,10 @@ func Status(providerID, accountID string) (StatusResult, error) {
 		Username:  stored.Username,
 		ExpiresAt: stored.ExpiresAt,
 		UseProxy:  stored.UseProxy,
+		// 记住密码：前端据此回填登录框开关；失败达上限时给出「停止自动重登」提示。
+		RememberPassword:  strings.TrimSpace(stored.Password) != "",
+		AutoLoginFailures: stored.AutoLoginFailures,
+		AutoLoginBlocked:  stored.AutoLoginFailures >= maxAutoLoginFailures,
 	}, nil
 }
 

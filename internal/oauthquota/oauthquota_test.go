@@ -281,20 +281,17 @@ func TestProxyPreferenceSurvivesGrantRewriteAndLogout(t *testing.T) {
 	}
 }
 
-// refresh 被 token 端点判 invalid_grant 时，必须清掉本地失效凭据（保留代理偏好），
-// 状态回到未登录；否则界面会一直显示「已登录 · 到期自动续期」而每次查询都再打一次无效续期。
-func TestRefreshInvalidGrantClearsCredential(t *testing.T) {
+// refresh 被 token 端点判 invalid_grant 时：旧实现删整个凭据文件（连「记住密码」存的密码
+// 一起删，表现为「OAuth 总丢」）。现在改成标记 token 失效但保留密码 / 用户名 / 代理偏好。
+// 本用例覆盖「没存密码」的分支：token 清空、状态回到未登录，但代理偏好与用户名保留。
+func TestRefreshInvalidGrantWithoutPasswordKeepsIdentity(t *testing.T) {
 	if appdata.Root() == "" {
 		t.Skip("定位不到应用数据目录，跳过凭据落盘用例")
 	}
 	t.Setenv("AppData", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"refresh token is invalid, expired, revoked"}`))
-	}))
+	srv := invalidGrantServer(t)
 	defer srv.Close()
 
 	p := Provider{ID: "test-invalid-grant", TokenURL: srv.URL, Scope: "openid offline offline_access", UserAgent: "test"}
@@ -313,11 +310,246 @@ func TestRefreshInvalidGrantClearsCredential(t *testing.T) {
 		t.Fatalf("应报 ErrInvalidGrant：%v", err)
 	}
 	stored, loadErr := LoadCredential(p.ID, "acc")
-	if loadErr == nil && (stored.RefreshToken != "" || stored.AccessToken != "") {
-		t.Fatalf("失效凭据应已清空：%+v", stored)
+	if loadErr != nil {
+		t.Fatalf("凭据文件不该被删掉（用户名要留着提示是谁）：%v", loadErr)
 	}
-	if loadErr == nil && !stored.UseProxy {
-		t.Fatal("清掉失效凭据时不应顺带丢掉代理偏好")
+	if stored.RefreshToken != "" || stored.AccessToken != "" {
+		t.Fatalf("失效 token 应已清空：%+v", stored)
+	}
+	if stored.Username != "tester" {
+		t.Fatalf("用户名应保留：%+v", stored)
+	}
+	if !stored.UseProxy {
+		t.Fatal("标记失效时不应顺带丢掉代理偏好")
+	}
+}
+
+// invalidGrantServer 是一个恒返回 invalid_grant 的 token 端点。
+func invalidGrantServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"refresh token is invalid, expired, revoked"}`))
+	}))
+}
+
+// 存了密码时，refresh 失效应触发自动重登；重登失败达上限后停止尝试，
+// 但**密码必须保留**（作者口径：只提示，不删）——用户改回密码后重新登录即恢复。
+func TestAutoReloginKeepsPasswordAfterFailures(t *testing.T) {
+	if appdata.Root() == "" {
+		t.Skip("定位不到应用数据目录，跳过凭据落盘用例")
+	}
+	t.Setenv("AppData", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	srv := invalidGrantServer(t)
+	defer srv.Close()
+
+	// IAM 端点不存在 → Login 必然失败（模拟「控制台密码已改」）。
+	p := Provider{
+		ID: "test-auto-relogin", TokenURL: srv.URL, Scope: "openid offline offline_access",
+		UserAgent: "test", ConsoleOrigin: srv.URL, IAMOrigin: srv.URL, IAMLoginPath: "/iam/login",
+		JWKSURL: srv.URL + "/jwks", EncKeyID: "k", ClientID: "c",
+	}
+	const account = "acc"
+	if err := SaveCredential(p.ID, account, storedGrant{
+		Username:     "tester",
+		AccessToken:  "expired-at",
+		RefreshToken: "dead-rt",
+		ExpiresAt:    time.Now().Add(-time.Hour).Unix(),
+		Password:     "old-password",
+		UseProxy:     true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 每次续期都会：refresh 被拒 → 尝试自动重登 → 失败计数 +1。
+	for i := 1; i <= maxAutoLoginFailures; i++ {
+		_, err := freshAccessToken(p, account)
+		if !errors.Is(err, ErrInvalidGrant) {
+			t.Fatalf("第 %d 次应报 ErrInvalidGrant：%v", i, err)
+		}
+		stored, loadErr := LoadCredential(p.ID, account)
+		if loadErr != nil {
+			t.Fatalf("第 %d 次后凭据文件不该被删：%v", i, loadErr)
+		}
+		if stored.Password != "old-password" {
+			t.Fatalf("第 %d 次后密码必须保留：%+v", i, stored)
+		}
+		if stored.AutoLoginFailures != i {
+			t.Fatalf("第 %d 次后失败计数应为 %d，实际 %d", i, i, stored.AutoLoginFailures)
+		}
+		if !stored.UseProxy {
+			t.Fatalf("第 %d 次后代理偏好应保留", i)
+		}
+	}
+
+	// 达上限后不再尝试：计数不再增长（否则会拿错密码反复打 IAM 端点触发风控）。
+	if _, err := freshAccessToken(p, account); !errors.Is(err, ErrInvalidGrant) {
+		t.Fatalf("达上限后仍应报 ErrInvalidGrant：%v", err)
+	}
+	stored, err := LoadCredential(p.ID, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.AutoLoginFailures != maxAutoLoginFailures {
+		t.Fatalf("达上限后计数不应继续增长：%d", stored.AutoLoginFailures)
+	}
+	if stored.Password != "old-password" {
+		t.Fatal("达上限后密码仍必须保留")
+	}
+}
+
+// Status 要把「记住密码 / 失败计数 / 已停止自动重登」如实报给前端（登录框据此回填开关与提示）。
+// Status 会校验 provider 是否内置，所以这里用内置的 sensenova 直接写凭据。
+func TestStatusReportsRememberPasswordAndBlocked(t *testing.T) {
+	if appdata.Root() == "" {
+		t.Skip("定位不到应用数据目录，跳过凭据落盘用例")
+	}
+	t.Setenv("AppData", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	const account = "acc"
+	if err := SaveCredential("sensenova", account, storedGrant{
+		Username:          "tester",
+		Password:          "pw",
+		AutoLoginFailures: maxAutoLoginFailures,
+		UseProxy:          true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	status, err := Status("sensenova", account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.RememberPassword || !status.AutoLoginBlocked {
+		t.Fatalf("应报告 rememberPassword=true 且 autoLoginBlocked=true：%+v", status)
+	}
+	if status.AutoLoginFailures != maxAutoLoginFailures {
+		t.Fatalf("失败计数应如实上报：%d", status.AutoLoginFailures)
+	}
+	if status.LoggedIn {
+		t.Fatal("token 已失效，Status 不应报 loggedIn")
+	}
+	// 没存密码时开关应为关
+	if err := SaveCredential("sensenova", "acc2", storedGrant{Username: "u", AccessToken: "at", RefreshToken: "rt"}); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := Status("sensenova", "acc2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.RememberPassword {
+		t.Fatal("没存密码时 rememberPassword 应为 false")
+	}
+	if plain.AutoLoginBlocked {
+		t.Fatal("没有失败时 autoLoginBlocked 应为 false")
+	}
+}
+
+// 手动登录成功必须清零失败计数：用户改回密码后重新登录，自动重登要能立刻恢复。
+func TestManualLoginResetsAutoLoginFailures(t *testing.T) {
+	if appdata.Root() == "" {
+		t.Skip("定位不到应用数据目录，跳过凭据落盘用例")
+	}
+	t.Setenv("AppData", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	const id = "test-reset-failures"
+	const account = "acc"
+	if err := SaveCredential(id, account, storedGrant{
+		Username:          "tester",
+		Password:          "pw",
+		AutoLoginFailures: maxAutoLoginFailures,
+		UseProxy:          true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 直接走 saveGrantKeepingProxy（LoginAndSave 的成功分支就是它）：模拟登录成功后的回写。
+	if err := saveGrantKeepingProxy(id, account, storedGrant{
+		Username:     "tester",
+		AccessToken:  "new-at",
+		RefreshToken: "new-rt",
+		ExpiresAt:    time.Now().Add(time.Hour).Unix(),
+		Password:     "pw",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := LoadCredential(id, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.AutoLoginFailures != 0 {
+		t.Fatalf("登录成功应清零失败计数：%d", stored.AutoLoginFailures)
+	}
+	if !stored.UseProxy || stored.Password != "pw" {
+		t.Fatalf("登录回写应保留代理偏好与密码：%+v", stored)
+	}
+}
+
+// 续期路径不传密码：saveGrantKeepingProxy 必须沿用旧密码，否则每次续期都会把密码抹掉。
+func TestRefreshKeepsStoredPassword(t *testing.T) {
+	if appdata.Root() == "" {
+		t.Skip("定位不到应用数据目录，跳过凭据落盘用例")
+	}
+	t.Setenv("AppData", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	const id = "test-refresh-keep-pw"
+	const account = "acc"
+	if err := SaveCredential(id, account, storedGrant{
+		Username: "tester", Password: "pw", UseProxy: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 续期回写不带 Password（与 freshAccessTokenLocked 的成功分支同形态）
+	if err := saveGrantKeepingProxy(id, account, storedGrant{
+		Username: "tester", AccessToken: "at", RefreshToken: "rt",
+		ExpiresAt: time.Now().Add(time.Hour).Unix(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := LoadCredential(id, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Password != "pw" {
+		t.Fatalf("续期回写把密码抹掉了：%+v", stored)
+	}
+	if !stored.UseProxy {
+		t.Fatal("续期回写把代理偏好抹掉了")
+	}
+}
+
+// 登出是用户显式动作：密码必须一并清掉（否则用户以为断开了，密码还躺在盘上）。
+func TestLogoutClearsStoredPassword(t *testing.T) {
+	if appdata.Root() == "" {
+		t.Skip("定位不到应用数据目录，跳过凭据落盘用例")
+	}
+	t.Setenv("AppData", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	const id = "test-logout-pw"
+	const account = "acc"
+	if err := SaveCredential(id, account, storedGrant{
+		Username: "tester", Password: "pw", AccessToken: "at", RefreshToken: "rt",
+		ExpiresAt: time.Now().Add(time.Hour).Unix(), UseProxy: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Logout(id, account); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := LoadCredential(id, account)
+	if err != nil {
+		t.Fatalf("登出后读取：%v", err)
+	}
+	if stored.Password != "" {
+		t.Fatalf("登出应清掉保存的密码：%+v", stored)
+	}
+	if !stored.UseProxy {
+		t.Fatal("登出不该清掉代理偏好")
 	}
 }
 

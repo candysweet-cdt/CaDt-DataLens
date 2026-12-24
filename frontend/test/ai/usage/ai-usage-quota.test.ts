@@ -21,6 +21,9 @@ import {
     usageHeadlineParts,
     usageItemText,
     usageStale,
+    usageAuthErrorRetryable,
+    usageAuthRetryDue,
+    USAGE_AUTH_RETRY_COOLDOWN_MS,
     usageTightSummary,
     usageTone,
 } from '../../../src/ai/usage/ai-usage-quota.ts';
@@ -251,6 +254,28 @@ test('usageStale：0 间隔只认无缓存，有间隔按时间窗', () => {
     assert.equal(usageStale(fresh, 0), false);
     assert.equal(usageStale(fresh, 5), false);
     assert.equal(usageStale({state: 'ok', items: [], at: Date.now() - 3600000}, 5), true);
+});
+
+test('usageAuthErrorRetryable / usageAuthRetryDue：凭据类失败仅在账号有密钥且过冷却后可重查', () => {
+    const now = 1000000000;
+    const officialErr = {state: 'error', error: 'API Key 未配置，请先在账号设置中填写', at: now - 1000};
+    const http401 = {state: 'error', error: 'HTTP 401：{"type":"error"}', at: now - USAGE_AUTH_RETRY_COOLDOWN_MS};
+    const netErr = {state: 'error', error: '请求失败：net down', at: now - 2 * USAGE_AUTH_RETRY_COOLDOWN_MS};
+    const ok = {state: 'ok', items: [{remaining: 1}], at: now - 2 * USAGE_AUTH_RETRY_COOLDOWN_MS};
+    const keyed = {apiKey: 'sk-a', usage: {}};
+    const usageKeyed = {apiKey: '', usage: {apiKey: 'sk-b'}};
+    const noKey = {apiKey: '', usage: {}};
+
+    assert.equal(usageAuthErrorRetryable(officialErr, keyed), true);
+    assert.equal(usageAuthErrorRetryable(http401, usageKeyed), true);
+    assert.equal(usageAuthErrorRetryable(officialErr, noKey), false);
+    assert.equal(usageAuthErrorRetryable(netErr, keyed), false);
+    assert.equal(usageAuthErrorRetryable(ok, keyed), false);
+    assert.equal(usageAuthErrorRetryable(null, keyed), false);
+
+    assert.equal(usageAuthRetryDue(officialErr, keyed, now), false); // 冷却内不重查
+    assert.equal(usageAuthRetryDue(http401, keyed, now), true);
+    assert.equal(usageAuthRetryDue(http401, noKey, now), false);
 });
 
 test('展示格式化：∞ / 两位小数 / 条目文案 / 紧凑行三形态 / 分组头单值', () => {
@@ -569,6 +594,52 @@ test('createAIUsageQuota：官方模板走 AIUsageQuery，白名单外不自动�
     quota.sweep([relayProfile], () => { changed = true; });
     assert.equal(changed, false);
     assert.equal(officialCalls, 1);
+});
+
+test('createAIUsageQuota：sweep 对凭据类失败快照在账号已有密钥且过冷却后强制重查', async () => {
+    let calls = 0;
+    let fail = true;
+    const quota = createAIUsageQuota({
+        workerFactory: fakeWorkerFactory(),
+        backend: () => ({
+            async AIUsageHTTPRequest() {
+                calls++;
+                if (fail) return {status: 401, body: 'unauthorized', bytes: 12};
+                return {status: 200, body: '{"balance":7}', bytes: 14};
+            },
+        } as any),
+    });
+    const noKey = {
+        id: 'auth-1', name: '站', baseURL: 'https://auth.example.com/v1', apiKey: '',
+        usage: normalizeUsageConfig({enabled: true, template: 'general', autoIntervalMin: 60}),
+    };
+    const failed = await quota.queryAccountUsage(noKey, {force: true});
+    assert.equal(failed.state, 'error');
+    assert.match(failed.error, /HTTP 401/);
+    assert.equal(quota.peek('auth-1').state, 'error');
+
+    // 账号现在有密钥：冷却内不重查（保持长节流语义）
+    fail = false;
+    calls = 0;
+    const keyed = {...noKey, apiKey: 'sk-ok'};
+    quota.sweep([keyed], () => {});
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(calls, 0);
+
+    // 过了冷却：即使 autoIntervalMin=60 未到期也强制重查，成功结果覆盖错误快照
+    const realNow = Date.now;
+    Date.now = () => realNow() + 61000;
+    try {
+        let swept = false;
+        quota.sweep([keyed], () => { swept = true; });
+        await new Promise(resolve => setTimeout(resolve, 30));
+        assert.equal(calls, 1);
+        assert.equal(swept, true);
+        assert.equal(quota.peek('auth-1').state, 'ok');
+        assert.equal(quota.peek('auth-1').items[0].remaining, 7);
+    } finally {
+        Date.now = realNow;
+    }
 });
 
 test('createAIUsageQuota：invalidate 清内存与快照存储', async () => {

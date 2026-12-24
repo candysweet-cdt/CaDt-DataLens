@@ -3,6 +3,7 @@ package oauthquota
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,17 +16,33 @@ import (
 )
 
 // storedGrant 是落盘形态：refresh token 是长期凭据，access token 只是顺带缓存。
-// 用户名也存（续期失败需要提示重新登录时显示是谁）。密码永不落盘。
+// 用户名也存（续期失败需要提示重新登录时显示是谁）。
+//
+// Password 是「记住密码」开启时的控制台密码，用于 refresh token 被判失效后自动重登。
+// 它与 API key 同一安全等级：整份文件 DPAPI 加密、绑定当前用户与本机（见 SaveCredential），
+// 所以存它不比存 apiKey 更危险。默认开启（作者 2026-12-23 拍板），用户可在登录框关掉。
+// 关掉时 Password 为空串，落盘形态与旧版一致。
+//
+// AutoLoginFailures 是自动重登的连续失败计数：达到 maxAutoLoginFailures 后停止尝试并
+// 在状态里给出提示，但**不删已存的密码**（作者口径：只提示，不删）——用户改回密码后
+// 下一次登录成功即清零，无需重新勾选「记住密码」。
+//
 // UseProxy 控制是否走系统代理（默认 false = 直连）：SenseCore 是国内服务直连更稳，
 // 且 OAuth refresh token 绑定签发时的网络环境，走代理改出口 IP 会被 Hydra 判成
 // 凭据盗用而吊销 token。企业内网等必须走代理的场景可手动开启。
 type storedGrant struct {
-	Username     string `json:"username"`
-	AccessToken  string `json:"accessToken"`
-	RefreshToken string `json:"refreshToken"`
-	ExpiresAt    int64  `json:"expiresAt"` // unix seconds
-	UseProxy     bool   `json:"useProxy"`  // 默认 false = 禁用系统代理
+	Username          string `json:"username"`
+	AccessToken       string `json:"accessToken"`
+	RefreshToken      string `json:"refreshToken"`
+	ExpiresAt         int64  `json:"expiresAt"` // unix seconds
+	UseProxy          bool   `json:"useProxy"`  // 默认 false = 禁用系统代理
+	Password          string `json:"password,omitempty"`
+	AutoLoginFailures int    `json:"autoLoginFailures,omitempty"`
 }
+
+// maxAutoLoginFailures 是自动重登的连续失败上限。达到后不再自动尝试（避免拿错密码
+// 反复打 IAM 登录端点触发风控），状态里给出提示，密码本身保留。
+const maxAutoLoginFailures = 3
 
 const sealedPrefix = "enc:v1:"
 
@@ -150,6 +167,9 @@ func SaveCredential(providerID, accountID string, stored storedGrant) error {
 // ClearCredential 删除本地凭据（登出）。代理偏好是「环境」设置而非凭据本身，
 // 登出后保留：写成只含 UseProxy 的记录（与 SetProxy 未登录时的落盘形态一致），
 // 否则企业内网用户每次重新登录都要再开一次开关。
+//
+// 登出是用户的显式动作，所以「记住密码」存下的密码也一并清掉——否则用户以为登出
+// 就断开了，实际上密码还躺在盘上。自动重登失败不走这里（见 markTokenInvalid）。
 func ClearCredential(providerID, accountID string) error {
 	if strings.TrimSpace(accountID) == "" {
 		return ErrNoAccount
@@ -166,6 +186,25 @@ func ClearCredential(providerID, accountID string) error {
 		return nil
 	}
 	return err
+}
+
+// markTokenInvalid 把失效的 token 清空但保留用户名 / 密码 / 代理偏好 / 失败计数。
+// 用于 refresh token 被服务端判 invalid_grant 的分支：旧实现直接删整个文件，连
+// 「记住密码」存下的密码一起删掉，于是每次失效都要用户重新手填——那正是「OAuth 总丢」
+// 的成因。保留密码后由 tryAutoLogin 自动重登，用户无感。
+func markTokenInvalid(providerID, accountID string, failures int) error {
+	stored, err := LoadCredential(providerID, accountID)
+	if err != nil {
+		if errors.Is(err, ErrNoCredential) {
+			return nil // 没有凭据可标记
+		}
+		return err
+	}
+	stored.AccessToken = ""
+	stored.RefreshToken = ""
+	stored.ExpiresAt = 0
+	stored.AutoLoginFailures = failures
+	return SaveCredential(providerID, accountID, stored)
 }
 
 // accountLocks 按「provider + 账号」串行化续期：Hydra 每次 refresh 都会轮转 refresh token，
@@ -199,14 +238,21 @@ func freshAccessTokenLocked(p Provider, accountID string) (string, error) {
 		return stored.AccessToken, nil
 	}
 	if stored.RefreshToken == "" {
+		// refresh token 已被前一次失效标记清掉，但存有密码：继续走自动重登，
+		// 否则连续失败计数永远停在 1（每次都被这条提前返回挡住），上限形同虚设。
+		if strings.TrimSpace(stored.Password) != "" {
+			return autoRelogin(p, accountID, stored)
+		}
 		return "", errors.New("凭据已过期且没有 refresh token，请重新登录")
 	}
 	refreshed, err := Refresh(p, accountID, stored.RefreshToken)
 	if err != nil {
 		if errors.Is(err, ErrInvalidGrant) {
-			// refresh token 已被服务端判为失效：清掉失效凭据（保留代理偏好），
-			// 状态回到「未登录」，避免每次查询都拿死 token 再打一次 token 端点。
-			_ = ClearCredential(p.ID, accountID)
+			// refresh token 已被服务端判为失效（过期 / 被吊销 / 被轮转掉）。
+			// 旧实现直接删整个凭据文件，连「记住密码」存下的密码一起删——于是每次失效
+			// 都要用户重新手填，表现为「OAuth 总丢」。现在改成：标记 token 失效（保留密码），
+			// 然后拿存的密码自动重登一次。重登失败按次数上限停止，但**不删密码**。
+			return autoRelogin(p, accountID, stored)
 		}
 		return "", err
 	}
@@ -215,10 +261,59 @@ func freshAccessTokenLocked(p Provider, accountID string) (string, error) {
 		stored.RefreshToken = refreshed.RefreshToken
 	}
 	stored.ExpiresAt = refreshed.ExpiresAt.Unix()
+	stored.AutoLoginFailures = 0 // 续期成功：连续失败计数清零
 	if err := SaveCredential(p.ID, accountID, stored); err != nil {
 		return "", err
 	}
 	return refreshed.AccessToken, nil
+}
+
+// autoRelogin 在 refresh token 失效后用存的密码重新登录一次。
+// 调用方必须已持有该账号的锁（登录会写凭据，与续期同一条串行化通道）。
+//
+// 三种结果：
+//   - 有密码且未达失败上限：尝试登录，成功则回写新 token 并返回 access token；
+//   - 无密码（用户关掉了「记住密码」）：标记失效后返回原 ErrInvalidGrant，让上层提示手动登录；
+//   - 已达失败上限：不再尝试（避免拿错密码反复打 IAM 端点触发风控），只标记并返回提示。
+//
+// 失败时**保留密码与用户名**：用户改回控制台密码后，下一次手动登录成功即清零计数，
+// 不需要重新勾选「记住密码」。
+func autoRelogin(p Provider, accountID string, stored storedGrant) (string, error) {
+	if strings.TrimSpace(stored.Password) == "" {
+		// 没存密码：只标记失效（保留代理偏好），token 清空，状态回到未登录。
+		_ = markTokenInvalid(p.ID, accountID, 0)
+		return "", ErrInvalidGrant
+	}
+	if stored.AutoLoginFailures >= maxAutoLoginFailures {
+		_ = markTokenInvalid(p.ID, accountID, stored.AutoLoginFailures)
+		return "", fmt.Errorf("%w：已连续 %d 次自动重登失败，请手动登录（密码已保留，改回后重新登录即可）",
+			ErrInvalidGrant, stored.AutoLoginFailures)
+	}
+	// 拿存的密码重跑完整登录流程（PKCE + JWKS 封密码 + IAM + token 交换）。
+	granted, err := Login(p, accountID, stored.Username, stored.Password)
+	if err != nil {
+		failures := stored.AutoLoginFailures + 1
+		_ = markTokenInvalid(p.ID, accountID, failures)
+		if failures >= maxAutoLoginFailures {
+			return "", fmt.Errorf("%w：自动重登失败（%d/%d），请手动登录：%v",
+				ErrInvalidGrant, failures, maxAutoLoginFailures, err)
+		}
+		return "", fmt.Errorf("%w：自动重登失败（%d/%d）：%v",
+			ErrInvalidGrant, failures, maxAutoLoginFailures, err)
+	}
+	next := storedGrant{
+		Username:     stored.Username,
+		AccessToken:  granted.AccessToken,
+		RefreshToken: granted.RefreshToken,
+		ExpiresAt:    granted.ExpiresAt.Unix(),
+		UseProxy:     stored.UseProxy,
+		Password:     stored.Password,
+		// AutoLoginFailures 归零：这次重登成功
+	}
+	if err := SaveCredential(p.ID, accountID, next); err != nil {
+		return "", err
+	}
+	return next.AccessToken, nil
 }
 
 // invalidateAndRefresh 在 401/403 时强制丢弃当前 access token 再续期一次。
