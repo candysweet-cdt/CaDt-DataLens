@@ -247,7 +247,7 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         heading.className = 'ai-changes-card-heading';
         const title = document.createElement('span');
         title.className = 'ai-changes-card-title';
-        title.textContent = (isTurnReview ? '本轮写入记录：' : '记录到的写操作：') + changes.length + ' 个文件';
+        title.textContent = '已编辑 ' + changes.length + ' 个文件';
         const stat = document.createElement('span');
         stat.className = 'ai-changes-card-stat';
         const add = document.createElement('span');

@@ -336,14 +336,14 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         return null;
     }
 
-    /** 工具卡追加进引用块后通知组体重算高度遮罩（scroll 监听挂在 .ai-step-block-body 上）。 */
+    /** 工具卡追加进引用块后通知组体贴底跟随 / 重算高度遮罩（监听挂在 .ai-step-block-body 上）。 */
     function notifyStepBlockScroll(node: HostLike): void {
         let current: HostLike | null = node;
         for (let depth = 0; depth < 6 && current; depth++) {
             const cls = ' ' + String(current.className || '') + ' ';
             if (cls.includes(' ai-step-block-body ')) {
                 if (typeof current.dispatchEvent === 'function' && typeof Event === 'function') {
-                    current.dispatchEvent(new Event('scroll'));
+                    current.dispatchEvent(new Event('ai-step-block-grow'));
                 }
                 return;
             }

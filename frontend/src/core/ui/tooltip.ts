@@ -66,6 +66,11 @@ let described: HTMLElement | null = null;
 let scrubFrame = 0;
 let scrubRetarget = false;
 let scrubObserver: MutationObserver | undefined;
+// 跟手气泡的锚点几何 / 文案指纹缓存：指针沿同一枚刻度滑动时只有 y 在动，刻度右缘 x 与文案都不变。
+// 每帧重读 getBoundingClientRect 会在面板刚被写过（流式 / 工具卡）时强制同步布局，攒在这里只在换刻度时量一次。
+let scrubGeom: {el: HTMLElement; right: number; width: number; height: number} | null = null;
+let scrubKey = '';
+let scrubX = -1;
 
 // 只有 data-tip-scrub 标记的密集刻度使用跟手预览。普通气泡、键盘、动作链接保持原时机。
 function cancelScrub() {
@@ -103,14 +108,29 @@ function scheduleScrub(retarget = false) {
             hideNow();
             return;
         }
-        const rect = target.getBoundingClientRect();
-        if (!rect.width || !rect.height) { hideNow(); return; }
-        if (target !== described || !bubble?.classList.contains('app-tip-scrub') ||
-            bubble.firstElementChild?.textContent !== target.getAttribute('data-tip-title') ||
-            bubble.lastElementChild?.textContent !== target.getAttribute('data-tip')) showFor(target, true);
+        // 几何只在换锚时量：刻度在轨道里只做纵向移动，右缘 x 与命中盒尺寸恒定；
+        // 指针在同一枚刻度内滑动时不再每帧 getBoundingClientRect（避免布局读打断跟手）。
+        let geom = scrubGeom && scrubGeom.el === target ? scrubGeom : null;
+        if (!geom) {
+            const rect = target.getBoundingClientRect();
+            geom = {el: target, right: rect.right, width: rect.width, height: rect.height};
+            scrubGeom = geom;
+        }
+        if (!geom.width || !geom.height) { hideNow(); return; }
+        // 文案指纹：换刻度、或流式改写刻度文案（MutationObserver 触发重排）才重写气泡；
+        // 指针沿同一刻度滑动时只动 --tip-scrub-y，不读气泡 DOM 也不重排文案。
+        const key = (target.getAttribute('data-tip-title') || '') + '\u0000' + (target.getAttribute('data-tip') || '');
+        if (target !== described || !bubble?.classList.contains('app-tip-scrub') || key !== scrubKey) {
+            scrubKey = key;
+            showFor(target, true);
+        }
         // 先读锚点、后写文案和位移。气泡的实际高度与边界钳制交给 CSS，避免写后强制布局。
         if (!bubble || described !== target) return;
-        bubble.style.setProperty('--tip-scrub-x', Math.round(rect.right + GAP) + 'px');
+        const x = Math.round(geom.right + GAP);
+        if (x !== scrubX) {
+            scrubX = x;
+            bubble.style.setProperty('--tip-scrub-x', x + 'px');
+        }
         bubble.style.setProperty('--tip-scrub-y', Math.round(lastPointer.y) + 'px');
     });
 }
@@ -145,6 +165,9 @@ function hideNow(warm?: any, suppress?: any) {
     showTimer = 0;
     hideTimer = 0;
     showTimerTarget = null;
+    scrubGeom = null;
+    scrubKey = '';
+    scrubX = -1;
     // 真的显示过才记热窗口：没露过面的待显示被撤销，不该让下一次秒出
     if (warm === true && bubbleVisible()) lastHiddenAt = Date.now();
     if (suppress === true) suppressedAnchor = anchor || showTimerTarget;

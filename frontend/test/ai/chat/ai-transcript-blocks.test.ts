@@ -705,6 +705,47 @@ test('引用块独立折叠：每组自带摘要头与开合状态，默认收�
     assert.equal(done.blocks[0].classList.contains('collapsed'), false, '手动展开的前组不被完成态改掉');
 }));
 
+test('引用块内部滚动：新增步骤贴底跟随，用户上翻停跟，回到底部恢复', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host, live: {startedAt: Date.now()}, settings: {aiToolChainStyle: 'quote'}, blocks: {
+        message: (message, index, _session, parent) => {
+            const node = fakeEl();
+            node.className = 'ai-msg ' + (message.role || '');
+            parent.appendChild(node);
+        },
+        thinking: () => fakeEl(),
+        changesSummary: () => fakeEl(),
+    }});
+    const mod = createAITranscriptBlocks(env.deps);
+    const g = group([
+        {message: toolMsg({name: 'read_file', status: 'done'}), index: 1},
+        {message: toolMsg({name: 'search_text', status: 'done'}), index: 2},
+    ], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, true, host);
+    const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
+    const body = fold.children.find((c) => c.className === 'ai-process-body');
+    const blockBody = body.children[0].children[1];
+    // 假元素 scrollHeight 1000 / clientHeight 400：初始展开后自动贴底
+    assert.equal(blockBody.scrollTop, 600, '初始展开应贴底');
+    // 新步骤追加（高度增长）仍贴底
+    blockBody.scrollHeight = 1200;
+    blockBody.listeners['ai-step-block-grow'][0]();
+    assert.equal(blockBody.scrollTop, 800, '新增内容后贴底跟随');
+    // 用户上翻：离开底部后停止跟随，新内容到达不抢滚动
+    blockBody.scrollTop = 100;
+    blockBody.listeners.scroll[0]();
+    blockBody.scrollHeight = 1500;
+    blockBody.listeners['ai-step-block-grow'][0]();
+    assert.equal(blockBody.scrollTop, 100, '上翻后不强制拉回底部');
+    assert.equal(blockBody.dataset.scrollMask, 'both', '上翻后遮罩重算为 both');
+    // 用户滚回底部后恢复跟随
+    blockBody.scrollTop = 1100;
+    blockBody.listeners.scroll[0]();
+    blockBody.scrollHeight = 1800;
+    blockBody.listeners['ai-step-block-grow'][0]();
+    assert.equal(blockBody.scrollTop, 1400, '回到底部后重新贴底');
+}));
+
 test('引用块滚动遮罩：未溢出 none；可上滚 top、可下滚 bottom、中间 both', () => {
     assert.equal(resolveStepBlockScrollMask(300, 200, 0), 'none', '内容未溢出');
     assert.equal(resolveStepBlockScrollMask(300, 900, 0), 'bottom', '顶部起始只能向下滚');

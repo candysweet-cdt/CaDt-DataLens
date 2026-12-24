@@ -127,6 +127,8 @@ test('视觉契约：短横线、即时 tooltip、隐藏滑轨滚动条且固定
     assert.match(rail, /node\.setAttribute\('data-tip-delay', '0'\)/, '悬停必须立即显示 tooltip');
     assert.match(rail, /node\.setAttribute\('data-tip-placement', 'right'\)/, '左缘滑轨的气泡必须向右展开');
     assert.match(css, /\.ai-session-rail \{[^}]*left:\s*2px;[^}]*width:\s*18px/s, '滑轨必须固定在面板左缘');
+    assert.match(css, /\.ai-session-rail\.hidden\s*\{[^}]*display:\s*none/s,
+        '滑轨隐藏必须组件级声明（同特异性下全局 .hidden 会被 .ai-session-rail 的 display:flex 反超）');
     assert.match(css, /\.ai-rail-tick::before \{[^}]*width:\s*12px;[^}]*height:\s*2px;[^}]*border-radius:\s*1px/s,
         '刻度必须是短横线而不是圆点（画在 ::before 上）');
     assert.match(css, /\.ai-rail-tick \{[^}]*height:\s*8px/s, '命中盒必须铺满整格间距，空隙也要能命中');
@@ -148,4 +150,6 @@ test('视觉契约：短横线、即时 tooltip、隐藏滑轨滚动条且固定
     const neighbor = css.match(/\.ai-rail-track:hover \.ai-rail-tick:hover \+ \.ai-rail-tick::before,\s*\.ai-rail-track:hover \.ai-rail-tick:has\(\+ \.ai-rail-tick:hover\)::before\s*\{([^}]*)\}/s);
     assert.ok(neighbor, '缺少相邻刻度规则');
     assert.doesNotMatch(neighbor[1], /background|opacity/, '相邻刻度只变长，不变亮（不加 text 色/提透明度）');
+    assert.match(css, /\.ai-rail-tick:hover::before,\s*\.ai-rail-tick:focus-visible::before,\s*\.ai-rail-track:hover \.ai-rail-tick:hover \+ \.ai-rail-tick::before,\s*\.ai-rail-track:hover \.ai-rail-tick:has\(\+ \.ai-rail-tick:hover\)::before\s*\{\s*transition:\s*none;/s,
+        '沿滑轨划动时 hover 与聚光灯必须瞬时生效（--dur-1 只留给离开时缓出，否则高亮拖着指针走）');
 });

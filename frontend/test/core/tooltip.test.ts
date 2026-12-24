@@ -182,3 +182,13 @@ test('tooltip 走 --tip-* 组件令牌；浅色为白底 + 轻描边，不再有
     assert.equal(light.vars['--tip-bg'], '#ffffff', '浅色 tooltip 必须是白底');
     assert.equal(light.vars['--tip-line'], '#e4e6ea', '浅色描边走 --line 档');
 });
+
+test('跟手气泡（data-tip-scrub）：锚点几何与文案指纹按刻度缓存，指针滑动不每帧读布局', () => {
+    const src = readFileSync(new URL('../../src/core/ui/tooltip.ts', import.meta.url), 'utf8');
+    const start = src.indexOf('function scheduleScrub');
+    assert.ok(start >= 0, '缺少 scheduleScrub');
+    const fn = src.slice(start, src.indexOf('// ===== 气泡管理 =====', start));
+    assert.match(fn, /scrubGeom/, '锚点几何必须复用缓存（换刻度才 getBoundingClientRect，避免每帧强制同步布局）');
+    assert.match(fn, /scrubKey/, '文案指纹没变就不许重写气泡内容');
+    assert.match(fn, /x !== scrubX/, 'x 不变时不再每帧写 --tip-scrub-x');
+});

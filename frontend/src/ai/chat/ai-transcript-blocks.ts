@@ -314,7 +314,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                 let pendingRun: RunEntry[] = [];
                 // 用 ref 容器而不是裸 let：赋值发生在 renderStepBlock 闭包里，TS 控制流分析
                 // 看不到闭包内的写入，会把后面读取的 lastBlock 收窄成 never。
-                const lastBlockRef: {current: {block: HTMLElement; chain: HTMLElement; head: HTMLElement; blockBody: HTMLElement; entries: RunEntry[]} | null} = {current: null};
+                const lastBlockRef: {current: {block: HTMLElement; chain: HTMLElement; head: HTMLElement; blockBody: HTMLElement; scrollToBottom: () => void; entries: RunEntry[]} | null} = {current: null};
                 const renderStepBlock = (run: RunEntry[]) => {
                     if (!run.length) return;
                     const block = document.createElement('div');
@@ -346,10 +346,10 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                         processFoldState.set(blockKey, nextExpanded);
                         block.classList.toggle('collapsed', !nextExpanded);
                         head.setAttribute('aria-expanded', String(nextExpanded));
-                        // 展开后布局才可量：立即重算一次遮罩状态（折叠时保持 none）
+                        // 展开后布局才可量：贴底跟随中则直接滚到底，否则重算一次遮罩状态
                         if (nextExpanded) {
-                            const state = resolveStepBlockScrollMask(blockBody.clientHeight, blockBody.scrollHeight, blockBody.scrollTop);
-                            blockBody.dataset.scrollMask = state;
+                            if (followBottom) scrollToBottom();
+                            else syncMask();
                         }
                     });
                     const blockBody = document.createElement('div');
@@ -364,12 +364,29 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                         const state = resolveStepBlockScrollMask(blockBody.clientHeight, blockBody.scrollHeight, blockBody.scrollTop);
                         if (blockBody.dataset.scrollMask !== state) blockBody.dataset.scrollMask = state;
                     };
-                    blockBody.addEventListener('scroll', syncMask, {passive: true});
-                    // 内容高度变化（增量追加工具卡 / 卡片展开）后重算遮罩；折叠隐藏时不改。
+                    // 内部滚动默认贴底跟随：新步骤追加时滚到底部，用户上翻后停跟，
+                    // 滚回底部再恢复（与 ZCode useBottomFollowingScroll 同口径）。
+                    let followBottom = true;
+                    const scrollToBottom = () => {
+                        const max = Math.max(0, blockBody.scrollHeight - blockBody.clientHeight);
+                        if (blockBody.scrollTop !== max) blockBody.scrollTop = max;
+                        syncMask();
+                    };
+                    blockBody.addEventListener('scroll', () => {
+                        const max = Math.max(0, blockBody.scrollHeight - blockBody.clientHeight);
+                        followBottom = max - blockBody.scrollTop <= 2;
+                        syncMask();
+                    }, {passive: true});
+                    blockBody.addEventListener('ai-step-block-grow', () => {
+                        if (followBottom) scrollToBottom();
+                        else syncMask();
+                    });
+                    // 内容高度变化（增量追加工具卡 / 卡片展开）后贴底跟随或重算遮罩；折叠隐藏时不改。
                     if (typeof ResizeObserver !== 'undefined') {
                         const observer = new ResizeObserver(() => {
                             if (!blockBody.isConnected) { observer.disconnect(); return; }
-                            syncMask();
+                            if (followBottom) scrollToBottom();
+                            else syncMask();
                         });
                         observer.observe(blockBody);
                         observer.observe(chain);
@@ -380,8 +397,9 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                         if (entry.thinkOnly) chain.appendChild(deps.blocks.thinking(entry.message, entry.index, session));
                         else deps.blocks.message(entry.message, entry.index, session, chain, turnOptions);
                     }
-                    syncMask();
-                    lastBlockRef.current = {block, chain, head, blockBody, entries: run};
+                    if (!block.classList.contains('collapsed')) scrollToBottom();
+                    else syncMask();
+                    lastBlockRef.current = {block, chain, head, blockBody, scrollToBottom, entries: run};
                 };
                 const flushRun = () => {
                     if (!pendingRun.length) return;
@@ -414,6 +432,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     if (tailKey && !processFoldState.has(tailKey)) {
                         tail.block.classList.remove('collapsed');
                         tail.head.setAttribute('aria-expanded', 'true');
+                        tail.scrollToBottom();
                     }
                 }
                 if (segReasoning) {
