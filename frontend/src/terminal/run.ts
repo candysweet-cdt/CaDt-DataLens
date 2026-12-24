@@ -9,6 +9,7 @@
 //   - V1 不接管 stdin，交互式程序会拿到 EOF（报错而非卡住）。
 
 import {iconSvg} from '../core/icons.ts';
+import {createButton} from '../core/ui/public.ts';
 
 const MAX_LINES = 5000; // 单次运行保留的输出行数，超出从头丢
 const MAX_SESSIONS = 4; // 面板保留的运行标签数
@@ -59,6 +60,34 @@ export const RECIPES: Record<string, any> = {
     zsh: {lang: 'bash', shell: 'gitbash', label: 'Shell', run: (c: any) => [c.file, ...c.args]},
     ksh: {lang: 'bash', shell: 'gitbash', label: 'Shell', run: (c: any) => [c.file, ...c.args]},
 };
+
+export type CaDtSourceFrame = {
+    path: string; line: number; column: number; start: number; end: number; qstart: number; qend: number;
+};
+
+// Stderr is editable by the child. This only recognizes a display reference;
+// actual source reads and highlight validation happen on the user's click.
+export function cadtSourceFrame(text: string): CaDtSourceFrame | null {
+    const match = /^  at ("(?:[^"\\]|\\.){1,1024}"):(\d{1,9}):(\d{1,9}) \[bytes (\d{1,9}):(\d{1,9}); \? (\d{1,9}):(\d{1,9})\]\r?$/.exec(text);
+    if (!match) return null;
+    let path: string;
+    try { path = JSON.parse(match[1]); } catch { return null; }
+    if (!/\.cdt$/i.test(path) || /[\\:"<>|*?\p{Cc}\p{Cf}\p{Cs}]/u.test(path) ||
+        path.split('/').some(part => !part || part.endsWith('.') || part.endsWith(' '))) return null;
+    const [line, column, start, end, qstart, qend] = match.slice(2).map(Number);
+    if (!line || !column || start >= end || qend !== qstart+1 || qstart < start) return null;
+    return {path, line, column, start, end, qstart, qend};
+}
+
+export async function cadtDiagnosticArgs(recipe: any, template: string, exe: string, argv: string[],
+    probe?: (exe: string) => Promise<boolean>): Promise<string[] | null> {
+    if (recipe !== RECIPES.cdt || template || !probe) return null;
+    try {
+        return await probe(exe) === true ? ['runtime-diagnostics', ...argv] : null;
+    } catch {
+        return null;
+    }
+}
 
 const SHELL_FALLBACK: Record<string, any> = {
     pwsh: {shell: 'powershell', label: 'PowerShell'},
@@ -128,6 +157,19 @@ function dirOf(path: any) {
 export function cmdText(exe: any, args: any) {
     const list = (args || []).map((a: any) => (/\s/.test(a) ? '"' + a + '"' : a));
     return [exe].concat(list).join(' ');
+}
+
+// 相对路径由这一步传给 RunExec 的目录解析；目录未知时不猜测。
+export function runWorkDirLine(cwd: unknown, previous: unknown) {
+    return typeof cwd === 'string' && cwd.trim() && cwd !== previous ? '▸ 工作目录：' + cwd : '';
+}
+
+// 本机补充的路径只用于本机面板；不把新增路径复制进 AI 分析草稿。
+export function runOutputForAnalysis(out: HTMLElement) {
+    if (!out.querySelector('.run-line-local-only')) return out.innerText || '';
+    return Array.from(out.children)
+        .filter(row => !row.classList.contains('run-line-local-only'))
+        .map(row => (row as HTMLElement).innerText).join('\n');
 }
 
 // 把「运行参数」输入框里的文本拆成 argv（不经 shell）：支持单双引号与转义。
@@ -395,6 +437,7 @@ type RunControllerDeps = {
     onRunStart: (...args: any[]) => void;
     openDocDirtyByPath: (...args: any[]) => any;
     openLocation: (...args: any[]) => void;
+    openCaDtSource?: (entry: string, frame: CaDtSourceFrame) => Promise<void>;
     readRunFile: (...args: any[]) => any;
     resolveWorkDir: (...args: any[]) => string;
     runTimeoutMs: (...args: any[]) => number;
@@ -652,7 +695,18 @@ export function createRunController(deps: RunControllerDeps) {
             args: argsOverride !== null ? splitRunArgs(argsOverride) : deps.argsFor(recipe.lang),
         };
         const templateOverride = bound && typeof cfg.template === 'string' ? cfg.template.trim() : '';
-        const steps = makeSteps(recipe, tool, ctx, deps.templateFor(recipe.lang, templateOverride));
+        const template = deps.templateFor(recipe.lang, templateOverride);
+        const steps = makeSteps(recipe, tool, ctx, template);
+        const diagnosticArgs = await cadtDiagnosticArgs(recipe, template, tool.path, steps[0].args,
+            deps.backend.CaDtRuntimeDiagnostics ? (exe) => deps.backend.CaDtRuntimeDiagnostics(exe) : undefined);
+        if (session.closed || session.cancelled) {
+            finishSession(session, 'stopped', null);
+            return;
+        }
+        if (diagnosticArgs) {
+            steps[0].args = diagnosticArgs;
+            session.cadtDiagnostic = {entry: workspace.tempCopy ? '' : ctx.file};
+        }
 
         session.steps = steps;
         session.label = sessionLabel(recipe);
@@ -775,6 +829,7 @@ export function createRunController(deps: RunControllerDeps) {
         session.doneResolve = null;
         session.donePromise = new Promise((r: any) => { session.doneResolve = r; });
         let total = 0;
+        let lastCwd = '';
         // 任务级超时：整个任务（编译 + 运行）共用一个截止时刻，从 startedAt 起算。
         // 每步开跑前算剩余时间传给 RunExec（0 = 不限时），到点由后端强杀进程树。
         const timeoutMs = runTimeoutMs();
@@ -792,6 +847,9 @@ export function createRunController(deps: RunControllerDeps) {
             session.eofSent = false;
             renderStatus();
             appendLine(session, '▸ ' + (step.kind === 'build' ? '编译：' : '运行：') + cmdText(step.exe, step.args), 'info');
+            const cwdLine = runWorkDirLine(step.cwd, lastCwd);
+            if (cwdLine) appendLine(session, cwdLine, 'local-info');
+            lastCwd = step.cwd || '';
             const id = session.id + '-' + step.kind;
             // 流事件归属：run-out/run-exit 定向投本窗口
             if (deps.backend && deps.backend.RegisterEventOwner) {
@@ -924,6 +982,7 @@ export function createRunController(deps: RunControllerDeps) {
         session.pending = [];
         session.lineCount = 0;
         session.tempDir = '';
+        session.cadtDiagnostic = null;
         session.steps = [];
         session.donePromise = null;
         session.doneResolve = null;
@@ -1106,7 +1165,7 @@ export function createRunController(deps: RunControllerDeps) {
         const stream = data.stream === 'err' ? 'err' : 'out';
         for (const line of String(data.data || '').split('\n')) {
             if (line === '') continue;
-            session.pending.push({line, stream});
+            session.pending.push({line, stream, cadt: session.cadtDiagnostic});
         }
         scheduleFlush(session);
     }
@@ -1133,7 +1192,7 @@ export function createRunController(deps: RunControllerDeps) {
         const batch = session.pending;
         session.pending = [];
         const fragment = document.createDocumentFragment();
-        for (const item of batch) fragment.appendChild(buildLine(item.line, item.stream));
+        for (const item of batch) fragment.appendChild(buildLine(item.line, item.stream, item.cadt));
         session.outEl.appendChild(fragment);
         session.lineCount += batch.length;
         if (session.lineCount > MAX_LINES) {
@@ -1144,7 +1203,7 @@ export function createRunController(deps: RunControllerDeps) {
         if (session.pinned) session.outEl.scrollTop = session.outEl.scrollHeight;
     }
 
-    function buildLine(text: any, stream: any) {
+    function buildLine(text: any, stream: any, cadt?: {entry: string}) {
         const row = document.createElement('div');
         row.className = 'run-line' + (stream === 'err' ? ' run-line-err' : '');
         const segments = ansiSegments(text);
@@ -1152,15 +1211,38 @@ export function createRunController(deps: RunControllerDeps) {
             row.textContent = '';
             return row;
         }
+        if (cadt) {
+            const frame = cadt.entry && stream === 'err' && cadtSourceFrame(String(text));
+            const openCaDtSource = deps.openCaDtSource;
+            if (frame && openCaDtSource) {
+                const link = createButton({
+                    label: String(text),
+                    className: 'run-ref',
+                    appearance: 'plain',
+                    tip: '前往 CaDt 源码 ' + frame.path + ':' + frame.line,
+                    onClick: () => openCaDtSource(cadt.entry, frame),
+                });
+                row.appendChild(link);
+            } else {
+                for (const seg of segments) {
+                    const span = document.createElement('span');
+                    span.className = seg.cls;
+                    span.textContent = seg.text;
+                    row.appendChild(span);
+                }
+            }
+            return row;
+        }
         for (const seg of segments) {
             for (const part of splitRefs(seg.text)) {
                 if (part.ref) {
-                    const link = document.createElement('button');
-                    link.type = 'button';
-                    link.className = seg.cls + ' run-ref';
-                    link.textContent = part.text;
-                    link.dataset.tip = '跳到 ' + part.ref.path + ':' + part.ref.line;
-                    link.addEventListener('click', () => deps.openLocation(part.ref.path, part.ref.line, part.ref.col));
+                    const link = createButton({
+                        label: part.text,
+                        className: seg.cls + ' run-ref',
+                        appearance: 'plain',
+                        tip: '跳到 ' + part.ref.path + ':' + part.ref.line,
+                        onClick: () => deps.openLocation(part.ref.path, part.ref.line, part.ref.col),
+                    });
                     row.appendChild(link);
                 } else {
                     const span = document.createElement('span');
@@ -1175,7 +1257,8 @@ export function createRunController(deps: RunControllerDeps) {
 
     function appendLine(session: any, text: any, kind: any) {
         const row = buildLine(text, kind === 'err' ? 'err' : 'out');
-        if (kind === 'info') row.classList.add('run-line-info');
+        if (kind === 'info' || kind === 'local-info') row.classList.add('run-line-info');
+        if (kind === 'local-info') row.classList.add('run-line-local-only');
         session.outEl.appendChild(row);
         session.lineCount += 1;
         if (session.pinned) session.outEl.scrollTop = session.outEl.scrollHeight;
@@ -1312,7 +1395,7 @@ export function createRunController(deps: RunControllerDeps) {
     // ---------- 发给 AI 分析 ----------
 
     function askAI(session: any) {
-        const prompt = buildRunAnalysisPrompt(session.outEl.innerText || '', {
+        const prompt = buildRunAnalysisPrompt(runOutputForAnalysis(session.outEl), {
             file: session.title || '',
             lang: session.label,
             code: session.code == null ? '（仍在运行或已停止）' : session.code,

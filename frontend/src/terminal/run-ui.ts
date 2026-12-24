@@ -1,6 +1,6 @@
 // 运行代码（F5）接线：编辑器/设置/对话框这些宿主能力在此汇聚，配方与输出渲染在 run.js。
 // 从 terminal-ui.js 拆出；toggleTerminalPanel / toggleDockView 由宿主经 deps 注入。
-import {activeRunConfig, createRunController, splitRunArgs} from './run.ts';
+import {activeRunConfig, createRunController, splitRunArgs, type CaDtSourceFrame} from './run.ts';
 import {isDocReadOnly} from '../core/readonly.ts';
 import {whenAppEvents} from '../core/app-events.ts';
 
@@ -136,6 +136,28 @@ async function openDocAtLocation(path: string, line: number, column: number): Pr
     await deps.selectLineInDoc(doc, line, column);
 }
 
+async function openCaDtSource(entry: string, frame: CaDtSourceFrame): Promise<void> {
+    const stale = () => deps.flash('CaDt 源码位置已失效或不在入口目录内，请重新运行', true);
+    try {
+        const hit = await deps.backend.OpenCaDtDiagnosticSource(entry, frame.path,
+            frame.line, frame.column, frame.start, frame.end, frame.qstart, frame.qend);
+        const path = hit?.file?.path;
+        if (!path) return stale();
+        let doc = deps.findDocByPath(path);
+        if (!doc) {
+            await deps.openPathsHere([path], {sourceSnapshot: hit.file});
+            doc = deps.findDocByPath(path);
+        }
+        if (!doc || doc.dirty || doc.diskVersion !== hit.file.version) return stale();
+        const landed = await deps.selectLineInDoc(doc, hit.line, hit.column, {
+            selectLength: hit.length, expectedLineText: hit.lineText,
+        });
+        if (!landed) stale();
+    } catch {
+        stale();
+    }
+}
+
 // 运行参数：按语言记住输入框原文（回显用），执行时才拆成 argv。
 // 输入过程中只改内存并防抖落盘，避免每个字符都重同步整份设置。
 function runArgsText(langId: string): string {
@@ -181,6 +203,7 @@ const runController: RunUI = createRunController({
         return ok;
     },
     openLocation: (path: string, line: number, column: number) => openDocAtLocation(path, line, column),
+    openCaDtSource,
     ensureToolchain: (langId: string, toolId: string) => ensureToolchainForRun(langId, toolId),
     copyText: (text: string, label: string) => deps.copyText(text, label),
     logActivity: (name: string, meta: Dict) => deps.activityLog.log('code.run', name, meta),

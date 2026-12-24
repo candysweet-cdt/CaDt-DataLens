@@ -96,14 +96,18 @@ func snapshot(path string, withBytes bool) (*diskSnapshot, error) {
 }
 
 func snapshotLimit(path string, withBytes bool, limit int64) (*diskSnapshot, error) {
-	check, err := os.Stat(path)
+	return snapshotFrom(os.Stat, os.Open, path, withBytes, limit)
+}
+
+func snapshotFrom(stat func(string) (os.FileInfo, error), open func(string) (*os.File, error), path string, withBytes bool, limit int64) (*diskSnapshot, error) {
+	check, err := stat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !check.Mode().IsRegular() {
 		return nil, fmt.Errorf("不是普通文件：%s", filepath.Base(path))
 	}
-	f, err := os.Open(path)
+	f, err := open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +143,7 @@ func snapshotLimit(path string, withBytes bool, limit int64) (*diskSnapshot, err
 		}
 		copy(s.hash[:], h.Sum(nil))
 	}
-	current, err := os.Stat(path)
+	current, err := stat(path)
 	if err != nil {
 		return nil, err
 	}

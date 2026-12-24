@@ -6,9 +6,10 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 import {
+    cadtDiagnosticArgs, cadtSourceFrame,
     RECIPES, extOf, stemOf, joinPath, cmdText, versionOf, versionAtLeast,
     ansiSegments, splitRefs, splitRunArgs, applyRunTemplate, SELF_TEST, SELF_TEST_MARK,
-    buildRunAnalysisPrompt, runTimeoutRemaining, timeoutLabel,
+    buildRunAnalysisPrompt, runTimeoutRemaining, timeoutLabel, runWorkDirLine, runOutputForAnalysis,
     activeRunConfig, configRowSubtitle, recentConfigs, resolveRunTarget, resolveRunWidgetLabel,
     findReusableRunSession, shouldFollowOnReveal,
 } from '../../src/terminal/run.ts';
@@ -63,6 +64,35 @@ test('joinPath / cmdText 处理路径分隔符与带空格参数', () => {
     assert.equal(joinPath('C:/temp/', 'main.c'), 'C:/temp/main.c');
     assert.equal(joinPath('', 'main.c'), 'main.c');
     assert.equal(cmdText('gcc', ['-o', 'C:\\a b\\x.exe', 'm.c']), 'gcc -o "C:\\a b\\x.exe" m.c');
+});
+
+test('运行上下文使用实际启动目录：同目录去重，未知目录不猜', () => {
+    const cwd = 'D:\\synthetic workspace\\src';
+    const other = 'D:\\synthetic workspace\\with examples';
+    assert.equal(runWorkDirLine(cwd, ''), '▸ 工作目录：' + cwd);
+    assert.equal(runWorkDirLine(other, cwd), '▸ 工作目录：' + other);
+    assert.equal(runWorkDirLine(cwd, cwd), '');
+    assert.equal(runWorkDirLine('', cwd), '');
+    assert.equal(runWorkDirLine(undefined, cwd), '');
+});
+
+test('本机补充的工作目录不随运行输出进入 AI 草稿，原始诊断仍可见', () => {
+    const raw = 'could not open the input file';
+    const local = '▸ 工作目录：D:\\synthetic workspace\\private';
+    const row = (innerText: string, localOnly = false) => ({
+        innerText,
+        classList: {contains: (name: string) => localOnly && name === 'run-line-local-only'},
+    });
+    const request = {
+        innerText: '▸ 运行：cadt run source.cdt\n' + local + '\n' + raw,
+        querySelector: (sel: string) => sel === '.run-line-local-only' ? {} : null,
+        children: [row('▸ 运行：cadt run source.cdt'), row(local, true), row(raw)],
+    } as unknown as HTMLElement;
+    assert.equal(runOutputForAnalysis(request), '▸ 运行：cadt run source.cdt\n' + raw);
+    assert.deepEqual(splitRefs(raw), [{text: raw}]); // 不凭 cwd 或运行入口捏造编译器源位置
+    const refs = splitRefs('D:\\synthetic\\source.cdt:4:17: runtime error')
+        .filter(p => p.ref).map(p => [p.ref.path, p.ref.line, p.ref.col]);
+    assert.deepEqual(refs, [['D:\\synthetic\\source.cdt', 4, 17]]);
 });
 
 test('versionOf / versionAtLeast 取第一组 x.y 做门禁', () => {
@@ -330,4 +360,32 @@ test('面板重开补置底：applyDockView 在 runOpen 时调用 followActiveOn
     assert.match(runSrc, /function followActiveOnReveal\(\)[\s\S]*?shouldFollowOnReveal\(session\)[\s\S]*?scrollTop = session\.outEl\.scrollHeight/,
         'controller 应以 pinned 守卫置底');
     assert.match(runSrc, /return \{[^}]*followActiveOnReveal\}/, 'followActiveOnReveal 必须导出');
+});
+
+test('CaDt only opts into the negotiated mode on the normal recipe', async () => {
+    const argv = ['run', 'main.cdt', '--', 'argument'];
+    const exe = 'D:\\compiler\\cadt.exe';
+    const accepted: string[] = [];
+    async function ok(path: string) { accepted.push(path); return true; }
+    assert.deepEqual(await cadtDiagnosticArgs(RECIPES.cdt, '', exe, argv, ok), ['runtime-diagnostics', ...argv]);
+    assert.equal(await cadtDiagnosticArgs(RECIPES.cdt, '', exe, argv, async () => false), null);
+    assert.equal(await cadtDiagnosticArgs(RECIPES.cdt, '', exe, argv, async () => { throw Error('old backend'); }), null);
+    assert.equal(await cadtDiagnosticArgs(RECIPES.cdt, 'my override', exe, argv, ok), null);
+    assert.equal(await cadtDiagnosticArgs(RECIPES.py, '', exe, argv, ok), null);
+    assert.deepEqual(accepted, [exe]);
+    assert.deepEqual(argv, ['run', 'main.cdt', '--', 'argument']);
+});
+
+test('CaDt frame links accept exact quoted, relative source coordinates only', () => {
+    const make = (relative: string) => '  at ' + JSON.stringify(relative) + ':4:22 [bytes 134:143; ? 174:175]';
+    assert.deepEqual(cadtSourceFrame(make('modules/入口 file.cdt')), {
+        path: 'modules/入口 file.cdt', line: 4, column: 22, start: 134, end: 143, qstart: 174, qend: 175,
+    });
+    for (const p of ['D:/file.cdt', '//host/file.cdt', '/file.cdt', '../file.cdt', 'sub/../file.cdt',
+        './file.cdt', 'sub//file.cdt', 'sub\\file.cdt', 'file.cdt.', 'a\u202e.cdt', 'book.txt']) {
+        assert.equal(cadtSourceFrame(make(p)), null, p);
+    }
+    assert.equal(cadtSourceFrame('  data path (relative to runtime cwd): "file.cdt"'), null);
+    assert.equal(cadtSourceFrame('D:\\project\\file.cdt:4:22'), null);
+    assert.equal(cadtSourceFrame(make('file.cdt').replace('174:175','174:178')), null);
 });

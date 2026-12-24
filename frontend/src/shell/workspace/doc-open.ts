@@ -41,11 +41,13 @@ type DocOpenDeps = {
 export function createDocOpen(deps: DocOpenDeps) {
 // 同一窗口内的重复单开共用整次操作（包括插件询问和激活时保存上个标签）。
 // 仅合并字面相同的请求。别名/大小写的身份比较由宿主 findDocByPath 决定。
-const opening = new Map<string, {intent: {readOnly: boolean}; done: Promise<void>}>();
+type OpenIntent = {readOnly: boolean; sourceSnapshot?: any};
+const opening = new Map<string, {intent: OpenIntent; done: Promise<void>}>();
 const openPathsHere = async (paths: any, opts: any = {}) => {
     const list = (paths || []).filter(Boolean);
     if (!list.length) return;
-    const intent = {readOnly: !!opts?.readOnly};
+    const intent: OpenIntent = {readOnly: !!opts?.readOnly,
+        sourceSnapshot: list.length === 1 && opts?.sourceSnapshot?.path === list[0] ? opts.sourceSnapshot : undefined};
     if (list.length > 1) return openList(list, intent);
     const path = list[0];
     const active = opening.get(path);
@@ -79,7 +81,7 @@ function openFailureDetail(path: string, error: unknown) {
     return (label || '未命名') + (summary ? '（' + summary + '）' : '');
 }
 
-async function openList(list: string[], intent: {readOnly: boolean}) {
+async function openList(list: string[], intent: OpenIntent) {
     let target = null;
     let lastNew = null;
     let failed = 0;
@@ -95,14 +97,14 @@ async function openList(list: string[], intent: {readOnly: boolean}) {
             const base = String(path).split(/[\\/]/).pop();
             const preview = deps.detectFormat(base, '');
             const enc = deps.getFormatSettings(preview.id).encoding;
-            const data = await deps.backend.OpenFile(path, enc);
+            const data = intent.sourceSnapshot || await deps.backend.OpenFile(path, enc);
             if (data && data.isDir) {
                 await deps.openFolderSmart(data.path);
                 continue;
             }
             // 内置解析不了（二进制视图）而插件声明能处理这个扩展名：问一句再用只读虚拟文档打开。
             // 拒绝 / 转换失败都返回 null，继续走下面的常规打开（不能因为导入失败就打不开文件）。
-            const imported = await deps.openWithPluginImporter(base, path, data);
+            const imported = intent.sourceSnapshot ? null : await deps.openWithPluginImporter(base, path, data);
             if (imported) {
                 target = imported;
                 lastNew = imported;
@@ -242,6 +244,7 @@ const selectLineInDoc = async (doc: any, line: any, column = 0, opts: any = null
         const requestedLine = Math.max(1, Math.round(Number(line) || 1));
         const lineNo = Math.min(requestedLine, lineCount);
         const lineText = ace.session.getLine(lineNo - 1) || '';
+        if (typeof opts?.expectedLineText === 'string' && (doc.dirty || lineNo !== requestedLine || lineText !== opts.expectedLineText)) return null;
         const requestedColumn = Math.max(1, Math.round(Number(column) || 1));
         const columnNo = Math.min(requestedColumn, lineText.length + 1);
         ace.gotoLine(lineNo, columnNo - 1, false);
