@@ -2426,6 +2426,7 @@ textarea.dlg-name-multiline { resize: vertical; min-height: 110px; }
 :is(.dialog-settings, .apppage-root) .set-select-btn,
 :is(.dialog-settings, .apppage-root) .dlg-btn,
 :is(.dialog-settings, .apppage-root) .plc-btn,
+:is(.dialog-settings, .apppage-root) .env-browse,
 :is(.dialog-settings, .apppage-root) .fc-number-box {
     min-height: var(--ctl-h-lg);
     border-radius: var(--r-md);
@@ -2468,6 +2469,8 @@ textarea.dlg-name-multiline { resize: vertical; min-height: 110px; }
 body.settings-window #app > :not(#dialog-mask) { display: none !important; }
 body.settings-window #dialog-mask { inset: 0; background: var(--panel); }
 body.settings-window #dlg-settings { position: fixed; inset: 0; animation: none; transform: none; width: 100%; height: 100%; max-height: none; max-width: none; border: 0; border-radius: 0; box-shadow: none; }
+/* 初始焦点落在对话框容器本身（standalone-host.ts 设 tabindex=-1）：容器不是交互控件，只当 Tab 起点，不画焦点环。 */
+body.settings-window #dlg-settings:focus { outline: none; }
 body.settings-window #dlg-settings > .dialog-head { --wails-draggable: drag; cursor: default; gap: 2px; }
 body.settings-window #dlg-settings > .dialog-head .dialog-title { margin-right: auto; }
 body.settings-window #dlg-settings > .dialog-head button { --wails-draggable: no-drag; }
@@ -2489,4 +2492,72 @@ body.settings-window #dlg-settings > .dialog-head > .dialog-close svg { width:12
     overflow: auto;
 }
 body.settings-window .settings-local-hint { display:block; color:var(--muted); margin-top:3px; }
+
+/* 设置 → 快捷键 → 全局快捷键卡片（settings/panes/settings-pane-hotkeys.ts）。
+   录制框仿 QQ 全局快捷键：一条圆角输入框样式的按钮，框内左侧是冲突警告、右侧 × 清除。 */
+.ghk-control { max-width: 65%; }
+.ghk-field {
+    display: flex;
+    align-items: center;
+    width: calc(var(--ctl-w-md) + 32px);
+    height: var(--ctl-h-lg);
+    background: var(--panel2);
+    border: 1px solid var(--ctl-line);
+    border-radius: var(--r-md);
+    overflow: hidden;
+}
+/* 悬停整框高亮：按钮自身不铺底色，否则会留下左内边距与右侧 × 区的两条色差。 */
+.ghk-field:has(.ghk-record:not(:disabled)):hover { background: var(--hover); }
+.ghk-field:focus-within { border-color: var(--accent); }
+.ghk-field.is-recording { border-color: var(--accent); }
+.ghk-field.has-error { border-color: color-mix(in srgb, var(--warn) 55%, var(--ctl-line)); }
+.ghk-warn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    margin-left: 4px;
+    color: var(--warn);
+}
+.ghk-record {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0 4px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--fs-13);
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: default;
+}
+.ghk-record:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.ghk-record.is-empty { color: var(--muted); }
+.ghk-field.is-recording .ghk-record { color: var(--accent); }
+.ghk-record:disabled { color: var(--muted); cursor: not-allowed; }
+.ghk-clear {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    margin-right: 4px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--muted);
+    cursor: default;
+}
+.ghk-clear:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--text); }
+.ghk-clear:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.ghk-clear:disabled { opacity: .4; cursor: not-allowed; }
+.ghk-footer { padding: 8px 0 12px; min-height: 0; }
+.ghk-footer .set-main { display: flex; justify-content: flex-end; }
 

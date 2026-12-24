@@ -212,7 +212,6 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     s.aiAssistantCard = s.aiAssistantCard === true;
     // AI 回答里把 svg / html 围栏渲染成可视化卡片（默认开；关闭后按普通代码块显示）
     s.aiInlineWidgets = s.aiInlineWidgets !== false;
-    s.aiWidgetAllocation = s.aiWidgetAllocation !== false;
     s.aiWidgetModel = s.aiWidgetModel !== false;
     s.aiWidgetChart = s.aiWidgetChart !== false;
     s.aiWidgetHtml = s.aiWidgetHtml !== false;

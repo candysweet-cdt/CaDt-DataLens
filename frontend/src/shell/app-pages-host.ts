@@ -66,7 +66,7 @@ export function createAppPagesHost(deps: AppPagesHostDeps) {
             // 绑定的根优先：该标签页看哪个仓库由它决定
             get getWorkspace() { return () => String(workspaceRoot || '') || deps.currentRoot() || ''; },
             get openCognitionSettings() {
-                return () => deps.openSettingsAtRow('ai', document.getElementById('ai-opt-cognition'));
+                return () => deps.openSettingsAtRow('context', document.getElementById('ai-opt-cognition'));
             },
         });
     }

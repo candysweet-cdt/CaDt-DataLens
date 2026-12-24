@@ -297,12 +297,11 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const panel = ctx.panel;
     const opt = ctx.opt;
     const settings = ctx.settings;
-    // 主开关决定是否渲染围栏。四个子开关独立决定是否允许主回答提供交互。
+    // 主开关决定是否渲染围栏。三个子开关独立决定是否允许主回答提供交互。
     const dynamicControls = [
-        ['widgetHtml', 'aiWidgetHtml', 'HTML 交互卡', '卡片内脚本在沙箱中运行，可点击与输入；关闭后显示静态卡片'],
-        ['widgetAllocation', 'aiWidgetAllocation', '显存分配滑块', '仅演示数值，不读取或修改设备'],
-        ['widgetModel', 'aiWidgetModel', '模型卡片内旋转', '点击后激活，独立预览不受影响'],
-        ['widgetChart', 'aiWidgetChart', '图表交互', '支持图例、区间缩放与提示'],
+        ['widgetHtml', 'aiWidgetHtml', 'HTML 卡片交互', '允许 HTML 卡片运行沙箱脚本（按钮、输入可交互）；关闭后显示无脚本的静态卡片'],
+        ['widgetModel', 'aiWidgetModel', '模型卡片交互', '允许带交互标记的模型卡片在卡内旋转；关闭后只显示静态封面，独立预览仍可用'],
+        ['widgetChart', 'aiWidgetChart', '图表卡片交互', '允许带交互标记的图表切换图例、缩放区间与悬停提示；关闭后只显示静态图'],
     ] as const;
     let afterRow = opt.inlineWidgets?.closest?.('.set-row');
     for (const [name, key, title, description] of dynamicControls) {
@@ -2021,8 +2020,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         testUsageConfig: (profile, draft) => ctx.usageQuota().testConfig(profile, draft),
         // OAuth 额度模板的登录/状态/登出绑定（通用引擎，provider 参数化）
         oauth: {
-            login: (id: unknown, accountId: unknown, user: string, pass: string) => backend.AIOAuthQuotaLogin(String(id), String(accountId), user, pass) as Promise<{ok?: boolean; username?: string; error?: string}>,
-            status: (id: unknown, accountId: unknown) => backend.AIOAuthQuotaStatus(String(id), String(accountId)) as Promise<{error?: string; loggedIn?: boolean; username?: string; canRenew?: boolean; expiresAt?: number; useProxy?: boolean}>,
+            login: (id: unknown, accountId: unknown, user: string, pass: string, remember: boolean) => backend.AIOAuthQuotaLogin(String(id), String(accountId), user, pass, remember) as Promise<{ok?: boolean; username?: string; error?: string}>,
+            status: (id: unknown, accountId: unknown) => backend.AIOAuthQuotaStatus(String(id), String(accountId)) as Promise<{error?: string; loggedIn?: boolean; username?: string; canRenew?: boolean; expiresAt?: number; useProxy?: boolean; rememberPassword?: boolean; autoLoginFailures?: number; autoLoginBlocked?: boolean}>,
             logout: (id: unknown, accountId: unknown) => backend.AIOAuthQuotaLogout(String(id), String(accountId)),
             setProxy: (id: unknown, accountId: unknown, useProxy: boolean) => backend.AIOAuthQuotaSetProxy(String(id), String(accountId), useProxy),
         },

@@ -73,6 +73,7 @@ function createChoices(label: string, options: ChoiceOption[], changed: (value: 
     const buttons = options.map((option, index) => {
         const button = createIconButton({
             icon: option.icon || 'check', accessibleName: option.label, appearance: 'plain',
+            iconSize: 12,
             className: 'workspace-profile-choice' + (option.color ? ' workspace-profile-color' : ''),
             onClick: () => changed(option.value),
         });
@@ -111,9 +112,9 @@ function createDataLocationField(
 ) {
     const row = el('div', 'workspace-profile-data-location');
     const description = el('div', 'workspace-profile-data-location-copy');
-    const label = el('label', 'workspace-profile-label', '在主目录中保存工作区数据（.cadt）');
+    // 标题不绑定表单控件：只有点开关本身才切换，点说明区域不触发。
+    const label = el('div', 'workspace-profile-label', '在主目录中保存工作区数据（.cadt）');
     label.id = 'workspace-profile-data-location-label';
-    label.setAttribute('for', 'workspace-profile-data-location');
     const guide = el('p', 'workspace-profile-message',
         '关闭后，工作区数据将独立保存在应用数据目录中，不在项目目录创建 .cadt 文件夹。');
     guide.id = 'workspace-profile-data-location-guide';

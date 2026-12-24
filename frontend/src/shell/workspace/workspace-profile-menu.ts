@@ -39,6 +39,9 @@ type Dependencies = {
     boundRoot?: () => string | null;
     open: (path: string) => void | Promise<unknown>;
     flash: (message: string, error?: boolean) => void;
+    /** 本窗口是否归属能管理工作区配置的编辑器窗口（主窗口）。独立设置窗/浮窗只构造 AI 面板
+     *  设置域时返回 false：绑定仅主窗口可用，不去调用、也就不会弹「工作区配置不可用」。 */
+    canManage?: () => boolean;
 };
 
 function isMovePreview(input: unknown): input is DataMovePreview {
@@ -106,9 +109,10 @@ function isProfile(input: unknown): input is WorkspaceProfile {
 }
 
 // This capability is installed only in the complete desktop panel's composition.
-export function buildWorkspaceProfileMenu({backend, pickFolder, open, flash, currentRoot, boundRoot}: Dependencies) {
+export function buildWorkspaceProfileMenu({backend, pickFolder, open, flash, currentRoot, boundRoot, canManage}: Dependencies) {
     if (!backend?.WorkspaceProfiles || !backend.WorkspaceSaveProfile || !backend.WorkspaceRemoveProfile ||
         typeof document === 'undefined') return {};
+    const manageable = () => (typeof canManage === 'function' ? canManage() : true);
     let profiles: WorkspaceProfile[] = [];
     let generation = 0;
     const freshConfirmed = new Set<string>();
@@ -399,6 +403,9 @@ export function buildWorkspaceProfileMenu({backend, pickFolder, open, flash, cur
         workspaceProfiles: () => profiles,
         onWorkspaceProfilesChanged: (callback: () => void) => {
             onChange = callback;
+            // 非编辑器窗口（独立设置窗 / 浮窗）：工作区配置绑定只对主窗口开放，
+            // 不订阅、不预取，避免构造 AI 面板设置域时误弹「工作区配置不可用，已保留原文件」。
+            if (!manageable()) return;
             if (typeof BroadcastChannel !== 'undefined') {
                 channel = new BroadcastChannel(WORKSPACE_PROFILE_CHANNEL);
                 channel.addEventListener('message', () => { invalidateWorkspaceRepoOwnership(); void refresh(); });

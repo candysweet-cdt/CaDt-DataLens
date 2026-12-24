@@ -38,7 +38,7 @@ function buildSettingsSearchIndex() {
     const entries: SettingsSearchEntry[] = [];
     
     const navLabels: Record<string, string> = {};
-    
+    const navParents: Record<string, string> = {};
     const navSections: Record<string, string> = {};
     let currentSection = '';
     // 侧栏是 section 标题 + 按钮交替的平铺结构，顺序走过即可给每个 pane 记所属 section，
@@ -51,23 +51,30 @@ function buildSettingsSearchIndex() {
                 return;
             }
             if (el.dataset.anchor) return;
-            // 选择器 .snav-item[data-pane] 保证 data-pane 存在
-            navLabels[ (el.dataset.pane) as (string)] = (el.textContent || '').trim();
-            navSections[ (el.dataset.pane) as (string)] = currentSection;
+            const paneId = el.dataset.pane as string;
+            navLabels[paneId] = (el.textContent || '').trim();
+            navSections[paneId] = currentSection;
+            if (el.classList.contains('snav-child')) {
+                const parentBtn = el.closest('.snav-group')?.querySelector('.snav-parent');
+                const parentText = (parentBtn?.textContent || '').replace(/\s+/g, ' ').trim();
+                if (parentText) navParents[paneId] = parentText;
+            }
         });
     }
     // 只收标题不收描述：设置项标题 / 分组标题 / 子标题可搜可显示；描述（.set-desc、ⓘ 气泡
     // data-tip、控件区文本）不进索引，否则搜一个词会炸出整段说明的噪声（收口）。
-    // 标题取 .set-title / .popover-label，取不到再退回整行首段截断（无标题行的老结构兜底）。
+    // 标题只认 .set-title / .popover-label：纯说明脚注行与纯按钮行没有标题就不入索引，
+    // 不再退回整行 textContent（否则会把「恢复默认」「新建命令…本工作区预跑一次」当成设置名搜出来）。
     const rowTitle = (row: Element): string => {
         const t = row.querySelector('.set-title, .popover-label');
+        if (!t) return '';
         // 标题右侧的徽标（如「实验性」）是元信息，不并进搜索词（不然显示成「随对话更新标题实验性」）。
         let holder: Element | null = t;
-        if (t && t.querySelector('.mi-badge, .ap-badge')) {
+        if (t.querySelector('.mi-badge, .ap-badge')) {
             holder = t.cloneNode(true) as Element;
             holder.querySelectorAll('.mi-badge, .ap-badge').forEach((n) => n.remove());
         }
-        const s = ((holder ? holder.textContent : row.textContent) || '').replace(/\s+/g, ' ').trim();
+        const s = (holder.textContent || '').replace(/\s+/g, ' ').trim();
         return s.length > 64 ? s.slice(0, 64) + '…' : s;
     };
     for (const paneEl of ( (document.querySelectorAll('.settings-pane')) as (NodeListOf<HTMLElement>))) {
@@ -77,8 +84,9 @@ function buildSettingsSearchIndex() {
         if (paneEl.classList.contains('hidden') && (pane.startsWith('fmt-') || pane.startsWith('lang-'))) continue;
         // 分组/子标题：顺序走过 paneEl 的标题类元素，给后续条目记所属分组（搜分组名时组内条目一并命中）
         let group = '';
-        const els = ( (paneEl.querySelectorAll('.set-group-title, .settings-section-title, .fmt-pane-title, .set-row, .popover-row')) as (NodeListOf<HTMLElement>));
+        const els = ( (paneEl.querySelectorAll('.set-group-title, .settings-section-title, .fmt-pane-title, .set-row, .set-row-top, .popover-row')) as (NodeListOf<HTMLElement>));
         for (const row of els) {
+            if (row.classList.contains('hidden') || row.hasAttribute('hidden')) continue;
             if (row.classList.contains('set-group-title') || row.classList.contains('settings-section-title') || row.classList.contains('fmt-pane-title')) {
                 const title = (row.textContent || '').replace(/\s+/g, ' ').trim();
                 if (!title) continue;
@@ -115,7 +123,7 @@ function buildSettingsSearchIndex() {
             nav: '应用页面 · ' + (page.group || ''),
         });
     }
-    return {entries, navLabels, navSections};
+    return {entries, navLabels, navSections, navParents};
 }
 
 /** @param {string | null} [query] */
@@ -128,12 +136,12 @@ function renderSettingsSearch(query?: string | null) {
         box.textContent = '';
         return;
     }
-    const {entries, navLabels, navSections} = buildSettingsSearchIndex();
+    const {entries, navLabels, navSections, navParents} = buildSettingsSearchIndex();
     
     const hits: SettingsSearchEntry[] = [];
     for (const e of entries) {
-        // 命中面：导航名 + 分组/子标题 + 条目标题（描述不参与，见 buildSettingsSearchIndex）
-        const hay = (navLabels[e.pane] || '') + ' ' + (e.group || '') + ' ' + e.text;
+        // 命中面：导航名（含子页所属父组名）+ 分组/子标题 + 条目标题（描述不参与，见 buildSettingsSearchIndex）
+        const hay = (navLabels[e.pane] || '') + ' ' + (navParents[e.pane] || '') + ' ' + (e.group || '') + ' ' + e.text;
         if (hay.toLowerCase().includes(q)) hits.push(e);
         if (hits.length >= 12) break;
     }
@@ -151,7 +159,9 @@ function renderSettingsSearch(query?: string | null) {
             const nav = document.createElement('span');
             nav.className = 'settings-search-nav';
             // 带 section 路径消歧：导航标签显示「<pane 名> · <所属 section>」（如「上下文注入 · AI」）。
-            nav.textContent = hit.nav || ((navLabels[hit.pane] || hit.pane) + (navSections[hit.pane] ? ' · ' + navSections[hit.pane] : ''));
+            nav.textContent = hit.nav || (navParents[hit.pane]
+                ? navParents[hit.pane] + ' · ' + (navLabels[hit.pane] || hit.pane)
+                : (navLabels[hit.pane] || hit.pane) + (navSections[hit.pane] ? ' · ' + navSections[hit.pane] : ''));
             const text = document.createElement('span');
             text.className = 'settings-search-text';
             // 只显示标题路径（分组 · 标题），描述不回显——结果区保持一行一条、不被长文撑爆

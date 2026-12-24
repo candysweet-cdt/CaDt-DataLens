@@ -9,6 +9,9 @@ import {
     resolveStoredDefaultScope, type ReviewPolicy,
 } from './permissions.ts';
 import {aiNowId, normalizePreferenceList, type AIPreferenceItem} from './shared.ts';
+import {
+    normalizeReasoningEffortForMode, normalizeReasoningMode, parseReasoningCustom,
+} from '../reasoning/levels.ts';
 
 export const AI_PAGE_CONFIG_KEYS = [
     'preferences', 'persona', 'outputLanguage', 'memoryMode', 'autoCompact', 'autoCompactThreshold',
@@ -321,7 +324,20 @@ function sanitizeModelRef(raw: Record<string, unknown>, value: unknown): string 
 
 export const AI_ACCOUNT_PROVIDERS = ['openai', 'anthropic', 'responses'] as const;
 export type AIAccountProvider = typeof AI_ACCOUNT_PROVIDERS[number];
-export type AIAccountEditModel = {id: string; model: string};
+export type AIAccountEditModel = {
+    id: string;
+    model: string;
+    contextWindow: number;
+    outputWindow: number;
+    rpm: number;
+    modalities: Record<string, boolean>;
+    reasoningMode: string;
+    reasoningEffort: string;
+    reasoningCustom: string;
+    thinking: boolean;
+    thinkingBudget: number;
+    note: string;
+};
 export type AIAccountEditView = {
     id: string;
     name: string;
@@ -332,7 +348,17 @@ export type AIAccountEditView = {
     groupName: string;
     models: AIAccountEditModel[];
     modelEditable: boolean;
+    temperature: number;
+    fullUrl: boolean;
+    proxy: string;
+    note: string;
+    extraBodyText: string;
+    /** 已保存的自定义请求头条数（值不回显，避免把 Authorization 等密钥带进独立窗 DOM）。 */
+    headerCount: number;
+    usageEnabled: boolean;
+    activeModelId: string;
 };
+export type AIAccountModelSaveInput = Partial<Omit<AIAccountEditModel, 'id'>> & {id?: string; model: string};
 export type AIAccountSaveInput = {
     id?: string;
     name: string;
@@ -344,6 +370,20 @@ export type AIAccountSaveInput = {
     clearKey?: boolean;
     /** 模型 ID 清单；组内成员（模型归分组）忽略。 */
     modelIds?: string[];
+    /** 完整模型条目（窗口 / 能力 / 推理 / 思考 / 备注）；提供时优先于 modelIds。 */
+    models?: AIAccountModelSaveInput[];
+    activeModelId?: string;
+    temperature?: number;
+    fullUrl?: boolean;
+    proxy?: string;
+    note?: string;
+    /** 请求体覆盖 JSON 文本；空串 = 清空；缺省 = 保留原值。 */
+    extraBodyText?: string;
+    /** 自定义请求头文本（每行一条 Name=value）；空 / 缺省 = 保留原值（值不回显）。 */
+    headersText?: string;
+    clearHeaders?: boolean;
+    /** 新建账号时直接加入的分组（组内成员模型清单归分组，可在未填写模型 ID 时创建）。 */
+    groupId?: string;
 };
 
 type AccountRuntime = {now?: () => number; id?: (prefix: string) => string};
@@ -364,6 +404,37 @@ function accountModelEntries(raw: any, profile: any): any[] {
     return profile && Array.isArray(profile.models) ? profile.models : [];
 }
 
+function normalizeModalitiesField(raw: unknown): Record<string, boolean> {
+    const out: Record<string, boolean> = {text: true, image: true, video: false, audio: false};
+    if (raw && typeof raw === 'object') {
+        for (const key of ['text', 'image', 'video', 'audio']) {
+            const value = (raw as Record<string, unknown>)[key];
+            if (value === true || value === false) out[key] = value;
+        }
+    }
+    return out;
+}
+
+function editModelOf(entry: any): AIAccountEditModel {
+    const source = entry && typeof entry === 'object' ? entry : {};
+    const reasoningMode = normalizeReasoningMode(source.reasoningMode);
+    const reasoningCustom = typeof source.reasoningCustom === 'string' ? source.reasoningCustom : '';
+    return {
+        id: typeof source.id === 'string' ? source.id.trim() : '',
+        model: typeof source.model === 'string' ? source.model.trim() : '',
+        contextWindow: aiClampInt(source.contextWindow, 2048, 8388608, 262144),
+        outputWindow: aiClampInt(source.outputWindow != null ? source.outputWindow : source.maxTokens, 1, 2097152, 65536),
+        rpm: aiClampInt(source.rpm, 0, 6000, 0),
+        modalities: normalizeModalitiesField(source.modalities),
+        reasoningMode,
+        reasoningEffort: normalizeReasoningEffortForMode(reasoningMode, source.reasoningEffort, reasoningCustom),
+        reasoningCustom,
+        thinking: source.thinking === true,
+        thinkingBudget: aiClampInt(source.thinkingBudget, 1024, 393215, 8000),
+        note: String(source.note == null ? '' : source.note).trim(),
+    };
+}
+
 function editModelsOf(entries: any[]): AIAccountEditModel[] {
     const out: AIAccountEditModel[] = [];
     for (const entry of entries) {
@@ -371,7 +442,7 @@ function editModelsOf(entries: any[]): AIAccountEditModel[] {
         const id = typeof entry.id === 'string' ? entry.id.trim() : '';
         const model = typeof entry.model === 'string' ? entry.model.trim() : '';
         if (!id && !model) continue;
-        out.push({id, model});
+        out.push(editModelOf(entry));
     }
     return out;
 }
@@ -380,6 +451,13 @@ export function accountEditView(raw: any, id: string): AIAccountEditView | null 
     const profile = accountProfileList(raw).find((p: any) => p && String(p.id || '') === String(id || ''));
     if (!profile) return null;
     const group = accountGroupOf(raw, profile);
+    const models = editModelsOf(accountModelEntries(raw, profile));
+    const lastId = typeof profile.lastModelId === 'string' ? profile.lastModelId : '';
+    const active = models.find(m => m.id === lastId) || models[0];
+    const extraBody = profile.extraBody && typeof profile.extraBody === 'object' && !Array.isArray(profile.extraBody)
+        ? profile.extraBody : {};
+    const headers = profile.extraHeaders && typeof profile.extraHeaders === 'object' && !Array.isArray(profile.extraHeaders)
+        ? profile.extraHeaders : {};
     return {
         id: String(profile.id || ''),
         name: String(profile.name || profile.id || ''),
@@ -388,8 +466,16 @@ export function accountEditView(raw: any, id: string): AIAccountEditView | null 
         hasApiKey: typeof profile.apiKey === 'string' && profile.apiKey.trim() !== '',
         grouped: !!group,
         groupName: group && typeof group.name === 'string' ? group.name : '',
-        models: editModelsOf(accountModelEntries(raw, profile)),
+        models,
         modelEditable: !group,
+        temperature: aiClampNumber(profile.temperature, 0, 2, 0),
+        fullUrl: profile.fullUrl === true,
+        proxy: typeof profile.proxy === 'string' ? profile.proxy : '',
+        note: String(profile.note == null ? '' : profile.note),
+        extraBodyText: Object.keys(extraBody).length ? JSON.stringify(extraBody, null, 2) : '',
+        headerCount: Object.keys(headers).length,
+        usageEnabled: !!(profile.usage && typeof profile.usage === 'object' && profile.usage.enabled === true),
+        activeModelId: active ? active.id : '',
     };
 }
 
@@ -439,6 +525,99 @@ function updateModelMirror(profile: any, entry: any) {
     if (typeof entry?.reasoningCustom === 'string') profile.reasoningCustom = entry.reasoningCustom;
 }
 
+function parseExtraBodyText(text: unknown): {ok: true; value: Record<string, unknown>} | {ok: false; error: string} {
+    const raw = String(text == null ? '' : text).trim();
+    if (!raw) return {ok: true, value: {}};
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(raw);
+    } catch (error) {
+        return {ok: false, error: '请求体覆盖格式错误：需为合法 JSON 对象'};
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return {ok: false, error: '请求体覆盖格式错误：需为 JSON 对象（{...}）'};
+    }
+    const keys = Object.keys(parsed as Record<string, unknown>);
+    if (keys.length > 32) return {ok: false, error: '请求体覆盖最多 32 个键'};
+    if (JSON.stringify(parsed).length > 64 * 1024) return {ok: false, error: '请求体覆盖过大（上限 64KB）'};
+    return {ok: true, value: parsed as Record<string, unknown>};
+}
+
+function parseHeaderLines(text: unknown): {ok: true; value: Record<string, string>} | {ok: false; error: string} {
+    const lines = String(text == null ? '' : text).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    if (lines.length > 8) return {ok: false, error: '自定义请求头最多 8 条'};
+    const out: Record<string, string> = {};
+    for (const line of lines) {
+        const eq = line.indexOf('=');
+        const colon = line.indexOf(':');
+        const index = eq >= 0 ? eq : colon;
+        if (index <= 0) return {ok: false, error: '自定义请求头格式错误：每行一条 Name=value'};
+        const name = line.slice(0, index).trim();
+        const value = line.slice(index + 1).trim();
+        if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) || /[\u0000-\u001f\u007f]/.test(value) || value.length > 2048) {
+            return {ok: false, error: '自定义请求头包含非法字符或过长'};
+        }
+        out[name] = value;
+    }
+    return {ok: true, value: out};
+}
+
+type ModelBuildResult = {ok: true; models: any[]} | {ok: false; error: string};
+
+function buildAccountModels(input: AIAccountModelSaveInput[], previous: any[], makeId: (prefix: string) => string): ModelBuildResult {
+    const out: any[] = [];
+    const seen = new Set<string>();
+    for (const item of input) {
+        if (!item || typeof item !== 'object') continue;
+        const model = String(item.model == null ? '' : item.model).trim();
+        if (!model) continue;
+        if (model.length > 200 || /[\u0000-\u001f\u007f]/.test(model)) {
+            return {ok: false, error: '模型 ID 清单包含非法字符或超过 50 项'};
+        }
+        if (seen.has(model)) continue;
+        seen.add(model);
+        if (out.length >= 50) return {ok: false, error: '模型 ID 清单包含非法字符或超过 50 项'};
+        const inputId = typeof item.id === 'string' ? item.id.trim() : '';
+        const old = (inputId ? previous.find((entry: any) => entry && String(entry.id || '') === inputId) : null)
+            || previous.find((entry: any) => entry && String(entry.model || '').trim() === model);
+        const reasoningMode = normalizeReasoningMode(item.reasoningMode !== undefined ? item.reasoningMode : old?.reasoningMode);
+        const reasoningCustom = String(
+            item.reasoningCustom !== undefined ? item.reasoningCustom : (old?.reasoningCustom || ''),
+        ).slice(0, 65536);
+        if (reasoningMode === 'custom' && reasoningCustom.trim()) {
+            const parsed = parseReasoningCustom(reasoningCustom);
+            if (parsed.error) return {ok: false, error: '自定义推理映射：' + parsed.error};
+        }
+        const effortRaw = item.reasoningEffort !== undefined ? item.reasoningEffort : (old?.reasoningEffort || '');
+        const base = old && typeof old === 'object' ? old : {};
+        const entry = {
+            ...base,
+            id: inputId || (typeof base.id === 'string' && base.id.trim()) || makeId('model-'),
+            model,
+            contextWindow: aiClampInt(
+                item.contextWindow !== undefined ? item.contextWindow : (base.contextWindow ?? base.maxTokens),
+                2048, 8388608, 262144),
+            outputWindow: aiClampInt(
+                item.outputWindow !== undefined ? item.outputWindow : (base.outputWindow ?? base.maxTokens),
+                1, 2097152, 65536),
+            modalities: normalizeModalitiesField(item.modalities !== undefined ? item.modalities : base.modalities),
+            reasoningMode,
+            reasoningEffort: normalizeReasoningEffortForMode(reasoningMode, effortRaw, reasoningCustom),
+            reasoningCustom,
+            thinking: item.thinking !== undefined ? item.thinking === true : base.thinking === true,
+            thinkingBudget: aiClampInt(
+                item.thinkingBudget !== undefined ? item.thinkingBudget : base.thinkingBudget,
+                1024, 393215, 8000),
+            rpm: aiClampInt(item.rpm !== undefined ? item.rpm : base.rpm, 0, 6000, 0),
+            note: String(item.note !== undefined ? item.note : (base.note || '')).trim().slice(0, 200),
+            autoFilled: item.contextWindow !== undefined || item.outputWindow !== undefined || item.modalities !== undefined
+                ? false : base.autoFilled === true,
+        };
+        out.push(entry);
+    }
+    return {ok: true, models: out};
+}
+
 /** 把编辑结果写入底层配置对象；只动白名单字段与 profiles，未知字段/密钥（未改写时）原样保留。 */
 export function applyAccountSave(
     raw: Record<string, unknown>,
@@ -460,16 +639,56 @@ export function applyAccountSave(
     const existing = editingId ? profiles.find((p: any) => p && String(p.id || '') === editingId) : null;
     if (editingId && !existing) return {ok: false, error: '账号不存在或已被删除'};
 
+    // 扩展字段先全部校验，校验失败不得部分改写账号字段。
+    let extraBody: Record<string, unknown> | null = null;
+    if (input.extraBodyText !== undefined) {
+        const parsed = parseExtraBodyText(input.extraBodyText);
+        if (!parsed.ok) return parsed;
+        extraBody = parsed.value;
+    }
+    let headers: Record<string, string> | null = null;
+    if (input.headersText !== undefined && String(input.headersText).trim()) {
+        const parsed = parseHeaderLines(input.headersText);
+        if (!parsed.ok) return parsed;
+        headers = parsed.value;
+    }
+    let proxy: string | null = null;
+    if (input.proxy !== undefined) {
+        proxy = String(input.proxy == null ? '' : input.proxy).trim();
+        if (proxy.length > 2048 || /[\u0000-\u001f\u007f]/.test(proxy)) {
+            return {ok: false, error: '代理地址包含非法字符或过长'};
+        }
+    }
+    const temperature = input.temperature !== undefined ? aiClampNumber(input.temperature, 0, 2, 0) : null;
+    const note = input.note !== undefined ? String(input.note == null ? '' : input.note).trim().slice(0, 200) : null;
+
     const makeId = runtime.id || aiNowId;
     let modelIds: string[] | null = null;
     if (input.modelIds !== undefined) {
         modelIds = normalizeAccountModelIds(input.modelIds);
         if (!modelIds) return {ok: false, error: '模型 ID 清单包含非法字符或超过 50 项'};
     }
-
     const groupedExisting = existing ? !!accountGroupOf(raw, existing) : false;
-    if (existing && !groupedExisting && modelIds !== null && !modelIds.length) {
-        return {ok: false, error: '至少填写一个模型 ID'};
+    const newGroupId = !existing && input.groupId ? String(input.groupId).trim() : '';
+    const newGroupMeta = newGroupId ? groupList(raw).find((g: any) => g && String(g.id || '') === newGroupId) : null;
+    const inGroup = existing ? groupedExisting : !!newGroupId;
+    const previousModels: any[] = existing && Array.isArray(existing.models) ? existing.models : [];
+    let builtModels: any[] | null = null;
+    if (!inGroup && input.models !== undefined) {
+        const built = buildAccountModels(input.models, previousModels, makeId);
+        if (!built.ok) return built;
+        builtModels = built.models;
+        if (!builtModels.length) return {ok: false, error: '至少填写一个模型 ID'};
+    } else if (!inGroup && modelIds !== null) {
+        if (!modelIds.length) return {ok: false, error: '至少填写一个模型 ID'};
+        const built = buildAccountModels(modelIds.map(modelId => ({model: modelId})), previousModels, makeId);
+        if (!built.ok) return built;
+        builtModels = built.models;
+    } else if (inGroup && !existing && input.models !== undefined) {
+        // 组内新成员：若分组还没有模型清单，允许把编辑时填的清单提升为分组清单。
+        const built = buildAccountModels(input.models, Array.isArray(newGroupMeta?.models) ? newGroupMeta!.models : [], makeId);
+        if (!built.ok) return built;
+        builtModels = built.models;
     }
 
     if (existing) {
@@ -479,39 +698,64 @@ export function applyAccountSave(
         const nextKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
         if (nextKey) existing.apiKey = nextKey;
         else if (input.clearKey === true) existing.apiKey = '';
-        if (!groupedExisting && modelIds !== null) {
-            const previous: any[] = Array.isArray(existing.models) ? existing.models : [];
-            const nextModels = modelIds.map(modelId => {
-                const old = previous.find((entry: any) => entry && String(entry.model || '').trim() === modelId);
-                return old ? {...old, model: modelId} : {id: makeId('model-'), model: modelId};
-            });
-            existing.models = nextModels;
-            existing.lastModelId = nextModels[0].id;
-            updateModelMirror(existing, nextModels[0]);
+        if (temperature !== null) existing.temperature = temperature;
+        if (input.fullUrl !== undefined) existing.fullUrl = input.fullUrl === true;
+        if (proxy !== null) existing.proxy = proxy;
+        if (note !== null) existing.note = note;
+        if (extraBody !== null) existing.extraBody = extraBody;
+        if (headers !== null) existing.extraHeaders = headers;
+        else if (input.clearHeaders === true) existing.extraHeaders = {};
+        if (builtModels !== null) {
+            existing.models = builtModels;
+            const preferredId = typeof input.activeModelId === 'string' ? input.activeModelId : '';
+            const active = builtModels.find((entry: any) => entry.id === preferredId)
+                || builtModels.find((entry: any) => entry.id === existing.lastModelId)
+                || builtModels[0];
+            existing.lastModelId = active.id;
+            updateModelMirror(existing, active);
         }
         return {ok: true};
     }
 
-    if (modelIds === null) modelIds = [];
-    if (!modelIds.length) return {ok: false, error: '至少填写一个模型 ID'};
+    const newModels = builtModels || [];
+    if (!inGroup && !newModels.length) return {ok: false, error: '至少填写一个模型 ID'};
     let id = makeId('profile-');
     while (profiles.some((p: any) => p && p.id === id)) id = makeId('profile-');
-    const models = modelIds.map(modelId => ({id: makeId('model-'), model: modelId}));
     const profile: any = {
         id, name, provider, baseURL,
         apiKey: typeof input.apiKey === 'string' ? input.apiKey.trim() : '',
         ...ACCOUNT_DEFAULTS,
-        extraHeaders: {}, extraBody: {}, usage: {},
-        models,
-        lastModelId: models[0].id,
-        model: models[0].model,
-        groupId: '',
-        note: '',
+        extraHeaders: headers || {},
+        extraBody: extraBody || {},
+        usage: {},
+        models: newModels,
+        lastModelId: newModels[0] ? newModels[0].id : '',
+        model: newModels[0] ? newModels[0].model : '',
+        groupId: newGroupId,
+        note: note || '',
+        temperature: temperature !== null ? temperature : ACCOUNT_DEFAULTS.temperature,
+        fullUrl: input.fullUrl === true,
+        proxy: proxy !== null ? proxy : ACCOUNT_DEFAULTS.proxy,
     };
-    updateModelMirror(profile, models[0]);
+    if (newModels[0]) updateModelMirror(profile, newModels[0]);
+    if (newGroupMeta) {
+        // 模型归分组：空组接收新成员的清单，已有清单的组保持原清单不变。
+        if (!Array.isArray(newGroupMeta.models) || !newGroupMeta.models.length) {
+            newGroupMeta.models = newModels.map((entry: any) => ({...entry}));
+            newGroupMeta.lastModelId = newModels[0] ? newModels[0].id : '';
+        }
+        profile.models = [];
+        profile.lastModelId = '';
+        profile.model = '';
+        if (!newGroupMeta.currentMemberId) newGroupMeta.currentMemberId = id;
+    }
     profiles.push(profile);
-    raw.activeProfileId = id;
-    raw.activeModelId = models[0].id;
+    if (!newGroupId) {
+        raw.activeProfileId = id;
+        raw.activeModelId = newModels[0] ? newModels[0].id : '';
+    } else {
+        raw.activeGroupId = newGroupId;
+    }
     return {ok: true};
 }
 
@@ -790,3 +1034,4 @@ export function removeAccountGroupFromConfig(raw: Record<string, unknown>, id: s
     }
     return true;
 }
+

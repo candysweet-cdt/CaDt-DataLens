@@ -19,12 +19,20 @@ import {
     type AIAccountGroupEditView, type AIAccountGroupSaveInput, type AIAccountGroupSummary,
 } from './page-fields.ts';
 import {AI_CONFIG_MODE_KEY} from '../storage-keys.ts';
+import {connectionConfigForAccount} from './connection-config.ts';
+import {
+    accountListViews, duplicateAccountInConfig, duplicateGroupInConfig, moveGroupInConfig,
+    removeAccountFromGroupInConfig, reorderAccountInConfig, setGroupMemberInConfig,
+    switchAccountInConfig, syncGroupFromAccountInConfig, type AIPageModelList,
+} from './model-list-ops.ts';
 
 export type AIPageConfigBackend = {
     AIConfigRead?: () => Promise<unknown> | unknown;
     AIConfigWrite?: (data: string) => Promise<unknown> | unknown;
     AIConfigWriteIfUnchanged?: (base: string, data: string) => Promise<unknown> | unknown;
     AIConfigBackupSealed?: () => Promise<unknown> | unknown;
+    AITestConnection?: (cfg: unknown) => Promise<unknown> | unknown;
+    AIListModels?: (cfg: unknown) => Promise<unknown> | unknown;
 };
 
 export type AIPageConfigStoreDeps = {
@@ -38,6 +46,8 @@ export type AIPageConfigStoreDeps = {
     flash: (message: string, isError?: boolean) => void;
     notifyFailure?: (title: string, detail: string, meta?: {key?: string; kind?: string}) => void;
     onChanged?: () => void;
+    /** 磁盘写入成功后的宿主回调（跨窗口配置同步广播）；可选。 */
+    onPersisted?: () => void;
     now?: () => number;
     id?: (prefix: string) => string;
 };
@@ -60,6 +70,30 @@ export type AIPageConfigStore = {
     accountForEdit: (id: string) => AIAccountEditView | null;
     /** 新建 / 更新账号；密钥只在输入时单向写入，空串保持原密钥。走同一 CAS writer。 */
     saveAccount: (input: AIAccountSaveInput) => Promise<boolean>;
+    /** 用现有账号 + 当前表单值测试连接（密钥/请求头只在 store 内部拼装，不返回页面）。 */
+    testAccount: (input: AIAccountSaveInput) => Promise<{ok: boolean; message: string}>;
+    /** 用现有账号 + 当前表单值拉取可用模型列表（同上，不把密钥交给页面）。 */
+    listAccountModels: (input: AIAccountSaveInput) => Promise<string[]>;
+    /** 模型页脱敏列表视图（账号顺序 + 分组聚合 + 当前选中）。 */
+    accountList: () => AIPageModelList;
+    /** 设为当前账号（组内成员同步组当前成员）。 */
+    switchAccount: (id: string) => Promise<boolean>;
+    /** 设置组内当前成员。 */
+    setGroupMember: (groupId: string, memberId: string) => Promise<boolean>;
+    /** 复制账号（含密钥与模型清单）；走同一 CAS writer。 */
+    duplicateAccount: (id: string) => Promise<boolean>;
+    /** 移出分组（成员变回散账号并继承分组模型清单）。 */
+    removeFromGroup: (id: string) => Promise<boolean>;
+    /** 以此账号为源同步连接域设置给同组其他成员；返回同步数。 */
+    syncGroupFrom: (id: string) => Promise<number>;
+    /** 复制分组（成员副本密钥清空）。 */
+    duplicateGroup: (id: string) => Promise<boolean>;
+    /** 单个账号拖拽重排。 */
+    reorderAccount: (draggedId: string, targetId: string, before: boolean) => Promise<boolean>;
+    /** 整组拖拽重排。 */
+    moveGroup: (groupId: string, targetId: string, before: boolean) => Promise<boolean>;
+    /** 按账号 id 测试连接（密钥/请求头只在 store 内部拼装）。 */
+    testAccountById: (id: string) => Promise<{ok: boolean; message: string}>;
     /** 删除账号（UI 必须确认后调用）；走同一 CAS writer。 */
     deleteAccount: (id: string) => Promise<boolean>;
     /** 账号分组脱敏摘要（不返回密钥或成员完整档案）。 */
@@ -192,6 +226,9 @@ export function createAIPageConfigStore(deps: AIPageConfigStoreDeps): AIPageConf
                 deps.onChanged?.();
                 notify();
             },
+            onSaved: () => {
+                if (typeof deps.onPersisted === 'function') deps.onPersisted();
+            },
         },
         workspaceKey: () => '',
     });
@@ -270,6 +307,105 @@ export function createAIPageConfigStore(deps: AIPageConfigStoreDeps): AIPageConf
         return save();
     }
 
+    async function testAccount(input: AIAccountSaveInput): Promise<{ok: boolean; message: string}> {
+        if (!loaded) return {ok: false, message: 'AI 配置尚未成功读取，请先重试读取。'};
+        const cfg = connectionConfigForAccount(config, input);
+        if (!cfg) return {ok: false, message: '账号不存在或已被删除'};
+        if (typeof deps.backend.AITestConnection !== 'function') return {ok: false, message: '当前版本不支持测试连接'};
+        try {
+            const message = await deps.backend.AITestConnection(cfg);
+            return {ok: true, message: String(message || '连接成功')};
+        } catch (error) {
+            return {ok: false, message: errorText(error)};
+        }
+    }
+
+    async function listAccountModels(input: AIAccountSaveInput): Promise<string[]> {
+        if (!loaded) throw new Error('AI 配置尚未成功读取，请先重试读取。');
+        const cfg = connectionConfigForAccount(config, input);
+        if (!cfg) throw new Error('账号不存在或已被删除');
+        if (typeof deps.backend.AIListModels !== 'function') throw new Error('当前版本不支持拉取模型列表');
+        const raw = await deps.backend.AIListModels(cfg);
+        return (Array.isArray(raw) ? raw : [])
+            .map((item: unknown) => String(typeof item === 'string' ? item : ((item as {id?: unknown} | null)?.id ?? '')).trim())
+            .filter(Boolean);
+    }
+
+    async function testAccountById(id: string): Promise<{ok: boolean; message: string}> {
+        if (!loaded) return {ok: false, message: 'AI 配置尚未成功读取，请先重试读取。'};
+        const profiles = Array.isArray(config.profiles) ? config.profiles as any[] : [];
+        const profile = profiles.find((p: any) => p && String(p.id || '') === String(id || ''));
+        if (!profile) return {ok: false, message: '账号不存在或已被删除'};
+        return testAccount({
+            id: String(profile.id), name: String(profile.name || '账号'),
+            provider: typeof profile.provider === 'string' ? profile.provider : 'openai',
+            baseURL: typeof profile.baseURL === 'string' ? profile.baseURL : '',
+        });
+    }
+
+    function accountList(): AIPageModelList {
+        if (!loaded) return {accounts: [], groups: [], activeProfileId: '', activeGroupId: ''};
+        return accountListViews(config);
+    }
+
+    function switchAccount(id: string): Promise<boolean> {
+        if (!loaded) return Promise.resolve(false);
+        if (!switchAccountInConfig(config, id)) return Promise.resolve(false);
+        return save();
+    }
+
+    function setGroupMember(groupId: string, memberId: string): Promise<boolean> {
+        if (!loaded) return Promise.resolve(false);
+        if (!setGroupMemberInConfig(config, groupId, memberId)) return Promise.resolve(false);
+        return save();
+    }
+
+    function duplicateAccount(id: string): Promise<boolean> {
+        if (!loaded) return Promise.resolve(false);
+        if (!duplicateAccountInConfig(config, id, runtime)) {
+            flash('账号不存在或已被删除', true);
+            return Promise.resolve(false);
+        }
+        return save();
+    }
+
+    function removeFromGroup(id: string): Promise<boolean> {
+        if (!loaded) return Promise.resolve(false);
+        if (!removeAccountFromGroupInConfig(config, id)) {
+            flash('账号不存在或不在分组中', true);
+            return Promise.resolve(false);
+        }
+        return save();
+    }
+
+    function syncGroupFrom(id: string): Promise<number> {
+        if (!loaded) return Promise.resolve(0);
+        const count = syncGroupFromAccountInConfig(config, id);
+        if (count <= 0) return Promise.resolve(0);
+        return save().then(ok => (ok ? count : 0));
+    }
+
+    function duplicateGroup(id: string): Promise<boolean> {
+        if (!loaded) return Promise.resolve(false);
+        if (!duplicateGroupInConfig(config, id, runtime)) {
+            flash('账号分组不存在或已被删除', true);
+            return Promise.resolve(false);
+        }
+        return save();
+    }
+
+    function reorderAccount(draggedId: string, targetId: string, before: boolean): Promise<boolean> {
+        if (!loaded) return Promise.resolve(false);
+        if (!reorderAccountInConfig(config, draggedId, targetId, before)) return Promise.resolve(false);
+        return save();
+    }
+
+    function moveGroup(groupId: string, targetId: string, before: boolean): Promise<boolean> {
+        if (!loaded) return Promise.resolve(false);
+        if (!moveGroupInConfig(config, groupId, targetId, before)) return Promise.resolve(false);
+        return save();
+    }
+
     function deleteAccount(id: string): Promise<boolean> {
         if (!loaded) {
             flash('AI 配置尚未成功读取，无法删除账号；请先重试读取。', true);
@@ -332,6 +468,18 @@ export function createAIPageConfigStore(deps: AIPageConfigStoreDeps): AIPageConf
         },
         accountForEdit,
         saveAccount,
+        testAccount,
+        listAccountModels,
+        accountList,
+        switchAccount,
+        setGroupMember,
+        duplicateAccount,
+        removeFromGroup,
+        syncGroupFrom,
+        duplicateGroup,
+        reorderAccount,
+        moveGroup,
+        testAccountById,
         deleteAccount,
         accountGroups,
         groupForEdit,

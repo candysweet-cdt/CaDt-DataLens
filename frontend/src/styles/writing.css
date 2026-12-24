@@ -26,15 +26,6 @@ html[data-writing="on"][data-writing-paper="dim"] .jsoneditor textarea.jsonedito
 }
 /* 状态栏写作统计（复用 st-zoom 外观，仅写作模式生效时显示） */
 #st-writing { color: var(--accent); }
-/* 通用设置的每日目标输入 */
-.opt-goal-input {
-    width: 96px;
-    padding: 3px 8px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-xs);
-    background: var(--panel);
-    color: var(--text);
-}
 /* 码字统计对话框 */
 .dialog-writing { width: 340px; }
 .writing-stats-grid {

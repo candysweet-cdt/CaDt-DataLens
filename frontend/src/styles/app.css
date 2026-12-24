@@ -3464,9 +3464,12 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
 .sb-tools { display: flex; align-items: center; gap: 1px; }
 /* 文件树模式分段控件（sb-mode-seg）：sm 档默认总高 30px 正好撑满 .sb-head，
    覆盖回原来 .sb-tool 的 22px（18px 项高 + 1px×2 内边距 + 1px×2 边框），
-   否则头部只剩分段控件贴边、其余按钮贴顶。 */
-.sb-mode-seg { height: 22px; padding: 1px; }
-.sb-mode-seg > .seg-ctl-item { height: 18px; }
+   否则头部只剩分段控件贴边、其余按钮贴顶。
+   选择器带上 .seg-ctl 抬高优先级：生产构建会把组件 CSS（buttons.css）拆到
+   主应用 CSS 之后的共享块里，同优先级的 .seg-ctl-sm 会把 24px 项高和 2px
+   内边距覆盖回来，滑块就会比轨道高出一圈。 */
+.seg-ctl.sb-mode-seg { height: 22px; padding: 1px; }
+.seg-ctl.sb-mode-seg > .seg-ctl-item { height: 18px; }
 .sb-tool {
     width: 22px;
     height: 22px;
@@ -6315,13 +6318,15 @@ div.jsoneditor-tree textarea { user-select: text; }
     flex: none;
     width: 100%;
     box-sizing: border-box;
-    padding: 5px 8px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-xs);
-    background: var(--bg);
+    min-height: var(--ctl-h-md);
+    padding: 3px 10px;
+    border: 1px solid var(--ctl-line);
+    border-radius: var(--r-sm);
+    background: var(--panel2);
     color: var(--text);
     font: inherit;
-    font-size: var(--fs-12);
+    font-size: var(--fs-13);
+    line-height: 1.5;
 }
 .env-override:focus { outline: none; border-color: var(--accent); }
 
@@ -6329,24 +6334,32 @@ div.jsoneditor-tree textarea { user-select: text; }
 .env-actions { display: flex; gap: 8px; }
 .env-actions .tb-btn { font-size: var(--fs-12); }
 
-/* 手动指定：输入框 + … 浏览按钮 */
-.env-override-row { display: flex; gap: 6px; }
+/* 手动指定：输入框 + … 浏览按钮（与输入框同规格：--panel2 / --ctl-line / --r-md） */
+.env-override-row { display: flex; align-items: stretch; gap: 6px; }
 .env-override { flex: 1; width: auto; }
 .env-browse {
     flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 30px;
-    padding: 4px 0;
-    border: 1px solid var(--border);
-    border-radius: var(--r-xs);
-    background: var(--bg);
+    min-height: var(--ctl-h-md);
+    padding: 0;
+    box-sizing: border-box;
+    border: 1px solid var(--ctl-line);
+    border-radius: var(--r-sm);
+    background: var(--panel2);
     color: var(--text);
     font: inherit;
-    font-size: var(--fs-14);
+    font-size: var(--fs-13);
     line-height: 1;
     cursor: pointer;
+    transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
-.env-browse:hover { background: var(--hover); }
+.env-browse:hover:not(:disabled) { background: var(--surface-3); border-color: var(--accent); }
+.env-browse:active:not(:disabled) { background: var(--surface-pressed); }
 .env-browse:focus { outline: none; border-color: var(--accent); }
+.env-browse:disabled { opacity: .4; cursor: not-allowed; }
 
 /* 修正：.settings-search-results 规则在文件尾会盖过 .hidden，显式让隐藏生效 */
 .settings-search-results.hidden { display: none; }

@@ -302,7 +302,7 @@ test('standalone settings close review freezes dialog and thaws cleanly', async 
         if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument);
         else Reflect.deleteProperty(globalThis, 'document');
     });
-    const dlg: any = {inert: false, querySelector: () => null};
+    const dlg: any = {inert: false, querySelector: () => null, focus: () => {}};
     Object.defineProperty(globalThis, 'document', {configurable: true, value: {
         body: {classList: {add() {}}},
         documentElement: {classList: {remove() {}}},

@@ -7,6 +7,7 @@ import {refreshAutoStartOnOpen} from './runtime/autostart-control.ts';
 import {createSnapshotWriter, inSettingsWindow, rowTarget, serializeSettingsSnapshot, settleSnapshotForClose} from './runtime/standalone-host.ts';
 import {registerSettingsCloseCheck} from '../core/settings/close-settlement.ts';
 import {createActivityLog} from '../core/activity-log.ts';
+import {createButton} from '../core/ui/public.ts';
 import {iconSvg} from '../core/icons.ts';
 import {kvGetJson} from '../core/kv-store.ts';
 import {mdPreviewWidthCss} from '../core/md-preview-width.ts';
@@ -32,6 +33,7 @@ import {createRemoteSettingsSync} from './runtime/settings-sync.ts';
 import {createTrackedBackendWrite} from './runtime/settings-mode-sync.ts';
 import {requestExternalVoiceConfig} from './panes/settings-pane-external-tools.ts';
 import {createVoiceInputSettings} from './panes/voice-input-settings.ts';
+import {createSettingsPaneHotkeys} from './panes/settings-pane-hotkeys.ts';
 // 插件中心已迁为应用页面：openSettings('plugins', …) 的深链要先把目标段压进页面入口队列。
 // 只 import 模块级函数（不碰工厂），不构成循环依赖——该模块不 import settings-ui。
 import {requestPluginCenterSegment} from './panes/settings-pane-plugins.ts';
@@ -295,6 +297,51 @@ type SettingsUiDeps = {
 };
 
 // ===== 设置 UI 入口与变更记录 =====
+// AI 助手 / 权限的子导航组：用 createButton 工厂在运行时生成，index.html 只留空分组壳
+// （不在静态 HTML 里新增原生 <button>，符合 UI raw-control 守卫；子项结构与 snav-child 一致）。
+const SETTINGS_NAV_GROUPS = [
+    {id: 'snav-ai-group', label: 'AI 助手', icon: 'sparkles', children: [
+        {pane: 'ai', label: '对话与显示'},
+        {pane: 'ai-runtime', label: '工具与运行'},
+        {pane: 'ai-notify', label: '通知与语音'},
+    ]},
+    {id: 'snav-perm-group', label: '权限', icon: 'shield', children: [
+        {pane: 'permissions', label: '权限与规则'},
+        {pane: 'permissions-classifier', label: '分类器'},
+        {pane: 'permissions-advanced', label: '沙箱与审阅'},
+    ]},
+];
+
+export function ensureSettingsNavGroups() {
+    for (const spec of SETTINGS_NAV_GROUPS) {
+        const group = document.getElementById(spec.id);
+        if (!group || group.querySelector('.snav-parent')) continue;
+        const parentBtn = createButton({label: spec.label, appearance: 'plain', className: 'snav-item snav-parent'});
+        parentBtn.textContent = '';
+        parentBtn.setAttribute('aria-expanded', String(group.classList.contains('expanded')));
+        const chev = document.createElement('span');
+        chev.className = 'snav-chev';
+        chev.setAttribute('aria-hidden', 'true');
+        const ic = document.createElement('span');
+        ic.className = 'snav-ic';
+        ic.innerHTML = iconSvg(spec.icon, 14);
+        const text = document.createElement('span');
+        text.textContent = spec.label;
+        parentBtn.append(chev, ic, text);
+        const childrenWrap = document.createElement('div');
+        childrenWrap.className = 'snav-children';
+        for (const child of spec.children) {
+            const btn = createButton({label: child.label, appearance: 'plain', className: 'snav-item snav-child'});
+            btn.dataset.pane = child.pane;
+            childrenWrap.appendChild(btn);
+        }
+        group.append(parentBtn, childrenWrap);
+    }
+    // 完成通知的真实投递矩阵（core/ai-notify-policy）：后台且开系统通知才弹系统卡片，不写消息中心也不闪任务栏。
+    const finishTip = document.getElementById('ai-opt-notify-finish')?.closest('.set-row')?.querySelector('.info-tip') as HTMLElement | null;
+    if (finishTip) finishTip.dataset.tip = '只在软件处于后台（窗口未聚焦 / 最小化）且开启「Windows 系统通知」时弹 Windows 系统卡片，点卡片可跳回该会话；不写消息中心，不弹右下角也不闪任务栏（会话列表有「已完成未查看」角标）。人在软件里时不打扰。';
+}
+
 /** @param {SettingsUiDeps} deps */
 export function createSettingsUI(deps: SettingsUiDeps) {
 
@@ -303,6 +350,7 @@ const activityLog = createActivityLog({
     settings: () => deps.settings.value,
     relativize: (p: string) => actRel(p),
 });
+ensureSettingsNavGroups();
 
 // actRel 工作区内转相对路径（正斜杠）；工作区外保留用户主动打开的绝对路径。
 /** @param {string} path @returns {string} */
@@ -676,6 +724,16 @@ function selectSettingsPane(pane: string) {
             if (parent) parent.setAttribute('aria-expanded', 'true');
         }
     }
+    // 其余折叠子导航组（如 AI 助手、权限）：跳转到子页时自动展开所属组（不插值选择器，防非法字符）。
+    (document.querySelectorAll('.snav-group') as NodeListOf<HTMLElement>).forEach((g) => {
+        if (g.id === 'snav-formats' || g.id === 'snav-langs') return;
+        const hasChild = Array.from(g.querySelectorAll('.snav-child[data-pane]'))
+            .some(el => (el as HTMLElement).dataset.pane === pane);
+        if (hasChild && !g.classList.contains('expanded')) {
+            g.classList.add('expanded');
+            g.querySelector('.snav-parent')?.setAttribute('aria-expanded', 'true');
+        }
+    });
     // Agent Harness 分组（原「AI」）是平铺的 section，没有 snav-ai 折叠组，无需展开逻辑。
     if (pane === 'formats') deps.panes.fmtTable();
     else if (String(pane).startsWith('fmt-')) deps.panes.formatPane(pane.slice(4));
@@ -692,15 +750,19 @@ function selectSettingsPane(pane: string) {
         // 开发者页只剩日志与调试控制台；补丁库已迁为内容区标签页（应用页面 → 补丁库）
         // 外部工具同理已迁（应用页面 → 外部工具），AI 子页不再有它
     }
-    if (pane === 'ai') void voiceInput.refreshTools();
+    if (pane === 'ai' || pane === 'ai-notify') void voiceInput.refreshTools();
     // 权限页也含惰性装配的 AI 审阅与审批设置；冷直达不能要求先打开其他 AI 页。
-    if (pane === 'permissions' || pane === 'ai' || pane === 'models' || pane === 'gen-models' || pane === 'orchestration' || pane === 'persona' || pane === 'context' || pane === 'preferences') {
+    if (pane === 'permissions' || pane === 'permissions-classifier' || pane === 'permissions-advanced'
+        || pane === 'ai' || pane === 'ai-runtime' || pane === 'ai-notify'
+        || pane === 'models' || pane === 'gen-models' || pane === 'orchestration' || pane === 'persona' || pane === 'context' || pane === 'preferences') {
         deps.ai.refreshPane(pane);
     }
     // 定时任务已迁为内容区标签页（应用页面 → 定时任务），CRUD 后由页面自己刷新列表
     // 动态面板（格式总览 / 格式子页 / 运行 / AI 设置）每次重建都会生成新的 select，
     // 渲染完再增强一次，避免它们退回原生外观。
     selMod.enhanceSetSelects();
+    // 全局快捷键卡片：进入快捷键页时重新拉一次（后端 config.json 可能被手动编辑 / 别的窗口改动）。
+    if (pane === 'shortcuts') hotkeysPane.refresh();
 }
 
 /** @param {string} [pane='general'] @param {string} [preset] */
@@ -777,8 +839,11 @@ function showLocalSettings(pane: string, preset?: string) {
 // 传控件元素（如开关 input），向上找 .set-row；行不存在（pane 不对/已改名）静默跳过。
 /** @param {string} pane @param {HTMLElement | null} controlEl */
 function openSettingsAtRow(pane: string, controlEl: HTMLElement | null) {
-    const local = () => focusLocalRow(pane, controlEl);
-    if (!routeToSettingsWindow(pane, rowTarget(controlEl), local)) local();
+    // 行已搬过家时以控件实际所在面板为准（并避免 activityLog 这类误传 general 的旧调用定位落空）。
+    const ownerPane = (controlEl?.closest?.('.settings-pane') as HTMLElement | null)?.dataset?.pane;
+    const targetPane = ownerPane || pane;
+    const local = () => focusLocalRow(targetPane, controlEl);
+    if (!routeToSettingsWindow(targetPane, rowTarget(controlEl), local)) local();
 }
 function focusLocalRow(pane: string, controlEl: HTMLElement | null) {
     showLocalSettings(pane);
@@ -955,6 +1020,14 @@ if (elsDialogs.settings) {
     // 下拉初始化（渲染快捷键表 / 填选项 / 绑事件）：必须晚于 settingsTheme ——
     // 它内部 refreshThemeSelects() 要读 currentCodeStyle。
     settingsDropdowns.init();
+
+    // 全局快捷键卡片（设置 → 快捷键）：在这里挂载除了渲染，也让录制键盘监听先于
+    // main.ts 末尾的全局 keydown 注册——录制态才能在捕获阶段拦下设置页自己的快捷键。
+    const hotkeysPane = createSettingsPaneHotkeys({
+        backend: deps.backend,
+        flash: (msg, isErr = false) => deps.notify.flash(msg, isErr),
+    });
+    hotkeysPane.mount();
 
     // 窗口与只读模式（settings-window.ts）：三个「已应用值」缓存随实现一起搬走。
     // applySettings 仍在本文件（它是跨节的总出口），本节经 deps.applySettings 回指。

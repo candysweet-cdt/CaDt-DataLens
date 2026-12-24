@@ -455,7 +455,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
             showMemoryDialog({top});
         });
         const footer = [
-            dialogButton('在设置中打开', 'dlg-btn', () => { closeAIDialog(); openSettings('ai'); }),
+            dialogButton('在设置中打开', 'dlg-btn', () => { closeAIDialog(); openSettings('context'); }),
             modeButton,
             dialogButton('刷新', 'dlg-btn', reload),
             dialogButton('关闭', 'dlg-btn primary', closeAIDialog),

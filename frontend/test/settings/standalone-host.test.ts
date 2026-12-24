@@ -15,6 +15,38 @@ test('an empty profile does not acquire editor layout defaults from the settings
     assert.equal(rowTarget(null),'');
 });
 
+test('独立窗初始焦点落在设置对话框容器，不落到导航按钮', async t => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, 'document', original);
+        else Reflect.deleteProperty(globalThis, 'document');
+    });
+    const calls: string[] = [];
+    const dlg = {
+        tabIndex: 0,
+        focus: () => calls.push('dlg-focus'),
+        querySelector: (sel: string) => {
+            if (sel === '.dialog-head') return null;
+            if (sel === '.snav-item.active') throw new Error('初始焦点不应再查导航项');
+            return null;
+        },
+    };
+    Object.defineProperty(globalThis, 'document', {configurable: true, value: {
+        body: {classList: {add() {}}},
+        documentElement: {classList: {remove() {}}},
+        querySelector: (sel: string) => sel === '#dlg-settings' ? dlg : null,
+        querySelectorAll: () => [],
+        getElementById: () => null,
+    }});
+    await startStandaloneSettings({
+        onNavigate: () => {}, getRoute: async () => ({workspace: '', pane: 'general'}),
+        workspace: () => {}, apply: () => {}, open: value => calls.push('open ' + value), locate: () => {},
+        minimize() {}, maximize() {},
+    });
+    assert.equal(dlg.tabIndex, -1);
+    assert.deepEqual(calls, ['open general', 'dlg-focus']);
+});
+
 test('独立窗只揭开最新请求的设置页，行定位不重复打开页面', async t => {
     const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
     t.after(() => {
@@ -116,6 +148,36 @@ test('设置窗把状态栏提示镜像到可见出口：清空不提示，错�
     status.textContent = ''; changed!();
     isError = false; status.textContent = '已复制'; changed!();
     assert.deepEqual(toasts, [['保存失败：磁盘只读', true], ['已复制', false]]);
+});
+
+test('独立设置窗直接移除「窗口置顶」行，其余窗口级控件保持禁用提示', async t => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, 'document', original);
+        else Reflect.deleteProperty(globalThis, 'document');
+    });
+    const topRow = {removed: false, remove() { this.removed = true; }};
+    const topControl = {disabled: false, closest: (sel: string) => sel === '.set-row' ? topRow : null};
+    const writingMain = {append() {}};
+    const writingRow = {querySelector: (sel: string) => sel === '.set-main' ? writingMain : null};
+    const writingControl = {disabled: false, closest: (sel: string) => sel === '.set-row' ? writingRow : null};
+    Object.defineProperty(globalThis, 'document', {configurable: true, value: {
+        body: {classList: {add() {}}},
+        documentElement: {classList: {remove() {}}},
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        createElement: () => ({className: '', textContent: ''}),
+        getElementById: (id: string) => id === 'opt-always-on-top' ? topControl
+            : id === 'opt-writing-mode' ? writingControl : null,
+    }});
+    await startStandaloneSettings({
+        onNavigate: () => {}, getRoute: async () => ({workspace: '', pane: 'general'}),
+        workspace: () => {}, apply: () => {}, open: () => {}, locate: () => {},
+        minimize() {}, maximize() {},
+    });
+    assert.equal(topRow.removed, true);
+    assert.equal(topControl.disabled, false);
+    assert.equal(writingControl.disabled, true);
 });
 
 test('设置窗只编码固定的站内导航；仅 owner 解释已知段落，不透传自由载荷', () => {

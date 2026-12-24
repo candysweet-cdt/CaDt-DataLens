@@ -359,7 +359,7 @@ test('来源窗直接打开本地设置，避免重新路由到独立窗，目�
             ['inject-preview', 'context', 'ai-opt-inject-preview'],
             ['project-rules-editor', 'permissions', 'ai-opt-perm-table'],
             ['classifier-manager', 'permissions', 'ai-opt-local-test'],
-            ...['local-test', 'local-clear', 'local-export', 'local-reset'].map(x => ['control-ai-opt-' + x, 'permissions', 'ai-opt-' + x]),
+            ...['local-test', 'local-clear', 'local-export', 'local-reset'].map(x => ['control-ai-opt-' + x, 'permissions-classifier', 'ai-opt-' + x]),
         ]) {
             const seen: string[] = [];
             const port = {

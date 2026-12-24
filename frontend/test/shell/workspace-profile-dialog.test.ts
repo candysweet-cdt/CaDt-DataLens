@@ -880,3 +880,30 @@ test('发现已有工作区数据时取消：不创建配置、不写数据', as
     assert.deepEqual(calls, ['discover']);
     assert.ok(btn('创建'), '发现弹窗取消后主弹窗保留草稿');
 });
+
+test('非编辑器窗口（设置窗 / 浮窗）不订阅工作区配置：canManage=false 不调用绑定、不弹不可用提示', async t => {
+    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Object.defineProperty(globalThis, 'window', {value: new EventTarget(), configurable: true});
+    t.after(() => {
+        if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+        else Reflect.deleteProperty(globalThis, 'window');
+    });
+    let reads = 0;
+    const flashes: string[] = [];
+    const menu = buildWorkspaceProfileMenu({
+        backend: {
+            WorkspaceProfiles: async () => { reads++; return []; },
+            WorkspaceSaveProfile: async () => { throw new Error('must not save'); },
+            WorkspaceRemoveProfile: async () => { throw new Error('must not remove'); },
+        },
+        pickFolder: async () => '',
+        open: () => {},
+        flash: message => flashes.push(message),
+        canManage: () => false,
+    });
+    menu.onWorkspaceProfilesChanged?.(() => {});
+    await wait();
+    assert.equal(reads, 0, '设置窗 / 浮窗不调用只对主窗口开放的工作区配置绑定');
+    assert.deepEqual(flashes, [], '不弹「工作区配置不可用，已保留原文件」');
+    assert.deepEqual(menu.workspaceProfiles?.(), [], '未订阅时配置列表为空且不报错');
+});

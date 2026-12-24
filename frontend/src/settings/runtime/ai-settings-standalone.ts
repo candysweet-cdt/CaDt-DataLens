@@ -20,6 +20,8 @@ type BackendLike = {
 export type StandaloneAIPreferencesDeps = {
     backend: BackendLike;
     flash: (message: string, isError?: boolean) => void;
+    /** 磁盘写入成功后的跨窗口同步广播；可选。 */
+    onPersisted?: () => void;
     now?: () => number;
     id?: (prefix: string) => string;
     /** 共享的页级窄端口（独立设置候选所有 AI 页共用同一个 writer / 读世代）。 */
@@ -39,6 +41,7 @@ export function createStandaloneAIPageStore(deps: StandaloneAIPreferencesDeps): 
         flash: deps.flash,
         notifyFailure: (title, detail) => deps.flash(title + '：' + detail, true),
         onChanged: () => { /* 各页宿主自行订阅并重绘 */ },
+        onPersisted: deps.onPersisted,
         now: deps.now,
         id: deps.id,
     });

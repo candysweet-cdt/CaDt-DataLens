@@ -150,8 +150,8 @@
 .workspace-profile-color::before {
     content: '';
     position: absolute;
-    inline-size: var(--ctl-h-xs);
-    block-size: var(--ctl-h-xs);
+    inline-size: 16px;
+    block-size: 16px;
     border-radius: var(--r-full);
     background: var(--workspace-profile-swatch);
     border: 1px solid color-mix(in srgb, var(--text) 24%, transparent);

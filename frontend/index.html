@@ -382,14 +382,14 @@
                 </div>
                 <button type="button" class="snav-item" data-pane="app-pages"><span class="snav-ic" data-icon="apps"></span><span>应用页面</span></button>
                 <div class="snav-section">Agent Harness</div>
-                <button type="button" class="snav-item" data-pane="ai"><span class="snav-ic" data-icon="sparkles"></span><span>AI 助手</span></button>
+                <div id="snav-ai-group" class="snav-group expanded"></div>
                 <button type="button" class="snav-item" data-pane="models"><span class="snav-ic" data-icon="zap"></span><span>模型</span></button>
                 <button type="button" class="snav-item" data-pane="persona"><span class="snav-ic" data-icon="star"></span><span>个性化</span></button>
-                <button type="button" class="snav-item" data-pane="context"><span class="snav-ic" data-icon="paste"></span><span>上下文注入</span></button>
+                <button type="button" class="snav-item" data-pane="context"><span class="snav-ic" data-icon="paste"></span><span>上下文与记忆</span></button>
                 <button type="button" class="snav-item" data-pane="preferences"><span class="snav-ic" data-icon="list"></span><span>用户偏好</span></button>
                 <button type="button" class="snav-item" data-pane="orchestration"><span class="snav-ic" data-icon="branch"></span><span>编排</span></button>
                 <div class="snav-section">安全与权限</div>
-                <button type="button" class="snav-item" data-pane="permissions"><span class="snav-ic" data-icon="shield"></span><span>权限</span></button>
+                <div id="snav-perm-group" class="snav-group expanded"></div>
                 <div class="snav-section">集成与自动化</div>
                 <!-- 插件中心已迁为应用页面标签页：data-open-app-page 由 settings-ui 的点击委托接住
                      （开标签页 + 收起设置弹层）。刻意不带 data-pane——设置树 / 设置搜索只收录
@@ -462,7 +462,7 @@
                         <div class="set-group-title">外观</div>
                         <div class="set-card">
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">显示顶部提示条<button type="button" class="info-tip" data-tip="关闭后不显示大文件、二进制、解析失败等提示；也可以点提示条右侧的关闭按钮只关闭当前提示。" aria-label="显示顶部提示条说明"></button></div><div class="set-desc">大文件、二进制、解析失败等提示</div></div>
+                                <div class="set-main"><div class="set-title">显示顶部提示条<button type="button" class="info-tip" data-tip="关闭后不显示大文件、二进制、解析失败等提示；也可以点提示条右侧的关闭按钮只关闭当前提示。" aria-label="显示顶部提示条说明"></button></div><div class="set-desc">在顶部显示大文件、二进制、解析失败等横幅提示</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="opt-show-banners" checked><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
@@ -516,7 +516,6 @@
                                 </div>
                             </div>
                         </div>
-
                         <div class="set-group-title">字体</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -572,11 +571,10 @@
                                 <div class="set-main"><div class="set-desc">字体与字号设置即时生效。</div></div>
                             </div>
                         </div>
-
-                        <div class="set-group-title">文件树与代码视图</div>
+                        <div class="set-group-title">数据树视图</div>
                         <div class="set-card">
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">树视图展开</div><div class="set-desc">打开文件进入树视图时的默认状态</div></div>
+                                <div class="set-main"><div class="set-title">树视图展开</div><div class="set-desc">打开数据文件进入树视图时的默认状态</div></div>
                                 <div class="set-control">
                                     <select id="opt-tree-expand" data-app-select class="opt-select">
                                         <option value="expand">默认全展开</option>
@@ -585,7 +583,7 @@
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">固定键列</div><div class="set-desc">对齐冒号与值</div></div>
+                                <div class="set-main"><div class="set-title">固定键列</div><div class="set-desc">数据树视图内对齐冒号与值</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="opt-fixed-keys" checked><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
@@ -598,19 +596,43 @@
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">文件树缩进参考线</div><div class="set-desc">目录层级左侧对齐线</div></div>
+                                <div class="set-main"><div class="set-title">显示项数</div><div class="set-desc">展开的对象 / 数组显示「N 项」</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="opt-tree-counts"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="set-group-title">代码视图</div>
+                        <div class="set-card">
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">缩进参考线</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="opt-code-guides"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">自动换行</div><div class="set-desc">默认长行横向滚动，仅影响代码视图</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="opt-code-wrap"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">滚动手感</div><div class="set-desc">滚轮滚动的过渡方式；关闭则恢复逐行硬切</div></div>
+                                <div class="set-control">
+                                    <select id="opt-scroll-style" data-app-select class="opt-select"></select>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="set-group-title">文件目录树</div>
+                        <div class="set-card">
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">缩进参考线</div><div class="set-desc">左侧文件目录层级的对齐线</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="opt-tree-guides"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">文件树显示项数</div><div class="set-desc">展开的对象 / 数组显示「N 项」</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="opt-tree-counts"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">文件树自动刷新</div><div class="set-desc">切回应用时立即同步；后台不轮询</div></div>
+                                <div class="set-main"><div class="set-title">自动刷新</div><div class="set-desc">按所选秒数轮询同步左侧文件目录变更；选「关闭」则不自动轮询</div></div>
                                 <div class="set-control">
                                     <select id="opt-tree-refresh" data-app-select class="opt-select">
                                         <option value="0">关闭</option>
@@ -628,26 +650,7 @@
                                     <label class="set-switch"><input type="checkbox" id="opt-show-cad-dir" checked><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
                             </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">代码视图缩进参考线</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="opt-code-guides"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">代码视图自动换行</div><div class="set-desc">默认长行横向滚动，仅影响代码视图</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="opt-code-wrap"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">代码视图滚动手感</div><div class="set-desc">滚轮滚动的过渡方式；关闭则恢复逐行硬切</div></div>
-                                <div class="set-control">
-                                    <select id="opt-scroll-style" data-app-select class="opt-select"></select>
-                                </div>
-                            </div>
                         </div>
-
                         <div class="set-group-title">代码补全</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -669,7 +672,6 @@
                                 </div>
                             </div>
                         </div>
-
                         <div class="set-group-title">Markdown 预览</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -723,7 +725,6 @@
                                 </div>
                             </div>
                         </div>
-
                         <div class="set-group-title" id="setgrp-writing">写作模式</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -785,7 +786,6 @@
                                 </div>
                             </div>
                         </div>
-
                         <div class="set-group-title" id="setgrp-code-shot">代码截图</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -987,59 +987,16 @@
                                     <label class="set-switch"><input type="checkbox" id="ai-opt-todos-expanded"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
                             </div>
+                        </div>
+                        <div class="set-group-title">可视化卡片</div>
+                        <div class="set-card">
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">渲染回答中的可视化卡片</div><div class="set-desc">关闭后显示代码块。下方交互仅用于主回答，关闭单项后保留静态图或源码</div></div>
+                                <div class="set-main"><div class="set-title">渲染可视化卡片</div><div class="set-desc">开启后 AI 回答中的图表、模型、HTML 等可视化围栏渲染为卡片；关闭后全部按普通代码块显示</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="ai-opt-inline-widgets"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
                             </div>
                         </div>
-
-                        <div class="set-group-title">上下文与记忆</div>
-                        <div class="set-card">
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">记忆模式</div><div class="set-desc" id="ai-opt-memory-path">记忆目录：—</div></div>
-                                <div class="set-control">
-                                    <select id="ai-opt-memory-mode" data-app-select class="opt-select">
-                                        <option value="workspace">跟随工作区</option>
-                                        <option value="app">应用数据目录</option>
-                                    </select>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">压缩提示阈值</div><div class="set-desc">上下文占用达到该占比时提示</div></div>
-                                <div class="set-control">
-                                    <input id="ai-opt-threshold" class="ai-settings-input" type="number" min="0.5" max="0.95" step="0.05">
-                                    <span class="popover-value">占比</span>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">自动压缩</div><div class="set-desc">达到阈值时自动压缩上下文</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-autocompact"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">上下文实时瘦身</div><div class="set-desc">发送时剔除旧轮思考与过时的大文件/命令输出（保留最近 2 轮原文）</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-context-slim"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">认知索引</div><div class="set-desc">AI 维护的工作区语义层（.cadt/cognition/，记「文件职责 / 改动联动 / 暗约束」），每会话注入一份路径地图；适合反复编码的代码工作区，数据目录不建议使用。</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-cognition"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">记忆与技能</div><div class="set-desc">系统提示词与逐项注入开关在「上下文注入」页</div></div>
-                                <div class="set-control">
-                                    <button type="button" id="ai-opt-open-memory" class="dlg-btn">记忆管理…</button>
-                                    <button type="button" id="ai-opt-open-skills" class="dlg-btn">技能管理…</button>
-                                </div>
-                            </div>
-                        </div>
-
                         <div class="set-group-title">聊天行为</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -1096,47 +1053,38 @@
                                 </div>
                             </div>
                         </div>
-
-                        <div class="set-group-title">对话日志</div>
+                        <div class="set-group-title">配置导入导出</div>
                         <div class="set-card">
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">每轮自动保存对话日志</div><div class="set-desc">Markdown 格式，不含 API Key</div></div>
+                                <div class="set-main"><div class="set-title">导出时包含 API Key</div><div class="set-desc">对「导出全部配置」与「模型」面板的账号导出都生效；默认不含 API Key</div></div>
                                 <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-log-enabled"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-export-keys"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">日志目录</div><div class="set-desc">粘贴的图片保存在 ai-logs/images/ 子目录</div></div>
+                                <div class="set-main"><div class="set-title">导出时包含个性化设定</div><div class="set-desc">助手名、对用户的称呼、长期指令、人设正文属于个人内容；默认不导出</div></div>
                                 <div class="set-control">
-                                    <div class="plc-dir">
-                                        <span class="plc-dir-path" id="ai-opt-log-path"></span>
-                                        <button type="button" id="ai-opt-open-logs" class="dlg-btn">打开目录</button>
-                                    </div>
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-export-persona"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
                             </div>
-                        </div>
-
-                        <div class="set-group-title">工具熔断</div>
-                        <div class="set-card">
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">连续失败熔断阈值<button type="button" class="info-tip" data-tip="同一工具、同一目标、同一类错误连续失败达到这个次数后，AI 会被强制拦下并要求换策略（先重读文件、改用整文件写入或说明卡点）——防止弱模型在 oldString 不匹配时无限重试。默认 5：给模型留出自我纠正空间；每个新回合会重置计数，工具循环内的连续失败仍会熔断。选「关闭」则完全不拦截。" aria-label="工具熔断阈值说明"></button></div><div class="set-desc">0 = 关闭；有效值 3–20。重复调用检测使用固定阈值（3 / 8 次），不受此项数值影响，只受 0 = 关闭影响</div></div>
+                                <div class="set-main"><div class="set-title">导入 / 导出全部 AI 配置</div><div class="set-desc">含账号模型、提示词、偏好、权限、智能体等全部设置；仅账号模型见「模型」面板</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-tool-failure-max" data-app-select class="opt-select">
-                                        <option value="0">关闭（不熔断）</option>
-                                        <option value="3">3 次</option>
-                                        <option value="4">4 次</option>
-                                        <option value="5">5 次（默认）</option>
-                                        <option value="6">6 次</option>
-                                        <option value="8">8 次</option>
-                                        <option value="10">10 次</option>
-                                        <option value="15">15 次</option>
-                                        <option value="20">20 次</option>
-                                    </select>
+                                    <button type="button" id="ai-opt-export" class="dlg-btn">导出全部配置…</button>
+                                    <button type="button" id="ai-opt-import" class="dlg-btn">导入全部配置…</button>
                                 </div>
                             </div>
+                            <div class="set-row hidden">
+                                <div class="set-main"><div class="set-title">会话数据</div><div class="set-desc" id="ai-clear-sessions-reason">清空全部会话需跨窗口安全校验，当前暂不可用。</div></div>
+                                <fieldset class="set-control" disabled aria-describedby="ai-clear-sessions-reason">
+                                    <button type="button" id="ai-opt-clear-sessions" class="dlg-btn">清空全部会话</button>
+                                </fieldset>
+                            </div>
                         </div>
+                    </div>
 
-                        <div class="set-group-title">工具并行</div>
+<div class="settings-pane hidden" data-pane="ai-runtime">
+                        <div class="set-group-title">工具执行（并行与熔断）</div>
                         <div class="set-card">
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">轻量本地读</div><div class="set-desc">read_file / list_dir / code_outline（只读）；默认 12</div></div>
@@ -1168,8 +1116,23 @@
                                     <span id="ai-opt-parallel-spawn"></span>
                                 </div>
                             </div>
+                                                    <div class="set-row">
+                                <div class="set-main"><div class="set-title">连续失败熔断阈值<button type="button" class="info-tip" data-tip="同一工具、同一目标、同一类错误连续失败达到这个次数后，AI 会被强制拦下并要求换策略（先重读文件、改用整文件写入或说明卡点）——防止弱模型在 oldString 不匹配时无限重试。默认 5：给模型留出自我纠正空间；每个新回合会重置计数，工具循环内的连续失败仍会熔断。选「关闭」则完全不拦截。" aria-label="工具熔断阈值说明"></button></div><div class="set-desc">连续失败达到此次数后熔断（有效值 3–20，0 = 关闭）；重复调用检测使用固定阈值（3 / 8 次），不受数值影响</div></div>
+                                <div class="set-control">
+                                    <select id="ai-opt-tool-failure-max" data-app-select class="opt-select">
+                                        <option value="0">关闭（不熔断）</option>
+                                        <option value="3">3 次</option>
+                                        <option value="4">4 次</option>
+                                        <option value="5">5 次（默认）</option>
+                                        <option value="6">6 次</option>
+                                        <option value="8">8 次</option>
+                                        <option value="10">10 次</option>
+                                        <option value="15">15 次</option>
+                                        <option value="20">20 次</option>
+                                    </select>
+                                </div>
+                            </div>
                         </div>
-
                         <div class="set-group-title" id="setgrp-subagents">子代理</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -1203,54 +1166,6 @@
                                 </div>
                             </div>
                         </div>
-
-                        <div class="set-group-title">通知</div>
-                        <div class="set-card">
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">应用内通知<button type="button" class="info-tip" data-tip="失败、提问、审批、AI 主动发的消息进状态栏【消息】中心（锁图标右侧），可事后查、点击跳回会话；例行「任务完成」不进消息中心——会话列表已有「已完成未查看」角标，一轮一条会把消息列表刷屏。开启本项后，审批 / 失败 / 提问在「用户查看的不是这条会话」时额外在右下角弹一下；任务完成不弹。设置 → AI → 权限里 AI 也能用 notify_send 工具给用户发消息。" aria-label="应用内通知说明"></button></div><div class="set-desc">审批 / 失败 / 提问：不是用户正查看的会话时右下角弹；任务完成只在会话列表留角标</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-notify-inapp"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">Windows 系统通知<button type="button" class="info-tip" data-tip="走 Windows 自己的通知中心（右下角卡片 + 操作中心）。只在应用处于后台（窗口失焦 / 最小化）时才弹——正看着软件时不打扰，消息中心照常记录。首次发送时会把本应用登记进「设置 → 系统 → 通知」，若那里被关掉则不会再弹。点右侧「测试」可立刻验证一次。" aria-label="Windows 系统通知说明"></button></div><div class="set-desc">只在应用处于后台（未聚焦 / 最小化）时弹；前台不打扰</div></div>
-                                <div class="set-control">
-                                    <button type="button" id="ai-opt-notify-test" class="dlg-btn">测试</button>
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-notify-system"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">任务完成时通知<button type="button" class="info-tip" data-tip="只在软件处于后台（窗口未聚焦 / 最小化）时弹 Windows 系统卡片（并按「应用内通知」开关闪任务栏），点卡片可跳回该会话；不写状态栏【消息】中心——完成不占消息列表，会话列表有「已完成未查看」角标。人在软件里时不打扰。" aria-label="任务完成时通知说明"></button></div><div class="set-desc">只在后台时弹系统卡片 / 闪任务栏；不写消息中心</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-notify-finish"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">任务失败时通知</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-notify-error"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">AI 提问时通知</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-notify-ask"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">待审批时通知<button type="button" class="info-tip" data-tip="AI 要改文件、跑命令或创建环境变量而等用户点「批准」时提醒用户——写操作审批没有超时，不提醒的话这一轮会一直卡在后台。只有用户「正看着这个会话且软件在前台」时不打扰；等 1 分钟仍没处理会再提醒一次。" aria-label="待审批时通知说明"></button></div><div class="set-desc">写操作 / 命令等待批准时提醒（含 1 分钟后再提醒一次）</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-notify-approve"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">窗口失焦提示</div><div class="set-desc">任务栏闪烁并播放提示音</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-notify-sound"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                        </div>
-
                         <div class="set-group-title">超时与重试</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -1310,36 +1225,73 @@
                                 </div>
                             </div>
                         </div>
-
-                        <div class="set-group-title">配置迁移</div>
+                        <div class="set-group-title">对话日志</div>
                         <div class="set-card">
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">导出时包含 API Key</div><div class="set-desc">对「导出全部配置」与「模型」面板的账号导出都生效；默认不含 API Key</div></div>
+                                <div class="set-main"><div class="set-title">每轮自动保存对话日志</div><div class="set-desc">Markdown 格式，不含 API Key</div></div>
                                 <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-export-keys"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-log-enabled"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">导出时包含个性化设定</div><div class="set-desc">助手名、对用户的称呼、长期指令、人设正文属于个人内容；默认不导出</div></div>
+                                <div class="set-main"><div class="set-title">日志目录</div><div class="set-desc">粘贴的图片保存在 ai-logs/images/ 子目录</div></div>
                                 <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-export-persona"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                    <div class="plc-dir">
+                                        <span class="plc-dir-path" id="ai-opt-log-path"></span>
+                                        <button type="button" id="ai-opt-open-logs" class="dlg-btn">打开目录</button>
+                                    </div>
                                 </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">导入 / 导出全部 AI 配置</div><div class="set-desc">含账号模型、提示词、偏好、权限、智能体等全部设置；仅账号模型见「模型」面板</div></div>
-                                <div class="set-control">
-                                    <button type="button" id="ai-opt-export" class="dlg-btn">导出全部配置…</button>
-                                    <button type="button" id="ai-opt-import" class="dlg-btn">导入全部配置…</button>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">会话数据</div><div class="set-desc" id="ai-clear-sessions-reason">暂不支持跨窗口安全地清空全部会话。</div></div>
-                                <fieldset class="set-control" disabled aria-describedby="ai-clear-sessions-reason">
-                                    <button type="button" id="ai-opt-clear-sessions" class="dlg-btn">清空全部会话</button>
-                                </fieldset>
                             </div>
                         </div>
+                    </div>
 
+                    <div class="settings-pane hidden" data-pane="ai-notify">
+                        <div class="set-group-title">通知</div>
+                        <div class="set-card">
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">应用内通知<button type="button" class="info-tip" data-tip="失败、提问、审批、AI 主动发的消息进状态栏【消息】中心（锁图标右侧），可事后查、点击跳回会话；例行「任务完成」不进消息中心——会话列表已有「已完成未查看」角标，一轮一条会把消息列表刷屏。开启本项后，审批 / 失败 / 提问在「用户查看的不是这条会话」时额外在右下角弹一下；任务完成不弹。设置 → AI → 权限里 AI 也能用 notify_send 工具给用户发消息。" aria-label="应用内通知说明"></button></div><div class="set-desc">管右下角弹窗与后台任务栏闪烁：前台在其他会话时右下角弹；后台触发非完成事件时闪任务栏（完成类不弹不闪）</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-notify-inapp"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">Windows 系统通知<button type="button" class="info-tip" data-tip="走 Windows 自己的通知中心（右下角卡片 + 操作中心）。只在应用处于后台（窗口失焦 / 最小化）时才弹——正看着软件时不打扰，消息中心照常记录。首次发送时会把本应用登记进「设置 → 系统 → 通知」，若那里被关掉则不会再弹。点右侧「测试」可立刻验证一次。" aria-label="Windows 系统通知说明"></button></div><div class="set-desc">应用切到后台（未聚焦 / 最小化）时弹 Windows 系统卡片；前台不弹</div></div>
+                                <div class="set-control">
+                                    <button type="button" id="ai-opt-notify-test" class="dlg-btn">测试</button>
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-notify-system"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">任务完成时通知<button type="button" class="info-tip" data-tip="只在软件处于后台（窗口未聚焦 / 最小化）时弹 Windows 系统卡片（并按「应用内通知」开关闪任务栏），点卡片可跳回该会话；不写状态栏【消息】中心——完成不占消息列表，会话列表有「已完成未查看」角标。人在软件里时不打扰。" aria-label="任务完成时通知说明"></button></div><div class="set-desc">后台时弹 Windows 系统卡片（需开启上方「Windows 系统通知」）；不写消息中心、不闪任务栏</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-notify-finish"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">任务失败时通知</div><div class="set-desc">后台弹系统卡片并闪任务栏、前台在其他会话时右下角弹，并记入消息中心（渠道受上方开关约束）</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-notify-error"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">AI 提问时通知</div><div class="set-desc">AI 向你提问等回答时提醒：投递渠道与消息中心规则同「任务失败时通知」</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-notify-ask"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">待审批时通知<button type="button" class="info-tip" data-tip="AI 要改文件、跑命令或创建环境变量而等用户点「批准」时提醒用户——写操作审批没有超时，不提醒的话这一轮会一直卡在后台。只有用户「正看着这个会话且软件在前台」时不打扰；等 1 分钟仍没处理会再提醒一次。" aria-label="待审批时通知说明"></button></div><div class="set-desc">写操作 / 命令等待批准时提醒（1 分钟未处理再提醒一次）；渠道规则同失败通知</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-notify-approve"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">通知提示音</div><div class="set-desc">控制 Windows 系统卡片与任务栏闪烁是否出声；关闭后提醒照常弹出</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-notify-sound"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                        </div>
                         <div class="set-group-title">语音输入</div>
                         <div class="set-card voice-input-options">
                             <div class="set-row">
@@ -1418,7 +1370,7 @@
                                 <textarea id="ai-persona-instructions" class="ai-settings-input ai-settings-textarea" rows="4" maxlength="2048" spellcheck="false" placeholder="例如：回答先给结论；代码注释用中文；不确定时直说。" aria-label="给助手的长期指令"></textarea>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">人设设定</div><div class="set-desc">身份、性格、表达方式；<b>长期生效，与回复风格无关</b>。非空时优先于内置甜澄人设</div></div>
+                                <div class="set-main"><div class="set-title">人设设定</div><div class="set-desc">定义身份、性格与表达方式，<b>长期生效，与回复风格无关</b>；非空时优先于内置甜澄人设</div></div>
                                 <div class="set-control">
                                     <span class="popover-value" id="ai-persona-text-count">0 / 4096</span>
                                     <button type="button" id="ai-persona-text-load" class="dlg-btn">载入甜澄人设</button>
@@ -1482,7 +1434,44 @@
                                 </div>
                             </div>
                         </div>
-
+                        <div class="set-group-title">记忆与压缩</div>
+                        <div class="set-card">
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">记忆模式</div><div class="set-desc" id="ai-opt-memory-path">记忆目录：—</div></div>
+                                <div class="set-control">
+                                    <select id="ai-opt-memory-mode" data-app-select class="opt-select">
+                                        <option value="workspace">跟随工作区</option>
+                                        <option value="app">应用数据目录</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">压缩提示阈值</div><div class="set-desc">上下文占用达到该占比时提示</div></div>
+                                <div class="set-control">
+                                    <input id="ai-opt-threshold" class="ai-settings-input" type="number" min="0.5" max="0.95" step="0.05">
+                                    <span class="popover-value">占比</span>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">自动压缩</div><div class="set-desc">达到阈值时自动压缩上下文</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-autocompact"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">上下文实时瘦身</div><div class="set-desc">发送时剔除旧轮思考与过时的大文件/命令输出（保留最近 2 轮原文）</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-context-slim"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">记忆与技能</div><div class="set-desc">系统提示词与逐项注入开关在「上下文注入」页</div></div>
+                                <div class="set-control">
+                                    <button type="button" id="ai-opt-open-memory" class="dlg-btn">记忆管理…</button>
+                                    <button type="button" id="ai-opt-open-skills" class="dlg-btn">技能管理…</button>
+                                </div>
+                            </div>
+                        </div>
                         <div class="set-group-title">工作区上下文</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -1517,7 +1506,6 @@
                                 <div class="set-main"><div class="set-desc">以下注入项修改后下一轮对话生效；路径不发送用户名与盘符。</div></div>
                             </div>
                         </div>
-
                         <div class="set-group-title">项目与记忆</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -1552,12 +1540,17 @@
                                 <div class="inject-preview-sample" id="ai-opt-inject-preview-project-sample" hidden>示例：以下按示例输入渲染</div>
                                 <div class="inject-preview" id="ai-opt-inject-preview-project" aria-live="polite"></div>
                             </div>
+                        <div class="set-row">
+                                <div class="set-main"><div class="set-title">认知索引</div><div class="set-desc">AI 维护的工作区语义层（.cadt/cognition/，记「文件职责 / 改动联动 / 暗约束」），每会话注入一份路径地图；适合反复编码的代码工作区，数据目录不建议使用。</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-cognition"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
                         </div>
-
-                        <div class="set-group-title">个性化</div>
+                        <div class="set-group-title">个性化注入</div>
                         <div class="set-card">
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">注入个性化设定</div><div class="set-desc">称呼 / 助手名 / 回复风格 / 人设 / 长期指令共四段；关闭后四段全不注入</div></div>
+                                <div class="set-main"><div class="set-title">注入个性化设定</div><div class="set-desc">身份（称呼与助手名）/ 人设 / 回复风格 / 长期指令共四段；关闭后四段全部不注入</div></div>
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-persona"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
                             </div>
                             <div class="set-row-top">
@@ -1565,7 +1558,6 @@
                                 <div class="inject-preview" id="ai-opt-inject-preview-persona" aria-live="polite"></div>
                             </div>
                         </div>
-
                         <div class="set-group-title">环境变量</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -1604,29 +1596,13 @@
                         <div class="set-card" id="app-pages-list"></div>
                     </div>
                     <div class="settings-pane hidden" data-pane="permissions">
-                        <div class="set-group-title">模式与判定顺序</div>
+                        <div class="set-group-title">权限模式与新会话</div>
                         <div class="set-card">
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">判定顺序<button type="button" class="info-tip" data-tip="判定顺序：项目 deny → 危险命令（rm -rf、git reset --hard、git clean -f、强推、丢弃工作区等，单次确认、不提供长期放行）→ 项目 ask → 会话/项目 allow → 完全权限 → 自动审批档细则（只读命令与已知命令族直接执行，工作区写入自动应用（未保存修改与风险路径除外），其余命令走分类器或逐条审批）。规则写入工作区 .cadt/permissions.json，可随仓库共享。" aria-label="判定顺序说明"></button></div><div class="set-desc">任何档位都先看项目 deny 规则；危险命令在非完全权限档一律单次确认</div></div>
                                 <div class="set-control">
                                 </div>
                             </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">AI 分类器复核<button type="button" class="info-tip" data-tip="开启后对规则、只读、命令族都没接住的命令额外请求一次模型判定，失败、超时或信息不足都回退为人工审批；判定结果按命令缓存 10 分钟。与「端侧分类器」结合时：端侧放行不请求模型，端侧判险的命令会把端侧结果（score / 阈值）注入提示词交本模型二次复核，复核放行即直接执行。每次触发都会在消息流推送系统提示（判定中 / 放行原因 / 转人工），工具卡同步显示「等待 AI 分类器判定…」。分类器默认请求当前会话使用的模型；可用「复核模型」固定为指定模型。" aria-label="AI 分类器说明"></button></div><div class="set-desc">规则无法判定时由大模型判定；与端侧分类器结合时负责二次复核</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-auto-classifier"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">复核模型<button type="button" class="info-tip" data-tip="从模型配置列表中选择分类器专用的请求模型（含该配置的 provider / 地址 / 密钥 / 代理）。只读命令、已知命令族与规则命中的命令不会触发分类器请求。" aria-label="复核模型说明"></button></div><div class="set-desc">默认跟随当前模型；所选配置被删除后自动回退</div></div>
-                                <div class="set-control">
-                                    <select id="ai-opt-classifier-model" data-app-select data-pop-width="1.5" class="opt-select"></select>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="set-group-title">新会话</div>
-                        <div class="set-card">
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">默认读写权限</div><div class="set-desc">仅对新建会话生效；已有会话保持各自档位</div></div>
                                 <div class="set-control">
@@ -1646,7 +1622,6 @@
                                 </div>
                             </div>
                         </div>
-
                         <div class="set-group-title">项目规则</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -1696,61 +1671,7 @@
                                 </div>
                             </div>
                         </div>
-
-                        <div class="set-group-title">子代理命令沙箱</div>
-                        <div class="set-card">
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">工作区授权残留<button type="button" class="info-tip" data-tip="子代理以「自动审批」及以上档位执行命令时，会给工作区目录写入一条能力 SID 授权、一条禁止删除子项的 deny 与一个 Low 完整性标签。它们跨会话复用、不随退出撤销（撤销会让下次重新传播整棵树），所以只能在这里手动清理。能力 SID 是派生值（S-1-4-x-y），icacls 解析不了，撤不掉。" aria-label="沙箱授权说明"></button></div><div class="set-desc" id="ai-opt-sandbox-state">检查中…</div></div>
-                                <div class="set-control">
-                                    <button type="button" id="ai-opt-sandbox-scan" class="dlg-btn">检查</button>
-                                    <button type="button" id="ai-opt-sandbox-revoke" class="dlg-btn">清除授权</button>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">沙箱边界</div><div class="set-desc">子代理执行命令时，文件写入被限制在本次任务的工作区根与一次性私有临时目录内。执行完整度如实标为 partial：硬链接别名、读操作与网络都不受这层限制。</div></div>
-                                <div class="set-control"></div>
-                            </div>
-                        </div>
-
-                        <div class="set-group-title">写操作审批</div>
-                        <div class="set-card">
-                            <div class="set-row-top">
-                                <div class="set-main"><div class="set-title">已授权路径</div><div class="set-desc">审批卡里点「总是允许」记住的写路径与工作区外读根；移除后恢复逐次审批</div></div>
-                                <div id="ai-opt-approved" class="ai-approved-list"></div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">清除授权</div></div>
-                                <div class="set-control">
-                                    <button type="button" id="ai-opt-approved-clear" class="dlg-btn">清除全部授权</button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="set-group-title" id="setgrp-ai-turn-review">轮次改动审阅</div>
-                        <div class="set-card">
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">保存可审阅的差异</div><div class="set-desc">正文保存在本机。只记录受控写入。关闭后不再采集新的写入；已经开始记录的写入和旧正文不会自动清除。</div></div>
-                                <div class="set-control" id="turn-review-capture-slot"></div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">保留多个变更轮次</div><div class="set-desc">默认每个会话只保留最新一份。开启后才使用下面的轮次上限。</div></div>
-                                <div class="set-control" id="turn-review-history-slot"></div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">每会话轮数上限</div><div class="set-desc">只计算已保留完整或部分正文的轮次，不计算普通聊天。初始 100 轮。</div></div>
-                                <div class="set-control" id="turn-review-max-slot"></div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">正文保留天数</div><div class="set-desc">首次存档后开始计时，查看或固定不会续期。超出时间或容量时只清正文。</div></div>
-                                <div class="set-control" id="turn-review-days-slot"></div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">清理当前会话的差异正文</div><div class="set-desc">聊天和记录卡保留，清掉的正文无法恢复。</div></div>
-                                <div class="set-control" id="turn-review-clear-slot"></div>
-                            </div>
-                        </div>
-
-                        <div class="set-group-title" id="setgrp-ai-tool-perms">AI 工具权限</div>
+                        <div class="set-group-title" id="setgrp-ai-tool-perms">AI 工具与写授权</div>
                         <div class="set-card">
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">工作日志<button type="button" class="info-tip" data-tip="追加写入工作区 .cadt/logs/（根索引每月一行 → 月索引每条一行 → 日期文件存正文）；只记标题与一句话摘要，不含正文与敏感信息。" aria-label="工作日志说明"></button></div><div class="set-desc">允许 AI 使用 write_worklog 记录工作日志</div></div>
@@ -1764,9 +1685,18 @@
                                     <label class="set-switch"><input type="checkbox" id="ai-opt-app-control"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
                             </div>
+                            <div class="set-row-top">
+                                <div class="set-main"><div class="set-title">已授权路径</div><div class="set-desc">审批卡里点「总是允许」记住的写路径与工作区外读根；移除后恢复逐次审批</div></div>
+                                <div id="ai-opt-approved" class="ai-approved-list"></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">清除授权</div></div>
+                                <div class="set-control">
+                                    <button type="button" id="ai-opt-approved-clear" class="dlg-btn">清除全部授权</button>
+                                </div>
+                            </div>
                         </div>
-
-                        <div class="set-group-title">会话与审批记录</div>
+                        <div class="set-group-title">会话授权与审批记录</div>
                         <div class="set-card">
                             <div class="set-row-top">
                                 <div class="set-main"><div class="set-title">本会话授权</div><div class="set-desc">审批卡里的「本会话允许」</div></div>
@@ -1783,7 +1713,24 @@
                                 <div id="ai-opt-perm-log" class="ai-approved-list ai-perm-log ai-perm-list-box"></div>
                             </div>
                         </div>
+                    </div>
 
+<div class="settings-pane hidden" data-pane="permissions-classifier">
+                        <div class="set-group-title">AI 分类器复核</div>
+                        <div class="set-card">
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">AI 分类器复核<button type="button" class="info-tip" data-tip="开启后对规则、只读、命令族都没接住的命令额外请求一次模型判定，失败、超时或信息不足都回退为人工审批；判定结果按命令缓存 10 分钟。与「端侧分类器」结合时：端侧放行不请求模型，端侧判险的命令会把端侧结果（score / 阈值）注入提示词交本模型二次复核，复核放行即直接执行。每次触发都会在消息流推送系统提示（判定中 / 放行原因 / 转人工），工具卡同步显示「等待 AI 分类器判定…」。分类器默认请求当前会话使用的模型；可用「复核模型」固定为指定模型。" aria-label="AI 分类器说明"></button></div><div class="set-desc">规则无法判定时由大模型判定；与端侧分类器结合时负责二次复核</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-auto-classifier"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">复核模型<button type="button" class="info-tip" data-tip="从模型配置列表中选择分类器专用的请求模型（含该配置的 provider / 地址 / 密钥 / 代理）。只读命令、已知命令族与规则命中的命令不会触发分类器请求。" aria-label="复核模型说明"></button></div><div class="set-desc">默认跟随当前模型；所选配置被删除后自动回退</div></div>
+                                <div class="set-control">
+                                    <select id="ai-opt-classifier-model" data-app-select data-pop-width="1.5" class="opt-select"></select>
+                                </div>
+                            </div>
+                        </div>
                         <div class="set-group-title" id="setgrp-local-classifier">端侧分类器</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -1846,6 +1793,46 @@
                                     <button type="button" id="ai-opt-local-clear" class="dlg-btn">清空学习数据</button>
                                     <button type="button" id="ai-opt-local-export" class="dlg-btn">导出分类器数据</button>
                                 </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="settings-pane hidden" data-pane="permissions-advanced">
+                        <div class="set-group-title">子代理命令沙箱</div>
+                        <div class="set-card">
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">工作区授权残留<button type="button" class="info-tip" data-tip="子代理以「自动审批」及以上档位执行命令时，会给工作区目录写入一条能力 SID 授权、一条禁止删除子项的 deny 与一个 Low 完整性标签。它们跨会话复用、不随退出撤销（撤销会让下次重新传播整棵树），所以只能在这里手动清理。能力 SID 是派生值（S-1-4-x-y），icacls 解析不了，撤不掉。" aria-label="沙箱授权说明"></button></div><div class="set-desc" id="ai-opt-sandbox-state">检查中…</div></div>
+                                <div class="set-control">
+                                    <button type="button" id="ai-opt-sandbox-scan" class="dlg-btn">检查</button>
+                                    <button type="button" id="ai-opt-sandbox-revoke" class="dlg-btn">清除授权</button>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">沙箱边界</div><div class="set-desc">子代理执行命令时，文件写入被限制在本次任务的工作区根与一次性私有临时目录内。执行完整度如实标为 partial：硬链接别名、读操作与网络都不受这层限制。</div></div>
+                                <div class="set-control"></div>
+                            </div>
+                        </div>
+                        <div class="set-group-title" id="setgrp-ai-turn-review">轮次改动审阅</div>
+                        <div class="set-card">
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">保存可审阅的差异</div><div class="set-desc">正文保存在本机。只记录受控写入。关闭后不再采集新的写入；已经开始记录的写入和旧正文不会自动清除。</div></div>
+                                <div class="set-control" id="turn-review-capture-slot"></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">保留多个变更轮次</div><div class="set-desc">默认每个会话只保留最新一份。开启后才使用下面的轮次上限。</div></div>
+                                <div class="set-control" id="turn-review-history-slot"></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">每会话轮数上限</div><div class="set-desc">只计算已保留完整或部分正文的轮次，不计算普通聊天。初始 100 轮。</div></div>
+                                <div class="set-control" id="turn-review-max-slot"></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">正文保留天数</div><div class="set-desc">首次存档后开始计时，查看或固定不会续期。超出时间或容量时只清正文。</div></div>
+                                <div class="set-control" id="turn-review-days-slot"></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">清理当前会话的差异正文</div><div class="set-desc">聊天和记录卡保留，清掉的正文无法恢复。</div></div>
+                                <div class="set-control" id="turn-review-clear-slot"></div>
                             </div>
                         </div>
                     </div>
@@ -1980,8 +1967,7 @@
                         </div>
                     </div>
                     <div class="settings-pane hidden" data-pane="shortcuts">
-                        <!-- 整页一张卡：设置页统一「浅灰底 + 白卡」之后，散在页面底上的行没有容器可依附，
-                             键位表本身就是一组内容，包进 .set-card 才能与其它面板同一层级 -->
+                        <div class="set-group-title">应用内键位方案</div>
                         <div class="set-card">
                         <div class="set-row">
                             <div class="set-main"><div class="set-title">快捷键风格<button type="button" class="info-tip" data-tip="整套切换键位方案：文件 / 编辑 / 运行 / 视图 / 文件树。默认 CandySweet 是软件当前实际生效的混合键位；IDEA / JetBrains 与 VS Code 按两大主流 IDE 的习惯排布。切换立即生效，下面的表格同步刷新。" aria-label="快捷键风格说明"></button></div><div class="set-desc">整套键位方案，切换立即生效</div></div>
@@ -1989,8 +1975,12 @@
                                 <select id="opt-key-style" data-app-select class="opt-select"></select>
                             </div>
                         </div>
-                        <!-- 内容由 core/keybindings.js 的 renderShortcutsTable() 注入，避免手抄别名与真实绑定漂移 -->
+                        <!-- 内容由 core/keybindings.ts 的 renderShortcutsTable() 注入，避免手抄别名与真实绑定漂移 -->
                         <div class="popover-shortcuts" id="shortcuts-table"></div>
+                        </div>
+                        <div class="set-group-title">全局快捷键（后台触发）</div>
+                        <div class="set-card" id="global-hotkeys-card">
+                            <!-- 内容由 settings/panes/settings-pane-hotkeys.ts 挂载（总开关 + 各动作录制框） -->
                         </div>
                     </div>
                     <div class="settings-pane hidden" data-pane="integration">
@@ -2009,7 +1999,7 @@
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">注册全局 Agent Skill<button type="button" class="info-tip" data-tip="把使用说明写入常用的 agent 全局技能目录，让 AI agent 学会调用本程序打开和定位文件。" aria-label="Agent Skill 说明"></button></div><div class="set-desc">写入 <span id="opt-skill-dirs">~/.agents/skills、~/.claude/skills</span> 技能目录</div></div>
+                                <div class="set-main"><div class="set-title">注册全局 Agent Skill<button type="button" class="info-tip" data-tip="把使用说明写入常用的 agent 全局技能目录，让 AI agent 学会调用本程序打开和定位文件。" aria-label="Agent Skill 说明"></button></div><div class="set-desc">将使用说明写入技能目录 <span id="opt-skill-dirs">~/.agents/skills、~/.claude/skills</span></div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="opt-agent-skill"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>

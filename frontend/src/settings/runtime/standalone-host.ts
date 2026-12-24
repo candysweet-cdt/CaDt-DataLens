@@ -88,6 +88,8 @@ export async function startStandaloneSettings(d: HostDeps): Promise<void> {
         d.ownerGeneration?.(generation);
     }
     const dlg = document.querySelector<HTMLElement>('#dlg-settings');
+    // 初始焦点落在容器而不是导航项：tabindex=-1 让 Tab 仍从窗内起步，又不会点亮导航按钮的焦点环。
+    if (dlg) dlg.tabIndex = -1;
     if (d.closeReview && dlg) {
         const priorInert = dlg.inert;
         const closeReview = d.closeReview;
@@ -144,7 +146,11 @@ export async function startStandaloneSettings(d: HostDeps): Promise<void> {
         }
         void syncMaxIcon();
     }
-    for (const id of ['opt-always-on-top','opt-writing-mode','ai-opt-display-mode','run-profile-select']) {
+    // 「窗口置顶」只作用于单个编辑窗口，独立设置窗不展示这一行（编辑窗口可从「窗口」菜单 / 快速切换切换）；
+    // index.html 保留原行供编辑窗口内的本地设置回退使用，这里只从独立窗 DOM 摘掉，搜索索引也不会收录。
+    document.getElementById('opt-always-on-top')?.closest('.set-row')?.remove();
+    // ai-opt-display-mode 由独立 AI 页宿主（ai-settings-pages.ts）统一禁用并提供来源窗跳转，避免双重提示与重复按钮。
+    for (const id of ['opt-writing-mode','run-profile-select']) {
         const control = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
         if (!control) continue;
         control.disabled = true;
@@ -178,7 +184,7 @@ export async function startStandaloneSettings(d: HostDeps): Promise<void> {
         if (target) d.locate(pane, target);
         else d.open(pane);
         document.documentElement.classList.remove('app-booting');
-        if (!target) dlg?.querySelector<HTMLElement>('.snav-item.active')?.focus({preventScroll:true});
+        if (!target) dlg?.focus({preventScroll:true});
     };
     // Subscribe before consuming the snapshot. A request arriving mid-boot cannot be lost.
     d.onNavigate(() => { void navigate().catch(error => console.warn('切换设置页失败', error)); });

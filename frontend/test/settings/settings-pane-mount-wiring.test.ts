@@ -73,3 +73,37 @@ test('编排设置页：mountOrchestrationSettings 必须真的被调用，且�
     assert.match(block, /getSettings: \(\) => ports\.settings/, 'getSettings 必须活引用 settings');
     assert.match(block, /applySettings: \(\) => ports\.applySettings\(\)/, 'applySettings 必须调组合根里的持久化入口');
 });
+
+test('设置页导航与子页：静态 nav 与 pane 一一对应，拆页后控件落位与关键文案正确', () => {
+    const navPanes = [...html.matchAll(/<button type="button" class="snav-item[^"]*" data-pane="([^"]+)"/g)].map(m => m[1]);
+    const bodyPanes = [...html.matchAll(/<div class="settings-pane[^"]*" data-pane="([^"]+)">/g)].map(m => m[1]);
+    const uiSrc = readFileSync(join(frontend, 'src/settings/settings-ui.ts'), 'utf8');
+    const specSrc = uiSrc.slice(uiSrc.indexOf('const SETTINGS_NAV_GROUPS = ['), uiSrc.indexOf('export function ensureSettingsNavGroups'));
+    const jsNavPanes = [...specSrc.matchAll(/pane: '([^']+)'/g)].map(m => m[1]);
+    const allNavPanes = [...navPanes, ...jsNavPanes];
+    assert.deepEqual([...new Set(allNavPanes)].sort(), [...new Set(bodyPanes)].sort(), '左栏导航（静态 + 分组子项）必须与静态 settings-pane 一一对应');
+    assert.equal(allNavPanes.length, new Set(allNavPanes).size, '左栏不得有重复 data-pane 入口');
+
+    const paneBlock = (pid) => {
+        const m = new RegExp('<div class="settings-pane[^"]*" data-pane="' + pid + '">').exec(html);
+        assert.ok(m, '缺少 pane ' + pid);
+        const next = html.slice(m.index + m[0].length).search(/\n\s*<div class="settings-pane[^"]*" data-pane=/);
+        return next < 0 ? html.slice(m.index) : html.slice(m.index, m.index + m[0].length + next);
+    };
+    for (const [pid, ids] of [
+        ['ai', ['ai-opt-inline-widgets', 'ai-opt-export', 'ai-opt-display-mode']],
+        ['ai-runtime', ['ai-opt-tool-failure-max', 'ai-opt-parallel-lite-read', 'ai-opt-subagent-max', 'ai-opt-retry-max', 'ai-opt-log-enabled']],
+        ['ai-notify', ['ai-opt-notify-inapp', 'ai-opt-notify-system', 'ai-opt-notify-sound', 'ai-opt-voice-enabled']],
+        ['context', ['ai-opt-memory-mode', 'ai-opt-threshold', 'ai-opt-autocompact', 'ai-opt-context-slim', 'ai-opt-cognition']],
+        ['permissions', ['ai-opt-default-scope', 'ai-opt-worklog', 'ai-opt-approved-clear']],
+        ['permissions-classifier', ['ai-opt-auto-classifier', 'ai-opt-classifier-model', 'ai-opt-local-strictness']],
+        ['permissions-advanced', ['ai-opt-sandbox-scan', 'turn-review-capture-slot']],
+    ]) {
+        const block = paneBlock(pid);
+        for (const id of ids) assert.ok(block.includes('id="' + id + '"'), pid + ' 应包含控件 ' + id);
+    }
+    assert.ok(!html.includes('文件树显示项数'), 'JSON 树的「N 项」不得再叫文件树显示项数');
+    assert.match(html, /id="opt-tree-refresh"[\s\S]*?<\/select>[\s\S]{0,20}<\/div>[\s\S]{0,400}?按所选秒数轮询同步左侧文件目录变更|按所选秒数轮询同步左侧文件目录变更/);
+    assert.ok(!html.includes('切回应用时立即同步；后台不轮询'), '自动刷新描述不得再否认轮询');
+    assert.match(html, /<div class="set-row hidden">[^]*?id="ai-opt-clear-sessions"/, '恒禁用的清空全部会话行保留审计 DOM 但对用户隐藏');
+});

@@ -5,7 +5,7 @@
 //   - 写入复用唯一 AI 配置 CAS writer + noteSettingsWrite / 退出结算（store.save）；
 //   - 需要会话运行态、密钥/账号编辑、文件读写、插件/分类器运行时、危险动作的控件明确禁用并给出原因；
 //   - 设置快照字段（显示 / 上下文注入开关等）写 settings 对象后调用既有 applySettings（复用 settings-snapshot 持久化与广播）；
-//   - 清空全部 AI 会话（ai-opt-clear-sessions）与清除本会话授权（ai-opt-perm-session-clear）保持禁用，绝不启用。
+//   - 清空全部 AI 会话（ai-opt-clear-sessions）恒禁用；清除本会话授权（ai-opt-perm-session-clear）仅在来源代次与委托能力就绪时启用。
 import {createButton, createCheckbox, createInput, createSelect, createSwitch, createTextarea, openModal, setSelectOptions} from '../../core/ui/public.ts';
 import {OWNER_CONTROLS, type OwnerControlPane} from './settings-owner-controls.ts';
 import {formatBytes} from '../../core/humanize.ts';
@@ -16,6 +16,8 @@ import type {AIPageConfigStore} from '../../core/ai-settings/page-config-store.t
 import {AI_ACCOUNT_PROVIDERS} from '../../core/ai-settings/page-fields.ts';
 import {CATALOG_URL_DEFAULT, CATALOG_URL_GITHUB, catalogSummaryFromText} from '../../core/ai-settings/model-catalog-summary.ts';
 import {createStandaloneAIPageStore} from './ai-settings-standalone.ts';
+import {createAIAccountEditor} from './ai-account-editor.ts';
+import {createAIModelListView} from './ai-model-list.ts';
 
 type BackendLike = {
     AIConfigRead?: () => Promise<unknown> | unknown;
@@ -40,6 +42,7 @@ export type StandaloneAIPagesDeps = {
     applySettings?: () => void;
     getGeneration?: () => string | undefined;
     openOwnerDestination?: (destination: string) => Promise<boolean>;
+    enhanceSelect?: () => void;
     now?: () => number;
     id?: (prefix: string) => string;
 };
@@ -52,7 +55,7 @@ export type StandaloneAIPagesHost = {
 
 type El = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement | null;
 
-const AI_PANES = ['ai', 'persona', 'context', 'models', 'permissions'];
+const AI_PANES = ['ai', 'ai-runtime', 'ai-notify', 'persona', 'context', 'models', 'permissions', 'permissions-classifier', 'permissions-advanced'];
 
 const INJECT_SETTING_KEYS: Record<string, string> = {
     'ai-opt-inject-root': 'aiInjectRoot',
@@ -69,37 +72,34 @@ const INJECT_SETTING_KEYS: Record<string, string> = {
     'ai-opt-inject-envvars': 'aiInjectEnvVars',
 };
 
-const UNWIRED: Record<string, {ids: string[]; reason: string}> = {
+const DELEGATE_TIP = '此项需在来源编辑窗口中设置，请点击旁边的来源窗入口';
+const UNWIRED: Record<string, {ids: string[]; tip: string}> = {
     ai: {
         ids: [
             'ai-opt-display-mode', 'ai-opt-chatfont-en', 'ai-opt-chatfont-cjk', 'ai-opt-chatfont-code',
-            'ai-opt-long-paste-host', 'ai-opt-open-memory', 'ai-opt-open-skills', 'ai-opt-open-logs',
-            'ai-opt-notify-test', 'ai-opt-export-keys', 'ai-opt-export-persona', 'ai-opt-export', 'ai-opt-import',
+            'ai-opt-long-paste-host', 'ai-opt-export-keys', 'ai-opt-export-persona', 'ai-opt-export', 'ai-opt-import',
         ],
-        reason: '以下控件依赖主窗口运行态（停靠/浮窗面板、字体目录、输入框粘贴组件、日志与记忆目录、通知测试、文件导入导出），独立设置窗提供精确来源窗入口，不在本窗执行。清空全部 AI 会话跨窗不可安全验证，保持禁用。语音输入偏好已接通（settings.voiceInput）。',
+        tip: DELEGATE_TIP,
     },
-    persona: {
-        ids: [],
-        reason: '记忆目录提供受限只读列表与预览（按不透明条目 ID），「打开记忆管理」委托来源编辑窗口；写入仍在原入口。',
-    },
-    context: {
-        ids: [],
-        reason: '四张注入预览改由来源编辑窗口就地展示（固定目的地 inject-preview，按来源窗/工作区/代次校验后才回执）；本窗只显示说明，不读取提示词、环境变量、密钥或会话正文。模板与各注入开关仍可独立读写。',
-    },
-    models: {
-        ids: ['ai-opt-preset', 'ai-opt-preset-add', 'ai-model-export', 'ai-model-import'],
-        reason: '账号分组可新建、编辑、调整成员并经确认删除（同一 CAS 写入、模型归分组、成员删除分组后变回独立账号）；账号与密钥编辑、辅助任务模型、额度胶囊、配置表同步仍可用；预设与账号导入导出仅在来源窗既有界面处理。',
-    },
-    permissions: {
+    context: {ids: ['ai-opt-open-memory', 'ai-opt-open-skills'], tip: DELEGATE_TIP},
+    'ai-runtime': {ids: ['ai-opt-open-logs'], tip: DELEGATE_TIP},
+    'ai-notify': {ids: ['ai-opt-notify-test'], tip: DELEGATE_TIP},
+    models: {ids: ['ai-opt-preset', 'ai-opt-preset-add', 'ai-model-export', 'ai-model-import'], tip: DELEGATE_TIP},
+    permissions: {ids: ['ai-opt-default-desktop', 'ai-opt-approved-clear'], tip: DELEGATE_TIP},
+    'permissions-rules-editor': {
         ids: [
-            'ai-opt-default-desktop', 'ai-opt-perm-add-kind', 'ai-opt-perm-add-behavior',
-            'ai-opt-perm-add-pattern', 'ai-opt-perm-add-btn', 'ai-opt-perm-allow', 'ai-opt-perm-ask',
-            'ai-opt-perm-deny', 'ai-opt-sandbox-scan',
-            'ai-opt-sandbox-revoke', 'ai-opt-approved-clear', 'ai-opt-local-semantic', 'ai-opt-local-refresh',
-            'ai-opt-local-market', 'ai-opt-local-test', 'ai-opt-local-reset', 'ai-opt-local-clear',
-            'ai-opt-local-export',
+            'ai-opt-perm-add-kind', 'ai-opt-perm-add-behavior', 'ai-opt-perm-add-pattern',
+            'ai-opt-perm-add-btn', 'ai-opt-perm-allow', 'ai-opt-perm-ask', 'ai-opt-perm-deny',
         ],
-        reason: '项目规则在本窗提供受限只读预览（当前工作区 .cadt/permissions.json）；保存/重载委托来源编辑窗口现有权限编辑器与权威写入队列（固定目的地 project-rules-editor），本窗不写规则文件。规则增删、桌面控制安装状态、子代理沙箱检查/清除、已授权清理（含会话级）、语义分类器插件扫描、分类器学习数据操作提供来源窗定位；重置/清空/导出/测试只经来源窗口权威界面与确认流程。AI 分类器 / 默认权限档 / 端侧线性与严格度 / 轮次审阅 / 工具开关可独立读写。',
+        tip: '项目规则请在来源编辑窗口的权限编辑器中增删（点击下方「在来源窗口编辑规则…」前往）',
+    },
+    'permissions-advanced': {ids: ['ai-opt-sandbox-scan', 'ai-opt-sandbox-revoke'], tip: DELEGATE_TIP},
+    'permissions-classifier': {
+        ids: [
+            'ai-opt-local-semantic', 'ai-opt-local-refresh', 'ai-opt-local-market',
+            'ai-opt-local-test', 'ai-opt-local-reset', 'ai-opt-local-clear', 'ai-opt-local-export',
+        ],
+        tip: DELEGATE_TIP,
     },
 };
 
@@ -222,8 +222,6 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         });
     }
 
-    // Keep runtime/secret/model/file operations in the original owner. Only the
-    // adjacent, fixed navigation control is live here; it never triggers the target.
     function bindOwnerControlLinks(pane: string) {
         if (!(pane in OWNER_CONTROLS)) return;
         for (const id of OWNER_CONTROLS[pane as OwnerControlPane]) {
@@ -231,8 +229,15 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             if (!original || !deps.openOwnerDestination || document.getElementById(id + '-owner-link')) continue;
             const row = original.closest('.set-row') || original.parentElement;
             if (!row) continue;
-            const label = (original.tagName === 'BUTTON' ? original.textContent?.trim() : row.querySelector('.set-title')?.textContent?.trim()) || '设置项';
-            const navigation = createButton({label: '在来源窗口打开：' + label, size: 'sm', onClick: () => {
+            const rowTitle = row.querySelector('.set-title')?.textContent?.trim() || original.textContent?.trim() || '设置项';
+            let label = '去来源窗修改';
+            if (original.tagName === 'BUTTON') {
+                // 按钮型动作直接接管入口并收起原禁用按钮，避免一行并排两个同义按钮。
+                const btnText = (original.textContent || '').trim().replace(/…$/, '').slice(0, 12);
+                if (btnText) label = btnText + '（来源窗）';
+                original.classList.add('hidden');
+            }
+            const navigation = createButton({label, size: 'sm', onClick: () => {
                 if (navigation.disabled || disposed) return;
                 navigation.disabled = true;
                 void deps.openOwnerDestination!('control-' + id).then(ok => {
@@ -241,36 +246,34 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
                     .finally(() => { if (!disposed) navigation.disabled = false; });
             }});
             navigation.id = id + '-owner-link';
-            row.appendChild(navigation);
+            navigation.dataset.tip = '在来源编辑窗口中设置「' + rowTitle + '」';
+            navigation.setAttribute('title', navigation.dataset.tip);
+            (original.closest('.set-control') || row).appendChild(navigation);
         }
     }
 
-    function applyDisabled(pane: string) {
-        const spec = UNWIRED[pane];
-        if (!spec) return;
-        for (const id of spec.ids) setDisabled(id, '请使用旁边的来源窗口入口；本窗不执行该操作。');
-        bindOwnerControlLinks(pane);
-        // 永久禁用项：清空全部 AI 会话 / 清除本会话授权（不因任何页刷新被启用）。
+    // 全部页共用一份幂等禁用与来源跳转：不随访问顺序漏禁用冷直达子页，也不向页面尾部堆内部说明长段。
+    function applyDisabled() {
+        for (const spec of Object.values(UNWIRED)) {
+            for (const id of spec.ids) setDisabled(id, spec.tip);
+        }
+        for (const pane of Object.keys(OWNER_CONTROLS) as OwnerControlPane[]) {
+            bindOwnerControlLinks(pane);
+        }
+        const saveRules = byId<HTMLButtonElement>('ai-opt-perm-save');
+        if (saveRules) saveRules.textContent = '在来源窗口编辑规则…';
+        byId<HTMLButtonElement>('ai-opt-perm-reload')?.classList.add('hidden');
         const clearSessions = byId<HTMLButtonElement>('ai-opt-clear-sessions');
         if (clearSessions) {
             clearSessions.disabled = true;
-            clearSessions.dataset.tip = '清空全部 AI 会话跨窗口无法安全验证，独立设置候选保持禁用。';
+            clearSessions.dataset.tip = '清空全部 AI 会话需跨窗口安全校验，当前暂不支持。';
         }
         const sessionClear = byId<HTMLButtonElement>('ai-opt-perm-session-clear');
-        if (pane === 'permissions' && sessionClear) {
+        if (sessionClear) {
             sessionClear.disabled = !ownerActionAvailable();
-            sessionClear.dataset.tip = ownerActionAvailable() ? '委托来源编辑窗口确认并清除其当前会话命令授权。' : '设置窗来源尚未就绪或当前版本不支持委托会话操作。';
-        }
-        const paneEl = document.querySelector<HTMLElement>(`.settings-pane[data-pane="${pane}"]`);
-        if (paneEl && !document.getElementById('ai-standalone-notice-' + pane)) {
-            const note = document.createElement('div');
-            note.className = 'set-card ai-standalone-notice';
-            note.id = 'ai-standalone-notice-' + pane;
-            const desc = document.createElement('div');
-            desc.className = 'set-desc';
-            desc.textContent = spec.reason;
-            note.appendChild(desc);
-            paneEl.appendChild(note);
+            sessionClear.dataset.tip = sessionClear.disabled
+                ? '设置窗来源尚未就绪，暂不能清除本会话授权。'
+                : '委托来源编辑窗口确认并清除其当前会话命令授权。';
         }
     }
 
@@ -292,7 +295,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             return;
         }
         pendingOwnerAction = action;
-        if (activePane === 'permissions') renderPane('permissions');
+        if (isPermissionsPane(activePane)) renderPane(activePane);
         try {
             const raw: any = await call(action, generation, ownerActionRequestId(action));
             if (disposed) return;
@@ -310,8 +313,12 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             if (!disposed) flash('会话操作未完成或结果待核对，请核对实际状态后重试：' + errorText(error), true);
         } finally {
             pendingOwnerAction = '';
-            if (!disposed && activePane === 'permissions') renderPane('permissions');
+            if (!disposed && isPermissionsPane(activePane)) renderPane(activePane);
         }
+    }
+
+    function isPermissionsPane(pane: string): boolean {
+        return pane === 'permissions' || pane.startsWith('permissions-');
     }
 
     function ownerActionAvailable(): boolean {
@@ -503,7 +510,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             if (num) num.value = String(font);
         }
         const memPath = document.getElementById('ai-opt-memory-path');
-        if (memPath) memPath.textContent = '记忆目录：独立设置候选未接会话运行态，切回主窗口查看。';
+        if (memPath) memPath.textContent = '记忆目录：请到来源编辑窗口的「记忆管理」中查看';
         const logPath = document.getElementById('ai-opt-log-path');
         if (logPath) logPath.textContent = '需主窗口运行态';
     }
@@ -846,170 +853,40 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         }
     }
 
-    function openDeleteAccountDialog(account: {id: string; name: string}) {
+    function confirmAction(message: string, action: () => unknown, okLabel = '确定', title = '确认', variant?: string) {
         const body = document.createElement('div');
         body.className = 'set-desc';
-        body.textContent = '删除模型账号「' + account.name + '」？其密钥与模型清单将从配置中移除，且不可恢复。';
+        body.textContent = message;
         let dialog: {close: () => void} | null = null;
         const cancel = createButton({label: '取消', onClick: () => dialog?.close()});
-        cancel.id = 'ai-account-delete-cancel';
+        cancel.id = 'p5-settings-ai-confirm-cancel';
         const ok = createButton({
-            label: '删除', variant: 'danger',
-            onClick: () => {
-                dialog?.close();
-                void store.deleteAccount(account.id).then(saved => {
-                    if (disposed) return;
-                    if (saved) {
-                        flash('已删除模型账号：' + account.name);
-                        updateStatus();
-                        renderPane(activePane);
-                    } else {
-                        flash('删除未保存，修改仍保留在本窗口内存，可重试保存。', true);
-                        updateStatus();
-                        renderPane(activePane);
-                    }
-                });
-            },
+            label: okLabel, variant: variant === 'danger' ? 'danger' : 'primary',
+            onClick: () => { dialog?.close(); void action(); },
         });
-        ok.id = 'ai-account-delete-ok';
-        dialog = openModal({id: 'p5-settings-account-delete-confirm', mask: 'auto', tier: 'modal'}, {title: '删除模型账号', body, footer: [cancel, ok]});
+        ok.id = 'p5-settings-ai-confirm-ok';
+        dialog = openModal({id: 'p5-settings-ai-confirm', mask: 'auto', tier: 'modal'}, {title, body, footer: [cancel, ok]});
     }
 
-    function openAccountEditor(accountId: string | null) {
-        if (!store.isLoaded()) {
-            flash('AI 配置尚未成功读取，无法编辑账号；请先重试读取。', true);
-            return;
-        }
-        const existing = accountId ? store.accountForEdit(accountId) : null;
-        if (accountId && !existing) {
-            flash('账号不存在或已被删除', true);
-            return;
-        }
-        const body = document.createElement('div');
-        body.className = 'ai-account-editor';
-        const row = (labelText: string, controlEl: HTMLElement, hint?: string) => {
-            const wrap = document.createElement('div');
-            wrap.className = 'set-row';
-            const label = document.createElement('div');
-            label.className = 'set-main';
-            const title = document.createElement('div');
-            title.className = 'set-title';
-            title.textContent = labelText;
-            label.appendChild(title);
-            if (hint) {
-                const hintEl = document.createElement('div');
-                hintEl.className = 'set-desc';
-                hintEl.textContent = hint;
-                label.appendChild(hintEl);
-            }
-            const control = document.createElement('div');
-            control.className = 'set-control';
-            control.appendChild(controlEl);
-            wrap.append(label, control);
-            body.appendChild(wrap);
-        };
-        const nameInput = createInput({type: 'text', id: 'ai-account-name-input', value: existing ? existing.name : '', className: 'ai-settings-input', attrs: {maxlength: '80'}});
-        row('账号名称', nameInput.element);
-        const provider = createSelect({
-            id: 'ai-account-provider-select', title: '接口协议',
-            options: AI_ACCOUNT_PROVIDERS.map(value => ({value, label: value})),
-        });
-        provider.control.value = existing && (AI_ACCOUNT_PROVIDERS as readonly string[]).includes(existing.provider) ? existing.provider : 'openai';
-        row('接口协议', provider.element);
-        const baseURL = createInput({
-            type: 'text', id: 'ai-account-baseurl-input', value: existing ? existing.baseURL : '',
-            className: 'ai-settings-input', placeholder: '留空使用协议默认地址', attrs: {maxlength: '2048'},
-        });
-        row('接口地址（Base URL）', baseURL.element);
-        const keyInput = createInput({
-            type: 'password', id: 'ai-account-apikey-input', value: '',
-            className: 'ai-settings-input', autocomplete: 'off',
-            placeholder: existing && existing.hasApiKey ? '已配置，留空保持不变' : '可留空',
-        });
-        row('API Key', keyInput.element, existing && existing.hasApiKey ? '已配置密钥（不显示明文）；留空保持原值，填写则替换。' : '仅单向写入配置文件，不回显、不写入镜像或日志。');
-        let clearKey: {element: HTMLElement; control: HTMLInputElement} | null = null;
-        if (existing && existing.hasApiKey) {
-            clearKey = createCheckbox({id: 'ai-account-clearkey-check', label: '清除已保存的密钥', checked: false});
-            row('清除密钥', clearKey.element);
-        }
-        const modelsInput = createTextarea({
-            id: 'ai-account-models-input', rows: 4,
-            value: existing ? existing.models.map(m => m.model).join('\n') : '',
-            className: 'ai-settings-input ai-settings-textarea',
-            placeholder: '每行一个模型 ID', disabled: !!(existing && !existing.modelEditable),
-            attrs: {spellcheck: 'false'},
-        });
-        row('模型 ID 清单', modelsInput.element,
-            existing && !existing.modelEditable
-                ? '组内成员的模型清单由账号分组「' + (existing.groupName || '账号分组') + '」维护，此处只读。'
-                : '每行一个模型 ID；顺序即模型顺序。');
-        let dialog: {close: () => void} | null = null;
-        const cancel = createButton({label: '取消', onClick: () => dialog?.close()});
-        cancel.id = 'ai-account-cancel';
-        const save = createButton({
-            label: existing ? '保存' : '创建', variant: 'primary',
-            onClick: () => {
-                const name = String(nameInput.control.value || '').trim();
-                if (!name) { flash('账号名称不能为空', true); return; }
-                const modelEditable = !existing || existing.modelEditable;
-                const modelIds = modelEditable
-                    ? String(modelsInput.control.value || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-                    : [];
-                if (modelEditable && !modelIds.length) { flash('至少填写一个模型 ID', true); return; }
-                const input = {
-                    id: existing ? existing.id : undefined,
-                    name,
-                    provider: String(provider.control.value || 'openai'),
-                    baseURL: String(baseURL.control.value || '').trim(),
-                    apiKey: String(keyInput.control.value || ''),
-                    clearKey: !!(clearKey && clearKey.control.checked),
-                    modelIds: modelEditable ? modelIds : undefined,
-                };
-                const label = existing ? '编辑' : '创建';
-                void store.saveAccount(input).then(saved => {
-                    if (disposed) return;
-                    if (dialog) dialog.close();
-                    if (saved) flash('已' + label + '模型账号：' + name);
-                    else flash('模型账号未保存，修改仍保留在本窗口，可重试保存。', true);
-                    updateStatus();
-                    renderPane(activePane);
-                });
-            },
-        });
-        save.id = 'ai-account-save';
-        dialog = openModal(
-            {id: 'p5-settings-account-editor', mask: 'auto', tier: 'modal', initialFocus: nameInput.element},
-            {title: existing ? '编辑模型账号' : '新建模型账号', body, footer: [cancel, save]},
-        );
-    }
+    const accountEditor = createAIAccountEditor({
+        store,
+        flash,
+        enhanceSelect: deps.enhanceSelect,
+        onSaved: () => { if (!disposed) { updateStatus(); renderPane(activePane); } },
+        onChanged: () => { if (!disposed) { updateStatus(); renderPane(activePane); } },
+    });
 
-    function openDeleteGroupDialog(group: {id: string; name: string; memberCount: number}) {
-        const body = document.createElement('div');
-        body.className = 'set-desc';
-        body.textContent = '删除账号分组「' + group.name + '」？' + group.memberCount + ' 个成员账号不会删除，将变回独立账号并继承分组模型清单。';
-        let dialog: {close: () => void} | null = null;
-        const cancel = createButton({label: '取消', onClick: () => dialog?.close()});
-        cancel.id = 'ai-group-delete-cancel';
-        const ok = createButton({
-            label: '删除分组', variant: 'danger',
-            onClick: () => {
-                dialog?.close();
-                void store.deleteGroup(group.id).then(saved => {
-                    if (disposed) return;
-                    if (saved) {
-                        flash('已删除账号分组：' + group.name);
-                        updateStatus();
-                        renderPane(activePane);
-                    } else {
-                        flash('删除分组未保存，修改仍保留在本窗口内存，可重试保存。', true);
-                        updateStatus();
-                        renderPane(activePane);
-                    }
-                });
-            },
-        });
-        ok.id = 'ai-group-delete-ok';
-        dialog = openModal({id: 'p5-settings-group-delete-confirm', mask: 'auto', tier: 'modal'}, {title: '删除账号分组', body, footer: [cancel, ok]});
+    const modelListView = createAIModelListView({
+        store,
+        flash,
+        confirmAction,
+        openEditor: (accountId, opts) => openAccountEditor(accountId, opts),
+        openGroupEditor: groupId => openGroupEditor(groupId),
+        onChanged: () => { if (!disposed) { updateStatus(); renderPane(activePane); } },
+    });
+
+    function openAccountEditor(accountId: string | null, opts?: {groupId?: string}) {
+        accountEditor.open(accountId, opts);
     }
 
     function openGroupEditor(groupId: string | null) {
@@ -1125,100 +1002,9 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         renderModelSelect(byId<HTMLSelectElement>('ai-opt-helper-model'), v.helperModel);
         const host = document.getElementById('ai-model-list');
         if (host) {
-            host.innerHTML = '';
-            if (!v.accountSummaries.length) {
-                const empty = document.createElement('div');
-                empty.className = 'set-desc';
-                empty.id = 'ai-model-standalone-empty';
-                empty.textContent = '尚未配置账号；点击「新建模型账号」添加。';
-                host.appendChild(empty);
-            } else {
-                for (const acct of v.accountSummaries) {
-                    const card = document.createElement('div');
-                    card.className = 'set-card ai-model-standalone-card';
-                    card.dataset.accountId = acct.id;
-                    const row = document.createElement('div');
-                    row.className = 'set-row';
-                    const main = document.createElement('div');
-                    main.className = 'set-main';
-                    const title = document.createElement('div');
-                    title.className = 'set-title';
-                    title.textContent = acct.name;
-                    const desc = document.createElement('div');
-                    desc.className = 'set-desc';
-                    desc.textContent = acct.provider + (acct.groupName ? ' · 分组：' + acct.groupName : '') +
-                        ' · ' + acct.modelCount + ' 个模型 · API Key：' + (acct.hasApiKey ? '已配置（不显示）' : '未配置');
-                    main.append(title, desc);
-                    const control = document.createElement('div');
-                    control.className = 'set-control';
-                    const edit = createButton({label: '编辑', size: 'sm', onClick: () => openAccountEditor(acct.id)});
-                    edit.id = 'ai-model-edit-' + acct.id;
-                    edit.dataset.accountAction = 'edit';
-                    edit.dataset.accountId = acct.id;
-                    edit.dataset.testid = 'ai-model-edit';
-                    const del = createButton({label: '删除', size: 'sm', variant: 'danger', onClick: () => openDeleteAccountDialog(acct)});
-                    del.id = 'ai-model-delete-' + acct.id;
-                    del.dataset.accountAction = 'delete';
-                    del.dataset.accountId = acct.id;
-                    del.dataset.testid = 'ai-model-delete';
-                    control.append(edit, del);
-                    row.append(main, control);
-                    card.appendChild(row);
-                    host.appendChild(card);
-                }
-            }
-        }
-        const groups = store.accountGroups();
-        let groupsHost = document.getElementById('ai-model-groups-list');
-        if (!groupsHost && host) {
-            groupsHost = document.createElement('div');
-            groupsHost.id = 'ai-model-groups-list';
-            host.insertAdjacentElement('afterend', groupsHost);
-        }
-        if (groupsHost) {
-            groupsHost.innerHTML = '';
-            for (const group of groups) {
-                const card = document.createElement('div');
-                card.className = 'set-card ai-model-standalone-card ai-group-card';
-                card.dataset.groupId = group.id;
-                const row = document.createElement('div');
-                row.className = 'set-row';
-                const main = document.createElement('div');
-                main.className = 'set-main';
-                const title = document.createElement('div');
-                title.className = 'set-title';
-                title.textContent = group.name;
-                const desc = document.createElement('div');
-                desc.className = 'set-desc';
-                desc.textContent = (group.rotation ? '自动轮换分组' : '纯分类组')
-                    + ' · ' + group.memberCount + ' 个成员'
-                    + (group.currentMemberName ? ' · 当前成员：' + group.currentMemberName : '')
-                    + ' · ' + group.modelCount + ' 个模型';
-                main.append(title, desc);
-                const control = document.createElement('div');
-                control.className = 'set-control';
-                const edit = createButton({label: '编辑分组', size: 'sm', onClick: () => openGroupEditor(group.id)});
-                edit.id = 'ai-group-edit-' + group.id;
-                edit.dataset.groupAction = 'edit';
-                edit.dataset.groupId = group.id;
-                edit.dataset.testid = 'ai-group-edit';
-                const del = createButton({label: '删除分组', size: 'sm', variant: 'danger', onClick: () => openDeleteGroupDialog(group)});
-                del.id = 'ai-group-delete-' + group.id;
-                del.dataset.groupAction = 'delete';
-                del.dataset.groupId = group.id;
-                del.dataset.testid = 'ai-group-delete';
-                control.append(edit, del);
-                row.append(main, control);
-                card.appendChild(row);
-                groupsHost.appendChild(card);
-            }
-            if (!groups.length) {
-                const empty = document.createElement('div');
-                empty.className = 'set-desc';
-                empty.id = 'ai-model-groups-empty';
-                empty.textContent = '尚未创建账号分组；点击「新建账号分组」可将现有独立账号组成自动轮换分组。';
-                groupsHost.appendChild(empty);
-            }
+            const groupsHost = document.getElementById('ai-model-groups-list');
+            if (groupsHost) groupsHost.remove();
+            modelListView.render();
         }
         const groupBtn = byId<HTMLButtonElement>('ai-model-create-group');
         if (groupBtn) {
@@ -1429,7 +1215,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         const localTestResult = document.getElementById('ai-opt-local-test-result');
         if (localTestResult) localTestResult.textContent = '';
         const sandboxState = document.getElementById('ai-opt-sandbox-state');
-        if (sandboxState) sandboxState.textContent = '需主窗口沙箱能力，独立设置候选未开放检查 / 清除。';
+        if (sandboxState) sandboxState.textContent = '沙箱授权状态与清除请在来源编辑窗口中操作。';
         const localStatus = document.getElementById('ai-opt-local-status');
         if (localStatus) localStatus.textContent = '';
         void loadClassifierStatus();
@@ -1457,7 +1243,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             sessionBox.innerHTML = '';
             const note = document.createElement('div');
             note.className = 'ai-approved-empty';
-            note.textContent = '清除本会话授权将委托来源编辑窗口确认其当前目标会话与范围；设置窗不直接修改其他会话。';
+            note.textContent = '委托来源编辑窗口确认并清除其当前会话的命令授权；本窗不直接修改。';
             sessionBox.appendChild(note);
         }
         const sessionClear = byId<HTMLButtonElement>('ai-opt-perm-session-clear');
@@ -1476,7 +1262,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             if (!rulesBtn) continue;
             rulesBtn.disabled = false;
             delete rulesBtn.dataset.standaloneDisabled;
-            rulesBtn.dataset.tip = '委托来源编辑窗口现有权限编辑器与权威写入队列（固定目的地 project-rules-editor）；本窗不写规则文件。';
+            rulesBtn.dataset.tip = '委托来源编辑窗口的权限编辑器修改并保存规则；本窗不直接写规则文件。';
             rulesBtn.setAttribute('title', rulesBtn.dataset.tip);
         }
         const logBox = document.getElementById('ai-opt-perm-log');
@@ -1484,24 +1270,24 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             logBox.innerHTML = '';
             const note = document.createElement('div');
             note.className = 'ai-approved-empty';
-            note.textContent = '最近审批记录需会话运行态，独立设置候选不提供。';
+            note.textContent = '最近审批记录请在来源编辑窗口中查看。';
             logBox.appendChild(note);
         }
         const desktop = byId<HTMLInputElement>('ai-opt-default-desktop');
         if (desktop) {
             desktop.checked = v.defaultDesktopControl;
             desktop.disabled = true;
-            desktop.dataset.tip = '默认桌面控制需检查桌面控制组件安装状态，独立设置候选未接，已禁用。';
+            desktop.dataset.tip = '需先在「外部工具」页安装桌面控制组件；请到来源编辑窗口查看安装状态并开启。';
         }
     }
 
     function renderPane(pane: string) {
         if (disposed || !store.isLoaded()) return;
-        if (pane === 'ai') renderAiPane();
+        if (pane === 'ai' || pane === 'ai-runtime' || pane === 'ai-notify') renderAiPane();
         else if (pane === 'persona') renderPersonaPane();
-        else if (pane === 'context') renderContextPane();
+        else if (pane === 'context') { renderContextPane(); renderAiPane(); }
         else if (pane === 'models') renderModelsPane();
-        else if (pane === 'permissions') renderPermissionsPane();
+        else if (isPermissionsPane(pane)) renderPermissionsPane();
     }
 
     // ---------- 事件绑定（一次） ----------
@@ -1744,7 +1530,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
     async function open(pane: string) {
         if (disposed) return;
         activePane = AI_PANES.includes(pane) ? pane : 'ai';
-        applyDisabled(activePane);
+        applyDisabled();
         bindAll();
         ensureBanner();
         updateStatus();

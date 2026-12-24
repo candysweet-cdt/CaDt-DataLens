@@ -2,9 +2,9 @@ package windowreg
 
 import "testing"
 
-func TestSettingsBootRouteDefaultsToStandalone(t *testing.T) {
-	if settingsBootRoute != "standalone" || !UseStandaloneSettingsEntry() || SettingsBootURL() != "/settings-standalone.html" {
-		t.Fatalf("默认必须使用独立设置窗：route=%q standalone=%v url=%q",
+func TestSettingsBootRouteDefaultsToLegacy(t *testing.T) {
+	if settingsBootRoute != "legacy" || UseStandaloneSettingsEntry() || SettingsBootURL() != "/settings.html" {
+		t.Fatalf("默认必须走完整设置入口（/settings.html）：route=%q standalone=%v url=%q",
 			settingsBootRoute, UseStandaloneSettingsEntry(), SettingsBootURL())
 	}
 }
