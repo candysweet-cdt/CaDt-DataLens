@@ -45,6 +45,8 @@ export type ConfigWriterDeps = {
         syncPluginAccounts: () => void;
         /** 配置被整体替换后的回调。 */
         onReplaced: () => void;
+        /** 磁盘写入成功（比较-交换成功 / 合并重试成功 / sealed 留档后写入）：多窗口配置同步的广播点。 */
+        onSaved?: () => void;
     };
     /** 当前工作区键（活引用：跟随活动会话）。 */
     workspaceKey: () => string;
@@ -138,6 +140,14 @@ export function createAIConfigWriter(deps: ConfigWriterDeps) {
         return true;
     }
 
+    // 写盘成功后通知宿主（多窗口配置同步：其它窗口据此重读、对齐 CAS 基线，避免后续写入
+    // 基于旧基线触发「另一窗口修改」合并提示）。回调异常不影响写盘结果。
+    function notifySaved() {
+        try {
+            if (typeof deps.hooks.onSaved === 'function') deps.hooks.onSaved();
+        } catch (e) { /* 忽略原因：广播失败只是别的窗口晚一步重读，本窗口写盘已成功 */ }
+    }
+
     // 写盘（带比较-交换）。base = 磁盘原始明文：磁盘已变时先合并，再用磁盘最新值作基线
     // 重试一次；仍冲突就只留在内存，等下一次动作再写（不无限重试，避免活锁）。
     function writeWithCas(text: string, forSaveSnapshot: any) {
@@ -145,6 +155,7 @@ export function createAIConfigWriter(deps: ConfigWriterDeps) {
             lastText = currentText;
             lastDiskText = currentText;
             snapshot = nextSnapshot;
+            notifySaved();
         };
         if (!backend.AIConfigWriteIfUnchanged) {
             // 旧后端 / 未更新的 dev mock 没有比较-交换：退回整份覆盖（与升级前完全一致）。
@@ -218,6 +229,7 @@ export function createAIConfigWriter(deps: ConfigWriterDeps) {
                     .then(() => (backend.AIConfigBackupSealed ? backend.AIConfigBackupSealed() : ''))
                     .then(() => backend.AIConfigWrite(text))
                     .then(() => {
+                        notifySaved();
                         attempts.settleSuccess(attempt);
                         resolve(true);
                     }, (e: any) => {

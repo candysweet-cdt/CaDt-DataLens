@@ -55,8 +55,8 @@ export type AIConfigBoot = {
     /** 首次读盘（只跑一次，由 whenReady 兜住）。 */
     bootstrap: () => Promise<any>;
     whenReady: () => Promise<any>;
-    /** 打开面板 / 窗口重聚焦时的热重读（4 道闸 + meta 比较）。 */
-    reload: () => Promise<void>;
+    /** 打开面板 / 窗口重聚焦时的热重读（4 道闸 + meta 比较）；force 绕过 2s 新鲜节流（跨窗同步事件用）。 */
+    reload: (opts?: {force?: boolean}) => Promise<void>;
 };
 
 export function createAIConfigBoot(deps: AIConfigBootDeps): AIConfigBoot {
@@ -141,13 +141,13 @@ export function createAIConfigBoot(deps: AIConfigBootDeps): AIConfigBoot {
         return ready;
     }
 
-    async function reload(): Promise<void> {
+    async function reload(opts?: {force?: boolean}): Promise<void> {
         const writer = deps.writer;
         const myReadSeq = writer.beginRead();
         await whenReady();
         if (!writer.isReadCurrent(myReadSeq)) return;
         if (!writer.useDisk()) return;
-        if (writer.isFresh(2000)) return;
+        if (!(opts && opts.force) && writer.isFresh(2000)) return;
         // 已有本地写盘时先等它排空，避免读到尚未落盘的新会话。等待期间又产生保存则
         // 整次重读放弃：下一次打开 / 聚焦会按最新内存再读，不能拿旧磁盘快照回滚。
         const mutationBeforeDrain = writer.mutationVersion();

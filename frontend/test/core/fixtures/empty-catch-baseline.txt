@@ -121,7 +121,7 @@ shell/actions/app-action-misc.ts 2
 shell/actions/app-action-plugin-agent.ts 2
 shell/actions/app-actions.ts 2
 shell/ai-panel-deps.ts 3
-shell/ai-panel-events.ts 9
+shell/ai-panel-events.ts 7
 shell/cursor-themes.ts 1
 shell/drop/file-drop-highlight.ts 1
 shell/drop/internal-drop.ts 1

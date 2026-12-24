@@ -124,6 +124,10 @@ export interface AIPanelHost {
     showBranchMenu: any;
     setDragCursor: any;
     settings: any;
+    /** 独立设置窗入口：AI 面板只启动设置域，不接管工作区配置（绑定仅主窗口可用）。 */
+    settingsEntry?: boolean;
+    /** 本窗口名（跨窗口事件里标识发出方；mock/无窗口名时为 null）。 */
+    windowName?: string | null;
     settingsUI: any;
     switchRootLight: any;
     terminalHostApi: any;
@@ -156,6 +160,11 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         backend: host.backend, pickFolder, open: path => host.openFolderSmart(path),
         currentRoot: () => host.currentRoot(), boundRoot: () => host.isMultiWorkspace() ? null : host.wsSvc.folder,
         flash: host.flash,
+        // 设置窗（只启动设置域）与 AI 浮窗都不是工作区配置的归属窗口：工作区配置绑定只对
+        // 主窗口（含多编辑窗口）开放，非编辑器窗口不订阅、不预取，避免误弹「工作区配置不可用」。
+        canManage: () => !host.settingsEntry &&
+            !(typeof window !== 'undefined' && (window as any).__aiFloatWindow) &&
+            !(typeof document !== 'undefined' && document.body?.classList?.contains('ai-float-window')),
     });
     const panelEl = host.els.aiPanel || document.getElementById('ai-panel');
     if (!panelEl) return null;
@@ -184,6 +193,7 @@ export function buildAIPanelDeps(host: AIPanelHost) {
             if (host.rt && typeof host.rt.EventsEmit === 'function') host.rt.EventsEmit(name, payload);
         },
         panel: panelEl,
+        windowName: host.windowName || '',
         dockParent: document.getElementById('top-row'),
         overlayParent: document.getElementById('main-pane'),
         // 停靠分栏连续挤压收起：收编辑区那一侧要落 manual 记账（tier 分层：editor 域能力

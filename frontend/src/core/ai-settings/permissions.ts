@@ -31,7 +31,8 @@ export function normalizeTurnReviewPolicy(raw: unknown): ReviewPolicy {
     const quota = (v: unknown, lo: number, hi: number, fallback: number) =>
         typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.floor(v))) : fallback;
     return {
-        capture: rec.capture === true,
+        // 轮次改动审阅默认开启（作者 2026-12-23）：缺省 / 旧配置都按开处理，只有显式关闭才停采集
+        capture: rec.capture !== false,
         history,
         maxTurns: quota(rec.maxTurns, 1, 500, 100),
         days: quota(rec.days, 1, 365, history ? 30 : 7),

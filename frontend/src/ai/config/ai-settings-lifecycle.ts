@@ -30,6 +30,8 @@ export type AISettingsLifecycleDeps = {
         syncCatalog: () => Promise<unknown>;
         loadImagePolicy: () => Promise<unknown>;
         onSaved: () => void;
+        /** 磁盘写入成功（跨窗口配置同步广播）；可选，旧调用点不传时静默。 */
+        onPersisted?: () => void;
     };
     window: {events: EventTarget; floating: boolean; anyStreaming: () => boolean};
 };
@@ -81,6 +83,9 @@ export function createAISettingsLifecycle(deps: AISettingsLifecycleDeps) {
         hooks: {
             syncPluginAccounts: () => syncPluginAIAccounts(),
             onReplaced: () => applyLoadedAIConfig(),
+            onSaved: () => {
+                if (typeof deps.effects.onPersisted === 'function') deps.effects.onPersisted();
+            },
         },
         workspaceKey: sessions.workspaceKey,
     });

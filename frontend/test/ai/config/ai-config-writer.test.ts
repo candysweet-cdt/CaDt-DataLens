@@ -8,7 +8,7 @@ import {settleSettingsForClose} from '../../../src/core/settings/close-settlemen
 
 function makeWriter(overrides: any = {}) {
     const opts = overrides || {};
-    const log = {writes: [], backups: 0, mirrors: [], merged: 0, replaced: [], notes: [], flashes: []};
+    const log = {writes: [], backups: 0, mirrors: [], merged: 0, replaced: [], notes: [], flashes: [], saved: 0};
     let config = opts.config || {activeProfileId: 'a', profiles: [{id: 'a', pluginAI: false}]};
     // 依赖倒置后 deps 是嵌套端口（store / config / ui / hooks）。测试仍按搬家前的平铺键书写，
     // 这里翻译一次，避免逐个改断言里的调用点。
@@ -64,6 +64,7 @@ function makeWriter(overrides: any = {}) {
         hooks: {
             syncPluginAccounts: flat.syncPluginAccounts,
             onReplaced: flat.onReplaced,
+            onSaved: () => { log.saved += 1; },
         },
         workspaceKey: flat.workspaceKey,
     });
@@ -91,6 +92,23 @@ test('内容没变不重复写盘；镜像每次都写且已去密钥', async ()
     assert.equal(log.writes.length, 1, '同内容只写一次');
     assert.equal(log.mirrors.length, 2, '镜像每次保存都刷新（回退路径要最新的）');
     assert.ok(log.mirrors.every((m) => m.startsWith('REDACTED(')), '镜像必须去密钥');
+});
+
+test('写盘成功后回调 hooks.onSaved（跨窗口配置同步广播点）：未加载未变不回调', async () => {
+    const {writer, log, getConfig} = makeWriter();
+    writer.save();
+    await writer.waitForWrites();
+    assert.equal(log.saved, 0, '未加载完不写盘，也就不广播');
+    writer.markLoaded();
+    const cfg = getConfig();
+    writer.noteLoaded(cfg, '{}');
+    writer.save();
+    await writer.waitForWrites();
+    assert.equal(log.saved, 0, '内容没变不写盘，不广播');
+    cfg.activeProfileId = 'b';
+    writer.save();
+    await writer.waitForWrites();
+    assert.equal(log.saved, 1, '写盘成功广播一次');
 });
 
 test('比较-交换冲突：合并后按磁盘最新值重试一次', async () => {

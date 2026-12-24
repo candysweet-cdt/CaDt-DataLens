@@ -36,17 +36,18 @@ test('save transport failure does not downgrade to a second write; explicit no a
     bridge.AITurnReviewSave = async () => ({attempted:false});
     assert.equal(await controller.save(tool, info, () => true), undefined);
 });
-test('capture is opt-in, defaults to latest when enabled, and bounds optional history', async () => {
-    assert.deepEqual(normalizeTurnReviewPolicy({}), {capture:false,history:false,maxTurns:100,days:7});
+test('capture defaults on, can be explicitly turned off, defaults to latest and bounds optional history', async () => {
+    assert.deepEqual(normalizeTurnReviewPolicy({}), {capture:true,history:false,maxTurns:100,days:7});
+    assert.deepEqual(normalizeTurnReviewPolicy({capture:false}), {capture:false,history:false,maxTurns:100,days:7});
     assert.deepEqual(normalizeTurnReviewPolicy({capture:true}), {capture:true,history:false,maxTurns:100,days:7});
-    assert.deepEqual(normalizeTurnReviewPolicy({history:true}), {capture:false,history:true,maxTurns:100,days:30});
+    assert.deepEqual(normalizeTurnReviewPolicy({history:true}), {capture:true,history:true,maxTurns:100,days:30});
     assert.deepEqual(normalizeTurnReviewPolicy({capture:true,history:true,maxTurns:5,days:12}), {capture:true,history:true,maxTurns:5,days:12});
     let calls=0;
     const c=createTurnReview({
         AITurnReviewBegin:async()=> {calls++; return 'token';},
         AITurnReviewSave:async()=> {calls++; return {attempted:true,saved:{ok:true}};},
         AITurnReviewSeal:async()=> {calls++; return {status:'ready',turn:'turn'};},
-    }, ()=> ({}), ()=> 'abcdefghijklmnop');
+    }, ()=> ({capture:false}), ()=> 'abcdefghijklmnop');
     const run={sessionId:'fixture'}, tool={};
     c.bind(run,tool,run.sessionId,'workspace','edit_file');
     assert.equal(await c.save(tool, info, ()=>true),undefined);

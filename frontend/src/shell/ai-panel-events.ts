@@ -12,6 +12,8 @@ export interface AIPanelEventsDeps {
     appEvents: any;
     /** Wails runtime；浏览器 mock 下为 null，此时不订阅任何 app 事件。 */
     rt: any;
+    /** 本窗口名（跨窗口 AI 配置同步事件用来跳过自己发出的那条）。 */
+    windowName?: string | null;
     getAiPanel: () => any;
     getAiGroupRuntime: () => any;
     getDocs: () => any[];
@@ -30,6 +32,13 @@ export function deliverAIStream(panel: StreamReceiver | null, group: StreamRecei
     name: string, payload: unknown) {
     try { panel?.handleEvent(name, payload); }
     finally { group?.handleEvent(name, payload); }
+}
+
+// MCP 快照投递：面板渲染失败不能连带跳过外部工具面板刷新（两者是独立视图）。
+function deliverMcpSnapshot(panel: any, snapshot: unknown): void {
+    if (!panel || typeof panel.handleMcpEvent !== 'function') return;
+    // 忽略原因：面板渲染失败只影响本次快照显示，Go 侧世代事件会再推全量快照
+    try { panel.handleMcpEvent(snapshot); } catch (e) {}
 }
 
 // 会话运行时才需要的事件：流、定时任务、计时器、会话级桌面授权。独立设置窗不订这一组
@@ -114,19 +123,26 @@ export function subscribeAIPanelEvents(deps: AIPanelEventsDeps, options?: {runti
         if (mavenUi) mavenUi.revalidate(); // Maven 图标随设置重算
     });
 
+    // 跨窗口 AI 配置同步：任一窗口写盘成功（ai-config.json）后广播事件名（不带内容，payload.origin
+    // 是写出窗口名）。本窗口据此强制重读配置并刷新设置页，对齐内存配置与 CAS 基线——否则本窗下次
+    // 保存会基于旧基线撞上磁盘变更，弹「AI 配置已在另一窗口修改」并重复合并提示。
+    deps.appEvents.onApp('ai-config-changed', (payload: any) => {
+        const origin = payload && payload.origin;
+        if (origin && deps.windowName && origin === deps.windowName) return;
+        const panel = deps.getAiPanel();
+        if (panel && typeof panel.reloadConfigFromDisk === 'function') {
+            // 忽略原因：重读失败只影响本窗配置新鲜度，下次写盘前还会再读
+            try { void Promise.resolve(panel.reloadConfigFromDisk(true)).catch(() => {}); } catch (e) {}
+        }
+    });
+
     // MCP 客户端：Go 侧世代/状态事件都推全量快照，面板整表替换
     deps.appEvents.onApp('mcp-tools-changed', (snapshot: any) => {
-        const panel = deps.getAiPanel();
-        if (panel && typeof panel.handleMcpEvent === 'function') {
-            try { panel.handleMcpEvent(snapshot); } catch (e) {}
-        }
+        deliverMcpSnapshot(deps.getAiPanel(), snapshot);
         deps.refreshExternalToolsPaneIfVisible();
     });
     deps.appEvents.onApp('mcp-status-changed', (snapshot: any) => {
-        const panel = deps.getAiPanel();
-        if (panel && typeof panel.handleMcpEvent === 'function') {
-            try { panel.handleMcpEvent(snapshot); } catch (e) {}
-        }
+        deliverMcpSnapshot(deps.getAiPanel(), snapshot);
         deps.refreshExternalToolsPaneIfVisible();
     });
 }
