@@ -3,14 +3,16 @@
 // sessions 为重赋值 let 且模块内只读，经 getSessions() 访问。
 import {el as domEl} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {createInput, createSelect, createTextarea, IconButton} from '../../core/ui/public.ts';
+import {createButton, createInput, createSegmentedControl, createSelect, createTextarea, IconButton} from '../../core/ui/public.ts';
 import {pageHeader, commandBar, filterChips, statusBadge, stateBlock, relativeTime, copyButton} from '../../core/ui-kit.ts';
 import {describeAISchedule, aiFormatLocalMs, aiClampInt, aiTextOf} from '../core/ai-constants.ts';
 import {kvGet, kvSet} from '../../core/kv-store.ts';
 import {schedFireKey} from '../../core/storage-keys.ts';
-import {normalizeScheduleScope, scheduleScopeOptions, resolveScheduleScope, resolveOnceAt, splitOnceAt} from './ai-schedule-scope.ts';
-import {sessionFilterHit} from '../session/ai-session-list.ts';
+import {normalizeScheduleScope, resolveScheduleScope, resolveOnceAt, splitOnceAt} from './ai-schedule-scope.ts';
 import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.ts';
+import {
+    buildTargetChoices, buildScopeChoices, previewOnce, previewInterval, previewCron, buildScheduleSummary,
+} from './ai-schedule-plan.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIAppConfig, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
@@ -111,6 +113,22 @@ export type AIScheduleDeps = {
     /** 开关 chips 弹层（kind 由本模块固定为 'schedules'）。 */
     togglePop: (chip: unknown) => void;
 };
+
+// 会话 id 形如 session-<随机串>：直接截前 8 位只剩「session-」前缀（无辨识度），
+// 表格与下拉统一跳过前缀后取前 8 位；完整 id 仍留在 tooltip / 复制内容里。
+function shortSessionId(id: string): string {
+    const body = String(id || '').replace(/^session-/, '');
+    return body.slice(0, 8);
+}
+
+// 表格「下次触发」列 116px，装不下含秒的完整时间（2026-12-26 05:56:00 会被截成 05:5…）：
+// 同年显示 MM-DD HH:mm，跨年保留年份；悬停 tooltip 给秒级完整时间。
+function shortNextRun(ms: any): string {
+    const full = aiFormatLocalMs(ms);
+    if (full === '—') return '—';
+    const yearPrefix = String(new Date().getFullYear()) + '-';
+    return full.startsWith(yearPrefix) ? full.slice(yearPrefix.length) : full;
+}
 
 export function createAISchedule(ctx: AIScheduleDeps) {
     const opt = ctx.opt;
@@ -245,18 +263,20 @@ export function createAISchedule(ctx: AIScheduleDeps) {
             ? (sessionTitleById(s.sessionId) || '（未命名会话）')
             : '每次新建';
         const status = statusBadge(s.enabled ? '启用' : '停用', s.enabled ? 'success' : 'neutral');
-        const nextText = s.nextRunAt ? relativeTime(s.nextRunAt) : '—';
+        const nextText = s.nextRunAt ? shortNextRun(s.nextRunAt) : '—';
+        // 未来时间的 relativeTime 返回秒级完整时间（如 2026-12-26 05:56:00），正好当 tooltip
+        const nextTip = s.nextRunAt ? relativeTime(s.nextRunAt) : '—';
         const cells = [
-            {cls: 'ap-sched-name', text: s.name},
-            {cls: 'ap-sched-kind', text: kindLabel + ' · ' + describeAISchedule(s).replace(/^[^·]+·\s*/, '')},
-            {cls: 'ap-sched-next', text: nextText},
-            {cls: 'ap-sched-target', text: target},
+            {cls: 'ap-sched-name', text: s.name, tip: ''},
+            {cls: 'ap-sched-kind', text: kindLabel + ' · ' + describeAISchedule(s).replace(/^[^·]+·\s*/, ''), tip: ''},
+            {cls: 'ap-sched-next', text: nextText, tip: nextTip},
+            {cls: 'ap-sched-target', text: target, tip: ''},
         ];
         for (const c of cells) {
             const el = document.createElement('span');
             el.className = c.cls;
             el.textContent = c.text;
-            el.dataset.tip = c.text;
+            el.dataset.tip = c.tip || c.text;
             row.appendChild(el);
         }
         // 会话 ID 单独一列：整格可点复制完整 id（复用 ui-kit 的 copyButton）。
@@ -264,7 +284,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
         sidCell.className = 'ap-sched-sid';
         if (s.sessionId) {
             sidCell.appendChild(copyButton(() => s.sessionId, {
-                flash, tip: '复制会话 ID', label: s.sessionId.slice(0, 8),
+                flash, tip: '复制会话 ID', label: shortSessionId(s.sessionId),
             }));
             sidCell.dataset.tip = s.sessionId;
         } else {
@@ -644,258 +664,363 @@ export function createAISchedule(ctx: AIScheduleDeps) {
     function openScheduleEditor(existing: any, opts?: any) {
         if (!el.dialog || !backend.AIScheduleCreate) return;
         const isEdit = !!existing;
-        // 保留宽返回类型：本函数里的用法依赖 .value/.type/.firstChild 的既有宽松口径
-        const node: (tag: any, cls?: any) => any = domEl;
-        const row = (labelText: any, control: any) => {
-            const r = node('div', 'ai-sched-field');
-            const label = node('label');
-            label.textContent = labelText;
-            r.append(label, control);
-            return r;
-        };
-        // 表单控件一律走 core/form-controls.js（修复存量裸控件违规）。
-        // 两栏布局：左「做什么」（名称/指令），右「何时·以什么身份·对谁」（时间/权限/会话/模型）。
-        const nameCtl = createInput({className: 'dlg-input ai-settings-input', placeholder: '省略则取指令前 30 字'});
-        const kindCtl = createSelect({
-            options: [
-                {value: 'once', label: '单次'},
-                {value: 'interval', label: '间隔'},
-                {value: 'cron', label: 'cron'},
-            ],
-        });
-        const valueCtl = createInput({className: 'dlg-input ai-settings-input'});
-        const promptCtl = createTextarea({
-            className: 'dlg-input ai-settings-input', rows: 5,
-            placeholder: '到点注入给 AI 的指令，例如：检查构建进度并汇报',
-        });
-        // once 的两种输入：倒计时（分钟数） / 日期时间（datetime-local）
-        const onceModeCtl = createSelect({
-            options: [
-                {value: 'countdown', label: '倒计时'},
-                {value: 'datetime', label: '日期时间'},
-            ],
-        });
-        const countdownCtl = createInput({type: 'number', className: 'dlg-input ai-settings-input', min: 1, placeholder: '30'});
-        // 自绘日期时间控件（fields 参数决定粒度；支持手输 + 日历选择）
-        const dtPicker = createDateTimePicker({fields: FIELDS_DATETIME, placeholder: 'YYYY-MM-DD HH:mm'});
-        const datetimeCtl = dtPicker.createTrigger({});
-        const valueLabel = node('label');
-        const countdownRow = node('div', 'ai-sched-field');
-        countdownRow.append(node('span'), countdownCtl.element); // 标签由 syncKind 动态填
-        const datetimeRow = node('div', 'ai-sched-field');
-        datetimeRow.append(node('span'), datetimeCtl.element);
-        const valueRow = node('div', 'ai-sched-field');
-        valueRow.append(valueLabel, valueCtl.element); // interval / cron 用
-
-        // 权限档：选项按上限裁剪（上限 = max(目标会话, 创建时所在会话)）
-        const scopeCtl = createSelect({options: []});
-        const fillScopeOptions = () => {
-            const bound = !!targetSel.value;
-            const targetSession = getSessions().find((s: any) => s.id === targetSel.value);
-            const targetScope = bound ? currentScopeOf(targetSession) : '';
-            const creatorScope = currentScopeOf(currentSession());
-            const allowed = scheduleScopeOptions(targetScope, creatorScope, bound);
-            const labels = {inherit: '继承（默认）', read: 'read（只读）', edit: 'edit（每次询问）', auto: 'auto（自动审批）', full: 'full（完全权限）'};
-            scopeCtl.control.textContent = '';
-            for (const s of allowed) {
-                const o = node('option');
-                o.value = s;
-                o.textContent = (labels as Record<string, any>)[s] || s;
-                scopeCtl.control.appendChild(o);
-            }
-        };
-
-        // 目标会话：默认当前会话；可搜索标题 / id；每次新建会话固定为首项
-        const targetCtl = createSelect({});
-        const targetSel = targetCtl.control;
-        const searchCtl = createInput({className: 'dlg-input ai-settings-input', placeholder: '搜索标题或会话 id…'});
-        const fillTargetOptions = () => {
-            const q = String(searchCtl.control.value || '').trim();
-            targetSel.textContent = '';
-            const fresh = node('option');
-            fresh.value = '';
-            fresh.textContent = '每次新建会话';
-            targetSel.appendChild(fresh);
-            const recent = getSessions().slice()
-                .filter((s: any) => !q || sessionFilterHit(s, q))
-                .sort((a: any, b: any) => sessionActivity(b) - sessionActivity(a))
-                .slice(0, q ? 50 : 30);
-            for (const s of recent) {
-                const opt = node('option');
-                opt.value = s.id;
-                opt.textContent = '唤醒会话：' + (s.title || '新会话') + ' · ' + s.id.slice(0, 8) + (s.archivedAt ? '（已归档）' : '');
-                targetSel.appendChild(opt);
-            }
-        };
-        searchCtl.control.addEventListener('input', () => {
-            const before = targetSel.value;
-            fillTargetOptions();
-            if ([...targetSel.options].some((o) => o.value === before)) targetSel.value = before;
-            fillScopeOptions();
-        });
-        targetSel.addEventListener('change', fillScopeOptions);
-        fillTargetOptions();
-
-        const maxRunsCtl = createInput({type: 'number', className: 'dlg-input ai-settings-input', min: 0, placeholder: '0 = 不限'});
-        const modelCtl = createSelect({options: modelChoices()});
-
-        const syncKind = () => {
-            const v = kindCtl.control.value;
-            const once = v === 'once';
-            onceModeCtl.element.classList.toggle('hidden', !once);
-            countdownRow.classList.toggle('hidden', !once || onceModeCtl.control.value !== 'countdown');
-            datetimeRow.classList.toggle('hidden', !once || onceModeCtl.control.value !== 'datetime');
-            valueRow.classList.toggle('hidden', once);
-            if (once) {
-                // 提示文字放 label，布局本身解释「填什么」
-                countdownRow.firstChild.textContent = '分钟后触发';
-                datetimeRow.firstChild.textContent = '触发时刻';
-            } else if (v === 'interval') {
-                valueLabel.textContent = '间隔（分钟，1–525600）';
-                valueCtl.control.placeholder = '如 10 = 每 10 分钟';
-            } else {
-                valueLabel.textContent = 'cron（分 时 日 月 周）';
-                valueCtl.control.placeholder = '如 0 9 * * 1-5';
-            }
-        };
-        kindCtl.control.addEventListener('change', syncKind);
-        onceModeCtl.control.addEventListener('change', syncKind);
-        syncKind();
-
-        // 回填
-        let initialOnce = {mode: 'countdown', minutes: 30, datetime: ''};
-        if (isEdit) {
-            nameCtl.control.value = existing.name || '';
-            kindCtl.control.value = existing.kind || 'once';
-            if (existing.kind === 'interval') valueCtl.control.value = String(existing.intervalMinutes || '');
-            else if (existing.kind === 'cron') valueCtl.control.value = existing.cron || '';
-            else {
-                initialOnce = splitOnceAt(existing.at || (existing.nextRunAt ? new Date(existing.nextRunAt).toISOString() : ''));
-                onceModeCtl.control.value = initialOnce.mode;
-                countdownCtl.control.value = String(initialOnce.minutes);
-                datetimeCtl.control.value = initialOnce.datetime;
-            }
-            promptCtl.control.value = existing.prompt || '';
-            maxRunsCtl.control.value = String(existing.maxRuns || 0);
-            const ref = (existing.profileId && existing.modelId) ? existing.profileId + '|' + existing.modelId : '';
-            if (ref && [...modelCtl.control.options].some((o) => o.value === ref)) modelCtl.control.value = ref;
-        } else {
-            // 新建默认权限档取设置值（绑定会话则继承）
-            const def = normalizeScheduleScope(getConfig().defaultScope);
-            countdownCtl.control.value = '30';
-        }
-        syncKind();
-
-        // 目标会话预选：编辑 = 已绑定会话；新建 = 当前会话；不在列表时补 option 兜底
-        // 一次取值再判空：连写两次 currentSession() TS 无法跨调用收窄
+        const creatorScope = currentScopeOf(currentSession());
         const curSession = currentSession();
         const preselectId = isEdit ? (existing.sessionId || '') : (curSession ? curSession.id : '');
-        if (preselectId && ![...targetSel.options].some((o) => o.value === preselectId)) {
-            const opt = node('option');
-            opt.value = preselectId;
-            opt.textContent = '唤醒会话：' + (sessionTitleById(preselectId) || preselectId.slice(0, 8)) + ' · ' + preselectId.slice(0, 8);
-            targetSel.appendChild(opt);
-        }
-        if (preselectId) targetSel.value = preselectId;
-        fillScopeOptions();
-        if (isEdit) {
-            const sc = normalizeScheduleScope(existing.scope);
-            if ([...scopeCtl.control.options].some((o) => o.value === sc)) scopeCtl.control.value = sc;
-        } else {
-            // 新建默认：绑定会话=inherit；每次新建=设置默认档（若不在上限内则 inherit）
-            const def = normalizeScheduleScope(getConfig().defaultScope);
-            const wanted = targetSel.value ? 'inherit' : def;
-            if ([...scopeCtl.control.options].some((o) => o.value === wanted)) scopeCtl.control.value = wanted;
+        const initialOnce = isEdit && (existing.kind || 'once') === 'once'
+            ? splitOnceAt(existing.at || (existing.nextRunAt ? new Date(existing.nextRunAt).toISOString() : ''))
+            : {mode: 'countdown', minutes: 30, datetime: ''};
+        const initialScope = isEdit
+            ? normalizeScheduleScope(existing.scope)
+            : (preselectId ? 'inherit' : normalizeScheduleScope(getConfig().defaultScope));
+
+        // 表单控件一律走公共工厂；类型与单次方式用分段选择，三个执行环境下拉走 createSelect。
+        // 下拉不传 dlg-input 外观类（避免外层 wrap 叠出双层边框）。
+        const nameCtl = createInput({className: 'dlg-input ai-settings-input', placeholder: '省略则取指令前 30 字', attrs: {'aria-label': '任务名称'}});
+        const promptCtl = createTextarea({className: 'dlg-input ai-settings-input ai-sched-prompt-input', rows: 8, placeholder: '到点注入给 AI 的指令，例如：检查构建进度并汇报', attrs: {'aria-label': '触发指令'}});
+        const kindSeg = createSegmentedControl([
+            {value: 'once', label: '单次', icon: 'clock'},
+            {value: 'interval', label: '间隔', icon: 'refresh'},
+            {value: 'cron', label: 'Cron', icon: 'calendar'},
+        ], {value: isEdit ? (existing.kind || 'once') : 'once', block: true, semantics: 'radio', ariaLabel: '任务类型', onChange: () => refreshView()});
+        const onceModeSeg = createSegmentedControl([
+            {value: 'countdown', label: '倒计时'},
+            {value: 'datetime', label: '日期时间'},
+        ], {value: initialOnce.mode, size: 'sm', semantics: 'radio', ariaLabel: '单次触发方式', onChange: () => refreshView()});
+
+        const countdownCtl = createInput({type: 'number', className: 'dlg-input ai-settings-input', min: 1, placeholder: '30', attrs: {'aria-label': '倒计时分钟数'}});
+        const dtPicker = createDateTimePicker({fields: FIELDS_DATETIME, placeholder: 'YYYY-MM-DD HH:mm'});
+        const datetimeCtl = dtPicker.createTrigger({ariaLabel: '触发时刻'});
+        const intervalCtl = createInput({type: 'number', className: 'dlg-input ai-settings-input', min: 1, max: 525600, placeholder: '如 30', attrs: {'aria-label': '循环间隔分钟数'}});
+        const cronCtl = createInput({className: 'dlg-input ai-settings-input ai-sched-cron-input', placeholder: '分 时 日 月 周，如 0 9 * * 1-5', spellcheck: false, attrs: {'aria-label': 'Cron 表达式'}});
+        const targetCtl = createSelect({searchable: true, searchPlaceholder: '搜索会话标题或 ID…', attrs: {'data-search-scope': 'extended', 'aria-label': '目标会话'}});
+        const scopeCtl = createSelect({attrs: {'aria-label': '权限档'}});
+        const modelCtl = createSelect({options: modelChoices(), attrs: {'aria-label': '模型'}});
+        const maxRunsCtl = createInput({type: 'number', className: 'dlg-input ai-settings-input', min: 0, placeholder: '0 = 不限', attrs: {'aria-label': '最多触发次数'}});
+        const targetSel = targetCtl.control;
+
+        const ed: any = {
+            isEdit, nameCtl, promptCtl, kindSeg, onceModeSeg,
+            countdownCtl, datetimeCtl, intervalCtl, cronCtl,
+            targetCtl, scopeCtl, modelCtl, maxRunsCtl, targetSel,
+            cancel: closeAIDialog, refreshView: () => refreshView(),
+            submit: () => submitScheduleEditor(ed, {existing, backend, flash, getConfig, closeAIDialog, confirmFullPermission, onDone: () => renderScheduleSettings()}),
+        };
+        const shell = buildScheduleEditorShell(ed);
+
+        function refreshScope(desired?: string) {
+            const bound = !!targetSel.value;
+            const targetSession = bound ? getSessions().find((s: any) => s.id === targetSel.value) : null;
+            const targetScope = bound && targetSession ? currentScopeOf(targetSession) : '';
+            const cur = desired != null ? desired : String(scopeCtl.control.value || 'inherit');
+            const built = buildScopeChoices({targetScope, creatorScope, bound, current: cur});
+            scopeCtl.setOptions(built.options, built.value);
+            ed.scopeWarnEl.hidden = built.value !== 'full';
         }
 
-        const cancelBtn = node('button', 'dlg-btn');
-        cancelBtn.type = 'button';
-        cancelBtn.textContent = '取消';
-        cancelBtn.addEventListener('click', closeAIDialog);
-        const save = node('button', 'dlg-btn primary');
-        save.type = 'button';
-        save.textContent = isEdit ? '保存' : '创建';
-        save.addEventListener('click', () => {
-            const input: any = {
-                name: nameCtl.control.value.trim(),
-                kind: kindCtl.control.value,
-                prompt: promptCtl.control.value.trim(),
-                sessionId: targetSel.value,
-                scope: scopeCtl.control.value,
-                maxRuns: aiClampInt(maxRunsCtl.control.value, 0, 1000000, 0),
-            };
-            const commit = () => {
-                const call = isEdit
-                    ? backend.AIScheduleUpdate(existing.id, input)
-                    : backend.AIScheduleCreate(input);
-                Promise.resolve(call).then(() => {
-                    closeAIDialog();
-                    renderScheduleSettings();
-                    flash((isEdit ? '已保存定时任务：' : '已创建定时任务：') + (input.name || '（未命名）'));
-                }).catch((e: any) => flash('保存失败：' + ((e && e.message) || e), true));
-            };
-            const v = valueCtl.control.value.trim();
-            if (input.kind === 'once') {
-                const parsed = resolveOnceAt({
-                    mode: onceModeCtl.control.value as 'countdown' | 'datetime',
-                    minutes: Number(countdownCtl.control.value),
-                    datetime: datetimeCtl.control.value,
-                });
-                if (!parsed.ok) { flash(parsed.error, true); return; }
-                input.at = parsed.at;
-            } else if (input.kind === 'interval') {
-                input.intervalMinutes = aiClampInt(v, 0, 525600, 0);
-                if (input.intervalMinutes <= 0) { flash('请填写循环间隔（分钟）', true); return; }
-            } else {
-                input.cron = v;
-                if (!v) { flash('请填写 cron 表达式', true); return; }
-            }
-            // 新建会话的模型：拆 'profileId|modelId'
-            if (!input.sessionId) {
-                const ref = modelCtl.control.value;
-                if (ref && ref.includes('|')) {
-                    const [pid, mid] = ref.split('|');
-                    input.profileId = pid;
-                    input.modelId = mid;
-                }
-            }
-            // full 确认：设置默认档非 full 时才弹（默认已是 full 视为用户已授权）
-            const settingsDefault = normalizeScheduleScope(getConfig().defaultScope);
-            if (input.scope === 'full' && settingsDefault !== 'full' && confirmFullPermission) {
-                confirmFullPermission(commit, {
-                    top: true,
-                    title: '允许定时任务使用完全权限？',
-                    intro: '该任务触发时，AI 将以完全权限运行：命令不进沙箱、可写工作区外任意路径、且不进写审批。',
-                    note: '任务在后台触发，无人在场确认写操作。请只在信任当前设备与触发时段上下文时开启。',
-                });
-            } else {
-                commit();
-            }
+        function refreshView() {
+            const kind = kindSeg.getValue();
+            const onceMode = onceModeSeg.getValue();
+            shell.oncePanel.hidden = kind !== 'once';
+            shell.intervalPanel.hidden = kind !== 'interval';
+            shell.cronPanel.hidden = kind !== 'cron';
+            shell.countdownBox.hidden = onceMode !== 'countdown';
+            shell.datetimeBox.hidden = onceMode !== 'datetime';
+
+            const oc = previewOnce({mode: onceMode, minutes: countdownCtl.control.value, datetime: datetimeCtl.control.value});
+            shell.onceHint.hidden = !oc.text;
+            shell.onceHint.textContent = oc.text;
+            shell.onceHint.classList.toggle('is-err', !oc.ok);
+            const iv = previewInterval(intervalCtl.control.value);
+            shell.intervalHint.hidden = !iv.text;
+            shell.intervalHint.textContent = iv.text;
+            shell.intervalHint.classList.toggle('is-err', !iv.ok);
+            const cr = previewCron(cronCtl.control.value);
+            shell.cronHint.hidden = !cr.text;
+            shell.cronHint.textContent = cr.text;
+            shell.cronHint.classList.toggle('is-err', !cr.ok);
+
+            for (const chip of shell.intervalChips) chip.el.classList.toggle('is-on', intervalCtl.control.value.trim() !== '' && Number(chip.min) === Number(intervalCtl.control.value));
+            for (const chip of shell.cronChips) chip.el.classList.toggle('is-on', chip.expr === cronCtl.control.value.trim());
+
+            const bound = !!targetSel.value;
+            modelCtl.element.hidden = bound;
+            ed.modelFixedEl.hidden = !bound;
+            const maxN = Number(maxRunsCtl.control.value);
+            ed.maxRunsUnitEl.textContent = maxN > 0 ? '次' : '不限';
+            ed.charCountEl.textContent = promptCtl.control.value.length + ' 字符';
+
+            const targetSession = bound ? getSessions().find((s: any) => s.id === targetSel.value) : null;
+            const targetTitle = bound
+                ? String((targetSession && targetSession.title) || (typeof sessionTitleById === 'function' ? sessionTitleById(targetSel.value) : '') || '目标会话')
+                : '';
+            const sum = buildScheduleSummary({
+                kind, onceMode,
+                minutes: countdownCtl.control.value, datetime: datetimeCtl.control.value,
+                intervalMinutes: intervalCtl.control.value, cron: cronCtl.control.value,
+                targetTitle, scope: scopeCtl.control.value || 'inherit', maxRuns: maxRunsCtl.control.value,
+            });
+            ed.summaryTxtEl.textContent = sum.text;
+            ed.summaryEl.classList.toggle('is-err', !sum.ok);
+            ed.summaryEl.dataset.tip = sum.text;
+        }
+
+        // 回填与初始候选
+        nameCtl.control.value = existing ? (existing.name || '') : '';
+        promptCtl.control.value = existing ? (existing.prompt || '') : '';
+        countdownCtl.control.value = String(initialOnce.minutes || 30);
+        datetimeCtl.control.value = initialOnce.datetime ? initialOnce.datetime.replace('T', ' ') : '';
+        intervalCtl.control.value = isEdit && existing.kind === 'interval' ? String(existing.intervalMinutes || existing.intervalMin || '') : '';
+        cronCtl.control.value = isEdit && existing.kind === 'cron' ? String(existing.cron || '') : '';
+        maxRunsCtl.control.value = isEdit ? String(existing.maxRuns || 0) : '';
+
+        targetCtl.setOptions(buildTargetChoices({
+            preselectId,
+            sessions: getSessions(),
+            activityOf: (s: unknown) => (typeof sessionActivity === 'function' ? sessionActivity(s) : 0),
+            titleOf: (id: unknown) => (typeof sessionTitleById === 'function' ? String(sessionTitleById(String(id)) || '') : ''),
+        }), preselectId);
+        targetSel.value = preselectId;
+        refreshScope(initialScope);
+
+        const initialModelRef = isEdit && existing.profileId && existing.modelId ? existing.profileId + '|' + existing.modelId : '';
+        modelCtl.control.value = (initialModelRef && !targetSel.value && [...modelCtl.control.options].some((o: any) => o.value === initialModelRef))
+            ? initialModelRef : '';
+
+        targetSel.addEventListener('change', () => { refreshScope(); refreshView(); });
+        scopeCtl.control.addEventListener('change', () => {
+            ed.scopeWarnEl.hidden = scopeCtl.control.value !== 'full';
+            refreshView();
         });
+        for (const c of [countdownCtl, intervalCtl, cronCtl, maxRunsCtl]) c.control.addEventListener('input', refreshView);
+        datetimeCtl.control.addEventListener('input', refreshView);
+        datetimeCtl.control.addEventListener('change', refreshView);
+        promptCtl.control.addEventListener('input', refreshView);
+        refreshView();
 
-        // 两栏：左「做什么」（名称 + 触发指令，textarea 吃掉左栏剩余高度）/ 右「何时·身份·对象」。
-        // 弹层用 wide（800px）：560px 里两栏会把控件挤出可视宽度、撑出横向滚动条。
-        const body = node('div', 'ai-sched-editor ai-sched-editor-2col');
-        const left = node('div', 'ai-sched-col ai-sched-col-prompt');
-        const right = node('div', 'ai-sched-col');
-        const promptRow = node('div', 'ai-sched-field ai-sched-field-block');
-        const promptLabel = node('label');
-        promptLabel.textContent = '触发指令';
-        promptRow.append(promptLabel, promptCtl.element);
-        left.append(row('名称', nameCtl.element), promptRow);
-        right.append(
-            row('类型', kindCtl.element),
-            row('', onceModeCtl.element),
-            countdownRow, datetimeRow, valueRow,
-            row('权限档', scopeCtl.element),
-            row('目标会话', targetCtl.element),
-            row('', searchCtl.element),
-            row('模型', modelCtl.element),
-            row('最多触发次数', maxRunsCtl.element),
+        openAIDialog(isEdit ? '编辑定时任务' : '新建定时任务', [ed.body], [ed.foot],
+            {wide: true, cardClass: 'ai-dialog-card-sched', top: !!(opts && opts.top)});
+        kindSeg.refreshThumb();
+        onceModeSeg.refreshThumb();
+    }
+
+    // ---- 定时任务编辑器装配辅助（纯 DOM 拼装，状态联动统一走上面的 refreshView） ----
+    const schedMk: (tag: string, cls?: string, text?: string) => any = domEl;
+
+    function scheduleBlockField(labelText: string, controlEl: HTMLElement, extraCls = '') {
+        const wrap = schedMk('div', ('ai-sched-block ' + extraCls).trim());
+        wrap.append(schedMk('span', 'ai-sched-label', labelText), controlEl);
+        return wrap;
+    }
+
+    function scheduleSectionHead(iconName: string, label: string) {
+        const head = schedMk('div', 'ai-sched-sec-head');
+        const ico = schedMk('span', 'ai-sched-sec-ico');
+        ico.innerHTML = iconSvg(iconName, 14);
+        head.append(ico, document.createTextNode(label));
+        return head;
+    }
+
+    function scheduleSuffixBox(controlEl: HTMLElement, suffixText: string) {
+        const box = schedMk('div', 'ai-sched-suffix-box');
+        box.append(controlEl, schedMk('span', 'ai-sched-input-suffix', suffixText));
+        return box;
+    }
+
+    function scheduleChipGroup(items: Array<{label: string}>, onPick: (idx: number) => void) {
+        const row = schedMk('div', 'ai-sched-chips');
+        const els: HTMLElement[] = [];
+        items.forEach((it, idx) => {
+            const b = createButton({label: it.label, appearance: 'plain', onClick: () => onPick(idx)});
+            b.classList.add('ai-sched-chip');
+            els.push(b);
+            row.append(b);
+        });
+        return {row, els};
+    }
+
+    function buildScheduleLeftPane(ed: any) {
+        const left = schedMk('div', 'ai-sched-col-left');
+        const promptBar = schedMk('div', 'ai-sched-prompt-bar');
+        promptBar.append(schedMk('span', 'ai-sched-label', '触发指令'));
+        const expandBtn = IconButton({
+            icon: 'expand-diagonal', accessibleName: '展开指令编辑区', tip: '展开指令编辑区（隐藏右侧设置）', iconSize: 12, variant: 'ghost',
+        });
+        expandBtn.setAttribute('aria-pressed', 'false');
+        expandBtn.addEventListener('click', () => {
+            const on = !ed.body.classList.contains('is-prompt-focus');
+            ed.body.classList.toggle('is-prompt-focus', on);
+            expandBtn.classList.toggle('is-on', on);
+            expandBtn.setAttribute('aria-pressed', String(on));
+        });
+        promptBar.append(expandBtn);
+
+        const meta = schedMk('div', 'ai-sched-prompt-meta');
+        ed.charCountEl = schedMk('span', 'ai-sched-char-count', '0 字符');
+        meta.append(schedMk('span', 'ai-sched-fmt-chip', 'Markdown'), ed.charCountEl);
+
+        left.append(
+            scheduleBlockField('任务名称', ed.nameCtl.element),
+            promptBar,
+            ed.promptCtl.element,
+            meta,
         );
-        body.append(left, right);
-        openAIDialog(isEdit ? '编辑定时任务' : '新建定时任务', [body], [cancelBtn, save],
-            {wide: true, top: !!(opts && opts.top)});
+        return left;
+    }
+
+    function buildSchedulePlanArea(ed: any) {
+        const root = schedMk('div', 'ai-sched-plan-box');
+
+        // once：倒计时与日期时间互斥显隐，只保留当前模式对应的输入控件
+        const oncePanel = schedMk('div', 'ai-sched-plan-pane');
+        const countdownBox = scheduleSuffixBox(ed.countdownCtl.element, '分钟后');
+        const datetimeBox = schedMk('div', 'ai-sched-datetime-box');
+        datetimeBox.append(ed.datetimeCtl.element);
+        const onceHint = schedMk('div', 'ai-sched-plan-hint');
+        oncePanel.append(ed.onceModeSeg.element, countdownBox, datetimeBox, onceHint);
+
+        // interval：独立输入控件 + 常用间隔快捷档位（不再与 cron 共用同一个 input）
+        const intervalPanel = schedMk('div', 'ai-sched-plan-pane');
+        const intervalBox = scheduleSuffixBox(ed.intervalCtl.element, '分钟');
+        const intervalPresets = [{label: '10 分钟', min: 10}, {label: '30 分钟', min: 30}, {label: '1 小时', min: 60}, {label: '每天', min: 1440}];
+        const intervalHint = schedMk('div', 'ai-sched-plan-hint');
+        const ivChips = scheduleChipGroup(intervalPresets, (i) => {
+            ed.intervalCtl.control.value = String(intervalPresets[i].min);
+            ed.refreshView();
+        });
+        intervalPanel.append(intervalBox, ivChips.row, intervalHint);
+
+        // cron：等宽输入 + 常用模板 + 下次触发预览
+        const cronPanel = schedMk('div', 'ai-sched-plan-pane');
+        const cronPresets = [{label: '每天 09:00', expr: '0 9 * * *'}, {label: '工作日 09:00', expr: '0 9 * * 1-5'}, {label: '每小时', expr: '0 * * * *'}];
+        const cronHint = schedMk('div', 'ai-sched-plan-hint');
+        const crChips = scheduleChipGroup(cronPresets, (i) => {
+            ed.cronCtl.control.value = cronPresets[i].expr;
+            ed.refreshView();
+        });
+        cronPanel.append(ed.cronCtl.element, crChips.row, cronHint);
+
+        root.append(oncePanel, intervalPanel, cronPanel);
+        return {
+            root, oncePanel, intervalPanel, cronPanel, countdownBox, datetimeBox,
+            onceHint, intervalHint, cronHint,
+            intervalChips: intervalPresets.map((p, i) => ({el: ivChips.els[i], min: p.min})),
+            cronChips: cronPresets.map((p, i) => ({el: crChips.els[i], expr: p.expr})),
+        };
+    }
+
+    function buildScheduleEnvArea(ed: any) {
+        const wrap = schedMk('div', 'ai-sched-env-area');
+        wrap.append(scheduleSectionHead('layers', '执行环境'), scheduleBlockField('目标会话', ed.targetCtl.element, 'ai-sched-target-block'));
+
+        const envRow = (label: string, rightNode: HTMLElement) => {
+            const r = schedMk('div', 'ai-sched-env-row');
+            const ctl = schedMk('div', 'ai-sched-env-ctl');
+            ctl.append(rightNode);
+            r.append(schedMk('span', 'ai-sched-env-label', label), ctl);
+            return r;
+        };
+
+        // 模型：唤醒已有会话时由目标会话决定（只读展示），只有「每次新建会话」才可选模型
+        const modelSlot = schedMk('div', 'ai-sched-model-slot');
+        ed.modelFixedEl = schedMk('div', 'ai-sched-model-fixed', '跟随会话默认');
+        ed.modelFixedEl.dataset.tip = '唤醒已有会话时使用该会话当前模型；仅「每次新建会话」可指定模型';
+        modelSlot.append(ed.modelCtl.element, ed.modelFixedEl);
+
+        ed.scopeWarnEl = schedMk('div', 'ai-sched-scope-warn', '完全权限：后台触发时命令不进沙箱、不进写审批。');
+        ed.scopeWarnEl.hidden = true;
+        const scopeWrap = schedMk('div', 'ai-sched-scope-wrap');
+        scopeWrap.append(envRow('权限档', ed.scopeCtl.element), ed.scopeWarnEl);
+
+        ed.maxRunsUnitEl = schedMk('span', 'ai-sched-unit-note', '次');
+        const runsBox = schedMk('div', 'ai-sched-maxruns-box');
+        runsBox.append(ed.maxRunsCtl.element, ed.maxRunsUnitEl);
+
+        wrap.append(envRow('模型', modelSlot), scopeWrap, envRow('最多触发次数', runsBox));
+        return wrap;
+    }
+
+    function buildScheduleEditorShell(ed: any) {
+        ed.body = schedMk('div', 'ai-sched-editor');
+        const left = buildScheduleLeftPane(ed);
+        const right = schedMk('div', 'ai-sched-col-right');
+        const planArea = buildSchedulePlanArea(ed);
+        right.append(
+            scheduleSectionHead('clock', '触发计划'),
+            ed.kindSeg.element,
+            planArea.root,
+            schedMk('div', 'ai-sched-sep'),
+            buildScheduleEnvArea(ed),
+        );
+        ed.body.append(left, right);
+
+        ed.summaryEl = schedMk('div', 'ai-sched-summary');
+        ed.summaryTxtEl = schedMk('span', 'ai-sched-summary-txt');
+        ed.summaryEl.append(ed.summaryTxtEl);
+        const cancelBtn = createButton({label: '取消', onClick: () => ed.cancel()});
+        const saveBtn = createButton({label: ed.isEdit ? '保存' : '创建', variant: 'primary', onClick: () => ed.submit()});
+        const footBtns = schedMk('div', 'ai-sched-foot-btns');
+        footBtns.append(cancelBtn, saveBtn);
+        ed.foot = schedMk('div', 'ai-sched-foot');
+        ed.foot.append(ed.summaryEl, footBtns);
+        return planArea;
+    }
+
+    function submitScheduleEditor(ed: any, io: any) {
+        const isEdit = ed.isEdit;
+        const input: any = {
+            name: ed.nameCtl.control.value.trim(),
+            kind: ed.kindSeg.getValue(),
+            prompt: ed.promptCtl.control.value.trim(),
+            sessionId: ed.targetSel.value,
+            scope: ed.scopeCtl.control.value,
+            maxRuns: aiClampInt(ed.maxRunsCtl.control.value, 0, 1000000, 0),
+        };
+        const commit = () => {
+            const call = isEdit
+                ? io.backend.AIScheduleUpdate(io.existing.id, input)
+                : io.backend.AIScheduleCreate(input);
+            Promise.resolve(call).then(() => {
+                io.closeAIDialog();
+                io.onDone();
+                io.flash((isEdit ? '已保存定时任务：' : '已创建定时任务：') + (input.name || '（未命名）'));
+            }).catch((e: any) => io.flash('保存失败：' + ((e && e.message) || e), true));
+        };
+        if (input.kind === 'once') {
+            const parsed = resolveOnceAt({
+                mode: ed.onceModeSeg.getValue() as 'countdown' | 'datetime',
+                minutes: Number(ed.countdownCtl.control.value),
+                datetime: ed.datetimeCtl.control.value,
+            });
+            if (!parsed.ok) { io.flash(parsed.error, true); return; }
+            input.at = parsed.at;
+        } else if (input.kind === 'interval') {
+            input.intervalMinutes = aiClampInt(ed.intervalCtl.control.value.trim(), 0, 525600, 0);
+            if (input.intervalMinutes <= 0) { io.flash('请填写循环间隔（分钟）', true); return; }
+        } else {
+            input.cron = ed.cronCtl.control.value.trim();
+            if (!input.cron) { io.flash('请填写 cron 表达式', true); return; }
+        }
+        // 新建会话的模型：拆 'profileId|modelId'（绑定已有会话由会话自身模型决定）
+        if (!input.sessionId) {
+            const ref = ed.modelCtl.control.value;
+            if (ref && ref.includes('|')) {
+                const [pid, mid] = ref.split('|');
+                input.profileId = pid;
+                input.modelId = mid;
+            }
+        }
+        const settingsDefault = normalizeScheduleScope(io.getConfig().defaultScope);
+        if (input.scope === 'full' && settingsDefault !== 'full' && io.confirmFullPermission) {
+            io.confirmFullPermission(commit, {
+                top: true,
+                title: '允许定时任务使用完全权限？',
+                intro: '该任务触发时，AI 将以完全权限运行：命令不进沙箱、可写工作区外任意路径、且不进写审批。',
+                note: '任务在后台触发，无人在场确认写操作。请只在信任当前设备与触发时段上下文时开启。',
+            });
+        } else {
+            commit();
+        }
     }
     // ---- 定时任务触发（sched-fire）----
     // 多窗口去重：广播会被所有窗口收到。指定目标会话的任务只由持有该会话的窗口执行，

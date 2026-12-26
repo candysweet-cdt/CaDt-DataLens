@@ -89,6 +89,43 @@ test('定时任务应用页：原生焦点、切换、停用试跑、编辑回�
     });
 });
 
+// 用户截图：「下次触发」列装不下含秒时间被截成 05:5…；会话 ID 列截前 8 位
+// 恰好只剩「session-」前缀。两列都要显示有辨识度的短文本，完整信息留在 tooltip。
+test('定时任务表格行：下次触发不截断、会话 ID 去掉 session- 前缀', t => {
+    inBrowser(t, ['./src/ai/settings/ai-schedule.ts', './src/core/ui/public.ts'], async (api, check) => {
+        const {createAISchedule} = api;
+        const sid = 'session-mwpjsx19f56c0';
+        const next = Date.now() + 6 * 60_000;
+        const task = {id: 'n1', sessionId: sid, name: '巡检', prompt: '合成样本', enabled: true,
+            kind: 'once', nextRunAt: next, scope: 'read'};
+        const data = createAISchedule({
+            opt: {}, el: {dialog: {}}, sessionTitleById: () => '测试会话',
+            getConfig: () => ({defaultScope: 'read'}), getSessions: () => [{id: sid, title: '测试会话'}],
+            currentSession: () => null, writeScope: () => false, closeAIDialog() {}, flash() {},
+            deliverAgentNotice: () => ({ok: true}), askConfirm() {}, openAIDialog() {},
+            backend: {
+                AIScheduleList: () => [{...task}], AIScheduleCreate() {},
+                AIScheduleToggle() {}, AIScheduleDelete() {},
+            },
+        });
+        const host = document.createElement('main');
+        document.body.append(host);
+        const unmount = data.mountSchedules(host);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const nextEl = host.querySelector<HTMLElement>('.ap-sched-next');
+        const sidBtn = host.querySelector<HTMLElement>('.ap-sched-sid .ap-copy-btn');
+        check(!!nextEl && !nextEl.textContent.includes('…') && nextEl.textContent.length <= 16,
+            '下次触发列应显示不截断的短时间：' + nextEl?.textContent);
+        check(!!nextEl && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(nextEl.dataset.tip || ''),
+            '下次触发列 tooltip 保留秒级完整时间：' + nextEl?.dataset.tip);
+        check(!!sidBtn && !sidBtn.textContent.includes('session-') && sidBtn.textContent.includes('mwpjsx19'),
+            '会话 ID 列应显示去前缀后的短 ID，而非 session-：' + sidBtn?.textContent);
+        check(host.querySelector<HTMLElement>('.ap-sched-sid')?.dataset.tip === sid,
+            '会话 ID 列 tooltip 保留完整 id');
+        unmount();
+    });
+});
+
 test('编辑器改用 form-controls 工厂，不再裸建 input/select/textarea', () => {
     const editorBody = scheduleSrc.slice(scheduleSrc.indexOf('function openScheduleEditor'), scheduleSrc.indexOf('// ---- 定时任务触发'));
     assert.ok(/createInput\(\{/.test(editorBody), '编辑器必须用 createInput');
@@ -110,15 +147,21 @@ test('编辑器输入框必须带 dlg-input（不能只用域内 class 覆盖掉
     }
 });
 
-test('定时任务弹窗的五个下拉通过工厂构建并挂载自绘容器', () => {
+test('定时任务弹窗：类型/单次方式走分段控件，执行环境三个下拉走统一下拉工厂', () => {
     const editor = scheduleSrc.slice(scheduleSrc.indexOf('function openScheduleEditor'), scheduleSrc.indexOf('// ---- 定时任务触发'));
-    for (const name of ['kindCtl', 'scopeCtl', 'targetCtl', 'onceModeCtl', 'modelCtl']) {
-        const start = editor.indexOf('const ' + name + ' = createSelect');
+    for (const name of ['kindSeg', 'onceModeSeg']) {
+        const start = editor.indexOf('const ' + name + ' = createSegmentedControl(');
+        assert.ok(start >= 0, name + ' 使用 createSegmentedControl 分段工厂');
+        assert.ok(editor.includes(name + '.element'), name + ' 挂载完整分段控件');
+    }
+    for (const name of ['scopeCtl', 'targetCtl', 'modelCtl']) {
+        const start = editor.indexOf('const ' + name + ' = createSelect({');
         assert.ok(start >= 0, name + ' 使用统一下拉工厂');
         assert.ok(editor.includes(name + '.element'), name + ' 挂载完整控件');
         const options = editor.slice(start, editor.indexOf(');', start));
         assert.doesNotMatch(options, /className:.*(?:dlg-input|ai-settings-input)/, '输入框样式会叠加边框');
     }
+    assert.match(editor, /const targetCtl = createSelect\(\{searchable: true,/, '目标会话下拉内置搜索框（替代外置搜索框）');
 });
 
 test('跨窗口刷新：main.js 的 schedules-changed 订阅必须刷新应用页标签', () => {
