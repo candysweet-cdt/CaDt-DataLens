@@ -146,9 +146,11 @@ func (s *Service) AITurnReviewSave(ctx context.Context, session, turn, token, op
 	}
 	p.ops[opID] = struct{}{}
 	// Session metadata was resolved on Begin under this exact lease. Pin the
-	// registered window and original real root here; do not rescan every
-	// session bucket for every write. Seal rechecks persistent ownership.
-	if !sameReviewPath(s.deps.WorkspaceForCall(ctx), p.root) || !matchesReviewRoot(p.root, p.scope) {
+	// original real root here; do not rescan every session bucket for every
+	// write. Seal rechecks persistent ownership. The window's current workspace
+	// view is intentionally not part of the check (switching the view in a
+	// multi-workspace window must not revoke an in-flight turn).
+	if !matchesReviewRoot(p.root, p.scope) {
 		return stop, errReviewDenied
 	}
 	if p.bytes+len(content) > 4<<20 {

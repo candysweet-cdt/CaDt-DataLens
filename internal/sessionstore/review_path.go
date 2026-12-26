@@ -24,9 +24,15 @@ func reviewTokenID(v string) bool {
 }
 
 // Read/seal look up the original session's recorded workspace; caller input does
-// not grant access. Unbound sessions, floating windows and aliased roots fail closed.
+// not grant access. Unbound sessions and aliased roots fail closed.
+//
+// The window's currently viewed workspace is deliberately NOT consulted: in a
+// multi-workspace window the workspace view can be switched at any time without
+// changing any session's binding or any write target (writes use the session's
+// own root). Comparing against the viewport workspace used to turn a normal
+// workspace switch into a mid-turn revocation of every write in the turn.
 func (s *Service) reviewAccess(ctx context.Context, id, workspace string) (scope, root string, err error) {
-	if s.reviews == nil || s.owner(ctx) == "" || s.deps.WorkspaceForCall == nil || !ValidSessionID(id) {
+	if s.reviews == nil || s.owner(ctx) == "" || !ValidSessionID(id) {
 		return "", "", errReviewDenied
 	}
 	store, e := s.store()
@@ -41,11 +47,8 @@ func (s *Service) reviewAccess(ctx context.Context, id, workspace string) (scope
 	if e != nil {
 		return "", "", errReviewDenied
 	}
-	for _, v := range []string{workspace, s.deps.WorkspaceForCall(ctx)} {
-		k, e := fileio.DirectoryReviewKey(v)
-		if e != nil || k != key {
-			return "", "", errReviewDenied
-		}
+	if k, e := fileio.DirectoryReviewKey(workspace); e != nil || k != key {
+		return "", "", errReviewDenied
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(key))), filepath.Clean(recorded), nil
 }

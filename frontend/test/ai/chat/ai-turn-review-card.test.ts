@@ -53,16 +53,21 @@ test('legacy card labels current Git diff; tracked card never falls back to Git 
         const modern = api.renderChangesSummaryCard({kind:'turn-review-summary', changes:{files,reviewTurn:turn}}, session) as unknown as TestNode;
         modern.all.find(n=>n.textContent==='审阅本轮差异')?.click();
         await wait();
+        // 一键打开的合并差异文档（每个文件一段，只读固定）
+        assert.equal(docs.length,2);
+        assert.match(docs[1].title,/本轮差异/);
+        assert.equal(docs[1].fixed,true);
+        assert.match(docs[1].content,/project content/);
         modern.all.find(n=>n.textContent==='反向预览')?.click();
         await wait();
-        assert.equal(docs.length,2);
-        assert.equal(docs[1].fixed,true);
-        assert.match(docs[1].content,/不应用/);
+        assert.equal(docs.length,3);
+        assert.equal(docs[2].fixed,true);
+        assert.match(docs[2].content,/不应用/);
         assert.deepEqual(readCalls,['fixture','fixture']);
         status='expired';
         modern.all.find(n=>n.textContent==='反向预览')?.click();
         await wait();
-        assert.equal(docs.length,2);
+        assert.equal(docs.length,3);
         assert.deepEqual(repoCalls,['a.txt']);
         assert(modern.all.some(n=>n.textContent.includes('不可用')));
     } finally {

@@ -21,8 +21,7 @@ func TestTurnReviewHostLifecycle(t *testing.T) {
 	store := NewBucketed(filepath.Join(app, "sessions"))
 	session := "review-session"
 	seedHeaderBody(t, store, session, filepath.ToSlash(project))
-	callerRoot := project
-	deps := Deps{Store: store, ReviewRoot: filepath.Join(app, "ai-turn-review"), Owner: func(ctx context.Context) string { v, _ := ctx.Value(receiptOwnerKey{}).(string); return v }, WorkspaceForCall: func(context.Context) string { return callerRoot }}
+	deps := Deps{Store: store, ReviewRoot: filepath.Join(app, "ai-turn-review"), Owner: func(ctx context.Context) string { v, _ := ctx.Value(receiptOwnerKey{}).(string); return v }}
 	service := NewService(deps)
 	a := context.WithValue(context.Background(), receiptOwnerKey{}, "main")
 	b := context.WithValue(context.Background(), receiptOwnerKey{}, "other")
@@ -140,11 +139,9 @@ func TestTurnReviewHostLifecycle(t *testing.T) {
 	if e != nil || latest.Status != "ready" || len(latest.Records) != 1 || latest.Records[0].After != "body" {
 		t.Fatal(latest, e)
 	}
-	callerRoot = dir
-	if _, err := reopened.AITurnReviewRead(a, session, "turn-A", project); err == nil {
-		t.Fatal("foreign scope")
+	if _, err := reopened.AITurnReviewRead(a, session, "turn-A", dir); err == nil {
+		t.Fatal("foreign workspace param")
 	}
-	callerRoot = project
 	if err := reopened.AISessionDelete(session); err != nil {
 		t.Fatal(err)
 	}

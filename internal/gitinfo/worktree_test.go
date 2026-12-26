@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -602,5 +603,62 @@ func TestWorktreeListNotInRepo(t *testing.T) {
 	}
 	if _, err := WorktreeAdd(dir, "x", "session-abcdef1234", false, nil); err == nil {
 		t.Fatal("非仓库目录 add 应报错")
+	}
+}
+
+func TestGitErrorBrief(t *testing.T) {
+	cases := []struct {
+		name, stderr, stdout, want string
+	}{
+		{"stderr 优先保留 error+fatal 两行", "error: a\nfatal: b\n", "progress", "error: a；fatal: b"},
+		{"stderr 空回退 stdout 并取 \\r 后段", "", "Updating files: 10%\rUpdating files: 100%, done.\n", "Updating files: 100%, done."},
+		{"都空", " \n", "", ""},
+	}
+	for _, c := range cases {
+		if got := gitErrorBrief(c.stderr, c.stdout); got != c.want {
+			t.Fatalf("%s: gitErrorBrief = %q, want %q", c.name, got, c.want)
+		}
+	}
+	long := gitErrorBrief(strings.Repeat("x", 400), "")
+	if r := []rune(long); len(r) != 301 || !strings.HasSuffix(long, "…") {
+		t.Fatalf("超长输出应截断到 300 字符：len=%d", len(r))
+	}
+}
+
+func TestWorktreeAddFailureReportsGitErrorAndRollsBackBranch(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("仅 Windows 有 260 字符长路径上限")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("未安装 git，跳过 worktree 集成测试")
+	}
+	dir := worktreeTestRepo(t)
+	const label, key = "longpath", "session-abcdef1234"
+	slug := deriveSlug(label, key)
+	wtRoot := filepath.Join(dir, ".cadt", "worktree", slug)
+	relLen := 262 - len(wtRoot)
+	if relLen <= len("f.txt")+2 || len(dir)+1+relLen >= 250 {
+		t.Skipf("临时目录路径长度（%d）不适合构造长路径用例", len(dir))
+	}
+	rel := strings.Repeat("d/", (relLen-len("f.txt"))/2) + "f.txt"
+	full := filepath.Join(dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitTestCmd(t, dir, "add", "--", rel)
+	gitTestCmd(t, dir, "commit", "-m", "long path")
+	gitTestCmd(t, dir, "config", "core.longpaths", "false")
+	_, err := WorktreeAdd(dir, label, key, false, nil)
+	if err == nil {
+		t.Fatal("长路径应令 worktree add 失败")
+	}
+	if !strings.Contains(err.Error(), "创建 worktree 失败（"+slug+"）") || !strings.Contains(err.Error(), "core.longpaths") {
+		t.Fatalf("错误信息未带出 git 失败原因与修复提示：%v", err)
+	}
+	if gitBranchRefExists(dir, "refs/heads/"+worktreeBranchP+slug) {
+		t.Fatal("失败后隔离分支应已回滚")
 	}
 }

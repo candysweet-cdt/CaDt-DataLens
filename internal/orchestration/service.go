@@ -1,7 +1,9 @@
 // service.go：Wails 绑定层。Service 只放需要暴露给前端的动作；内部判定都在 Engine。
 //
-// 工作区鉴权来自绑定 context（可信窗口），不读前端传参；AI 工具分支不能选择
-// 自己看/控制哪个工作区的编排。
+// 调用窗口类型来自绑定 context（可信窗口）：主窗口（单工作区与多工作区 harness 一致）
+// 不按「窗口当前工作区视图」过滤——视图随时可切，编排按自身归属根（请求/看板显式带的
+// workspace）鉴权，运行中的编排不该因切换视图停摆；浮窗/调试窗没有主窗口作用域，仍按
+// 调用窗口的工作区隔离并 fail-closed。
 package orchestration
 
 import (
@@ -63,26 +65,27 @@ func (s *Service) callerWindow(ctx context.Context) string {
 	return s.calls.WindowForCall(ctx)
 }
 
-// requireWorkspace 对编排的读写默认 fail-closed；唯一例外是多工作区 harness 主窗口：
-// 它按设计不绑定单一目录，调用方用「当前会话的工作区」显式提交。返回空串代表
-// 该窗口可跨工作区读写（引擎侧约定空 workspace = 不过滤），浮窗/调试窗仍拒绝。
+// requireWorkspace 决定编排读写要不要按工作区过滤。主窗口（单工作区与多工作区
+// harness 一视同仁）恒不过滤：窗口的工作区视图随时可切，运行中的编排不该因为用户
+// 切去看别的项目就停摆——编排按自身归属根（请求/看板显式带的 workspace）鉴权。
+// 浮窗/调试窗没有可信主窗口作用域，必须带调用窗口的工作区，缺则 fail-closed。
 func (s *Service) requireWorkspace(ctx context.Context) (string, error) {
+	if s.calls.MainWindowForCall != nil && s.calls.MainWindowForCall(ctx) {
+		return "", nil
+	}
 	ws := strings.TrimSpace(s.callerWorkspace(ctx))
 	if ws != "" {
 		return ws, nil
 	}
-	if s.calls.MainWindowForCall != nil && s.calls.MainWindowForCall(ctx) {
-		return "", nil
-	}
 	return "", fmt.Errorf("当前窗口没有绑定工作区；请在主窗口或会话工作区里发起编排")
 }
 
-// bindRequestWorkspace：有窗口工作区时强制执行；多工作区 harness（ws 为空）时
-// 使用计划里由发起会话带上的 workspace。
+// bindRequestWorkspace：请求没带 workspace 时要求调用窗口带（辅助窗的窗口工作区）；
+// 请求带了就以请求为准，只有非主窗口（ws 非空）才强制与窗口工作区一致。
 func bindRequestWorkspace(ws string, req *PlanRequest) error {
 	if strings.TrimSpace(req.Workspace) == "" {
 		if ws == "" {
-			return fmt.Errorf("缺少归属工作区；多工作区窗口需要由会话带上 workspace")
+			return fmt.Errorf("缺少归属工作区；请让发起会话带上 workspace")
 		}
 		req.Workspace = ws
 		return nil

@@ -601,6 +601,45 @@ func TestServiceHarnessUsesExplicitWorkspace(t *testing.T) {
 	engine.waitTicks()
 }
 
+// 单工作区主窗口的「窗口当前工作区」只是视图：用户切去看别的项目时，已创建的编排
+// 仍要能列出 / 读取 / 推进（此前会被当作「属于其它工作区」拦掉，运行中的编排停摆）。
+func TestServiceMainWindowIgnoresViewportWorkspace(t *testing.T) {
+	wsA := testWorkspace(t)
+	wsB := testWorkspace(t)
+	engine := testEngine(t, Deps{})
+	view := wsA
+	svc := &Service{eng: engine, calls: CallDeps{
+		WorkspaceForCall:  func(context.Context) string { return view },
+		WindowForCall:     func(context.Context) string { return "main" },
+		MainWindowForCall: func(context.Context) bool { return true },
+	}}
+	plan := basePlan(wsA, "B1")
+	plan.Batches[0].Verify = nil
+	ctx := context.Background()
+	res, err := svc.OrchestrationCreate(ctx, mustJSON(t, plan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 用户在编排运行中把窗口视图切到另一个项目（登记的窗口工作区随之改变）。
+	view = wsB
+	list, err := svc.OrchestrationList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].ID != res.ID {
+		t.Fatalf("主窗口切视图后仍应列出该编排：%+v", list)
+	}
+	if _, err := svc.OrchestrationGet(ctx, res.ID); err != nil {
+		t.Fatalf("主窗口切视图后仍应读取该编排：%v", err)
+	}
+	// 非主窗口（浮窗/调试窗）没有主窗口作用域：仍按它的窗口工作区隔离。
+	svc.calls.MainWindowForCall = func(context.Context) bool { return false }
+	if _, err := svc.OrchestrationGet(ctx, res.ID); err == nil {
+		t.Fatal("辅助窗不应读取其它工作区的编排")
+	}
+	engine.waitTicks()
+}
+
 type wsKey struct{}
 
 func mustJSON(t *testing.T, v any) string {

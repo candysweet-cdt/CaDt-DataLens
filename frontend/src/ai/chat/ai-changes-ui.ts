@@ -5,11 +5,12 @@ import {isSnapshot} from '../tools/isolation-provider.ts';
 // 附加目录成员的限定名（api::src/x.json）：变更列表显示它，真实路径仍由 path 承载。
 import {workspaceMemberLabel} from '../core/ai-workspace-paths.ts';
 import {normalizeTurnReviewRef, parseTurnReviewResult, type TurnReviewBridge} from './ai-turn-review.ts';
-import {formatTurnReviewFile, groupConfirmedReview} from './ai-turn-review-view.ts';
+import {formatTurnReviewFile, groupConfirmedReview, type VisibleDiff} from './ai-turn-review-view.ts';
+import {computeLineDiff, diffStats} from './ai-diff-view.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {createButton} from '../../core/ui/public.ts';
+import {createButton, createMarkerButton} from '../../core/ui/public.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {Backend} from '../../types/backend.d.ts';
@@ -335,12 +336,12 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
     // 纯解析：不预检、不生成计划、没有应用 / 撤销入口；撤销仍走汇总卡文件行的「撤销」按钮（gitRollbackPaths）。
     // 没有 Git 差异的文件（未跟踪 / 与 HEAD 一致）单独列在视图顶部的说明里。
     // Reading a historical card never asks Git for file content.
-    async function renderTrackedReview(card: HTMLElement, session: SessionLike | null, turn: string) {
+    async function renderTrackedReview(card: HTMLElement, session: SessionLike | null, turn: string, autoOpen = true) {
         card.querySelector('.ai-turn-review-list')?.remove();
         const area = document.createElement('div');
-        area.className = 'ai-turn-review-list ai-changes-card-list';
+        area.className = 'ai-turn-review-list';
         const status = document.createElement('div');
-        status.className = 'ai-changes-card-row';
+        status.className = 'ai-turn-review-status';
         status.setAttribute('role', 'status');
         status.textContent = '正在读取本轮记录…';
         area.append(status);
@@ -367,41 +368,87 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
             return;
         }
         const {diffs, unavailable, unmerged} = groupConfirmedReview(review);
+        const ops = diffs.reduce((sum, item) => sum + item.ops, 0);
         status.textContent = diffs.length
-            ? '可查看 ' + diffs.length + ' 项本轮差异。' + (review.status === 'partial' || unavailable ? '有部分操作未获完整证据。' : '') +
+            ? '可查看 ' + diffs.length + ' 个文件的本轮差异' + (ops > diffs.length ? '（合并 ' + ops + ' 次连续写入）' : '') + '。' +
+                (review.status === 'partial' || unavailable ? '本轮可能还有其他未记录的改动。' : '') +
                 (unmerged ? '同路径有不连续版本，按操作分开显示。' : '')
             : '没有可展开的正文；已记录的写入可能已改回原样或没有完整证据。';
+        // 「审阅本轮差异」一键打开合并后的只读对比（每个文件一段），下面的列表只做索引与反向预览。
+        if (diffs.length && autoOpen && openVirtualDoc) {
+            openVirtualDoc('本轮差异 · ' + diffs.length + ' 个文件.txt',
+                diffs.map(diff => formatTurnReviewFile(diff, false)).join('\n\n'),
+                {readOnly: true, readOnlyFixed: true});
+        }
         // Keep only references in callbacks. Re-check the durable record (including
         // expiry) at file-open time, rather than retaining source in DOM closures.
         if (review.history && backend.AITurnReviewPin && session?.id) {
+            const bar = document.createElement('div');
+            bar.className = 'ai-turn-review-bar';
             const pin = createButton({label:review.pinned ? '取消固定' : '固定正文', size:'sm', onClick:() => {
                 pin.disabled = true;
                 void backend.AITurnReviewPin?.(session.id, turn, root, !review.pinned)
-                    .then(() => renderTrackedReview(card, session, turn))
+                    .then(() => renderTrackedReview(card, session, turn, false))
                     .catch(() => {status.textContent = '当前差异不可固定。'; pin.disabled = false;});
             }});
             pin.dataset.tip = '固定只影响淘汰顺序，仍受天数、轮数和容量限制';
-            area.append(pin);
+            bar.append(pin);
+            area.append(bar);
         }
-        for (const {key, path, observed} of diffs) {
+        const list = document.createElement('div');
+        list.className = 'ai-turn-review-files';
+        const findFresh = async (diff: VisibleDiff) => {
+            const fresh = await read();
+            return fresh && ['ready', 'partial'].includes(fresh.status)
+                ? groupConfirmedReview(fresh).diffs.find(item => item.key === diff.key && item.path === diff.path)
+                : undefined;
+        };
+        for (const diff of diffs) {
             const row = document.createElement('div');
-            row.className = 'ai-changes-card-row';
-            for (const reverse of observed ? [false] : [false, true]) {
-                const btn = createButton({label:reverse ? '反向预览' : path + (observed ? '（观测）' : ''), size:'sm'});
-                if (reverse) btn.setAttribute('aria-label', '反向预览（只读）：' + path);
-                btn.addEventListener('click', async () => {
-                    const fresh = await read();
-                    const found = fresh && ['ready', 'partial'].includes(fresh.status) &&
-                        groupConfirmedReview(fresh).diffs.find(item => item.key === key && item.path === path);
-                    if (!found) { status.textContent = '这份完整差异已不可用；未执行撤销。'; return; }
-                    if (!stillSelected()) return;
-                    openVirtualDoc?.((reverse ? '反向对比 · ' : '本轮差异 · ') + path + '.txt',
-                        formatTurnReviewFile(found, reverse), {readOnly: true, readOnlyFixed: true});
-                });
-                row.append(btn);
+            row.className = 'ai-turn-review-row';
+            const open = createMarkerButton({className: 'ai-turn-review-open', accessibleName: '查看本轮差异：' + diff.path});
+            const name = document.createElement('span');
+            name.className = 'ai-changes-card-path';
+            name.textContent = diff.path;
+            name.dataset.tip = diff.path;
+            const {added, removed} = diffStats(computeLineDiff(diff.before, diff.after));
+            const nums = document.createElement('span');
+            nums.className = 'ai-changes-card-nums';
+            const add = document.createElement('span');
+            add.className = 'add';
+            add.textContent = '+' + added;
+            const del = document.createElement('span');
+            del.className = 'del';
+            del.textContent = '−' + removed;
+            nums.append(add, del);
+            const tag = document.createElement('span');
+            tag.className = 'ai-turn-review-tag';
+            const steps = !!diff.opTotal && diff.opTotal > 1;
+            tag.textContent = (diff.observed ? (steps ? '观测 · 第 ' + diff.opIndex + '/' + diff.opTotal + ' 次写入' : '观测')
+                : (steps ? '第 ' + diff.opIndex + '/' + diff.opTotal + ' 次写入' : '新建'));
+            tag.dataset.tip = diff.observed
+                ? '受控写入观测：前态不保证排除外部夹写，不计入已确认净差异'
+                : '本轮新建：前后状态已确认';
+            open.append(createFileIcon(diff.path, 'ai-tool-fileicon'), name, tag, nums);
+            const openDiff = async (reverse: boolean) => {
+                const found = await findFresh(diff);
+                if (!found) { status.textContent = '这份完整差异已不可用；未执行撤销。'; return; }
+                if (!stillSelected()) return;
+                openVirtualDoc?.((reverse ? '反向对比 · ' : '本轮差异 · ') + diff.path + '.txt',
+                    formatTurnReviewFile(found, reverse), {readOnly: true, readOnlyFixed: true});
+            };
+            open.addEventListener('click', () => void openDiff(false));
+            row.append(open);
+            // 反向预览只给已确认（新建）的差异；观测写入的前态不可作准，不给反向入口。
+            if (!diff.observed) {
+                const reverse = createButton({label:'反向预览', size:'sm', className:'ai-turn-review-reverse'});
+                reverse.setAttribute('aria-label', '反向预览（只读）：' + diff.path);
+                reverse.addEventListener('click', () => void openDiff(true));
+                row.append(reverse);
             }
-            area.append(row);
+            list.append(row);
         }
+        if (diffs.length) area.append(list);
     }
 
     async function reviewChangesSummary(changes: any, session: SessionLike | null = currentSession()) {

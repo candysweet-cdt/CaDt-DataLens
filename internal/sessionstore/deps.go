@@ -34,8 +34,7 @@ type Deps struct {
 	// 为空表示「没有可用的应用数据目录」，此时各绑定返回 appdata.ErrNoRoot。
 	Store *Store
 	// ReviewRoot is an app-private directory, never a workspace or ai-artifacts.
-	ReviewRoot       string
-	WorkspaceForCall func(context.Context) string
+	ReviewRoot string
 	// Owner 返回绑定调用方窗口名，用于跨窗口写权/回合租约的归属分桶。可为空。
 	Owner func(ctx context.Context) string
 	// Hooks 派生索引的标脏回调。可为空。

@@ -43,8 +43,8 @@ test('main.js：常驻订阅、应用页面挂载器、桥视图工厂与 AI 适
     // 装配参数已搬 shell/ai-panel-deps.ts
     const main = read('main.ts') + read('shell/ai-panel-deps.ts');
     const startup = read('shell/windows/window-ai.ts');
-    assert.match(main, /aiStartup\.startOrchestration\(currentRoot\)/);
-    assert.match(startup, /ensureOrchestrationHost\(\)\.subscribe\(ports\.events\.appEvents, currentRoot\)/, '主组合根没有登记编排常驻订阅');
+    assert.match(main, /if \(!window\.__aiFloatWindow\) aiStartup\.startOrchestration\(\)/, '编排常驻订阅只在主窗口建立（浮窗没有主窗口作用域）');
+    assert.match(startup, /ensureOrchestrationHost\(\)\.subscribe\(ports\.events\.appEvents\)/, '主组合根没有登记编排常驻订阅');
     // 挂载器签名现带类型注解 (root: any, workspace: any)
     assert.match(read('shell/app-pages-host.ts'), /'orchestration': ports\.mountBoard,/);
     assert.match(main, /mountBoard: \(root, ws\) => ensureOrchestrationHost\(\)\.mountBoard\(root, ws \|\| currentRoot\(\)/, '应用页必须优先用绑定的工作区');
@@ -150,7 +150,7 @@ test('编排审批复用 composer 接管卡，首屏批次只留标题+描述，
     assert.match(domain, /继续编排/, '底部必须是继续编排而不是取消');
     assert.match(domain, /终审数量/, '高级设置缺终审数量');
     assert.match(domain, /留空 = 继承母会话/, '模型留空必须写明继承母会话');
-    assert.match(domain, /isMultiWorkspace\(\)/, '多工作区派发必须跨当前聚焦根接收');
+    assert.doesNotMatch(domain, /!isMultiWorkspace\(\) && !acceptsWorkspace/, '编排事件不按窗口当前工作区过滤：主窗口全收');
     assert.match(domain, /cancelFromHost/, '停止生成必须让在飞的创建请求收口');
     // ：取消路径（含编排编辑器收尾）随审批登记簿搬进 approval/pending-registry.ts
     assert.match(read('ai/approval/pending-registry.ts'), /cancelFromHost/, 'AI 面板停止审批时要通知编排编辑器');
@@ -160,7 +160,7 @@ test('harness 跨根事件、看板旧回包与旧 attempt 归档都有防护', 
     const domain = read('orchestration/orchestration-ui.ts');
     const subscribe = domain.slice(domain.indexOf('function subscribe('));
     assert.match(subscribe, /appEvents\.onApp\(eventName/, '六类编排事件都要跨当前聚焦根接收');
-    assert.match(subscribe, /isMultiWorkspace\(\) && !acceptsWorkspace/, '非 harness 仍需按工作区过滤');
+    assert.doesNotMatch(subscribe, /acceptsWorkspace/, '订阅不按窗口当前工作区过滤（切换视图不能让运行中的编排停摆）');
     assert.match(domain, /seq !== refreshSeq/, '看板重叠刷新必须只让最后一次回写');
     assert.match(domain, /b\.title \|\| '', b\.deadline/, '详情签名必须覆盖标题与剩余时间');
     // 弹窗关闭按钮、Esc、回焦和可用名称由 test/core/ui-consumers.test.ts 通过 runTool 真 DOM 覆盖。

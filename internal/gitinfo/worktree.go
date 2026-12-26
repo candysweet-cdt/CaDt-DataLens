@@ -598,6 +598,35 @@ func parseWorktreePorcelain(raw, root, isolationRoot string) []GitWorktreeInfo {
 	return items
 }
 
+// gitErrorBrief 把 git 失败输出压成一句可读提示：优先 stderr，空则退回 stdout；
+// \r 进度条只取最后一段，最后两条非空行（error + fatal），超 300 字符截断。
+func gitErrorBrief(stderr, stdout string) string {
+	text := strings.TrimSpace(stderr)
+	if text == "" {
+		text = strings.TrimSpace(stdout)
+	}
+	if text == "" {
+		return ""
+	}
+	if i := strings.LastIndexByte(text, '\r'); i >= 0 {
+		text = text[i+1:]
+	}
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) > 2 {
+		lines = lines[len(lines)-2:]
+	}
+	brief := strings.Join(lines, "；")
+	if r := []rune(brief); len(r) > 300 {
+		brief = string(r[:300]) + "…"
+	}
+	return brief
+}
+
 // WorktreeAdd 创建隔离 worktree：git worktree add -b cadt/wt/<slug> <主根>/.cadt/worktree/<slug>。
 // 候选 slug 依次试 base / base-2 / base-3（路径或分支任一已存在即换下一个），全部冲突报错。
 // carry=true 时把主根当前未提交改动带入（binary patch + 未跟踪拷贝，对齐 ZCode fork），
@@ -634,9 +663,21 @@ func WorktreeAddIn(root, label, sessionKey string, carry bool, mut func() func()
 		if gitBranchRefExists(root, "refs/heads/"+branch) {
 			continue // 分支残留（worktree 已删但分支没删干净）
 		}
-		if _, code, err := gitRunMut(mut, root, []string{"worktree", "add", "-b", branch, "--", path}, 120000); err != nil {
-			return nil, err
-		} else if code != 0 {
+		addOut, addErr, addCode, addRunErr := gitRunOut(root, []string{"worktree", "add", "-b", branch, "--", path}, 120000)
+		if addRunErr != nil {
+			return nil, addRunErr
+		} else if addCode != 0 {
+			// git worktree add -b 先建分支再检出：检出失败会留下分支残骸（如 Windows 长路径
+			// Filename too long），不清理会让该 slug 永久被跳过、后续只能退化到更长的 -2/-3。
+			_, _, _ = gitRunMut(mut, root, []string{"worktree", "remove", "--force", "--", path}, 30000)
+			_, _, _ = gitRunMut(mut, root, []string{"branch", "-D", branch}, 15000)
+			detail := gitErrorBrief(addErr, addOut)
+			if strings.Contains(strings.ToLower(detail), "filename too long") {
+				detail += "（Windows 单路径上限 260 字符：可先在该仓库执行 git config core.longpaths true 后重试）"
+			}
+			if detail != "" {
+				return nil, fmt.Errorf("创建 worktree 失败（%s）：%s", slug, detail)
+			}
 			return nil, fmt.Errorf("创建 worktree 失败（%s）", slug)
 		}
 		shaOut, shaCode, shaErr := gitRunMut(mut, path, []string{"rev-parse", "HEAD"}, 5000)
