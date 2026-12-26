@@ -40,6 +40,7 @@ export function normalizeOption(input: SelectOptionInput): SelectOption | null {
     if (input.desc != null) out.desc = String(input.desc);
     if (input.group != null) out.group = String(input.group);
     if (input.icon != null) out.icon = String(input.icon);
+    if (input.brandIcon != null) out.brandIcon = String(input.brandIcon);
     if (input.badge != null) out.badge = String(input.badge);
     if (input.disabled) out.disabled = true;
     if (Array.isArray(input.keywords) && input.keywords.length) out.keywords = input.keywords.map((k) => String(k));

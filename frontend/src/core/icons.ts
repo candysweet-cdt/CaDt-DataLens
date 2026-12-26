@@ -106,6 +106,18 @@ const rawIcons: Record<string, string> = {
     'pen': '<path d="M3 13l.9-3.6 7.2-7.2a1.3 1.3 0 0 1 1.8 0l.9.9a1.3 1.3 0 0 1 0 1.8l-7.2 7.2L3 13z"/><path d="M9.9 4.4l1.8 1.8"/>',
     'text': '<path d="M3.4 13L8 3l4.6 10"/><path d="M5.1 9.4h5.8"/>',
     'mosaic': '<rect x="2.4" y="2.4" width="11.2" height="11.2" rx="1.2"/><path d="M4.8 4.8h2.2v2.2H4.8zM9 4.8h2.2v2.2H9zM6.9 7h2.2v2.2H6.9zM4.8 9.2h2.2v2.2H4.8zM9 9.2h2.2v2.2H9z" fill="currentColor" stroke="none"/>',
+    // 形状工具的档位（矩形 / 椭圆 / 直线 / 实心矩形 / 实心椭圆）
+    'line': '<path d="M3.2 12.8l9.6-9.6"/>',
+    'square-fill': '<g fill="currentColor" stroke="none"><rect x="3" y="3" width="10" height="10" rx="1.4"/></g>',
+    'circle-fill': '<g fill="currentColor" stroke="none"><circle cx="8" cy="8" r="5"/></g>',
+    // 截图画笔的荧光笔档位：宽笔尖 + 底下一道划痕
+    'highlight': '<path d="M2.6 10.6l5.6-5.6 2.8 2.8-3.4 3.4H5z"/><path d="M9.4 3.8l1-1 2.8 2.8-1 1"/><path d="M3 13.4h10"/>',
+    // 截图的序号标：圆圈里一个「1」
+    'number': '<circle cx="8" cy="8" r="5.8"/><path d="M6.9 6.4l1.5-1.1v5.6"/>',
+    // 贴图的不透明度：半边填实的圆
+    'opacity': '<circle cx="8" cy="8" r="5.6"/><path fill="currentColor" stroke="none" d="M8 2.4a5.6 5.6 0 0 1 0 11.2z"/>',
+    // 贴图的「实际大小」：一对「1」中间两个点（1:1）
+    'size-actual': '<path d="M2.2 6.1l1.3-.8v5.4"/><path d="M9.8 6.1l1.3-.8v5.4"/><circle cx="6.7" cy="6.4" r=".75" fill="currentColor" stroke="none"/><circle cx="6.7" cy="9.6" r=".75" fill="currentColor" stroke="none"/>',
     // 生图与视频（设置导航）：相框 + 太阳 + 山形
     'image': '<rect x="2.6" y="2.9" width="10.8" height="10.2" rx="1.2"/><circle cx="5.9" cy="6.2" r="1.1"/><path d="M3.2 11.3l3-2.9 2.6 2.4 2.3-2.1 1.9 1.8"/>',
     'cursor': '<path fill="currentColor" stroke="none" d="M4.6 2.6l6.6 6.6-3 .3 1.7 3.7-1.5.5-1.8-3.9-2 1.4V2.6z"/>',
@@ -145,6 +157,8 @@ const rawIcons: Record<string, string> = {
     'mention': '<circle cx="8" cy="8" r="2.7"/><path d="M10.7 5.3v3.3a2 2 0 0 0 4 0v-.7a6.7 6.7 0 1 0-2.7 5.3"/>',
     'bookmark-plus': '<path d="M4.1 3c0-.5.4-.9.9-.9h6c.5 0 .9.4.9.9v10.1L8 10.4l-3.9 2.6V3z"/><path d="M8 4.6v3.2M6.4 6.2h3.2"/>',
     'history': '<circle cx="8" cy="8" r="5.6"/><path d="M8 4.6V8l2.3 1.5"/>',
+    // 工具诊断：心电波形（参数校验 / 熔断记录页）
+    'diagnose': '<path d="M2.2 8h2.4l1.4-3.8 2.4 7.6 1.5-3.8h4"/>',
     'download': '<path d="M8 2.4v7M5.2 6.6L8 9.4l2.8-2.8"/><path d="M2.8 11.2v1.6c0 .5.4.9.9.9h8.6c.5 0 .9-.4.9-.9v-1.6"/>',
     // 上传/推送：与 download 同托盘，箭头朝上
     'upload': '<path d="M8 2.4v7M5.2 5.2L8 2.4l2.8 2.8"/><path d="M2.8 11.2v1.6c0 .5.4.9.9.9h8.6c.5 0 .9-.4.9-.9v-1.6"/>',

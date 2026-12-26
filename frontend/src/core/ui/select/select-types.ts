@@ -23,6 +23,8 @@ export interface SelectOption {
     group?: string;
     /** 图标名（core/icons.ts 的 ICONS 键，如 'globe'），非 SVG 源码。 */
     icon?: string;
+    /** 品牌图标键（core/ai-settings/provider-icons.ts 的 PROVIDER_ICONS 键），优先于 icon。 */
+    brandIcon?: string;
     /** 行尾角标（「默认」「已失效」…），不参与搜索。 */
     badge?: string;
     disabled?: boolean;
@@ -115,6 +117,8 @@ export interface SelectOptions {
     align?: SelectAlign;
     /** 选项图标边长，默认 12（与 .ss-check 一致）。 */
     iconSize?: number;
+    /** 品牌图标渲染器（业务注入）；未注入时 brandIcon 静默不渲染。 */
+    brandIconRenderer?: (name: string, size: number) => string;
 
     // —— 生命周期 ——
     onChange?: (ev: SelectChange) => void;
@@ -136,6 +140,13 @@ export interface SelectControl {
     setValues(vs: SelectValue[]): void;
     setItems(items: SelectOptionInput[]): void;
     setDisabled(disabled: boolean): void;
+    /** 运行时配置搜索框与品牌图标渲染器（静态 select 不改 HTML 声明时使用）。 */
+    configure(opts: {
+        searchable?: boolean | 'auto';
+        placeholder?: string;
+        scope?: SelectSearchScope;
+        brandIconRenderer?: (name: string, size: number) => string;
+    }): void;
     open(): void;
     close(): void;
     destroy(): void;

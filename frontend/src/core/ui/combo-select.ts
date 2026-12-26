@@ -11,6 +11,7 @@ import {iconSvg} from '../icons.ts';
 import {scoreMatch} from './completion.ts';
 import {placePopover} from './popover-position.ts';
 import {overlayStack} from './overlay-stack.ts';
+import {isComposingKey} from '../keymap.ts';
 
 type ComboItem = {
     value: string;
@@ -81,7 +82,6 @@ export function createComboSelect(o: ComboSelectOptions = {}): { element: HTMLEl
         spellcheck: false,
         id: o.id,
         autocomplete: 'off',
-        tabFillPlaceholder: false,
         onChange: o.onChange,
         onInput: o.onInput,
     });
@@ -211,6 +211,7 @@ export function createComboSelect(o: ComboSelectOptions = {}): { element: HTMLEl
         placePanel();
     });
     control.addEventListener('keydown', /** @param {KeyboardEvent} e */ (e: KeyboardEvent) => {
+        if (isComposingKey(e)) return; // 输入法组字期间按键交给输入法
         if (e.key === 'Escape') return; // Esc 归 overlay-stack 按层序关面板
         if (e.key === 'Tab') { close(); return; } // Tab 走人：面板跟着收，别悬在 body 上
         if (!isOpen()) {

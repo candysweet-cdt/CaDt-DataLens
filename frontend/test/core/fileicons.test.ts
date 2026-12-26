@@ -11,7 +11,13 @@ test('扩展名映射：新建菜单常用类型都有专属图标 id', () => {
         'yaml', 'xml', 'toml', 'jsonl', 'ini', 'properties']) {
         assert.notEqual(fileIconSpec('新建文件.' + ext).id, 'text', ext + ' 应映射到专属图标');
     }
-    assert.equal(fileIconSpec('新建文件.txt').id, 'text');
+    assert.equal(fileIconSpec('新建文件.txt').id, 'txt');
+});
+
+test('.txt 专属图标：含复合后缀，未知扩展名仍回落 text 空白纸页', () => {
+    assert.equal(fileIconSpec('read_number.cdt.txt').id, 'txt');
+    assert.ok(fileIconSpec('read_number.cdt.txt').svg.includes('#4a90d9'), 'txt 图标应带文本行而非空白纸页');
+    assert.equal(fileIconSpec('foo.unknownext').id, 'text');
 });
 
 test('默认 opensource 主题：spec.svg 与文件树同源（vscode-icons 彩色图标）', () => {

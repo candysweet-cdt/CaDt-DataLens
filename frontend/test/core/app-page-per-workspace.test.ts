@@ -160,6 +160,7 @@ test('应用页：首次打开才取面板，按标签隔离工作区并在卸�
         ensureAiPanel() {calls.push('ensure'); return {
             bridgeMountAgents() {calls.push('agents');},
             bridgeMountSchedules() {calls.push('schedules');},
+            bridgeMountToolDiagnostics() {calls.push('diagnostics');},
         };},
     });
     for (const page of APP_PAGES) assert.equal(typeof mounts[page.id], 'function', page.id);

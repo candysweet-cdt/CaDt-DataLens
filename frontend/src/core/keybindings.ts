@@ -121,6 +121,8 @@ export const KEY_BINDINGS: KeyBinding[] = [
     {id: 'ai.voiceInput', group: 'AI 助手', label: '开始或停止录音（输入区聚焦时）', kind: 'text', keys: {candysweet: ['Ctrl+Shift+Space'], jetbrains: ['Ctrl+Shift+Space'], vscode: ['Ctrl+Shift+Space']}},
     {id: 'ai.voiceHold', group: 'AI 助手', label: '按住录音，松开转写（语音设置中可关闭）', kind: 'text', keys: {candysweet: ['Ctrl+Alt'], jetbrains: ['Ctrl+Alt'], vscode: ['Ctrl+Alt']}},
     {id: 'ai.sendToggle', group: 'AI 助手', label: '切换为 Ctrl+Enter 发送', kind: 'text', keys: {candysweet: ['设置 · AI 助手'], jetbrains: ['设置 · AI 助手'], vscode: ['设置 · AI 助手']}},
+    // composer 局部作用域键位（挂输入框 keydown，不进全局 keymap 索引；默认 ↑↓ 可在设置中改绑）
+    {id: 'ai.composerHistoryRecall', group: 'AI 助手', label: '召回上一条 / 下一条历史输入（composer 局部，可改键）', kind: 'text', keys: {candysweet: ['↑ / ↓（输入框为空时）'], jetbrains: ['↑ / ↓（输入框为空时）'], vscode: ['↑ / ↓（输入框为空时）']}},
 
     // —— 文件树 ——
     {id: 'tree.open', group: '文件树', label: '打开 / 展开', kind: 'text', keys: {candysweet: ['双击'], jetbrains: ['双击'], vscode: ['双击']}},

@@ -124,8 +124,10 @@ test('iframe 属性：sandbox 只有 allow-scripts，设备类权限全关，引
     assert.ok(LIVE_BOOTSTRAP.includes("Math.ceil(body.getBoundingClientRect().bottom))"),
         '量内容实高，不是被视口高度托底的根元素 scrollHeight');
     assert.ok(LIVE_BOOTSTRAP.includes("if(root.scrollHeight>root.clientHeight+1)"), '根元素只在真溢出时参与');
-    assert.ok(LIVE_BOOTSTRAP.includes("if(height>reported&&!trust)return;"),
-        '上报之后、卡里没有变化之前只允许变矮：视口相对尺寸不会越撑越高');
+    assert.ok(LIVE_BOOTSTRAP.includes("if(height>reported&&!trust&&!(dr>dv))return;"),
+        '上报之后只允许变矮或非视口跟随的真实增长（dr>dv）：视口相对尺寸不会越撑越高');
+    assert.ok(LIVE_BOOTSTRAP.includes("['pointerdown','keydown','input']") && !LIVE_BOOTSTRAP.includes("'wheel'"),
+        '滚轮 / 触摸滑动只是滚动，不解锁高度增长');
     assert.ok(LIVE_BOOTSTRAP.includes("if(height===reported)return;"), '同值不重复上报');
     // 动态插入的资源提示尽快摘掉
     assert.ok(LIVE_BOOTSTRAP.includes("rel.contains(hints[i])") && LIVE_BOOTSTRAP.includes("meta[http-equiv]"),
@@ -210,4 +212,115 @@ test('主题样式：变量按计算值抄成具体色值，:host 改写为 :roo
     assert.ok(dark.startsWith(':root{color-scheme:dark;'), '明暗跟应用主题，卡片里 prefers-color-scheme 才对');
     assert.ok(dark.includes('--text:#101010') && dark.includes('--r-md:6px') && dark.includes('--chart-axis:#333') && dark.includes('--viz-series-2:#0af'));
     assert.ok(!dark.includes('--viz-series-1:'), '宿主没定义的变量不乱补，交给 var() 的兜底值');
+});
+
+// 在假 DOM 里执行真实引导脚本，模拟宿主「收到 resize 后改 iframe 高度 → iframe 视口变化 → 触发 resize / RO」闭环。
+type SimState = {viewport: number; content: number; width: number};
+
+function createBootstrapSim(initialContent: number, contentOf?: (viewport: number) => number) {
+    const state: SimState = {viewport: 80, content: initialContent, width: 640};
+    const currentContent = () => contentOf ? contentOf(state.viewport) : state.content;
+    const posted: Array<{cadtWidget?: string; height?: number}> = [];
+    const winListeners: Record<string, Array<(e?: unknown) => void>> = {};
+    const docListeners: Record<string, Array<(e?: unknown) => void>> = {};
+    const rafQueue: Array<{id: number; cb: () => void}> = [];
+    const resizeCbs: Array<() => void> = [];
+    const mutationCbs: Array<(records: unknown[]) => void> = [];
+    let rafSeq = 0;
+    const addTo = (map: Record<string, Array<(e?: unknown) => void>>, type: string, fn: (e?: unknown) => void) => {
+        (map[type] ||= []).push(fn);
+    };
+    const root = {
+        get clientWidth() { return state.width; },
+        get clientHeight() { return state.viewport; },
+        get scrollHeight() { return Math.max(state.viewport, currentContent()); },
+    };
+    const body = {
+        get scrollHeight() { return currentContent(); },
+        getBoundingClientRect: () => ({bottom: currentContent()}),
+    };
+    const documentMock = {
+        documentElement: root,
+        body,
+        fonts: undefined,
+        addEventListener: (type: string, fn: (e?: unknown) => void) => addTo(docListeners, type, fn),
+        getElementById: () => null,
+    };
+    class FakeMutationObserver {
+        constructor(cb: (records: unknown[]) => void) { mutationCbs.push(cb); }
+        observe() {}
+        disconnect() {}
+    }
+    class FakeResizeObserver {
+        constructor(cb: () => void) { resizeCbs.push(cb); }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+    }
+    new Function('window', 'document', 'parent', 'addEventListener', 'requestAnimationFrame', 'MutationObserver', 'ResizeObserver',
+        bootstrapFor('lc-sim'))(
+        {}, documentMock, {postMessage: (m: {cadtWidget?: string; height?: number}) => posted.push(m)},
+        (type: string, fn: (e?: unknown) => void) => addTo(winListeners, type, fn),
+        (cb: () => void) => { rafQueue.push({id: ++rafSeq, cb}); return rafSeq; },
+        FakeMutationObserver, FakeResizeObserver,
+    );
+    const heights = () => posted.filter(m => m.cadtWidget === 'resize').map(m => Math.round(m.height || 0));
+    const flush = () => {
+        while (rafQueue.length) {
+            const batch = rafQueue.splice(0, rafQueue.length);
+            for (const item of batch) item.cb();
+        }
+    };
+    // 把卡内累计上报的最后一个高度应用到宿主 iframe，并触发视口 resize 与 RO 回调。
+    const applyHost = () => {
+        const list = heights();
+        if (list.length) {
+            state.viewport = list[list.length - 1]!;
+            for (const fn of winListeners.resize || []) fn({isTrusted: false});
+            for (const cb of resizeCbs) cb();
+        }
+        flush();
+    };
+    flush();
+    return {state, heights, flush, applyHost,
+        notifyResize: () => { for (const cb of resizeCbs) cb(); flush(); },
+        fireWin: (type: string, isTrusted = true) => { for (const fn of winListeners[type] || []) fn({isTrusted}); flush(); }};
+}
+
+test('高度自适应：首帧测到中间高后靠内容实高自动收敛到全高，不需要用户滚轮解锁', () => {
+    // 复现电路图卡片：首次 rAF 只测到 325px（后续内容才排完，涨到 636px），期间没有任何 DOM / 输入事件。
+    const sim = createBootstrapSim(325);
+    assert.deepEqual(sim.heights(), [325], '首次上报中间高度');
+    sim.applyHost();
+    assert.equal(sim.state.viewport, 325, '宿主把 iframe 停在中间高度（旧逻辑此时已锁死）');
+    sim.state.content = 636;
+    sim.notifyResize();
+    assert.equal(sim.heights().at(-1), 636, '视口未再变化、内容自己长高时自动上报全高');
+    sim.applyHost();
+    assert.equal(sim.state.viewport, 636, 'iframe 撑到全高后内部不再溢出，不需要滚轮触发');
+});
+
+test('高度防失控：100vh 卡片跟随视口涨一截后收敛稳定，不滚轮也不会继续涨', () => {
+    // 盒高 = 100vh + 36px（8px 上下 margin + 20px body padding，与冒烟夹具一致）
+    const sim = createBootstrapSim(116, v => v + 36);
+    assert.deepEqual(sim.heights(), [116]);
+    sim.applyHost(); // iframe 变为 116，100vh 跟着变为 116 → 内容盒变成 152
+    assert.equal(sim.state.viewport, 116, '第二轮只跟随视口涨了 dv（dr==dv）被拦下，停在首轮高度');
+    for (let i = 0; i < 10; i++) sim.notifyResize();
+    assert.deepEqual(sim.heights(), [116], '反复触发 RO 也不会重复上报或越撑越高');
+});
+
+test('滚轮与触摸滑动不解锁高度，真实点击输入仍解锁', () => {
+    // k=0.9 的视口相关高度：dr=0.9*dv < dv，首轮上报后进入非 trust 锁定。
+    const sim = createBootstrapSim(80 * 0.9 + 40, v => v * 0.9 + 40);
+    assert.deepEqual(sim.heights(), [112]);
+    sim.applyHost();
+    sim.notifyResize(); // 视口变化引起 dv 时同样被 dr<dv 拦下
+    const beforeWheel = sim.heights().length;
+    sim.fireWin('wheel', true);
+    sim.fireWin('touchstart', true);
+    assert.equal(sim.heights().length, beforeWheel, '滚轮 / 触摸滑动不触发 mark、不解锁长高');
+    // 真实点击仍走 mark() → trust=1
+    sim.fireWin('pointerdown', true);
+    assert.equal(sim.heights().at(-1), 141, '真实用户点击解锁后按当前内容实高上报');
 });

@@ -11,6 +11,7 @@
 // 档位基准：间距 1000，容纳同档多层（栈位上限 899 不越档）。
 
 import {hideTooltip} from './tooltip.ts';
+import {isComposingKey} from '../keymap.ts';
 
 const OVERLAY_TIERS: Record<string, number> = Object.freeze({
     bar: 100,        // 非模态工具条（查找条），须低于一切遮罩
@@ -117,7 +118,7 @@ function createOverlayStack() {
     function dispatchEscape(e: KeyboardEvent) {
         if (!e || e.key !== 'Escape') return false;
         // Shift+Escape 归 view.closeDockPanel；输入法组合态的 Esc 不算关闭意图
-        if (e.defaultPrevented || e.shiftKey || e.isComposing) return false;
+        if (e.defaultPrevented || e.shiftKey || isComposingKey(e)) return false;
         const passed = new Set<OverlayEntry>();
         for (;;) {
             const entry = findTopViable(passed);
@@ -234,6 +235,16 @@ function createOverlayStack() {
         },
         size() {
             return entries.length;
+        },
+        /** 是否存在存活且档位不在 excludeKinds 内的弹层（纯只读探针，不顺手清理死层）。 */
+        hasOpenExcept(excludeKinds: string[] = []) {
+            const skip = new Set(excludeKinds);
+            for (const entry of entries) {
+                if (skip.has(entry.kind)) continue;
+                const alive = entry.isAlive ? entry.isAlive(entry) : defaultIsAlive(entry);
+                if (alive) return true;
+            }
+            return false;
         },
         /** 档位基准值，供遮罩兄弟层、ctx 子菜单（menuZ + 1 + depth）等特例取基准。 */
         /** @param {string} kind */

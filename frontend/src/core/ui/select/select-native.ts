@@ -4,10 +4,14 @@
 //
 // 旧实现（select-dropdown.ts）在本文件接管后只做 re-export，见该文件头部说明。
 
-import {adoptNativeSelect, refreshFromNative} from './select.ts';
+import {adoptNativeSelect, instanceOfNative, refreshFromNative} from './select.ts';
 
 /** 已增强的 select，防止重复挂触发器（旧实现用 WeakMap<sel, instance>，这里等价）。 */
 const mounted = new WeakSet<HTMLSelectElement>();
+/** 尚未接管时登记的运行时配置，attachSelectDropdown 接管后补应用。 */
+const pendingConfig = new WeakMap<HTMLSelectElement, {
+    brandIconRenderer?: (name: string, size: number) => string;
+}>();
 
 /**
  * 接管一个原生 select：在 wrap 里建触发器，select 降为隐藏影子。
@@ -17,6 +21,11 @@ export function attachSelectDropdown(sel: HTMLSelectElement, wrap: HTMLElement):
     if (!sel || mounted.has(sel)) return;
     mounted.add(sel);
     adoptNativeSelect(sel, wrap);
+    const pending = pendingConfig.get(sel);
+    if (pending) {
+        pendingConfig.delete(sel);
+        instanceOfNative(sel)?.control.configure(pending);
+    }
 }
 
 /** 增强静态声明：`select[data-app-select]` 后面插入容器并接管。 */
@@ -41,4 +50,30 @@ export function refreshSelect(sel: HTMLSelectElement | null): void {
 /** 该 select 是否已被接管（测试与守卫用）。 */
 export function isSelectMounted(sel: HTMLSelectElement): boolean {
     return mounted.has(sel);
+}
+
+/**
+ * 运行时给静态 select 开启搜索框，不改 HTML 里的原生控件声明（避免 UI 原生控件门禁把
+ * 改动视作新增裸控件）。已接管时直接改核心选项，未接管时落成 data 属性供 adoptNativeSelect 读取。
+ */
+export function configureSelectSearch(
+    sel: HTMLSelectElement | null,
+    opts: {
+        searchable?: boolean | 'auto';
+        placeholder?: string;
+        scope?: 'extended' | 'all';
+        brandIconRenderer?: (name: string, size: number) => string;
+    } = {},
+): void {
+    if (!sel) return;
+    const searchable = opts.searchable == null ? true : opts.searchable;
+    const found = instanceOfNative(sel);
+    if (found) {
+        found.control.configure({...opts, searchable});
+        return;
+    }
+    sel.setAttribute('data-searchable', searchable === 'auto' ? 'auto' : '1');
+    if (opts.placeholder) sel.setAttribute('data-search-placeholder', opts.placeholder);
+    if (opts.scope) sel.setAttribute('data-search-scope', opts.scope);
+    if (opts.brandIconRenderer) pendingConfig.set(sel, {brandIconRenderer: opts.brandIconRenderer});
 }

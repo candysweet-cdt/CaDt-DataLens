@@ -127,6 +127,8 @@
 .ss-all-row.mixed .ss-check::after { content: ''; width: 7px; height: 2px; background: #fff; border-radius: var(--r-xs); }
 /* 行首图标 / 行尾角标 */
 .ss-icon { display: inline-flex; flex: none; color: var(--muted); }
+/* 品牌矢量自带配色；无 fill 的标记（如 Anthropic / OpenCode）跟随正文色而非 muted */
+.ss-icon-brand { color: var(--text); }
 .ss-badge {
     flex: none; margin-left: 6px; padding: 0 5px; border-radius: var(--r-sm);
     background: var(--chip-bg); color: var(--muted); font-size: var(--fs-11); line-height: 16px;

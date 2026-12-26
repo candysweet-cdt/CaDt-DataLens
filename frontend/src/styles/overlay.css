@@ -75,7 +75,7 @@
    「accent 16% 混底槽」，激活文字从 accent 蓝变成 --text（浅色观感不变）。 */
 .ai-list-segment { position: relative; display: flex; gap: 2px; margin: 7px 10px 2px; padding: 2px; border: none; border-radius: var(--r-sm); background: var(--ai-seg-bg); }
 .ai-list-segment-thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 3px); border-radius: var(--r-sm); background: var(--ai-seg-thumb-bg); box-shadow: var(--ai-seg-thumb-shadow); pointer-events: none; transition: transform var(--dur-2) var(--ease-out); }
-.ai-list-segment[data-mode="groups"] .ai-list-segment-thumb { transform: translateX(calc(100% + 2px)); }
+.ai-list-segment[data-mode="chats"] .ai-list-segment-thumb { transform: translateX(calc(100% + 2px)); }
 .ai-list-segment button { position: relative; z-index: 1; flex: 1; padding: 2px 0; font-size: var(--fs-12); line-height: 18px; border: none; border-radius: var(--r-sm); background: transparent; color: var(--muted); cursor: pointer; transition: color var(--dur-1) var(--ease-out); }
 .ai-list-segment button:hover { color: var(--text); }
 .ai-list-segment button.active { color: var(--ai-seg-active-fg); background: transparent; }
@@ -1083,8 +1083,8 @@
    不用 auto-fill——它会在中间宽度产出 4+1 的参差；容器查询实测会破坏 .us-root 的宽度，改按视口。 */
 .us-metrics { display: flex; flex-wrap: wrap; gap: 10px; }
 .us-metric { flex: 1 1 calc(33.333% - 7px); background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 12px; min-width: 0; }
-@media (min-width: 1300px) {
-    .us-metric { flex-basis: calc(20% - 8px); }
+@media (min-width: 1400px) {
+    .us-metric { flex-basis: calc(16.666% - 7px); }
 }
 .us-metric-label { display: flex; align-items: center; gap: 5px; font-size: var(--fs-11); color: var(--muted); }
 .us-metric-value { font-size: var(--fs-20); font-weight: 600; color: var(--text); margin-top: 4px; font-variant-numeric: tabular-nums; }
@@ -1131,6 +1131,7 @@
 /* 单模型趋势：选择器 + 紧凑总量网格 + 面积折线 */
 .us-model-picker { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .us-model-select { min-width: 180px; max-width: 320px; font-size: var(--fs-12); }
+.us-model-trend-sub { margin-right: auto; }
 .us-mtotals { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .us-mtotal { flex: 1 1 calc(25% - 6px); background: var(--panel2); border-radius: var(--r-sm); padding: 8px 10px; min-width: 0; }
 @media (min-width: 1100px) {
@@ -1141,7 +1142,12 @@
 .us-mtotal-sub { font-size: var(--fs-11); color: var(--muted); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .us-model-trend { height: 220px; min-width: 0; }
 
-/* 请求日志：12 列在设置内容区放不下，横向滚动只发生在表格容器内 */
+/* 请求日志：13 列在设置内容区放不下，横向滚动只发生在表格容器内 */
+.us-log-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.us-log-filter-select { min-width: 108px; font-size: var(--fs-12); }
+.us-log-model-select { min-width: 200px; max-width: 300px; font-size: var(--fs-12); }
+.us-log-query-input { width: 220px; height: var(--ctl-h-sm); min-height: var(--ctl-h-sm); font-size: var(--fs-12); }
+.us-log-reset { height: var(--ctl-h-sm); padding: 0 10px; font-size: var(--fs-11); }
 .us-log-scroll { overflow-x: auto; margin: 0 -4px; }
 .us-log-table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: var(--fs-11); }
 .us-log-table th {

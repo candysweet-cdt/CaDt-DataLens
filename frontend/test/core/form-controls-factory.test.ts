@@ -18,7 +18,6 @@ import {
     createInput,
     createTextarea,
     createCheckbox,
-    enableTabFillPlaceholder,
     createNumber,
     createSlider,
     createPathInput,
@@ -186,49 +185,24 @@ test('createInput / createTextarea 带封装 class 且透传常用属性与事�
     assert.equal(legacy.control.className, 'ai-settings-input');
 });
 
-test('tabFillPlaceholder：createInput 默认启用，空值 + Tab 填 placeholder 并派发 input/change', () => {
-    const {control}: any = createInput({placeholder: '默认值'});
-    const inputs = [];
-    const changes = [];
-    control.addEventListener('input', () => inputs.push(control.value));
-    control.addEventListener('change', () => changes.push(control.value));
-
-    // 空值 + 普通 Tab → 填入 placeholder
-    control.listeners.keydown[0]({key: 'Tab'});
-    assert.equal(control.value, '默认值');
-    assert.deepEqual(inputs, ['默认值']);
-    assert.deepEqual(changes, ['默认值']);
-
-    // 已有值不再覆盖
-    control.listeners.keydown[0]({key: 'Tab'});
-    assert.equal(control.value, '默认值');
-    assert.equal(inputs.length, 1);
-});
-
-test('tabFillPlaceholder：Shift+Tab / 组合键 / 无 placeholder / 显式关闭 都不填', () => {
-    const {control}: any = createInput({placeholder: '默认值'});
-    control.listeners.keydown[0]({key: 'Tab', shiftKey: true});
-    assert.equal(control.value, '');
-    control.listeners.keydown[0]({key: 'Tab', ctrlKey: true});
-    assert.equal(control.value, '');
-    control.listeners.keydown[0]({key: 'Enter'});
-    assert.equal(control.value, '');
-
-    const noPh: any = createInput({tabFillPlaceholder: true});
-    noPh.control.listeners.keydown[0]({key: 'Tab'});
-    assert.equal(noPh.control.value, '');
-
-    const optedOut: any = createInput({placeholder: '默认值', tabFillPlaceholder: false});
-    assert.equal(optedOut.control.listeners.keydown, undefined);
-
-    // textarea 同样默认启用
-    const area: any = createTextarea({placeholder: '默认正文'});
-    area.control.listeners.keydown[0]({key: 'Tab'});
-    assert.equal(area.control.value, '默认正文');
-
-    // 重复绑定守卫：同一控件重复启用只挂一个 keydown
-    enableTabFillPlaceholder(control);
-    assert.equal(control.listeners.keydown.length, 1);
+test('placeholder 只是提示：createInput / createTextarea / createPathInput 按 Tab 绝不填入 placeholder', () => {
+    for (const built of [
+        createInput({placeholder: '控制台账号'}),
+        createInput({type: 'password', placeholder: '密码（只用于本次登录）'}),
+        createTextarea({placeholder: '默认正文'}),
+        createPathInput({placeholder: '选择导出位置…'}),
+    ] as any[]) {
+        assert.equal(built.control.dataset.tabFillBound, undefined);
+        // 工厂本身不再为 Tab 填值挂 keydown；即便外部触发 Tab，值与事件都必须保持不动
+        const fired: string[] = [];
+        built.control.addEventListener('input', () => fired.push('input'));
+        built.control.addEventListener('change', () => fired.push('change'));
+        for (const handler of built.control.listeners.keydown || []) {
+            handler({key: 'Tab', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false});
+        }
+        assert.equal(built.control.value, '');
+        assert.deepEqual(fired, []);
+    }
 });
 
 test('createCheckbox 生成紧凑行内勾选（label 内带文字），control 是值真源', () => {
@@ -422,7 +396,8 @@ const BASELINE = {
     'src/ai/chat/ai-patch-card.ts': 2,
     'src/ai/chat/ai-reminders.ts': 4,
     'src/ai/session/ai-session-list.ts': 1,
-    'src/ai/chat/ai-takeover.ts': 7,
+    // 计划批准卡预授权命令复选框已迁 createCheckbox 工厂（7 → 6）
+    'src/ai/chat/ai-takeover.ts': 6,
     'src/ai/settings/ai-timer.ts': 3,
     'src/ai/tools/ai-tool-cards.ts': 2,
     'src/editor/views/editor-browser-tab.ts': 1,

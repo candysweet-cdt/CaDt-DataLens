@@ -19,7 +19,7 @@ export const AI_PAGE_CONFIG_KEYS = [
     'retryMax', 'toolFailureMax', 'subAgentMax', 'subAgentMaxDepth', 'subAgentRounds', 'skillIndexMaxUser',
     'askTimeout', 'askTimeoutAction', 'idleTimeoutSec',
     'notifyInApp', 'notifySystem', 'notifyFinish', 'notifyError', 'notifyAsk', 'notifyApprove', 'notifySound',
-    'toolParallelLiteRead', 'toolParallelScan', 'toolParallelWeb', 'toolParallelWrite', 'toolParallelSpawn',
+    'toolExecEnabled', 'toolParallelLiteRead', 'toolParallelScan', 'toolParallelWeb', 'toolParallelWrite', 'toolParallelSpawn',
     'autoClassifier', 'autoClassifierModel', 'defaultScope', 'defaultScopeExplicit', 'defaultDesktopControl',
     'localClassifierLinear', 'localClassifierSemantic', 'localClassifierStrictness', 'localClassifierPersonalize',
     'turnReview', 'approvedPaths', 'prompts', 'activePromptId', 'helperModel', 'subAgentModel',
@@ -155,6 +155,7 @@ export type PageConfigView = {
     notifyAsk: boolean;
     notifyApprove: boolean;
     notifySound: boolean;
+    toolExecEnabled: boolean;
     toolParallelLiteRead: number;
     toolParallelScan: number;
     toolParallelWeb: number;
@@ -215,6 +216,7 @@ export function readPageField(view: PageConfigView, key: keyof PageConfigView, r
         case 'notifyAsk': return pageFlag(raw, 'notifyAsk', true);
         case 'notifyApprove': return pageFlag(raw, 'notifyApprove', true);
         case 'notifySound': return pageFlag(raw, 'notifySound', true);
+        case 'toolExecEnabled': return pageFlag(raw, 'toolExecEnabled', true);
         case 'toolParallelLiteRead': return clampPageParallelLimit(raw?.toolParallelLiteRead, 'lite-read');
         case 'toolParallelScan': return clampPageParallelLimit(raw?.toolParallelScan, 'scan');
         case 'toolParallelWeb': return clampPageParallelLimit(raw?.toolParallelWeb, 'web');
@@ -277,6 +279,7 @@ export function writePageField(raw: Record<string, unknown>, key: keyof PageConf
         case 'notifyAsk': temp.notifyAsk = !!value; break;
         case 'notifyApprove': temp.notifyApprove = !!value; break;
         case 'notifySound': temp.notifySound = !!value; break;
+        case 'toolExecEnabled': temp.toolExecEnabled = !!value; break;
         case 'toolParallelLiteRead': temp.toolParallelLiteRead = clampPageParallelLimit(value, 'lite-read'); break;
         case 'toolParallelScan': temp.toolParallelScan = clampPageParallelLimit(value, 'scan'); break;
         case 'toolParallelWeb': temp.toolParallelWeb = clampPageParallelLimit(value, 'web'); break;

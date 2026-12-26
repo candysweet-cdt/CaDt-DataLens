@@ -20,6 +20,8 @@ export interface RenderContext {
     onPick: (value: SelectValue) => void;
     /** 悬停/聚焦高亮（键盘导航用）。 */
     onHover?: (index: number) => void;
+    /** 品牌图标渲染器（由业务注入，通用下拉不依赖品牌图标库）。 */
+    brandIconRenderer?: (name: string, size: number) => string;
 }
 
 /** 触发器三件套。element 是挂进布局的容器，trigger 是按钮，labelEl 是文案槽。 */
@@ -85,6 +87,17 @@ function iconSlot(name: string, size: number): HTMLElement {
     return slot;
 }
 
+/** 品牌图标槽（渲染器由业务注入；未知键由渲染器返回空串，不渲染空槽）。 */
+function brandIconSlot(render: (name: string, size: number) => string, name: string, size: number): HTMLElement | null {
+    const html = render(name, Math.max(14, size));
+    if (!html) return null;
+    const slot = document.createElement('span');
+    slot.className = 'ss-icon ss-icon-brand';
+    slot.setAttribute('aria-hidden', 'true');
+    slot.innerHTML = html;
+    return slot;
+}
+
 /**
  * 渲染选项列表（含组头与空态），返回当前可见的扁平选项数组——键盘导航按这个数组走，
  * 组头不参与索引。每次重绘都重建行，避免增量更新的状态残留。
@@ -129,7 +142,11 @@ function renderRow(opt: SelectOption, ctx: RenderContext, index: number): HTMLBu
     row.setAttribute('aria-selected', selected ? 'true' : 'false');
     if (opt.disabled) row.disabled = true;
 
-    if (opt.icon) row.append(iconSlot(opt.icon, ctx.iconSize || SELECT_ICON_SIZE));
+    const size = ctx.iconSize || SELECT_ICON_SIZE;
+    if (opt.brandIcon && ctx.brandIconRenderer) {
+        const slot = brandIconSlot(ctx.brandIconRenderer, opt.brandIcon, size);
+        if (slot) row.append(slot);
+    } else if (opt.icon) row.append(iconSlot(opt.icon, size));
 
     const label = document.createElement('span');
     label.className = 'ss-label';

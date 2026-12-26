@@ -2822,10 +2822,17 @@ aside[data-sidebar-view] > :is(#git-panel, #structure-panel, #ai-sessions-panel,
 .sb-filter-row.hidden { display: none; }
 
 /* AI 会话过滤（#ai-session-filter-*）：漏斗按钮 + 过滤行与文件树同款。
-   切到「群聊」分段时过滤不作用于群聊列表——按钮与行一起隐藏
+   切到「聊天」分段时会话列表与过滤都不显示——按钮与行一起隐藏
    （分段模式由 ai-group-sidebar 同步到面板根的 data-list-mode）。 */
-#ai-sessions-panel[data-list-mode="groups"] #ai-session-filter-btn,
-#ai-sessions-panel[data-list-mode="groups"] #ai-session-filter-row { display: none; }
+#ai-sessions-panel[data-list-mode="chats"] #ai-session-filter-btn,
+#ai-sessions-panel[data-list-mode="chats"] #ai-session-filter-row { display: none; }
+/* 会话段 ↔ 聊天段互斥显隐：聊天段容器（聊天 + 群聊两个分区）在会话段隐藏，
+   会话列表与操作区在聊天段隐藏（过滤行另由上一条隐藏）。 */
+#ai-sessions-panel[data-list-mode="sessions"] #ai-chat-lists { display: none; }
+#ai-sessions-panel[data-list-mode="chats"] #ai-session-list,
+#ai-sessions-panel[data-list-mode="chats"] #ai-session-actions { display: none; }
+/* 聊天段容器：两个分区上下排列（同会话段的工作区 / 最近），整体可滚动。 */
+.ai-chat-lists { flex: 1; min-height: 0; overflow: auto; padding: 0 0 8px; }
 
 aside[data-sidebar-view="files"] #git-panel,
 aside[data-sidebar-view="files"] #structure-panel,
@@ -3647,6 +3654,7 @@ html.tree-guides .sb-children { border-left: 1px solid var(--border); }
 .fi-properties { color: var(--muted); }
 .fi-md { color: var(--accent); }
 .fi-text { color: var(--muted); }
+.fi-txt { color: var(--muted); }
 .fi-log { color: var(--muted); }
 .fi-patch { color: var(--accent); }
 .fi-image { color: var(--val-null); }

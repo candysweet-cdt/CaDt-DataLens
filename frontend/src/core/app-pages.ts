@@ -50,6 +50,7 @@ export const APP_PAGES: readonly AppPage[] = [
     {id: 'activity', label: '操作记录', icon: 'history', group: '记录', desc: '按月的操作留痕，可按来源与关键词筛选、导出'},
     // 补丁库的数据物理上就在各个工作区里（.cadt/patches），同认知索引按工作区开多份才有意义。
     {id: 'patches', label: '补丁库', icon: 'git', group: '记录', perWorkspace: true, desc: '.cadt/patches 的补丁列表、审阅与删除'},
+    {id: 'tool-diagnostics', label: '工具诊断', icon: 'diagnose', group: '记录', desc: '最近工具调用的参数归一、校验错误码与重试/熔断记录'},
 ];
 
 /**

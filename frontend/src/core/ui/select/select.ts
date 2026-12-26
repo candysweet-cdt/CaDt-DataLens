@@ -8,6 +8,7 @@
 // input/change，程序化写入静默（不回调 onChange，见设计稿 §8 的事件矩阵）。
 
 import {overlayStack} from '../overlay-stack.ts';
+import {isComposingKey} from '../../keymap.ts';
 import {createAllRow, createSearchInput, createTrigger, renderFoot, renderOptions, syncAllRow, syncTrigger} from './select-dom.ts';
 import type {TriggerParts} from './select-dom.ts';
 import {
@@ -154,10 +155,13 @@ function renderList(inst: Instance): void {
         iconSize: inst.o.iconSize == null ? SELECT_ICON_SIZE : inst.o.iconSize,
         onPick: (value) => pick(inst, value),
         onHover: (index) => setActiveIndex(inst, index, false),
+        brandIconRenderer: inst.o.brandIconRenderer,
     }, inst.o.emptyText == null ? (inst.o.multiple ? '无匹配项' : '无可用选项') : String(inst.o.emptyText));
-    // 重绘后按值找回高亮（多选勾选后面板不关，键盘位置不该丢）
+    // 重绘后按值找回高亮（多选勾选后面板不关，键盘位置不该丢）；
+    // 搜索命中后若原高亮已被过滤掉，自动落到首条结果，Enter 可直接选中。
     const keep = prevValue ? inst.flat.findIndex((it) => it.value === prevValue) : -1;
     if (keep >= 0) setActiveIndex(inst, keep, false);
+    else if (query.trim() && inst.flat.length) setActiveIndex(inst, 0, false);
     else inst.activeIndex = -1;
     syncAllRowIfNeeded(inst);
     renderFootIfNeeded(inst);
@@ -340,6 +344,8 @@ function moveActive(inst: Instance, delta: number): void {
 function onPanelKeydown(e: KeyboardEvent): void {
     const inst = active;
     if (!inst) return;
+    // 搜索框内的按键由 onSearchKeydown 独占处理（事件会冒泡到面板，避免方向键/Enter 重复消费）
+    if (e.target === inst.searchInput) return;
     switch (e.key) {
         case 'ArrowDown': e.preventDefault(); moveActive(inst, 1); break;
         case 'ArrowUp': e.preventDefault(); moveActive(inst, -1); break;
@@ -357,7 +363,6 @@ function onPanelKeydown(e: KeyboardEvent): void {
         }
         case 'Enter':
         case ' ': {
-            if (inst.o.multiple && inst.searchInput && document.activeElement === inst.searchInput) return;
             e.preventDefault();
             const node = inst.flat[inst.activeIndex];
             if (node) pick(inst, node.value);
@@ -374,8 +379,8 @@ function onPanelKeydown(e: KeyboardEvent): void {
             break; // 归 overlay-stack 按层序退
         default: {
             if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
-            // 多选且带搜索框：把首字符送进搜索框（用户想搜时不必先点一下）
-            if (inst.searchInput && inst.o.multiple) {
+            // 带搜索框（单选/多选）：直接打字即开始筛选，用户不必先点一下搜索框
+            if (inst.searchInput) {
                 e.preventDefault();
                 inst.searchInput.focus({preventScroll: true});
                 inst.searchInput.value = e.key;
@@ -383,7 +388,6 @@ function onPanelKeydown(e: KeyboardEvent): void {
                 positionActive();
                 return;
             }
-            if (inst.searchInput) return;
             e.preventDefault();
             typeaheadTo(inst, e.key);
         }
@@ -392,7 +396,7 @@ function onPanelKeydown(e: KeyboardEvent): void {
 
 function onSearchKeydown(e: KeyboardEvent): void {
     const inst = active;
-    if (!inst) return;
+    if (!inst || isComposingKey(e)) return;
     if (e.key === 'Escape') return; // 归 overlay-stack
     if (e.key === 'Tab') {
         closeActive();
@@ -509,7 +513,7 @@ function openInstance(inst: Instance): void {
     setActiveIndex(inst, Math.max(0, inst.selected.size ? inst.flat.findIndex((it) => inst.selected.has(it.value)) : -1), false);
     document.addEventListener('scroll', onViewportChange, true);
     window.addEventListener('resize', onViewportChange);
-    panel.focus({preventScroll: true});
+    (inst.searchInput || panel).focus({preventScroll: true});
     anchorObserver = new MutationObserver((records) => {
         if (!inst.dom.trigger.isConnected || records.some(({target, type}) =>
             type === 'attributes' && target !== panel && target.contains(inst.dom.element) && !inst.dom.trigger.getClientRects().length)) {
@@ -523,7 +527,7 @@ function openInstance(inst: Instance): void {
         id: PANEL_ID, kind: 'popover', el: panel, anchor: inst.dom.element, closeOnOutsideClick: true,
         onClose: () => {
             const trigger = active && active.dom.trigger;
-            const restore = !!panelEl && document.activeElement === panelEl;
+            const restore = !!panelEl && panelEl.contains(document.activeElement);
             closeActive();
             if (restore && trigger?.isConnected) trigger.focus({preventScroll: true});
             return true;
@@ -598,7 +602,7 @@ function createCore(o: SelectOptions, native: HTMLSelectElement | null, wrapClas
         const observer = new MutationObserver(() => refreshFromNative(native));
         observer.observe(native, {
             childList: true, subtree: true, characterData: true,
-            attributes: true, attributeFilter: ['disabled', 'selected', 'value', 'label', 'data-subtitle'],
+            attributes: true, attributeFilter: ['disabled', 'selected', 'value', 'label', 'data-subtitle', 'data-brand-icon', 'data-keywords'],
         });
         inst.bindings.push(() => observer.disconnect());
     }
@@ -661,6 +665,19 @@ function createCore(o: SelectOptions, native: HTMLSelectElement | null, wrapClas
             dom.element.classList.toggle('is-disabled', inst.disabled);
             if (inst.disabled && active === inst) closeActive();
         },
+        configure(opts) {
+            if (!opts) return;
+            if (opts.searchable !== undefined) inst.o.searchable = opts.searchable;
+            if (opts.placeholder != null) inst.o.searchPlaceholder = String(opts.placeholder);
+            if (opts.scope) inst.o.searchScope = opts.scope;
+            if (opts.brandIconRenderer) inst.o.brandIconRenderer = opts.brandIconRenderer;
+            if (active === inst) {
+                buildPanel(inst);
+                renderList(inst);
+                positionActive();
+                inst.searchInput?.focus({preventScroll: true});
+            }
+        },
         open() { openInstance(inst); },
         close() { if (active === inst) closeActive(); },
         destroy() {
@@ -688,17 +705,7 @@ export function adoptNativeSelect(sel: HTMLSelectElement, wrap: HTMLElement): Se
     const items: SelectOption[] = [];
     let selectedValues: SelectValue[] = [];
     for (const opt of [...sel.options]) {
-        const group = opt.parentElement && opt.parentElement.tagName === 'OPTGROUP'
-            ? ((opt.parentElement as HTMLOptGroupElement).label || '')
-            : '';
-        const desc = opt.dataset && opt.dataset.subtitle ? String(opt.dataset.subtitle) : '';
-        items.push({
-            value: String(opt.value),
-            label: String(opt.text || opt.value),
-            ...(desc ? {desc} : {}),
-            ...(group ? {group} : {}),
-            ...(opt.disabled ? {disabled: true} : {}),
-        });
+        items.push(optionFromNative(opt));
         if (opt.selected) selectedValues.push(String(opt.value));
     }
     const multiple = sel.multiple || sel.size > 1;
@@ -708,6 +715,7 @@ export function adoptNativeSelect(sel: HTMLSelectElement, wrap: HTMLElement): Se
     // 未声明时保持旧行为（不装搜索框），存量 60+ 处调用点不受影响。
     const searchableAttr = String(sel.getAttribute('data-searchable') || '');
     const searchPlaceholder = String(sel.getAttribute('data-search-placeholder') || '');
+    const searchScope = String(sel.getAttribute('data-search-scope') || '');
     const o: SelectOptions = {
         items,
         multiple,
@@ -720,6 +728,7 @@ export function adoptNativeSelect(sel: HTMLSelectElement, wrap: HTMLElement): Se
         ...(Number.isFinite(widthRatio) && widthRatio > 0 ? {widthRatio} : {}),
         ...(searchableAttr === 'auto' ? {searchable: 'auto' as const} : (searchableAttr ? {searchable: true} : {})),
         ...(searchPlaceholder ? {searchPlaceholder} : {}),
+        ...(searchScope === 'extended' || searchScope === 'all' ? {searchScope} : {}),
     };
     wrap.className = 'set-select' + (sel.className ? ' ' + sel.className : '');
     return createCore(o, sel, wrap.className, wrap);
@@ -733,13 +742,35 @@ export function instanceOfNative(sel: HTMLSelectElement): { control: SelectContr
 }
 
 /** 用原生 select 当前的 options 重建核心候选（外部直接改 DOM 后调用）。 */
-/** 原生 options 的内容签名（值 / 文本 / 选中 / 禁用 / 副标题），用于变更检测。 */
+/** 原生 option → 核心选项（含副标题 / 品牌图标 / 搜索别名）。 */
+function optionFromNative(opt: HTMLOptionElement): SelectOption {
+    const group = opt.parentElement && opt.parentElement.tagName === 'OPTGROUP'
+        ? ((opt.parentElement as HTMLOptGroupElement).label || '')
+        : '';
+    const data = opt.dataset || {};
+    const desc = data.subtitle ? String(data.subtitle) : '';
+    const brandIcon = data.brandIcon ? String(data.brandIcon) : '';
+    const keywords = data.keywords ? String(data.keywords).trim().split(/\s+/).filter(Boolean) : [];
+    return {
+        value: String(opt.value),
+        label: String(opt.text || opt.value),
+        ...(desc ? {desc} : {}),
+        ...(group ? {group} : {}),
+        ...(brandIcon ? {brandIcon} : {}),
+        ...(keywords.length ? {keywords} : {}),
+        ...(opt.disabled ? {disabled: true} : {}),
+    };
+}
+
+/** 原生 options 的内容签名（值 / 文本 / 选中 / 禁用 / 副标题 / 品牌图标 / 别名），用于变更检测。 */
 function nativeSignature(sel: HTMLSelectElement): string {
     const parts: string[] = [];
     for (const opt of [...sel.options]) {
         parts.push([
             opt.value, opt.text, opt.selected ? '1' : '0', opt.disabled ? '1' : '0',
             (opt.dataset && opt.dataset.subtitle) || '',
+            (opt.dataset && opt.dataset.brandIcon) || '',
+            (opt.dataset && opt.dataset.keywords) || '',
         ].join('\u0000'));
     }
     return parts.join('\u0001');
@@ -755,17 +786,7 @@ export function refreshFromNative(sel: HTMLSelectElement): void {
     const items: SelectOption[] = [];
     const selectedValues: SelectValue[] = [];
     for (const opt of [...sel.options]) {
-        const group = opt.parentElement && opt.parentElement.tagName === 'OPTGROUP'
-            ? ((opt.parentElement as HTMLOptGroupElement).label || '')
-            : '';
-        const desc = opt.dataset && opt.dataset.subtitle ? String(opt.dataset.subtitle) : '';
-        items.push({
-            value: String(opt.value),
-            label: String(opt.text || opt.value),
-            ...(desc ? {desc} : {}),
-            ...(group ? {group} : {}),
-            ...(opt.disabled ? {disabled: true} : {}),
-        });
+        items.push(optionFromNative(opt));
         if (opt.selected) selectedValues.push(String(opt.value));
     }
     inst.items = items;

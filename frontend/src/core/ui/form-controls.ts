@@ -10,7 +10,7 @@
 // 下拉由 core 的共享浮层接管，业务只挂 element、通过 control 读取值和接收事件。
 
 import {iconSvg} from '../icons.ts';
-import {attachSelectDropdown, refreshSelect} from './controls/select-dropdown.ts';
+import {attachSelectDropdown, configureSelectSearch as configureNativeSelectSearch, refreshSelect} from './controls/select-dropdown.ts';
 
 const CONTROL_CLASS = {
     input: 'dlg-input',
@@ -25,27 +25,7 @@ function applyAttrs(control: any, o: any) {
     }
 }
 
-// 空值按 Tab 时用 placeholder 填默认值（createInput / createTextarea 默认启用）。
-// 行为：空值 + Tab（非 Shift/Ctrl/Alt/Meta 组合）→ 填 placeholder，派发 input/change 让上层持久化；
-// 不 preventDefault，填完 Tab 照常移到下一个焦点。已填值 / 组合键 / 无 placeholder 一律不动。
-// 不想要此行为的输入框传 tabFillPlaceholder: false 关闭。
-export function enableTabFillPlaceholder(control: any) {
-    if (!control || (control.dataset && control.dataset.tabFillBound)) return control;
-    if (control.dataset) control.dataset.tabFillBound = '1';
-    control.addEventListener('keydown', (e: any) => {
-        if (!e || e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
-        if (String(control.value == null ? '' : control.value).length) return;
-        const ph = control.placeholder == null ? '' : String(control.placeholder);
-        if (!ph) return;
-        control.value = ph;
-        if (typeof control.dispatchEvent === 'function') {
-            control.dispatchEvent(new Event('input', {bubbles: true}));
-            control.dispatchEvent(new Event('change', {bubbles: true}));
-        }
-    });
-    return control;
-}
-
+// 注意：placeholder 只是输入提示，Tab 只做焦点切换，绝不把 placeholder 填进 value。
 function applyCommon(control: any, o: any) {
     if (o.id) control.id = o.id;
     // className 是显式指定：覆盖默认封装 class，便于迁移存量时保持各域原有外观
@@ -106,6 +86,10 @@ type SelectOption = {
     selected?: boolean;
     disabled?: boolean;
     subtitle?: string;
+    /** 品牌图标键（PROVIDER_ICONS 键）；落成 data-brand-icon，由统一下拉渲染。 */
+    brandIcon?: string;
+    /** 搜索别名；落成 data-keywords，配合 data-search-scope="extended" 生效。 */
+    keywords?: readonly string[];
 };
 
 // ===== 下拉选择 =====
@@ -116,12 +100,27 @@ function selectOptionNode(option: SelectOption) {
     item.selected = !!option.selected;
     item.disabled = !!option.disabled;
     if (option.subtitle) item.dataset.subtitle = option.subtitle;
+    if (option.brandIcon) item.dataset.brandIcon = option.brandIcon;
+    if (option.keywords && option.keywords.length) item.dataset.keywords = option.keywords.join(' ');
     return item;
 }
 
 /** 就地重建已存在 select 的选项（静态 data-app-select 增强后同样适用；不改选中值）。 */
 export function setSelectOptions(select: HTMLSelectElement, options: readonly SelectOption[]) {
     select.replaceChildren(...options.map(selectOptionNode));
+}
+
+/** 运行时给已接管的静态 select 开搜索框（不动 HTML 声明）。 */
+export function configureSelectSearch(
+    select: HTMLSelectElement | null,
+    opts: {
+        searchable?: boolean | 'auto';
+        placeholder?: string;
+        scope?: 'extended' | 'all';
+        brandIconRenderer?: (name: string, size: number) => string;
+    } = {},
+) {
+    configureNativeSelectSearch(select, opts);
 }
 
 /** 单选下拉。element 包含触发器与值真源，程序化更新保持静默。 */
@@ -177,8 +176,6 @@ export function createInput(o: any = {}) {
     if (o.max != null) control.max = String(o.max);
     if (o.step != null) control.step = String(o.step);
     applyCommon(control, o);
-    // 默认启用「空值 Tab 填 placeholder」；显式 tabFillPlaceholder:false 可关闭
-    if (o.tabFillPlaceholder !== false) enableTabFillPlaceholder(control);
     return {element: control, control};
 }
 
@@ -187,7 +184,6 @@ export function createTextarea(o: any = {}) {
     control.className = CONTROL_CLASS.textarea;
     if (o.rows) control.rows = Number(o.rows);
     applyCommon(control, o);
-    if (o.tabFillPlaceholder !== false) enableTabFillPlaceholder(control);
     return {element: control, control};
 }
 
@@ -475,7 +471,6 @@ export function createPathInput(o: Record<string, any> = {}) {
         onChange: o.onChange,
         onInput: o.onInput,
         attrs: o.attrs,
-        tabFillPlaceholder: false, // placeholder 是提示语（如「选择导出位置…」），Tab 填充语义不对
     });
     const control = built.control;
     const btn = document.createElement('button');

@@ -7,7 +7,7 @@ export {createBlockToolbar, type BlockToolbarAction} from './block-toolbar.ts';
 // This is the business control with {element, control}, not the lower-level select.
 export {
     createCheckbox, createInput, createNumber, createPathInput, createSelect,
-    createSlider, createSwitch, createTextarea, setSelectOptions,
+    createSlider, createSwitch, createTextarea, setSelectOptions, configureSelectSearch,
 } from './form-controls.ts';
 export {createComboSelect} from './combo-select.ts';
 export {createMultiSelect} from './controls/multi-select.ts';
@@ -26,6 +26,7 @@ export type {ActionMenuItem} from './action-menu.ts';
 export {attachDismissibleLayer} from './dismissible-layer.ts';
 export {createImageLightbox} from './image-lightbox.ts';
 export {createDragReorder} from './drag-reorder.ts';
+export type {DragReorderHandle} from './drag-reorder.ts';
 
 // Native shared interactions promoted from the evaluation gallery.
 export {
@@ -60,3 +61,5 @@ export type {
     ReorderListItem, ReorderListOptions, LongPressPreviewOptions, SortableTableColumn, SortableTableOptions,
     FilterGridOptions, ValueFlashOptions, SegmentMeterOptions, QuotaRingOptions, HeatCell, HeatCellsOptions,
 } from './interaction-data.ts';
+
+export {mountKeyPairRecorder, refreshKeyPairRecorder, type KeyPairRecorderPair} from './key-pair-recorder.ts';

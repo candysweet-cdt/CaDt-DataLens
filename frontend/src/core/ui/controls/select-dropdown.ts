@@ -18,4 +18,4 @@ export {
     optionLabelParts,
     widenRatioOf,
 } from '../select/select-model.ts';
-export {attachSelectDropdown, mountStaticSelects, refreshSelect} from '../select/select-native.ts';
+export {attachSelectDropdown, mountStaticSelects, refreshSelect, configureSelectSearch} from '../select/select-native.ts';

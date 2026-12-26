@@ -218,7 +218,7 @@
 
 /* ===== 输入控件（core/ui/form-controls.ts 的 createInput / createTextarea）=====
    规格：高度 --ctl-h-md、圆角 --r-sm、描边 --ctl-line（全部控件同一枚）、字号 --fs-13、占位符 --text-3；
-   聚焦改单层焦点环，单行输入保留极淡底色。
+   聚焦保持常态底色 + 焦点环，不叠主题色。
    设置页对原生输入框的加强（.settings-content 作用域）另见 settings.css。 */
 .dlg-input {
     box-sizing: border-box;
@@ -237,16 +237,10 @@
 /* app.css 原先那份定义里的两条布局属性跟着搬过来（否则合并后对话框里的输入框会塌成默认宽度） */
 .dlg-input { width: 100%; user-select: text; }
 .dlg-input:hover:not(:disabled, :focus-visible) { border-color: color-mix(in srgb, var(--ctl-line) 50%, var(--muted)); }
-.dlg-input:focus {
-    border-color: var(--accent);
-    /* 聚焦底色只染一层极淡的主题色作提示：此前整块铺 --field-focus-bg（= --hover），
-       深色主题下 --hover 比 --bg 亮一大截，聚焦瞬间整个框像被点亮（2026-11-16 用户反馈）。
-       焦点环统一走文件末尾的 --focus-ring 规格。 */
-    background-color: color-mix(in srgb, var(--accent) 7%, var(--panel2));
-}
-/* 多行文本框聚焦连淡染底色也不要：单行一行字的那点提示搬到 120px 高的系统提示词
-   编辑框就是一整片染色，视觉压迫感强。背景保持常态，聚焦反馈交给焦点环。
-   放在通用规则之后覆盖它。 */
+/* 聚焦只出焦点环，底色保持常态（2026-12-25 用户要求全站输入框统一为白底 + 焦点环；
+   此前 7% 主题色淡染在单行框与多行框上都不一致，与 .mcfg-input 也不统一）。
+   焦点环统一走文件末尾的 --focus-ring 规格。 */
+.dlg-input:focus,
 textarea.dlg-input:focus {
     border-color: var(--accent);
     background-color: var(--panel2);

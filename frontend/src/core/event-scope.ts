@@ -111,6 +111,10 @@ export const EVENT_SCOPES = Object.freeze({
     'app-open-memo': 'window',
     'app-open-ai-session': 'window',
     'ai-notify-activate': 'window',
+    // 屏幕截图 → 主窗口：Go 把一张截图交给主窗口（发给 AI 输入区 / 以图片标签页打开）。
+    // 定向投给主窗口；载荷是 {token, name, url, width, height}，图字节走 /__capture/ 路由不进事件。
+    'capture-to-ai': 'window',
+    'capture-open-image': 'window',
 
     // ID 归属（流式；P1 注册为 onApp，消费者已按 id 过滤；P2 收紧为 onOwned）
     'term-out': 'owned',

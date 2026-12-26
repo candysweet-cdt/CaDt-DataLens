@@ -218,3 +218,11 @@ test('optionLabelParts：主副标题拆分', () => {
     assert.deepEqual(optionLabelParts({text: '主标题', dataset: {subtitle: '副标题'}}), {title: '主标题', subtitle: '副标题'});
     assert.deepEqual(optionLabelParts(null), {title: '', subtitle: ''});
 });
+
+test('normalizeItems：brandIcon 原样保留，配合 extended 搜索别名命中', () => {
+    const out = normalizeItems([{value: 'kimi', label: 'Kimi Code（国内）', brandIcon: 'kimi', keywords: ['moonshot', 'coding plan']}]);
+    assert.equal(out[0].brandIcon, 'kimi');
+    assert.equal(defaultSearchScore('moonshot', out[0], 'visible'), false, 'visible 档不搜别名');
+    assert.notEqual(defaultSearchScore('moonshot', out[0], 'extended'), false, 'extended 档命中别名');
+    assert.deepEqual(filterItems(out, 'MOONSHOT', {scope: 'extended'}).flatMap((g) => g.items).map((i) => i.value), ['kimi']);
+});

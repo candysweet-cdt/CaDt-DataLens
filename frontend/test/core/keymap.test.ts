@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {comboFromEvent, comboSpecFromText, createKeymap} from '../../src/core/keymap.ts';
+import {comboFromEvent, comboSpecFromText, createKeymap, isComposingKey} from '../../src/core/keymap.ts';
 import {KEY_BINDINGS, KEY_STYLES, DEFAULT_KEY_STYLE, DOUBLE_SHIFT, keyListFor} from '../../src/core/keybindings.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -21,6 +21,15 @@ function ev(code, key, mods: any = {}): any {
         ctrlKey: !!mods.ctrl, altKey: !!mods.alt, shiftKey: !!mods.shift, metaKey: !!mods.meta,
     };
 }
+
+test('isComposingKey：isComposing 或 keyCode 229 判为输入法组字态，普通按键不误伤', () => {
+    assert.equal(isComposingKey({key: 'Enter'} as any), false);
+    assert.equal(isComposingKey({isComposing: false, keyCode: 13} as any), false);
+    assert.equal(isComposingKey({isComposing: true, keyCode: 13} as any), true);
+    assert.equal(isComposingKey({isComposing: false, keyCode: 229} as any), true);
+    assert.equal(isComposingKey(null), false);
+    assert.equal(isComposingKey(undefined), false);
+});
 
 test('组合串归一化：修饰键顺序固定、主键取物理键位', () => {
     assert.equal(comboFromEvent(ev('KeyP', 'p', {ctrl: true, shift: true})), 'Ctrl+Shift+P');

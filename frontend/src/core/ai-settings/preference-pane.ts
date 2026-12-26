@@ -5,7 +5,8 @@
 import {
     AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT, aiNowId,
 } from './shared.ts';
-import {createIconButton, setSelectOptions} from '../ui/public.ts';
+import {configureSelectSearch, createIconButton, setSelectOptions} from '../ui/public.ts';
+import {providerIconSvg} from './provider-icons.ts';
 
 type Dict = Record<string, any>;
 
@@ -163,7 +164,18 @@ export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras
 
     function renderPresetSelect(): void {
         if (!opt.preset) return;
-        setSelectOptions(opt.preset, presets.map((preset) => ({value: String(preset.id), label: String(preset.name)})));
+        // 预设条目多（40+），打开下拉即显示搜索框；别名按 extended 档参与匹配，品牌图标按需注入渲染器。
+        configureSelectSearch(opt.preset, {
+            placeholder: '搜索预设…',
+            scope: 'extended',
+            brandIconRenderer: (key, size) => providerIconSvg(key, size),
+        });
+        setSelectOptions(opt.preset, presets.map((preset) => ({
+            value: String(preset.id),
+            label: String(preset.name),
+            ...(preset.brandIcon ? {brandIcon: String(preset.brandIcon)} : {}),
+            ...(preset.keywords ? {keywords: preset.keywords} : {}),
+        })));
     }
 
     function refreshPromptSettings(): void {

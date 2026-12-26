@@ -36,6 +36,15 @@ const CODE_TOKENS: Record<string, string> = {
  * @param {boolean} [isMac=IS_MAC] 是否按 macOS 键位归一化
  * @returns {string} 组合串；无法识别时返回空串
  */
+/**
+ * 输入法组字态判定：组字中按 Enter（选词上屏）/ Esc（取消候选）/ ↑↓（选词）
+ * 都是输入法内部交互，业务侧（提交、关闭弹层、移动列表高亮）必须放行。
+ * 部分输入法在 keydown 阶段 isComposing 为 false 但 keyCode 为 229，故两者都看。
+ */
+export function isComposingKey(e: {isComposing?: boolean; keyCode?: number} | null | undefined): boolean {
+    return !!e && (e.isComposing === true || e.keyCode === 229);
+}
+
 export function comboFromEvent(e: KeyboardEvent, isMac: boolean = IS_MAC): string {
     if (!e) return '';
     const code = e.code || '';

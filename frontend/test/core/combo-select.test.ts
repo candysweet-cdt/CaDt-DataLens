@@ -124,6 +124,27 @@ test('createComboSelect：结构、初值回填、value getter、setItems 替换
     assert.ok(!body.children.includes(panel));
 });
 
+test('createComboSelect：输入法组字态（isComposing / keyCode 229）的 Enter 与方向键不开面板、不改值', () => {
+    const combo: any = createComboSelectStub({items: ITEMS, value: 'glm-4.7'});
+    const keydown = combo.control.listeners.keydown[0];
+    const fire = (ev: any) => keydown({preventDefault() {}, ...ev});
+
+    // 关闭态：组字中的 Enter / ArrowDown 不开面板
+    fire({key: 'Enter', isComposing: true});
+    fire({key: 'ArrowDown', keyCode: 229});
+    assert.ok(combo.control.dataset.open !== '1');
+    assert.equal(combo.value, 'glm-4.7');
+
+    // 打开态：组字中的 Enter 不选中候选
+    combo.control.listeners.focus[0]({});
+    const before = combo.value;
+    fire({key: 'Enter', isComposing: true});
+    fire({key: 'ArrowDown', isComposing: true});
+    fire({key: 'Enter', keyCode: 229});
+    assert.equal(combo.value, before);
+    combo.close();
+});
+
 test('createComboSelect：setValue 回填选中值（载入历史用），写回 label 且 value getter 同步', () => {
     const combo = createComboSelectStub({items: ITEMS, value: 'glm-4.7'});
     combo.setValue('zeta');

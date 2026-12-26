@@ -33,6 +33,7 @@ function fakeEvent(opts: any = {}): any {
         key: opts.key || 'Escape',
         shiftKey: !!opts.shiftKey,
         isComposing: !!opts.isComposing,
+        keyCode: opts.keyCode || 0,
         defaultPrevented: !!opts.defaultPrevented,
         target: opts.target || null,
         prevented: 0,
@@ -135,6 +136,7 @@ test('dispatchEscape：Shift / IME 组合态 / defaultPrevented / 非 Escape 一
     stack.open({ id: 'x', kind: 'menu', onClose: () => { closed++; return true; } });
     assert.equal(stack.dispatchEscape(fakeEvent({ shiftKey: true })), false);
     assert.equal(stack.dispatchEscape(fakeEvent({ isComposing: true })), false);
+    assert.equal(stack.dispatchEscape(fakeEvent({ keyCode: 229 })), false);
     assert.equal(stack.dispatchEscape(fakeEvent({ defaultPrevented: true })), false);
     assert.equal(stack.dispatchEscape(fakeEvent({ key: 'Enter' })), false);
     assert.equal(closed, 0);

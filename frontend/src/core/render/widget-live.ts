@@ -76,9 +76,10 @@ export function stripLinkHints(source: string): string {
 //   属纵深防御；真正的绑定通道是 HTTP，由 Go 侧 runtimeguard 与浏览器自身的检查挡。CSP 的 frame-src 'none'
 //   保证嵌套绕不过。
 // - 高度：量内容实高（body 的盒与滚动溢出；根元素只有真的溢出视口时才算数——它的 scrollHeight 不会小于
-//   视口高度，拿它当主值就只增不减）。上报之后到下次「卡里有了变化」之间只允许变矮：视口相对尺寸
-//   （100vh 之类）每量一次涨一截，没有这道闸会一路涨到上限。这不是安全边界（卡片想多高就多高，宿主另有
-//   钳制），只是防失控。
+//   视口高度，拿它当主值就只增不减）。上报之后，非「卡里有了变化」（trust=0）时只允许变矮或按真实内容
+//   增长放行：内容增量超过视口增量（dr > dv，含视口没动时内容自己长高）说明不是视口尺寸跟随；而 100vh
+//   这类视口相对尺寸每轮只跟着视口涨 dv（dr <= dv），没有这道闸会一路涨到上限。防止「首帧测到中间高
+//   度后锁死在半高、内部冒出滚动条」。这不是安全边界（卡片想多高就多高，宿主另有钳制），只是防失控。
 // - 链接：点击 a[href] 一律不导航（含页内锚点，见下），真实点击（isTrusted）的 http(s) 链接报给宿主交给
 //   系统浏览器。脚本模拟的点击不外开。
 // - 握手：宿主每次 load 后发 ping，这里回 pong；文档离开前（pagehide）报 gone。宿主据此更快、更准地
@@ -92,12 +93,14 @@ export const LIVE_BOOTSTRAP = [
     "var cid='__CID__';",
     "var send;try{send=parent.postMessage.bind(parent);}catch(e){send=function(){};}",
     "function post(message){try{message.cid=cid;send(message,'*');}catch(e){}}",
-    "var pending=0,reported=0,trust=1,lastWidth=-1;",
+    "var pending=0,reported=0,trust=1,lastWidth=-1,lastViewport=-1,lastRaw=-1;",
     "function measure(){pending=0;var root=document.documentElement,body=document.body;if(!body)return;",
     "var width=root.clientWidth,height=Math.max(body.scrollHeight,Math.ceil(body.getBoundingClientRect().bottom));",
     "if(root.scrollHeight>root.clientHeight+1)height=Math.max(height,root.scrollHeight);",
+    "var viewport=root.clientHeight,dv=lastViewport<0?0:viewport-lastViewport,dr=lastRaw<0?0:height-lastRaw;",
+    "lastViewport=viewport;lastRaw=height;",
     "if(width!==lastWidth){lastWidth=width;trust=1;}",
-    "if(height>reported&&!trust)return;",
+    "if(height>reported&&!trust&&!(dr>dv))return;",
     "trust=0;if(height===reported)return;",
     "reported=height;post({cadtWidget:'resize',height:height});}",
     "function schedule(){if(!pending)pending=requestAnimationFrame(measure);}",
@@ -110,8 +113,9 @@ export const LIVE_BOOTSTRAP = [
     "if(!node.querySelector)return;",
     "var links=node.querySelectorAll('link');for(var i=0;i<links.length;i++)if(badLink(links[i]))links[i].remove();",
     "var metas=node.querySelectorAll('meta[http-equiv]');for(var j=0;j<metas.length;j++)metas[j].remove();}",
-    // 卡里「有了变化」的来源：真实用户输入、资源加载、过渡与动画、字体就绪、DOM 变化、宽度变化。
-    "['pointerdown','keydown','wheel','touchstart','input'].forEach(function(name){",
+    // 卡里「有了变化」的来源：真实用户输入（滚轮与触摸滑动只是滚动，不解锁长高）、资源加载、过渡与动画、
+    // 字体就绪、DOM 变化、宽度变化。布局中期高度靠下面的 dr > dv 判定与 body 尺寸观察自行收敛到全高。
+    "['pointerdown','keydown','input'].forEach(function(name){",
     "addEventListener(name,function(event){if(event.isTrusted)mark();},{capture:true,passive:true});});",
     "['load','loadedmetadata','transitionrun','transitionstart','transitionend','transitioncancel',",
     "'animationstart','animationiteration','animationend','animationcancel']",
@@ -131,7 +135,9 @@ export const LIVE_BOOTSTRAP = [
     "new MutationObserver(function(records){trust=1;",
     "for(var i=0;i<records.length;i++){var added=records[i].addedNodes;for(var j=0;j<added.length;j++)sweep(added[j]);}",
     "schedule();}).observe(document.documentElement,{childList:true,subtree:true,attributes:true});",
-    "new ResizeObserver(schedule).observe(document.documentElement);",
+    // body 也要观察：溢出内容撑大的是 body，根元素的盒被 iframe 视口钉着时未必触发。
+    "var ro=new ResizeObserver(schedule);ro.observe(document.documentElement);if(document.body)ro.observe(document.body);",
+    "addEventListener('DOMContentLoaded',function(){if(document.body)ro.observe(document.body);mark();});",
     "addEventListener('load',mark);addEventListener('resize',schedule);schedule();",
     "})();",
 ].join('');

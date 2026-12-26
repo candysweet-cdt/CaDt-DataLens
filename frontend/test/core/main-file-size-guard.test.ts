@@ -595,7 +595,7 @@ test('窗口生命周期与 AI 启动不回流，组合根只接线', () => {
     assert.match(mainCode, /installWorkspaceEvents\(\{\s*appEvents: scopedEvents/);
     assert.match(mainCode, /installWindowShutdown\(\{\s*lifetime: windowLifetime/);
     assert.match(mainCode, /windowLifetime\.add\(subscribeBrowserEvents\(/);
-    assert.match(mainCode, /aiStartup\.startOrchestration\(currentRoot\)/);
+    assert.match(mainCode, /if \(!window\.__aiFloatWindow\) aiStartup\.startOrchestration\(\)/);
     assert.match(mainCode, /installSessionFollow\(windowLifetime\.add\)/);
     assert.doesNotMatch(mainCode, /appEvents\.(?:onWindow|onApp|onWorkspace)\('(?:app-open-ai-session|app-graceful-quit|workspace-changed)'/);
     assert.doesNotMatch(mainCode, /function (?:ensureOrchestrationHost|ensureAiPanel)\(|subscribeAIPanelEvents\(|\.settleForShutdown\(/);

@@ -232,6 +232,15 @@ async function checkLiveHtmlEdge() {
         metrics.viewportRelativeHeight = parseFloat(frameOf().style.height);
         assert(metrics.viewportRelativeHeight > 0 && metrics.viewportRelativeHeight < 260,
             'viewport-relative size ran away: ' + metrics.viewportRelativeHeight);
+        // 1b. 带入场高度动画的卡不能锁死在动画中间高度（不得靠滚轮解锁，也不能留内部滚动条）
+        render(fence('html', '<style>@keyframes up{from{height:0}to{height:520px}}'
+            + '.anim{height:520px;animation:up .8s linear}</style><div class="anim"></div>'));
+        await until(() => frameOf(), 'animated height mount');
+        await wait(1300);
+        const animFrame = frameOf();
+        metrics.animatedHeight = parseFloat(animFrame.style.height);
+        assert(metrics.animatedHeight >= 535 && metrics.animatedHeight < 600,
+            'animated card stuck below final content height (520 + 20 padding): ' + metrics.animatedHeight);
         // 3. 加载后长时间同步初始化的正常卡片不能被握手误停；顺带量卡内忙碌时宿主定时器的最大间隔
         const before = notices.length;
         render(fence('html', '<b>init</b><script>setTimeout(function(){var t=performance.now();while(performance.now()-t<1500){}'

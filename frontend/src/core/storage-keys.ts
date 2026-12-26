@@ -45,6 +45,9 @@ export const AI_TODOS_BADGE_KEY = 'datalens-ai-todos-current-badge';
 export const VOICE_UPLOAD_ORIGIN_KEY = 'cadt.offline-voice-input.upload-origin';
 // 定额查询结果的短缓存（额度查询有网络开销与频率限制）。
 export const AI_USAGE_CACHE_KEY = 'cadt.ai-usage-cache.v2';
+// 模型选择器的收藏键列表与最近使用键列表（元素均为 `accountId|entryId` 组合键）。
+export const AI_MODEL_FAVORITES_KEY = 'cadt.ai.model-favorites.v1';
+export const AI_MODEL_RECENT_KEY = 'cadt.ai.model-recent.v1';
 // 子代理 preset 能力确认记录（能力快照方案 §6.3）：动态键构造器，后缀是
 // encodeURIComponent(插件id).encodeURIComponent(presetId).encodeURIComponent(工作区)。
 export const AI_AGENT_PRESET_GRANT_KEY_PREFIX = 'cadt.ai.agent-preset-grant.';

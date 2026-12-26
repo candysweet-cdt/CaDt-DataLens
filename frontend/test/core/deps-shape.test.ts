@@ -74,9 +74,12 @@ const BASELINES = {
     'settings/ai-settings-controls.ts': {keys: 4, render: 0, sibling: 0},
     'settings/ai-model-selection.ts': {keys: 9, render: 0, sibling: 0},
     'settings/ai-settings-display.ts': {keys: 6, render: 0, sibling: 0},
-    'approval/ai-user-questions.ts': {keys: 11, render: 3, sibling: 0},
+    // 11 → 13（2026-12-26，非阻塞提问 ask_user_async）：+deliverAsyncAnswer（回答投递口：回合进行中
+    // 插话、空闲开新一轮）+refreshSide（支线标签页宿主刷新）。两个都是函数端口，不是渲染回调。
+    'approval/ai-user-questions.ts': {keys: 13, render: 3, sibling: 0},
     // 提问卡：草稿随 B21 交给窗口服务，新增 1 个 draftOf 读口（7 → 8）。
-    'chat/ai-ask-cards.ts': {keys: 8, render: 0, sibling: 0},
+    // 8 → 9（2026-12-26）：+closeAsk。异步提问卡右上角「×」只让出接管区，与 skipAsk 的「不回答」是两回事。
+    'chat/ai-ask-cards.ts': {keys: 9, render: 0, sibling: 0},
     'agent/ai-agent-settings.ts': {keys: 8, render: 0, sibling: 0},
     'settings/ai-cognition-page.ts': {keys: 5, render: 0, sibling: 0},
     // 会话自省（get_session_stats / compact_session / get_usage_stats）：组合工厂 B4
@@ -96,6 +99,9 @@ const BASELINES = {
     // 无渲染回调、无兄弟域对象。
     'config/ai-group-host.ts': {keys: 9, render: 0, sibling: 0},
     'tools/ai-desktop-control.ts': {keys: 2, render: 0, sibling: 0},
+    // 2026-12-26：工具调用诊断（Harness 二期）。4 键全是「外部能给它什么」：守卫只读快照 /
+    // 记录条数上限 / 时钟 / 状态栏提示；无渲染回调、无兄弟域对象。
+    'diagnostics/tool-diagnostics-host.ts': {keys: 4, render: 0, sibling: 0},
     // 桌面急停/执行器停止收尾：6 个窄口（live 会话清单、会话查找、退出控制、投递应用消息、
     // 桌面通知、状态栏 flash），无渲染回调、无兄弟域对象。
     'tools/ai-desktop-emergency.ts': {keys: 6, render: 0, sibling: 0},
@@ -103,7 +109,9 @@ const BASELINES = {
     // docs/unfinished-plans/ai-api-key-rotation.md §3.5；「跟随中」态由选择器本地判定不占键）。
     // 12 → 13（2026-12-17 配置表驱动思考档位）：+modelCatalog（只读 match().reasoningLevels，
     // 档位选项按模型配置表走，未命中回落模型族默认；非渲染回调、非兄弟域对象）。
-    'settings/ai-model-picker.ts': {keys: 13, render: 1, sibling: 1},
+    // 13 → 14（2026-12-26 额度补查回执）：+onUsageQuotaUpdated（打开选择器按节流补查额度后
+    // 通知宿主刷新 composer 胶囊；A 类回调，非渲染、非兄弟域对象）。
+    'settings/ai-model-picker.ts': {keys: 14, render: 1, sibling: 1},
     // B29：模型动作 + 留痕（同文件两个类型，键数合并计）。动作 10 键里 config 是只读 getter、
     // setWindowModel / rememberModel 是两个窄写口；留痕 2 键（当前会话 + 落记录）。
     // 12 → 14（2026-12-08 分组两层选中解耦）：+applyWindowGroup（外部选中组）+ setGroupMember
@@ -326,10 +334,14 @@ const BASELINES = {
     'session/ai-session-disk.ts': {keys: 13, render: 0, sibling: 0},
     'agent/ai-agent-notices.ts': {keys: 20, render: 1, sibling: 0},
     // 31 → 32（2026-12-11，并行会话的 ```model 预览接入）：新增 openModelPreview（D 类预览口）。
-    'tools/ai-tool-cards.ts': {keys: 32, render: 1, sibling: 0},
+    // 32 → 33（2026-12-26）：+openAsyncAsk。对话区异步提问卡的「回答」把待答提问送回接管区（函数端口）。
+    'tools/ai-tool-cards.ts': {keys: 33, render: 1, sibling: 0},
     'session/ai-session-send.ts': {keys: 10, render: 0, sibling: 0},
     'settings/ai-manage-dialogs.ts': {keys: 33, render: 2, sibling: 0},
     'chat/ai-message-queue.ts': {keys: 28, render: 2, sibling: 0},
+    // 2026-12-26：非阻塞提问的回答投递口（新模块）。3 键 = 队列的四个写口收成的 queue 组、活流查询、
+    // 压缩判定；全是「外部能给它什么」，投递仍走队列那一条发送路径。
+    'chat/ai-ask-steer.ts': {keys: 3, render: 0, sibling: 0},
     'settings/ai-timer.ts': {keys: 13, render: 0, sibling: 0},
     // 33 → 35（停止后暂停态：isQueuePaused / clearPause）→ 38（预测下一句：suggestion，
     // 含 adopt / invalidate 两个动作，是 D 类之外的宿主能力口）→ 39（展开编辑出口 openComposerExpandTab）
@@ -345,7 +357,9 @@ const BASELINES = {
     // 兼表「有没有项目作用域」，而数据目录未确认时该路径必须为空（未解析 ≠ 项目内存储），
     // 两者拆开后审批卡的「本项目允许」不再依赖数据目录是否已解析。属只读能力直传，
     // 不写宿主状态；渲染回调 0、兄弟域 0 不变。
-    'chat/ai-takeover.ts': {keys: 32, render: 4, sibling: 0},
+    // 32 → 34（2026-12-26）：+currentOpenAsyncAskEntry（查正占着接管区的非阻塞提问）+closeAsk
+    // （转给提问卡的「×」）。异步提问在分发器里优先级最低，两个都是函数端口。
+    'chat/ai-takeover.ts': {keys: 34, render: 4, sibling: 0},
     // 36 → 37（B37）：+writeScope。定时任务改档后要通知面板收敛胶囊。
     'settings/ai-schedule.ts': {keys: 37, render: 0, sibling: 0},
     // 74 → 76（2026-12-07）：+workspaceContextPreview（上下文注入预览框：按当前会话产出将注入的
@@ -357,7 +371,9 @@ const BASELINES = {
     'settings/ai-settings-dialog.ts': {keys: 79, render: 4, sibling: 2},
     // 51 → 52（2026-12-12）：+regenerateTitle（右键「更多 → 重新生成标题」直连标题模块的
     // 显式重算入口）。与 renameSession 同类的 E 类宿主动作直传，不写宿主状态、不持 DOM。
-    'session/ai-session-list.ts': {keys: 52, render: 3, sibling: 1},
+    // 2026-12-25：52 → 53（+newChatSession）——侧栏「聊天」段「新建聊天」入口；与 newSession 同类的
+    // E 类宿主动作直传，不写宿主状态、不持 DOM（聊天段渲染与新建都经这一条窄口）。
+    'session/ai-session-list.ts': {keys: 53, render: 3, sibling: 1},
     // 2026-12-12：会话列表增量更新（结构签名 + 原地刷新）从 ai-session-list.ts 搬出的执行面。
     // 22 键全是「读宿主状态 / 现查会话」的窄口：容器、会话集合、状态判定、聚焦/排序/过滤读口、
     // 三张折叠态与分页表（活引用只读）、定时任务与编排看板可用性。无渲染回调（DOM 由本模块建，

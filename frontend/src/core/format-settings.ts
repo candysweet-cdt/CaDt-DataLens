@@ -123,6 +123,10 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         // 会话消息导航滑轨：面板够宽时显示用户消息刻度（默认开启，用户可在设置 → AI → 界面关闭）
         aiSessionRail: true,
         aiSendKey: 'enter',
+        // composer 历史输入召回：只召回文本到输入框，不删会话消息；默认裸 ↑↓（空输入或浏览中触发）
+        aiComposerHistory: true,
+        aiComposerHistoryPrevKey: 'ArrowUp',
+        aiComposerHistoryNextKey: 'ArrowDown',
         // 长文本粘贴模式：off 优先原样键入 / attachment 转附件（默认）
         aiLongPaste: 'attachment',
         // AI 面板正文字号：14 → 15（作者要求「比现在再大一号」）。

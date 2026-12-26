@@ -32,6 +32,7 @@ const ICONS: Record<string, string> = {
     md: badge(label('M', 6.6, 11.2, 6.3) +
         '<path d="M10.2 6.1v5.1M8.75 9.85l1.45 1.45 1.45-1.45" fill="none" stroke="currentColor" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round"></path>'),
     text: badge('<path d="M4.9 5.4h6.2M4.9 7.7h6.2M4.9 10h6.2M4.9 12.3h4" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round"></path>'),
+    txt: badge('<path d="M4.9 5.4h6.2M4.9 7.7h6.2M4.9 10h6.2M4.9 12.3h4" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round"></path>'),
     log: badge('<path d="M4.9 5.1h6.2M4.9 7.3h6.2M4.9 9.5h6.2M4.9 11.7h3.4" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round"></path>'),
     patch: badge('<path d="M5.15 5.5h2.5M6.4 4.25v2.5" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round"></path>' +
         '<path d="M9 10.5h2.5" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round"></path>' +
@@ -111,6 +112,10 @@ const OS_EXTRA_ICONS: Record<string, string> = {
         '<rect x="7.4" y="20" width="10.8" height="2.6" rx="1.3" fill="#fff" opacity=".75"/>' +
         '<rect x="20.6" y="20" width="4" height="2.6" rx="1.3" fill="#ffd479"/>' +
         '</svg>',
+    // 纯文本（.txt）：折角纸页 + 文本行；与 text（未知后缀兜底的空白灰纸页，开源集 text 图标）区分开
+    txt: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' +
+        '<path fill="#90a4ae" d="M20.414 2H5v28h22V8.586ZM7 28V4h12v6h6v18Z"/>' +
+        '<path fill="#4a90d9" d="M9.5 12h13v2h-13zm0 4h13v2h-13zm0 4h9v2h-9z"/></svg>',
     // 音频：圆盘唱片 + 中心孔 + 音符柄（开源图标集里没有 audio，自绘，配色与视频同族错开）
     audio: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' +
         '<circle cx="14.4" cy="16" r="11" fill="#b3502e"/>' +
@@ -134,7 +139,7 @@ const EXTENSIONS: Record<string, string> = {
     docx: 'docx', xlsx: 'xlsx', xlsm: 'xlsx', pptx: 'pptx',
     pdf: 'pdf', stl: 'model', obj: 'model', gltf: 'model', glb: 'model',
     md: 'md', markdown: 'md', mdx: 'md',
-    txt: 'text', text: 'text',
+    txt: 'txt', text: 'text',
     log: 'log',
     patch: 'patch', diff: 'patch',
     png: 'image', jpg: 'image', jpeg: 'image', jfif: 'image', gif: 'image', bmp: 'image',
