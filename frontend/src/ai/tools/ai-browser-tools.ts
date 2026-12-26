@@ -166,6 +166,25 @@ export function buildSelectScript(selector: unknown, opts: unknown): string {
         ' })()';
 }
 
+// 按选择器点击：在匹配元素里筛出可见且可用的唯一目标。
+// 不能要求「DOM 里只匹配到一个」——同一交互区常有一组按钮、未激活那组藏在 hidden
+// 容器里（按钮自身不带 hidden 属性），按 DOM 匹配数判死会把本来唯一可见的按钮拒掉
+//（实测：selector `#entry button.btn-primary:not([hidden])` 命中可见按钮 + hidden 容器里的按钮）。
+// 失败文案附匹配数与可用数，模型才改得动选择器。
+export function buildSelectorClickScript(selector: unknown): string {
+    const sel = String(selector || '').trim();
+    if (!sel) throw new Error('selector 为空');
+    return '(() => { const sel = ' + JSON.stringify(sel) + ';' +
+        ' const all = [...document.querySelectorAll(sel)];' +
+        ' const usable = all.filter((el) => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden" && !el.matches(":disabled,[aria-disabled=true]"));' +
+        ' if (usable.length !== 1) return JSON.stringify({ok: false, message: all.length === 0 ? "没有匹配该选择器的元素" : ("匹配 " + all.length + " 个元素，其中可见且可用 " + usable.length + " 个，需要唯一目标")});' +
+        ' const el = usable[0];' +
+        ' el.scrollIntoView({block: "center"});' +
+        ' el.click();' +
+        ' return JSON.stringify({ok: true, tag: el.tagName, text: String(el.innerText || "").slice(0, 60)});' +
+        ' })()';
+}
+
 // 按可见文本点击：找文本相等或包含目标的最小可见可点击元素。
 export function buildTextClickScript(text: unknown): string {
     const want = String(text || '').trim();

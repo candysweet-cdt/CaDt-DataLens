@@ -373,6 +373,10 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 });
             } catch (e) { /* 忽略原因：快照只是可选增强，提交失败不影响这一轮请求。 */ }
         }
+        // 上游未回 usage 时的输入侧本地估算：取本轮最终发送的 apiMessages（含 hook/瘦身/锚点）与工具 schema。
+        // 若流结束收到真实 usage 则直接用它，不会消费这个兜底估算。
+        s.estimatedPromptTokens = estimateApiMessagesContext(apiMessages, deps.build.anchor()).tokens
+            + (Array.isArray(s.tools) && s.tools.length ? aiEstimateToolsTokens(s.tools) : 0);
         try {
             sendRoundRequest(s, apiMessages);
         } catch (e) {

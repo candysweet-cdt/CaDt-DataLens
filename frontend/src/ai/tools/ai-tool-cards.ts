@@ -22,7 +22,7 @@ import {formatCommandDuration} from './ai-terminal-tools.ts';
 import {hasSensitiveStepArgs, quoteStepOutcome, quoteStepPrimary} from '../chat/ai-step-trace.ts';
 import {answerThinkingDefaultCollapsed} from '../chat/ai-always-collapse.ts';
 import {askQuoteFirstQuestion, askQuoteTail, askQuoteTitle} from '../chat/ai-ask-quote.ts';
-import {aiThinkTickerText} from '../panel/pure-format.ts';
+import {aiThinkTickerAppend, aiThinkTickerFlat, aiThinkTickerTrim} from '../panel/pure-format.ts';
 import {CONTINUATION_PROMPT, truncatedNotice} from '../chat/ai-truncation.ts';
 import '../core/ai-plan-file.ts';
 // 纯函数改 import（依赖倒置 R1）。
@@ -144,15 +144,121 @@ function makeToolSpinner(reg: any, key: any) {
     return el;
 }
 
-// 引用块流式思考的跑马灯：内容超宽时切 .is-overflow，交给 CSS 连续左滚（author 2026-12-19：
-// 原先每帧改 --ai-ticker-shift + 120ms transition，token 到达不均匀会走一段停一段；
-// 改成恒速 CSS 动画后位移连续，文本更新只替换内容不打断动画）。
-// 短于视口不滚；ticker 被 CSS 隐藏（display:none）时 clientWidth 为 0，跳过等可见时再判。
-function syncThinkTickerScroll(ticker: any) {
+// 引用块流式思考的追加式环形缓冲跑马灯（author 2026-12-25）：
+// - 新 token 只追加到单份轨道右端，rAF 平滑把轨道左推，新内容从右进入视口、旧内容从左滚出；
+// - 左侧已滚出视口的内容按 Range 实测宽度回收（环形缓冲），位移同步补偿，DOM 不随思考总量增长；
+// - 不重写整段文本、不靠双份循环，token 到达不均匀也不会走一段停一段。
+const AI_TICKER_CATCHUP_PX_S = 240;
+const AI_TICKER_CATCHUP_RATE = 8;
+const AI_TICKER_KEEP_PX = 120;
+const AI_TICKER_RECYCLE_SCREENS = 1.5;
+type ThinkTickerState = {consumed: string; buf: string; offset: number; lastTs: number};
+const thinkTickerState = new WeakMap<HTMLElement, ThinkTickerState>();
+const activeThinkTickers = new Set<HTMLElement>();
+let thinkTickerRaf = 0;
+let thinkTickerReduced: boolean | null = null;
+
+function thinkTickerReduceMotion() {
+    if (thinkTickerReduced === null) {
+        thinkTickerReduced = typeof matchMedia === 'function'
+            && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+    return thinkTickerReduced;
+}
+
+function thinkTickerTrackWidth(seg: HTMLElement, track: HTMLElement) {
+    return Math.max(seg.scrollWidth, track.scrollWidth);
+}
+
+// 中英混排不能按字符估宽，用 Range 实测前 n 个字符的渲染宽度。
+function thinkTickerPrefixWidth(seg: HTMLElement, n: number) {
+    const node = seg.firstChild;
+    if (!node || n <= 0) return 0;
+    const len = node.textContent ? node.textContent.length : 0;
+    const range = document.createRange();
+    range.setStart(node, 0);
+    range.setEnd(node, Math.min(n, len));
+    return range.getBoundingClientRect().width;
+}
+
+function thinkTickerRecycle(seg: HTMLElement, state: ThinkTickerState, viewport: number) {
+    const recycleAt = viewport * AI_TICKER_RECYCLE_SCREENS + AI_TICKER_KEEP_PX;
+    if (state.offset <= recycleAt || state.buf.length <= 1) return;
+    const target = state.offset - AI_TICKER_KEEP_PX;
+    let lo = 0;
+    let hi = state.buf.length - 1;
+    while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (thinkTickerPrefixWidth(seg, mid) <= target) lo = mid;
+        else hi = mid - 1;
+    }
+    if (lo <= 0) return;
+    const next = aiThinkTickerTrim(state.buf, lo, state.offset, thinkTickerPrefixWidth(seg, lo));
+    state.buf = next.buf;
+    state.offset = next.offsetPx;
+    seg.textContent = state.buf;
+}
+
+function tickThinkTickers(ts: number) {
+    thinkTickerRaf = 0;
+    for (const ticker of Array.from(activeThinkTickers)) {
+        const seg = ticker.querySelector('.ai-think-ticker-seg') as HTMLElement | null;
+        const track = ticker.querySelector('.ai-think-ticker-track') as HTMLElement | null;
+        const state = thinkTickerState.get(ticker);
+        const viewport = ticker.clientWidth;
+        if (!ticker.isConnected || !seg || !track || !state || !viewport) {
+            activeThinkTickers.delete(ticker);
+            continue;
+        }
+        const dt = state.lastTs ? Math.min(0.1, Math.max(0, (ts - state.lastTs) / 1000)) : 0;
+        state.lastTs = ts;
+        const maxOffset = Math.max(0, thinkTickerTrackWidth(seg, track) - viewport);
+        const gap = maxOffset - state.offset;
+        if (gap > 0.1) {
+            const speed = Math.max(AI_TICKER_CATCHUP_PX_S, gap * AI_TICKER_CATCHUP_RATE);
+            state.offset = Math.min(maxOffset, state.offset + speed * dt);
+        } else {
+            state.offset = maxOffset;
+        }
+        thinkTickerRecycle(seg, state, viewport);
+        track.style.transform = 'translateX(' + (-state.offset).toFixed(1) + 'px)';
+    }
+    if (activeThinkTickers.size) thinkTickerRaf = requestAnimationFrame(tickThinkTickers);
+}
+
+// 只有一个可见 ticker 时才挂 rAF；全部离场即停，不留常驻空转。
+// ticker 被 CSS 隐藏（display:none）时 clientWidth 为 0，跳过等可见时再判。
+function syncThinkTickerScroll(ticker: any, reasoning: any) {
     const seg = ticker.querySelector('.ai-think-ticker-seg') as HTMLElement | null;
+    const track = ticker.querySelector('.ai-think-ticker-track') as HTMLElement | null;
     const viewport = ticker.clientWidth;
-    if (!seg || !viewport) return;
-    ticker.classList.toggle('is-overflow', seg.scrollWidth > viewport);
+    if (!seg || !track || !viewport) return;
+    const flat = aiThinkTickerFlat(reasoning);
+    let state = thinkTickerState.get(ticker);
+    if (!state) {
+        state = {consumed: '', buf: '', offset: 0, lastTs: 0};
+        thinkTickerState.set(ticker, state);
+    }
+    const delta = aiThinkTickerAppend(state.consumed, flat);
+    if (delta === null) {
+        state.consumed = flat;
+        state.buf = flat;
+        state.offset = 0;
+        seg.textContent = flat;
+    } else if (delta) {
+        state.consumed = flat;
+        state.buf += delta;
+        seg.textContent = state.buf;
+    }
+    const maxOffset = Math.max(0, thinkTickerTrackWidth(seg, track) - viewport);
+    if (thinkTickerReduceMotion()) {
+        state.offset = maxOffset;
+        track.style.transform = 'translateX(' + (-state.offset).toFixed(1) + 'px)';
+        activeThinkTickers.delete(ticker);
+        return;
+    }
+    activeThinkTickers.add(ticker);
+    if (!thinkTickerRaf) thinkTickerRaf = requestAnimationFrame(tickThinkTickers);
 }
 
 // 流式占位行的顺序对齐：只在顺序真的不同时返回最小的 insertBefore 操作。
@@ -236,6 +342,8 @@ export type AIToolCardsDeps = {
     getScopeRoot: () => string;
     openExternal: (url: string) => void;
     openPlan: (session: unknown) => void;
+    /** 对话区异步提问卡点「回答」：把这条待答提问送回底部接管区。 */
+    openAsyncAsk: (message: unknown, session: unknown) => void;
     openTargets: (targets: ReadonlyArray<{path: string; line?: number; column?: number}>) => void;
     openWidgetFullscreen: (node: HTMLElement) => void;
     /** ```model 围栏卡片的「预览」：内容区标签页开只读 3D 视图（可旋转缩放）。可缺省。 */
@@ -491,7 +599,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
 
 
 
-    function renderAskCard(wrap: any, message: any) {
+    function renderAskCard(wrap: any, message: any, session?: any) {
         const ask = message.ask;
         const card = document.createElement('div');
         card.className = 'ai-ask-card ' + ask.state;
@@ -509,11 +617,34 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         head.append(icon, title, state);
         card.appendChild(head);
         if (ask.state === 'pending') {
-            // 待回答不参与折叠：倒计时 / 跳过 / 提交都在底部接管区，消息流里保持带强调描边的整卡。
-            const pending = document.createElement('div');
-            pending.className = 'ai-ask-question';
-            pending.textContent = '等待在底部输入框回答…';
-            card.appendChild(pending);
+            if (ask.async === true) {
+                // 非阻塞提问：模型不等，问题整张列在消息流里（同样带强调描边）。作答仍在底部
+                // 提问卡——流式期间消息流整块重建，内联输入会丢焦点、打断输入法。
+                const list = document.createElement('div');
+                list.className = 'ai-ask-body';
+                ask.questions.forEach((question: any, index: any) => {
+                    const record = document.createElement('div');
+                    record.className = 'ai-ask-record';
+                    const text = document.createElement('div');
+                    text.className = 'ai-ask-question';
+                    text.textContent = (ask.questions.length > 1 ? (index + 1) + '. ' : '') + question.question;
+                    record.appendChild(text);
+                    list.appendChild(record);
+                });
+                card.appendChild(list);
+                const actions = document.createElement('div');
+                actions.className = 'ai-approval-actions';
+                const answer = Button({label: '回答', variant: 'primary'});
+                answer.addEventListener('click', () => ctx.openAsyncAsk(message, session));
+                actions.appendChild(answer);
+                card.appendChild(actions);
+            } else {
+                // 待回答不参与折叠：倒计时 / 跳过 / 提交都在底部接管区，消息流里保持带强调描边的整卡。
+                const pending = document.createElement('div');
+                pending.className = 'ai-ask-question';
+                pending.textContent = '等待在底部输入框回答…';
+                card.appendChild(pending);
+            }
             wrap.appendChild(card);
             return;
         }
@@ -621,7 +752,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
     // 支线对话标签页复用同一套渲染，卡内动作（查看计划）必须按它取，不能用 currentSession。
     function renderToolMessage(wrap: any, message: any, options: any, session: any) {
         if (message.ask) {
-            renderAskCard(wrap, message);
+            renderAskCard(wrap, message, session);
             return;
         }
         const card = document.createElement('div');
@@ -1585,17 +1716,14 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 label.className = 'ai-think-label';
                 const compact = document.createElement('span');
                 compact.className = 'ai-quote-think-label';
-                // 引用块样式的流式思考只占一行：思考文本在这一行里连续左滚（两份同文本无缝衔接）。
+                // 引用块样式的流式思考只占一行：单份追加式轨道，新 token 从右推入、旧内容从左滚出。
                 const ticker = document.createElement('span');
                 ticker.className = 'ai-think-ticker';
                 const track = document.createElement('span');
                 track.className = 'ai-think-ticker-track';
-                for (let i = 0; i < 2; i++) {
-                    const seg = document.createElement('span');
-                    seg.className = 'ai-think-ticker-seg';
-                    if (i) seg.setAttribute('aria-hidden', 'true');
-                    track.appendChild(seg);
-                }
+                const seg = document.createElement('span');
+                seg.className = 'ai-think-ticker-seg';
+                track.appendChild(seg);
                 ticker.appendChild(track);
                 head.append(chev, label, compact, ticker);
                 head.addEventListener('click', () => {
@@ -1606,6 +1734,10 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                         const bodyEl = think.querySelector('.ai-think-body');
                         if (bodyEl) delete bodyEl.dataset.lazy;
                         ctx.ui.renderThinkBody(bodyEl, message, message.status === 'streaming');
+                    } else if (!thinkTickerReduceMotion()) {
+                        // 重新收起：跑马灯恢复可见，接回滚动循环（不传 message，避免复用 DOM 时引用旧对象）
+                        activeThinkTickers.add(ticker);
+                        if (!thinkTickerRaf) thinkTickerRaf = requestAnimationFrame(tickThinkTickers);
                     }
                 });
                 const body = document.createElement('div');
@@ -1627,14 +1759,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 const compact = think.querySelector('.ai-quote-think-label');
                 if (compact) setTextIfChanged(compact, answering ? aiThinkLabel(message, false) : '');
                 const ticker = think.querySelector('.ai-think-ticker');
-                if (ticker) {
-                    const tickerText = aiThinkTickerText(message.reasoning);
-                    if (ticker.dataset.text !== tickerText) {
-                        ticker.dataset.text = tickerText;
-                        for (const seg of ticker.querySelectorAll('.ai-think-ticker-seg')) seg.textContent = tickerText;
-                    }
-                    syncThinkTickerScroll(ticker);
-                }
+                if (ticker) syncThinkTickerScroll(ticker, message.reasoning);
                 const guardState = message.guard && message.guard.state;
                 label.classList.toggle('ai-think-guard',
                     guardState === 'warned' || guardState === 'pending' ||

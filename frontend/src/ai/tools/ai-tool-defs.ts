@@ -15,6 +15,38 @@ import {SHELL_VALUES} from '../security/ai-command-rules.ts';
 import {isDesktopToolDef} from './ai-desktop-control.ts';
 import type {SessionLike} from '../core/ai-contract-types.ts';
 
+// ask_user / ask_user_async 共用的题组 schema：两个工具的题目结构必须一致（plan-bundle.ts 的
+// assertAskQuestions 按同一口径校验两边入参），各写一份迟早漂移。只读引用，发请求时按值序列化。
+const ASK_QUESTIONS_PARAM = {
+    type: 'array',
+    description: '1–8 questions, asked in one go',
+    items: {
+        type: 'object',
+        properties: {
+            id: {type: 'string', description: 'Stable question id (optional)'},
+            question: {type: 'string', description: 'Clear, specific question'},
+            header: {type: 'string', description: 'Optional short heading'},
+            detail: {type: 'string', description: 'Optional extra detail'},
+            options: {
+                type: 'array',
+                description: '2–8 options, each {label, description?, recommended?}; the panel always appends a "type your own" option. Omit options (or pass []) only for a genuinely open-ended question — the panel then shows just a free-text input. A choice question without options leaves the user nothing to pick',
+                items: {
+                    type: 'object',
+                    properties: {
+                        label: {type: 'string', description: 'Option label'},
+                        description: {type: 'string', description: 'Option description (optional)'},
+                        recommended: {type: 'boolean', description: 'Whether this is the AI recommendation'},
+                    },
+                    required: ['label'],
+                },
+            },
+            multiSelect: {type: 'boolean', description: 'Allow multiple selections, default false'},
+            allow_custom: {type: 'boolean', description: 'Whether to offer the "type your own" option, default true; pass false only when free-form input is definitely not wanted'},
+        },
+        required: ['question'],
+    },
+};
+
 export const AI_TOOL_DEFS = {
     list_dir: {
         name: 'list_dir',
@@ -29,15 +61,15 @@ export const AI_TOOL_DEFS = {
     },
     read_file: {
         name: 'read_file',
-        description: 'Read a text file, at most 64KB per call. Binary documents (.docx / .xlsx / .pptx) and archives (.zip / .tar / .gz / .bz2) are read through the built-in extractor instead: Office files return their text (spreadsheets as value tables, slides by page, docx headings as #), archives return an entry listing without extracting to disk — offset/limit/startLine apply to the extracted text. TWO mutually exclusive ways to select a window: (1) offset/limit count CHARACTERS (NOT lines!) — offset defaults 0, limit defaults/limits at 65536; use a large limit like 8000-65536 to read a substantial chunk, tiny limits (e.g. 20/30/60) return only that many characters and are almost never what you want. (2) startLine/endLine read by LINE (1-based, inclusive, output prefixed with line numbers — the numbers are for reference only, never include them in edit_file oldString); if you want N lines, use this, NOT limit. If both startLine and endLine are given, any offset/limit you also pass is ignored. To read a whole small file just pass path with no offsets. Paths outside the workspace: a named path is read directly, otherwise the read-only and ask-every-time tiers ask (already-approved directories are not asked again) and auto/full reads directly. The app data directory (API keys / session data) is refused in the read-only tier and asks for approval in the edit/auto tiers; the full tier reads it directly.',
+        description: 'Read a text file, at most 64KB per call. Office/archive binary documents use the built-in extractor (text, headings/rows, or entry list); the same read window applies. Prefer ONE window style: whole file {"path":"path/to/file"}; by line {"path":"path/to/file","startLine":1,"endLine":130} (1-based, inclusive, output has line numbers); by characters {"path":"path/to/file","offset":0,"limit":8000} (offset/limit count CHARACTERS, not lines; limit defaults to 65536). To read N lines use startLine/endLine, not limit. If both startLine and endLine are given, the line window wins and redundant offset/limit are ignored (endLine 0/omitted reads to the end). Omit unused fields rather than filling defaults. Paths follow read_file authorization: outside-workspace paths may ask for approval; app-data paths are refused in read-only scope and may ask in edit/auto scope. Whole small file: pass only path.',
         parameters: {
             type: 'object',
             properties: {
                 path: {type: 'string', description: 'File path relative to the scope root, or an authorized absolute path outside the workspace'},
-                offset: {type: 'integer', description: 'Starting CHARACTER offset (NOT a line number), default 0; mutually exclusive with startLine/endLine'},
-                limit: {type: 'integer', description: 'Maximum CHARACTERS to return (NOT number of lines), default/limit 65536; use 8000-65536 for a substantial chunk. To read N lines use startLine/endLine instead'},
-                startLine: {type: 'integer', description: 'Start line (1-based, inclusive), default 1; endLine omitted reads to the end of the file; mutually exclusive with offset/limit'},
-                endLine: {type: 'integer', description: 'End line (1-based, inclusive)'},
+                offset: {type: 'integer', description: 'Optional character offset (not a line number), default 0; ignored when startLine and endLine are both given'},
+                limit: {type: 'integer', description: 'Optional maximum characters to return, default 65536; use startLine/endLine to read lines; ignored when startLine and endLine are both given'},
+                startLine: {type: 'integer', description: 'Optional start line (1-based, inclusive), default 1; endLine omitted reads to the end of the file'},
+                endLine: {type: 'integer', description: 'Optional end line (1-based, inclusive); 0 or omitted reads to the end of the file'},
             },
             required: ['path'],
         },
@@ -382,39 +414,11 @@ export const AI_TOOL_DEFS = {
     },
     ask_user: {
         name: 'ask_user',
-        description: 'Ask the user one or more questions and wait for the answers. Use it for key choices, missing information, or decisions the user must make. At most 8 questions; each is single- or multi-select, and the most sensible option can be marked recommended=true; the panel appends a "type your own" option by default (pass allow_custom=false only when free-form input is definitely not wanted), and the user may also skip and let you continue. Do not use it for information you can verify yourself. timeoutSec (seconds, 0 = no limit for this call) and timeoutAction (recommended/wait/abort/ai_decide) customize the wait for this call only and never change user settings.',
+        description: 'Ask the user one or more questions and wait for the answers. Use it for key choices, missing information, or decisions the user must make. At most 8 questions; each is single- or multi-select, and the most sensible option can be marked recommended=true; the panel appends a "type your own" option by default (pass allow_custom=false only when free-form input is definitely not wanted), and the user may also skip and let you continue. Do not use it for information you can verify yourself. timeoutSec (seconds, 0 = no limit for this call) and timeoutAction (recommended/wait/abort/ai_decide) customize the wait for this call only and never change user settings. If you can keep working while waiting, use ask_user_async instead: it returns immediately and the answer arrives later as a message.',
         parameters: {
             type: 'object',
             properties: {
-                questions: {
-                    type: 'array',
-                    description: '1–8 questions, asked in one go',
-                    items: {
-                        type: 'object',
-                        properties: {
-                            id: {type: 'string', description: 'Stable question id (optional)'},
-                            question: {type: 'string', description: 'Clear, specific question'},
-                            header: {type: 'string', description: 'Optional short heading'},
-                            detail: {type: 'string', description: 'Optional extra detail'},
-                            options: {
-                                type: 'array',
-                                description: '2–8 options, each {label, description?, recommended?}; the panel always appends a "type your own" option. Omit options (or pass []) only for a genuinely open-ended question — the panel then shows just a free-text input. A choice question without options leaves the user nothing to pick',
-                                items: {
-                                    type: 'object',
-                                    properties: {
-                                        label: {type: 'string', description: 'Option label'},
-                                        description: {type: 'string', description: 'Option description (optional)'},
-                                        recommended: {type: 'boolean', description: 'Whether this is the AI recommendation'},
-                                    },
-                                    required: ['label'],
-                                },
-                            },
-                            multiSelect: {type: 'boolean', description: 'Allow multiple selections, default false'},
-                            allow_custom: {type: 'boolean', description: 'Whether to offer the "type your own" option, default true; pass false only when free-form input is definitely not wanted'},
-                        },
-                        required: ['question'],
-                    },
-                },
+                questions: ASK_QUESTIONS_PARAM,
                 timeoutSec: {
                     type: 'number',
                     description: 'Wait in seconds for this call only; 0 = no limit for this call; omitted uses the settings default',
@@ -426,6 +430,18 @@ export const AI_TOOL_DEFS = {
                 },
             },
             required: ['questions'],
+        },
+    },
+    ask_user_async: {
+        name: 'ask_user_async',
+        description: 'Ask the user one or more questions and keep working: this tool returns immediately instead of waiting, the questions appear as a card the user can answer at any time, and the answer arrives later as a new user message (a mid-turn message while you are still working, otherwise it starts a new turn). Use it when you can make progress on other parts of the task meanwhile or when the answer is optional; if you cannot proceed without the answer, use ask_user (it waits). Questions use the same shape as ask_user (1–8 questions, options with recommended=true, multiSelect, allow_custom) and there are no timeout parameters. The user may decline to answer: then decide yourself, state the assumption, and do not ask the same question again. If you resolve the question yourself or it no longer matters, retract it with action=cancel (id optional; omitted retracts all your pending questions) so the card goes away. If you had to proceed on an assumption, reconcile that work once the answer arrives.',
+        parameters: {
+            type: 'object',
+            properties: {
+                action: {type: 'string', enum: ['ask', 'cancel'], description: 'ask (the default) posts the questions; cancel retracts a pending question card'},
+                id: {type: 'string', description: 'Stable id for this batch of questions (snake_case); needed only to cancel one specific batch later'},
+                questions: ASK_QUESTIONS_PARAM,
+            },
         },
     },
     app_control: {
@@ -1445,6 +1461,7 @@ export const AI_TOOL_CATALOG = {
     plan_mode: {group: 'task', blurb: 'Explore read-only and wait for approval when the user asks to plan first'},
     submit_plan: {group: 'task', blurb: 'After entering plan mode, submit the plan document by sections (rejected outside plan mode)'},
     ask_user: {group: 'task', blurb: 'Key choices the user must make'},
+    ask_user_async: {group: 'task', blurb: 'Questions the user can answer later; returns immediately, the answer arrives as a new message'},
     spawn_agent: {group: 'task', blurb: 'Parallel investigation / multi-angle review; capabilities are fixed by the preset at dispatch'},
     agent_send: {group: 'task', blurb: 'Send a subagent extra context (queued) / cut in with a correction / wake a finished subagent to continue'},
     agent_tree: {group: 'task', blurb: 'View the team tree (levels, ids, status, which row is you)'},
@@ -1593,10 +1610,13 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
             // 本轮累计空等预算兜底（ai-subagents.ts 的 AI_INBOX_WAIT_IDLE_BUDGET_SEC）。
             AI_TOOL_DEFS.wait_agent,
         ];
+        // 非阻塞提问：全档下发，计划模式除外——规划期要的是「停下来问清楚」（ask_user），
+        // 边干边问的语义属于执行阶段。子代理不下发（ai-subagents.ts 的 allow 名单未登记）。
+        if (!planMode) list.push(AI_TOOL_DEFS.ask_user_async);
         // 认知索引：启用后 read / status 全档下发（只读，含计划模式——探索期也要能看）；
         // edit 只进写权限档且非计划模式（写卷限 .cadt/cognition、硬校验在 Go；首建会诱导
-        // 大量探索，read 档场景不该发生，§5.2）。未启用时三件全不下发，由 <cognition_rules>
-        // 关闭态守则引导模型经 app_control 的 cognition_toggle 发起审批面板。
+        // 大量探索，read 档场景不该发生，§5.2）。未启用时三件全不下发，系统提示词也不注入
+        // 任何认知相关文案（关闭态零成本：不下发工具、不注入提示词）。
         if (cognitionOn()) {
             list.push(AI_TOOL_DEFS.cognition_read, AI_TOOL_DEFS.cognition_status);
             if (!planMode && AI_WRITE_SCOPES.includes(scope)) list.push(AI_TOOL_DEFS.cognition_edit);
@@ -1811,7 +1831,11 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
             ...(available.has('search_text') ? ['- Use dedicated file tools rather than shelling out to grep; pass regex:true when searching with a pattern.'] : []),
             ...(available.has('app_control') ? ['- Use app_control for this app itself; use the embedded browser for web interaction.'] : []),
             '- Keep changes minimal and reversible; after finishing, state what changed and how it was verified.',
-            '- After a failure, fix the arguments or use another path first; when failures continue, stop and explain what happened.',
+            '- Read the complete tool error before retrying.',
+            '- Invalid arguments: fix the specific cause; an omitted field is not the same as 0, false, "" or null unless the tool says so.',
+            '- Mutually exclusive argument groups: remove the unused fields entirely, do not zero them.',
+            '- Same validation error twice: change approach or use another tool instead of tweaking values.',
+            '- Never turn a failed read-only call into a write unless the user asked for modification.',
             ...(['agent_compact', 'agent_stop', 'agent_tree'].every(name => available.has(name)) ? ['- For a long subagent run use agent_compact; to stop it use agent_stop, which cascades to children (omit id to stop all). Resolve unknown nested IDs with agent_tree.'] : []),
             ...(['session_list', 'session_send'].every(name => available.has(name)) ? ['- Use session_list to find one target for session_send; stop if the inbox is full. No reply is required.'] : []),
         );

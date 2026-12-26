@@ -47,16 +47,43 @@ test('normalizeReadWindow: 完整 startLine+endLine 多带单个 limit/offset �
     assert.match(p2.warning, /忽略同时传入的 offset\/limit/);
 });
 
-test('normalizeReadWindow: 四参数全填报错，让模型只保留一种窗口', () => {
-    // 实测全库 9 次四参数全填（startLine+endLine+offset+limit），两套窗口都给全，语义冲突。
-    assert.throws(
-        () => normalizeReadWindow({startLine: 1, endLine: 240, offset: 0, limit: 30000}),
-        /不能同时全填/,
-    );
-    assert.throws(
-        () => normalizeReadWindow({startLine: 103, endLine: 110, offset: 8100, limit: 3000}),
-        /不能同时全填/,
-    );
+test('normalizeReadWindow: 四参数全填按行号窗口读取，offset/limit 忽略并带警告', () => {
+    // 实测（gpt 系列按 schema 默认值把四参数全填：startLine=1,endLine=130,offset=0,limit=65536）：
+    // 工具描述写明行范围优先、多传的 offset/limit 被忽略 → 执行体必须按行读，不能报错。
+    const p = normalizeReadWindow({startLine: 1, endLine: 240, offset: 0, limit: 30000});
+    assert.equal(p.mode, 'lines');
+    assert.equal(p.startLine, 1);
+    assert.equal(p.endLine, 240);
+    assert.match(p.warning, /忽略同时传入的 offset\/limit/);
+    const p2 = normalizeReadWindow({startLine: 103, endLine: 110, offset: 8100, limit: 3000});
+    assert.equal(p2.mode, 'lines');
+    assert.equal(p2.startLine, 103);
+    assert.equal(p2.endLine, 110);
+});
+
+test('normalizeReadWindow: 参数置 0 视为未指定（endLine→读到末尾，startLine→1）', () => {
+    // 模型被报错后试图用 0 表达「不传」（实测 endLine=0/startLine=0/limit=0/offset=0）。
+    const z = normalizeReadWindow({startLine: 0, endLine: 0, offset: 0, limit: 0});
+    assert.equal(z.mode, 'lines');
+    assert.equal(z.startLine, 1);
+    assert.equal(z.endLine, null);
+    assert.equal(normalizeReadWindow({startLine: 5, endLine: 0}).endLine, null);
+    // startLine=0 + 有效 endLine=130：startLine 回落 1，仍按 1–130 行读
+    const s = normalizeReadWindow({startLine: 0, endLine: 130, offset: 0, limit: 0});
+    assert.equal(s.mode, 'lines');
+    assert.equal(s.startLine, 1);
+    assert.equal(s.endLine, 130);
+    // 仍拒绝真正的倒置范围
+    assert.throws(() => normalizeReadWindow({startLine: 9, endLine: 2}), /不能小于/);
+});
+
+test('normalizeReadWindow: 行号全 0 加有效字符分页 → 走字符模式（0 填充不吞掉 offset/limit）', () => {
+    // 模型被迫补齐参数时用 0 占位行号，真正的意图是继续按字符分页：
+    // 不能把 offset=8000/limit=2000 忽略后从第一行重读（否则分页永远读开头、形成新循环）。
+    const c = normalizeReadWindow({startLine: 0, endLine: 0, offset: 8000, limit: 2000});
+    assert.deepEqual(c, {mode: 'chars', offset: 8000, limit: 2000});
+    const c2 = normalizeReadWindow({startLine: 0, endLine: 0, offset: 0, limit: 3000});
+    assert.deepEqual(c2, {mode: 'chars', offset: 0, limit: 3000});
 });
 
 test('normalizeReadWindow: startLine+limit（无 endLine/offset）静默转 endLine，不回 warning', () => {
@@ -72,8 +99,20 @@ test('normalizeReadWindow: startLine+limit（无 endLine/offset）静默转 endL
         {mode: 'lines', startLine: 1, endLine: 200});
     // 带 offset 就不算这一档：仍按互斥报错（避免误读 offset 语义）
     assert.throws(() => normalizeReadWindow({startLine: 1, limit: 40, offset: 5}), /不能混用/);
-    // limit 非法（0）不当行数，仍报错
-    assert.throws(() => normalizeReadWindow({startLine: 1, limit: 0}), /不能混用/);
+    // 互斥错误附正确调用示例与「0 仍算传入」提示；示例用占位路径，不回显真实路径
+    assert.throws(() => normalizeReadWindow({path: 'a.ts', startLine: 1, limit: 40, offset: 5}),
+        /path\/to\/file.*startLine.*不能混用|不能混用.*path\/to\/file/s);
+    try {
+        normalizeReadWindow({path: 'D:/private/secret.ts', startLine: 1, limit: 40, offset: 5});
+        assert.fail('应抛出混合窗口错误');
+    } catch (error) {
+        assert.doesNotMatch(String(error), /private|secret\.ts/, '错误示例不能泄露真实路径');
+    }
+    // limit=0 是 0 填充（不是行数）：startLine 有效 → 按行号从该行读到末尾，不再报错
+    const zeroLimit = normalizeReadWindow({startLine: 1, limit: 0});
+    assert.equal(zeroLimit.mode, 'lines');
+    assert.equal(zeroLimit.startLine, 1);
+    assert.equal(zeroLimit.endLine, null);
 });
 
 test('readWindowOf: startLine+limit 静默转换后按行读取、hint 无兜底痕迹', () => {

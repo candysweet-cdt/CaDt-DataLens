@@ -38,6 +38,7 @@ import {
     toolResultFailure,
 } from '../../../src/ai/chat/ai-tool-failure-guard.ts';
 import {AI_TOOL_DEFS} from '../../../src/ai/tools/ai-tool-defs.ts';
+import type {ToolArgumentIssue} from '../../../src/ai/tools/ai-tool-contract.ts';
 import {AI_READ_MAX_CHARS} from '../../../src/ai/tools/ai-file-tools.ts';
 import {SEARCH_DEFAULT_LIMIT} from '../../../src/ai/tools/ai-search-advanced.ts';
 
@@ -970,6 +971,20 @@ test('toolFailureGiveupText: 含路径、次数、强制指令语气与换策略
     assert.match(text, /write_file/);
 });
 
+test('toolFailureGiveupText: read_file 熔断给只读出路，不出现 oldString / write_file', () => {
+    const text = toolFailureGiveupText('read_file', {path: 'README.md'}, {count: 5, sig: '不能同时全填'});
+    assert.match(text, /read_file/);
+    assert.match(text, /startLine\+endLine/);
+    assert.match(text, /code_outline/);
+    assert.match(text, /停止本轮/);
+    assert.doesNotMatch(text, /oldString/);
+    assert.doesNotMatch(text, /write_file/);
+    // 浏览器工具同理：出路是重新快照，不是改文件
+    const b = toolFailureGiveupText('browser_click', {selector: '#a'}, {count: 5, sig: '需要唯一可见且可用的目标'});
+    assert.match(b, /browser_snapshot/);
+    assert.doesNotMatch(b, /oldString|write_file/);
+});
+
 test('toolFailureGiveupText: propose_patch 分支保留「改用逐文件修改」的知识', () => {
     const text = toolFailureGiveupText('propose_patch', {patch: 'x'}, {count: 5, sig: 'patch hunk_conflict'});
     assert.match(text, /write_file \/ edit_file 逐文件修改/);
@@ -1011,6 +1026,10 @@ test('toolRepeatResultNotice: 失败态换成失败三件套，非失败态给�
     assert.match(failed.content, /完全相同的参数调用 4 次/);
     assert.match(failed.content, /重读该文件/);
     assert.match(failed.content, /重新构造 oldString/);
+    // 失败态同样按工具给指引：read_file 不能收到 edit_file 模板
+    const failedRead = toolRepeatResultNotice('read_file', 4, true);
+    assert.match(failedRead.content, /code_outline/);
+    assert.doesNotMatch(failedRead.content, /oldString|write_file/);
     const plain = toolRepeatResultNotice('read_file', 4, false);
     assert.match(plain.content, /直接使用已有结果/);
     assert.doesNotMatch(plain.content, /重新构造 oldString/);
@@ -1061,4 +1080,161 @@ test('resolveToolFailureMax: 缺省回落 5，0 关闭，有效值钳到 3–20'
     assert.equal(resolveToolFailureMax(5), 5);
     assert.equal(resolveToolFailureMax('8'), 8, '数字字符串照常解析');
     assert.equal(resolveToolFailureMax(999), 20, '高于上限钳到 20');
+});
+
+// —— 执行前确定性参数错误与读取窗口指纹 ——
+
+const invalidWindowIssue = (fields = ['offset', 'limit', 'startLine']): ToolArgumentIssue => ({
+    code: 'READ_WINDOW_CONFLICT',
+    category: 'invalid_arguments',
+    retryable: true,
+    rule: 'read_window_mixed',
+    fields,
+    message: 'offset/limit 与 startLine/endLine 不能混用',
+});
+
+test('read_file 指纹：不同字符分页不合并，等价写法合并，全零行号不吞字符分页', () => {
+    const chars = {path: 'a.ts', offset: 8000, limit: 2000};
+    assert.equal(
+        toolCallFingerprint('read_file', {...chars, startLine: 0, endLine: 0}),
+        toolCallFingerprint('read_file', chars),
+        '0 占位行号不应改变实际字符窗口',
+    );
+    assert.notEqual(
+        toolCallFingerprint('read_file', chars),
+        toolCallFingerprint('read_file', {path: 'a.ts', offset: 10000, limit: 2000}),
+        '不同字符页不能并进同一参数桶',
+    );
+    assert.equal(
+        toolCallFingerprint('read_file', {path: 'a.ts', startLine: 1, endLine: 50}),
+        toolCallFingerprint('read_file', {path: 'a.ts', startLine: 1, endLine: 50, offset: 0, limit: 65536}),
+    );
+    assert.notEqual(
+        toolCallFingerprint('read_file', {path: 'a.ts'}),
+        toolCallFingerprint('read_file', {path: 'a.ts', startLine: 0, endLine: 0, offset: 0, limit: 0}),
+        '全零占位当前保持按行读全文，不与字符默认窗口混同',
+    );
+});
+
+test('recordInvalidCall：前 N 次只校验，超过全局阈值才硬拦；清账后不影响修正调用', () => {
+    const guard = createToolFailureGuard({maxAttempts: 5});
+    const args = {path: 'a.ts', startLine: 1, offset: 5, limit: 40};
+    const issue = invalidWindowIssue();
+    for (let i = 1; i <= 5; i += 1) {
+        const result = guard.recordInvalidCall('read_file', args, issue, 's1');
+        assert.equal(result.count, i);
+        assert.equal(result.hit, null, '前 N 次仍按校验失败反馈，不提前升级');
+    }
+    const blocked = guard.recordInvalidCall('read_file', args, issue, 's1');
+    assert.equal(blocked.count, 6);
+    assert.equal(blocked.hit.kind, 'failure');
+    assert.equal(blocked.hit.count, 6);
+    assert.equal(blocked.hit.blockedCount, 1);
+    assert.equal(guard.recordInvalidCall('read_file', args, issue, 's1').hit.blockedCount, 2);
+    assert.deepEqual(guard.stats(), [], '确定性参数错误不污染普通失败桶');
+    assert.equal(guard.checkCall('read_file', {path: 'a.ts'}, 's1'), null,
+        '改对的调用继续接受原有守卫，不被旧参数错误拦住');
+    guard.clearArgumentErrors('read_file', 's1');
+    assert.deepEqual(guard.argumentStats(), []);
+    const retried = guard.recordInvalidCall('read_file', args, issue, 's1');
+    assert.equal(retried.count, 1);
+    assert.equal(retried.hit, null);
+});
+
+test('recordInvalidCall：规则、字段、路径和会话隔离，具体值变化仍算同因', () => {
+    const guard = createToolFailureGuard({maxAttempts: 3});
+    const issue = invalidWindowIssue(['offset', 'limit']);
+    const otherRule = invalidWindowIssue(['startLine', 'limit']);
+    for (let i = 0; i < 3; i += 1) {
+        assert.equal(guard.recordInvalidCall('read_file', {path: 'a.ts', offset: i, limit: 20}, issue, 's1').hit, null);
+    }
+    const sameCause = guard.recordInvalidCall('read_file', {path: 'a.ts', offset: 99, limit: 30}, issue, 's1');
+    assert.ok(sameCause.hit, '只改数值但没消除冲突仍是同因');
+    assert.equal(guard.recordInvalidCall('read_file', {path: 'b.ts', offset: 9, limit: 20}, issue, 's1').hit, null,
+        '不同目标文件分开计数');
+    assert.equal(guard.recordInvalidCall('read_file', {path: 'a.ts', offset: 9, limit: 20}, otherRule, 's1').hit, null,
+        '不同违规规则分开计数');
+    assert.equal(guard.recordInvalidCall('read_file', {path: 'a.ts', offset: 9, limit: 20}, issue, 's2').hit, null,
+        '不同会话分开计数');
+});
+
+test('recordInvalidCall：阈值 0 只校验不记账；阈值动态调整立即生效；reset 清理参数账', () => {
+    let max = 0;
+    const guard = createToolFailureGuard({maxAttempts: () => max});
+    const args = {path: 'a.ts', offset: 1, limit: 2};
+    const issue = invalidWindowIssue();
+    const off = guard.recordInvalidCall('read_file', args, issue, 's1');
+    assert.deepEqual(off, {count: 0, hit: null});
+    assert.deepEqual(guard.argumentStats(), [], '关闭熔断时仍由契约返回校验错误，但不累计');
+
+    max = 3;
+    for (let i = 1; i <= 3; i += 1) guard.recordInvalidCall('read_file', args, issue, 's1');
+    assert.ok(guard.recordInvalidCall('read_file', args, issue, 's1').hit);
+    max = 10;
+    assert.equal(guard.recordInvalidCall('read_file', args, issue, 's1').hit, null,
+        '调高阈值后不再提前硬拦');
+    max = 3;
+    assert.ok(guard.recordInvalidCall('read_file', args, issue, 's1').hit);
+    guard.reset('s1');
+    assert.deepEqual(guard.argumentStats(), []);
+    assert.equal(guard.recordInvalidCall('read_file', args, issue, 's1').count, 1);
+});
+
+test('read_file 指纹：startLine+limit 与显式 endLine 等价，0 填充等价于省略', () => {
+    assert.equal(
+        toolCallFingerprint('read_file', {path: 'a.ts', startLine: 10, limit: 5}),
+        toolCallFingerprint('read_file', {path: 'a.ts', startLine: 10, endLine: 14}),
+    );
+    assert.equal(
+        toolCallFingerprint('read_file', {path: 'a.ts', startLine: 10, endLine: 0, offset: 0, limit: 0}),
+        toolCallFingerprint('read_file', {path: 'a.ts', startLine: 10}),
+    );
+    // 无效窗口不做归一（不把两类错误合并成同一指纹）
+    assert.notEqual(
+        toolCallFingerprint('read_file', {path: 'a.ts', startLine: 9, endLine: 2}),
+        toolCallFingerprint('read_file', {path: 'a.ts', startLine: 2, endLine: 9}),
+    );
+});
+
+test('isSelfCorrectableToolError：结构化错误码优先于中文文案骨架', () => {
+    assert.equal(isSelfCorrectableToolError('【tool:error】code=READ_WINDOW_CONFLICT retryable=yes\nx'), true);
+    assert.equal(isSelfCorrectableToolError('code MISSING_REQUIRED'), true);
+    assert.equal(isSelfCorrectableToolError('code BROWSER_TARGET_CONFLICT'), true);
+    assert.equal(isSelfCorrectableToolError('code DESKTOP_INVALID_PARAM'), true);
+    assert.equal(isSelfCorrectableToolError('code DENY'), false);
+    assert.equal(
+        isSelfCorrectableToolError('【tool:error】code=DENY retryable=no\noffset/limit 与 startLine/endLine 不能混用'),
+        false,
+        '结构化 code 已给出时不再被正文里的旧骨架带走',
+    );
+    assert.equal(isSelfCorrectableToolError('工具调用参数不是合法 JSON，本次「read_file」未执行。'), true,
+        '无结构化前缀的旧通道仍走骨架表');
+});
+
+test('guard.snapshot：只读脱敏快照，不含原始路径/命令，按会话过滤', () => {
+    const guard = createToolFailureGuard({maxAttempts: 3});
+    const issue = invalidWindowIssue(['offset', 'limit']);
+    const args = {path: 'D:/secret-project/a.ts', offset: 1, limit: 2};
+    for (let i = 0; i < 3; i += 1) guard.recordInvalidCall('read_file', args, issue, 's1');
+    assert.ok(guard.recordInvalidCall('read_file', args, issue, 's1').hit);
+    guard.recordCall('run_command', {command: 'cat /etc/passwd'}, null, new Error('命令执行失败'), 's1');
+
+    const snap = guard.snapshot('s1');
+    assert.equal(snap.argumentErrors.length, 1);
+    const arg = snap.argumentErrors[0];
+    assert.equal(arg.tool, 'read_file');
+    assert.equal(arg.code, 'READ_WINDOW_CONFLICT');
+    assert.equal(arg.rule, 'read_window_mixed');
+    assert.deepEqual(arg.fields, ['limit', 'offset']);
+    assert.equal(arg.count, 4);
+    assert.equal(arg.blocked, 1);
+    assert.equal(snap.failureStates.length, 1);
+    assert.equal(snap.failureStates[0].tool, 'run_command');
+    assert.match(snap.failureStates[0].scopeHash, /^[0-9a-f]{8}$/);
+    const text = JSON.stringify(snap);
+    assert.doesNotMatch(text, /secret-project|passwd|a\.ts/);
+    assert.equal(guard.snapshot('s2').argumentErrors.length, 0);
+    assert.equal(guard.argumentStats().length, 1, '快照是只读的，不改变内部计数');
+    guard.clearArgumentErrors('read_file', 's1');
+    assert.equal(guard.snapshot('s1').argumentErrors.length, 0);
 });

@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS, buildSpawnAgentDef, createAIToolDefs} from '../../../src/ai/tools/ai-tool-defs.ts';
 import {externalCapabilityUsable} from '../../../src/ai/tools/ai-external-tools.ts';
+import {prepareToolCall} from '../../../src/ai/tools/ai-tool-contract.ts';
 
 const {toolsForScope} = createAIToolDefs({appControlOn: () => false});
 // src 把第三个形参 session 定成必填（无会话上下文的调用传 undefined，行为与原来一致）
@@ -101,6 +102,27 @@ test('generate_*：能力槽有可用后端才下发，计划模式不注入，c
     assert.ok(!plan.includes('check_gen'), '计划模式不下发 check_gen');
 });
 
+test('认知索引三件：未启用时工具表与目录都不出现；启用后 read/status 全档、edit 写档非计划', () => {
+    const cog = ['cognition_read', 'cognition_edit', 'cognition_status'];
+    const off = createAIToolDefs({appControlOn: () => false, cognitionOn: () => false});
+    const on = createAIToolDefs({appControlOn: () => false, cognitionOn: () => true});
+    for (const scope of ['read', 'edit', 'auto', 'full']) {
+        for (const planMode of [false, true]) {
+            const hit = off.toolsForScope(scope, planMode, undefined).map((t) => t.name).filter((n) => cog.includes(n));
+            assert.deepEqual(hit, [], '未启用不得下发认知工具：' + scope + (planMode ? ' 计划模式' : ''));
+        }
+    }
+    const offText = off.toolCatalogText('full', false, undefined);
+    assert.ok(!/cognition/i.test(offText), '未启用时工具目录不应出现认知索引条目');
+    for (const scope of ['read', 'edit', 'auto', 'full']) {
+        const list = on.toolsForScope(scope, false, undefined).map((t) => t.name);
+        assert.ok(list.includes('cognition_read') && list.includes('cognition_status'), scope + ' 档缺认知只读工具');
+        assert.equal(list.includes('cognition_edit'), scope !== 'read', scope + ' 档 cognition_edit 下发口径不符');
+    }
+    assert.ok(!on.toolsForScope('full', true, undefined).map((t) => t.name).includes('cognition_edit'),
+        '计划模式不下发 cognition_edit');
+});
+
 test('toolCatalogText：按档位过滤、合并同文案相邻工具、含会话新组', () => {
     const catalogText = createAIToolDefs({appControlOn: () => false}).toolCatalogText;
     const read = catalogText('read', false, undefined);
@@ -179,6 +201,19 @@ test('list_dir：depth 参数递归列子目录，缺省仍是单层', () => {
         '参数说明要交代条目预算，别让模型以为无限递归');
     assert.match(AI_TOOL_DEFS.list_dir.description, /one recursive call/,
         '描述要明确「一次递归代替逐层调用」的行为指引');
+});
+
+test('read_file：仅 path 必填，四个窗口字段可选，描述给出三种最短写法', () => {
+    const def = AI_TOOL_DEFS.read_file;
+    assert.deepEqual(def.parameters.required, ['path']);
+    for (const key of ['offset', 'limit', 'startLine', 'endLine']) {
+        assert.equal(def.parameters.properties[key].type, 'integer');
+        assert.match(def.parameters.properties[key].description, /Optional/);
+    }
+    assert.match(def.description, /\{"path":"path\/to\/file"\}/);
+    assert.match(def.description, /"startLine":1,"endLine":130/);
+    assert.match(def.description, /"offset":0,"limit":8000/);
+    assert.match(def.description, /Omit unused fields/);
 });
 
 test('计划模式仍保留只读探索与子代理', () => {
@@ -336,4 +371,34 @@ test('工具描述的中文字符总量不回升（英文化护栏，基线只�
         '工具描述中文字符从 645 涨到 ' + total + '：新增描述请写英文（界面专有名词除外）');
     assert.deepEqual(offenders, [],
         '单个工具的中文描述超过 40 字，多半是整句中文漏翻：' + offenders.join(', '));
+});
+
+
+test('toolCatalogText：工具纠错规则已写入 Dispatch rules，旧的单句规则已替换', () => {
+    const text = createAIToolDefs({appControlOn: () => false}).toolCatalogText('full', false, undefined);
+    for (const rule of [
+        'Read the complete tool error before retrying.',
+        'an omitted field is not the same as 0, false, "" or null unless the tool says so.',
+        'Mutually exclusive argument groups: remove the unused fields entirely, do not zero them.',
+        'Same validation error twice: change approach or use another tool instead of tweaking values.',
+        'Never turn a failed read-only call into a write unless the user asked for modification.',
+    ]) {
+        assert.ok(text.includes(rule), '缺少纠错规则：' + rule);
+    }
+    assert.ok(!text.includes('After a failure, fix the arguments or use another path first'),
+        '旧的单句规则应已替换，避免同一规则出现两套措辞');
+});
+
+test('read_file 定义：仅 path 必填，描述的三种写法都能通过契约校验', () => {
+    assert.deepEqual(AI_TOOL_DEFS.read_file.parameters.required, ['path']);
+    const cases = [
+        {path: 'README.md'},
+        {path: 'README.md', startLine: 1, endLine: 130},
+        {path: 'README.md', offset: 0, limit: 8000},
+        {path: 'README.md', startLine: 1, endLine: 130, offset: 0, limit: 65536},
+    ];
+    for (const args of cases) {
+        assert.equal(prepareToolCall('read_file', args, AI_TOOL_DEFS.read_file).ok, true,
+            'docs 示例应通过契约：' + JSON.stringify(args));
+    }
 });

@@ -42,6 +42,22 @@ test('executeTool 包装层：执行前单点调用 checkCall（三判据收敛�
         '旧接口已删除，包装层不许再引用');
 });
 
+test('executeTool 包装层：参数契约校验在守卫与钩子前，无效调用只走一次参数记账', () => {
+    const prepareAt = execBlock.indexOf('const prepared = prepareToolCall(');
+    const invalidAt = execBlock.indexOf('toolFailureGuard.recordInvalidCall(');
+    const clearAt = execBlock.indexOf('toolFailureGuard.clearArgumentErrors(');
+    const guardAt = execBlock.indexOf('const guardHit = toolFailureGuard.checkCall(');
+    const hookAt = execBlock.indexOf("await runLifecycle('pre-tool-use'");
+    assert.ok(prepareAt > 0 && invalidAt > prepareAt, '前置校验与参数记账必须存在');
+    assert.ok(clearAt > prepareAt && guardAt > clearAt && hookAt > guardAt,
+        '有效参数先清旧参数账，再进入原有守卫与生命周期');
+    assert.match(execBlock, /if \(!prepared\.ok\)[\s\S]*?return toolErrorText\(prepared\.issue\.code/,
+        '前 N 次直接返回结构化 tool:error，不执行工具');
+    assert.match(execBlock, /return toolLoopHost\.blockText\(invalid\.hit\)/,
+        '超过全局阈值后复用现有拦截流程');
+    assert.doesNotMatch(execBlock, /assertRequiredToolParams/, '旧抛错校验已迁入契约');
+});
+
 test('executeTool 包装层：硬拦返回极简 tool 结果（不 throw），第 3 次起带「结束本轮」', () => {
     assert.match(execBlock, /if \(guardHit && !guardHit\.probe\) \{[\s\S]*?return toolLoopHost\.blockText\(guardHit\);/,
         '硬拦必须返回 tool 结果文本——throw 会被记成工具失败诱发再试');
@@ -144,8 +160,16 @@ test('接管卡：「继续观察」把被拦计数归零（没有定时器）',
 });
 
 test('guard 创建用 getter 实时读配置阈值（改设置立即生效）', () => {
-    assert.match(panelSrc, /createToolFailureGuard\(\{[\s\S]*?maxAttempts: \(\) => config\.toolFailureMax[\s\S]*?\}\)/,
+    assert.match(panelSrc, /createToolFailureGuard\(\{[\s\S]*?maxAttempts: \(\) => \(config\.toolExecEnabled === false \? 0 : config\.toolFailureMax\)[\s\S]*?\}\)/,
         'maxAttempts 必须是 getter，不能是固定值快照');
+});
+
+test('工具执行总开关：关闭时熔断 getter 退化为 0，设置页与归一化闭环', () => {
+    assert.match(panelSrc, /maxAttempts: \(\) => \(config\.toolExecEnabled === false \? 0 : config\.toolFailureMax\)/,
+        '总开关关闭必须让 maxAttempts 返回 0（checkCall 恒不命中）');
+    assert.match(htmlSrc, /id="ai-opt-tool-exec-host"/, '设置页必须有工具并行与熔断总开关的挂载点');
+    assert.match(src('ai/panel/ai-dom-refs.ts'), /createSwitch\(\{id: 'ai-opt-tool-exec-enabled'\}\)/, '总开关经公共工厂动态生成（静态 set-switch 会触发 UI 守卫）');
+    assert.match(cfgNormSrc, /toolExecEnabled: stored\.toolExecEnabled !== false/, '归一化默认开启、显式 false 保留');
 });
 
 test('配置闭环：归一化 → 设置渲染 → change 写回 → 持久化', () => {

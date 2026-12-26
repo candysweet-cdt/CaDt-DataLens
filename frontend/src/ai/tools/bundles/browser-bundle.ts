@@ -25,6 +25,7 @@ import {
     buildPressKeyScript,
     buildScrollScript,
     buildSelectScript,
+    buildSelectorClickScript,
     buildTextClickScript,
     buildWaitProbe,
     clampWaitTimeout,
@@ -233,10 +234,10 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             const actGate = await gate.act(ctx, 'browser_click', input, tab);
             if (actGate) return actGate;
             await recheck(ctx,tab,selector);
-            // 文本模式走「最小可点击元素」查找（选择器难写时更稳），选择器模式保持原行为
+            // 文本模式走「最小可点击元素」查找（选择器难写时更稳），选择器模式筛可见且可用的唯一目标
             const script = clickText
                 ? buildTextClickScript(clickText)
-                : '(() => { const targets = document.querySelectorAll(' + JSON.stringify(selector) + '); const el=targets[0]; if (targets.length!==1 || !el.getClientRects().length || el.matches(":disabled,[aria-disabled=true]")) return JSON.stringify({ok:false,message:"需要唯一可见且可用的目标"}); el.scrollIntoView({block: "center"}); el.click(); return JSON.stringify({ok: true, tag: el.tagName, text: String(el.innerText || "").slice(0, 60)}); })()';
+                : buildSelectorClickScript(selector);
             const raw = await backend.BrowserEval(tab.id, script);
             const result = browserEvalObject(raw);
             if (!result || result.ok === false) throw new Error(result && result.message ? result.message : '点击失败');

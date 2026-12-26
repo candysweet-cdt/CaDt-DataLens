@@ -1,0 +1,23 @@
+{
+  "read_file": {
+    "name": "read_file",
+    "required": ["path"],
+    "properties": {
+      "path": {"type": "string"},
+      "offset": {"type": "integer"},
+      "limit": {"type": "integer"},
+      "startLine": {"type": "integer"},
+      "endLine": {"type": "integer"}
+    }
+  },
+  "control": {
+    "name": "contract_control",
+    "required": ["path"],
+    "properties": {
+      "path": {"type": "string"},
+      "zero": {"type": "integer"},
+      "flag": {"type": "boolean"},
+      "empty": {"type": "string"}
+    }
+  }
+}

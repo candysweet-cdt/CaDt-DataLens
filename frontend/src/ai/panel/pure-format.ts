@@ -84,12 +84,23 @@ export function aiThinkLabel(message: any, streaming: any) {
     return '已深度思考' + (time ? ' · ' + time : '') + ' · ' + chars + ' 字' + suffix;
 }
 
-// 引用块样式思考行的跑马灯文本：压成单行，只留最新一截（旧内容滚走不回看，展开详情看全文）。
-const AI_THINK_TICKER_CHARS = 180;
-export function aiThinkTickerText(reasoning: any) {
-    const flat = String(reasoning || '').replace(/\s+/g, ' ').trim();
-    if (flat.length <= AI_THINK_TICKER_CHARS) return flat;
-    return '…' + flat.slice(-AI_THINK_TICKER_CHARS);
+// 引用块样式思考行的追加式跑马灯：压成单行，新 token 只追加增量到轨道右端，
+// 左侧滚出视口的内容由 DOM 环形缓冲回收（不按字符数截断正文，展开详情看全文）。
+export function aiThinkTickerFlat(reasoning: any): string {
+    return String(reasoning || '').replace(/\s+/g, ' ').trim();
+}
+
+// 与上一帧已消费的完整文本比较，返回新增后缀；非追加（重置 / 回退 / 切会话）返回 null 重建轨道。
+export function aiThinkTickerAppend(prev: string, next: string): string | null {
+    if (next === prev) return '';
+    return next.startsWith(prev) ? next.slice(prev.length) : null;
+}
+
+// 环形缓冲回收：丢掉头部 dropChars 个字符，并把轨道位移补偿 deltaPx（由 DOM 实测渲染宽度），
+// 保证视觉连续不跳；至少保留 1 个字符，避免空轨道吞掉正在输入的内容。
+export function aiThinkTickerTrim(buf: string, dropChars: number, offsetPx: number, deltaPx: number) {
+    const n = Math.max(0, Math.min(Math.floor(dropChars), Math.max(0, buf.length - 1)));
+    return {buf: buf.slice(n), offsetPx: Math.max(0, offsetPx - Math.max(0, deltaPx)), dropped: n};
 }
 
 export function formatAskAnswers(ask: any, answers: any, prefix: any) {

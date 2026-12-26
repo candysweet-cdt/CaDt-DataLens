@@ -35,10 +35,12 @@ export type PlanBundleDeps = {
         persist: () => void;
         scopeOf: (session: any) => string;
     };
-    /** 提问：子代理转交父代理 / 普通会话（审批卡形态）。 */
+    /** 提问：子代理转交父代理 / 普通会话（审批卡形态）；userAsync 是不等答案的非阻塞提问。 */
     ask: {
         sub: (...args: any[]) => Promise<any>;
         user: (...args: any[]) => Promise<any>;
+        userAsync: (...args: any[]) => Promise<any>;
+        cancelAsync: (...args: any[]) => Promise<any>;
     };
     /** 计划模式开关（返回 false = 会话不存在或正在生成）。 */
     planMode: {
@@ -69,10 +71,13 @@ export type PlanBundleDeps = {
 // 这里在入口抛错，错误作为工具结果回注模型，让它当轮自纠；宽容归一化仍留给历史消息渲染。
 // 三层（顶层 / 题项 / 选项）都只放行 schema 声明的键，并校验声明字段的类型与枚举口径。
 const ASK_USER_TOP_KEYS = new Set(['questions', 'timeoutSec', 'timeoutAction']);
+// ask_user_async 没有超时参数（它不等）：多出 id（撤回时定位一批问题）与 action。
+const ASK_USER_ASYNC_TOP_KEYS = new Set(['questions', 'id', 'action']);
 const ASK_QUESTION_KEYS = new Set(['id', 'question', 'header', 'detail', 'options', 'multiSelect', 'allow_custom']);
 const ASK_OPTION_KEYS = new Set(['label', 'description', 'recommended']);
 const ASK_TIMEOUT_ACTIONS = ['recommended', 'wait', 'abort', 'ai_decide'];
 const ASK_SHAPE_HINT = '正确结构：{questions:[{question, id?, header?, detail?, options?:[{label, description?, recommended?}], multiSelect?, allow_custom?}], timeoutSec?, timeoutAction?}';
+const ASK_ASYNC_SHAPE_HINT = '正确结构：{questions:[{question, id?, header?, detail?, options?:[{label, description?, recommended?}], multiSelect?, allow_custom?}], id?, action?}；撤回用 {action:"cancel", id?}';
 
 function unknownKeysOf(record: any, allowed: Set<string>): string[] {
     return Object.keys(record).filter((key) => !allowed.has(key));
@@ -82,15 +87,15 @@ function quotedList(keys: string[]): string {
     return keys.map((key) => '`' + key + '`').join('、');
 }
 
-function requireOptionalString(value: any, at: string, field: string): void {
+function requireOptionalString(value: any, at: string, field: string, hint: string = ASK_SHAPE_HINT): void {
     if (value !== undefined && typeof value !== 'string') {
-        throw new Error(at + '.' + field + ' 必须是字符串。' + ASK_SHAPE_HINT);
+        throw new Error(at + '.' + field + ' 必须是字符串。' + hint);
     }
 }
 
-function requireOptionalBoolean(value: any, at: string, field: string): void {
+function requireOptionalBoolean(value: any, at: string, field: string, hint: string = ASK_SHAPE_HINT): void {
     if (value !== undefined && typeof value !== 'boolean') {
-        throw new Error(at + '.' + field + ' 必须是布尔值 true / false。' + ASK_SHAPE_HINT);
+        throw new Error(at + '.' + field + ' 必须是布尔值 true / false。' + hint);
     }
 }
 
@@ -108,30 +113,37 @@ function assertAskUserInput(input: any): void {
     if (input.timeoutAction !== undefined && !ASK_TIMEOUT_ACTIONS.includes(input.timeoutAction)) {
         throw new Error('ask_user.timeoutAction 必须是 ' + ASK_TIMEOUT_ACTIONS.join(' / ') + ' 之一。' + ASK_SHAPE_HINT);
     }
-    if (!Array.isArray(input.questions)) {
-        throw new Error('ask_user 缺少 questions 数组（只接受 {questions:[...]} 结构）。' + ASK_SHAPE_HINT);
+    assertAskQuestions(input.questions, 'ask_user', ASK_SHAPE_HINT);
+}
+
+/**
+ * 题层校验：ask_user 与 ask_user_async 共用（两边 schema 是同一份题组定义，见 ai-tool-defs.ts）。
+ * 三层（题项 / 选项）都只放行 schema 声明的键，并校验声明字段的类型。
+ */
+function assertAskQuestions(questions: any, toolName: string, shapeHint: string): void {
+    if (!Array.isArray(questions)) {
+        throw new Error(toolName + ' 缺少 questions 数组（只接受 {questions:[...]} 结构）。' + shapeHint);
     }
-    const questions = input.questions;
     if (questions.length < 1 || questions.length > 8) {
-        throw new Error('ask_user 的 questions 必须是 1–8 题，当前 ' + questions.length + ' 题。');
+        throw new Error(toolName + ' 的 questions 必须是 1–8 题，当前 ' + questions.length + ' 题。');
     }
     questions.forEach((question: any, index: number) => {
         const at = 'questions[' + index + ']';
         if (!question || typeof question !== 'object' || Array.isArray(question)) {
-            throw new Error(at + ' 必须是对象。' + ASK_SHAPE_HINT);
+            throw new Error(at + ' 必须是对象。' + shapeHint);
         }
         const unknown = unknownKeysOf(question, ASK_QUESTION_KEYS);
         if (unknown.length) {
-            throw new Error(at + ' 收到未声明的参数 ' + quotedList(unknown) + '。' + ASK_SHAPE_HINT);
+            throw new Error(at + ' 收到未声明的参数 ' + quotedList(unknown) + '。' + shapeHint);
         }
         if (typeof question.question !== 'string' || !question.question.trim()) {
             throw new Error(at + '.question 必须是非空字符串。');
         }
-        requireOptionalString(question.id, at, 'id');
-        requireOptionalString(question.header, at, 'header');
-        requireOptionalString(question.detail, at, 'detail');
-        requireOptionalBoolean(question.multiSelect, at, 'multiSelect');
-        requireOptionalBoolean(question.allow_custom, at, 'allow_custom');
+        requireOptionalString(question.id, at, 'id', shapeHint);
+        requireOptionalString(question.header, at, 'header', shapeHint);
+        requireOptionalString(question.detail, at, 'detail', shapeHint);
+        requireOptionalBoolean(question.multiSelect, at, 'multiSelect', shapeHint);
+        requireOptionalBoolean(question.allow_custom, at, 'allow_custom', shapeHint);
         if (question.options === undefined) {
             // 没有自定义入口又没选项 = 用户无从作答（归一化层会整题丢弃 → 又是空卡片）
             if (question.allow_custom === false) {
@@ -160,15 +172,33 @@ function assertAskUserInput(input: any): void {
             }
             const unknownOption = unknownKeysOf(option, ASK_OPTION_KEYS);
             if (unknownOption.length) {
-                throw new Error(atOption + ' 收到未声明的参数 ' + quotedList(unknownOption) + '。' + ASK_SHAPE_HINT);
+                throw new Error(atOption + ' 收到未声明的参数 ' + quotedList(unknownOption) + '。' + shapeHint);
             }
             if (typeof option.label !== 'string' || !option.label.trim()) {
                 throw new Error(atOption + '.label 必须是非空字符串。');
             }
-            requireOptionalString(option.description, atOption, 'description');
-            requireOptionalBoolean(option.recommended, atOption, 'recommended');
+            requireOptionalString(option.description, atOption, 'description', shapeHint);
+            requireOptionalBoolean(option.recommended, atOption, 'recommended', shapeHint);
         });
     });
+}
+
+/** ask_user_async 入参校验：撤回只要 action（id 可选），提问才要求 questions。返回归一后的动作。 */
+function assertAskUserAsyncInput(input: any): 'ask' | 'cancel' {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        throw new Error('ask_user_async 的参数必须是对象。' + ASK_ASYNC_SHAPE_HINT);
+    }
+    const unknownTop = unknownKeysOf(input, ASK_USER_ASYNC_TOP_KEYS);
+    if (unknownTop.length) {
+        throw new Error('ask_user_async 收到未声明的参数 ' + quotedList(unknownTop) + '。' + ASK_ASYNC_SHAPE_HINT);
+    }
+    if (input.action !== undefined && input.action !== 'ask' && input.action !== 'cancel') {
+        throw new Error('ask_user_async.action 必须是 ask / cancel 之一。' + ASK_ASYNC_SHAPE_HINT);
+    }
+    requireOptionalString(input.id, 'ask_user_async', 'id', ASK_ASYNC_SHAPE_HINT);
+    if (input.action === 'cancel') return 'cancel';
+    assertAskQuestions(input.questions, 'ask_user_async', ASK_ASYNC_SHAPE_HINT);
+    return 'ask';
 }
 
 export function createPlanToolHandlers(deps: PlanBundleDeps) {
@@ -183,6 +213,16 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
                 return await deps.ask.sub(input, ctx);
             }
             return await deps.ask.user(input, ctx);
+        },
+        ask_user_async: async (input: any, ctx: any) => {
+            const action = assertAskUserAsyncInput(input);
+            if (!ctx || !ctx.session) throw new Error('ask_user_async 缺少会话上下文');
+            // 子代理回路没有插话车道：异步卡片的回答回不到它的下一轮，故只给主会话。
+            if (ctx.agentDepth > 0 && !deps.session.byId(ctx.session.id)) {
+                throw new Error('ask_user_async 仅主会话可用：子代理请用 ask_user 向父代理提问。');
+            }
+            if (action === 'cancel') return await deps.ask.cancelAsync(input, ctx);
+            return await deps.ask.userAsync(input, ctx);
         },
         plan_mode: async (input: any, ctx: any) => {
             if (!ctx || !ctx.session) throw new Error('缺少会话上下文');

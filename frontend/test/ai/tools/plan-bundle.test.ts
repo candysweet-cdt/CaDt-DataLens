@@ -6,7 +6,7 @@ import {createPlanToolHandlers} from '../../../src/ai/tools/bundles/plan-bundle.
 
 function make(opts: any = {}) {
     const o = opts || {};
-    const log = {asked: [], subAsked: [], persisted: 0, rendered: 0, setPlan: []};
+    const log = {asked: [], subAsked: [], askedAsync: [], cancelled: [], persisted: 0, rendered: 0, setPlan: []};
     // 依赖倒置后 deps 是嵌套端口（session / ask / planMode / view / desktop）；
     // normalizePlanSections / planMarkdownFrom / planDigest / controlModeActionOf 等
     // 已改 import 的单例纯函数，不再能替换（测试改断真实行为）。
@@ -20,6 +20,9 @@ function make(opts: any = {}) {
         ask: {
             sub: async () => { log.subAsked.push(1); return 'sub'; },
             user: async () => { log.asked.push(1); return 'main'; },
+            // 非阻塞提问：登记即返回（userAsync），撤回走 cancelAsync
+            userAsync: async (_input: any, ctx: any) => { log.askedAsync.push(ctx.session.id); return 'accepted'; },
+            cancelAsync: async (input: any) => { log.cancelled.push(input.id || '*'); return 'cancelled'; },
         },
         planMode: {
             set: (enabled) => { log.setPlan.push(enabled); return o.setPlanOk !== false; },
@@ -141,6 +144,58 @@ test('ask_user：合法输入放行——带选项 / 纯开放问题 / 全部声
         }],
     }, ctx), 'main', 'schema 声明的字段与类型全部放行');
     assert.equal(log.asked.length, 4);
+});
+
+test('ask_user_async：登记提问立即返回，不等回答；撤回走另一个口', async () => {
+    const {handlers, log} = make({inSessions: true});
+    const ctx = {session: {id: 's1'}, toolMessage: {toolCallId: 'c1'}};
+    const ask = {id: 'db', questions: [{question: '用哪个？', options: [{label: 'A', recommended: true}, {label: 'B'}]}]};
+    assert.equal(await handlers.ask_user_async(ask, ctx), 'accepted');
+    assert.deepEqual(log.askedAsync, ['s1']);
+    // action 省略与 'ask' 都是提问；'cancel' 只带 id（或都不带）也合法
+    assert.equal(await handlers.ask_user_async({action: 'ask', questions: [{question: '开放题'}]}, ctx), 'accepted');
+    assert.equal(await handlers.ask_user_async({action: 'cancel'}, ctx), 'cancelled');
+    assert.equal(await handlers.ask_user_async({action: 'cancel', id: 'db'}, ctx), 'cancelled');
+    assert.deepEqual(log.cancelled, ['*', 'db']);
+    // 与阻塞提问互不串线
+    assert.equal(log.asked.length, 0);
+    assert.equal(log.subAsked.length, 0);
+});
+
+test('ask_user_async：题层校验与 ask_user 同一口径，超时参数一律当未声明键拒绝', async () => {
+    const {handlers, log} = make({inSessions: true});
+    const ctx = {session: {id: 's1'}};
+    await assert.rejects(() => handlers.ask_user_async({}, ctx), /ask_user_async 缺少 questions/);
+    await assert.rejects(() => handlers.ask_user_async({questions: []}, ctx), /1–8 题/);
+    await assert.rejects(() => handlers.ask_user_async({questions: [{question: ''}]}, ctx), /question 必须是非空字符串/);
+    await assert.rejects(
+        () => handlers.ask_user_async({questions: [{question: 'q', options: ['A', 'B']}]}, ctx), /不能是字符串/);
+    await assert.rejects(
+        () => handlers.ask_user_async({questions: [{question: 'q', options_note: 'x'}]}, ctx), /未声明的参数 `options_note`/);
+    // 它不等答案：没有超时参数，带上就是未声明键
+    await assert.rejects(
+        () => handlers.ask_user_async({questions: [{question: 'q'}], timeoutSec: 30}, ctx), /未声明的参数 `timeoutSec`/);
+    await assert.rejects(
+        () => handlers.ask_user_async({action: 'later', questions: [{question: 'q'}]}, ctx), /action 必须是 ask \/ cancel/);
+    await assert.rejects(() => handlers.ask_user_async({id: 7, questions: [{question: 'q'}]}, ctx), /id 必须是字符串/);
+    // 错误提示给的是异步工具的结构（提 action / id，不提 timeoutSec）
+    await assert.rejects(() => handlers.ask_user_async({questions: [{question: 'q', multi_select: true}]}, ctx),
+        (error: any) => /未声明的参数 `multi_select`/.test(error.message) && !/timeoutSec/.test(error.message));
+    assert.equal(log.askedAsync.length, 0, '畸形参数不转交');
+});
+
+test('ask_user_async：子代理上下文直接拒绝并引导用 ask_user；缺会话上下文报错', async () => {
+    const sub = make({inSessions: false});
+    const ask = {questions: [{question: 'q'}]};
+    await assert.rejects(
+        () => sub.handlers.ask_user_async(ask, {agentDepth: 1, session: {id: 'sub'}}), /仅主会话可用/);
+    await assert.rejects(() => sub.handlers.ask_user_async(ask, {}), /缺少会话上下文/);
+    assert.equal(sub.log.subAsked.length, 0, '不走转交父代理那条路');
+    assert.equal(sub.log.askedAsync.length, 0);
+    // 在 sessions 表里的主会话即使带 agentDepth 也照常登记
+    const main = make({inSessions: true});
+    assert.equal(await main.handlers.ask_user_async(ask, {agentDepth: 1, session: {id: 's1'}}), 'accepted');
+    assert.deepEqual(main.log.askedAsync, ['s1']);
 });
 
 test('plan_mode：同态幂等；切换失败要报错', async () => {

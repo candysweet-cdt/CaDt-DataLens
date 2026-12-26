@@ -17,7 +17,7 @@
 // 而不是运行时状态——判空只会把问题从「渲染异常」变成「某处静默无反应」。保持 null
 // 原样传给调用方，谁用谁决定（与搬出前逐字一致）。
 
-import {createSelect, createTextarea} from '../../core/ui/public.ts';
+import {createSelect, createSwitch, createTextarea} from '../../core/ui/public.ts';
 import {REASONING_MODES} from '../../core/reasoning/levels.ts';
 
 /** 面板 DOM 引用表。键名即宿主的 `el.<key>`，选择器即元素来源。 */
@@ -42,6 +42,12 @@ export function createAISettingsDomRefs() {
             ],
         });
         host.appendChild(element);
+    }
+    // 工具并行与熔断总开关：静态页只留挂载点，控件经公共工厂创建（表单控件门禁）。
+    const toolExecHost = document.getElementById('ai-opt-tool-exec-host');
+    if (toolExecHost && !document.getElementById('ai-opt-tool-exec-enabled')) {
+        const {element} = createSwitch({id: 'ai-opt-tool-exec-enabled'});
+        toolExecHost.appendChild(element);
     }
     // 推理模式下拉：静态页只留挂载点，控件经公共工厂创建（表单控件门禁）。
     const reasoningModeHost = document.getElementById('ai-opt-reasoning-mode-host');
@@ -164,6 +170,10 @@ export function createAISettingsDomRefs() {
         injectEnvVars: document.getElementById('ai-opt-inject-envvars'),
         injectPersona: document.getElementById('ai-opt-inject-persona'),
         sendKey: document.getElementById('ai-opt-sendkey'),
+        // 开关本体由 JS 动态创建后回填到 historyRecall（构造期 DOM 里尚无该 input，初值为 null）
+        historyRecall: document.getElementById('ai-opt-history-recall'),
+        historyRecallHost: document.getElementById('ai-opt-history-recall-host'),
+        historyKeysHost: document.getElementById('ai-opt-history-keys-host'),
         longPaste: document.getElementById('ai-opt-long-paste'),
         outputLang: document.getElementById('ai-opt-output-lang'),
         displayMode: document.getElementById('ai-opt-display-mode'),
@@ -206,6 +216,7 @@ export function createAISettingsDomRefs() {
         notifyApprove: document.getElementById('ai-opt-notify-approve'),
         notifySound: document.getElementById('ai-opt-notify-sound'),
         retryMax: document.getElementById('ai-opt-retry-max'),
+        toolExecEnabled: document.getElementById('ai-opt-tool-exec-enabled'),
         toolFailureMax: document.getElementById('ai-opt-tool-failure-max'),
         subAgentMax: document.getElementById('ai-opt-subagent-max'),
         subAgentMaxDepth: document.getElementById('ai-opt-subagent-depth'),

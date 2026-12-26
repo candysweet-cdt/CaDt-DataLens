@@ -31,6 +31,8 @@
  * 「模块内不许 querySelector / 改元素」——需要刷 UI 时发请求，宿主决定怎么刷）。
  */
 export interface AIUiPort {
+    /** 界面状态探针（可选）：是否有其他已打开弹层占用方向键（注入方排除 bar 查找条）；composer 历史召回据此让路。 */
+    hasBlockingOverlay?: () => boolean;
     // ---- 消息区 ----
     /** 重绘消息列表：renderMessages(keepScroll?, forceFull?)；forceFull=true 时跳过轮次增量、整面重建。 */
     renderMessages: (...args: any[]) => void;

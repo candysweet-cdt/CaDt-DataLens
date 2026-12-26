@@ -18,66 +18,193 @@ export const AI_SUSPECT_LINE_LIMIT = 256;
 // ===== 读窗口与目录树（normalizeReadWindow / readWindowOf / renderDirTreeText） =====
 // 归一化读取窗口参数：字符模式（offset/limit）与行号模式（startLine/endLine）互斥。
 // 不变量不满足时 throw，错误消息会作为工具结果回给模型。
-// 例外（均为静默/半静默兜底，不写进工具描述以防模型滥用）：
-// ① 完整 startLine+endLine 又多带「单个」offset 或 limit（多为 30000 兜底）——行范围已
-//    完整，那一个字符参数纯属冗余，忽略它，仅带一条 warning 提示下次别带。
-//    但若 offset 和 limit 两个都带（四参数全填），两套窗口都给全了，直接报错让模型纠正。
+// 口径（① 已是工具描述的公开口径；②③ 不写进描述以防模型滥用）：
+// ① 完整 startLine+endLine 又带了 offset 和/或 limit（多为 schema 默认值兜底，四参数全填
+//    实测很常见）——行范围已给全，offset/limit 一律忽略，仅带一条 warning 提示下次别带。
+//    工具描述明说「both startLine and endLine are given → offset/limit are ignored」，
+//    执行体与描述、与 canonicalizeToolArgs 必须同一口径（旧逻辑四参数全填报错，模型按描述
+//    理解「会被忽略」照样全填，连错 5 次被熔断）。
 // ② startLine+limit 无 endLine/offset——startLine 已表明行模式，limit 是行数意图，
 //    静默转 endLine=startLine+limit-1（不回 warning，避免模型学会依赖此兜底）。
-export function normalizeReadWindow(input?: any) {
+// ③ 0 / 非正数是模型表达「不传」的惯用写法（实测四参数全填后再把值改成 0）：
+//    只有有效值（行号 ≥1、offset >0、limit ≥1）才算意图。行号全 0 + 有效字符分页 → 走字符
+//    模式（不能被 0 填充的行号参数吞掉 offset/limit，否则分页永远从头读、形成新循环）；
+//    全部为 0 → 按行号默认读到文件末尾。
+export type NormalizedReadWindow = {
+    mode: 'lines' | 'chars';
+    startLine?: number | null;
+    endLine?: number | null;
+    offset?: number;
+    limit?: number;
+    warning?: string;
+};
+
+export type ReadWindowIssueCode = 'READ_RANGE_REVERSED' | 'READ_WINDOW_CONFLICT' | 'READ_LIMIT_INVALID';
+
+export interface ReadWindowIssue {
+    code: ReadWindowIssueCode;
+    rule: string;
+    fields: string[];
+    message: string;
+    suggestedArguments?: Record<string, unknown>;
+    removeFields?: string[];
+    keepFields?: string[];
+    examples?: Array<Record<string, unknown>>;
+}
+
+export type ReadWindowInspection =
+    | {ok: true; window: NormalizedReadWindow}
+    | {ok: false; issue: ReadWindowIssue};
+
+class ReadWindowValidationError extends Error {
+    issue: ReadWindowIssue;
+
+    constructor(issue: ReadWindowIssue) {
+        super(issue.message);
+        this.issue = issue;
+    }
+}
+
+function readIssue(
+    code: ReadWindowIssueCode,
+    rule: string,
+    fields: string[],
+    message: string,
+    extra?: {
+        suggestedArguments?: Record<string, unknown>;
+        removeFields?: string[];
+        keepFields?: string[];
+        examples?: Array<Record<string, unknown>>;
+    },
+): ReadWindowValidationError {
+    return new ReadWindowValidationError({code, rule, fields, message, ...extra});
+}
+
+function readNumOf(value: any): number | null {
+    if (value == null) return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.round(n) : null;
+}
+
+function readWindowExample(kind: 'lines' | 'chars'): Record<string, unknown> {
+    // 错误文本会进入模型上下文与日志，示例只放占位路径，不回显真实路径。
+    return kind === 'lines'
+        ? {path: 'path/to/file', startLine: 1, endLine: 130}
+        : {path: 'path/to/file', offset: 0, limit: 8000};
+}
+
+function normalizeLineWindow(raw: any): NormalizedReadWindow {
+    const startLine = Math.max(1, readNumOf(raw.startLine) || 1);
+    let endLine: any = readNumOf(raw.endLine);
+    if (endLine == null || endLine < 1) endLine = null;
+    if (endLine != null && endLine < startLine) {
+        throw readIssue('READ_RANGE_REVERSED', 'read_range_reversed', ['startLine', 'endLine'],
+            'endLine（' + endLine + '）不能小于 startLine（' + startLine + '）', {
+                keepFields: ['startLine'], removeFields: ['endLine'], suggestedArguments: {startLine},
+            });
+    }
+    return {mode: 'lines', startLine, endLine};
+}
+
+function normalizeCharWindow(raw: any): NormalizedReadWindow {
+    let offset = Math.round(Number(raw.offset) || 0);
+    if (!Number.isFinite(offset) || offset < 0) offset = 0;
+    const limit = raw.limit == null ? AI_READ_MAX_CHARS : Math.round(Number(raw.limit));
+    if (!Number.isFinite(limit) || limit < 1) {
+        throw readIssue('READ_LIMIT_INVALID', 'read_limit_invalid', ['limit'],
+            'limit 至少为 1（当前不传即默认上限 ' + AI_READ_MAX_CHARS + '）', {
+                removeFields: ['limit'],
+                suggestedArguments: {offset, limit: AI_READ_MAX_CHARS},
+                examples: [readWindowExample('chars')],
+            });
+    }
+    return {mode: 'chars', offset, limit: Math.min(limit, AI_READ_MAX_CHARS)};
+}
+
+function normalizeReadWindowInner(input?: any): NormalizedReadWindow {
     const raw = input || {};
     const hasChars = raw.offset != null || raw.limit != null;
     const hasLines = raw.startLine != null || raw.endLine != null;
-    const fullLineRange = raw.startLine != null && raw.endLine != null;
     if (hasChars && hasLines) {
-        // 四参数全填：行窗口与字符窗口都给全了，语义冲突，报错让模型只保留一种模式。
-        if (fullLineRange && raw.offset != null && raw.limit != null) {
-            throw new Error('startLine/endLine 与 offset/limit 不能同时全填：请只用一种窗口（按行读用 startLine+endLine；按字符分页用 offset+limit）');
-        }
-        if (fullLineRange) {
-            // 行范围已给全，只多带了单个 offset 或 limit：视为冗余参数忽略，附一条纠偏警告。
-            // warning 由 readWindowOf 并入 hint 回给模型。
-            const startLine = Math.max(1, Math.round(Number(raw.startLine) || 1));
-            let endLine = Math.round(Number(raw.endLine));
-            if (!Number.isFinite(endLine) || endLine < 1) endLine = 1;
-            if (endLine < startLine) {
-                throw new Error('endLine（' + endLine + '）不能小于 startLine（' + startLine + '）');
+        const startNum = readNumOf(raw.startLine);
+        const endNum = readNumOf(raw.endLine);
+        const offNum = readNumOf(raw.offset);
+        const limNum = readNumOf(raw.limit);
+        const lineEffective = (startNum != null && startNum >= 1) || (endNum != null && endNum >= 1);
+        const charEffective = (offNum != null && offNum > 0) || (limNum != null && limNum >= 1);
+        if (lineEffective) {
+            const warning = '已按 startLine/endLine 读取，忽略同时传入的 offset/limit（两者互斥；下次只传行号即可）';
+            // 完整行范围（两个字段都给了且 endLine 有效）：行号优先——offset/limit 无论给了几个
+            // 都视为冗余参数忽略，附纠偏警告（warning 由 readWindowOf 并入 hint 回给模型）。
+            if (raw.startLine != null && endNum != null && endNum >= 1) {
+                const startLine = Math.max(1, startNum || 1);
+                if (endNum < startLine) {
+                    throw readIssue('READ_RANGE_REVERSED', 'read_range_reversed', ['startLine', 'endLine'],
+                        'endLine（' + endNum + '）不能小于 startLine（' + startLine + '）', {
+                            keepFields: ['startLine'], removeFields: ['endLine'], suggestedArguments: {startLine},
+                        });
+                }
+                return {mode: 'lines', startLine, endLine: endNum, warning};
             }
-            return {mode: 'lines', startLine, endLine,
-                warning: '已按 startLine/endLine 读取，忽略同时传入的 offset/limit（两者互斥；下次只传行号即可）'};
-        }
-        // startLine + limit（无 endLine、无 offset）：startLine 已锁定行模式，此时 limit
-        // 必是行数意图（实测 32 次里 31 次 limit<256）。静默转 endLine，不回 warning——
-        // 这是兜底而非公开能力，写进提示会让模型故意混参数来「省事」。
-        const onlyStartAndLimit = raw.startLine != null && raw.limit != null && raw.endLine == null && raw.offset == null;
-        if (onlyStartAndLimit) {
-            const startLine = Math.max(1, Math.round(Number(raw.startLine) || 1));
-            const rows = Math.round(Number(raw.limit));
-            if (Number.isFinite(rows) && rows >= 1) {
-                return {mode: 'lines', startLine, endLine: startLine + rows - 1};
+            // startLine + limit（无有效 endLine/offset）：startLine 已锁定行模式，此时 limit
+            // 必是行数意图（实测 32 次里 31 次 limit<256）。静默转 endLine，不回 warning——
+            // 这是兜底而非公开能力，写进提示会让模型故意混参数来「省事」。
+            if (startNum != null && startNum >= 1 && limNum != null && limNum >= 1
+                && (endNum == null || endNum < 1) && (offNum == null || offNum <= 0)) {
+                return {mode: 'lines', startLine: startNum, endLine: startNum + limNum - 1};
             }
-        }
-        throw new Error('offset/limit 与 startLine/endLine 不能混用：字符分页用 offset+limit，按行读取用 startLine+endLine');
-    }
-    if (hasLines) {
-        const startLine = Math.max(1, Math.round(Number(raw.startLine) || 1));
-        let endLine: any = null;
-        if (raw.endLine != null) {
-            endLine = Math.round(Number(raw.endLine));
-            if (!Number.isFinite(endLine) || endLine < 1) endLine = 1;
-            if (endLine < startLine) {
-                throw new Error('endLine（' + endLine + '）不能小于 startLine（' + startLine + '）');
+            // 行号意图有效、字符参数只是 0 填充：按行号读取。
+            if (!charEffective) {
+                const startLine = Math.max(1, startNum || 1);
+                const endLine: any = endNum != null && endNum >= 1 ? endNum : null;
+                if (endLine != null && endLine < startLine) {
+                    throw readIssue('READ_RANGE_REVERSED', 'read_range_reversed', ['startLine', 'endLine'],
+                        'endLine（' + endLine + '）不能小于 startLine（' + startLine + '）', {
+                            keepFields: ['startLine'], removeFields: ['endLine'], suggestedArguments: {startLine},
+                        });
+                }
+                return {mode: 'lines', startLine, endLine, warning};
             }
+            const fields = ['startLine', 'endLine', 'offset', 'limit'].filter((key) => raw[key] != null);
+            const examples = [readWindowExample('lines'), readWindowExample('chars')];
+            const suggestedArguments: Record<string, unknown> = {startLine: Math.max(1, startNum || 1)};
+            if (endNum != null && endNum >= 1) suggestedArguments.endLine = endNum;
+            throw readIssue('READ_WINDOW_CONFLICT', 'read_window_mixed', fields,
+                'offset/limit 与 startLine/endLine 不能混用：字符分页用 offset+limit，按行读取用 startLine+endLine（正确示例：'
+                + JSON.stringify(examples[0]) + ' 或 ' + JSON.stringify(examples[1])
+                + '）。参数设为 0 仍算传入，必须删除整个字段', {
+                    examples,
+                    keepFields: ['startLine', 'endLine'],
+                    removeFields: ['offset', 'limit'],
+                    suggestedArguments,
+                });
         }
-        return {mode: 'lines', startLine, endLine};
+        if (charEffective) return normalizeCharWindow(raw);
+        // 行号与字符参数全为 0/无效：视为都没传，按行号默认读到末尾。
+        return normalizeLineWindow(raw);
     }
-    let offset = Math.round(Number(raw.offset) || 0);
-    if (!Number.isFinite(offset) || offset < 0) offset = 0;
-    let limit = raw.limit == null ? AI_READ_MAX_CHARS : Math.round(Number(raw.limit));
-    if (!Number.isFinite(limit) || limit < 1) {
-        throw new Error('limit 至少为 1（当前不传即默认上限 ' + AI_READ_MAX_CHARS + '）');
+    if (hasLines) return normalizeLineWindow(raw);
+    return normalizeCharWindow(raw);
+}
+
+/** 结构化检查读取窗口，不抛错；执行体、契约和指纹共用同一归一实现。 */
+export function inspectReadWindow(input?: any): ReadWindowInspection {
+    try {
+        return {ok: true, window: normalizeReadWindowInner(input)};
+    } catch (error) {
+        if (error instanceof ReadWindowValidationError) return {ok: false, issue: error.issue};
+        throw error;
     }
-    return {mode: 'chars', offset, limit: Math.min(limit, AI_READ_MAX_CHARS)};
+}
+
+export function normalizeReadWindow(input?: any): NormalizedReadWindow {
+    const checked = inspectReadWindow(input);
+    if (!checked.ok) {
+        const error = new Error(checked.issue.message) as Error & {issue?: ReadWindowIssue};
+        error.issue = checked.issue;
+        throw error;
+    }
+    return checked.window;
 }
 
 // 按归一化参数切窗口。行号模式输出带右对齐行号 + tab 前缀（对齐编辑器行号；

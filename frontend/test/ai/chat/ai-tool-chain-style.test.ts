@@ -6,7 +6,7 @@
 // 以下同时测试流式、回放共用的摘要投影。
 import test from 'node:test';
 import {hasSensitiveStepArgs, quoteStepOutcome, quoteStepPrimary, quoteStepSummary} from '../../../src/ai/chat/ai-step-trace.ts';
-import {aiThinkTickerText} from '../../../src/ai/panel/pure-format.ts';
+import {aiThinkTickerAppend, aiThinkTickerFlat, aiThinkTickerTrim} from '../../../src/ai/panel/pure-format.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
@@ -227,17 +227,19 @@ test('等待模型响应占位：未收到思考 token 时在引用块下隐藏�
     assert.match(css, /\.ai-tool-chain-quote \.ai-think\.ai-step-waiting,/, '引用块下未隐藏等待占位行');
 });
 
-test('引用块流式思考：只占一行，思考文本连续左滚（两份同文本无缝循环、超宽才滚），点击才展开', () => {
+test('引用块流式思考：只占一行，追加式环形缓冲轨道（新内容从右推入、旧内容从左回收），点击才展开', () => {
     const cards = read('src/ai/tools/ai-tool-cards.ts');
     assert.match(cards, /ticker\.className = 'ai-think-ticker'/, '思考行缺少跑马灯容器');
     assert.match(cards, /track\.className = 'ai-think-ticker-track'/, '思考行缺少跑马灯轨道');
-    assert.match(cards, /for \(let i = 0; i < 2; i\+\+\) \{[\s\S]{0,120}ai-think-ticker-seg/, '跑马灯必须两份同文本首尾相接');
-    assert.match(cards, /aiThinkTickerText\(message\.reasoning\)/, '跑马灯文本未按思考内容更新');
-    assert.match(cards, /for \(const seg of ticker\.querySelectorAll\('\.ai-think-ticker-seg'\)\) seg\.textContent = tickerText/,
-        '两份片段要一起换文本（否则循环接缝处内容不一致）');
-    assert.match(cards, /syncThinkTickerScroll\(ticker\)/, '跑马灯未按溢出判定是否滚动');
-    assert.match(cards, /seg\.scrollWidth > viewport/, '跑马灯溢出判定缺失');
-    assert.match(cards, /ticker\.classList\.toggle\('is-overflow'/, '跑马灯未切 is-overflow 类');
+    assert.equal(/for \(let i = 0; i < 2; i\+\+\)/.test(cards), false, '追加式轨道不应再复制两份同文本循环');
+    assert.match(cards, /seg\.className = 'ai-think-ticker-seg'/, '思考行缺少单份追加缓冲段');
+    assert.match(cards, /syncThinkTickerScroll\(ticker, message\.reasoning\)/, '跑马灯未按思考内容追加增量');
+    assert.match(cards, /aiThinkTickerAppend\(state\.consumed, flat\)/, '缺少增量追加判定');
+    assert.match(cards, /aiThinkTickerTrim\(/, '缺少环形缓冲回收');
+    assert.match(cards, /document\.createRange\(\)/, '回收缺少实测文本宽度');
+    assert.match(cards, /requestAnimationFrame\(tickThinkTickers\)/, '追加式轨道缺少 rAF 平滑推进');
+    assert.match(cards, /track\.style\.transform = 'translateX\(' \+ \(-state\.offset\)\.toFixed\(1\) \+ 'px\)'/,
+        '轨道位移未按累计缓冲偏移设置');
     const css = read('src/styles/ai.css');
     assert.match(css,
         /\.ai-tool-chain-quote \.ai-think\.thinking:not\(\.ai-step-answered\) \.ai-think-ticker \{ display: block; \}/,
@@ -249,18 +251,14 @@ test('引用块流式思考：只占一行，思考文本连续左滚（两份�
     assert.match(css,
         /\.ai-tool-chain-quote \.ai-msg\.assistant:not\(\.ai-chain > \.assistant\) > \.ai-think \{\s*padding: 0 0 0 8px;\s*margin: 0 0 0 6px;\s*border: 0;\s*border-left: 2px solid var\(--ai-card-line\);/,
         '最终回答的流式思考没画进引用块（竖线 / 缩进与 .ai-chain 不一致）');
-    // 作者口径（2026-12-19）：每帧改 transform 会「走一段停一段」，改为超宽时恒速 CSS 动画连续左移
-    assert.match(css, /\.ai-think-ticker-track \{ display: inline-flex; width: max-content; \}/,
-        '跑马灯轨道缺少 max-content 布局');
-    assert.match(css, /\.ai-think-ticker\.is-overflow \.ai-think-ticker-track \{ animation: ai-think-ticker-run 20s linear infinite; \}/,
-        '跑马灯超宽时缺少恒速连续动画');
-    assert.match(css, /\.ai-think-ticker-seg \{ flex: none; padding-inline-end: 3em; \}/, '两份片段之间缺少间隔');
-    assert.match(css, /@keyframes ai-think-ticker-run \{\s*from \{ transform: translateX\(0\); \}\s*to \{ transform: translateX\(-50%\); \}/,
-        '跑马灯应向左连续滚（-50% 无缝循环）');
-    assert.equal(/--ai-ticker-shift|transition: transform var\(--dur-1\) linear/.test(css), false,
-        '不应再保留逐帧 shift + transition 的顿挫实现');
-    assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.ai-think-ticker\.is-overflow \.ai-think-ticker-track \{ animation: none; transform: none; \}/,
-        '减少动态偏好下跑马灯应停住不位移');
+    assert.match(css, /\.ai-think-ticker-track \{ display: inline-flex; width: max-content; will-change: transform; \}/,
+        '追加式轨道缺少 max-content 布局或 transform 合成提示');
+    assert.match(css, /\.ai-think-ticker-seg \{ flex: none; padding-inline-end: 1em; \}/,
+        '追加式缓冲段缺少右侧尾部留白');
+    assert.equal(/ai-think-ticker-run|--ai-ticker-shift|transition: transform var\(--dur-1\) linear|@keyframes ai-think-ticker-run/.test(css), false,
+        '不应再保留双份循环动画或逐帧 shift + transition 的顿挫实现');
+    assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.ai-think-ticker-track \{ will-change: auto; \}/,
+        '减少动态偏好下应关闭轨道的合成提示（JS 直接对齐最新尾部不滚动）');
     // 单行护栏：标签不许被轨道挤扁换行（auto 基准会把「正在思考…」压成一字一行）
     assert.match(css, /\.ai-think-ticker \{[\s\S]{0,40}flex: 1 1 0;/,
         '跑马灯轨道必须以 0 为弹性基准，否则标签被挤扁换行');
@@ -272,14 +270,26 @@ test('引用块流式思考：只占一行，思考文本连续左滚（两份�
         '引用块折叠头不应再显示 `| 文件操作 N 次…` 统计摘要');
 });
 
-test('跑马灯文本：压成单行，只保留最新一截', () => {
-    assert.equal(aiThinkTickerText(''), '');
-    assert.equal(aiThinkTickerText(undefined), '');
-    assert.equal(aiThinkTickerText('  a\nb\t c  '), 'a b c');
-    const out = aiThinkTickerText('x'.repeat(300) + '尾部');
-    assert.equal(out.startsWith('…'), true);
-    assert.equal(out.endsWith('尾部'), true);
-    assert.equal(out.length <= 181, true);
+test('跑马灯文本：压成单行 + 增量追加 + 环形缓冲回收（不再按 180 字截断）', () => {
+    assert.equal(aiThinkTickerFlat(''), '');
+    assert.equal(aiThinkTickerFlat(undefined), '');
+    assert.equal(aiThinkTickerFlat('  a\nb\t c  '), 'a b c');
+    const long = 'x'.repeat(300) + '尾部';
+    assert.equal(aiThinkTickerFlat(long), long, '不再按字符数截断正文');
+    let consumed = '';
+    let buf = '';
+    for (const chunk of ['x'.repeat(120), 'x'.repeat(180), '尾部']) {
+        const delta = aiThinkTickerAppend(consumed, consumed + chunk);
+        assert.notEqual(delta, null);
+        consumed += chunk;
+        buf += delta || '';
+    }
+    assert.equal(buf, long, '逐 token 追加应拼出完整最新文本');
+    assert.equal(aiThinkTickerAppend('abc', 'abc'), '');
+    assert.equal(aiThinkTickerAppend('abc', 'ab'), null, '回退 / 重置应重建轨道');
+    assert.equal(aiThinkTickerAppend('abc', 'xyz'), null, '换会话应重建轨道');
+    assert.deepEqual(aiThinkTickerTrim('abcdef', 3, 210, 90), {buf: 'def', offsetPx: 120, dropped: 3});
+    assert.equal(aiThinkTickerTrim('ab', 99, 10, 0).buf, 'b', '回收至少保留 1 个字符');
 });
 
 // ---- 分组口径：步骤进链，叙述与提问卡不进 ----

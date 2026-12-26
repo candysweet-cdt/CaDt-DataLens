@@ -592,3 +592,77 @@ test('工具卡折叠态本模块自持：不读 ctx.toolFoldState', () => {
     assert.match(src, /const toolFoldState = new Map\(\);/,
         '折叠态必须是实例内的 Map（跨重渲保留手动展开/收起）');
 });
+
+// 非阻塞提问（ask_user_async）：模型不等，问题整张留在消息流里，作答在底部提问卡。
+test('异步提问卡（真实 DOM）：待答时列出问题并给「回答」，结算后压成引用块', t => {
+    inBrowser(t, ['src/ai/tools/ai-tool-cards.ts'], async ({createAIToolCards}, check) => {
+        const opened = [];
+        const session = {id: 's1'};
+        const tools = createAIToolCards({
+            settings: {}, toolStateText: () => '完成', currentSession: () => session,
+            appendActions: () => {}, assistantName: () => 'AI',
+            aiThinkKey: () => 'k', aiThinkLabel: () => '',
+            thinkFoldState: new Map(), toggleThink: () => {},
+            resolveAIImages: () => {}, ui: {renderMarkdown: () => ''},
+            openAsyncAsk: (message, owner) => { opened.push([message, owner]); },
+        });
+        const ask = {
+            async: true, state: 'pending', key: 'c1',
+            questions: [
+                {id: 'db', question: '用哪个数据库？', options: [{label: 'SQLite'}, {label: 'PostgreSQL'}]},
+                {id: 'migrate', question: '要不要迁移？', options: []},
+            ],
+            answers: [{id: 'db', selected: [], custom: ''}, {id: 'migrate', selected: [], custom: ''}],
+        };
+        const message = {role: 'tool', name: 'ask_user_async', toolCallId: 'c1', status: 'done', arguments: '{}',
+            content: '已送达', ask};
+
+        // ① 待答：整卡列出问题 +「回答」
+        const host = document.createElement('div');
+        tools.renderToolMessage(host, message, {}, session);
+        const card = host.querySelector('.ai-ask-card');
+        check(!!card && card.classList.contains('pending'), '待答卡带 pending 类（强调描边）');
+        check(card.querySelector('.ai-ask-state').textContent === '等待回答', '状态位');
+        check(!host.querySelector('.ai-ask-quote-head'), '待答不压成引用块');
+        const texts = [...card.querySelectorAll('.ai-ask-question')].map((node) => node.textContent);
+        check(texts.length === 2 && texts[0] === '1. 用哪个数据库？' && texts[1] === '2. 要不要迁移？',
+            '问题整张列出：' + texts.join('|'));
+        check(!card.textContent.includes('等待在底部输入框回答'), '不再是阻塞提问那句占位');
+        check(!card.querySelector('.ai-ask-answer'), '待答时没有答案行');
+        const answer = card.querySelector('.ai-approval-actions button') as HTMLElement;
+        check(!!answer && answer.textContent === '回答', '有「回答」入口');
+        answer.click();
+        check(opened.length === 1 && opened[0][0] === message && opened[0][1] === session, '「回答」把这条消息送回接管区');
+
+        // ② 已回答：沿用阻塞提问的引用块，入口消失
+        const done = document.createElement('div');
+        tools.renderToolMessage(done, {...message, ask: {...ask, state: 'answered',
+            answers: [{id: 'db', selected: ['SQLite'], custom: ''}, {id: 'migrate', selected: [], custom: '先不迁移'}]}}, {}, session);
+        const settled = done.querySelector('.ai-ask-card');
+        check(settled.classList.contains('answered') && !!done.querySelector('.ai-ask-quote-head'), '结算后压成引用块');
+        check(!done.querySelector('.ai-approval-actions'), '结算后没有「回答」入口');
+        check(settled.querySelector('.ai-ask-state').textContent === '已回答', '状态位');
+        check([...done.querySelectorAll('.ai-ask-answer')].map((node) => node.textContent).join('|') === '选择：SQLite|补充：先不迁移',
+            '答案行照旧');
+
+        // ③ 拒答 / 撤回：用语跟着换（用户点的是「不回答」，cancelled 是模型自己撤回的）
+        const render = (patch) => {
+            const box = document.createElement('div');
+            tools.renderToolMessage(box, {...message, ask: {...ask, ...patch}}, {}, session);
+            return box;
+        };
+        const declined = render({state: 'skipped'});
+        check(declined.querySelector('.ai-ask-quote-tail').textContent === '已拒答', '拒答的收起行');
+        check(declined.querySelector('.ai-ask-result').textContent === '用户选择不回答', '拒答的结局短句');
+        const cancelled = render({state: 'cancelled'});
+        check(cancelled.querySelector('.ai-ask-quote-tail').textContent === '已撤回', '撤回的收起行');
+        check(cancelled.querySelector('.ai-ask-result').textContent === 'AI 已撤回这个问题', '撤回的结局短句');
+
+        // ④ 阻塞提问的待答卡不变
+        const blocking = document.createElement('div');
+        tools.renderToolMessage(blocking, {...message, name: 'ask_user',
+            ask: {...ask, async: false, state: 'pending'}}, {}, session);
+        check(blocking.textContent.includes('等待在底部输入框回答') && !blocking.querySelector('.ai-approval-actions'),
+            '阻塞提问仍是「等待在底部输入框回答…」，没有「回答」入口');
+    });
+});

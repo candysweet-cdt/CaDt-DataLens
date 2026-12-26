@@ -120,6 +120,15 @@ test('读授权被拒：拒绝理由原文照搬 + DENY 前缀（否则会被当
     assert.ok(text.endsWith('越界：../x'), '拒绝理由原文不能被改写');
 });
 
+test('read_file：非法窗口在授权和读取前拒绝，返回结构化错误与占位示例', async () => {
+    const {handlers, calls} = setup();
+    const text = await handlers.read_file({path: '../secret.ts', startLine: 1, offset: 5, limit: 40}, {session: {}});
+    assert.match(text, /^【tool:error】code=READ_WINDOW_CONFLICT /);
+    assert.match(text, /path\/to\/file/);
+    assert.doesNotMatch(text, /secret\.ts/);
+    assert.deepEqual(calls.approve, [], '非法窗口不应弹出授权或读取文件');
+});
+
 test('read_file：缺文件走 missingFileHint；成功时记录指纹并写回卡片跳转目标', async () => {
     // 缺文件：missingFileHint 给不出替代路径时，原错误必须往外抛（上层据此报给模型），不能吞
     const missing = setup({missing: true});

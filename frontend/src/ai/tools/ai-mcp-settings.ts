@@ -9,6 +9,7 @@ import {
 } from '../../core/ui/public.ts';
 import {DESKTOP_MCP_SERVER} from './ai-desktop-control.ts';
 import {escapeHtml} from '../../core/escape.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 
 const MCP_SERVER_NAME_RULE = /^[A-Za-z0-9_-]{1,32}$/;
 // MCP 服务器超时上限（毫秒）：与 Go 侧 internal/mcp 的 mcpTimeoutMaxMs 同值，
@@ -666,7 +667,7 @@ export function createAIMcpSettings(ctx: AIMcpSettingsDeps) {
                 }
             };
             searchBtn.addEventListener('click', () => void doSearch());
-            searchCtl.control.addEventListener('keydown', (ev: any) => { if (ev.key === 'Enter') { ev.preventDefault(); void doSearch(); } });
+            searchCtl.control.addEventListener('keydown', (ev: any) => { if (!isComposingKey(ev) && ev.key === 'Enter') { ev.preventDefault(); void doSearch(); } });
             registryBlock.append(
                 fieldStack('从 Registry 浏览（可选）', '搜索官方 MCP Registry；结果只是建议，保存前请自行核对来源与权限', searchRow),
                 results,

@@ -51,7 +51,10 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
     async function saveWidgetAs(payload: any) {
         const root = payload.workspace ?? getScopeRoot();
         const checkOwner = () => {
-            if (payload.valid && (!payload.valid() || root !== getScopeRoot())) throw new Error('卡片或来源工作区已切换');
+            // 归属只认卡片自己带的 valid()（它校验：会话仍是当前会话、会话根没变）。
+            // 不再拿窗口「当前工作区」对照：多工作区/切换工作区后会话根 ≠ 窗口根是常态，
+            // 卡片属于会话的根，窗口视图切换不该让它作废。
+            if (payload.valid && !payload.valid()) throw new Error('卡片或来源工作区已切换');
         };
         checkOwner();
         if (!root) {
@@ -220,6 +223,11 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
     }
 
     function askStateLabel(ask: any) {
+        // 非阻塞提问的两个结局换个说法：用户点的是「不回答」不是「跳过」，cancelled 是模型自己撤回的。
+        if (ask && ask.async === true) {
+            if (ask.state === 'skipped') return '已拒答';
+            if (ask.state === 'cancelled') return '已撤回';
+        }
         return ({
             pending: '等待回答',
             answered: '已回答',
@@ -232,6 +240,8 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
     }
 
     function askResultText(ask: any) {
+        if (ask.async === true && ask.state === 'skipped') return '用户选择不回答';
+        if (ask.async === true && ask.state === 'cancelled') return 'AI 已撤回这个问题';
         if (ask.state === 'timeout' && ask.source === 'timeout_recommended') return '超时未回答，已自动采用推荐项';
         if (ask.state === 'timeout') return '超时未回答，已交给 AI 决定并继续';
         if (ask.state === 'timeout_abort') return '超时未回答，已停止本轮';
@@ -319,6 +329,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
             case 'plan_mode': return {verb: '计划模式', icon: 'compass'};
             case 'submit_plan': return {verb: '提交计划', icon: 'compass'};
             case 'ask_user': return {verb: '提问', icon: 'info'};
+            case 'ask_user_async': return {verb: '提问', icon: 'question'};
             case 'app_control': return {verb: '应用操作', icon: 'gear'};
             case 'windows_control_mode': return {verb: '桌面控制', icon: 'cursor'};
             case 'todo_write': return {verb: '任务', icon: 'check'};
@@ -481,7 +492,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
                 return {primary: aiTextOf(args.action).trim() || '—', dir: ''};
             case 'query_app_action':
                 return {primary: aiTextOf(args.query).trim() || (args.group ? '域：' + aiTextOf(args.group).trim() : '—'), dir: ''};
-            case 'ask_user': case 'todo_write':
+            case 'ask_user': case 'ask_user_async': case 'todo_write':
                 return {primary: '', dir: ''};
             default:
                 return {primary: toolArgsSummary(message.arguments), dir: ''};

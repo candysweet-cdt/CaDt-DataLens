@@ -116,9 +116,11 @@ import {
 import {redactScopePaths} from './security/ai-scope-redact.ts';
 import {
     createToolFailureGuard,
+    toolErrorText,
     toolProbeNotice,
 } from './chat/ai-tool-failure-guard.ts';
 import {createToolLoopCardHost} from './chat/ai-tool-loop-card.ts';
+import {createToolDiagnosticsHost} from './diagnostics/tool-diagnostics-host.ts';
 import {createAIToolMedia} from './chat/ai-tool-media-snapshot.ts';
 import {createImagePolicyStore} from './tools/ai-image-policy.ts';
 
@@ -198,6 +200,7 @@ import {createAIPatchExec, patchResultText} from './tools/ai-patch-exec.ts';
 import {createAIDomRefs, createAISettingsDomRefs} from './panel/ai-dom-refs.ts';
 // 待审批登记簿（登记 / 裁定 / 取消的唯一所有者）+ 提问适配器（状态在窗口提问服务里，B21）
 import {createAIUserQuestions, createApprovalWorkflow} from './approval/index.ts';
+import {createAsyncAnswerDelivery} from './chat/ai-ask-steer.ts';
 // 消息区操作按钮（渲染 + 点击分发）：两者必须成对，故同模块
 
 // 生图 / 视频工具的执行体（switch 与插桩顺序仍留在本文件）。
@@ -265,7 +268,7 @@ import {
 } from './core/ai-constants.ts';
 import {recordWrite} from './security/ai-write-guard.ts';
 import {createAIToolDefs, AI_TOOL_CATALOG, AI_TOOL_DEFS} from './tools/ai-tool-defs.ts';
-import {missingRequiredParams} from './tools/ai-tool-args.ts';
+import {formatToolArgumentMessage, prepareToolCall} from './tools/ai-tool-contract.ts';
 import {createAISystemContext} from './core/ai-system-context.ts';
 import {createAICognition} from './settings/ai-cognition.ts';
 import {normalizeWorktreeState, worktreeRelPath, worktreeModelPrefix, mainRootWriteVerdict} from './tools/ai-worktree.ts';
@@ -428,8 +431,6 @@ export function createAIPanel(options: AIPanelOptions) {
     const workspaceMenu = typeof opts.workspaceMenu === 'object' && opts.workspaceMenu ? opts.workspaceMenu : {};
     const getScopeRoot = typeof opts.getScopeRoot === 'function' ? opts.getScopeRoot : () => '';
     const getSelection = typeof opts.getSelection === 'function' ? opts.getSelection : () => null;
-    // 内置浏览器元素拾取（main.js 注入）：当前激活的浏览器标签页 → 打开拾取态。
-    const pickBrowserElement = typeof opts.pickBrowserElement === 'function' ? opts.pickBrowserElement : null;
     const pickFiles = typeof opts.pickFiles === 'function' ? opts.pickFiles : null;
     const showContextMenu = typeof opts.showContextMenu === 'function' ? opts.showContextMenu : null;
     const openPath = typeof opts.openPath === 'function' ? opts.openPath : () => {};
@@ -604,6 +605,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // 全部用箭头延迟求值：下面这些函数多数是函数声明（提升），少部分是后置的 const，
     // 拍快照会在构造期拿到 undefined。
     const aiUiPort = {
+        hasBlockingOverlay: options.hasBlockingOverlay,
         renderMessages: (...args: Parameters<typeof renderMessages>) => renderMessages(...args),
         renderMarkdown: (...args: Parameters<typeof renderMarkdown>) => renderMarkdown(...args),
         renderMermaidBlocks: (...args: Parameters<typeof renderMermaidBlocks>) => renderMermaidBlocks(...args),
@@ -791,6 +793,18 @@ export function createAIPanel(options: AIPanelOptions) {
     // ai-panel-deps 注入）；本文件只留视图侧接线——接管卡按会话查、状态条判存在、停止回合、退出收尾、倒计时刷新。
     const askService = opts.userQuestions;
     if (!askService) throw new Error('提问服务未注入：main.ts 的 ai-user-questions 经 ai-panel-deps 传入');
+    // 非阻塞提问的回答投递口：回合进行中插话、空闲即开新一轮（判活与四条分支见 chat/ai-ask-steer.ts）。
+    // queueMod / notifySideChatHosts 在后面才构造，箭头里的引用到调用时才求值。
+    const deliverAsyncAnswer = createAsyncAnswerDelivery({
+        queue: {
+            enqueueItem: (payload: any) => queueMod.enqueueItem(payload),
+            renderMessageQueue: () => queueMod.renderMessageQueue(),
+            flushMessageQueue: (sessionId: any, opts?: any) => queueMod.flushMessageQueue(sessionId, opts),
+            addInterject: (sessionId: any) => queueMod.addInterject(sessionId),
+        },
+        streamOf: (sessionId: any) => streams.get(sessionId),
+        compactOf: (sessionId: any) => !!compactOf(sessionId),
+    });
     const askFacade = createAIUserQuestions({
         service: askService,
         getAskSettings: () => ({timeoutSec: config.askTimeout, timeoutAction: config.askTimeoutAction}),
@@ -806,6 +820,9 @@ export function createAIPanel(options: AIPanelOptions) {
         notifyAsked: (session: any, toolMessage: any) => notifyAskRequested(session, toolMessage),
         stopStream: (stream: any) => stopGeneration(stream),
         updateCountdown: (entry) => updateAskCountdown(entry),
+        deliverAsyncAnswer,
+        // 支线标签页的宿主刷新：异步提问卡在支线里开合后要重画那边的接管区
+        refreshSide: (sessionId: any) => notifySideChatHosts(sessionId),
         flash: (...args: Parameters<typeof flash>) => flash(...args),
     });
     // 提问草稿与在途请求归窗口提问服务（state/ai-user-questions-service.ts）：卡片经 ctx.draftOf 读活引用、
@@ -1748,6 +1765,7 @@ export function createAIPanel(options: AIPanelOptions) {
             regenerateTitle: (s: any) => autoTitle.refreshTitle(s),
             newSession: (...args: Parameters<typeof newSession>) => newSession(...args),
             newSessionInWorkspace: (...args: Parameters<typeof newSessionInWorkspace>) => newSessionInWorkspace(...args),
+            newChatSession: () => newChatSession(),
             getVisibleSessions: () => getVisibleSessions(),
             openOrchestrationTab,
         },
@@ -3326,7 +3344,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // 的判断（避免名单与宿主判断两处漂移）。认知索引工具的公共前置（§5.2 可选启用默认关）：开关 + 后端绑定；工作区按调用现取。
     function cognitionToolGate() {
         if (!cognitionMod.isEnabled()) {
-            throw new Error('认知索引未启用（设置 → AI → 上下文与记忆）：可建议用户经 app_control 的 cognition_toggle 审批开启');
+            throw new Error('认知索引未启用（设置 → AI → 上下文与记忆）');
         }
         if (!backend.CognitionRead) throw new Error('当前版本不支持认知索引（请重新构建或更新应用）');
     }
@@ -3346,7 +3364,11 @@ export function createAIPanel(options: AIPanelOptions) {
     // 工具连续失败熔断：主对话与子代理都走 executeTool 这一个收口（子代理经 ctx 注入），所以在这里统一记账，覆盖所有工具而非只管补丁
     // （propose_patch 的熔断表随执行体自持，见 tools/ai-patch-exec.ts）。maxAttempts 传 getter：设置页改阈值后立即生效，无需重建 guard；0 = 关闭熔断。
     const toolFailureGuard = createToolFailureGuard({
-        maxAttempts: () => config.toolFailureMax,
+        // 总开关关闭（toolExecEnabled=false）等价 maxAttempts=0：失败熔断与重复调用拦截一并停用。
+        maxAttempts: () => (config.toolExecEnabled === false ? 0 : config.toolFailureMax),
+    });
+    const toolDiagnostics = createToolDiagnosticsHost({
+        guard: toolFailureGuard, flash: (message: string, isError?: boolean) => flash(message, isError),
     });
 
     // 工具循环「被拦之后」的收尾（通知节流 → 第 3 次弹接管卡 → 三条结局结算）住在
@@ -3367,17 +3389,6 @@ export function createAIPanel(options: AIPanelOptions) {
         },
     });
 
-    // 必填参数白名单（先只开写入/派单三个工具，其余工具有意容忍缺参，观察一轮再扩面）。
-    const REQUIRED_PARAM_CHECK_TOOLS = new Set(['write_file', 'edit_file', 'spawn_agent']);
-
-    /** 缺必填参数就抛错，绝不带着 undefined 进执行体（否则按零值跑：edit_file 曾静默删行）。 */
-    function assertRequiredToolParams(name: any, args: any) {
-        if (!REQUIRED_PARAM_CHECK_TOOLS.has(String(name))) return;
-        const missing = missingRequiredParams((AI_TOOL_DEFS as any)[name], args);
-        if (!missing.length) return;
-        throw new Error('缺少必填参数：' + missing.join('、') + '（参数名区分大小写，按 camelCase 传，例如 newString）。工具未执行。');
-    }
-
     /**
      * 工具执行包装层（生命周期钩子）：PreToolUse 前阻塞、PostToolUse / PostToolUseFailure 后触发。
      * 原 executeTool 的所有 case 零侵入改名成 executeToolInner 由本层调用。
@@ -3385,11 +3396,23 @@ export function createAIPanel(options: AIPanelOptions) {
      */
     async function executeTool(name: any, args: any, ctx: any) {
         if (ctx?.session?.sideOf && ctx.session.sideChatMode === 'ask') return '支线追问不执行工具；需要操作时请提升为独立会话。';
-        assertRequiredToolParams(name, args);
+        const sessionId = ctx && ctx.session && ctx.session.id;
+        const prepared = prepareToolCall(name, args, (AI_TOOL_DEFS as any)[name]);
+        if (!prepared.ok) {
+            const invalid = toolFailureGuard.recordInvalidCall(name, args, prepared.issue, sessionId);
+            toolDiagnostics.recordRejected({
+                sessionId, tool: name, args, issue: prepared.issue, count: invalid.count, blocked: !!invalid.hit,
+            });
+            if (invalid.hit) {
+                await toolLoopHost.handleBlocked(name, args, sessionId, ctx, invalid.hit);
+                return toolLoopHost.blockText(invalid.hit);
+            }
+            return toolErrorText(prepared.issue.code, formatToolArgumentMessage(prepared.issue, invalid.count), prepared.issue.retryable);
+        }
+        toolFailureGuard.clearArgumentErrors(name, sessionId);
         // CLI 无头运行（datalens agent）第二道闸：下发过滤之外，执行入口再复查一次白名单与根边界。
         const agentDenial = agentRunDenial(ctx && ctx.session, name, args);
         if (agentDenial) return agentDenial;
-        const sessionId = ctx && ctx.session && ctx.session.id;
         // 执行前三判据（失败熔断 → 结果重复 → 参数兜底），命中即拦在这里、不再往下执行。
         // `probe` 是「探测放行」：投提示但**照常执行**，绝不能在这里 return——被拦的调用不执行
         // 就永远学不到「文件被别的会话改了」，结果层会退化成硬锁本回合。
@@ -3414,6 +3437,7 @@ export function createAIPanel(options: AIPanelOptions) {
         // 附加媒体 / 页面状态的执行前基线：截图与浏览器动作的返回文本恒定，守卫签名必须看见
         // 增量媒体与页面变化（见 chat/ai-tool-media-snapshot.ts）。
         const toolSnap = toolMedia.begin(ctx && ctx.session);
+        const startedAt = Date.now();
         let result: any;
         try {
             if (name === 'browser_batch') ctx = {...ctx,
@@ -3425,12 +3449,20 @@ export function createAIPanel(options: AIPanelOptions) {
         } catch (e) {
             // 抛错与结果型失败走同一个记账入口（失败桶 + 循环桶）
             toolFailureGuard.recordCall(name, args, null, e, sessionId, ...await toolMedia.attach(name, toolSnap));
+            toolDiagnostics.recordResult({
+                sessionId, tool: name, args, semanticArgs: prepared.semanticArgs, error: e,
+                durationMs: Date.now() - startedAt, warnings: prepared.warnings,
+            });
             await runLifecycle('post-tool-use-failure', hookCtx);
             throw e;
         }
         // 结果型失败（run_command 非零退出、补丁不落盘、拒绝类 tool:error 都是正常返回而非抛错）：
         // 由 recordCall 内部按 toolResultFailure 分流记失败账，不再一律清零。
         toolFailureGuard.recordCall(name, args, result, null, sessionId, ...await toolMedia.attach(name, toolSnap));
+        toolDiagnostics.recordResult({
+            sessionId, tool: name, args, semanticArgs: prepared.semanticArgs, result,
+            durationMs: Date.now() - startedAt, warnings: prepared.warnings,
+        });
         await runLifecycle('post-tool-use', hookCtx);
         return result;
     }
@@ -4485,6 +4517,7 @@ export function createAIPanel(options: AIPanelOptions) {
         discardVirgin: (session: any) => sessionVirgin.discardIfVirgin(session),
     });
     function newNoWorkspaceSession() { return sessionCreateMod.newNoWorkspaceSession(); }
+    function newChatSession() { return sessionCreateMod.newChatSession(); }
     function showNewSessionMenu() { return sessionCreateMod.showNewSessionMenu(); }
     function newSessionInWorkspace(group: any) { return sessionCreateMod.newSessionInWorkspace(group); }
     function requestNewSession() { return sessionCreateMod.requestNewSession(); }
@@ -5183,7 +5216,7 @@ export function createAIPanel(options: AIPanelOptions) {
             hidePop: () => hideChipsPop(), switchSession: (id, reason) => switchSession(id, reason),
         },
         menu: {
-            canExpand: () => !!openComposerExpandTabOutlet, pickBrowserElement,
+            canExpand: () => !!openComposerExpandTabOutlet,
             createTimer: () => timerMod.openCreateDialog(), createReminder: () => remindersMod.openCreateDialog(),
             openDeliverComposer: () => openDeliverComposer(), openSideChat: () => openSideChat({session: currentSession()}),
             requestCompact: () => turnDomain.requestCompactSmart(), runInitAgentsMd: () => runInitAgentsMd(),
@@ -5490,6 +5523,9 @@ export function createAIPanel(options: AIPanelOptions) {
             requestActionApproval: (...args: Parameters<typeof requestActionApproval>) => requestActionApproval(...args),
             requestEnvCreation: (...args: Parameters<typeof requestEnvCreation>) => requestEnvCreation(...args),
             runAskQuestion: (...args: Parameters<typeof askFacade.ask>) => askFacade.ask(...args),
+            // 非阻塞提问（ask_user_async）：提问与撤回
+            runAskQuestionAsync: (...args: Parameters<typeof askFacade.askAsync>) => askFacade.askAsync(...args),
+            cancelAsyncQuestion: (...args: Parameters<typeof askFacade.cancelAsync>) => askFacade.cancelAsync(...args),
         },
         actions: {
             runHostAppAction: (...args: Parameters<typeof runHostAppAction>) => runHostAppAction(...args),
@@ -5666,6 +5702,8 @@ export function createAIPanel(options: AIPanelOptions) {
             openWidgetFullscreen,
             openModelPreview: openModelPreview ? (...args: any[]) => openModelPreview(...args) : null,
             openPlan: (...args: Parameters<typeof openPlan>) => openPlan(...args),
+            // 对话区异步提问卡的「回答」：把待答提问送回接管区
+            openAsyncAsk: (...args: Parameters<typeof askFacade.openAsyncAsk>) => askFacade.openAsyncAsk(...args),
             settings, getScopeRoot,
             currentSession, currentScopeOf, persistSessions, renderMessages,
             submitText, streamOf, updateScopeUI,
@@ -6177,6 +6215,8 @@ export function createAIPanel(options: AIPanelOptions) {
         // 智能体应用页面标签页（内容区）用的桥：列表与编辑器都在 ai-agent-settings 闭包里
         // （DOM 停靠 index.html 尾部 #agents-park，搬运保持节点身份），标签页只提供容器。
         bridgeMountAgents: (root: any) => settingsMod.mountAgentsPane(root),
+        // 工具诊断应用页面标签页：记录与挂载都在 ai/diagnostics 内，这里只做转发。
+        bridgeMountToolDiagnostics: (root: any) => toolDiagnostics.bridgeMountToolDiagnostics(root),
         // AI create_agent 落盘后标签开着就即时重绘（saveAIConfig 不广播）
         bridgeRefreshAgents: () => settingsMod.refreshAgentsPane(),
         // 内容区「支线对话」标签页：把会话渲染进宿主容器（复用面板渲染函数，

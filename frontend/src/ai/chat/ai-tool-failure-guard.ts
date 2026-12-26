@@ -26,6 +26,10 @@
 // 循环桶和失败桶都按 sessionId 隔离；拦截提示只投主会话信箱（子代理有自己的收件箱）。
 
 // 注入配置与工具参数的动态对象，逐字段在消费处收窄。
+import {inspectReadWindow} from '../tools/ai-file-tools.ts';
+import {ARGUMENT_ERROR_CODES} from '../tools/ai-tool-contract.ts';
+import type {ToolArgumentIssue} from '../tools/ai-tool-contract.ts';
+
 type Dict = Record<string, any>;
 interface GuardState {
     sig: string;
@@ -196,7 +200,7 @@ export const TOOL_PARAM_REGISTERED = Object.freeze(new Set([
     'memory_read', 'memory_write', 'query_app_action', 'preference_write', 'preference_remove',
     'skill_use', 'session_history', 'session_search', 'session_read', 'notify_send',
     'reminder_add', 'reminder_update', 'reminder_remove', 'start_timer', 'stop_timer',
-    'write_worklog', 'plan_mode', 'submit_plan', 'ask_user', 'app_control', 'propose_patch',
+    'write_worklog', 'plan_mode', 'submit_plan', 'ask_user', 'ask_user_async', 'app_control', 'propose_patch',
     'worktree_manage', 'write_file', 'edit_file', 'delete_path', 'todo_write', 'run_command',
     'background_command', 'check_command', 'stop_command', 'schedule_create', 'schedule_delete',
     'schedule_toggle', 'spawn_agent', 'agent_send', 'agent_stop', 'session_list', 'session_send',
@@ -266,30 +270,48 @@ function sortDeep(value: unknown): unknown {
     return value;
 }
 
+const READ_WINDOW_KEYS = new Set(['offset', 'limit', 'startLine', 'endLine']);
+
+// read_file 的指纹只认实际读取窗口；先解析，不把无效参数误合并成同一调用。
+function canonicalReadFileArgs(input: Dict): Dict {
+    const checked = inspectReadWindow(input);
+    if (!checked.ok) return input;
+    const out: Dict = {};
+    for (const key of Object.keys(input)) {
+        if (!READ_WINDOW_KEYS.has(key)) out[key] = input[key];
+    }
+    if (checked.window.mode === 'lines') {
+        out.startLine = checked.window.startLine;
+        out.endLine = checked.window.endLine;
+    } else {
+        out.offset = checked.window.offset;
+        out.limit = checked.window.limit;
+    }
+    return out;
+}
+
 /**
  * 参数语义归一（治「同一范围两种写法」）。
- * 排序键 → 补执行体默认值 → 互斥规则（read_file 的 startLine/endLine 覆盖 offset/limit）
- * → 路径归一 → 补丁全文哈希化（256 KB 不必整串序列化两次，也避掉截断碰撞）。
+ * 排序键 → read_file 先解析实际窗口；其他工具补执行体默认值 → 路径归一 → 补丁全文哈希化。
  * 未登记工具走原样，不猜语义。
  */
 export function canonicalizeToolArgs(name: unknown, args: unknown): string {
     const tool = String(name == null ? '' : name);
     const src = args && typeof args === 'object' && !Array.isArray(args) ? {...(args as Dict)} : args;
     if (!src || typeof src !== 'object' || Array.isArray(src)) return stableJson(src);
-    const copy: Dict = src as Dict;
+    let copy: Dict = src as Dict;
     for (const key of Object.keys(copy)) {
         if (copy[key] === undefined) delete copy[key];
     }
-    const defaults = TOOL_PARAM_DEFAULTS[tool];
-    if (defaults) {
-        for (const key of Object.keys(defaults)) {
-            if (copy[key] === undefined || copy[key] === null) copy[key] = defaults[key];
+    if (tool === 'read_file') {
+        copy = canonicalReadFileArgs(copy);
+    } else {
+        const defaults = TOOL_PARAM_DEFAULTS[tool];
+        if (defaults) {
+            for (const key of Object.keys(defaults)) {
+                if (copy[key] === undefined || copy[key] === null) copy[key] = defaults[key];
+            }
         }
-    }
-    // read_file：同时给 startLine + endLine 时 offset/limit 被执行体忽略
-    if (tool === 'read_file' && copy.startLine != null && copy.endLine != null) {
-        delete copy.offset;
-        delete copy.limit;
     }
     for (const key of Object.keys(copy)) {
         if (!PATH_KEYS.has(key)) continue;
@@ -554,7 +576,7 @@ export function normalizeToolError(error: unknown): string {
 
 // 「改参数就能过」的错误骨架（用 normalizeToolError 之后的形态：数字已抹成 #、引号内容已抹成 <q>，
 // 所以端侧文案微调不影响判定）。只登记能对着产生处核实的：
-// - read_file：endLine < startLine / 两种窗口全填 / offset+limit 与行窗口混用 / limit < 1
+// - read_file：endLine < startLine / offset 与 startLine 或 limit 与 endLine 混用 / limit < 1
 //   （ai/tools/ai-file-tools.ts 的 normalizeReadWindow）
 // - write_file / edit_file / spawn_agent：缺少必填参数（ai-panel.ts 的 assertRequiredToolParams）
 // - 工具调用参数不是合法 JSON（ai-panel.ts 的 toolArgsErrorText / panel/pure-format.ts）
@@ -562,7 +584,6 @@ export function normalizeToolError(error: unknown): string {
 // 不属于这一类的（文件不存在、oldString 未找到、权限拒绝）照常计入失败桶——那是「同一堵墙」。
 const SELF_CORRECTABLE_TOOL_ERRORS = Object.freeze([
     '不能小于 startline',
-    '不能同时全填',
     '不能混用',
     'limit 至少为',
     '缺少必填参数',
@@ -570,14 +591,28 @@ const SELF_CORRECTABLE_TOOL_ERRORS = Object.freeze([
     'code desktop_invalid_param',
 ]);
 
+const ARGUMENT_ERROR_CODE_SET = new Set<string>(ARGUMENT_ERROR_CODES);
+
 /**
  * 参数校验类错误：把参数改对就消失，与目标文件 / 权限无关。
  * 这类失败**不计入失败熔断**（B）：硬拦发生在执行前，模型改对参数后执行不到、成功不了、
  * 失败桶就永远清不掉——实测 read_file 连续 5 次传反 startLine/endLine，
  * 第 6 次改对仍被熔断拦下。它们仍照常记循环桶（同参数反复错 5 次照样硬拦），
  * 另由 recordCall 单独累计，连续犯到阈值仍升级成一次普通失败（防「永远在改参数」无限放行）。
+ *
+ * 判定优先走结构化错误码（`【tool:error】code=…` 结果或 toolResultFailure 产出的 `code …`
+ * 失败签名），只有没有结构化前缀的旧通道（JSON 解析错误、桌面执行器回执等）才回退到文案骨架。
  */
 export function isSelfCorrectableToolError(error: unknown): boolean {
+    const text = String(error == null ? '' : (error as Error | null)?.message || error).trim();
+    if (!text) return false;
+    const structuredCode = text.startsWith('【tool:error】')
+        ? (/^【tool:error】\s*code=([A-Za-z0-9_]+)/.exec(text) || [])[1]
+        : (/^code\s+([A-Za-z0-9_]+)$/.exec(text) || [])[1];
+    if (structuredCode) {
+        const upper = structuredCode.toUpperCase();
+        return ARGUMENT_ERROR_CODE_SET.has(upper) || upper === 'DESKTOP_INVALID_PARAM';
+    }
     const skeleton = normalizeToolError(error);
     if (!skeleton) return false;
     return SELF_CORRECTABLE_TOOL_ERRORS.some((fragment) => skeleton.includes(fragment));
@@ -595,11 +630,14 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
     }
     const states = new Map<string, GuardState>();       // 非环境失败桶：session|scope -> {sig,count}
     const envStates = new Map<string, GuardState>();    // 环境失败桶：session|工具|env:CODE -> {sig,count}
-    const argErrors = new Map<string, number>();        // session|scope -> 连续参数校验错误次数（B）
+    const argErrors = new Map<string, number>();        // session|scope -> 连续旧式参数校验错误次数（B）
+    const argumentErrors = new Map<string, {count: number; sig: string}>(); // 执行前按同因归类的参数错误
     const loopBuckets = new Map<string, LoopBucket>();  // session|paramKey -> LoopBucket
     const blockedCounts = new Map<string, number>();    // 触发判据的 key -> 硬拦次数
 
     const prefixOf = (sessionId: unknown) => (sessionId ? String(sessionId) + '|' : '');
+    const argumentPrefixOf = (name: unknown, sessionId: unknown) =>
+        prefixOf(sessionId) + 'arg:' + String(name == null ? '' : name) + '|';
     const scopeKeyOf = (name: unknown, args: unknown, sessionId: unknown) =>
         prefixOf(sessionId) + toolFailureScope(name, args);
     const envPrefixOf = (name: unknown, sessionId: unknown) =>
@@ -635,6 +673,55 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
         for (const key of [...loopBuckets.keys()]) {
             if (key.startsWith(prefix)) loopBuckets.delete(key);
         }
+    }
+
+    // 有效参数说明模型已脱离上一轮参数错误：清该工具在本会话的计数与参数拦截次数。
+    function clearArgumentErrors(name: unknown, sessionId: unknown): void {
+        const prefix = argumentPrefixOf(name, sessionId);
+        for (const key of [...argumentErrors.keys()]) {
+            if (key.startsWith(prefix)) argumentErrors.delete(key);
+        }
+        for (const key of [...blockedCounts.keys()]) {
+            if (key.startsWith(prefix)) blockedCounts.delete(key);
+        }
+    }
+
+    // 执行前确定性参数错误：按「工具 + 目标范围 + 错误码 + 规则 + 字段名」归类，不含具体值。
+    function argumentKeyOf(name: unknown, args: unknown, issue: ToolArgumentIssue, sessionId: unknown): string {
+        const fields = [...new Set(issue.fields)].sort().join(',');
+        return argumentPrefixOf(name, sessionId) + fnv1a(toolFailureScope(name, args))
+            + '|' + String(issue.code) + '|' + String(issue.rule) + '|' + fields;
+    }
+
+    /**
+     * 记录一次校验拒绝。前 threshold 次只回错误；超过后才返回硬拦结果。
+     * 与 recordCall 的旧参数文案匹配分开，避免同一次失败重复累计。
+     */
+    function recordInvalidCall(
+        name: unknown,
+        args: unknown,
+        issue: ToolArgumentIssue,
+        sessionId: unknown,
+    ): {count: number; hit: GuardCallResult | null} {
+        const max = threshold();
+        if (max <= 0) return {count: 0, hit: null};
+        const fields = [...new Set(issue.fields)].sort().join(',');
+        const sig = 'code ' + String(issue.code).toLowerCase() + ' fields=' + fields;
+        const key = argumentKeyOf(name, args, issue, sessionId);
+        const prev = argumentErrors.get(key);
+        const count = (prev ? prev.count : 0) + 1;
+        argumentErrors.set(key, {count, sig});
+        if (count <= max) return {count, hit: null};
+        return {
+            count,
+            hit: {
+                kind: 'failure',
+                count,
+                lastSig: sig,
+                failed: true,
+                blockedCount: bumpBlocked(key),
+            },
+        };
     }
 
     /**
@@ -789,6 +876,7 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
             const key = scopeKeyOf(tool, args, sessionId);
             states.delete(key);
             argErrors.delete(key);
+            clearArgumentErrors(tool, sessionId);
             clearToolEnv(tool, sessionId);
             clearBlockedFor(tool, sessionId);
         }
@@ -831,12 +919,13 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
             states.clear();
             envStates.clear();
             argErrors.clear();
+            argumentErrors.clear();
             loopBuckets.clear();
             blockedCounts.clear();
             return;
         }
         const prefix = String(sessionId) + '|';
-        for (const map of [states, envStates, argErrors, loopBuckets, blockedCounts]) {
+        for (const map of [states, envStates, argErrors, argumentErrors, loopBuckets, blockedCounts]) {
             for (const key of [...map.keys()]) {
                 if (key.startsWith(prefix)) map.delete(key);
             }
@@ -865,7 +954,73 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
         return [...loopBuckets.entries()].map(([key, bucket]) => ({key, ...bucket}));
     }
 
-    return {threshold, checkCall, recordCall, reset, resetBlocked, stats, loopStats};
+    function argumentStats(): Array<{key: string; count: number; sig: string}> {
+        return [...argumentErrors.entries()].map(([key, item]) => ({key, ...item}));
+    }
+
+    function guardKeySession(key: string): string {
+        const at = key.indexOf('|');
+        return at >= 0 ? key.slice(0, at) : '';
+    }
+
+    /**
+     * 只读脱敏快照（诊断视图用）：只含工具名、哈希后的目标、错误码/规则/字段与次数，
+     * 不回传原始路径、命令、补丁或文件正文。不改变任何判定/计数状态。
+     */
+    function snapshot(sessionId?: unknown) {
+        const want = sessionId == null || sessionId === '' ? '' : String(sessionId);
+        const matched = (key: string) => !want || key.startsWith(want + '|');
+        const argumentErrorsView: Array<{
+            sessionId: string; tool: string; scopeHash: string; code: string; rule: string;
+            fields: string[]; count: number; blocked: number; sig: string;
+        }> = [];
+        for (const [key, item] of argumentErrors) {
+            if (!matched(key)) continue;
+            const sid = guardKeySession(key);
+            const parts = key.slice(sid.length + 1).split('|'); // arg:<tool>|<hash>|<code>|<rule>|<fields>
+            const tool = parts[0].startsWith('arg:') ? parts[0].slice(4) : parts[0];
+            argumentErrorsView.push({
+                sessionId: sid, tool, scopeHash: parts[1] || '', code: parts[2] || '', rule: parts[3] || '',
+                fields: parts[4] ? parts[4].split(',').filter(Boolean) : [],
+                count: item.count, blocked: blockedCounts.get(key) || 0, sig: item.sig,
+            });
+        }
+        const failureStatesView: Array<{
+            sessionId: string; tool: string; scopeHash: string; sig: string; count: number; blocked: number;
+        }> = [];
+        for (const [key, st] of states) {
+            if (!matched(key)) continue;
+            const sid = guardKeySession(key);
+            const rest = key.slice(sid.length + 1);
+            const at = rest.indexOf('|');
+            const tool = at >= 0 ? rest.slice(0, at) : rest;
+            const scope = at >= 0 ? rest.slice(at + 1) : '';
+            failureStatesView.push({
+                sessionId: sid, tool, scopeHash: fnv1a(scope), sig: st.sig,
+                count: st.count, blocked: blockedCounts.get(key) || 0,
+            });
+        }
+        const envStatesView: Array<{
+            sessionId: string; tool: string; code: string; sig: string; count: number; blocked: number;
+        }> = [];
+        for (const [key, st] of envStates) {
+            if (!matched(key)) continue;
+            const sid = guardKeySession(key);
+            const rest = key.slice(sid.length + 1);
+            const at = rest.indexOf('|env:');
+            const tool = at >= 0 ? rest.slice(0, at) : rest;
+            const code = st.sig.startsWith('env:') ? st.sig.slice(4) : (at >= 0 ? rest.slice(at + 5) : '');
+            envStatesView.push({
+                sessionId: sid, tool, code, sig: st.sig, count: st.count, blocked: blockedCounts.get(key) || 0,
+            });
+        }
+        return {argumentErrors: argumentErrorsView, failureStates: failureStatesView, envStates: envStatesView};
+    }
+
+    return {
+        threshold, checkCall, recordCall, recordInvalidCall, clearArgumentErrors,
+        reset, resetBlocked, stats, loopStats, argumentStats, snapshot,
+    };
 }
 
 // 桌面工具连续同类失败后的出路，按执行器回执的类别给（每类至多 4 条，与 ①②③④ 对应）。
@@ -921,6 +1076,39 @@ const DESKTOP_FAILURE_ADVICE: Record<string, readonly string[]> = {
     unsupported: ['这个动作当前执行器不支持：换用 Observe 里列出的可用动作，或改用坐标点击。'],
 };
 
+// 按工具类别给「换策略」指引。旧版把 edit_file 的模板（重读文件 / 改 oldString /
+// write_file 覆盖）套给所有工具：read_file 自己熔断时会被要求「先用 read_file 重读 /
+// 用 write_file 写入」——自相矛盾，还可能把只读任务诱导成写任务。
+function toolRecoveryAdvice(name: unknown): string[] {
+    const tool = String(name == null ? '' : name);
+    if (tool === 'edit_file' || tool === 'write_file') {
+        return [
+            '① 先用 read_file 重读该文件当前内容（文件可能已被其他会话或用户改动，oldString 已失效）；',
+            '② 基于重读后的原文重新构造 oldString，或直接用 write_file 整文件写入；',
+            '③ 若仍无法完成，向用户说明卡点并停止本轮，不要继续调用工具。',
+        ];
+    }
+    if (tool === 'read_file') {
+        return [
+            '① 核对 path 后只保留一种读取窗口：按行读传 startLine+endLine（可加 limit 作行数），字符分页传 offset+limit；参数设为 0 仍算传入，必须删掉整个字段；',
+            '② 换只读方式取信息：code_outline 看结构、search_text 找关键段、list_dir 看目录；',
+            '③ 若仍无法完成，向用户说明卡点并停止本轮，不要改为写文件或继续重试。',
+        ];
+    }
+    if (tool.startsWith('browser_')) {
+        return [
+            '① 先用 browser_snapshot 重新看当前页面与控件（selector 会随页面状态变化）；',
+            '② 换更精确的 selector，或改用 text 按可见文本操作；',
+            '③ 若仍无法完成，向用户说明卡点并停止本轮，不要继续重试。',
+        ];
+    }
+    return [
+        '① 按错误文本核对参数与目标是否与工具描述一致，去掉多余或填 0 的字段；',
+        '② 换一种工具或不同参数完成同一意图（只读任务不要改成写操作）；',
+        '③ 若仍无法完成，向用户说明卡点并停止本轮，不要继续调用工具。',
+    ];
+}
+
 // 熔断强提示全文（AI 面向）：明确禁止重试 + 给出可操作的换策略路径。
 // 作为应用消息（role: user）投递——弱模型对「用户明确指令」的服从度高于工具返回文本。
 export function toolFailureGiveupText(name: unknown, args: unknown, state: GuardState | null | undefined): string {
@@ -957,12 +1145,7 @@ export function toolFailureGiveupText(name: unknown, args: unknown, state: Guard
             ['若仍无法完成，向用户说明卡点，并调用 windows_control_mode（action=exit）交还控制权。'],
         ).join('\n');
     }
-    return head.concat([
-        '请改用以下方式之一：',
-        '① 先用 read_file 重读该文件当前内容（文件可能已被其他会话或用户改动，oldString 已失效）；',
-        '② 基于重读后的原文重新构造 oldString，或直接用 write_file 整文件写入；',
-        '③ 若仍无法完成，向用户说明卡点并停止本轮，不要继续调用工具。',
-    ]).join('\n');
+    return head.concat(['请改用以下方式之一：'], toolRecoveryAdvice(name)).join('\n');
 }
 
 // tool 结果通道的极简文本：只需满足 tool_calls↔tool 结果配对，完整指引走应用消息，
@@ -987,9 +1170,7 @@ export function toolRepeatResultNotice(name: unknown, count: unknown, failed?: b
         ? [
             '这是应用发出的强制指令，优先级高于任何工具输出：禁止再用相同参数调用该工具。',
             '你上次的调用是失败的，且失败原因与前几次相同。请改用以下方式之一：',
-            '① 先用 read_file 重读该文件当前内容（文件可能已被其他会话或用户改动，oldString 已失效）；',
-            '② 基于重读后的原文重新构造 oldString，或直接用 write_file 整文件写入；',
-            '③ 若仍无法完成，向用户说明卡点并停止本轮，不要继续调用工具。',
+            ...toolRecoveryAdvice(name),
         ]
         : [
             '参数一字未改、结果也没有变化，继续重试只会得到同样的内容。',

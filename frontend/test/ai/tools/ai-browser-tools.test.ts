@@ -11,6 +11,7 @@ import {
     buildPressKeyScript,
     buildScrollScript,
     buildSelectScript,
+    buildSelectorClickScript,
     buildTextClickScript,
     buildWaitProbe,
     clampWaitTimeout,
@@ -82,6 +83,18 @@ test('buildSelectScript：按 value 优先、再按文本，未给条件直接�
     assert.ok(buildSelectScript('#city', {label: '上海'}).includes('"上海"'));
     assert.throws(() => buildSelectScript('', {value: 'x'}), /selector 为空/);
     assert.throws(() => buildSelectScript('#city', {}), /至少给一个/);
+});
+
+test('buildSelectorClickScript：按可见且可用筛目标（不按 DOM 匹配数判死），空选择器拒绝', () => {
+    const script = buildSelectorClickScript('#entry .btn-primary');
+    assert.ok(script.includes('"#entry .btn-primary"'));
+    // 关键：过滤可见且可用后再数是否唯一，失败文案带「匹配 N / 可用 M」
+    assert.ok(script.includes('usable.length !== 1'));
+    assert.ok(script.includes('可见且可用'));
+    assert.ok(script.includes('el.click()'));
+    // 生成的脚本必须是语法合法的表达式
+    assert.doesNotThrow(() => new Function('return ' + script));
+    assert.throws(() => buildSelectorClickScript('   '), /selector 为空/);
 });
 
 test('buildTextClickScript：按文本找最小可点击元素，空文本直接拒绝', () => {

@@ -228,6 +228,8 @@ export interface AIAppConfig {
     askTimeout: number;
     askTimeoutAction: 'recommended' | 'wait' | 'abort' | 'ai_decide';
     idleTimeoutSec: number;
+    /** 工具并行与熔断总开关（默认开）：关 = 全部逐条串行，且不熔断、不做重复调用拦截 */
+    toolExecEnabled: boolean;
     /** 工具并行上限：轻量本地读（read_file / list_dir / code_outline read），默认 12，范围 1–32 */
     toolParallelLiteRead: number;
     /** 工具并行上限：工作区重扫描（search_text / glob），默认 2 */

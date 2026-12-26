@@ -29,7 +29,8 @@ import { workspaceMemberLabel, workspaceScanPrefix } from '../../core/ai-workspa
 import { humanSizeBytes } from '../ai-file-tools.ts';
 import { missingFileHint } from '../ai-path-hints.ts';
 import { normalizeAppMessage } from '../../security/ai-app-message.ts';
-import { normalizeReadWindow } from '../ai-file-tools.ts';
+import { inspectReadWindow } from '../ai-file-tools.ts';
+import { formatToolArgumentMessage } from '../ai-tool-contract.ts';
 import { normalizeSearchOptions } from '../ai-search-advanced.ts';
 import { normalizeWorktreeState } from '../ai-worktree.ts';
 import { outlineForLanguage } from '../../../core/code-outline.ts';
@@ -182,6 +183,13 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             return lines.join('\n');
         },
         read_file: async (input: any, ctx: any) => {
+            const checked = inspectReadWindow(input);
+            if (!checked.ok) {
+                return toolErrorText(checked.issue.code,
+                    formatToolArgumentMessage({...checked.issue, category: 'invalid_arguments', retryable: true}), true);
+            }
+            // 非法窗口在路径授权、磁盘读取与文档提取之前就拒绝；两种读取共用同一个已验证窗口。
+            const window = checked.window;
             const resolved = await resolveReadPathWithApproval(ctx, 'read_file', input.path);
             if (!resolved.ok) return toolErrorText('DENY', resolved.message);
             const path = resolved.path;
@@ -204,7 +212,7 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
                     ctx.toolMessage.targetLine = 1;
                 }
                 const kindLabel = DOC_KIND_LABELS[String(docExtract.kind || extractExt)] || '文档';
-                const view = readWindowOf(docExtract.text, normalizeReadWindow(input));
+                const view = readWindowOf(docExtract.text, window);
                 const notes = [];
                 if (docExtract.title) notes.push('标题：' + docExtract.title);
                 if (docExtract.truncated) notes.push('提取已截断，只含前部分内容');
@@ -225,7 +233,7 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             }
             // 记录读取时磁盘指纹：write_file 陈旧性防护的基线（见 ai-write-guard.js）
             recordRead(ctx && ctx.session, path, read.data && read.data.mtime, read.data && read.data.size);
-            const view = readWindowOf(read.text, normalizeReadWindow(input));
+            const view = readWindowOf(read.text, window);
             // 卡片路径超链接的跳转行：窗口起始行（1-based）挂到工具卡
             if (ctx && ctx.toolMessage) {
                 ctx.toolMessage.targetPath = path;

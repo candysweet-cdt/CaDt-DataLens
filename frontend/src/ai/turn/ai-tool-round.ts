@@ -20,6 +20,7 @@ import {wrapTurnReminder} from '../chat/ai-turn-reminder.ts';
 import {toolArgsSummary} from '../tools/ai-tool-card-text.ts';
 // 心跳周期按请求的空闲超时派生（写死 45s 会在 idle ≤ 45s 时跑输 Go 侧看门狗）。
 import {toolHeartbeatIntervalMs} from '../core/ai-config-model.ts';
+import {toolResultFailure} from '../chat/ai-tool-failure-guard.ts';
 
 // UI 事件（R7）：工具批次对 UI 的全部影响——卡片增删 / 计数 / 通知，宿主分派表落 render 函数。
 export type ToolRoundUiEvent =
@@ -193,8 +194,11 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
                 return;
             }
             if (result != null) {
-                toolMessage.status = call.name==='browser_batch' && toolMessage.activityStatus==='error' ? 'error' : 'done';
-                toolMessage.content = String(result);
+                const resultText = String(result);
+                // 参数/权限等拒绝以 tool:error 正常返回而不是抛错；卡片与审计仍须标成错误。
+                toolMessage.status = (call.name === 'browser_batch' && toolMessage.activityStatus === 'error')
+                    || !!toolResultFailure(call.name, resultText) ? 'error' : 'done';
+                toolMessage.content = resultText;
             }
             // 超阈值的工具结果先落盘：全文进 ai-artifacts/，落盘历史与请求两侧都只发
             // 头尾预算 + 指针（S3 落盘预算化，ai-context-slim.js 的 persistBudgetText；
@@ -249,8 +253,14 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
             }
         };
         // 各并发等级的单批上限来自 AI 配置（设置 → AI → 工具并行），缺省/非法值由解析函数回落默认。
-        const parallelLimits = resolveToolParallelLimits(deps.getConfig());
-        for (const group of planToolBatches(calls, resolveCallPath, parallelLimits, !!session.browserTabId && !session.browserTabAdopted)) {
+        // 总开关关闭（toolExecEnabled=false）时不分批：每个调用自成一批，逐条串行。
+        const roundConfig = deps.getConfig();
+        const parallelLimits = resolveToolParallelLimits(roundConfig);
+        const parallelEnabled = !roundConfig || roundConfig.toolExecEnabled !== false;
+        const groups = parallelEnabled
+            ? planToolBatches(calls, resolveCallPath, parallelLimits, !!session.browserTabId && !session.browserTabAdopted)
+            : (Array.isArray(calls) ? calls.filter(Boolean).map((call: any) => [call]) : []);
+        for (const group of groups) {
             if (deps.streams.get(s.sessionId) !== s || s.stopped) {
                 saveToolTiming();
                 return;

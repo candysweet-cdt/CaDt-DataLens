@@ -130,6 +130,16 @@ test('执行中流被停止 → 结算在跑的工具且不再继续批次', asy
     assert.equal(w.calls.started.length, 0, '停止后不再起下一轮');
 });
 
+test('工具以 tool:error 返回参数拒绝 → 卡片记错误状态，保留原结果', async () => {
+    const w = makeWorld({
+        executeTool: async () => '【tool:error】code=READ_WINDOW_CONFLICT retryable=yes\n只保留一种窗口',
+    });
+    await w.round.handleToolRound(w.s, [call('c1', 'read_file', '{"path":"a.txt"}')], new Map());
+    const msg = w.session.messages.find((m) => m.role === 'tool');
+    assert.equal(msg.status, 'error');
+    assert.match(String(msg.content), /READ_WINDOW_CONFLICT/);
+});
+
 test('工具执行抛错 → 记错误结果，不进下一轮（流身份仍在时）', async () => {
     const w = makeWorld({executeTool: async () => { throw new Error('boom'); }});
     await w.round.handleToolRound(w.s, [call('c1', 'read_file', '{"path":"a.txt"}')], new Map());
@@ -158,4 +168,10 @@ test('工具批次按 AI 配置的并发等级上限切批', async () => {
     const unlimited = makeWorld({executeTool: slowTool});
     await unlimited.round.handleToolRound(unlimited.s, twoReads, new Map());
     assert.equal(probes.maxActive, 2, '缺省配置下两个读并发');
+
+    probes.active = 0;
+    probes.maxActive = 0;
+    const off = makeWorld({getConfig: () => ({toolExecEnabled: false, toolParallelLiteRead: 12}), executeTool: slowTool});
+    await off.round.handleToolRound(off.s, twoReads, new Map());
+    assert.equal(probes.maxActive, 1, '总开关关闭后即使上限很大也必须逐条串行');
 });
