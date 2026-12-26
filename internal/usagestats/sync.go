@@ -140,18 +140,21 @@ type logEvent struct {
 	T   string `json:"t"`
 	Mid string `json:"mid"`
 	M   struct {
-		Role         string      `json:"role"`
-		Model        string      `json:"model"`
-		ModelAccount string      `json:"modelAccount"`
-		AccountID    string      `json:"modelAccountId"`
-		Provider     string      `json:"modelProvider"`
-		Ts           int64       `json:"ts"`
-		TurnMs       int64       `json:"turnMs"`
-		ModelMs      int64       `json:"modelMs"`
-		FirstTokenMs int64       `json:"firstTokenMs"`
-		StatusCode   int         `json:"statusCode"`
-		Reasoning    string      `json:"reasoning"`
-		Usage        *UsageField `json:"usage"`
+		Role           string      `json:"role"`
+		Model          string      `json:"model"`
+		ModelAccount   string      `json:"modelAccount"`
+		AccountID      string      `json:"modelAccountId"`
+		Provider       string      `json:"modelProvider"`
+		Ts             int64       `json:"ts"`
+		TurnMs         int64       `json:"turnMs"`
+		ModelMs        int64       `json:"modelMs"`
+		FirstTokenMs   int64       `json:"firstTokenMs"`
+		StatusCode     int         `json:"statusCode"`
+		Status         string      `json:"status"`
+		Error          string      `json:"error"`
+		Reasoning      string      `json:"reasoning"`
+		UsageEstimated bool        `json:"usageEstimated"`
+		Usage          *UsageField `json:"usage"`
 	} `json:"m"`
 }
 
@@ -217,18 +220,19 @@ func syncSessionLog(item sessionLog, states map[string]syncState) (int, error) {
 
 // groupLogEvent 群聊共享对话的一行：平铺字段，与主会话的 {t,m} 信封不同。
 type groupLogEvent struct {
-	Kind         string      `json:"kind"`
-	Gid          string      `json:"gid"`
-	Role         string      `json:"role"`
-	Ts           int64       `json:"ts"`
-	Model        string      `json:"model"`
-	ModelAccount string      `json:"modelAccount"`
-	AccountID    string      `json:"modelAccountId"`
-	Provider     string      `json:"modelProvider"`
-	AgentName    string      `json:"agentName"`
-	StatusCode   int         `json:"statusCode"`
-	Usage        *UsageField `json:"usage"`
-	Timing       *struct {
+	Kind           string      `json:"kind"`
+	Gid            string      `json:"gid"`
+	Role           string      `json:"role"`
+	Ts             int64       `json:"ts"`
+	Model          string      `json:"model"`
+	ModelAccount   string      `json:"modelAccount"`
+	AccountID      string      `json:"modelAccountId"`
+	Provider       string      `json:"modelProvider"`
+	AgentName      string      `json:"agentName"`
+	StatusCode     int         `json:"statusCode"`
+	UsageEstimated bool        `json:"usageEstimated"`
+	Usage          *UsageField `json:"usage"`
+	Timing         *struct {
 		TotalMs int64 `json:"totalMs"`
 		TtftMs  int64 `json:"ttftMs"`
 	} `json:"timing"`
@@ -244,12 +248,19 @@ func parseGroupLogLine(sessionID string, line []byte) (Event, bool) {
 	if err := json.Unmarshal(line, &raw); err != nil {
 		return Event{}, false
 	}
-	if raw.Kind != "msg" || raw.Role != "assistant" || raw.Usage == nil {
+	if raw.Kind != "msg" || raw.Role != "assistant" {
+		return Event{}, false
+	}
+	if raw.Usage == nil && strings.TrimSpace(raw.Model) == "" {
 		return Event{}, false
 	}
 	ts := raw.Ts
 	if ts <= 0 {
 		return Event{}, false
+	}
+	usage := UsageField{}
+	if raw.Usage != nil {
+		usage = *raw.Usage
 	}
 	if ts < 1e12 {
 		ts *= 1000
@@ -275,13 +286,14 @@ func parseGroupLogLine(sessionID string, line []byte) (Event, bool) {
 		ModelAccount:     clampText(account, maxModelNameLen),
 		AccountID:        clampText(strings.TrimSpace(raw.AccountID), maxModelNameLen),
 		Provider:         clampText(strings.TrimSpace(raw.Provider), maxProviderLen),
-		PromptTokens:     clampTokens(raw.Usage.PromptTokens),
-		CompletionTokens: clampTokens(raw.Usage.CompletionTokens),
-		TotalTokens:      clampTokens(raw.Usage.TotalTokens),
-		CachedTokens:     clampTokens(raw.Usage.CachedTokens),
-		CacheWriteTokens: clampTokens(raw.Usage.CacheWriteTokens),
-		ReasoningTokens:  clampTokens(raw.Usage.ReasoningTokens),
+		PromptTokens:     clampTokens(usage.PromptTokens),
+		CompletionTokens: clampTokens(usage.CompletionTokens),
+		TotalTokens:      clampTokens(usage.TotalTokens),
+		CachedTokens:     clampTokens(usage.CachedTokens),
+		CacheWriteTokens: clampTokens(usage.CacheWriteTokens),
+		ReasoningTokens:  clampTokens(usage.ReasoningTokens),
 		StatusCode:       clampStatusCode(raw.StatusCode),
+		UsageEstimated:   raw.UsageEstimated,
 	}
 	if raw.Timing != nil {
 		ev.TurnMs = clampTokens(raw.Timing.TotalMs)
@@ -295,6 +307,8 @@ func parseGroupLogLine(sessionID string, line []byte) (Event, bool) {
 }
 
 // parseSessionLogLine 从一行 JSONL 里取一条 assistant usage 事实（纯函数，供测试）。
+// 历史 usage 为 null 的行兜底 token 记 0；新行由前端在流结束时本地估算后写进 m.usage + m.usageEstimated，
+// 这里直接读同一组数字，扫描器自身不做上下文估算。
 func parseSessionLogLine(sessionID string, line []byte) (Event, bool) {
 	if len(line) == 0 {
 		return Event{}, false
@@ -303,12 +317,22 @@ func parseSessionLogLine(sessionID string, line []byte) (Event, bool) {
 	if err := json.Unmarshal(line, &raw); err != nil {
 		return Event{}, false
 	}
-	if raw.T != "msg" || raw.M.Role != "assistant" || raw.M.Usage == nil {
+	if raw.T != "msg" || raw.M.Role != "assistant" {
 		return Event{}, false
 	}
 	ts := raw.M.Ts
 	if ts <= 0 {
 		return Event{}, false // 没有时间戳归不了日，宁缺勿错
+	}
+	// 无 usage 的兜底只收「模型名非空且正常完成」的真实模型请求：本地合成卡片（model 为空）、
+	// 用户取消（stopped）与报错占位都不算模型消耗。新行的估算 usage 非 nil 不受此限。
+	if raw.M.Usage == nil && (raw.M.Status != "done" || strings.TrimSpace(raw.M.Model) == "" ||
+		strings.TrimSpace(raw.M.Error) != "") {
+		return Event{}, false
+	}
+	usage := UsageField{}
+	if raw.M.Usage != nil {
+		usage = *raw.M.Usage
 	}
 	if ts < 1e12 {
 		ts *= 1000
@@ -317,7 +341,6 @@ func parseSessionLogLine(sessionID string, line []byte) (Event, bool) {
 	if model == "" {
 		model = unknownModelName
 	}
-	usage := raw.M.Usage
 	// 库里只存「隐藏推理」量：消息带可见思考文本时推理耗时在生成窗口内、速度不扣（与前端上报同口径）。
 	hiddenReasoning := clampTokens(usage.ReasoningTokens)
 	if strings.TrimSpace(raw.M.Reasoning) != "" {
@@ -341,6 +364,7 @@ func parseSessionLogLine(sessionID string, line []byte) (Event, bool) {
 		ModelMs:          clampTokens(raw.M.ModelMs),
 		TtftMs:           clampTokens(raw.M.FirstTokenMs),
 		StatusCode:       clampStatusCode(raw.M.StatusCode),
+		UsageEstimated:   raw.M.UsageEstimated,
 	}
 	if ev.TotalTokens <= 0 {
 		ev.TotalTokens = ev.PromptTokens + ev.CompletionTokens

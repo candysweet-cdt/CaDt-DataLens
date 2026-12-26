@@ -1,5 +1,10 @@
 package usagestats
 
+import (
+	"encoding/json"
+	"strings"
+)
+
 // service.go：Wails 绑定承载类型（App 匿名嵌入后方法自动进 *App 方法集）。
 // 方法名与迁移前根壳（原 usage_stats_app.go）逐字一致，前端零改动。
 //
@@ -37,7 +42,7 @@ func (s *Service) AIUsageStatsRecord(payloadJSON string) string {
 	return ""
 }
 
-// AIUsageStatsSnapshot 读取统计快照（rangeKey: 7d/30d；summary 与热力图始终全历史）。
+// AIUsageStatsSnapshot 读取统计快照（rangeKey: today/7d/30d；summary 除 Today* 外与热力图始终全历史）。
 func (s *Service) AIUsageStatsSnapshot(rangeKey string) Snapshot {
 	snap, err := LoadSnapshot(rangeKey)
 	if err != nil {
@@ -48,8 +53,15 @@ func (s *Service) AIUsageStatsSnapshot(rangeKey string) Snapshot {
 }
 
 // AIUsageStatsRequests 按时间倒序分页读取请求日志（只读库，不触发扫描）。
-func (s *Service) AIUsageStatsRequests(offset, limit int) RequestPage {
-	page, err := LoadRequests(offset, limit)
+// filterJSON 为可选筛选 JSON（RequestFilter：{model, query, range}），空串等价于不过滤。
+func (s *Service) AIUsageStatsRequests(offset, limit int, filterJSON string) RequestPage {
+	filter := RequestFilter{}
+	if trimmed := strings.TrimSpace(filterJSON); trimmed != "" {
+		if err := json.Unmarshal([]byte(trimmed), &filter); err != nil {
+			return RequestPage{Offset: offset, Limit: limit, Error: "请求日志筛选参数不是合法 JSON: " + err.Error()}
+		}
+	}
+	page, err := LoadRequests(offset, limit, filter)
 	if err != nil {
 		page.Error = err.Error()
 	}

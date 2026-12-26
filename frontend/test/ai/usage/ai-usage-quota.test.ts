@@ -18,6 +18,7 @@ import {
     shortWindowName,
     currencySymbolOf,
     usageCompactLine,
+    usageErrorLabel,
     usageHeadlineParts,
     usageItemText,
     usageStale,
@@ -276,6 +277,26 @@ test('usageAuthErrorRetryable / usageAuthRetryDue：凭据类失败仅在账号�
     assert.equal(usageAuthRetryDue(officialErr, keyed, now), false); // 冷却内不重查
     assert.equal(usageAuthRetryDue(http401, keyed, now), true);
     assert.equal(usageAuthRetryDue(http401, noKey, now), false);
+});
+
+test('usageAuthErrorRetryable：OAuth 凭据类失败不需要 apiKey，过冷却后可重查', () => {
+    const now = 1000000000;
+    const noCred = {state: 'error', error: '没有 OAuth 登录凭据', at: now - USAGE_AUTH_RETRY_COOLDOWN_MS};
+    const expired = {state: 'error', error: '凭据已过期且没有 refresh token，请重新登录', at: now - 1000};
+    const oauthProfile = {apiKey: '', usage: {template: 'oauth', planProvider: 'sensenova'}};
+    const oauthKeyed = {apiKey: 'sk-a', usage: {template: 'oauth', planProvider: 'sensenova'}};
+    const officialProfile = {apiKey: '', usage: {template: 'official'}};
+
+    // OAuth 账号本就没有 apiKey：凭据类错误同样算可重试（登录后应当自愈）
+    assert.equal(usageAuthErrorRetryable(noCred, oauthProfile), true);
+    assert.equal(usageAuthErrorRetryable(expired, oauthProfile), true);
+    assert.equal(usageAuthErrorRetryable(noCred, oauthKeyed), true);
+    // 非 OAuth 模板不走这条（避免把其它模板的同名文案当成可重试）
+    assert.equal(usageAuthErrorRetryable(noCred, officialProfile), false);
+    // 冷却：未到 60s 不重查，到了才查
+    const fresh = {state: 'error', error: '没有 OAuth 登录凭据', at: now - 1000};
+    assert.equal(usageAuthRetryDue(fresh, oauthProfile, now), false);
+    assert.equal(usageAuthRetryDue(noCred, oauthProfile, now), true);
 });
 
 test('展示格式化：∞ / 两位小数 / 条目文案 / 紧凑行三形态 / 分组头单值', () => {
@@ -678,4 +699,29 @@ test('normalizeUsageConfig：坏值回落、extraFields 键限标识符、enable
     assert.equal(cfg.autoIntervalMin, 1440);
     assert.equal(normalizeUsageConfig(null).enabled, false);
     assert.equal(normalizeUsageConfig({enabled: true}).autoIntervalMin, 5);
+});
+
+test('usageErrorLabel：原始报错归成一词级失败文案，不透出 HTTP 原文', () => {
+    const cases: Array<[any, string]> = [
+        ['', '查询失败'],
+        [null, '查询失败'],
+        ['API Key 未配置，请先在账号设置中填写', '未配置密钥'],
+        ['没有 OAuth 登录凭据', '未登录'],
+        ['凭据已过期且没有 refresh token，请重新登录', '登录已失效'],
+        ['第 1 个查询：HTTP 401: {"error":{"message":"invalid api key"}}', '认证失败'],
+        ['HTTP 403', '无访问权限'],
+        ['HTTP 404：not found', '查询地址不存在'],
+        ['HTTP 429：rate limited', '请求过于频繁'],
+        ['HTTP 502：bad gateway', '服务暂不可用'],
+        ['HTTP 418：teapot', '查询失败'],
+        ['查询超时（沙箱已终止）', '查询超时'],
+        ['该服务商不在官方查询白名单（已内置 DeepSeek / OpenRouter / SiliconFlow）', '不支持官方查询'],
+        ['当前版本不支持脚本额度查询通道', '当前版本不支持'],
+        ['模板预设缺失', '模板缺失'],
+        ['extractor 没有返回结果', '无可用数据'],
+        ['extractor 返回缺少 remaining/total/used 数值字段', '脚本配置有误'],
+        ['请求失败：net down', '网络错误'],
+        ['something weird', '查询失败'],
+    ];
+    for (const [raw, expected] of cases) assert.equal(usageErrorLabel(raw), expected, String(raw));
 });

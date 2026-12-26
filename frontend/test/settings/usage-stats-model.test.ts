@@ -21,11 +21,14 @@ import {
     formatTokenExact,
     formatTtft,
     heatmapLevel,
+    isUsageMissing,
     monthLabels,
     parseDayKey,
     requestCacheHitRate,
     requestNewInputTokens,
     sliceDailyModels,
+    snapshotRangeDays,
+    snapshotRangeLabel,
     splitModelSlices,
 } from '../../src/settings/panes/usage-stats-model.ts';
 
@@ -311,4 +314,21 @@ test('请求日志：首字/时间/状态码格式化', () => {
     assert.equal(formatStatusCode(200), '200');
     assert.equal(formatStatusCode(0), '—');
     assert.equal(formatStatusCode(42), '—');
+});
+
+test('snapshotRangeDays / snapshotRangeLabel 覆盖今日、7 日与 30 日', () => {
+    assert.equal(snapshotRangeDays('today'), 1);
+    assert.equal(snapshotRangeDays('7d'), 7);
+    assert.equal(snapshotRangeDays('30d'), 30);
+    assert.equal(snapshotRangeDays('unknown'), 30);
+    assert.equal(snapshotRangeLabel('today'), '今日');
+    assert.equal(snapshotRangeLabel('7d'), '近 7 日');
+    assert.equal(snapshotRangeLabel('30d'), '近 30 日');
+});
+
+test('isUsageMissing 只在四个 token 字段全为 0 时判上游未回用量', () => {
+    assert.equal(isUsageMissing({promptTokens: 0, completionTokens: 0, cachedTokens: 0, cacheWriteTokens: 0}), true);
+    assert.equal(isUsageMissing({promptTokens: 10, completionTokens: 0, cachedTokens: 0, cacheWriteTokens: 0}), false);
+    assert.equal(isUsageMissing({promptTokens: 0, completionTokens: 5, cachedTokens: 0, cacheWriteTokens: 0}), false);
+    assert.equal(isUsageMissing(null), false);
 });

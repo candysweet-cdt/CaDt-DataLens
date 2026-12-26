@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -36,7 +37,8 @@ CREATE TABLE IF NOT EXISTS usage_events (
 	parent_agent_id TEXT NOT NULL DEFAULT '',
 	depth INTEGER NOT NULL DEFAULT 0,
 	call_kind TEXT NOT NULL DEFAULT '',
-	request_state TEXT NOT NULL DEFAULT ''
+	request_state TEXT NOT NULL DEFAULT '',
+	usage_estimated INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_usage_events_ts ON usage_events(ts);
 CREATE INDEX IF NOT EXISTS idx_usage_events_session ON usage_events(session_id);
@@ -55,8 +57,8 @@ const upsertEventSQL = `
 INSERT INTO usage_events (
 	id, session_id, ts, model, model_account, account_id, provider,
 	prompt_tokens, completion_tokens, total_tokens, cached_tokens, cache_write_tokens, reasoning_tokens,
-	turn_ms, model_ms, ttft_ms, status_code, owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	turn_ms, model_ms, ttft_ms, status_code, owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state, usage_estimated
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	ts = excluded.ts,
 	model = excluded.model,
@@ -79,7 +81,9 @@ ON CONFLICT(id) DO UPDATE SET
 	parent_agent_id = excluded.parent_agent_id,
 	depth = excluded.depth,
 	call_kind = excluded.call_kind,
-	request_state = excluded.request_state
+	request_state = excluded.request_state,
+	usage_estimated = excluded.usage_estimated
+WHERE NOT (usage_events.usage_estimated = 1 AND excluded.usage_estimated = 0 AND excluded.total_tokens = 0)
 `
 
 func ensureDB() error {
@@ -130,6 +134,7 @@ func ensureDBLocked() error {
 		`ALTER TABLE usage_events ADD COLUMN depth INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE usage_events ADD COLUMN call_kind TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE usage_events ADD COLUMN request_state TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE usage_events ADD COLUMN usage_estimated INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE usage_sync_state ADD COLUMN prefix_hash TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := conn.Exec(stmt); err != nil {
@@ -178,7 +183,7 @@ func upsertEvent(ev Event) error {
 		_, err := conn.Exec(upsertEventSQL,
 			ev.ID, ev.SessionID, ev.Ts, ev.Model, ev.ModelAccount, ev.AccountID, ev.Provider,
 			ev.PromptTokens, ev.CompletionTokens, ev.TotalTokens, ev.CachedTokens, ev.CacheWriteTokens, ev.ReasoningTokens,
-			ev.TurnMs, ev.ModelMs, ev.TtftMs, ev.StatusCode, ev.OwnerKind, ev.RootTaskID, ev.AgentID, ev.ParentAgentID, ev.Depth, ev.CallKind, ev.RequestState)
+			ev.TurnMs, ev.ModelMs, ev.TtftMs, ev.StatusCode, ev.OwnerKind, ev.RootTaskID, ev.AgentID, ev.ParentAgentID, ev.Depth, ev.CallKind, ev.RequestState, ev.UsageEstimated)
 		return err
 	})
 }
@@ -190,7 +195,7 @@ func loadEvents() ([]Event, error) {
 	err := withDB(func(conn *sql.DB) error {
 		rows, err := conn.Query(`SELECT id, session_id, ts, model, model_account, account_id, provider,
 			prompt_tokens, completion_tokens, total_tokens, cached_tokens, cache_write_tokens, reasoning_tokens,
-			turn_ms, model_ms, ttft_ms, status_code, owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state
+			turn_ms, model_ms, ttft_ms, status_code, owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state, usage_estimated
 			FROM usage_events`)
 		if err != nil {
 			return err
@@ -201,7 +206,7 @@ func loadEvents() ([]Event, error) {
 			if err := rows.Scan(&ev.ID, &ev.SessionID, &ev.Ts, &ev.Model, &ev.ModelAccount, &ev.AccountID, &ev.Provider,
 				&ev.PromptTokens, &ev.CompletionTokens, &ev.TotalTokens, &ev.CachedTokens, &ev.CacheWriteTokens, &ev.ReasoningTokens,
 				&ev.TurnMs, &ev.ModelMs, &ev.TtftMs, &ev.StatusCode,
-				&ev.OwnerKind, &ev.RootTaskID, &ev.AgentID, &ev.ParentAgentID, &ev.Depth, &ev.CallKind, &ev.RequestState); err != nil {
+				&ev.OwnerKind, &ev.RootTaskID, &ev.AgentID, &ev.ParentAgentID, &ev.Depth, &ev.CallKind, &ev.RequestState, &ev.UsageEstimated); err != nil {
 				return err
 			}
 			events = append(events, ev)
@@ -214,20 +219,43 @@ func loadEvents() ([]Event, error) {
 	return events, nil
 }
 
-// loadRequestRows 请求日志分页查询：时间倒序（同一毫秒按 id 稳定排序）。
-func loadRequestRows(offset, limit int) ([]RequestRow, int64, error) {
+// loadRequestRows 请求日志分页查询：时间倒序（同一毫秒按 id 稳定排序），支持模型/关键字/时间范围筛选。
+// 关键字用 instr(lower(...)) 做子串匹配，天然不受 LIKE 通配符（%/_）注入影响。
+func loadRequestRows(offset, limit int, filter RequestFilter) ([]RequestRow, int64, error) {
 	items := make([]RequestRow, 0, limit)
 	var total int64
+	where := make([]string, 0, 3)
+	args := make([]any, 0, 5)
+	if filter.Model != "" {
+		where = append(where, `model = ?`)
+		args = append(args, filter.Model)
+	}
+	if filter.Query != "" {
+		where = append(where, `(instr(lower(model), lower(?)) > 0
+			OR instr(lower(model_account), lower(?)) > 0
+			OR instr(lower(provider), lower(?)) > 0)`)
+		args = append(args, filter.Query, filter.Query, filter.Query)
+	}
+	if startMs := requestRangeStartMs(filter.Range, time.Now()); startMs > 0 {
+		where = append(where, `ts >= ?`)
+		args = append(args, startMs)
+	}
+	whereSQL := ""
+	if len(where) > 0 {
+		whereSQL = ` WHERE ` + strings.Join(where, ` AND `)
+	}
+	countArgs := append([]any(nil), args...)
 	err := withDB(func(conn *sql.DB) error {
-		if err := conn.QueryRow(`SELECT COUNT(*) FROM usage_events`).Scan(&total); err != nil {
+		if err := conn.QueryRow(`SELECT COUNT(*) FROM usage_events`+whereSQL, countArgs...).Scan(&total); err != nil {
 			return err
 		}
+		queryArgs := append(args, limit, offset)
 		rows, err := conn.Query(`SELECT ts, model, model_account, account_id, provider,
 			prompt_tokens, completion_tokens, cached_tokens, cache_write_tokens, reasoning_tokens,
-			model_ms, ttft_ms, status_code, owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state
-			FROM usage_events
+			model_ms, ttft_ms, status_code, owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state, usage_estimated
+			FROM usage_events`+whereSQL+`
 			ORDER BY ts DESC, id DESC
-			LIMIT ? OFFSET ?`, limit, offset)
+			LIMIT ? OFFSET ?`, queryArgs...)
 		if err != nil {
 			return err
 		}
@@ -236,7 +264,7 @@ func loadRequestRows(offset, limit int) ([]RequestRow, int64, error) {
 			var row RequestRow
 			if err := rows.Scan(&row.Ts, &row.Model, &row.ModelAccount, &row.AccountID, &row.Provider,
 				&row.PromptTokens, &row.CompletionTokens, &row.CachedTokens, &row.CacheWriteTokens, &row.ReasoningTokens,
-				&row.ModelMs, &row.TtftMs, &row.StatusCode, &row.OwnerKind, &row.RootTaskID, &row.AgentID, &row.ParentAgentID, &row.Depth, &row.CallKind, &row.RequestState); err != nil {
+				&row.ModelMs, &row.TtftMs, &row.StatusCode, &row.OwnerKind, &row.RootTaskID, &row.AgentID, &row.ParentAgentID, &row.Depth, &row.CallKind, &row.RequestState, &row.UsageEstimated); err != nil {
 				return err
 			}
 			items = append(items, row)
@@ -303,7 +331,7 @@ func saveScanResultTx(conn *sql.DB, sessionID string, events []Event, offset, si
 	for _, ev := range events {
 		if _, err := stmt.Exec(ev.ID, ev.SessionID, ev.Ts, ev.Model, ev.ModelAccount, ev.AccountID, ev.Provider,
 			ev.PromptTokens, ev.CompletionTokens, ev.TotalTokens, ev.CachedTokens, ev.CacheWriteTokens, ev.ReasoningTokens,
-			ev.TurnMs, ev.ModelMs, ev.TtftMs, ev.StatusCode, ev.OwnerKind, ev.RootTaskID, ev.AgentID, ev.ParentAgentID, ev.Depth, ev.CallKind, ev.RequestState); err != nil {
+			ev.TurnMs, ev.ModelMs, ev.TtftMs, ev.StatusCode, ev.OwnerKind, ev.RootTaskID, ev.AgentID, ev.ParentAgentID, ev.Depth, ev.CallKind, ev.RequestState, ev.UsageEstimated); err != nil {
 			return err
 		}
 	}

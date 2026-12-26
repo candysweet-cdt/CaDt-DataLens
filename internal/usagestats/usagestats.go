@@ -68,23 +68,26 @@ type Event struct {
 	ModelMs         int64 `json:"modelMs"` // 单次模型请求耗时（含首字等待）
 	TtftMs          int64 `json:"ttftMs"`  // 首字延迟（请求发出 → 第一个 token）
 	StatusCode      int   `json:"statusCode"`
+	// UsageEstimated 标记 token 数为本地估算（上游流未回 usage），非服务商计费精确值。
+	UsageEstimated bool `json:"usageEstimated"`
 }
 
 // RecordInput 前端 AIUsageStatsRecord 的上报载荷。
 type RecordInput struct {
 	Attribution
-	SessionID    string      `json:"sessionId"`
-	MessageID    string      `json:"messageId"`
-	Ts           int64       `json:"ts"`
-	Model        string      `json:"model"`
-	ModelAccount string      `json:"modelAccount"`
-	AccountID    string      `json:"accountId"`
-	Provider     string      `json:"provider"`
-	TurnMs       int64       `json:"turnMs"`
-	ModelMs      int64       `json:"modelMs"`
-	TtftMs       int64       `json:"ttftMs"`
-	StatusCode   int         `json:"statusCode"`
-	Usage        *UsageField `json:"usage"`
+	SessionID      string      `json:"sessionId"`
+	MessageID      string      `json:"messageId"`
+	Ts             int64       `json:"ts"`
+	Model          string      `json:"model"`
+	ModelAccount   string      `json:"modelAccount"`
+	AccountID      string      `json:"accountId"`
+	Provider       string      `json:"provider"`
+	TurnMs         int64       `json:"turnMs"`
+	ModelMs        int64       `json:"modelMs"`
+	TtftMs         int64       `json:"ttftMs"`
+	StatusCode     int         `json:"statusCode"`
+	Usage          *UsageField `json:"usage"`
+	UsageEstimated bool        `json:"usageEstimated"`
 }
 
 // UsageField 与前端 assistant.usage 的字段一一对应。
@@ -97,19 +100,22 @@ type UsageField struct {
 	ReasoningTokens  int64 `json:"reasoningTokens"`
 }
 
-// Summary 顶部指标卡（全历史口径，与热力图同一份数据）。
+// Summary 顶部指标卡（除 Today* 外均为全历史口径，与热力图同一份数据）。
 type Summary struct {
-	TotalTokens       int64  `json:"totalTokens"`
-	PeakDayTokens     int64  `json:"peakDayTokens"`
-	PeakDay           string `json:"peakDay"`
-	LongestSessionMs  int64  `json:"longestSessionMs"` // 最长单轮耗时；无 turnMs 时回退会话首末跨度
-	CurrentStreakDays int    `json:"currentStreakDays"`
-	LongestStreakDays int    `json:"longestStreakDays"`
-	ActiveDays        int    `json:"activeDays"`
-	TotalSessions     int    `json:"totalSessions"`
-	TotalRequests     int    `json:"totalRequests"`
-	FirstDay          string `json:"firstDay"`
-	LastDay           string `json:"lastDay"`
+	TotalTokens          int64  `json:"totalTokens"`
+	PeakDayTokens        int64  `json:"peakDayTokens"`
+	PeakDay              string `json:"peakDay"`
+	LongestSessionMs     int64  `json:"longestSessionMs"` // 最长单轮耗时；无 turnMs 时回退会话首末跨度
+	CurrentStreakDays    int    `json:"currentStreakDays"`
+	LongestStreakDays    int    `json:"longestStreakDays"`
+	ActiveDays           int    `json:"activeDays"`
+	TotalSessions        int    `json:"totalSessions"`
+	TotalRequests        int    `json:"totalRequests"`
+	FirstDay             string `json:"firstDay"`
+	LastDay              string `json:"lastDay"`
+	TodayTokens          int64  `json:"todayTokens"`          // 今日 0 点至今消耗的 token（本地时区）
+	TodayRequests        int    `json:"todayRequests"`        // 今日 0 点至今的请求数（含上游未报 usage 的请求）
+	TodayEstimatedTokens int64  `json:"todayEstimatedTokens"` // 今日消耗中属于本地估算的部分
 }
 
 // HeatmapDay 热力图的一格（日级）。
@@ -141,12 +147,13 @@ type DailyModel struct {
 
 // ModelUsage 环形图与列表的一行（按查询范围聚合）。
 type ModelUsage struct {
-	Model        string  `json:"model"`
-	Tokens       int64   `json:"tokens"`
-	InputTokens  int64   `json:"inputTokens"`
-	OutputTokens int64   `json:"outputTokens"`
-	Requests     int     `json:"requests"`
-	Share        float64 `json:"share"`
+	Model           string  `json:"model"`
+	Tokens          int64   `json:"tokens"`
+	InputTokens     int64   `json:"inputTokens"`
+	OutputTokens    int64   `json:"outputTokens"`
+	Requests        int     `json:"requests"`
+	Share           float64 `json:"share"`
+	EstimatedTokens int64   `json:"estimatedTokens"` // 范围内该模型 tokens 中来自本地估算的部分
 }
 
 // DimensionUsage 按「账号 / 供应商」聚合的一行（环形图与列表共用）。
@@ -172,6 +179,7 @@ type Snapshot struct {
 	DailyModelUsage []DailyModel     `json:"dailyModelUsage"`
 	Models          []ModelUsage     `json:"models"`
 	Accounts        []DimensionUsage `json:"accounts"`
+	AllModels       []string         `json:"allModels"` // 全历史用过的模型（请求日志筛选下拉用）
 	Error           string           `json:"error,omitempty"`
 }
 
@@ -191,6 +199,7 @@ type RequestRow struct {
 	ModelMs          int64  `json:"modelMs"`
 	TtftMs           int64  `json:"ttftMs"`
 	StatusCode       int    `json:"statusCode"`
+	UsageEstimated   bool   `json:"usageEstimated"`
 }
 
 // RequestPage 请求日志分页结果；Total 是全部历史条数。
@@ -200,6 +209,14 @@ type RequestPage struct {
 	Offset int          `json:"offset"`
 	Limit  int          `json:"limit"`
 	Error  string       `json:"error,omitempty"`
+}
+
+// RequestFilter 请求日志筛选条件：Model 精确匹配模型名，Query 模糊匹配模型/账号/供应商，
+// Range 取 "" / "all"（全部历史）或 "today" / "7d" / "30d"。
+type RequestFilter struct {
+	Model string `json:"model"`
+	Query string `json:"query"`
+	Range string `json:"range"`
 }
 
 var (
@@ -260,7 +277,7 @@ func LoadSnapshot(rangeKey string) (Snapshot, error) {
 }
 
 // LoadRequests 按时间倒序分页读取请求日志（只读库，不触发扫描）。
-func LoadRequests(offset, limit int) (RequestPage, error) {
+func LoadRequests(offset, limit int, filter RequestFilter) (RequestPage, error) {
 	if offset < 0 {
 		offset = 0
 	}
@@ -270,7 +287,9 @@ func LoadRequests(offset, limit int) (RequestPage, error) {
 	if limit > 200 {
 		limit = 200
 	}
-	items, total, err := loadRequestRows(offset, limit)
+	filter.Model = strings.TrimSpace(filter.Model)
+	filter.Query = strings.TrimSpace(filter.Query)
+	items, total, err := loadRequestRows(offset, limit, filter)
 	if err != nil {
 		return RequestPage{}, err
 	}
@@ -319,8 +338,11 @@ func eventFromInput(in RecordInput) (Event, error) {
 	if sessionID == "" || len(sessionID) > maxSessionIDLen {
 		return Event{}, errors.New("sessionId 为空或过长")
 	}
-	if in.Usage == nil {
-		return Event{}, errors.New("usage 为空")
+	// 上游不回 usage 时前端已写入本地估算值（带 UsageEstimated=true）；
+	// 未估算而直接传空 usage 的调用方兜底全 0，事实行仍保留。
+	usage := UsageField{}
+	if in.Usage != nil {
+		usage = *in.Usage
 	}
 	ts := in.Ts
 	if ts <= 0 {
@@ -340,16 +362,17 @@ func eventFromInput(in RecordInput) (Event, error) {
 		ModelAccount:     clampText(strings.TrimSpace(in.ModelAccount), maxModelNameLen),
 		AccountID:        clampText(strings.TrimSpace(in.AccountID), maxModelNameLen),
 		Provider:         clampText(strings.TrimSpace(in.Provider), maxProviderLen),
-		PromptTokens:     clampTokens(in.Usage.PromptTokens),
-		CompletionTokens: clampTokens(in.Usage.CompletionTokens),
-		TotalTokens:      clampTokens(in.Usage.TotalTokens),
-		CachedTokens:     clampTokens(in.Usage.CachedTokens),
-		CacheWriteTokens: clampTokens(in.Usage.CacheWriteTokens),
-		ReasoningTokens:  clampTokens(in.Usage.ReasoningTokens),
+		PromptTokens:     clampTokens(usage.PromptTokens),
+		CompletionTokens: clampTokens(usage.CompletionTokens),
+		TotalTokens:      clampTokens(usage.TotalTokens),
+		CachedTokens:     clampTokens(usage.CachedTokens),
+		CacheWriteTokens: clampTokens(usage.CacheWriteTokens),
+		ReasoningTokens:  clampTokens(usage.ReasoningTokens),
 		TurnMs:           clampTokens(in.TurnMs),
 		ModelMs:          clampTokens(in.ModelMs),
 		TtftMs:           clampTokens(in.TtftMs),
 		StatusCode:       clampStatusCode(in.StatusCode),
+		UsageEstimated:   in.UsageEstimated,
 	}
 	if ev.TotalTokens <= 0 {
 		ev.TotalTokens = ev.PromptTokens + ev.CompletionTokens

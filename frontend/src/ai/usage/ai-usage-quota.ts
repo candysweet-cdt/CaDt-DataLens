@@ -230,12 +230,18 @@ export function usageStale(snapshot: any, intervalMin: any, now: any = Date.now(
 // 自动重试用短冷却，避免真失效密钥在页面反复重绘时连续打请求。
 export const USAGE_AUTH_RETRY_COOLDOWN_MS = 60000;
 const USAGE_AUTH_ERROR_RE = /API Key 未配置|HTTP\s*40[13](?=\D|$)/i;
+// OAuth 模板的凭据类失败（未登录 / token 失效 / 自动重登失败）：登录后就会消失，
+// 与 API Key 无关，同样不能被 autoIntervalMin 长节流当成新鲜结果——否则登录完的
+// 账号仍挂着登录前落盘的「没有 OAuth 登录凭据」，composer 选择器一直显示旧错误。
+const USAGE_OAUTH_AUTH_ERROR_RE = /没有 OAuth 登录凭据|缺少账号标识|凭据已过期|自动重登失败|invalid_grant/i;
 export function usageAuthErrorRetryable(snapshot: any, profile: any) {
     if (!snapshot || snapshot.state !== 'error') return false;
-    const usageKey = profile && profile.usage && typeof profile.usage === 'object' ? profile.usage.apiKey : '';
-    const key = String(usageKey || (profile && profile.apiKey) || '').trim();
+    const error = String(snapshot.error || '');
+    const usage = profile && profile.usage && typeof profile.usage === 'object' ? profile.usage : {};
+    if (usage.template === 'oauth' && USAGE_OAUTH_AUTH_ERROR_RE.test(error)) return true;
+    const key = String(usage.apiKey || (profile && profile.apiKey) || '').trim();
     if (!key) return false;
-    return USAGE_AUTH_ERROR_RE.test(String(snapshot.error || ''));
+    return USAGE_AUTH_ERROR_RE.test(error);
 }
 export function usageAuthRetryDue(snapshot: any, profile: any, now: any = Date.now()) {
     if (!usageAuthErrorRetryable(snapshot, profile)) return false;
@@ -373,6 +379,35 @@ export function usageHeadlineParts(snapshot: any, now: any = Date.now()) {
 // 账号卡外显与选择器分组头的唯一口径：币种只留符号（¥48.47，不写 CNY/USD）；
 // 窗口短名 5 小时→5h / 每周→7d / 每月→30d；百分比最多 1 位小数；倒计时 ⏱ + 两单位；
 // 段间「 · 」；只有数值上色，按剩余比例 ≤0 红 / <20% 橙 / 其余绿，币种数值不上色。
+
+// ===== 错误归类 =====
+// 外显用的失败文案：原始报错（HTTP 状态 + 响应体片段、脚本沙箱栈等）只留在快照里供
+// 详情弹层 / 配置排查看；选择器分组头这类紧凑位只给一句能看懂的原因。
+export function usageErrorLabel(error: any) {
+    const text = String(error == null ? '' : error).trim();
+    if (!text) return '查询失败';
+    if (/API Key 未配置|api[ _-]?key\s*(为空|缺失|未配置)/i.test(text)) return '未配置密钥';
+    if (/没有 OAuth 登录凭据|未登录/i.test(text)) return '未登录';
+    if (/凭据已过期|自动重登失败|invalid_grant|令牌失效|重新登录/i.test(text)) return '登录已失效';
+    const http = /HTTP\s*(\d{3})/i.exec(text);
+    if (http) {
+        const status = Number(http[1]);
+        if (status === 401) return '认证失败';
+        if (status === 403) return '无访问权限';
+        if (status === 404) return '查询地址不存在';
+        if (status === 429) return '请求过于频繁';
+        if (status >= 500) return '服务暂不可用';
+        return '查询失败';
+    }
+    if (/超时|timeout/i.test(text)) return '查询超时';
+    if (/白名单|仅支持官方查询/.test(text)) return '不支持官方查询';
+    if (/当前版本不支持/.test(text)) return '当前版本不支持';
+    if (/模板预设缺失/.test(text)) return '模板缺失';
+    if (/无结果|没有可展示的余额条目|没有返回结果/.test(text)) return '无可用数据';
+    if (/沙箱|extractor|脚本|request 配置|缺少 request/i.test(text)) return '脚本配置有误';
+    if (/请求失败|网络|连接|net down|fetch|ECONN|socket|dial|EOF/i.test(text)) return '网络错误';
+    return '查询失败';
+}
 
 // ===== 紧凑摘要与窗口名 =====
 // 窗口短名：匹配不上时去空格原样保留。

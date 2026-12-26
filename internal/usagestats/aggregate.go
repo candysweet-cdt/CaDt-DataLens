@@ -17,6 +17,8 @@ const (
 // rangeDays 返回趋势图/环形图的窗口天数；未知值按 30 天兜底。
 func rangeDays(rangeKey string) (int, string) {
 	switch rangeKey {
+	case "today":
+		return 1, "today"
 	case "7d":
 		return 7, "7d"
 	case "30d":
@@ -24,6 +26,24 @@ func rangeDays(rangeKey string) (int, string) {
 	default:
 		return 30, "30d"
 	}
+}
+
+// requestRangeStartMs 请求日志时间筛选的下界（本地日界，含当天；0 = 不限时间）。
+func requestRangeStartMs(rangeKey string, now time.Time) int64 {
+	var days int
+	switch rangeKey {
+	case "today":
+		days = 1
+	case "7d":
+		days = 7
+	case "30d":
+		days = 30
+	default:
+		return 0
+	}
+	loc := now.Location()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	return today.AddDate(0, 0, -(days - 1)).UnixMilli()
 }
 
 // buildSnapshot 把全部事实聚合成一次面板查询的结果（纯函数，供测试）。
@@ -39,9 +59,12 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 	dayModels := make(map[string]map[string]int64)
 	modelAgg := make(map[string]*ModelUsage)
 	accountAgg := make(map[string]*DimensionUsage)
+	allModelTotals := make(map[string]int64)
 	sessionSpan := make(map[string][2]int64)
 	var total int64
+	var todayEstTokens int64
 	var longestTurn int64
+	todayKey := today.Format(dayLayout)
 
 	nowMs := now.UnixMilli()
 	for _, e := range events {
@@ -65,6 +88,10 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 			dayModels[day] = make(map[string]int64, 2)
 		}
 		dayModels[day][model] += tokens
+		allModelTotals[model] += tokens
+		if e.UsageEstimated && day == todayKey {
+			todayEstTokens += tokens
+		}
 		if day >= rangeStartKey {
 			agg := modelAgg[model]
 			if agg == nil {
@@ -75,6 +102,9 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 			agg.InputTokens += e.PromptTokens
 			agg.OutputTokens += e.CompletionTokens
 			agg.Requests++
+			if e.UsageEstimated {
+				agg.EstimatedTokens += tokens
+			}
 			// 账号维度：优先用唯一 id（同名的两个账号不会并成一条），
 			// 历史行没有 id 时退回名字；分组不参与统计（库里没有组 id）。
 			addDimension(accountAgg, accountKeyOf(e), accountLabelOf(e), tokens, e)
@@ -91,7 +121,8 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 		}
 	}
 
-	summary := buildSummary(dayTokens, sessionSpan, total, len(events), longestTurn, today, loc)
+	summary := buildSummary(dayTokens, dayRequests, sessionSpan, total, len(events), longestTurn, today, loc)
+	summary.TodayEstimatedTokens = todayEstTokens
 	return Snapshot{
 		GeneratedAt:     now.UnixMilli(),
 		Range:           normalizedRange,
@@ -100,7 +131,24 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 		DailyModelUsage: buildDailyModelUsage(dayModels, rangeStart, days),
 		Models:          buildModelList(modelAgg),
 		Accounts:        buildDimensionList(accountAgg),
+		AllModels:       buildAllModels(allModelTotals),
 	}
+}
+
+// buildAllModels 全历史出现过的模型名（按累计 token 降序、同名按名称排序），
+// 供请求日志的模型筛选下拉列出全部历史模型，不受当前统计范围截断。
+func buildAllModels(totals map[string]int64) []string {
+	models := make([]string, 0, len(totals))
+	for model := range totals {
+		models = append(models, model)
+	}
+	sort.Slice(models, func(i, j int) bool {
+		if totals[models[i]] != totals[models[j]] {
+			return totals[models[i]] > totals[models[j]]
+		}
+		return models[i] < models[j]
+	})
+	return models
 }
 
 // unknownDimensionLabel 是没有身份信息（历史数据 / 缺字段）时的展示名。
@@ -184,11 +232,14 @@ func dayNumber(t time.Time) int {
 	return int(time.Date(y, mo, d, 0, 0, 0, 0, time.UTC).Unix() / 86400)
 }
 
-func buildSummary(dayTokens map[string]int64, sessionSpan map[string][2]int64, total int64, requests int, longestTurn int64, today time.Time, loc *time.Location) Summary {
+func buildSummary(dayTokens map[string]int64, dayRequests map[string]int, sessionSpan map[string][2]int64, total int64, requests int, longestTurn int64, today time.Time, loc *time.Location) Summary {
+	todayKey := today.Format(dayLayout)
 	summary := Summary{
 		TotalTokens:   total,
 		TotalRequests: requests,
 		TotalSessions: len(sessionSpan),
+		TodayTokens:   dayTokens[todayKey],
+		TodayRequests: dayRequests[todayKey],
 	}
 	if longestTurn > 0 {
 		summary.LongestSessionMs = longestTurn

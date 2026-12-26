@@ -2,7 +2,7 @@
 // 数据来自 Go 派生库快照（打开面板只查库，不扫会话文件）；ECharts 懒加载画趋势/环形图，
 // 热力图用 CSS Grid 手写（53 周 × 7 天，每日/每周/累计三种模式）。
 
-import {createSelect} from '../../core/ui/public.ts';
+import {createButton, createInput, createSelect} from '../../core/ui/public.ts';
 import {escapeHtml} from '../../core/escape.ts';
 import {
     buildHeatmapModel,
@@ -21,9 +21,12 @@ import {
     formatTokenCount,
     formatTokenExact,
     formatTtft,
+    isUsageMissing,
     monthLabels,
     requestNewInputTokens,
     sliceDailyModels,
+    snapshotRangeDays,
+    snapshotRangeLabel,
     splitModelSlices,
 } from './usage-stats-model.ts';
 
@@ -34,6 +37,14 @@ const HEATMAP_MODES = [
 ];
 
 const RANGE_MODES = [
+    {key: 'today', label: '今日'},
+    {key: '7d', label: '近 7 日'},
+    {key: '30d', label: '近 30 日'},
+];
+
+const LOG_RANGE_MODES = [
+    {key: 'all', label: '全部时间'},
+    {key: 'today', label: '今日'},
     {key: '7d', label: '近 7 日'},
     {key: '30d', label: '近 30 日'},
 ];
@@ -57,6 +68,7 @@ const LOG_TIPS = {
     hitRate: '缓存命中 ÷（新增输入 + 缓存写入 + 缓存命中）。',
     speed: '每秒输出多少 token，从首字算到结束。只统计输出不少于 100 token 的请求；思考过程不外露的模型是近似值。',
     ttft: '从请求发出到上游返回第一个 token 的时间（含排队、预填充与网络往返）。',
+    usageEstimated: '本地估算（上游未返回 usage，非计费精确值）：输入按本轮实际请求上下文与工具定义估算，输出按正文、思考与工具参数估算；缓存命中量无从得知故显示 —，带 ~ 的指标含估算部分。',
 };
 
 export function createSettingsPaneUsageStats(deps?: any) {
@@ -81,7 +93,15 @@ export function createSettingsPaneUsageStats(deps?: any) {
         logPageData: null,
         logLoading: false,
         logSeq: 0,
+        logRange: 'all',
+        logModel: '',
+        logQuery: '',
     };
+    let logRangePicker: any = null;
+    let logModelPicker: any = null;
+    let logQueryInput: any = null;
+    let logResetBtn: HTMLButtonElement | null = null;
+    let logQueryTimer = 0;
     let trendChart: any = null;
     let donutChart: any = null;
     let modelTrendChart: any = null;
@@ -163,6 +183,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
 <section class="us-card">
   <div class="us-card-head">
     <div class="us-card-title">单模型趋势</div>
+    <div class="us-card-sub us-model-trend-sub" id="us-model-trend-sub"></div>
     <div class="us-model-picker" id="us-model-picker"></div>
   </div>
   <div class="us-mtotals" id="us-model-totals"></div>
@@ -172,6 +193,12 @@ export function createSettingsPaneUsageStats(deps?: any) {
   <div class="us-card-head">
     <div class="us-card-title">请求日志</div>
     <div class="us-card-sub" id="us-log-sub">全部历史 · 按时间倒序</div>
+  </div>
+  <div class="us-log-filters">
+    <span id="us-log-range-filter"></span>
+    <span id="us-log-model-filter"></span>
+    <span id="us-log-query-filter"></span>
+    <span id="us-log-reset"></span>
   </div>
   <div class="us-log-scroll">
     <table class="us-log-table">
@@ -212,6 +239,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
         const refresh = node('us-refresh');
         if (refresh) refresh.addEventListener('click', () => void reload(true));
         bindLogPager();
+        bindLogFilters();
         if (!state.resizeBound) {
             state.resizeBound = true;
             // 容器级观察：覆盖所有「窗口没变但图表变窄」的宽度变化（侧栏/分栏/标签页）。
@@ -312,7 +340,16 @@ export function createSettingsPaneUsageStats(deps?: any) {
         let error = '';
         try {
             if (deps.backend && typeof deps.backend.AIUsageStatsRequests === 'function') {
-                raw = await deps.backend.AIUsageStatsRequests((state.logPage - 1) * state.logPageSize, state.logPageSize);
+                const filter = {
+                    model: String(state.logModel || ''),
+                    query: String(state.logQuery || '').trim(),
+                    range: state.logRange === 'all' ? '' : String(state.logRange || ''),
+                };
+                raw = await deps.backend.AIUsageStatsRequests(
+                    (state.logPage - 1) * state.logPageSize,
+                    state.logPageSize,
+                    JSON.stringify(filter),
+                );
             }
         } catch (e: any) {
             error = '请求日志读取失败：' + String((e && e.message) || e);
@@ -372,6 +409,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
         renderModels(snap);
         renderModelPicker(snap);
         renderModelTrendSection(snap);
+        refreshLogModelFilter(snap);
         renderLog();
         const sub = node('us-sub');
         if (sub) {
@@ -379,7 +417,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
                 ? snap.error
                 : (state.syncError
                     ? '同步失败：' + state.syncError
-                    : '累计指标覆盖全部历史；热力图展示最近 53 周；趋势与模型分布按所选范围统计'
+                    : '「今日 Token」为今日实时消耗，其余指标卡覆盖全历史；趋势与模型分布按所选范围统计；带 ~ 的数字含本地估算'
                         + (snap.generatedAt ? ' · 更新于 ' + timeText(snap.generatedAt) : ''));
         }
         void renderCharts(snap);
@@ -415,6 +453,9 @@ export function createSettingsPaneUsageStats(deps?: any) {
         const {element} = createSelect({
             options: names.map((name?: any) => ({value: String(name), label: String(name)})),
             value: String(state.selectedModel || names[0]),
+            searchable: true,
+            searchPlaceholder: '搜索模型…',
+            popWiden: true,
             onChange: (event?: any) => {
                 const next = String(event.target.value || '');
                 if (next === state.selectedModel) return;
@@ -431,9 +472,16 @@ export function createSettingsPaneUsageStats(deps?: any) {
     // renderModelTrendSection 总量信息卡（同步重绘，数据已在前端）。
     function renderModelTrendSection(snap?: any) {
         const host = node('us-model-totals');
+        const subEl = node('us-model-trend-sub');
         if (!host) return;
         ensureSelectedModel(snap);
-        const days = state.range === '7d' ? 7 : 30;
+        const days = snapshotRangeDays(state.range);
+        if (subEl) {
+            const count = singleModelNames(snap).length;
+            subEl.textContent = count > 0
+                ? '范围内 ' + count + ' 个模型 · 下拉可搜索'
+                : '';
+        }
         const totals = state.selectedModel
             ? buildSingleModelTotals(snap.models || [], snap.dailyModelUsage || [], state.selectedModel, days)
             : emptySingleModelTotals();
@@ -446,7 +494,11 @@ export function createSettingsPaneUsageStats(deps?: any) {
             return;
         }
         const cards = [
-            {label: '总 Token', value: formatTokenCount(totals.tokens), sub: formatTokenExact(totals.tokens) + ' tokens'},
+            {
+                label: '总 Token',
+                value: (totals.estimatedTokens > 0 ? '~' : '') + formatTokenCount(totals.tokens),
+                sub: formatTokenExact(totals.tokens) + ' tokens',
+            },
             {label: '输入', value: formatTokenCount(totals.inputTokens), sub: formatTokenExact(totals.inputTokens) + ' tokens'},
             {label: '输出', value: formatTokenCount(totals.outputTokens), sub: formatTokenExact(totals.outputTokens) + ' tokens'},
             {label: '请求数', value: formatTokenExact(totals.requests), sub: '次请求'},
@@ -471,6 +523,14 @@ export function createSettingsPaneUsageStats(deps?: any) {
             sub.className = 'us-mtotal-sub';
             sub.textContent = card.sub;
             box.append(label, value, sub);
+            if (card.label === '总 Token' && totals.estimatedTokens > 0) {
+                box.dataset.tip = '含本地估算部分（上游未返回 usage）：约 ' + formatTokenExact(totals.estimatedTokens)
+                    + ' tokens 为估算值，非计费精确数字。';
+                box.dataset.tipDelay = '0';
+            } else if (card.label === '总 Token' && totals.tokens === 0 && totals.requests > 0) {
+                box.dataset.tip = '上游未返回 token 用量且未产出可估算内容，token 按 0 计。';
+                box.dataset.tipDelay = '0';
+            }
             host.appendChild(box);
         }
     }
@@ -480,6 +540,15 @@ export function createSettingsPaneUsageStats(deps?: any) {
         if (!host) return;
         const summary = snap.summary || {};
         const cards = [
+            {
+                label: '今日 Token',
+                value: (Number(summary.todayEstimatedTokens) > 0 ? '~' : '') + formatTokenCount(summary.todayTokens),
+                sub: formatTokenExact(summary.todayTokens) + ' tokens · ' + formatTokenExact(summary.todayRequests) + ' 次请求',
+                tip: '今天 0 点至今的 token 消耗与请求数（本地时区）'
+                    + (Number(summary.todayEstimatedTokens) > 0
+                        ? '；带 ~ 是因为其中约 ' + formatTokenExact(summary.todayEstimatedTokens) + ' tokens 为上游未回 usage 时的本地估算，非计费精确值。'
+                        : '；下方「累计 Token 数」等卡片仍是全历史口径。'),
+            },
             {
                 label: '累计 Token 数',
                 value: formatTokenCount(summary.totalTokens),
@@ -603,14 +672,14 @@ export function createSettingsPaneUsageStats(deps?: any) {
         if (sub) {
             const total = all.reduce((sum?: any, item?: any) => sum + (Number(item.tokens) || 0), 0);
             sub.textContent = total > 0
-                ? state.range === '7d' ? '近 7 日 · ' + formatTokenExact(total) + ' tokens' : '近 30 日 · ' + formatTokenExact(total) + ' tokens'
-                : '所选范围暂无用量';
+                ? snapshotRangeLabel(state.range) + ' · ' + formatTokenExact(total) + ' tokens'
+                : snapshotRangeLabel(state.range) + '暂无 token 用量';
         }
         if (!all.length) {
             const empty = document.createElement('div');
             empty.className = 'us-empty';
             empty.textContent = (snap.summary && snap.summary.totalRequests > 0)
-                ? '所选范围内没有用量，切换到「近 30 日」看看'
+                ? (state.range !== '30d' ? '所选范围内没有 token 用量，可切换到「近 30 日」看看' : '所选范围内没有 token 用量，点「刷新」再同步一次')
                 : '暂无用量记录。首次打开会自动导入历史会话；若仍为空，点「刷新」再试。';
             host.appendChild(empty);
             return;
@@ -682,6 +751,109 @@ export function createSettingsPaneUsageStats(deps?: any) {
         if (next) next.addEventListener('click', () => goLogPage(state.logPage + 1));
     }
 
+    // bindLogFilters 请求日志筛选工具栏：时间范围 + 可搜索模型下拉 + 关键字（防抖）。
+    // 三个控件只在骨架挂载时创建一次，模型候选随快照经 setOptions 静默刷新。
+    function bindLogFilters() {
+        const rangeHost = node('us-log-range-filter');
+        if (rangeHost) {
+            rangeHost.replaceChildren();
+            logRangePicker = createSelect({
+                options: LOG_RANGE_MODES.map((item) => ({value: item.key, label: item.label})),
+                value: state.logRange,
+                className: 'us-log-filter-select',
+                attrs: {'aria-label': '日志时间范围'},
+                onChange: (event?: any) => {
+                    const next = String(event.target.value || 'all');
+                    if (next === state.logRange) return;
+                    state.logRange = next;
+                    reloadLogWithFilter();
+                },
+            });
+            rangeHost.appendChild(logRangePicker.element);
+        }
+        const modelHost = node('us-log-model-filter');
+        if (modelHost) {
+            modelHost.replaceChildren();
+            logModelPicker = createSelect({
+                options: [{value: '', label: '全部模型'}],
+                value: state.logModel,
+                searchable: true,
+                searchPlaceholder: '搜索模型…',
+                popWiden: true,
+                className: 'us-log-model-select',
+                attrs: {'aria-label': '按模型筛选请求日志'},
+                onChange: (event?: any) => {
+                    const next = String(event.target.value || '');
+                    if (next === state.logModel) return;
+                    state.logModel = next;
+                    reloadLogWithFilter();
+                },
+            });
+            modelHost.appendChild(logModelPicker.element);
+        }
+        const queryHost = node('us-log-query-filter');
+        if (queryHost) {
+            queryHost.replaceChildren();
+            logQueryInput = createInput({
+                placeholder: '搜索模型 / 账号 / 供应商…',
+                value: state.logQuery,
+                className: 'dlg-input us-log-query-input',
+                attrs: {'aria-label': '关键字筛选请求日志'},
+                onInput: (event?: any) => {
+                    state.logQuery = String(event.target.value || '');
+                    clearTimeout(logQueryTimer);
+                    logQueryTimer = setTimeout(() => reloadLogWithFilter(), 250);
+                },
+            });
+            queryHost.appendChild(logQueryInput.element);
+        }
+        const resetHost = node('us-log-reset');
+        if (resetHost) {
+            resetHost.replaceChildren();
+            logResetBtn = createButton({
+                label: '重置筛选',
+                size: 'sm',
+                className: 'us-log-reset hidden',
+                onClick: () => {
+                    clearTimeout(logQueryTimer);
+                    state.logRange = 'all';
+                    state.logModel = '';
+                    state.logQuery = '';
+                    if (logRangePicker) logRangePicker.setValue('all');
+                    if (logModelPicker) logModelPicker.setValue('');
+                    if (logQueryInput) logQueryInput.control.value = '';
+                    reloadLogWithFilter();
+                },
+            });
+            resetHost.appendChild(logResetBtn);
+        }
+    }
+
+    function refreshLogModelFilter(snap?: any) {
+        if (!logModelPicker) return;
+        const names: string[] = Array.isArray(snap.allModels)
+            ? snap.allModels.map((name: any) => String(name || '')).filter(Boolean)
+            : singleModelNames(snap);
+        const selected = String(state.logModel || '');
+        const values = new Set<string>();
+        const options: Array<{value: string, label: string}> = [{value: '', label: '全部模型'}];
+        for (const name of names) {
+            if (values.has(name)) continue;
+            values.add(name);
+            options.push({value: name, label: name});
+        }
+        // 当前选中模型不在候选里（如刚删过数据）也补进去，避免触发器文本变空
+        if (selected && !values.has(selected)) options.push({value: selected, label: selected});
+        logModelPicker.setOptions(options, selected);
+    }
+
+    function reloadLogWithFilter() {
+        state.logPage = 1;
+        const pending = loadRequests();
+        renderLog();
+        void pending.then(() => renderLog());
+    }
+
     function goLogPage(page?: any) {
         const total = Number(state.logPageData && state.logPageData.total) || 0;
         const pages = logPageCount(total, state.logPageSize);
@@ -708,8 +880,14 @@ export function createSettingsPaneUsageStats(deps?: any) {
         if (prev) prev.disabled = state.logLoading || state.logPage <= 1;
         const next = node('us-log-next');
         if (next) next.disabled = state.logLoading || state.logPage >= pages;
+        const hasFilter = Boolean(state.logModel || String(state.logQuery || '').trim() || state.logRange !== 'all');
+        if (logResetBtn) logResetBtn.classList.toggle('hidden', !hasFilter);
         const sub = node('us-log-sub');
-        if (sub) sub.textContent = state.logLoading ? '正在读取请求日志…' : '全部历史 · 按时间倒序';
+        if (sub) {
+            sub.textContent = state.logLoading
+                ? '正在读取请求日志…'
+                : (hasFilter ? '筛选结果 · 按时间倒序' : '全部历史 · 按时间倒序');
+        }
         body.replaceChildren();
         if (!data) {
             appendLogMessageRow(body, '加载中…');
@@ -721,7 +899,9 @@ export function createSettingsPaneUsageStats(deps?: any) {
         }
         const items = data.items || [];
         if (!items.length) {
-            appendLogMessageRow(body, '暂无请求记录。首次打开会自动导入历史会话；若仍为空，点「刷新」再试。');
+            appendLogMessageRow(body, hasFilter
+                ? '没有符合筛选条件的请求记录，可换个模型或时间范围再试。'
+                : '暂无请求记录。首次打开会自动导入历史会话；若仍为空，点「刷新」再试。');
             return;
         }
         for (const item of items) body.appendChild(buildLogRow(item));
@@ -757,19 +937,29 @@ export function createSettingsPaneUsageStats(deps?: any) {
         if (account !== '—') accountCell.dataset.tip = account;
         const providerCell = cell(provider, 'us-log-ellipsis');
         if (provider !== '—') providerCell.dataset.tip = provider;
+        const estimated = Boolean(item && item.usageEstimated);
+        const missingUsage = !estimated && isUsageMissing(item);
         const modelCell = cell(model, 'us-log-ellipsis');
-        modelCell.dataset.tip = model;
+        modelCell.dataset.tip = estimated
+            ? model + ' · ' + LOG_TIPS.usageEstimated
+            : (missingUsage ? model + ' · 上游未返回 token 用量' : model);
+        modelCell.dataset.tipDelay = '0';
+        const tokenText = (value: unknown) => estimated
+            ? '~' + formatTokenCount(value)
+            : (missingUsage ? '—' : formatTokenCount(value));
+        const speed = formatRequestSpeed(item);
+        const speedCell = cell(estimated && speed !== '—' ? '~' + speed : speed, 'us-log-num us-log-speed');
         row.append(
             timeCell,
             accountCell,
             providerCell,
             modelCell,
-            cell(formatTokenCount(requestNewInputTokens(item)), 'us-log-num'),
-            cell(formatTokenCount(item && item.completionTokens), 'us-log-num'),
-            cell(formatTokenCount(item && item.cachedTokens), 'us-log-num'),
-            cell(formatTokenCount(item && item.cacheWriteTokens), 'us-log-num'),
-            cell(formatHitRate(item), 'us-log-num'),
-            cell(formatRequestSpeed(item), 'us-log-num us-log-speed'),
+            cell(missingUsage ? '—' : tokenText(requestNewInputTokens(item)), 'us-log-num'),
+            cell(tokenText(item && item.completionTokens), 'us-log-num'),
+            cell(estimated ? '—' : tokenText(item && item.cachedTokens), 'us-log-num'),
+            cell(estimated ? '—' : tokenText(item && item.cacheWriteTokens), 'us-log-num'),
+            cell(estimated ? '—' : formatHitRate(item), 'us-log-num'),
+            speedCell,
             cell(formatTtft(item && item.ttftMs), 'us-log-num'),
             cell(formatChatDuration(item && item.modelMs), 'us-log-num'),
             cell(formatStatusCode(status), 'us-log-num' + statusClass),
@@ -836,7 +1026,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
     }
 
     function buildTrendOption(snap?: any, colors?: any) {
-        const days = snap.range === '7d' ? 7 : 30;
+        const days = snapshotRangeDays(snap.range || state.range);
         const rows = sliceDailyModels(snap.dailyModelUsage || [], days);
         const models = (snap.models || []).map((item?: any) => item.model).filter(Boolean);
         const trend = buildTrendModel(rows, models);
@@ -891,8 +1081,8 @@ export function createSettingsPaneUsageStats(deps?: any) {
                 name: item.name,
                 type: 'line',
                 smooth: true,
-                showSymbol: false,
-                symbolSize: 4,
+                showSymbol: days <= 1,
+                symbolSize: 5,
                 lineStyle: {width: 2},
                 areaStyle: {opacity: 0.06},
                 emphasis: {focus: 'series'},
@@ -943,7 +1133,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
 
     // buildSingleModelTrendOption 单模型每日 token 面积折线（视觉口径对齐 buildTrendOption）。
     function buildSingleModelTrendOption(snap?: any, colors?: any) {
-        const days = state.range === '7d' ? 7 : 30;
+        const days = snapshotRangeDays(state.range);
         ensureSelectedModel(snap);
         const trend = buildSingleModelTrend(snap.dailyModelUsage || [], state.selectedModel, days);
         const name = state.selectedModel || '未知模型';
@@ -982,8 +1172,8 @@ export function createSettingsPaneUsageStats(deps?: any) {
                 name,
                 type: 'line',
                 smooth: true,
-                showSymbol: false,
-                symbolSize: 4,
+                showSymbol: days <= 1,
+                symbolSize: 6,
                 lineStyle: {width: 2},
                 areaStyle: {opacity: 0.18},
                 emphasis: {focus: 'series'},
@@ -1030,6 +1220,11 @@ export function createSettingsPaneUsageStats(deps?: any) {
         renderUsageStatsPane().catch(() => {});
         return () => {
             disposeCharts();
+            clearTimeout(logQueryTimer);
+            logModelPicker = null;
+            logRangePicker = null;
+            logQueryInput = null;
+            logResetBtn = null;
             if (chartResizeObserver) {
                 chartResizeObserver.disconnect();
                 chartResizeObserver = null;
@@ -1062,6 +1257,7 @@ function normalizeSnapshot(raw?: any, range?: any) {
         },
         dailyModelUsage: Array.isArray(snap.dailyModelUsage) ? snap.dailyModelUsage : [],
         models: Array.isArray(snap.models) ? snap.models : [],
+        allModels: Array.isArray(snap.allModels) ? snap.allModels : [],
         error: typeof snap.error === 'string' ? snap.error : '',
     };
 }

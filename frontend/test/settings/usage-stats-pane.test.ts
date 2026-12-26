@@ -137,7 +137,32 @@ test('disposeCharts 释放三个 ECharts 实例', () => {
 test('单模型趋势图随所选模型与范围重绘', () => {
     const body = sliceFunction(paneSrc, 'function buildSingleModelTrendOption(snap?: any, colors?: any)');
     assert.ok(/buildSingleModelTrend\(/.test(body), '选项必须用 buildSingleModelTrend 取逐日序列');
-    assert.ok(/state\.range === '7d' \? 7 : 30/.test(body), '窗口天数必须跟随范围切换');
+    assert.ok(/snapshotRangeDays\(state\.range\)/.test(body), '窗口天数必须跟随范围切换（含今日 1 天）');
     assert.ok(/areaStyle/.test(body), '单模型趋势须是面积折线');
+});
+
+test('范围分段含「今日」，且快照按今日取窗口', () => {
+    assert.ok(/key: 'today', label: '今日'/.test(paneSrc), 'RANGE_MODES 必须包含「今日」');
+    const modelSrc = readFileSync(join(srcRoot, 'settings/panes/usage-stats-model.ts'), 'utf8');
+    assert.ok(/range === 'today'\) return 1/.test(modelSrc), 'today 范围对应 1 天窗口');
+});
+
+test('单模型趋势下拉开启搜索并展示范围内全部模型', () => {
+    const body = sliceFunction(paneSrc, 'function renderModelPicker(snap?: any)');
+    assert.ok(/searchable:\s*true/.test(body), '单模型下拉必须开启 searchable');
+    assert.ok(!/slice\(/.test(body), '模型候选不得截断成前几个，必须保留范围内全部模型');
+    assert.ok(paneSrc.includes("id=\"us-model-trend-sub\""), '单模型趋势头部须显示范围内模型数量');
+});
+
+test('请求日志带模型/关键字/时间范围筛选且传后端', () => {
+    const skeleton = sliceFunction(paneSrc, 'function mountSkeleton(host?: any)');
+    for (const id of ['us-log-range-filter', 'us-log-model-filter', 'us-log-query-filter', 'us-log-reset']) {
+        assert.ok(skeleton.includes(`id="${id}"`), '骨架缺筛选控件容器 ' + id);
+    }
+    const bindBody = sliceFunction(paneSrc, 'function bindLogFilters()');
+    assert.ok(/searchable:\s*true/.test(bindBody), '日志模型筛选下拉必须可搜索');
+    assert.ok(/debounce|setTimeout/.test(bindBody), '关键字输入须防抖后再查库');
+    const loadBody = sliceFunction(paneSrc, 'async function loadRequests()');
+    assert.ok(/JSON\.stringify\(filter\)/.test(loadBody), '请求日志查询须把筛选条件传给后端');
 });
 

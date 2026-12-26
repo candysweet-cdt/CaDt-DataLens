@@ -1,11 +1,11 @@
-// ai-usage-config-dialog.js：账号额度查询配置弹窗——启用开关 / 预设模板 chips /
-// 模板专属字段（apiKey / baseUrl / extraFields）/ 自定义脚本编辑器 / 测试脚本。
-// 走 openAIDialog 动态构建（同 gen-settings 先例），DOM 不进 index.html；
-// 查询管线在 ai-usage-quota.js，本模块只做表单与落盘。
+// ai-usage-config-dialog.ts：账号额度查询配置弹窗——左侧模板导航 + 右侧分卡内容 +
+// 底部固定操作栏。外壳只经 openAIDialog 打开一次（固定宽高卡片类 ai-usage-dialog-card），
+// 切模板 / 套餐 / 展开登录表单 / 出测试结果只更新右侧内容区，窗口尺寸与位置不变。
+// 查询管线在 ai-usage-quota.ts，本模块只做表单与落盘。
 import {el as domEl} from '../../core/dom.ts';
+import {iconSvg} from '../../core/icons.ts';
 import {
-    createInput, createNumber, createSegmentedControl, createSwitch, createTextarea,
-    type SegmentedControl,
+    Button, IconButton, createInput, createNumber, createSwitch, createTextarea,
 } from '../../core/ui/public.ts';
 import {normalizeUsageConfig} from '../core/ai-config-model.ts';
 import {
@@ -18,8 +18,8 @@ import {
     USAGE_TEMPLATE_LABELS,
     usageTemplatePresetCode,
 } from './ai-usage-templates.ts';
+import {formatUsageAmount, formatUsageAge, formatUsageCountdown, usageItemText, usageTone} from './ai-usage-quota.ts';
 
-// 用量配置草稿（normalizeUsageConfig 产物，边界数据，字段按本模块读写收窄）。
 interface UsageDraft {
     template?: unknown;
     planProvider?: unknown;
@@ -33,7 +33,6 @@ interface UsageDraft {
     [key: string]: unknown;
 }
 
-// 账号 profile 的最小面。
 interface UsageProfile {
     id?: string;
     name?: string;
@@ -41,10 +40,8 @@ interface UsageProfile {
     [key: string]: unknown;
 }
 
-// 配置对象最小面。
-interface UsageConfig {profiles: UsageProfile[]; [key: string]: unknown}
+interface UsageConfig { profiles: UsageProfile[]; [key: string]: unknown }
 
-// ctx 注入面（宿主经 getter 传）。
 interface UsageDialogCtx {
     getConfig: () => UsageConfig;
     saveAIConfig: () => void;
@@ -54,7 +51,6 @@ interface UsageDialogCtx {
     closeAIDialog: () => void;
 }
 
-// OAuth 状态 / 登录结果的最小面。
 interface OAuthStatus {
     error?: string;
     loggedIn?: boolean;
@@ -62,519 +58,1091 @@ interface OAuthStatus {
     canRenew?: boolean;
     expiresAt?: number;
     useProxy?: boolean;
-    /** 本地存有密码（「记住密码」开关的当前值）。 */
     rememberPassword?: boolean;
-    /** 连续自动重登失败次数。 */
     autoLoginFailures?: number;
-    /** 已达上限：停止自动重登，等用户手动登录（密码仍保留）。 */
     autoLoginBlocked?: boolean;
 }
-interface OAuthResult {ok?: boolean; username?: string; error?: string}
+interface OAuthResult { ok?: boolean; username?: string; error?: string }
 
-// extras 注入面。
-// OAuth 凭据按「provider + 账号」隔离（后端 profile.id 维度）：第二个参数是账号 id，
-// 同一 provider 的多个账号各持独立登录态，不再共用一份 token。
 interface UsageDialogExtras {
     oauth?: {
         status: (id: unknown, accountId: unknown) => Promise<OAuthStatus>;
-        /** remember=true 时密码一并存进 DPAPI 加密的凭据文件（供失效后自动重登）。 */
         login: (id: unknown, accountId: unknown, user: string, pass: string, remember: boolean) => Promise<OAuthResult>;
         logout: (id: unknown, accountId: unknown) => Promise<string | null>;
         setProxy?: (id: unknown, accountId: unknown, useProxy: boolean) => Promise<string>;
     };
     testUsageConfig: (profile: UsageProfile | undefined, draft: UsageDraft) => Promise<unknown>;
+    /** 强制重查该账号的额度快照（登录 / 保存后调，覆盖登录前落盘的旧错误）。 */
+    refreshUsage?: (profileId: string) => Promise<unknown>;
     refreshSettingsPane: () => void;
     renderModelList: () => void;
     onUsageQuotaUpdated?: () => void;
 }
 
-// 测试快照的最小面。
+interface UsageItem {
+    isValid?: boolean;
+    invalidMessage?: string;
+    planName?: unknown;
+    label?: unknown;
+    value?: unknown;
+    remaining?: number;
+    total?: number;
+    used?: number;
+    unit?: string;
+    extra?: unknown;
+    resetAt?: number;
+}
+
 interface TestSnapshot {
     state?: string;
     error?: string;
-    items: Array<{
-        isValid?: boolean; invalidMessage?: string; planName?: unknown;
-        label?: unknown; value?: unknown; remaining?: unknown; used?: unknown;
-        unit?: unknown; extra?: unknown;
-    }>;
+    items: UsageItem[];
 }
 
-// 打开中的编辑态。
-interface DialogState {profileId: string; draft: UsageDraft}
+interface DialogState { profileId: string; draft: UsageDraft }
 
-// ===== 对话框构建基建（createAIUsageConfigDialog：dialogNode / section / fieldRow / chipsRow 等 DOM 工厂） =====
+const TEMPLATE_ICONS: Record<string, string> = Object.freeze({
+    official: 'zap', general: 'layers', newapi: 'database', sub2api: 'globe',
+    plan: 'key', oauth: 'user', custom: 'code',
+});
+
+const INTERVAL_PRESETS = [
+    { value: 0, label: '手动' }, { value: 5, label: '5 分钟' },
+    { value: 15, label: '15 分钟' }, { value: 30, label: '30 分钟' },
+];
+
+const CUSTOM_SCRIPT_VARS = ['{{baseUrl}}', '{{apiKey}}'];
+
+// ===== 对话框构建（createAIUsageConfigDialog：外壳一次装配 + 局部区域更新） =====
 export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDialogExtras) {
     const getConfig = ctx.getConfig;
     const saveAIConfig = ctx.saveAIConfig;
     const flash = ctx.flash;
-    const dialogButton = ctx.dialogButton;
-    const openAIDialog = ctx.openAIDialog;
-    const closeAIDialog = ctx.closeAIDialog;
 
-    // 打开中的编辑态：{profileId, draft}；重开 / 保存后清空
     let state: DialogState | null = null;
-    const choiceControls = new Set<SegmentedControl>();
-    // OAuth 登录状态行的刷新入口：测试失败（如 refresh token 已失效被服务端清掉）后重读状态
+    let loginFormOpen = false;
+    let loginError = '';
+    let testing = false;
+    let testSnapshot: TestSnapshot | null = null;
+    let testDurationMs = 0;
+    let lastTestAt = 0;
     let refreshOAuthStatus: (() => Promise<OAuthStatus | null>) | null = null;
+    let syncProxyInPane: ((useProxy: boolean) => void) | null = null;
 
-    function clearChoiceControls(): void {
-        for (const control of choiceControls) control.destroy();
-        choiceControls.clear();
-    }
+    // 持久外壳节点（打开一次后只换 pane 内部与状态文本，不动外壳）
+    let navNode: HTMLElement | null = null;
+    let paneNode: HTMLElement | null = null;
+    let testBtn: HTMLButtonElement | null = null;
+    let footStatusNode: HTMLElement | null = null;
+    let quotaBodyNode: HTMLElement | null = null;
+    let quotaMetaNode: HTMLElement | null = null;
+    let quotaCountNode: HTMLElement | null = null;
 
-    function dialogNode(tag: string, className?: string, text?: unknown): HTMLElement {
+    function node(tag: string, className?: string, text?: unknown): HTMLElement {
         return domEl(tag, className, text == null ? undefined : String(text));
     }
 
-    function section(title?: string): HTMLElement {
-        const box = dialogNode('div', 'ai-usage-section');
-        if (title) box.appendChild(dialogNode('div', 'ai-usage-section-title', title));
-        return box;
+    function iconSpan(iconName: string, size = 14, cls = 'ai-usage-inline-icon'): HTMLElement {
+        const span = node('span', cls);
+        span.innerHTML = iconSvg(iconName, size);
+        return span;
     }
 
-    function fieldRow(label: unknown, control: HTMLElement, hint?: unknown): HTMLElement {
-        const row = dialogNode('div', 'ai-usage-field');
-        if (label) row.appendChild(dialogNode('span', 'ai-usage-field-label', label));
-        row.appendChild(control);
-        if (hint) row.appendChild(dialogNode('div', 'ai-usage-field-hint', hint));
-        return row;
+    function switchWithLabel(
+        checked: boolean,
+        label: string,
+        onChange: (checked: boolean) => void,
+        tip?: string,
+    ): { wrap: HTMLElement; control: HTMLInputElement } {
+        const wrap = node('div', 'ai-usage-inline-switch');
+        const sw = createSwitch({ checked, onChange: (event: Event) => onChange((event.target as HTMLInputElement).checked) });
+        if (tip) sw.element.dataset.tip = tip;
+        wrap.append(sw.element, node('span', 'ai-usage-switch-text', label));
+        return { wrap, control: sw.control };
     }
 
-    function chipsRow(items: Array<{value: unknown, label: unknown}>, activeValue: unknown, onPick: (value: unknown) => void): HTMLElement {
-        const wrap = dialogNode('div', 'ai-usage-chips');
-        const control = createSegmentedControl(
-            items.map((item) => ({value: String(item.value), label: String(item.label)})),
-            {
-                value: String(activeValue),
-                ariaLabel: '选项',
-                size: 'sm',
-                semantics: 'radio',
-                onChange: (value) => onPick(value),
-            },
-        );
-        choiceControls.add(control);
-        wrap.appendChild(control.element);
-        return wrap;
+    function infoBadge(tip: string): HTMLElement {
+        const badge = node('span', 'ai-usage-info-badge');
+        badge.dataset.tip = tip;
+        badge.innerHTML = iconSvg('info', 14);
+        return badge;
     }
 
-    // 密钥输入（password + 显隐切换）：配置随 ai-config.json 本地明文存储（与账号
-    // apiKey 同语义），掩码只是防肩窥。
-    function secretInput(value: unknown, placeholder: unknown, onInput: (value: string) => void): HTMLElement {
-        const wrap = dialogNode('div', 'ai-usage-secret');
-        const {control} = createInput({
+    function secretInput(value: unknown, placeholder: unknown, onInput?: (value: string) => void): { wrap: HTMLElement; input: HTMLInputElement } {
+        const wrap = node('div', 'ai-usage-secret');
+        const { control } = createInput({
             type: 'password',
             value: value || '',
             placeholder: placeholder || '留空则使用账号的 API Key',
             spellcheck: false,
             autocomplete: 'off',
-            onInput: (event: Event) => onInput((event.target as HTMLInputElement).value),
+            onInput: onInput ? (event: Event) => onInput((event.target as HTMLInputElement).value) : undefined,
         });
-        const toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'ai-usage-secret-toggle';
-        toggle.textContent = '显示';
-        let visible = false;
-        toggle.addEventListener('click', () => {
-            visible = !visible;
-            control.type = visible ? 'text' : 'password';
-            toggle.textContent = visible ? '隐藏' : '显示';
+        const toggle = IconButton({
+            icon: 'eye', accessibleName: '显示或隐藏密钥', variant: 'ghost',
+            tip: '显示 / 隐藏', className: 'ai-usage-eye-btn',
+            onClick: () => {
+                const visible = control.type === 'text';
+                control.type = visible ? 'password' : 'text';
+                toggle.dataset.tip = visible ? '显示密码' : '隐藏密码';
+            },
         });
         wrap.append(control, toggle);
+        return { wrap, input: control };
+    }
+
+    function field(labelText: unknown, control: HTMLElement, tip?: string): HTMLElement {
+        const row = node('div', 'ai-usage-field');
+        const labelRow = node('div', 'ai-usage-field-label-row');
+        labelRow.appendChild(node('span', 'ai-usage-field-label', labelText));
+        if (tip) labelRow.appendChild(infoBadge(tip));
+        row.append(labelRow, control);
+        return row;
+    }
+
+    function grid2(a: HTMLElement, b: HTMLElement): HTMLElement {
+        const box = node('div', 'ai-usage-grid2');
+        box.append(a, b);
+        return box;
+    }
+
+    function stackOf(items: HTMLElement[]): HTMLElement {
+        const box = node('div', 'ai-usage-stack');
+        for (const item of items) box.appendChild(item);
+        return box;
+    }
+
+    function cardBox(title: string, rightNodes: HTMLElement[] = [], extraClass = ''): { box: HTMLElement; body: HTMLElement } {
+        const box = node('section', ('ai-usage-card ' + extraClass).trim());
+        const head = node('div', 'ai-usage-card-head');
+        head.appendChild(node('span', 'ai-usage-card-title', title));
+        const right = node('div', 'ai-usage-card-head-right');
+        for (const r of rightNodes) right.appendChild(r);
+        head.appendChild(right);
+        const body = node('div', 'ai-usage-card-body');
+        box.append(head, body);
+        return { box, body };
+    }
+
+    function tagEl(text: string, tone: 'green' | 'warn' | 'blue' | 'neutral'): HTMLElement {
+        return node('span', 'ai-usage-tag ai-usage-tag-' + tone, text);
+    }
+
+    function alertRow(text: string, kind: 'warn' | 'error', actionBtn?: HTMLElement): HTMLElement {
+        const row = node('div', 'ai-usage-alert ' + (kind === 'error' ? 'ai-usage-alert-error' : 'ai-usage-alert-warn'));
+        row.appendChild(iconSpan(kind === 'error' ? 'circle-x' : 'warn', 14));
+        row.appendChild(node('span', 'ai-usage-alert-text', text));
+        if (actionBtn) row.appendChild(actionBtn);
+        return row;
+    }
+
+    function chipButton(label: string, active: boolean, onPick: () => void): HTMLButtonElement {
+        const btn = Button({
+            label, appearance: 'plain',
+            className: 'ai-usage-chip' + (active ? ' on' : ''),
+            onClick: onPick,
+        });
+        btn.setAttribute('aria-pressed', String(active));
+        return btn;
+    }
+
+    function chipsRow(
+        items: Array<{ value: unknown; label: unknown }>,
+        activeValue: unknown,
+        onPick: (value: unknown) => void,
+    ): HTMLElement {
+        const wrap = node('div', 'ai-usage-chips');
+        for (const item of items) {
+            wrap.appendChild(chipButton(String(item.label), String(item.value) === String(activeValue), () => onPick(item.value)));
+        }
         return wrap;
     }
 
-    function numberInput(value: unknown, min: unknown, max: unknown, onInput: (value: string) => void): HTMLElement {
-        // 收编 core/form-controls.js 的 createNumber：步进/钳制/非法回退内建
-        const {element, control} = createNumber({
-            value,
-            min,
-            max,
-            onInput: () => onInput(control.value),
+    // ===== 左侧模板导航（一次构建，切模板只切 active 类） =====
+    function syncNavActive(): void {
+        if (!navNode || !state) return;
+        const current = String(state.draft.template || 'official');
+        navNode.querySelectorAll<HTMLElement>('.ai-usage-nav-item').forEach((btn) => {
+            const on = btn.dataset.tpl === current;
+            btn.classList.toggle('on', on);
+            if (on) btn.setAttribute('aria-current', 'true');
+            else btn.removeAttribute('aria-current');
         });
-        return element;
     }
 
-    function scriptTextarea(code: unknown): HTMLElement {
-        const {control} = createTextarea({
-            rows: 12,
-            value: code || '',
+    function pickTemplate(key: string): void {
+        if (!state || state.draft.template === key) return;
+        state.draft.template = key;
+        loginError = '';
+        resetTestState();
+        syncNavActive();
+        renderPane(true);
+        renderTestControls();
+    }
+
+    function buildNav(): HTMLElement {
+        const nav = node('aside', 'ai-usage-nav');
+        nav.setAttribute('aria-label', '查询方式');
+        nav.appendChild(node('div', 'ai-usage-nav-caption', '查询方式'));
+        for (const key of USAGE_TEMPLATE_KEYS) {
+            const label = (USAGE_TEMPLATE_LABELS as Record<string, string>)[key] || String(key);
+            const btn = Button({
+                label,
+                icon: TEMPLATE_ICONS[key] || 'layers',
+                iconSize: 16,
+                appearance: 'plain',
+                className: 'ai-usage-nav-item',
+                onClick: () => pickTemplate(key),
+            });
+            btn.dataset.tpl = key;
+            btn.title = label;
+            nav.appendChild(btn);
+        }
+        navNode = nav;
+        syncNavActive();
+        return nav;
+    }
+
+    function resetTestState(): void {
+        testSnapshot = null;
+        lastTestAt = 0;
+        testDurationMs = 0;
+        if (quotaCountNode) quotaCountNode.textContent = '';
+        renderQuotaBody();
+        renderFootStatus();
+    }
+
+    // ===== 各模板内容卡 =====
+    function buildOfficialFields(): HTMLElement {
+        const wrap = node('section', 'ai-usage-card');
+        const inner = node('div', 'ai-usage-official-hero');
+        inner.appendChild(iconSpan('zap', 20, 'ai-usage-official-icon'));
+        const text = node('div', 'ai-usage-official-text');
+        text.appendChild(node('div', 'ai-usage-official-title', '内置官方余额查询'));
+        text.appendChild(node('div', 'ai-usage-official-sub', '按账号 Base URL 域名自动匹配，直接使用账号的 API Key：'));
+        const hosts = node('div', 'ai-usage-chips');
+        for (const name of ['DeepSeek', 'OpenRouter', 'SiliconFlow']) hosts.appendChild(tagEl(name, 'blue'));
+        text.appendChild(hosts);
+        inner.appendChild(text);
+        wrap.appendChild(inner);
+        return wrap;
+    }
+
+    function buildExtraFieldsRows(fields: Array<{ key: string; label: string; placeholder: string }>): HTMLElement {
+        const inputs = fields.map((f) => {
+            const { control } = createInput({
+                value: String(state!.draft.extraFields[f.key] || ''),
+                placeholder: f.placeholder,
+                spellcheck: false,
+                onInput: (event: Event) => {
+                    state!.draft.extraFields[f.key] = (event.target as HTMLInputElement).value;
+                },
+            });
+            return field(f.label, control);
+        });
+        if (inputs.length === 2) return grid2(inputs[0], inputs[1]);
+        return stackOf(inputs);
+    }
+
+    function buildCredentialOverrides(showBaseUrl: boolean): HTMLElement {
+        const draft = state!.draft;
+        const keyRow = field('API Key（可选）',
+            secretInput(draft.apiKey, '留空则使用账号的 API Key', (value) => { draft.apiKey = value; }).wrap);
+        if (!showBaseUrl) return keyRow;
+        const { control } = createInput({
+            value: draft.baseUrl,
+            placeholder: '留空则使用账号的 Base URL',
             spellcheck: false,
-            className: 'dlg-input ai-settings-textarea ai-usage-script',
-            placeholder: '粘贴或编写脚本：({ request: {...}, extractor: function (response) {...} })',
-            onInput: (event: Event) => {
-                state!.draft.code = (event.target as HTMLTextAreaElement).value;
+            onInput: (event: Event) => { draft.baseUrl = (event.target as HTMLInputElement).value; },
+        });
+        return grid2(keyRow, field('请求地址（可选）', control));
+    }
+
+    function buildPlanFields(): HTMLElement {
+        const draft = state!.draft;
+        const hint = node('span', 'ai-usage-head-note', '自动使用账号 API Key');
+        const card = cardBox('套餐平台', [hint]);
+        card.body.appendChild(chipsRow(
+            USAGE_PLAN_PRESETS.map((item) => ({ value: item.id, label: item.label })),
+            draft.planProvider,
+            (value) => {
+                if (state!.draft.planProvider === value) return;
+                state!.draft.planProvider = value;
+                resetTestState();
+                renderPane(false);
+            },
+        ));
+        if (draft.planProvider === 'zhipu_team') {
+            card.body.appendChild(buildExtraFieldsRows(USAGE_PLAN_FIELDS.zhipu_team));
+        }
+        if (draft.planProvider === 'kimi' || draft.planProvider === 'zenmux') {
+            const { control } = createInput({
+                value: draft.baseUrl,
+                placeholder: '留空则使用账号的 Base URL',
+                spellcheck: false,
+                onInput: (event: Event) => { state!.draft.baseUrl = (event.target as HTMLInputElement).value; },
+            });
+            card.body.appendChild(field('请求地址（可选）', control));
+        }
+        return card.box;
+    }
+
+    // ===== OAuth 登录卡与网络折叠卡 =====
+    function buildOAuthTopFields(): HTMLElement[] {
+        const draft = state!.draft;
+        const providerRow = node('div', 'ai-usage-provider-row');
+        const left = node('div', 'ai-usage-provider-left');
+        left.appendChild(node('span', 'ai-usage-field-label', '登录平台'));
+        const providers = USAGE_OAUTH_PROVIDERS.length > 1
+            ? chipsRow(USAGE_OAUTH_PROVIDERS.map((p) => ({ value: p.id, label: p.label })), draft.planProvider, (value) => {
+                if (state!.draft.planProvider === value) return;
+                state!.draft.planProvider = value;
+                loginFormOpen = false;
+                loginError = '';
+                resetTestState();
+                renderPane(false);
+            })
+            : tagEl(USAGE_OAUTH_PROVIDERS.find((p) => p.id === draft.planProvider)?.label || 'SenseNova', 'blue');
+        left.appendChild(providers);
+        const authTag = tagEl('控制台授权', 'blue');
+        authTag.dataset.tip = '用控制台账号登录取 token（非 API Key），登录后令牌自动续期';
+        providerRow.append(left, authTag);
+        return [providerRow, buildOAuthLoginCard()];
+    }
+
+    function buildOAuthLoginCard(): HTMLElement {
+        const providerID = state!.draft.planProvider;
+        const profileId = state!.profileId;
+        const oauth = extras.oauth;
+        const providerLabel = USAGE_OAUTH_PROVIDERS.find((p) => p.id === providerID)?.label || String(providerID || '控制台');
+
+        const card = node('section', 'ai-usage-card ai-usage-login-card');
+        const top = node('div', 'ai-usage-login-top');
+        const infoRow = node('div', 'ai-usage-login-info-row');
+        const identity = node('div', 'ai-usage-login-identity');
+
+        const avatar = node('div', 'ai-usage-avatar');
+        avatar.innerHTML = iconSvg('user', 20);
+        const avatarDot = node('span', 'ai-usage-avatar-dot');
+        avatar.appendChild(avatarDot);
+
+        const textCol = node('div', 'ai-usage-login-textcol');
+        const titleRow = node('div', 'ai-usage-login-title-row');
+        const titleText = node('span', 'ai-usage-login-name', '读取登录状态…');
+        const badgeSlot = node('span', 'ai-usage-login-badge-slot');
+        titleRow.append(titleText, badgeSlot);
+        const subText = node('div', 'ai-usage-login-sub', '');
+        textCol.append(titleRow, subText);
+        identity.append(avatar, textCol);
+
+        let lastStatus: OAuthStatus | null = null;
+        const actions = node('div', 'ai-usage-login-actions');
+        const refreshBtn = IconButton({
+            icon: 'refresh', accessibleName: '刷新登录状态', tip: '刷新登录状态',
+            onClick: () => { void refreshStatus(); },
+        });
+        const toggleBtn = Button({
+            label: '切换账号', size: 'sm',
+            onClick: () => {
+                loginFormOpen = !loginFormOpen;
+                loginError = '';
+                paintFormVisibility();
+                paintAlerts();
             },
         });
-        return control;
+        const logoutBtn = Button({
+            label: '登出', size: 'sm', appearance: 'plain', className: 'ai-usage-text-danger-btn',
+            onClick: async () => {
+                if (!oauth) return;
+                logoutBtn.disabled = true;
+                try {
+                    const err = await oauth.logout(providerID, profileId);
+                    if (err) {
+                        flash('登出失败：' + err, true);
+                    } else {
+                        loginError = '';
+                        loginFormOpen = false;
+                        flash('已登出控制台');
+                    }
+                    await refreshStatus();
+                    // 登出后旧额度快照立即作废（重查会落成「没有 OAuth 登录凭据」）
+                    void refreshSavedUsage(profileId);
+                } finally {
+                    logoutBtn.disabled = false;
+                }
+            },
+        });
+        actions.append(refreshBtn, toggleBtn, logoutBtn);
+        infoRow.append(identity, actions);
+        top.appendChild(infoRow);
+
+        const alertSlot = node('div', 'ai-usage-login-alert-slot');
+        const formWrap = node('div', 'ai-usage-login-form');
+        const userCtl = createInput({ placeholder: '控制台账号', spellcheck: false, autocomplete: 'username' });
+        const passSecret = secretInput('', '密码（仅用于本次登录）');
+        passSecret.input.autocomplete = 'current-password';
+
+        const rememberSwitch = switchWithLabel(true, '记住密码', (checked) => {
+            rememberHint.textContent = checked ? '密码本机加密存储' : '下次登录不保存密码';
+            if (lastStatus && lastStatus.loggedIn) {
+                flash(checked ? '下次登录会记住密码（本机加密保存，用于自动重登）' : '下次登录不再保存密码（已存的密码下次登录时清除）');
+            }
+        }, '默认开启。本机加密保存（与 API Key 同级），令牌失效时用它自动重登');
+
+        const formActions = node('div', 'ai-usage-login-form-actions');
+        const formBtnRight = node('div', 'ai-usage-login-form-btn-right');
+        const cancelFormBtn = Button({
+            label: '取消', size: 'sm',
+            onClick: () => {
+                loginFormOpen = false;
+                loginError = '';
+                paintFormVisibility();
+                paintAlerts();
+            },
+        });
+        const loginBtn = Button({
+            label: '登录', size: 'sm', variant: 'primary', className: 'ai-usage-login-submit',
+            onClick: async () => {
+                if (!oauth) return;
+                const user = userCtl.control.value.trim();
+                const pass = passSecret.input.value;
+                if (!user || !pass) {
+                    loginError = '请填写控制台账号和密码';
+                    paintAlerts();
+                    paintFormVisibility();
+                    return;
+                }
+                loginBtn.disabled = true;
+                loginBtn.textContent = '登录中…';
+                try {
+                    const result = await oauth.login(providerID, profileId, user, pass, rememberSwitch.control.checked);
+                    if (result.ok) {
+                        passSecret.input.value = '';
+                        loginError = '';
+                        loginFormOpen = false;
+                        flash(rememberSwitch.control.checked
+                            ? 'OAuth 控制台登录成功（密码已本机加密保存，令牌失效会自动重登）'
+                            : 'OAuth 控制台登录成功（未保存密码，令牌失效需手动重登）');
+                        await refreshStatus();
+                        void runTest();
+                        // 已保存的配置已启用查询时，立即用新 token 覆盖旧错误快照
+                        void refreshSavedUsage(profileId);
+                    } else {
+                        loginError = result.error || '未知错误';
+                        paintAlerts();
+                        paintFormVisibility();
+                    }
+                } catch (e) {
+                    loginError = String((e as { message?: string } | null)?.message || e);
+                    paintAlerts();
+                    paintFormVisibility();
+                } finally {
+                    loginBtn.disabled = false;
+                    loginBtn.textContent = '登录';
+                }
+            },
+        });
+        formBtnRight.append(cancelFormBtn, loginBtn);
+        formActions.append(formBtnRight);
+        formWrap.append(grid2(field('控制台账号', userCtl.control), field('密码', passSecret.wrap)), formActions);
+        top.append(alertSlot, formWrap);
+
+        const foot = node('div', 'ai-usage-login-foot');
+        const footHint = node('span', 'ai-usage-login-foot-hint');
+        const rememberHint = node('span', '', '密码本机加密存储');
+        footHint.append(iconSpan('lock', 12), rememberHint);
+        foot.append(rememberSwitch.wrap, footHint);
+        card.append(top, foot);
+
+        function paintAlerts(): void {
+            alertSlot.replaceChildren();
+            if (loginError) {
+                alertSlot.appendChild(alertRow('登录失败：' + loginError, 'error'));
+            } else if (lastStatus && !lastStatus.loggedIn && lastStatus.autoLoginBlocked) {
+                alertSlot.appendChild(alertRow('已连续 ' + (lastStatus.autoLoginFailures || 0) + ' 次自动重登失败，请手动登录一次恢复。', 'warn'));
+            }
+            alertSlot.hidden = alertSlot.childNodes.length === 0;
+        }
+
+        function paintFormVisibility(): void {
+            const loggedIn = !!(lastStatus && lastStatus.loggedIn);
+            const showForm = !!oauth && (!loggedIn || loginFormOpen);
+            formWrap.hidden = !showForm;
+            cancelFormBtn.hidden = !loggedIn;
+            toggleBtn.hidden = !loggedIn;
+            logoutBtn.hidden = !loggedIn;
+            toggleBtn.textContent = loginFormOpen ? '收起' : '切换账号';
+        }
+
+        function paintStatus(): void {
+            badgeSlot.replaceChildren();
+            avatarDot.className = 'ai-usage-avatar-dot';
+            if (!oauth) {
+                avatarDot.classList.add('is-off');
+                titleText.textContent = '不支持控制台登录';
+                subText.textContent = '当前版本缺少 OAuth 后端绑定';
+                rememberHint.textContent = '';
+            } else {
+                const status = lastStatus;
+                rememberHint.textContent = rememberSwitch.control.checked ? '密码本机加密存储' : '下次登录不保存密码';
+                if (!status) {
+                    avatarDot.classList.add('is-off');
+                    titleText.textContent = '正在读取登录状态…';
+                    subText.textContent = '';
+                } else if (status.error) {
+                    avatarDot.classList.add('is-warn');
+                    titleText.textContent = '登录状态读取失败';
+                    subText.textContent = status.error;
+                    badgeSlot.appendChild(tagEl('状态异常', 'warn'));
+                } else if (status.loggedIn) {
+                    titleText.textContent = status.username || '已登录';
+                    if (status.canRenew) {
+                        subText.textContent = '已连接 ' + providerLabel + ' 控制台';
+                        badgeSlot.appendChild(tagEl('自动续期', 'green'));
+                    } else if (status.expiresAt) {
+                        subText.textContent = '令牌至 ' + new Date(status.expiresAt * 1000).toLocaleString() + '，到期需重登';
+                        badgeSlot.appendChild(tagEl('无续期凭据', 'warn'));
+                    } else {
+                        subText.textContent = '已连接 ' + providerLabel + ' 控制台';
+                        badgeSlot.appendChild(tagEl('已登录', 'green'));
+                    }
+                } else if (status.autoLoginBlocked) {
+                    avatarDot.classList.add('is-warn');
+                    titleText.textContent = '自动重登已暂停';
+                    subText.textContent = '密码已保留，手动登录一次即可恢复';
+                    badgeSlot.appendChild(tagEl('重登受阻', 'warn'));
+                } else {
+                    avatarDot.classList.add('is-off');
+                    titleText.textContent = '未登录控制台';
+                    subText.textContent = status.rememberPassword ? '令牌失效，将用已存密码自动重登' : '登录控制台账号后自动查询套餐额度';
+                    badgeSlot.appendChild(tagEl('未登录', 'neutral'));
+                }
+            }
+            paintFormVisibility();
+            paintAlerts();
+        }
+
+        const refreshStatus = async (): Promise<OAuthStatus | null> => {
+            if (!oauth) { paintStatus(); return null; }
+            try {
+                const status = await oauth.status(providerID, profileId);
+                lastStatus = status;
+                rememberSwitch.control.checked = typeof status.rememberPassword === 'boolean' ? status.rememberPassword : true;
+                if (syncProxyInPane) syncProxyInPane(!!status.useProxy);
+                paintStatus();
+                return status;
+            } catch (e) {
+                lastStatus = { error: String((e as { message?: string } | null)?.message || e) };
+                paintStatus();
+                return null;
+            }
+        };
+        refreshOAuthStatus = refreshStatus;
+        paintStatus();
+        void refreshStatus();
+        return card;
     }
 
-    // 当前模板应显示的脚本文本（预设展示原脚本，便于照抄成自定义）。
+    function buildProxyFold(): HTMLElement | null {
+        const oauth = extras.oauth;
+        if (!oauth || typeof oauth.setProxy !== 'function') return null;
+        const details = document.createElement('details');
+        details.className = 'ai-usage-card ai-usage-fold';
+        const summary = document.createElement('summary');
+        summary.className = 'ai-usage-fold-summary';
+        const right = node('span', 'ai-usage-fold-summary-right');
+        const stateText = node('span', 'ai-usage-fold-state', '直连（推荐）');
+        right.append(stateText, iconSpan('chevron-right', 14, 'ai-usage-fold-chev'));
+        summary.append(node('span', 'ai-usage-fold-title', '网络与高级选项'), right);
+
+        const body = node('div', 'ai-usage-fold-body');
+        const proxySwitch = switchWithLabel(false, '走系统代理', async (useProxy) => {
+            proxySwitch.control.disabled = true;
+            try {
+                const err = await oauth.setProxy!(state!.draft.planProvider, state!.profileId, useProxy);
+                if (err) {
+                    flash('代理设置失败：' + err, true);
+                    proxySwitch.control.checked = !useProxy;
+                } else {
+                    stateText.textContent = useProxy ? '系统代理' : '直连（推荐）';
+                    proxyWarn.hidden = !useProxy;
+                    flash(useProxy ? '已开启系统代理（企业内网等场景）' : '已关闭系统代理，直连（推荐）');
+                }
+            } finally {
+                proxySwitch.control.disabled = false;
+            }
+        }, '默认直连；仅企业内网等必须走代理的场景手动开启');
+        const proxyRow = node('div', 'ai-usage-row-between');
+        proxyRow.append(proxySwitch.wrap, infoBadge('默认直连；仅企业内网等必须走代理的场景手动开启'));
+        const proxyWarn = alertRow('开启后走系统代理出口，出口 IP 变动可能触发平台风控吊销 token。', 'warn');
+        proxyWarn.hidden = true;
+        body.append(proxyRow, proxyWarn);
+        details.append(summary, body);
+
+        syncProxyInPane = (useProxy: boolean) => {
+            proxySwitch.control.checked = useProxy;
+            stateText.textContent = useProxy ? '系统代理' : '直连（推荐）';
+            proxyWarn.hidden = !useProxy;
+        };
+        return details;
+    }
+
+    // ===== 额度预览卡（测试结果直接内联展示在内容区） =====
+    function buildQuotaCard(): HTMLElement {
+        const countTag = node('span', 'ai-usage-tag ai-usage-tag-neutral');
+        countTag.hidden = true;
+        quotaCountNode = countTag;
+        const metaText = node('span', 'ai-usage-quota-meta');
+        quotaMetaNode = metaText;
+        const refreshBtn = Button({
+            label: '刷新', size: 'sm', appearance: 'plain', className: 'ai-usage-link-btn',
+            onClick: () => { void runTest(); },
+        });
+        const card = cardBox('额度预览', [countTag, metaText, refreshBtn]);
+        card.body.className = 'ai-usage-quota-body';
+        quotaBodyNode = card.body;
+        renderQuotaBody();
+        return card.box;
+    }
+
+    function itemLeftPct(item: UsageItem): number | null {
+        if (Number.isFinite(item.total) && Number(item.total) > 0 && Number.isFinite(item.remaining)) {
+            return Math.min(100, Math.max(0, Number(item.remaining) / Number(item.total) * 100));
+        }
+        if (item.unit === '%' && Number.isFinite(item.used)) {
+            return Math.min(100, Math.max(0, 100 - Number(item.used)));
+        }
+        return null;
+    }
+
+    function renderQuotaBody(): void {
+        if (!quotaBodyNode) return;
+        const body = quotaBodyNode;
+        body.replaceChildren();
+        if (quotaCountNode) {
+            const count = testSnapshot && testSnapshot.state !== 'error' ? testSnapshot.items.length : 0;
+            quotaCountNode.hidden = count === 0;
+            quotaCountNode.textContent = count + ' 项';
+        }
+        if (quotaMetaNode) {
+            quotaMetaNode.textContent = lastTestAt && !testing ? formatUsageAge(lastTestAt, Date.now()) : '';
+        }
+        if (testing) {
+            const loading = node('div', 'ai-usage-quota-empty');
+            loading.append(iconSpan('loader', 14), node('span', '', '正在请求额度接口…'));
+            body.appendChild(loading);
+            return;
+        }
+        if (!testSnapshot) {
+            const empty = node('div', 'ai-usage-quota-empty');
+            empty.append(iconSpan('chart', 14), node('span', '', '尚未查询额度，测试后在这里预览结果'));
+            body.appendChild(empty);
+            return;
+        }
+        if (testSnapshot.state === 'error') {
+            const reloginBtn = state && state.draft.template === 'oauth'
+                ? Button({
+                    label: '去登录', size: 'sm', className: 'ai-usage-alert-btn',
+                    onClick: () => {
+                        loginFormOpen = true;
+                        loginError = '';
+                        renderPane(false);
+                    },
+                })
+                : undefined;
+            body.appendChild(alertRow('测试失败：' + (testSnapshot.error || '未知错误'), 'error', reloginBtn));
+            return;
+        }
+        if (!testSnapshot.items.length) {
+            body.appendChild(node('div', 'ai-usage-quota-empty', '查询成功，但没有返回可展示的额度条目'));
+            return;
+        }
+        const grid = node('div', 'ai-usage-quota-grid');
+        for (const item of testSnapshot.items.slice(0, 6)) {
+            grid.appendChild(buildQuotaItemCard(item));
+        }
+        body.appendChild(grid);
+        if (testSnapshot.items.length > 6) {
+            body.appendChild(node('div', 'ai-usage-quota-more', '另有 ' + (testSnapshot.items.length - 6) + ' 项额度未在此展开，启用后可在账号卡片查看'));
+        }
+    }
+
+    function buildQuotaItemCard(item: UsageItem): HTMLElement {
+        const box = node('div', 'ai-usage-quota-item');
+        const topRow = node('div', 'ai-usage-quota-item-top');
+        topRow.appendChild(node('span', 'ai-usage-quota-label', String(item.planName || item.label || '额度')));
+        box.appendChild(topRow);
+
+        if (item.isValid === false) {
+            topRow.appendChild(node('span', 'ai-usage-quota-invalid', item.invalidMessage || '已失效'));
+            return box;
+        }
+
+        const pct = itemLeftPct(item);
+        const tone = usageTone(item);
+        const mainValue = item.label && item.value
+            ? String(item.label) + ' ' + String(item.value)
+            : usageItemText(item);
+        if (pct != null) {
+            const rightVal = node('div', 'ai-usage-quota-val-group');
+            rightVal.append(node('span', 'ai-usage-quota-value is-' + tone, Math.round(pct) + '%'), node('span', 'ai-usage-quota-unit', '可用'));
+            topRow.appendChild(rightVal);
+        } else {
+            topRow.appendChild(node('span', 'ai-usage-quota-value-plain', mainValue));
+        }
+
+        if (pct != null) {
+            const track = node('div', 'ai-usage-bar-track');
+            const fill = node('div', 'ai-usage-bar-fill is-' + tone);
+            fill.style.width = pct.toFixed(1) + '%';
+            track.appendChild(fill);
+            box.appendChild(track);
+        }
+
+        const bottom = node('div', 'ai-usage-quota-bottom');
+        const usedText = pct != null
+            ? (item.unit === '%' && Number.isFinite(item.used)
+                ? '已用 ' + formatUsageAmount(item.used, '%')
+                : mainValue)
+            : (item.extra ? String(item.extra) : '');
+        if (usedText) bottom.appendChild(node('span', 'ai-usage-quota-bottom-text', usedText));
+        const cd = formatUsageCountdown(item.resetAt);
+        if (cd) bottom.appendChild(node('span', 'ai-usage-quota-cd', cd + ' 后重置'));
+        if (bottom.childNodes.length) box.appendChild(bottom);
+        return box;
+    }
+
+    // ===== 查询节奏卡（一行收纳：自动查询胶囊 + 超时步进） =====
+    function buildRhythmCard(): HTMLElement {
+        const draft = state!.draft;
+        const box = node('div', 'ai-usage-card ai-usage-rhythm-card');
+        const left = node('div', 'ai-usage-rhythm-left');
+        const labelWrap = node('span', 'ai-usage-rhythm-label');
+        labelWrap.append(iconSpan('clock', 14), node('span', '', '自动查询'));
+        const group = node('div', 'ai-usage-chip-track');
+        const cur = Math.max(0, Math.round(Number(draft.autoIntervalMin) || 0));
+        const options = INTERVAL_PRESETS.some((o) => o.value === cur)
+            ? INTERVAL_PRESETS
+            : [...INTERVAL_PRESETS, { value: cur, label: cur + ' 分钟' }];
+        const paintChips = () => {
+            const active = Math.max(0, Math.round(Number(state!.draft.autoIntervalMin) || 0));
+            group.querySelectorAll<HTMLButtonElement>('.ai-usage-chip').forEach((b) => {
+                const on = Number(b.dataset.val) === active;
+                b.classList.toggle('on', on);
+                b.setAttribute('aria-pressed', String(on));
+            });
+        };
+        for (const opt of options) {
+            const chip = chipButton(opt.label, opt.value === cur, () => {
+                state!.draft.autoIntervalMin = opt.value;
+                paintChips();
+            });
+            chip.dataset.val = String(opt.value);
+            group.appendChild(chip);
+        }
+        left.append(labelWrap, group);
+
+        const right = node('div', 'ai-usage-rhythm-right');
+        right.appendChild(node('span', 'ai-usage-rhythm-label-text', '超时'));
+        const { element, control } = createNumber({
+            value: draft.timeoutSec,
+            min: 5,
+            max: 60,
+            step: 5,
+            className: 'ai-usage-timeout-number',
+            onInput: () => { state!.draft.timeoutSec = Number(control.value) || 10; },
+        });
+        right.append(element, node('span', 'ai-usage-rhythm-label-text', '秒'));
+        box.append(left, right);
+        return box;
+    }
+
+    // ===== 自定义脚本卡 =====
+    function buildCustomScriptCard(): HTMLElement {
+        const draft = state!.draft;
+        const sandboxTag = node('span', 'ai-usage-script-tag');
+        sandboxTag.dataset.tip = 'extractor 在隔离 Worker 沙箱执行，无网络与宿主 API';
+        sandboxTag.append(iconSpan('info', 12), document.createTextNode('隔离沙箱'));
+        const card = cardBox('提取器代码', [sandboxTag]);
+        const toolbar = card.box.querySelector('.ai-usage-card-head-right') as HTMLElement;
+        for (const variable of CUSTOM_SCRIPT_VARS) {
+            const chip = chipButton(variable, false, () => insertVar(variable));
+            chip.classList.add('ai-usage-var-chip');
+            toolbar.appendChild(chip);
+        }
+        const { control } = createTextarea({
+            rows: 8,
+            value: draftScriptOf(draft),
+            spellcheck: false,
+            className: 'dlg-input ai-settings-textarea ai-usage-script',
+            placeholder: '({ request: {...}, extractor: function (response) {...} })',
+            onInput: (event: Event) => { state!.draft.code = (event.target as HTMLTextAreaElement).value; },
+        });
+        function insertVar(variable: string): void {
+            const start = control.selectionStart != null ? control.selectionStart : control.value.length;
+            const end = control.selectionEnd != null ? control.selectionEnd : start;
+            control.value = control.value.slice(0, start) + variable + control.value.slice(end);
+            state!.draft.code = control.value;
+            control.focus();
+            control.setSelectionRange(start + variable.length, start + variable.length);
+        }
+
+        card.body.appendChild(control);
+
+        const help = document.createElement('details');
+        help.className = 'ai-usage-help-fold';
+        const summary = document.createElement('summary');
+        summary.append(node('span', 'ai-usage-help-title', '脚本编写说明'), iconSpan('chevron-right', 14, 'ai-usage-fold-chev'));
+        help.appendChild(summary);
+        const helpBody = node('div', 'ai-usage-help-body');
+        for (const line of USAGE_SCRIPT_HELP) helpBody.appendChild(node('div', 'ai-usage-help-line', line));
+        help.appendChild(helpBody);
+        card.body.appendChild(help);
+        return card.box;
+    }
+
     function draftScriptOf(draft: UsageDraft): string {
         if (draft.template === 'official') return '';
         if (draft.template === 'custom') return draft.code || '';
         return usageTemplatePresetCode(draft.template as string, draft.planProvider as string) || draft.code || '';
     }
 
-    function renderStatus(statusNode: HTMLElement, snapshot: TestSnapshot | null | undefined): void {
-        statusNode.innerHTML = '';
-        statusNode.classList.remove('hidden');
-        if (!snapshot) return;
-        if (snapshot.state === 'error') {
-            statusNode.appendChild(dialogNode('div', 'ai-usage-test error', '测试失败：' + (snapshot.error || '未知错误')));
-            return;
-        }
-        const ok = dialogNode('div', 'ai-usage-test ok', '测试成功');
-        statusNode.appendChild(ok);
-        for (const item of snapshot.items.slice(0, 6)) {
-            const text = item.isValid === false
-                ? (item.invalidMessage || '已失效')
-                : [item.planName, item.label && item.value ? item.label + ' ' + item.value : null,
-                    Number.isFinite(item.remaining) ? '余额 ' + item.remaining + (item.unit ? ' ' + item.unit : '') : null,
-                    Number.isFinite(item.used) ? '已用 ' + item.used + (item.unit ? ' ' + item.unit : '') : null,
-                    item.extra]
-                    .filter(Boolean).join(' · ');
-            statusNode.appendChild(dialogNode('div', 'ai-usage-test-row', text || '（空条目）'));
-        }
-    }
-
-// ===== OAuth 登录框与模板字段（buildOAuthLoginBox / buildTemplateFields） =====
-    // OAuth 登录框：provider 选择后显示登录状态 + 用户名/密码 + 登录/登出。
-    // 密码只在点登录时经绑定传给 Go 引擎（JWE 加密后发），不进配置、不落盘。
-    // accountId 是账号维度（profile.id）：同 provider 的多个账号各登录各的。
-    function buildOAuthLoginBox(providerID: unknown, accountId: unknown): HTMLElement {
-        const box = section('控制台登录');
-        const oauth = extras.oauth;
-        if (!oauth) {
-            box.appendChild(dialogNode('div', 'ai-usage-hint', '当前版本不支持 OAuth 登录（后端绑定缺失）'));
-            return box;
-        }
-        const statusLine = dialogNode('div', 'ai-usage-hint', '读取登录状态…');
-        box.appendChild(statusLine);
-        let lastStatus: OAuthStatus | null = null;
-        const refreshStatus = async () => {
-            try {
-                const status = await oauth.status(providerID, accountId);
-                lastStatus = status;
-                statusLine.textContent = status.error
-                    ? '状态读取失败：' + status.error
-                    : (status.loggedIn
-                        ? '已登录' + (status.username ? '（' + status.username + '）' : '') +
-                          (status.canRenew
-                            ? ' · 到期自动续期，无需重新登录'
-                            : status.expiresAt
-                                ? ' · 当前令牌至 ' + new Date(status.expiresAt * 1000).toLocaleString() + '（无续期凭据，到期需重登）'
-                                : '')
-                        : (status.rememberPassword
-                            ? (status.autoLoginBlocked
-                                ? '未登录——已连续 ' + (status.autoLoginFailures || 0) + ' 次自动重登失败，请手动登录（密码已保留）'
-                                : '未登录——令牌失效，将用已保存的密码自动重登')
-                            : '未登录——填账号密码点「登录」'));
-                syncProxySwitch();
-                syncRememberSwitch();
-                return status;
-            } catch (e) {
-                statusLine.textContent = '状态读取失败：' + String((e as {message?: string} | null)?.message || e);
-                lastStatus = null;
-                return null;
-            }
-        };
-        // 代理开关：默认直连（SenseCore 是国内服务，走代理改出口 IP 会被判凭据盗用吊销 token）。
-        // 企业内网等必须走代理的场景手动开启；未登录时也可切，下次登录生效。
-        let proxySwitch: {element: HTMLElement; control: HTMLInputElement} | null = null;
-        if (typeof oauth.setProxy === 'function') {
-            proxySwitch = createSwitch({
-                checked: false, // 初始态由 refreshStatus 按服务端值回填
-                onChange: async () => {
-                    const useProxy = proxySwitch!.control.checked;
-                    proxySwitch!.control.disabled = true;
-                    try {
-                        const err = await oauth.setProxy!(providerID, accountId, useProxy);
-                        if (err) {
-                            flash('代理设置失败：' + err);
-                            proxySwitch!.control.checked = !useProxy; // 回滚
-                        } else {
-                            flash(useProxy
-                                ? '已开启系统代理（企业内网等场景）'
-                                : '已关闭系统代理，直连（推荐）');
-                        }
-                    } finally {
-                        proxySwitch!.control.disabled = false;
-                    }
-                },
-            });
-            const proxyRow = fieldRow('走系统代理', proxySwitch.element);
-            proxyRow.appendChild(dialogNode('div', 'ai-usage-hint',
-                '默认直连。开启后走系统代理（Clash 等），仅企业内网等必须走代理的场景需要。'));
-            box.appendChild(proxyRow);
-        }
-        const syncProxySwitch = () => {
-            if (proxySwitch) proxySwitch.control.checked = !!(lastStatus && lastStatus.useProxy);
-        };
-        // 记住密码：默认开（作者 2026-12-23 拍板）。存下的密码与 API key 同一安全等级——
-        // 都在 DPAPI 加密、绑定当前用户与本机的凭据文件里。作用是 refresh token 被判失效后
-        // 自动重登，而不是每次失效都让用户手填。
-        const rememberSwitch = createSwitch({
-            checked: true, // 初始态由 refreshStatus 按服务端值回填
-            onChange: () => {
-                // 只影响「下一次登录」是否存密码；已存的密码要等下次登录或登出才变。
-                if (!lastStatus || !lastStatus.loggedIn) return;
-                flash(rememberSwitch.control.checked
-                    ? '下次登录会记住密码（本机加密保存，用于令牌失效后自动重登）'
-                    : '下次登录不再保存密码（已保存的密码在下次登录时清除）');
-            },
-        });
-        const rememberRow = fieldRow('记住密码', rememberSwitch.element);
-        rememberRow.appendChild(dialogNode('div', 'ai-usage-hint',
-            '本机 DPAPI 加密保存，与 API Key 同级。令牌失效时用它自动重登，免去每次手填。'));
-        box.appendChild(rememberRow);
-        const syncRememberSwitch = () => {
-            // 未登录且没存过密码时保持默认开（首次登录即生效）
-            if (lastStatus && typeof lastStatus.rememberPassword === 'boolean') {
-                rememberSwitch.control.checked = lastStatus.rememberPassword;
-            }
-        };
-        const userCtl = createInput({placeholder: '控制台账号', spellcheck: false, autocomplete: 'username'});
-        const passCtl = createInput({type: 'password', placeholder: '密码（只用于本次登录）', autocomplete: 'current-password'});
-        box.appendChild(fieldRow('账号', userCtl.control));
-        box.appendChild(fieldRow('密码', passCtl.control));
-        const loginBtn = dialogButton('登录', 'dlg-btn', async () => {
-            loginBtn.disabled = true;
-            loginBtn.textContent = '登录中…';
-            try {
-                const remember = rememberSwitch.control.checked;
-                const result = await oauth.login(providerID, accountId, userCtl.control.value, passCtl.control.value, remember);
-                statusLine.textContent = result.ok
-                    ? '登录成功' + (result.username ? '（' + result.username + '）' : '')
-                    : '登录失败：' + (result.error || '未知错误');
-                if (result.ok) {
-                    passCtl.control.value = ''; // 成功后清掉密码框
-                    flash(remember
-                        ? 'OAuth 控制台登录成功（密码已本机加密保存，令牌失效会自动重登）'
-                        : 'OAuth 控制台登录成功（未保存密码，令牌失效需手动重登）');
-                }
-            } finally {
-                loginBtn.disabled = false;
-                loginBtn.textContent = '登录';
-            }
-        });
-        const logoutBtn = dialogButton('登出', 'dlg-btn', async () => {
-            const err = await oauth.logout(providerID, accountId);
-            statusLine.textContent = err ? '登出失败：' + err : '已登出';
-        });
-        const refreshBtn = dialogButton('刷新状态', 'dlg-btn', () => refreshStatus());
-        const row = dialogNode('div', 'ai-usage-secret');
-        row.append(loginBtn, logoutBtn, refreshBtn);
-        box.appendChild(row);
-        refreshOAuthStatus = refreshStatus;
-        refreshStatus(); // 打开时异步读状态（不阻塞 UI 构建）
-        return box;
-    }
-
-    // 模板字段区（切模板 / 套餐时整块重建）。
-    function buildTemplateFields(): {fields: HTMLElement, scriptBox?: HTMLElement} {
+    // ===== 右侧内容区装配（只重建 pane 内部，绝不动外壳） =====
+    function buildCredentialFields(): HTMLElement {
         const draft = state!.draft;
-        const box = section('凭证与字段');
-        if (draft.template === 'official') {
-            box.appendChild(dialogNode('div', 'ai-usage-hint',
-                '使用内置官方查询（DeepSeek / OpenRouter / SiliconFlow），按账号 Base URL 的域名匹配；' +
-                '其他服务商请选脚本模板。'));
-            return {fields: box};
-        }
-        if (draft.template === 'plan') {
-            box.appendChild(dialogNode('div', 'ai-usage-hint', '自动使用账号的 API Key 和 Base URL 查询套餐额度'));
-            box.appendChild(chipsRow(
-                USAGE_PLAN_PRESETS.map((item) => ({value: item.id, label: item.label})),
-                draft.planProvider,
-                (value) => {
-                    state!.draft.planProvider = value;
-                    openDialog(); // 重建字段区（plan 专属 extraFields 跟着套餐走）
-                },
-            ));
-        }
-        if (draft.template === 'oauth') {
-            box.appendChild(dialogNode('div', 'ai-usage-hint',
-                'OAuth 模板用控制台账号登录取 token（不是 API Key）；登录后自动续期，额度随预设脚本解析。'));
-            box.appendChild(chipsRow(
-                USAGE_OAUTH_PROVIDERS.map((item) => ({value: item.id, label: item.label})),
-                draft.planProvider,
-                (value) => {
-                    state!.draft.planProvider = value;
-                    openDialog(); // 重建字段区（登录状态按 provider 重新读）
-                },
-            ));
-            box.appendChild(buildOAuthLoginBox(draft.planProvider, state!.profileId));
-            // OAuth 模板不用账号的 apiKey / baseUrl，直接返回（不往下走通用覆盖字段）
-            return {fields: box};
-        }
         if (draft.template === 'newapi') {
-            for (const field of USAGE_NEWAPI_FIELDS) {
-                const {control} = createInput({
-                    value: String(draft.extraFields[field.key] || ''),
-                    placeholder: field.placeholder,
-                    spellcheck: false,
-                    onInput: (event: Event) => {
-                        state!.draft.extraFields[field.key] = (event.target as HTMLInputElement).value;
-                    },
-                });
-                box.appendChild(fieldRow(field.label, control));
-            }
-        }
-        if (draft.template === 'plan' && draft.planProvider === 'zhipu_team') {
-            for (const field of USAGE_PLAN_FIELDS.zhipu_team) {
-                const {control} = createInput({
-                    value: String(draft.extraFields[field.key] || ''),
-                    placeholder: field.placeholder,
-                    spellcheck: false,
-                    onInput: (event: Event) => {
-                        state!.draft.extraFields[field.key] = (event.target as HTMLInputElement).value;
-                    },
-                });
-                box.appendChild(fieldRow(field.label, control));
-            }
-        }
-        // 通用 / NewAPI / Sub2API / Token Plan / 自定义：凭证覆盖（留空用账号的）
-        if (draft.template !== 'newapi' && draft.template !== 'oauth') {
-            box.appendChild(fieldRow('API Key（可选）',
-                secretInput(draft.apiKey, '留空则使用账号的 API Key', (value) => {
-                    state!.draft.apiKey = value;
-                })));
-        }
-        if (draft.template !== 'plan' && draft.template !== 'oauth' || draft.template === 'plan' && (draft.planProvider === 'kimi' || draft.planProvider === 'zenmux')) {
-            const {control} = createInput({
+            const card = cardBox('接入凭证');
+            card.body.appendChild(buildExtraFieldsRows(USAGE_NEWAPI_FIELDS));
+            const { control } = createInput({
                 value: draft.baseUrl,
                 placeholder: '留空则使用账号的 Base URL',
                 spellcheck: false,
-                onInput: (event: Event) => {
-                    state!.draft.baseUrl = (event.target as HTMLInputElement).value;
-                },
+                onInput: (event: Event) => { draft.baseUrl = (event.target as HTMLInputElement).value; },
             });
-            box.appendChild(fieldRow('请求地址（可选）', control));
+            card.body.appendChild(field('请求地址（可选）', control));
+            return card.box;
         }
-        if (draft.template === 'custom') {
-            const scriptBox = section('提取器代码');
-            scriptBox.appendChild(fieldRow('', scriptTextarea(draftScriptOf(draft)),
-                '返回对象需包含剩余额度等字段（extractor 在隔离沙箱执行，无网络与宿主 API）'));
-            const help = dialogNode('details', 'ai-usage-help');
-            help.appendChild(dialogNode('summary', '', '脚本编写说明'));
-            for (const line of USAGE_SCRIPT_HELP) {
-                help.appendChild(dialogNode('div', 'ai-usage-help-line', line));
-            }
-            scriptBox.appendChild(help);
-            return {fields: box, scriptBox};
-        }
-        return {fields: box};
-    }
-// ===== 对话框装配与打开（buildDialogNodes / openDialog / openUsageConfigDialog） =====
-    function buildDialogNodes(): {body: HTMLElement, footer: HTMLButtonElement[]} {
-        const draft = state!.draft;
-        const profile = getConfig().profiles.find((item) => item.id === state!.profileId);
-        const body = dialogNode('div', 'ai-usage-dialog-body');
-
-        const enableSection = section('');
-        const {element: switchEl, control: enableControl} = createSwitch({
-            checked: draft.enabled,
-            onChange: (event: Event) => {
-                state!.draft.enabled = (event.target as HTMLInputElement).checked;
-            },
-        });
-        const enableRow = dialogNode('div', 'ai-usage-enable-row');
-        enableRow.append(dialogNode('span', 'ai-usage-enable-label', '启用用量查询'), switchEl);
-        enableSection.appendChild(enableRow);
-        enableControl.checked = !!draft.enabled;
-        body.appendChild(enableSection);
-
-        const templateSection = section('预设模板');
-        templateSection.appendChild(chipsRow(
-            USAGE_TEMPLATE_KEYS.map((key) => ({value: key, label: (USAGE_TEMPLATE_LABELS as Record<string, string>)[key]})),
-            draft.template,
-            (value) => {
-                // 切模板不清 draft.code：预设模板运行时走预设表（code 只在 custom 用），
-                // 清空会让「custom → 其他 → custom」丢掉已写脚本
-                state!.draft.template = value;
-                openDialog();
-            },
-        ));
-        body.appendChild(templateSection);
-
-        const statusNode = dialogNode('div', 'ai-usage-testbox hidden');
-        const templateFields = buildTemplateFields();
-        if (templateFields.fields) body.appendChild(templateFields.fields);
-        if (templateFields.scriptBox) body.appendChild(templateFields.scriptBox);
-
-        const timing = section('查询节奏');
-        timing.appendChild(fieldRow('超时时间（秒）',
-            numberInput(draft.timeoutSec, 5, 60, (value) => {
-                state!.draft.timeoutSec = Number(value) || 10;
-            })));
-        timing.appendChild(fieldRow('自动查询间隔（分钟，0 表示不自动查询）',
-            numberInput(draft.autoIntervalMin, 0, 1440, (value) => {
-                state!.draft.autoIntervalMin = Number(value) || 0;
-            })));
-        body.appendChild(timing);
-        body.appendChild(statusNode);
-
-        const testBtn = dialogButton('测试脚本', 'dlg-btn', async () => {
-            testBtn.disabled = true;
-            testBtn.textContent = '测试中…';
-            try {
-                const snapshot = await extras.testUsageConfig(profile, state!.draft) as TestSnapshot | null | undefined;
-                renderStatus(statusNode, snapshot);
-                // 失败可能是登录已失效（token 端点 invalid_grant）：后端会清掉失效凭据，
-                // 重读状态让「控制台登录」一行如实显示未登录，而不是继续显示「到期自动续期」。
-                if (snapshot && snapshot.state === 'error' && refreshOAuthStatus) void refreshOAuthStatus();
-            } finally {
-                testBtn.disabled = false;
-                testBtn.textContent = '测试脚本';
-            }
-        });
-        const cancelBtn = dialogButton('取消', 'dlg-btn', () => {
-            state = null;
-            clearChoiceControls();
-            closeAIDialog();
-        });
-        const saveBtn = dialogButton('保存配置', 'dlg-btn primary', () => {
-            const target = getConfig().profiles.find((item) => item.id === state!.profileId);
-            if (!target) {
-                flash('账号不存在，配置未保存', true);
-                return;
-            }
-            target.usage = normalizeUsageConfig(state!.draft);
-            saveAIConfig();
-            state = null;
-            clearChoiceControls();
-            closeAIDialog();
-            extras.refreshSettingsPane();
-            extras.renderModelList();
-            // 外显开关 / 启用状态变了：立即刷新 composer 胶囊
-            if (typeof extras.onUsageQuotaUpdated === 'function') extras.onUsageQuotaUpdated();
-            flash((target.usage as UsageDraft).enabled
-                ? '已启用「' + (target.name || '账号') + '」的用量查询'
-                : '已保存「' + (target.name || '账号') + '」的用量配置（未启用）');
-        });
-
-        return {body, footer: [testBtn, cancelBtn, saveBtn]};
+        const card = cardBox(draft.template === 'sub2api' ? 'Sub2API 凭证' : '凭证覆盖');
+        card.body.appendChild(node('div', 'ai-usage-card-desc', '留空自动复用当前账号的凭证与请求地址'));
+        card.body.appendChild(buildCredentialOverrides(true));
+        return card.box;
     }
 
-    function openDialog(): void {
-        if (!state) return;
-        clearChoiceControls();
+    function renderPane(resetScroll: boolean): void {
+        if (!paneNode || !state) return;
         refreshOAuthStatus = null;
-        const profile = getConfig().profiles.find((item) => item.id === state!.profileId);
-        if (!profile) return;
-        const nodes = buildDialogNodes();
-        openAIDialog('配置用量查询 · ' + (profile.name || '未命名账号'), [nodes.body], nodes.footer, {top: true, wide: true});
+        syncProxyInPane = null;
+        const tpl = String(state.draft.template || 'official');
+        const stack = node('div', 'ai-usage-pane-stack');
+        if (tpl === 'official') {
+            stack.appendChild(buildOfficialFields());
+        } else if (tpl === 'plan') {
+            stack.appendChild(buildPlanFields());
+        } else if (tpl === 'oauth') {
+            for (const part of buildOAuthTopFields()) stack.appendChild(part);
+        } else if (tpl === 'custom') {
+            const credFold = document.createElement('details');
+            credFold.className = 'ai-usage-card ai-usage-fold';
+            const summary = document.createElement('summary');
+            summary.className = 'ai-usage-fold-summary';
+            summary.append(node('span', 'ai-usage-fold-title', '凭证覆盖（可选，默认用账号的）'), iconSpan('chevron-right', 14, 'ai-usage-fold-chev'));
+            const body = node('div', 'ai-usage-fold-body');
+            body.appendChild(buildCredentialOverrides(true));
+            credFold.append(summary, body);
+            stack.appendChild(credFold);
+            stack.appendChild(buildCustomScriptCard());
+        } else {
+            stack.appendChild(buildCredentialFields());
+        }
+        stack.appendChild(buildQuotaCard());
+        stack.appendChild(buildRhythmCard());
+        if (tpl === 'oauth') {
+            const proxyFold = buildProxyFold();
+            if (proxyFold) stack.appendChild(proxyFold);
+        }
+        paneNode.replaceChildren(stack);
+        quotaBodyNode = stack.querySelector('.ai-usage-quota-body');
+        renderQuotaBody();
+        if (resetScroll) paneNode.scrollTop = 0;
     }
 
+    // ===== 测试连接 / 测试脚本与底部状态 =====
+    function testLabel(): string {
+        return state && state.draft.template === 'custom' ? '测试脚本' : '测试连接';
+    }
+
+    function renderTestControls(): void {
+        if (!testBtn) return;
+        testBtn.disabled = testing;
+        testBtn.textContent = testing ? '测试中…' : testLabel();
+        renderFootStatus();
+    }
+
+    function renderFootStatus(): void {
+        if (!footStatusNode) return;
+        footStatusNode.replaceChildren();
+        if (testing) {
+            footStatusNode.append(iconSpan('loader', 14), node('span', 'ai-usage-foot-muted', '正在请求接口…'));
+            return;
+        }
+        if (!testSnapshot) {
+            footStatusNode.appendChild(node('span', 'ai-usage-foot-hint', '保存前可先测试，确认能取到额度'));
+            return;
+        }
+        if (testSnapshot.state === 'error') {
+            const err = node('span', 'ai-usage-foot-error');
+            err.append(iconSpan('circle-x', 14), node('span', '', '测试失败'));
+            err.dataset.tip = testSnapshot.error || '';
+            footStatusNode.appendChild(err);
+            return;
+        }
+        const ok = node('span', 'ai-usage-foot-ok');
+        ok.append(iconSpan('circle-check', 14), node('span', '', '测试通过'));
+        footStatusNode.append(ok, node('span', 'ai-usage-foot-ms', '· ' + testDurationMs + ' ms'));
+    }
+
+    async function runTest(): Promise<void> {
+        if (!state || testing) return;
+        const currentState = state;
+        testing = true;
+        testSnapshot = null;
+        renderTestControls();
+        renderQuotaBody();
+        const startedAt = Date.now();
+        try {
+            const profile = getConfig().profiles.find((item) => item.id === currentState.profileId);
+            const snapshot = await extras.testUsageConfig(profile, currentState.draft) as TestSnapshot | null | undefined;
+            if (state !== currentState) return;
+            testDurationMs = Math.max(0, Date.now() - startedAt);
+            testSnapshot = snapshot && Array.isArray(snapshot.items)
+                ? snapshot
+                : { state: 'error', error: '测试未返回结果', items: [] };
+            if (testSnapshot.state !== 'error') lastTestAt = Date.now();
+        } catch (e) {
+            if (state !== currentState) return;
+            testSnapshot = { state: 'error', error: String((e as { message?: string } | null)?.message || e), items: [] };
+        } finally {
+            testing = false;
+        }
+        if (state !== currentState) return;
+        renderTestControls();
+        renderQuotaBody();
+        if (testSnapshot && testSnapshot.state === 'error' && refreshOAuthStatus) {
+            void refreshOAuthStatus();
+        }
+    }
+
+    // 登录 / 保存后强制重查该账号已启用的额度快照：composer 选择器与胶囊只 peek 缓存，
+    // 登录前落盘的凭据类失败（「没有 OAuth 登录凭据」）不会自己消失，必须主动覆盖。
+    async function refreshSavedUsage(profileId: string): Promise<void> {
+        if (typeof extras.refreshUsage !== 'function') return;
+        const saved = getConfig().profiles.find((item) => item.id === profileId);
+        const savedUsage = saved && saved.usage && typeof saved.usage === 'object' ? saved.usage as UsageDraft : null;
+        if (!savedUsage || savedUsage.enabled !== true) return;
+        try {
+            await extras.refreshUsage(profileId);
+        } catch {
+            // 忽略原因：重查失败会落成新的错误快照，随节流冷却 / 手动刷新再试
+        }
+        extras.refreshSettingsPane();
+        if (typeof extras.onUsageQuotaUpdated === 'function') extras.onUsageQuotaUpdated();
+    }
+
+    function closeDialog(): void {
+        state = null;
+        refreshOAuthStatus = null;
+        syncProxyInPane = null;
+        ctx.closeAIDialog();
+    }
+
+    function saveDraft(): void {
+        if (!state) return;
+        const target = getConfig().profiles.find((item) => item.id === state!.profileId);
+        if (!target) {
+            flash('账号不存在，配置未保存', true);
+            return;
+        }
+        target.usage = normalizeUsageConfig(state.draft);
+        saveAIConfig();
+        const enabled = !!(target.usage as UsageDraft).enabled;
+        const profileId = state.profileId;
+        closeDialog();
+        extras.refreshSettingsPane();
+        extras.renderModelList();
+        if (typeof extras.onUsageQuotaUpdated === 'function') extras.onUsageQuotaUpdated();
+        if (enabled) void refreshSavedUsage(profileId);
+        flash(enabled
+            ? '已启用「' + (target.name || '账号') + '」的用量查询'
+            : '已保存「' + (target.name || '账号') + '」的用量配置（未启用）');
+    }
+
+    // ===== 首次打开：装配固定尺寸外壳一次（切模板 / 套餐不再重开外壳） =====
     function openUsageConfigDialog(profileId: unknown): void {
         const profile = getConfig().profiles.find((item) => item.id === profileId);
         if (!profile) return;
-        state = {profileId: String(profileId), draft: normalizeUsageConfig(profile.usage) as UsageDraft};
-        if (!state!.draft.code && state!.draft.template === 'custom') {
-            // 自定义模板首开给一份通用底稿，可改可清
-            state!.draft.code = usageTemplatePresetCode('custom');
+        state = { profileId: String(profileId), draft: normalizeUsageConfig(profile.usage) as UsageDraft };
+        if (!state.draft.code && state.draft.template === 'custom') {
+            state.draft.code = usageTemplatePresetCode('custom');
         }
-        openDialog();
+        loginFormOpen = false;
+        loginError = '';
+        testing = false;
+        testSnapshot = null;
+        lastTestAt = 0;
+        testDurationMs = 0;
+        refreshOAuthStatus = null;
+        syncProxyInPane = null;
+
+        const bodyShell = node('div', 'ai-usage-shell');
+        bodyShell.appendChild(buildNav());
+        paneNode = node('div', 'ai-usage-pane');
+        bodyShell.appendChild(paneNode);
+
+        const footWrap = node('div', 'ai-usage-foot');
+        const footLeft = node('div', 'ai-usage-foot-left');
+        testBtn = ctx.dialogButton('测试连接', '', () => { void runTest(); });
+        footStatusNode = node('div', 'ai-usage-foot-status');
+        footStatusNode.setAttribute('aria-live', 'polite');
+        footLeft.append(testBtn, footStatusNode);
+
+        const footRight = node('div', 'ai-usage-foot-right');
+        const cancelBtn = ctx.dialogButton('取消', '', () => closeDialog());
+        const saveBtn = ctx.dialogButton('保存配置', 'primary', () => saveDraft());
+        footRight.append(cancelBtn, saveBtn);
+        footWrap.append(footLeft, footRight);
+
+        renderTestControls();
+        ctx.openAIDialog('用量查询', [bodyShell], [footWrap], {
+            top: true, wide: true, cardClass: 'ai-usage-dialog-card',
+        });
+
+        decorateHeader(profile, bodyShell, state.draft.enabled !== false);
+        renderPane(true);
     }
 
-    return {openUsageConfigDialog};
+    function decorateHeader(profile: UsageProfile, bodyShell: HTMLElement, enabledInit: boolean): void {
+        const doc = bodyShell.ownerDocument;
+        const head = bodyShell.closest('.ai-dialog-card')?.querySelector('.ai-dialog-head') || doc.querySelector('#ai-dialog .ai-dialog-head');
+        if (!head) return;
+        const titleEl = head.querySelector('#ai-dialog-title') || head.querySelector('span');
+        if (titleEl) {
+            const chip = node('span', 'ai-usage-acct-chip');
+            chip.setAttribute('data-ai-dialog-extra', '1');
+            chip.dataset.tip = '当前配置账号';
+            chip.append(node('span', 'ai-usage-acct-dot'), node('span', 'ai-usage-acct-name', profile.name || '未命名账号'));
+            titleEl.appendChild(chip);
+        }
+        const enableWrap = node('div', 'ai-usage-head-enable');
+        enableWrap.setAttribute('data-ai-dialog-extra', '1');
+        const swWrap = switchWithLabel(enabledInit, '启用', (checked) => {
+            if (state) state.draft.enabled = checked;
+        }, '启用用量查询');
+        swWrap.control.setAttribute('aria-label', '启用用量查询');
+        enableWrap.appendChild(swWrap.wrap);
+        const closeBtn = head.querySelector('#ai-dialog-close');
+        if (closeBtn) closeBtn.before(enableWrap);
+        else head.appendChild(enableWrap);
+    }
+
+    return { openUsageConfigDialog };
 }

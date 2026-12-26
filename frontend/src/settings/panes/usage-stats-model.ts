@@ -288,6 +288,30 @@ export function monthLabels(weeks: unknown) {
 
 // ---------- 趋势图与环形图 ----------
 
+// snapshotRangeDays 统计范围 → 窗口天数（today = 今日 1 天，7d = 7 天，其余按 30 天）。
+export function snapshotRangeDays(range: unknown): number {
+    if (range === 'today') return 1;
+    if (range === '7d') return 7;
+    return 30;
+}
+
+// snapshotRangeLabel 统计范围的展示文案（趋势标题、模型分布副标题共用）。
+export function snapshotRangeLabel(range: unknown): string {
+    if (range === 'today') return '今日';
+    if (range === '7d') return '近 7 日';
+    return '近 30 日';
+}
+
+// isUsageMissing 上游未回 usage 时记下来的事实行：四个 token 口径全为 0。
+// 这类行请求数/耗时/状态码仍真实有效，token 列展示「—」比误导性的 0 更清楚。
+export function isUsageMissing(row: UsageRow | null | undefined): boolean {
+    if (!row) return false;
+    return (Number(row.promptTokens) || 0) <= 0
+        && (Number(row.completionTokens) || 0) <= 0
+        && (Number(row.cachedTokens) || 0) <= 0
+        && (Number(row.cacheWriteTokens) || 0) <= 0;
+}
+
 // sliceDailyModels 取最近 days 个日桶（Go 返回的窗口可能更长）。
 export function sliceDailyModels(daily: unknown, days: unknown) {
     const rows = Array.isArray(daily) ? daily : [];
@@ -374,6 +398,7 @@ export interface SingleModelTotals {
     found: boolean;
     model: string;
     tokens: number;
+    estimatedTokens: number;
     inputTokens: number;
     outputTokens: number;
     requests: number;
@@ -389,6 +414,7 @@ export function emptySingleModelTotals(model: string = ''): SingleModelTotals {
         found: false,
         model,
         tokens: 0,
+        estimatedTokens: 0,
         inputTokens: 0,
         outputTokens: 0,
         requests: 0,
@@ -409,7 +435,7 @@ export function buildSingleModelTotals(
     days: number,
 ): SingleModelTotals {
     const list = (Array.isArray(models) ? models : []) as Array<{
-        model?: unknown, tokens?: unknown, inputTokens?: unknown,
+        model?: unknown, tokens?: unknown, estimatedTokens?: unknown, inputTokens?: unknown,
         outputTokens?: unknown, requests?: unknown, share?: unknown,
     }>;
     const agg = list.find((item) => item && item.model === model);
@@ -430,6 +456,7 @@ export function buildSingleModelTotals(
         found: true,
         model,
         tokens,
+        estimatedTokens: Number(agg.estimatedTokens) || 0,
         inputTokens: Number(agg.inputTokens) || 0,
         outputTokens: Number(agg.outputTokens) || 0,
         requests: Number(agg.requests) || 0,
@@ -449,10 +476,12 @@ export function emptySnapshot(range: string = '30d') {
             totalTokens: 0, peakDayTokens: 0, peakDay: '', longestSessionMs: 0,
             currentStreakDays: 0, longestStreakDays: 0, activeDays: 0,
             totalSessions: 0, totalRequests: 0, firstDay: '', lastDay: '',
+            todayTokens: 0, todayRequests: 0, todayEstimatedTokens: 0,
         },
         heatmap: {startDate: '', endDate: '', maxTokens: 0, days: []},
         dailyModelUsage: [],
         models: [],
         accounts: [],
+        allModels: [],
     };
 }

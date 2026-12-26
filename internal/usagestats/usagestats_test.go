@@ -92,8 +92,13 @@ func TestEventFromInput(t *testing.T) {
 	if _, err := eventFromInput(RecordInput{SessionID: "", Usage: &UsageField{}}); err == nil {
 		t.Fatal("空 sessionId 应报错")
 	}
-	if _, err := eventFromInput(RecordInput{SessionID: "s1", Usage: nil}); err == nil {
-		t.Fatal("空 usage 应报错")
+	// 上游未回 usage（nil）不再整条丢弃：保留事实行，token 全 0
+	ev, err = eventFromInput(RecordInput{SessionID: "s1", Ts: now, Model: "gpt-6.3-astra", StatusCode: 200, Usage: nil})
+	if err != nil {
+		t.Fatalf("空 usage 也应保留请求事实：%v", err)
+	}
+	if ev.TotalTokens != 0 || ev.PromptTokens != 0 || ev.Model != "gpt-6.3-astra" || ev.StatusCode != 200 {
+		t.Fatalf("空 usage 归一字段不对：%+v", ev)
 	}
 }
 
@@ -118,17 +123,25 @@ func TestParseSessionLogLine(t *testing.T) {
 	if !ok || ev.ReasoningTokens != 0 {
 		t.Fatalf("可见思考应清零隐藏推理：ok=%v %+v", ok, ev)
 	}
-	// 用户消息 / 无 usage / 无 ts 都跳过
+	// 用户消息 / 无 ts / 纯报错且无 usage 都跳过
 	for _, raw := range []string{
 		`{"v":1,"t":"msg","mid":"m2","m":{"role":"user","ts":1700000000000}}`,
-		`{"v":1,"t":"msg","mid":"m3","m":{"role":"assistant","ts":1700000000000}}`,
 		`{"v":1,"t":"msg","mid":"m4","m":{"role":"assistant","usage":{"totalTokens":1}}}`,
+		`{"v":1,"t":"msg","mid":"m5","m":{"role":"assistant","ts":1700000000000,"status":"error","error":"401"}}`,
+		`{"v":1,"t":"msg","mid":"m6","m":{"role":"assistant","ts":1700000000000,"usage":null,"error":"网关错误"}}`,
+		`{"v":1,"t":"msg","mid":"m8","m":{"role":"assistant","ts":1700000000000,"usage":null,"model":""}}`,
+		`{"v":1,"t":"msg","mid":"m9","m":{"role":"assistant","ts":1700000000000,"usage":null,"model":"m","status":"stopped"}}`,
 		`{"v":1,"t":"header","id":"sess"}`,
 		`not json`,
 	} {
 		if _, ok := parseSessionLogLine("sess", []byte(raw)); ok {
 			t.Fatalf("不该解析：%s", raw)
 		}
+	}
+	// 上游未回 usage 的正常完成（status=done，200）助手行要保留，token 为 0、时序保留
+	noUsage := []byte(`{"v":1,"t":"msg","mid":"m7","m":{"role":"assistant","ts":1700000003000,"model":"gpt-6.3-astra","status":"done","statusCode":200,"usage":null,"modelMs":6000,"firstTokenMs":900}}` + "\n")
+	if ev, ok := parseSessionLogLine("sess", noUsage); !ok || ev.Model != "gpt-6.3-astra" || ev.TotalTokens != 0 || ev.ModelMs != 6000 || ev.StatusCode != 200 {
+		t.Fatalf("无 usage 的正常助手行应保留：ok=%v %+v", ok, ev)
 	}
 	// total 缺失回退
 	ev, ok = parseSessionLogLine("sess", []byte(`{"v":1,"t":"msg","m":{"role":"assistant","ts":1700000001000,"usage":{"promptTokens":3,"completionTokens":4}}}`))
@@ -155,13 +168,15 @@ func TestParseGroupLogLine(t *testing.T) {
 	for _, raw := range []string{
 		`{"kind":"system","role":"assistant","ts":1700000000000,"usage":{"totalTokens":1}}`,
 		`{"kind":"msg","role":"user","ts":1700000000000,"usage":{"totalTokens":1}}`,
-		`{"kind":"msg","role":"assistant","ts":1700000000000,"usage":null}`,
 		`{"kind":"msg","role":"assistant","usage":{"totalTokens":1}}`,
 		`not json`,
 	} {
 		if _, ok := parseGroupLogLine("group:g1", []byte(raw)); ok {
 			t.Fatalf("不该解析：%s", raw)
 		}
+	}
+	if ev, ok := parseGroupLogLine("group:g1", []byte(`{"kind":"msg","role":"assistant","model":"gpt-x","ts":1700000000000,"usage":null}`)); !ok || ev.TotalTokens != 0 {
+		t.Fatalf("群聊无 usage 行也应保留：ok=%v %+v", ok, ev)
 	}
 	// 没有 gid 时回退到 ts
 	ev, ok = parseGroupLogLine("group:g1", []byte(`{"kind":"msg","role":"assistant","ts":1700000001000,"usage":{"totalTokens":2}}`))
@@ -189,7 +204,7 @@ func TestStewardAttributionSurvivesReplay(t *testing.T) {
 	if err != nil || len(events) != 2 {
 		t.Fatalf("events %v %v", events, err)
 	}
-	rows, total, err := loadRequestRows(0, 10)
+	rows, total, err := loadRequestRows(0, 10, RequestFilter{})
 	if err != nil || total != 2 || len(rows) != 2 {
 		t.Fatalf("rows %v %v", rows, err)
 	}
@@ -225,7 +240,7 @@ func TestLoadRequests(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	page, err := LoadRequests(0, 2)
+	page, err := LoadRequests(0, 2, RequestFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +253,7 @@ func TestLoadRequests(t *testing.T) {
 	if page.Items[1].Ts != base+1 {
 		t.Fatalf("第二行应为中间一条：%+v", page.Items[1])
 	}
-	page, err = LoadRequests(2, 2)
+	page, err = LoadRequests(2, 2, RequestFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,12 +261,96 @@ func TestLoadRequests(t *testing.T) {
 		t.Fatalf("最后一页：%+v", page)
 	}
 	// 非法分页参数收敛：负 offset → 0，0 limit → 默认 10
-	page, err = LoadRequests(-5, 0)
+	page, err = LoadRequests(-5, 0, RequestFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if page.Offset != 0 || page.Limit != 10 || len(page.Items) != 3 {
 		t.Fatalf("分页参数收敛：%+v", page)
+	}
+}
+
+func TestLoadRequestsFilter(t *testing.T) {
+	root := t.TempDir()
+	dataRoot = func() string { return root }
+	t.Cleanup(func() {
+		Close()
+		dataRoot = appdata.Root
+	})
+	now := time.Now()
+	todayMs := now.UnixMilli()
+	loc := now.Location()
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	dayMs := int64(86400 * 1000)
+	// 今日凌晨 0:30 可能晚于 now（跨日边界测试不稳定）：用 now 与 now-30m，二者都在今天则 today 计数为 2，
+	// 若跨午夜（now-30m 落在昨天）下面用动态期望对齐。
+	recs := []string{
+		fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"gpt-6.3-astra","modelAccount":"ChatGPT","statusCode":200,"modelMs":5000}`, todayMs-60*1000),
+		fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"deepseek-v4.1-flash","modelAccount":"OpenCode Go","statusCode":200,"usage":{"promptTokens":100,"completionTokens":20}}`, todayMs-120*1000),
+		fmt.Sprintf(`{"sessionId":"s2","ts":%d,"model":"gpt-6.3-astra","modelAccount":"ChatGPT","usage":{"totalTokens":200}}`, todayMs-10*dayMs),
+		fmt.Sprintf(`{"sessionId":"s3","ts":%d,"model":"sensenova-6.9-flash","modelAccount":"SenseNova","usage":{"totalTokens":50}}`, todayMs-2*dayMs),
+	}
+	for _, payload := range recs {
+		if err := Record(payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	todayCount := int64(1)
+	if midnight.UnixMilli() <= todayMs-120*1000 {
+		todayCount = 2
+	}
+	sevenDayCount := int64(3)
+	if midnight.Add(-6*24*time.Hour).UnixMilli() > todayMs-2*dayMs {
+		sevenDayCount--
+	}
+
+	if p, err := LoadRequests(0, 10, RequestFilter{Model: "gpt-6.3-astra"}); err != nil || p.Total != 2 || len(p.Items) != 2 {
+		t.Fatalf("按模型精确筛选：err=%v page=%+v", err, p)
+	}
+	if p, _ := LoadRequests(0, 10, RequestFilter{Query: "chatgpt"}); p.Total != 2 {
+		t.Fatalf("关键字大小写不敏感匹配账号：%+v", p)
+	}
+	if p, _ := LoadRequests(0, 10, RequestFilter{Query: "sensenova%"}); p.Total != 0 {
+		t.Fatalf("通配符 %% 不应按 LIKE 通配符解释：%+v", p)
+	}
+	if p, _ := LoadRequests(0, 10, RequestFilter{Range: "today"}); p.Total != todayCount {
+		t.Fatalf("今日范围：want %d got %+v", todayCount, p)
+	}
+	if p, _ := LoadRequests(0, 10, RequestFilter{Range: "today", Model: "gpt-6.3-astra"}); p.Total > 1 {
+		t.Fatalf("今日 + 模型组合筛选：%+v", p)
+	}
+	if p, _ := LoadRequests(0, 10, RequestFilter{Range: "7d"}); p.Total != sevenDayCount {
+		t.Fatalf("近 7 日范围：want %d got %+v", sevenDayCount, p)
+	}
+	if p, _ := LoadRequests(0, 1, RequestFilter{Model: "gpt-6.3-astra"}); p.Total != 2 || len(p.Items) != 1 {
+		t.Fatalf("筛选后的分页 Total 应为命中总数：%+v", p)
+	}
+	svc := &Service{}
+	if bad := svc.AIUsageStatsRequests(0, 10, "{bad"); bad.Error == "" {
+		t.Fatal("非法筛选 JSON 应返回错误文本")
+	}
+}
+
+func TestBuildSnapshotTodayAndAllModels(t *testing.T) {
+	loc := time.Local
+	now := time.Date(2026, 12, 26, 4, 30, 0, 0, loc)
+	at := func(day, hour int) int64 {
+		return time.Date(2026, 12, day, hour, 0, 0, 0, loc).UnixMilli()
+	}
+	events := []Event{
+		{ID: "y1", SessionID: "s1", Ts: at(25, 23), Model: "old-only-model", TotalTokens: 500},
+		{ID: "t1", SessionID: "s2", Ts: at(26, 0), Model: "astra-model", PromptTokens: 0, CompletionTokens: 0, TotalTokens: 0},
+		{ID: "t2", SessionID: "s2", Ts: at(26, 4), Model: "ds-model", PromptTokens: 800, CompletionTokens: 200, TotalTokens: 1000},
+	}
+	snap := buildSnapshot(events, "today", now)
+	if snap.Range != "today" || len(snap.DailyModelUsage) != 1 || snap.DailyModelUsage[0].Date != "2026-12-26" {
+		t.Fatalf("today 快照窗口：%+v", snap)
+	}
+	if len(snap.Models) != 2 || snap.Summary.TodayTokens != 1000 || snap.Summary.TodayRequests != 2 || snap.Summary.TotalTokens != 1500 {
+		t.Fatalf("today 汇总或 0-token 模型保留不符：%+v / %+v", snap.Models, snap.Summary)
+	}
+	if len(snap.AllModels) != 3 {
+		t.Fatalf("AllModels 应含全历史模型（含昨日独有）：%+v", snap.AllModels)
 	}
 }
 
@@ -627,4 +726,49 @@ func appendFile(path, text string) error {
 	defer f.Close()
 	_, err = f.WriteString(text)
 	return err
+}
+
+func TestEstimatedUsagePriorityAndBackfill(t *testing.T) {
+	root := t.TempDir()
+	dataRoot = func() string { return root }
+	t.Cleanup(func() {
+		Close()
+		dataRoot = appdata.Root
+	})
+	base := time.Now().UnixMilli()
+	// 1) 手动补库的估算行（usageEstimated=true + 估算 token 值）
+	if err := Record(fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"gpt-6.3-astra","modelAccount":"ChatGPT","statusCode":200,"usageEstimated":true,"usage":{"promptTokens":90000,"completionTokens":800,"totalTokens":90800}}`, base)); err != nil {
+		t.Fatal(err)
+	}
+	// 2) 模拟后台重扫同一 JSONL 行的 0 token 非估算占位：不得覆盖估算值
+	if err := Record(fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"gpt-6.3-astra","modelAccount":"ChatGPT","statusCode":200}`, base)); err != nil {
+		t.Fatal(err)
+	}
+	events, err := loadEvents()
+	if err != nil || len(events) != 1 || events[0].TotalTokens != 90800 || !events[0].UsageEstimated {
+		t.Fatalf("估算行被 0 占位覆盖：%v %+v", err, events)
+	}
+	// 3) 请求日志带 usageEstimated；快照聚合出 estimatedTokens / todayEstimatedTokens
+	page, err := LoadRequests(0, 10, RequestFilter{Model: "gpt-6.3-astra"})
+	if err != nil || page.Total != 1 || !page.Items[0].UsageEstimated {
+		t.Fatalf("请求日志 UsageEstimated 丢失：%+v %v", page, err)
+	}
+	snap := buildSnapshot(events, "today", time.Now())
+	if len(snap.Models) != 1 || snap.Models[0].EstimatedTokens != 90800 || snap.Summary.TodayEstimatedTokens != 90800 {
+		t.Fatalf("estimatedTokens 聚合不对：%+v / %+v", snap.Models, snap.Summary)
+	}
+	// 4) 后续拿到真实 usage（totalTokens > 0）则允许覆盖估算值
+	if err := Record(fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"gpt-6.3-astra","usage":{"promptTokens":100000,"completionTokens":900,"totalTokens":100900}}`, base)); err != nil {
+		t.Fatal(err)
+	}
+	events, _ = loadEvents()
+	if len(events) != 1 || events[0].TotalTokens != 100900 || events[0].UsageEstimated {
+		t.Fatalf("真实 usage 未覆盖估算值：%+v", events)
+	}
+	// 5) JSONL 里带估算 usage 的行解析后保留 usageEstimated 与数值
+	line := []byte(`{"v":1,"t":"msg","m":{"role":"assistant","model":"gpt-6.3-astra","ts":1700000000000,"status":"done","usageEstimated":true,"usage":{"promptTokens":50000,"completionTokens":500,"totalTokens":50500}}}` + "\n")
+	ev, ok := parseSessionLogLine("s9", line)
+	if !ok || !ev.UsageEstimated || ev.TotalTokens != 50500 {
+		t.Fatalf("JSONL 估算行解析不对：ok=%v %+v", ok, ev)
+	}
 }
