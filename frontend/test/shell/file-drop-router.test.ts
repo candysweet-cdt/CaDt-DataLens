@@ -40,7 +40,7 @@ test('routeExternalDrop：未知/缺失落点一律 none，属性只认 data-dro
 
 // 一个最小的假 deps：记录每个处理器收到的参数，flash 收集提示文案
 function fakeDeps(overrides?: any) {
-    const calls = {open: [], copy: [], db: [], ai: [], flash: []};
+    const calls = {open: [], copy: [], db: [], ai: [], roots: [], flash: []};
     const deps = {
         flash: (msg, isError) => calls.flash.push({msg, isError: !!isError}),
         openPaths: (paths) => calls.open.push(paths),
@@ -48,6 +48,7 @@ function fakeDeps(overrides?: any) {
         workspaceFolder: () => 'D:\\work',
         dbDrop: (paths) => calls.db.push(paths),
         aiAttach: (paths) => calls.ai.push(paths),
+        workspaceRootsDrop: (paths) => calls.roots.push(paths),
         ...(overrides || {}),
     };
     return {deps, calls};
@@ -82,6 +83,24 @@ test('router：文件树落点优先 data-drop-dir，其次工作区根；无工
     assert.equal(noWs.calls.copy.length, 0);
     assert.equal(noWs.calls.flash.length, 1);
     assert.equal(noWs.calls.flash[0].isError, true);
+});
+
+test('router：工作区弹窗落点把目录交给 workspaceRootsDrop，未登记处理器时不报错', async () => {
+    const withHandler = fakeDeps();
+    const out = await createFileDropRouter(withHandler.deps).handle({
+        filenames: ['D:\\work\\a', 'D:\\work\\b'], target: 'workspace-roots',
+    });
+    assert.equal(out.target, DROP_ROUTES.WORKSPACE_ROOTS);
+    assert.equal(out.handled, 2);
+    assert.deepEqual(withHandler.calls.roots, [['D:\\work\\a', 'D:\\work\\b']]);
+    assert.equal(withHandler.calls.flash.length, 0);
+
+    const noHandler = fakeDeps({workspaceRootsDrop: undefined});
+    const quiet = await createFileDropRouter(noHandler.deps).handle({
+        filenames: ['D:\\work\\a'], target: 'workspace-roots',
+    });
+    assert.equal(quiet.handled, 0);
+    assert.equal(noHandler.calls.flash.length, 0);
 });
 
 test('router：未标注落点什么都不做，处理器抛错收口成一条提示', async () => {

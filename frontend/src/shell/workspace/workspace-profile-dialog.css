@@ -97,7 +97,8 @@
     cursor: pointer;
     font-size: var(--fs-13);
 }
-.workspace-profile-add:hover:not(:disabled) {
+.workspace-profile-add:hover:not(:disabled),
+.workspace-profile-add.file-drop-target-active {
     color: var(--accent);
     border-color: var(--accent);
     background: var(--accent-weak);
@@ -112,14 +113,18 @@
     display: inline-grid;
     place-items: center;
     flex: none;
-    width: var(--ctl-h-lg);
-    height: var(--ctl-h-lg);
     border: 1px solid var(--line);
     border-radius: var(--r-sm);
 }
 .workspace-profile-preview {
+    width: var(--ctl-h-lg);
+    height: var(--ctl-h-lg);
     color: var(--workspace-profile-swatch);
     background: color-mix(in srgb, var(--workspace-profile-swatch) 12%, transparent);
+}
+.workspace-profile-choice {
+    width: calc(var(--ctl-h-lg) - 2px);
+    height: calc(var(--ctl-h-lg) - 2px);
 }
 .workspace-profile-name-row .dlg-input {
     flex: 1;
@@ -150,8 +155,8 @@
 .workspace-profile-color::before {
     content: '';
     position: absolute;
-    inline-size: 16px;
-    block-size: 16px;
+    inline-size: 14px;
+    block-size: 14px;
     border-radius: var(--r-full);
     background: var(--workspace-profile-swatch);
     border: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
@@ -182,35 +187,66 @@
 }
 
 /* Additional members only. A single source keeps the original compact form. */
+/* 五列：拖拽手柄 / 文件夹图标 / 目录名与路径 / 短名输入 / 主目录与移除操作 */
 .workspace-profile-root-multiple {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) minmax(116px, 150px) auto;
-    align-items: start;
+    grid-template-columns: auto auto minmax(0, 1fr) minmax(120px, 160px) auto;
+    align-items: center;
+    column-gap: var(--sp-3);
 }
-.workspace-profile-root-multiple > .workspace-profile-svg,
-.workspace-profile-root-multiple > .workspace-profile-details,
-.workspace-profile-root-multiple > .workspace-profile-root-actions { align-self: center; }
+.workspace-profile-drag-handle.dlg-icon-btn {
+    width: 20px;
+    min-width: 20px;
+    height: var(--ctl-h-sm);
+    padding: 0;
+    cursor: grab;
+    color: var(--muted);
+}
+.workspace-profile-drag-handle.dlg-icon-btn:hover:not(:disabled) { color: var(--accent); border-color: transparent; }
+.workspace-profile-drag-handle.dlg-icon-btn:active:not(:disabled) { cursor: grabbing; }
+.workspace-profile-roots[data-drag-mode='line'] .drag-reorder-src { opacity: 0.35; }
 .workspace-profile-root-actions {
     display: flex;
     align-items: center;
-    gap: var(--sp-2);
+    justify-content: flex-end;
+    gap: var(--sp-3);
     flex: none;
 }
-.workspace-profile-root-actions .dlg-btn { white-space: nowrap; }
-.workspace-profile-root-alias,
-.workspace-profile-alias-control {
+.workspace-profile-root-actions .dlg-btn { min-width: 0; white-space: nowrap; }
+/* 「设为主要」平时收起但保留占位（避免悬停时右侧宽度变化挤压路径列），
+   悬停该行或键盘焦点进入该行时显现。 */
+.workspace-profile-mark-major.dlg-btn {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-1) var(--ease-out);
+}
+.workspace-profile-root:hover .workspace-profile-mark-major.dlg-btn,
+.workspace-profile-root:focus-within .workspace-profile-mark-major.dlg-btn {
+    opacity: 1;
+    pointer-events: auto;
+}
+.workspace-profile-root:hover .workspace-profile-mark-major.dlg-btn:disabled,
+.workspace-profile-root:focus-within .workspace-profile-mark-major.dlg-btn:disabled {
+    opacity: 0.4;
+}
+/* 「主要」徽章、「设为主要」sm 按钮、移除图标按钮统一 24px 控件高（--ctl-h-sm）。 */
+.workspace-profile-root-actions .mi-badge {
+    box-sizing: border-box;
+    min-height: var(--ctl-h-sm);
+    padding: 0 8px;
+}
+.workspace-profile-root-actions > .workspace-profile-svg { color: var(--muted); }
+.workspace-profile-root-alias {
     display: grid;
     min-width: 0;
-    gap: var(--sp-2);
+    gap: var(--sp-1);
 }
-.workspace-profile-alias-control { grid-template-columns: minmax(0, 1fr) auto; }
-.workspace-profile-alias-control .dlg-input,
-.workspace-profile-test-path .dlg-input {
+.workspace-profile-root-alias .dlg-input {
     width: 100%;
     min-width: 0;
     font-family: var(--font-mono);
 }
-.workspace-profile-alias-control button { font-family: var(--font-mono); }
+.workspace-profile-root-alias .dlg-btn { justify-self: start; min-width: 0; }
 .workspace-profile-root-alias .dlg-btn[hidden] { display: none; }
 .workspace-profile-add-compact {
     min-height: var(--ctl-h-lg);
@@ -223,34 +259,21 @@
     gap: var(--sp-3);
     padding-inline: var(--sp-4);
 }
-.workspace-profile-test-path {
-    display: grid;
-    grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr);
-    align-items: center;
-    gap: var(--sp-3) var(--sp-4);
-}
-.workspace-profile-test-path > label,
-.workspace-profile-test-path > small { grid-column: 1 / -1; }
-.workspace-profile-test-result {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    color: var(--text-2);
-    font: var(--fs-12) var(--font-mono);
-}
 @container (max-width: 520px) {
-    .workspace-profile-root-multiple {
-        grid-template-columns: auto minmax(0, 1fr) auto;
-        align-items: center;
-    }
-    .workspace-profile-root-multiple .workspace-profile-root-alias {
-        grid-row: 2;
-        grid-column: 2 / -1;
-    }
-    .workspace-profile-test-path { grid-template-columns: minmax(0, 1fr); }
+    .workspace-profile-root-multiple { grid-template-columns: auto auto minmax(0, 1fr) auto; }
+    .workspace-profile-root-multiple > .workspace-profile-drag-handle { grid-column: 1; grid-row: 1; }
+    .workspace-profile-root-multiple > .workspace-profile-svg { grid-column: 2; grid-row: 1; }
+    .workspace-profile-root-multiple > .workspace-profile-details { grid-column: 3; grid-row: 1; }
+    .workspace-profile-root-multiple > .workspace-profile-root-actions { grid-column: 4; grid-row: 1; }
+    .workspace-profile-root-multiple > .workspace-profile-root-alias { grid-row: 2; grid-column: 3 / -1; }
 }
 @container (max-width: 370px) {
-    .workspace-profile-root-multiple { grid-template-columns: auto minmax(0, 1fr); }
-    .workspace-profile-root-multiple .workspace-profile-root-actions { grid-column: 2 / -1; }
+    .workspace-profile-root-multiple { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .workspace-profile-root-multiple > .workspace-profile-drag-handle { grid-column: 1; grid-row: 1; }
+    .workspace-profile-root-multiple > .workspace-profile-svg { display: none; }
+    .workspace-profile-root-multiple > .workspace-profile-details { grid-column: 2; grid-row: 1; }
+    .workspace-profile-root-multiple > .workspace-profile-root-actions { grid-column: 3; grid-row: 1; }
+    .workspace-profile-root-multiple > .workspace-profile-root-alias { grid-row: 2; grid-column: 2 / -1; }
 }
 
 .workspace-profile-data-location {

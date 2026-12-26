@@ -8,12 +8,26 @@ import {createWorkspaceProfileDialog, type WorkspaceProfileDraft} from '../../sr
 import type {WorkspaceProfile} from '../../src/core/workspace/workspace-profile-path.ts';
 
 class Element extends EventTarget {
+    tagName = 'DIV';
     className = '';
+    draggable = false;
+    hidden = false;
+    scrollLeft = 0;
+    scrollTop = 0;
+    clientWidth = 600;
+    clientHeight = 400;
+    scrollWidth = 600;
+    scrollHeight = 1000;
     readonly attributes = new Map<string, string>();
     classList = {
         contains: (name: string) => this.className.split(/\s+/).includes(name),
         add: (...names: string[]) => { this.className = [...new Set([...this.className.split(/\s+/), ...names])].filter(Boolean).join(' '); },
         remove: (...names: string[]) => { this.className = this.className.split(/\s+/).filter(value => !names.includes(value)).join(' '); },
+        toggle: (name: string, force?: boolean) => {
+            const on = force ?? !this.classList.contains(name);
+            if (on) this.classList.add(name); else this.classList.remove(name);
+            return on;
+        },
     };
     style = {
         setProperty() {},
@@ -39,7 +53,38 @@ class Element extends EventTarget {
         this.storedText = value;
     }
     setAttribute(name: string, value: string): void { this.attributes.set(name, value); }
+    getAttribute(name: string): string | null { return this.attributes.get(name) ?? null; }
+    hasAttribute(name: string): boolean { return this.attributes.has(name); }
     removeAttribute(name: string): void { this.attributes.delete(name); }
+    get parentElement(): Element | null { return this.parentNode; }
+
+    matches(selector: string): boolean {
+        return selector.split(',').some(raw => {
+            const part = raw.trim();
+            if (part.startsWith('.')) return this.classList.contains(part.slice(1));
+            const tag = part.split(/[.[:]/)[0];
+            return tag.toLowerCase() === this.tagName.toLowerCase();
+        });
+    }
+    closest(selector: string): Element | null {
+        for (let node: Element | null = this; node; node = node.parentNode) {
+            if (node.matches(selector)) return node;
+        }
+        return null;
+    }
+    querySelectorAll(selector: string): Element[] {
+        const out: Element[] = [];
+        for (const child of this.children) {
+            if (child.matches(selector)) out.push(child);
+            out.push(...child.querySelectorAll(selector));
+        }
+        return out;
+    }
+    getBoundingClientRect() {
+        const siblings = this.parentNode ? this.parentNode.children : [this];
+        const top = Math.max(0, siblings.indexOf(this)) * 100;
+        return {top, bottom: top + 80, left: 0, right: 600, width: 600, height: 80};
+    }
 
     append(...children: Element[]): void { children.forEach(child => this.appendChild(child)); }
     appendChild(child: Element): Element {
@@ -76,9 +121,31 @@ class Element extends EventTarget {
     click(): void { if (!this.disabled) this.dispatchEvent(new Event('click')); }
 }
 
-const fakeDocument = {body: new Element(), activeElement: new Element(), createElement: () => new Element()};
+class FakeDocument extends EventTarget {
+    body = new Element();
+    activeElement = new Element();
+    createElement(tag = 'div'): Element {
+        const node = new Element();
+        node.tagName = tag.toUpperCase();
+        return node;
+    }
+}
+const fakeDocument = new FakeDocument();
 Object.defineProperty(globalThis, 'document', {value: fakeDocument, configurable: true});
 Object.defineProperty(globalThis, 'HTMLElement', {value: Element, configurable: true});
+Object.defineProperty(globalThis, 'Element', {value: Element, configurable: true});
+Object.defineProperty(globalThis, 'window', {value: new EventTarget(), configurable: true});
+Object.defineProperty(globalThis, 'getComputedStyle', {
+    value: () => ({overflowX: 'visible', overflowY: 'visible'}), configurable: true,
+});
+if (!globalThis.requestAnimationFrame) {
+    Object.defineProperty(globalThis, 'requestAnimationFrame', {
+        value: (cb: (time: number) => void) => setTimeout(() => cb(0), 0), configurable: true,
+    });
+    Object.defineProperty(globalThis, 'cancelAnimationFrame', {
+        value: (id: ReturnType<typeof setTimeout>) => clearTimeout(id), configurable: true,
+    });
+}
 function one(predicate: (node: Element) => boolean): Element {
     const element = fakeDocument.body.find(predicate);
     assert.ok(element);
@@ -192,7 +259,7 @@ const inputValue = (node: Element, value: string) => {
     node.dispatchEvent(new Event('input'));
 };
 
-test('multi-root draft: deduplicates paths, offers aliases, previews without saving and switches the bare path only', async () => {
+test('multi-root draft: deduplicates paths, offers aliases and switches major without preview UI', async () => {
     const paths = ['D:\\client\\src', 'd:/CLIENT/src/', 'D:\\client\\src\\nested', 'E:\\server\\src'];
     const drafts: WorkspaceProfileDraft[] = [];
     const dialog = createWorkspaceProfileDialog({
@@ -215,10 +282,11 @@ test('multi-root draft: deduplicates paths, offers aliases, previews without sav
     await wait();
     const first = one(node => node.id === 'workspace-profile-alias-0');
     const second = one(node => node.id === 'workspace-profile-alias-1');
-    const sample = one(node => node.id === 'workspace-profile-test-path');
-    const target = one(node => node.classList.contains('workspace-profile-test-result'));
     assert.deepEqual([first.value, second.value], ['src', 'src-2']);
-    assert.equal(target.textContent, 'D:\\client\\src\\src\\config.json');
+    // 预览功能已整体移除：多源行也没有路径预览或预览按钮。
+    assert.equal(fakeDocument.body.find(node => node.id === 'workspace-profile-test-path'), undefined);
+    assert.equal(fakeDocument.body.find(node => node.classList.contains('workspace-profile-test-result')), undefined);
+    assert.ok(!fakeDocument.body.textContent.includes('路径预览'));
     inputValue(second, 'SRC');
     assert.equal(btn('创建').disabled, true);
     assert.match(fakeDocument.body.textContent, /短名 SRC 已被占用/);
@@ -226,22 +294,171 @@ test('multi-root draft: deduplicates paths, offers aliases, previews without sav
     assert.equal(second.value, 'SRC-2');
     inputValue(second, '  api  ');
     assert.equal(btn('创建').disabled, false);
-    byLabel('预览使用短名 api').click();
-    assert.equal(sample.value, 'api::src/config.json');
-    assert.equal(target.textContent, 'E:\\server\\src\\src\\config.json');
     assert.equal(drafts.length, 0);
+    // 「设为主要」只出现在非主要行，并挂悬停/聚焦显现专用类（label 取目录末级名 src，不是短名 api）。
+    const markButtons = fakeDocument.body.querySelectorAll('.workspace-profile-mark-major');
+    assert.equal(markButtons.length, 1);
+    assert.equal(markButtons[0].attributes.get('aria-label'), '设为主要 src');
     byLabel('设为主要 src').click();
-    inputValue(sample, 'src::config.json');
-    assert.equal(target.textContent, 'D:\\client\\src\\config.json');
-    inputValue(sample, 'config.json');
-    assert.equal(target.textContent, 'E:\\server\\src\\config.json');
-    inputValue(sample, 'api::../../config.json');
-    assert.match(target.textContent, /无法定位/);
     btn('创建').click();
     await wait();
     assert.equal(drafts.length, 1);
     assert.equal(drafts[0].majorIndex, 1);
     assert.deepEqual(drafts[0].roots.map(root => root.alias), ['src', 'api']);
+});
+
+const fireFrom = (host: Element, type: string, target: Element, extra: Record<string, unknown> = {}) => {
+    const event = new Event(type, {cancelable: true});
+    Object.defineProperty(event, 'target', {value: target, configurable: true});
+    Object.assign(event, {isComposing: false, repeat: false}, extra);
+    host.dispatchEvent(event);
+};
+const rowTitles = () => fakeDocument.body.querySelectorAll('.workspace-profile-root-title').map(node => node.textContent);
+
+const closeOpenDialog = () => {
+    fakeDocument.body.find(node => node.classList.contains('dlg-btn') && node.textContent === '取消')?.click();
+};
+
+test('reorder: left drag handle reorders roots via HTML5 drag and keeps major attached to its folder', async t => {
+    t.after(closeOpenDialog);
+    const paths = ['D:\\work\\web', 'D:\\work\\api', 'D:\\work\\docs'];
+    const drafts: WorkspaceProfileDraft[] = [];
+    const dialog = createWorkspaceProfileDialog({
+        allowMultiple: true, pickFolder: async () => paths.shift(),
+        save: async draft => { drafts.push(draft); return profile; },
+        onSaved() {},
+    });
+    dialog.open();
+    for (let i = 0; i < 3; i++) { add().click(); await wait(); }
+    byLabel('设为主要 api').click();
+    assert.deepEqual(rowTitles(), ['web', 'api', 'docs']);
+
+    // 多源时手柄在每行第一个子节点，且被排序内核设为可拖。
+    const webHandle = byLabel('拖拽排序 web');
+    assert.equal(webHandle.parentNode?.children[0], webHandle);
+    assert.equal(webHandle.draggable, true);
+
+    const container = webHandle.parentNode?.parentNode as Element;
+    container.getBoundingClientRect = () => ({top: -500, bottom: 500, left: 0, right: 600, width: 600, height: 1000});
+    const dragRowTo = (label: string, targetLabel: string, before: boolean) => {
+        const handle = byLabel('拖拽排序 ' + label);
+        const targetRow = byLabel('拖拽排序 ' + targetLabel).parentNode as Element;
+        const rect = targetRow.getBoundingClientRect();
+        const clientY = before ? rect.top + 5 : rect.bottom - 5;
+        fireFrom(container, 'dragstart', handle, {clientX: 10, clientY: rect.top + 40});
+        fireFrom(container, 'dragover', targetRow, {clientX: 10, clientY});
+        fireFrom(container, 'drop', targetRow, {clientX: 10, clientY});
+    };
+
+    // web 拖到 api 后面 → ['api', 'web', 'docs']，主目录仍是 api。
+    dragRowTo('web', 'api', false);
+    await wait();
+    assert.deepEqual(rowTitles(), ['api', 'web', 'docs']);
+    assert.equal(fakeDocument.activeElement.attributes.get('aria-label'), '拖拽排序 web');
+
+    // docs 拖到 api 前面 → ['docs', 'api', 'web']，主目录 api 仍跟着 api 目录（现在下标 1）。
+    dragRowTo('docs', 'api', true);
+    await wait();
+    assert.deepEqual(rowTitles(), ['docs', 'api', 'web']);
+
+    btn('创建').click();
+    await wait();
+    assert.equal(drafts.length, 1);
+    assert.deepEqual(drafts[0].roots.map(root => root.path), ['D:\\work\\docs', 'D:\\work\\api', 'D:\\work\\web']);
+    assert.equal(drafts[0].majorIndex, 1);
+});
+
+test('reorder: keyboard Space + ArrowDown moves focused handle and keeps single-root rows handle-free', async t => {
+    t.after(closeOpenDialog);
+    const paths = ['D:\\work\\one', 'D:\\work\\two'];
+    const dialog = createWorkspaceProfileDialog({
+        allowMultiple: true, pickFolder: async () => paths.shift(),
+        save: async () => profile,
+        onSaved() {},
+    });
+    dialog.open();
+    add().click();
+    await wait();
+    assert.equal(fakeDocument.body.find(node => node.classList.contains('workspace-profile-drag-handle')), undefined);
+
+    add().click();
+    await wait();
+    const firstHandle = byLabel('拖拽排序 one');
+    const container = firstHandle.parentNode?.parentNode as Element;
+    container.getBoundingClientRect = () => ({top: -500, bottom: 500, left: 0, right: 600, width: 600, height: 1000});
+    firstHandle.focus();
+    fireFrom(container, 'keydown', firstHandle, {key: ' '});
+    fireFrom(container, 'keydown', firstHandle, {key: 'ArrowDown'});
+    fireFrom(container, 'keydown', firstHandle, {key: ' '});
+    await wait();
+    assert.deepEqual(rowTitles(), ['two', 'one']);
+    btn('取消').click();
+});
+
+test('drop: workspace-roots target accepts directories, filters files, deduplicates and checks overlap', async () => {
+    let drafts = 0;
+    const dialog = createWorkspaceProfileDialog({
+        allowMultiple: true,
+        pickFolder: () => assert.fail('drop must not open the native picker'),
+        isDir: async path => !path.toLowerCase().endsWith('.txt'),
+        save: async draft => { drafts++; return {...profile, roots: draft.roots.map((root, i) => ({...root, id: 'r' + i})), major: 'r0'}; },
+        onSaved() {},
+    });
+    dialog.open();
+    assert.equal(add().attributes.get('data-file-drop-target'), 'workspace-roots');
+    dialog.acceptDroppedPaths([
+        'D:\\工作\\前端', 'D:\\工作\\前端\\', 'D:\\工作\\前端\\notes.txt', 'D:\\工作\\前端\\子目录', 'E:\\素材',
+    ]);
+    await wait();
+    assert.equal(name().value, '前端');
+    assert.match(fakeDocument.body.textContent, /存在包含关系/);
+    const first = one(node => node.id === 'workspace-profile-alias-0');
+    const second = one(node => node.id === 'workspace-profile-alias-1');
+    assert.deepEqual([first.value, second.value], ['前端', '素材']);
+    assert.equal(btn('创建').disabled, false);
+    btn('创建').click();
+    await wait();
+    assert.equal(drafts, 1);
+    assert.equal(fakeDocument.body.children.length, 0);
+    // 弹窗已关闭：迟到的拖放不改变任何状态。
+    dialog.acceptDroppedPaths(['F:\\迟到']);
+    await wait();
+    assert.equal(fakeDocument.body.children.length, 0);
+});
+
+test('drop: single-root mode adds only the first dropped directory; duplicate is ignored', async () => {
+    const dialog = createWorkspaceProfileDialog({
+        pickFolder: () => assert.fail('drop must not open the native picker'),
+        isDir: async () => true,
+        save: async () => profile,
+        onSaved() {},
+    });
+    dialog.open();
+    dialog.acceptDroppedPaths(['D:\\工作\\代码', 'D:\\工作\\素材']);
+    await wait();
+    assert.equal(name().value, '代码');
+    assert.equal(one(node => node.classList.contains('workspace-profile-path')).textContent, 'D:\\工作\\代码');
+    dialog.acceptDroppedPaths(['D:\\工作\\代码']);
+    await wait();
+    assert.equal(one(node => node.classList.contains('workspace-profile-path')).textContent, 'D:\\工作\\代码');
+    btn('取消').click();
+});
+
+test('drop: non-directory paths are ignored with a status message', async () => {
+    const dialog = createWorkspaceProfileDialog({
+        allowMultiple: true,
+        pickFolder: () => assert.fail('drop must not open the native picker'),
+        isDir: async path => !path.toLowerCase().endsWith('.txt'),
+        save: async () => profile,
+        onSaved() {},
+    });
+    dialog.open();
+    dialog.acceptDroppedPaths(['D:\\工作\\a.txt', 'D:\\工作\\真目录']);
+    await wait();
+    assert.match(fakeDocument.body.textContent, /只能添加文件夹，已忽略文件/);
+    assert.match(fakeDocument.body.textContent, /D:\\工作\\真目录/);
+    assert.doesNotMatch(fakeDocument.body.textContent, /a\.txt/);
+    btn('取消').click();
 });
 
 test('multi-root draft: requires conscious reselection after removing major; a lone invalid alias recovers', async () => {

@@ -1,10 +1,10 @@
 import {workspaceProfilePalette} from '../../core/workspace/workspace-profile-appearance.ts';
 import {el} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {createBadge, createButton, createIconButton, createInput, createModal, createSwitch} from '../../core/ui/public.ts';
+import {createBadge, createButton, createDragReorder, createIconButton, createInput, createModal, createSwitch, type DragReorderHandle} from '../../core/ui/public.ts';
 import {fsPathContains, fsPathEquals, stripTrailingSlashes} from '../../core/path-key.ts';
 import {
-    parseWorkspacePath, resolveWorkspaceReference, suggestWorkspaceAlias, validWorkspaceAlias,
+    suggestWorkspaceAlias, validWorkspaceAlias,
     type WorkspaceMember, type WorkspaceProfile, type WorkspaceProfileDraft,
 } from '../../core/workspace/workspace-profile-path.ts';
 
@@ -19,6 +19,8 @@ export type WorkspaceProfileDialogDeps = {
         appPath?: (profile: WorkspaceProfile) => string | undefined;
     };
     pickFolder: () => Promise<string | undefined | null>;
+    /** 拖入的路径需逐个确认是目录；缺省时不预检，由保存端校验。 */
+    isDir?: (path: string) => Promise<boolean>;
     save: (draft: WorkspaceProfileDraft) => Promise<WorkspaceProfile>;
     // The write cannot be cancelled once dispatched. Background completions must
     // update the list but must not open a workspace or steal another dialog's focus.
@@ -149,7 +151,11 @@ function createDataLocationField(
 }
 
 export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
-    let active: {focus: () => void; saving: boolean} | undefined;
+    let active: {
+        focus: () => void;
+        saving: boolean;
+        addPaths: (paths: readonly string[]) => void;
+    } | undefined;
     let pendingSave = false;
     let pendingPick = false;
     const multiple = deps.allowMultiple === true;
@@ -172,10 +178,24 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
         const baseline = snapshot();
         const removed: WorkspaceMember[] = [];
         const aliases = new Map<WorkspaceMember, {
-            input: HTMLInputElement; message: HTMLElement; separator: HTMLButtonElement; use: HTMLButtonElement;
+            input: HTMLInputElement; message: HTMLElement; use: HTMLButtonElement;
         }>();
         const rowPaths = new Map<WorkspaceMember, HTMLElement>();
         const rootActions = new Map<WorkspaceMember, HTMLButtonElement>();
+        const rootHandles = new Map<WorkspaceMember, HTMLButtonElement>();
+        // 拖拽内核用稳定 id 认行：新目录 root.id 还是空串，按对象引用分配草稿期 key。
+        const rootKeys = new Map<WorkspaceMember, string>();
+        let nextRootKey = 0;
+        const keyOf = (root: WorkspaceMember): string => {
+            let key = rootKeys.get(root);
+            if (!key) { key = 'src-' + (++nextRootKey); rootKeys.set(root, key); }
+            return key;
+        };
+        let reorder: DragReorderHandle | undefined;
+        function cleanupReorder(): void {
+            reorder?.destroy();
+            reorder = undefined;
+        }
         const occupiedAliases = (exclude?: WorkspaceMember) => [
             ...(existing?.retiredAliases ?? []), ...removed.map(root => root.alias),
             ...draft.roots.filter(root => root !== exclude).map(root => root.alias),
@@ -196,20 +216,6 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
         rootStatus.setAttribute('role', 'status');
         sources.append(el('h3', 'workspace-profile-label', '源文件夹'), rootList, rootStatus);
 
-        const pathPreview = el('div', 'workspace-profile-test-path');
-        const previewLabel = el('label', 'workspace-profile-label', '路径预览');
-        previewLabel.setAttribute('for', 'workspace-profile-test-path');
-        const {control: sample} = createInput({
-            id: 'workspace-profile-test-path', value: 'src/config.json', tabFillPlaceholder: false,
-            attrs: {'aria-describedby': 'workspace-profile-test-guide'},
-        });
-        const testGuide = el('small', 'workspace-profile-message', '只演示路径写法，不读取磁盘。');
-        testGuide.id = 'workspace-profile-test-guide';
-        const sampleResult = el('output', 'workspace-profile-test-result');
-        sampleResult.setAttribute('aria-live', 'polite');
-        pathPreview.append(previewLabel, sample, sampleResult, testGuide);
-        sample.addEventListener('input', () => updatePreview());
-
         const nameSection = el('section', 'workspace-profile-section');
         const nameLabel = el('label', 'workspace-profile-label', '工作区名称');
         nameLabel.setAttribute('for', 'workspace-profile-name');
@@ -217,8 +223,7 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
         const preview = el('span', 'workspace-profile-preview');
         preview.setAttribute('aria-hidden', 'true');
         const {control: name} = createInput({
-            id: 'workspace-profile-name', value: draft.name, placeholder: '输入名称', tabFillPlaceholder: false,
-            attrs: {'aria-describedby': 'workspace-profile-name-error', required: true},
+            id: 'workspace-profile-name', value: draft.name, placeholder: '输入名称',            attrs: {'aria-describedby': 'workspace-profile-name-error', required: true},
         });
         const nameError = el('p', 'workspace-profile-message workspace-profile-error');
         nameError.id = 'workspace-profile-name-error';
@@ -254,6 +259,9 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
             label: '添加文件夹', icon: 'open-folder', iconSize: 22,
             appearance: 'plain', className: 'workspace-profile-add', onClick: () => void choose(),
         });
+        // 与 DROP_ROUTES.WORKSPACE_ROOTS 对齐：侧边树内拖（自定义 MIME）与资源管理器拖入（Wails）
+        // 共用这一个落点属性，两条链路都经 file-drop-router 送到 acceptDroppedPaths。
+        add.setAttribute('data-file-drop-target', 'workspace-roots');
 
         const buttonText = el('span', '', action);
         const confirm = createButton({label: action, variant: 'primary', onClick: () => void submit()});
@@ -263,16 +271,18 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
         const modal = createModal({
             id: 'workspace-profile-editor', mask: 'auto', ariaLabel: title,
             cardClass: ['workspace-editor-dialog'], initialFocus: existing ? name : add, restoreFocus: true,
-            onClose: () => { if (active === state) active = undefined; },
+            onClose: () => { cleanupReorder(); if (active === state) active = undefined; },
         });
         const state = {
             focus: () => (state.saving ? cancel : existing || draft.roots.length ? name : add).focus(),
             saving: false,
+            addPaths: (paths: readonly string[]) => void addDroppedPaths(paths),
         };
 
         function dismiss(): void {
             if (active !== state) return;
             active = undefined;
+            cleanupReorder();
             modal.close();
         }
 
@@ -281,9 +291,11 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
             aliases.clear();
             rowPaths.clear();
             rootActions.clear();
+            rootHandles.clear();
             const rows = draft.roots.map((root, i) => {
                 const row = el('div', 'workspace-profile-root');
                 const title = basename(root.path);
+                row.dataset.dragId = keyOf(root);
                 const pathLine = el('span', 'workspace-profile-path', root.path);
                 pathLine.title = root.path;
                 pathLine.tabIndex = 0;
@@ -292,6 +304,16 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
                 details.append(el('span', 'workspace-profile-root-title', title), pathLine);
 
                 if (!multiple && draft.roots.length > 1) details.append(el('span', 'workspace-profile-alias', root.alias + '::'));
+                if (draft.roots.length > 1) {
+                    const handle = createIconButton({
+                        icon: 'grip', iconSize: 14, accessibleName: '拖拽排序 ' + title,
+                        tip: '拖动调整源文件夹顺序（键盘：空格拾起、方向键移动、空格放下）',
+                    });
+                    handle.classList.add('workspace-profile-drag-handle');
+                    handle.disabled = state.saving || picking;
+                    rootHandles.set(root, handle);
+                    row.append(handle);
+                }
                 row.append(svg('folder', 18), details);
                 if (multiple && draft.roots.length > 1) {
                     row.classList.add('workspace-profile-root-multiple');
@@ -302,14 +324,17 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
                 if (isMajor) actions.append(createBadge({text: '主要'}));
                 if (isMajor && existing) actions.append(renderLockedMajor());
                 if (!existing && !isMajor && multiple) {
-                    const mark = createButton({label: '设为主要', appearance: 'plain', onClick: () => selectMajor(i)});
+                    const mark = createButton({
+                        label: '设为主要', size: 'sm', tip: '设为工作区主目录（不带短名的裸路径落到这里）',
+                        onClick: () => selectMajor(i),
+                    });
                     mark.setAttribute('aria-label', '设为主要 ' + title);
-                    mark.classList.add('workspace-profile-root-change');
+                    mark.classList.add('workspace-profile-root-change', 'workspace-profile-mark-major');
                     actions.append(mark);
                 }
                 if (!existing || (multiple && !isMajor)) {
                     const remove = createIconButton({
-                        icon: 'close', accessibleName: '移除源文件夹 ' + title, onClick: () => removeRoot(i),
+                        icon: 'close', accessibleName: '移除源文件夹 ' + title, tone: 'danger', onClick: () => removeRoot(i),
                     });
                     remove.classList.add('workspace-profile-root-change');
                     rootActions.set(root, remove);
@@ -325,8 +350,25 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
                 rows.push(add);
             }
             if (multiple && removed.length) rows.push(renderRemoved());
-            if (multiple && draft.roots.length > 1) rows.push(pathPreview);
             rootList.replaceChildren(...rows);
+            reorder?.refresh();
+        }
+
+        function moveRoot(draggedId: string, targetId: string, before: boolean): void {
+            if (active !== state || state.saving || pendingSave || picking || draggedId === targetId) return;
+            const moved = draft.roots.find(root => keyOf(root) === draggedId);
+            const target = draft.roots.find(root => keyOf(root) === targetId);
+            if (!moved || !target) return;
+            const major = draft.roots[draft.majorIndex];
+            draft.roots.splice(draft.roots.indexOf(moved), 1);
+            const at = draft.roots.indexOf(target);
+            draft.roots.splice(before ? at : at + 1, 0, moved);
+            // 主目录跟目录本身走，不随数组位置漂移。
+            draft.majorIndex = draft.roots.indexOf(major);
+            rootStatus.textContent = '';
+            renderRoots();
+            refresh();
+            rootHandles.get(moved)?.focus();
         }
 
         function renderLockedMajor(): HTMLElement {
@@ -362,20 +404,16 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
             const id = 'workspace-profile-alias-' + i;
             const label = el('label', 'workspace-profile-message', '短名');
             label.setAttribute('for', id);
-            const line = el('div', 'workspace-profile-alias-control');
+            label.title = '多源工作区中用「短名::相对路径」引用该目录下的文件';
             const {control: input} = createInput({
-                id, value: root.alias, tabFillPlaceholder: false, readOnly: !!root.id,
+                id, value: root.alias, readOnly: !!root.id,
                 attrs: {'aria-label': '短名 ' + basename(root.path), 'aria-describedby': id + '-error'},
             });
             input.readOnly = !!root.id;
-            const separator = createButton({
-                label: '::', appearance: 'plain', onClick: () => insertPreviewAlias(root),
-            });
-            separator.setAttribute('aria-label', '预览使用短名 ' + root.alias);
             const message = el('p', 'workspace-profile-message workspace-profile-error');
             message.id = id + '-error';
             message.setAttribute('role', 'status');
-            const use = createButton({label: '使用建议', onClick: () => {
+            const use = createButton({label: '使用建议', size: 'sm', onClick: () => {
                 const next = suggestWorkspaceAlias(trimAlias(root.alias), occupiedAliases(root));
                 input.value = root.alias = next;
                 refresh();
@@ -386,9 +424,8 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
                 if (!root.id) root.alias = input.value;
                 refresh();
             });
-            line.append(input, separator);
-            group.append(label, line, message, use);
-            aliases.set(root, {input, message, separator, use});
+            group.append(label, input, message, use);
+            aliases.set(root, {input, message, use});
             return group;
         }
 
@@ -405,51 +442,12 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
                 if (error) ui.input.setAttribute('aria-invalid', 'true');
                 else ui.input.removeAttribute('aria-invalid');
                 ui.input.disabled = busy;
-                ui.separator.disabled = busy || !valid || taken;
-                ui.separator.setAttribute('aria-label', '预览使用短名 ' + value);
                 ui.use.hidden = busy || !!root.id || !taken;
                 ui.use.disabled = busy;
                 if (!ui.use.hidden) ui.use.textContent = '使用 ' + suggestion;
                 ok = ok && !error;
             }
             return ok;
-        }
-
-        // 用路径解释器演示纯字符串映射，不解析真实文件或联系宿主。
-        function updatePreview(): void {
-            if (!multiple || draft.roots.length < 2) return;
-            const roots = draft.roots.map((root, i) => ({...root, id: 'draft-' + i, alias: trimAlias(root.alias)}));
-            const major = roots[draft.majorIndex];
-            const model: WorkspaceProfile = {
-                id: 'preview', revision: 0, name: '', color: '', icon: '', major: major?.id ?? '',
-                roots, retiredAliases: [],
-            };
-            const value = sample.value;
-            let text = '此路径在当前草稿中无法定位。';
-            if (!value) text = '输入路径以查看落点。';
-            else if (draft.roots.some(root => !validWorkspaceAlias(root.alias) ||
-                suggestWorkspaceAlias(root.alias, occupiedAliases(root)) !== trimAlias(root.alias))) {
-                text = '请先修正短名。';
-            } else if (major) {
-                const parsed = parseWorkspacePath(model, value, 'directory', true);
-                const result = parsed.code === 'LEGACY' ?
-                    resolveWorkspaceReference(model, {workspaceId: model.id, rootId: major.id, relativePath: value}, 'directory') : parsed;
-                if (result.code === 'OK') {
-                    const {actualRoot, relativePath} = result.target;
-                    const sep = actualRoot.includes('\\') ? '\\' : '/';
-                    text = relativePath ? stripTrailingSlashes(actualRoot) + sep + relativePath.replaceAll('/', sep) : actualRoot;
-                }
-            } else text = '请选择主目录以查看路径落点。';
-            if (sampleResult.textContent !== text) sampleResult.textContent = text;
-        }
-
-        function insertPreviewAlias(root: WorkspaceMember): void {
-            const value = sample.value;
-            const marker = value.indexOf('::');
-            const suffix = marker >= 0 && !/[/\\]/.test(value.slice(0, marker)) ? value.slice(marker + 2) : value;
-            sample.value = trimAlias(root.alias) + '::' + suffix;
-            updatePreview();
-            sample.focus();
         }
 
         function refresh(): void {
@@ -463,8 +461,8 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
             name.disabled = busy;
 
             add.disabled = busy || picking || atLimit;
-            rootList.querySelectorAll?.<HTMLButtonElement>('.workspace-profile-root-change').forEach(button => { button.disabled = busy || picking; });
-            sample.disabled = busy;
+            rootList.querySelectorAll?.<HTMLButtonElement>('.workspace-profile-root-change, .workspace-profile-drag-handle')
+                .forEach(button => { button.disabled = busy || picking; });
             glyphs.update(draft.icon, busy);
             colors.update(draft.color, busy);
             storage?.update(busy || picking);
@@ -478,7 +476,6 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
             cancel.textContent = busy ? '关闭' : '取消';
 
             body.setAttribute('aria-busy', String(busy));
-            updatePreview();
         }
 
         async function choose(): Promise<void> {
@@ -512,6 +509,62 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
             }
         }
 
+
+        async function addDroppedPaths(rawPaths: readonly string[]): Promise<void> {
+            if (active !== state || picking || pendingSave || state.saving) return;
+            if (!multiple && (existing || draft.roots.length)) return;
+            const seen = new Set<string>();
+            const candidates: string[] = [];
+            for (const raw of rawPaths) {
+                const path = typeof raw === 'string' ? raw.trim() : '';
+                if (!path) continue;
+                const key = path.toLowerCase();
+                if (seen.has(key)) continue;
+                seen.add(key);
+                candidates.push(path);
+            }
+            if (!candidates.length) return;
+            let dirs = candidates;
+            if (deps.isDir) {
+                const checks = await Promise.all(candidates.map(async path => {
+                    try { return await deps.isDir!(path) ? path : ''; }
+                    catch { return ''; }
+                }));
+                // 目录校验期间弹窗可能已关闭，不能再改 DOM 或草稿。
+                if (active !== state) return;
+                dirs = checks.filter(Boolean);
+            }
+            const filesIgnored = dirs.length < candidates.length;
+            rootStatus.textContent = '';
+            let added = 0;
+            let lastAdded: WorkspaceMember | undefined;
+            for (const path of dirs) {
+                if (!multiple && draft.roots.length) break;
+                if (draft.roots.length >= MAX_ROOTS) {
+                    rootStatus.textContent = '最多添加 ' + MAX_ROOTS + ' 个文件夹。';
+                    break;
+                }
+                if (!multiple && draft.roots.some(root => fsPathEquals(root.path, path))) {
+                    rootStatus.textContent = '该文件夹已添加。';
+                    continue;
+                }
+                if (rejectRepeatedPath(path)) continue;
+                const root = {id: '', alias: suggestWorkspaceAlias(basename(path), occupiedAliases()), path};
+                draft.roots.push(root);
+                if (draft.majorIndex < 0) draft.majorIndex = 0;
+                lastAdded = root;
+                added++;
+            }
+            if (filesIgnored && !rootStatus.textContent) rootStatus.textContent = '只能添加文件夹，已忽略文件。';
+            if (added) {
+                syncAutoName();
+                renderRoots();
+                refresh();
+                (aliases.get(lastAdded!)?.input ?? name).focus();
+            } else {
+                refresh();
+            }
+        }
 
         function rejectRepeatedPath(path: string): boolean {
             if (!multiple) return false;
@@ -649,11 +702,32 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
             event.preventDefault();
             void submit();
         });
+        reorder = createDragReorder({
+            container: rootList,
+            itemSelector: '.workspace-profile-root',
+            handleSelector: '.workspace-profile-drag-handle',
+            axis: 'y',
+            mode: 'line',
+            canDrag: () => !state.saving && !picking && !pendingSave && draft.roots.length > 1,
+            keyboard: {
+                labelOf: (id) => {
+                    const root = draft.roots.find(item => keyOf(item) === id);
+                    return root ? basename(root.path) : id;
+                },
+            },
+            // 等内核先 cleanup 收尾再重绘行，避免行 DOM 在内核清样式前被替换。
+            onDrop: (draggedId, targetId, before) => {
+                queueMicrotask(() => moveRoot(draggedId, targetId, before));
+            },
+        });
         renderRoots();
         refresh();
         active = state;
         modal.open({title, icon: 'folder', body, footer: [hint, cancel, confirm]});
     }
 
-    return {open};
+    return {
+        open,
+        acceptDroppedPaths: (paths: readonly string[]) => active?.addPaths(paths),
+    };
 }

@@ -30,6 +30,7 @@ type Port = {
     WorkspaceApplyRestoreData?: (ticket: string, draft: WorkspaceProfileDraft) => Promise<unknown>;
     WorkspaceDataOverview?: () => Promise<unknown>;
     ShowInFolder?: (path: string) => Promise<unknown>;
+    ReadDir?: (path: string, limit: number) => Promise<unknown>;
 };
 type DraftWithRelease = WorkspaceProfileDraft & {releaseRetired?: boolean};
 type Dependencies = {
@@ -42,6 +43,8 @@ type Dependencies = {
     /** 本窗口是否归属能管理工作区配置的编辑器窗口（主窗口）。独立设置窗/浮窗只构造 AI 面板
      *  设置域时返回 false：绑定仅主窗口可用，不去调用、也就不会弹「工作区配置不可用」。 */
     canManage?: () => boolean;
+    /** 把工作区弹窗的拖放入口登记给窗口级拖放路由（仅主窗口接线）。 */
+    registerDrop?: (handler: (paths: readonly string[]) => void) => void;
 };
 
 function isMovePreview(input: unknown): input is DataMovePreview {
@@ -109,7 +112,7 @@ function isProfile(input: unknown): input is WorkspaceProfile {
 }
 
 // This capability is installed only in the complete desktop panel's composition.
-export function buildWorkspaceProfileMenu({backend, pickFolder, open, flash, currentRoot, boundRoot, canManage}: Dependencies) {
+export function buildWorkspaceProfileMenu({backend, pickFolder, open, flash, currentRoot, boundRoot, canManage, registerDrop}: Dependencies) {
     if (!backend?.WorkspaceProfiles || !backend.WorkspaceSaveProfile || !backend.WorkspaceRemoveProfile ||
         typeof document === 'undefined') return {};
     const manageable = () => (typeof canManage === 'function' ? canManage() : true);
@@ -327,6 +330,9 @@ export function buildWorkspaceProfileMenu({backend, pickFolder, open, flash, cur
         allowMultiple: !!backend.WorkspaceBrowseFolder,
         dataLocation: canSwitchDataLocation ? {save: saveProfileDraft} : undefined,
         pickFolder,
+        isDir: backend.ReadDir
+            ? path => backend.ReadDir!(path, 1).then(() => true, () => false)
+            : undefined,
         // 顶层 save 只在没有存放位置策略时用（那时选不到 app，取消分支不会走到）；
         // 取消创建返回 null 的语义由 dataLocation.save 承担（弹窗保留草稿、不报错、不落盘）。
         save: draft => saveProfileDraft(draft).then(saved => {
@@ -345,6 +351,7 @@ export function buildWorkspaceProfileMenu({backend, pickFolder, open, flash, cur
             }
         },
     });
+    registerDrop?.(paths => dialog.acceptDroppedPaths(paths));
     return {
         createWorkspace: () => dialog.open(),
         canInspectWorkspaceRepoOwnership: canInspect,

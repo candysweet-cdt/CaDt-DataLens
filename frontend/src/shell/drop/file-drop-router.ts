@@ -16,6 +16,8 @@ export const DROP_ROUTES = Object.freeze({
     FILES: 'files',
     DB: 'db',
     AI: 'ai',
+    // 工作区配置弹窗的「添加文件夹」区域：只在工作区弹窗打开时有人消费。
+    WORKSPACE_ROOTS: 'workspace-roots',
 });
 
 const ROUTE_VALUES = Object.freeze(Object.values(DROP_ROUTES));
@@ -63,6 +65,7 @@ export function routeExternalDrop(payload: Record<string, any>): { target: strin
  *   workspaceFolder() / workspaceFolder    当前工作区根（无工作区时返回空串）
  *   dbDrop(paths)                          数据库面板：sqlite / 连接配置
  *   aiAttach(paths)                        AI 面板：附加进 composer
+ *   workspaceRootsDrop(paths)              工作区弹窗：添加源文件夹
  */
 export function createFileDropRouter(deps: Record<string, any>) {
     const d = deps || {};
@@ -104,6 +107,11 @@ export function createFileDropRouter(deps: Record<string, any>) {
             }
             if (route.target === DROP_ROUTES.AI) {
                 await d.aiAttach(route.paths);
+                return {target: route.target, handled: route.paths.length};
+            }
+            if (route.target === DROP_ROUTES.WORKSPACE_ROOTS) {
+                if (typeof d.workspaceRootsDrop !== 'function') return {target: route.target, handled: 0};
+                await d.workspaceRootsDrop(route.paths);
                 return {target: route.target, handled: route.paths.length};
             }
         } catch (e) {

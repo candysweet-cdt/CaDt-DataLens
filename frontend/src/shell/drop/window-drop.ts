@@ -16,7 +16,17 @@ type WindowDropDeps = {
     currentRoot: () => string;
     dbDrop: (paths: string[]) => unknown;
     aiAttach: (paths: string[]) => unknown;
+    workspaceRootsDrop?: (paths: string[]) => unknown;
 };
+
+// 工作区配置弹窗晚于窗口拖放路由创建：面板构造时登记处理器，拖放时按当前登记转发。
+let workspaceRootsDropHandler: ((paths: readonly string[]) => void) | undefined;
+export function registerWorkspaceRootsDrop(handler: (paths: readonly string[]) => void): void {
+    workspaceRootsDropHandler = handler;
+}
+export function workspaceRootsDrop(paths: readonly string[]): void {
+    workspaceRootsDropHandler?.(paths);
+}
 
 export function installWindowDrop(deps: WindowDropDeps) {
     const {window, document, lifetime} = deps;
@@ -32,6 +42,7 @@ export function installWindowDrop(deps: WindowDropDeps) {
     const dropRouter = createFileDropRouter({
         flash: deps.flash, openPaths: deps.openPaths, copyIntoDir: deps.copyIntoDir,
         workspaceFolder: deps.currentRoot, dbDrop: deps.dbDrop, aiAttach: deps.aiAttach,
+        workspaceRootsDrop: deps.workspaceRootsDrop ?? workspaceRootsDrop,
     });
     lifetime.add(installDropHighlightFallback(window, document));
     lifetime.add(installInternalDrop(window, document, {
