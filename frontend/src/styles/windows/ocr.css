@@ -1,0 +1,57 @@
+/* 截图文字识别的结果窗（docs/unfinished-plans/screen-capture.md）：顶栏 + 一段可编辑的文本。 */
+html, body.ocr-only { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body.ocr-only #view-start { margin: auto; padding: var(--sp-4); text-align: center; background: var(--panel); color: var(--text); }
+
+.ocr-root {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--panel);
+    color: var(--text);
+}
+/* 顶栏是原生窗口拖动区（--wails-draggable）；按钮与文字不参与拖动。 */
+.ocr-bar {
+    --wails-draggable: drag;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+    border-bottom: 1px solid var(--border);
+}
+.ocr-title { flex: none; font-size: var(--fs-13); }
+.ocr-source {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-family: var(--font-mono);
+    font-size: var(--fs-11);
+    color: var(--muted);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.ocr-actions { flex: none; display: inline-flex; gap: var(--sp-1); }
+.ocr-text {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    padding: var(--sp-3) var(--sp-4);
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: var(--fs-13);
+    line-height: 1.7;
+    resize: none;
+    outline: none;
+}
+.ocr-status {
+    flex: none;
+    padding: 0 var(--sp-3);
+    color: var(--muted);
+    font-size: var(--fs-11);
+    line-height: 22px;
+}
+.ocr-status:empty { display: none; }

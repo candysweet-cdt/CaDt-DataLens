@@ -349,7 +349,7 @@ func TestScreenCaptureStartGuards(t *testing.T) {
 	}
 }
 
-// 保活的截图遮罩不是用户可切换的窗口：快速切换列表里不该出现「窗口 capture」，
+// 保活的截图遮罩与钉在桌面的贴图不是用户可切换的窗口：快速切换列表里不该出现「窗口 capture」，
 // 也不能按名字把它聚焦出来（它平时是隐藏的）。
 func TestWindowListAndFocusSkipCaptureOverlays(t *testing.T) {
 	a := &App{winReg: windowreg.New[*application.WebviewWindow]()}
@@ -357,6 +357,7 @@ func TestWindowListAndFocusSkipCaptureOverlays(t *testing.T) {
 	a.winReg.Add(windowSpec{Name: "float", Mode: windowModeFloat})
 	a.winReg.Add(windowSpec{Name: "capture", Mode: windowreg.ModeCapture})
 	a.winReg.Add(windowSpec{Name: "capture-2", Mode: windowreg.ModeCapture})
+	a.winReg.Add(windowSpec{Name: "pin", Mode: windowreg.ModePin, PinImage: "pinabc"})
 	var names []string
 	for _, item := range a.WindowList(nil) {
 		names = append(names, item["name"])
@@ -367,6 +368,12 @@ func TestWindowListAndFocusSkipCaptureOverlays(t *testing.T) {
 	}
 	if ok, err := a.WindowFocusByName(context.Background(), "capture"); err != nil || ok {
 		t.Fatalf("不该能聚焦截图遮罩：ok %v err %v", ok, err)
+	}
+	if ok, err := a.WindowFocusByName(context.Background(), "pin"); err != nil || ok {
+		t.Fatalf("不该能聚焦贴图窗：ok %v err %v", ok, err)
+	}
+	if !isDesktopOverlay(a.winReg.Get("pin")) || !isDesktopOverlay(a.winReg.Get("capture")) || isDesktopOverlay(a.winReg.Get("main")) {
+		t.Fatal("isDesktopOverlay 只该认截图遮罩与贴图")
 	}
 }
 
@@ -1170,6 +1177,20 @@ func TestReadClassifierStatusSummary(t *testing.T) {
 	if err := os.Symlink(outside, dir); err == nil {
 		if _, err := readClassifierStatus(appRoot); err == nil {
 			t.Fatal("symlinked classifier dir accepted")
+		}
+	}
+}
+
+// TestCaptureDelaySeconds 延迟截图的秒数只在 1–60 之间有效：页面传上来的数不经过它不能进计时器。
+func TestCaptureDelaySeconds(t *testing.T) {
+	for _, ok := range []int{1, 3, 5, 10, 60} {
+		if got, err := captureDelaySeconds(ok); err != nil || got != ok {
+			t.Errorf("captureDelaySeconds(%d) = %d, %v；应原样放行", ok, got, err)
+		}
+	}
+	for _, bad := range []int{-5, 0, 61, 3600, -1 << 30} {
+		if got, err := captureDelaySeconds(bad); err == nil || got != 0 {
+			t.Errorf("captureDelaySeconds(%d) = %d, %v；应报错", bad, got, err)
 		}
 	}
 }

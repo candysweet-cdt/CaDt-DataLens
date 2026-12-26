@@ -3,11 +3,12 @@
 // 帧画好再报 painted，Go 收齐各屏的 painted 才统一显示（不会「主屏已冻结、副屏还在跳」）。
 import {launchReadOnlyWindow} from './read-only.ts';
 import {createCaptureOverlay} from '../../../capture/capture-overlay.ts';
+import '../../../styles/components/inputs.css';
 import '../../../styles/windows/capture.css';
 
 launchReadOnlyWindow('截图', async ({backend, lifetime}) => {
-    // 遮罩在帧画好之前是纯黑：窗口背景也设成黑，免得首帧前闪一下主题色。
-    void backend.SetWindowBg(0, 0, 0).catch((e: unknown) => console.warn('设置遮罩背景失败', e));
+    // 遮罩窗是透明窗口：第一帧出来之前什么都不画（透出真实桌面），所以这里不再压窗口背景色——
+    // 帧由遮罩页铺满，页面底色保持透明（见 capture.css 顶部）。
     const overlay = createCaptureOverlay({
         backend,
         doc: document,

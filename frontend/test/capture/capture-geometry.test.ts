@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
     rectFromPoints, toPhysical, toCss, clampPoint, clampRect, clampRectInside, pointInRect, handleAt, resizeRect,
     cursorForHandle, handleAnchor, toolbarPlacement, magnifierAnchor, scaleOf, HANDLES,
+    sizeLabelAnchor, clampOrigin, isDoublePress, withinCss, DOUBLE_PRESS_MS, type PressMark,
 } from '../../src/capture/capture-geometry.ts';
 
 test('rectFromPoints：任意两个角都归一成非负宽高', () => {
@@ -125,4 +126,44 @@ test('magnifierAnchor：默认右下，贴右 / 贴下翻到左 / 上，按放�
     const whole = {w: 150, h: 110};
     assert.deepEqual(magnifierAnchor({x: 100, y: 950}, whole, 1000, 1000), {x: 118, y: 950 - 18 - 110});
     assert.deepEqual(magnifierAnchor({x: 950, y: 100}, whole, 1000, 1000), {x: 950 - 18 - 150, y: 118});
+});
+
+test('sizeLabelAnchor：宽高标签贴在选区右上角的外侧；选区顶到屏幕时翻到选区内侧右上；不出屏', () => {
+    // 选区 (100,50)–(400,250)（缩放比 1），标签 70×18：右缘对齐选区右缘、压在上边缘之上。
+    const label = {w: 70, h: 18};
+    assert.deepEqual(sizeLabelAnchor({x: 100, y: 50, w: 300, h: 200}, 1, label, 1280, 720), {x: 330, y: 28});
+    // 缩放比 2：物理坐标换算成 CSS 再算。
+    assert.deepEqual(sizeLabelAnchor({x: 200, y: 100, w: 600, h: 400}, 2, label, 1280, 720), {x: 330, y: 28});
+    // 选区顶到屏幕：标签落到选区内部右上（离右边与上边各留 4）。
+    assert.deepEqual(sizeLabelAnchor({x: 100, y: 0, w: 300, h: 200}, 1, label, 1280, 720), {x: 326, y: 4});
+    assert.deepEqual(sizeLabelAnchor({x: 100, y: 10, w: 300, h: 200}, 1, label, 1280, 720), {x: 326, y: 14}, '上方放不下（要 22）也算贴顶');
+    // 选区贴右缘 / 左缘：不出屏。
+    assert.deepEqual(sizeLabelAnchor({x: 1210, y: 50, w: 70, h: 100}, 1, label, 1280, 720), {x: 1210, y: 28});
+    assert.deepEqual(sizeLabelAnchor({x: 0, y: 50, w: 40, h: 100}, 1, label, 1280, 720), {x: 0, y: 28});
+    // 非法的缩放比按 1。
+    assert.deepEqual(sizeLabelAnchor({x: 100, y: 50, w: 300, h: 200}, 0, label, 1280, 720), {x: 330, y: 28});
+});
+
+test('clampOrigin：左上角钳在视口内；尺寸比视口还大时对齐到原点', () => {
+    assert.deepEqual(clampOrigin({x: -20, y: 900}, {w: 300, h: 40}, 1280, 720), {x: 0, y: 680});
+    assert.deepEqual(clampOrigin({x: 5000, y: -5}, {w: 300, h: 40}, 1280, 720), {x: 980, y: 0});
+    assert.deepEqual(clampOrigin({x: 300, y: 300}, {w: 2000, h: 900}, 1280, 720), {x: 0, y: 0});
+    assert.deepEqual(clampOrigin({x: 10, y: 10}, {w: 100, h: 50}, 1280, 720), {x: 10, y: 10}, '本来就在视口里的不动');
+});
+
+test('isDoublePress：选区里双击靠「自己量」——pointerdown 不带连击计数', () => {
+    // 上一下是点击（松开时没拖远）、间隔 500ms 内、落点 6 CSS px 内，三样都中才算双击。
+    const mark = (at: number, released = true): PressMark => ({at, p: {x: 100, y: 100}, past: 2, released});
+    assert.equal(isDoublePress(mark(1000), {x: 103, y: 104}, 1400, 1), true);
+    assert.equal(isDoublePress(mark(1000), {x: 100, y: 100}, 1500, 1), true, '正好 500ms 算');
+    assert.equal(isDoublePress(mark(1000), {x: 100, y: 100}, 1501, 1), false, '超时不算');
+    assert.equal(isDoublePress(mark(1000), {x: 107, y: 100}, 1200, 1), false, '落点离了 7px');
+    assert.equal(isDoublePress(mark(1000, false), {x: 100, y: 100}, 1200, 1), false, '上一下拖出去了，不是点击');
+    assert.equal(isDoublePress(null, {x: 100, y: 100}, 1200, 1), false, '没有上一下');
+    // 距离按 CSS px 给：150% 屏上 9 物理像素仍在 6 CSS px 内。
+    assert.equal(isDoublePress(mark(1000), {x: 109, y: 100}, 1200, 1.5), true);
+    assert.equal(isDoublePress(mark(1000), {x: 110, y: 100}, 1200, 1.5), false);
+    assert.equal(withinCss({x: 0, y: 0}, {x: 3, y: 4}, 5, 1), true);
+    assert.equal(withinCss({x: 0, y: 0}, {x: 3, y: 4}, 4.9, 1), false);
+    assert.equal(DOUBLE_PRESS_MS, 500);
 });

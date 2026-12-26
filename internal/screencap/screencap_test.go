@@ -34,6 +34,8 @@ type fakePlatform struct {
 	region   Rect
 	regionOK bool
 	grabs    int
+	// cursorGrabs 是「带鼠标指针」的抓帧次数（设置了指针入图时每块屏一次）。
+	cursorGrabs int
 	// bufByDevice 按显示器记历次 Grab 收到的缓冲，用来验证复用。各屏是并行抓的，
 	// 记成单个列表的话先后顺序不定（曾让断言按下标配对时约 5% 概率红）。
 	bufByDevice map[string][][]byte
@@ -47,8 +49,20 @@ func (f *fakePlatform) Monitors() ([]Monitor, error) {
 
 // Grab 用「10 + 显示器序号」填满整帧：不同显示器的帧内容不同，路由取错帧时测试能看出来。
 func (f *fakePlatform) Grab(m Monitor, buf []byte) (Frame, error) {
+	return f.grab(m, buf, false)
+}
+
+// GrabWithCursor 同 Grab，只是记下「这次抓帧要带鼠标指针」（设置了指针入图时每块屏一次）。
+func (f *fakePlatform) GrabWithCursor(m Monitor, buf []byte) (Frame, error) {
+	return f.grab(m, buf, true)
+}
+
+func (f *fakePlatform) grab(m Monitor, buf []byte, withCursor bool) (Frame, error) {
 	f.mu.Lock()
 	f.grabs++
+	if withCursor {
+		f.cursorGrabs++
+	}
 	if f.bufByDevice == nil {
 		f.bufByDevice = map[string][][]byte{}
 	}
@@ -99,6 +113,7 @@ type testEnv struct {
 	ready   int
 	failed  []string
 	clip    [][]byte
+	saved   []CaptureSelection
 	dialog  func(ctx context.Context, defaultName string) (string, error)
 }
 
@@ -129,6 +144,10 @@ func newEnv(t *testing.T) *testEnv {
 		SessionEnded:  func() { env.ended++ },
 		OverlaysReady: func() { env.ready++ },
 		FrameFailed:   func(reason string) { env.failed = append(env.failed, reason) },
+		SaveLastSelection: func(sel CaptureSelection) error {
+			env.saved = append(env.saved, sel)
+			return nil
+		},
 	})
 	env.service, env.engine = svc, eng
 	env.engine.finishGrace = time.Hour // 默认 10 秒的「等页面收起」宽限会越过用例的寿命；专门的用例自己调短
@@ -843,14 +862,64 @@ func TestUnsupportedPlatformFailsClosed(t *testing.T) {
 
 func TestSettingsViewReportsHotkeyState(t *testing.T) {
 	env := newEnv(t)
-	env.settings = Settings{Enabled: true, Hotkey: "Ctrl+Alt+Q", SaveDir: `D:\shots`, CopyOnSave: true}
+	env.settings = Settings{Enabled: true, Hotkey: "Ctrl+Alt+Q", SaveDir: `D:\shots`, CopyOnSave: true, IncludeCursor: true}
 	view, err := env.service.GetScreenCaptureSettings()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !view.Supported || !view.Enabled || view.Hotkey != "Ctrl+Alt+Q" || !view.HotkeyRegistered ||
-		view.SaveDir != `D:\shots` || !view.CopyOnSave || view.DefaultSaveDir == "" {
+		view.SaveDir != `D:\shots` || !view.CopyOnSave || view.DefaultSaveDir == "" ||
+		!view.IncludeCursor || view.RememberSelection || view.OcrBackend != "" {
 		t.Fatalf("设置回显不对：%+v", view)
+	}
+}
+
+// TestSaveOptions 校验 → 落盘 → 以重新读到的为准返回视图；校验不过不落盘；没注入保存通道报不支持。
+func TestSaveOptions(t *testing.T) {
+	env := newEnv(t)
+	var saved []SaveOptions
+	var hostErr error
+	env.engine.deps.SaveSettings = func(opts SaveOptions) error {
+		saved = append(saved, opts)
+		if hostErr != nil {
+			return hostErr // 写盘失败：读到的设置原样不变
+		}
+		// 宿主落盘后再读一遍：视图以读到的为准，这里顺手模拟「宿主把目录归一了一次」。
+		env.settings.SaveDir = opts.SaveDir
+		env.settings.CopyOnSave = opts.CopyOnSave
+		env.settings.IncludeCursor = opts.IncludeCursor
+		env.settings.RememberSelection = opts.RememberSelection
+		return nil
+	}
+	view, err := env.engine.SaveOptions(SaveOptions{SaveDir: ` D:\shots `, CopyOnSave: true, RememberSelection: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved) != 1 || saved[0] != (SaveOptions{SaveDir: `D:\shots`, CopyOnSave: true, RememberSelection: true}) {
+		t.Fatalf("交给宿主的取值应已归一：%+v", saved)
+	}
+	if view.SaveDir != `D:\shots` || !view.CopyOnSave || view.IncludeCursor || !view.RememberSelection {
+		t.Fatalf("返回的视图应以重新读到的为准：%+v", view)
+	}
+	// 校验不过：不碰宿主。
+	if _, err := env.engine.SaveOptions(SaveOptions{SaveDir: `relative\dir`}); !errors.Is(err, ErrSaveDirRelative) {
+		t.Fatalf("相对路径应报 ErrSaveDirRelative，got %v", err)
+	}
+	if len(saved) != 1 {
+		t.Fatalf("校验不过不该落盘：saved = %+v", saved)
+	}
+	// 宿主写盘失败：错误原样回去，设置不变。
+	hostErr = errors.New("config.json 被占用")
+	if _, err := env.engine.SaveOptions(SaveOptions{SaveDir: `D:\other`}); err == nil || !strings.Contains(err.Error(), "被占用") {
+		t.Fatalf("宿主失败应报出来，got %v", err)
+	}
+	if env.settings.SaveDir != `D:\shots` {
+		t.Fatalf("失败后设置不该变：%+v", env.settings)
+	}
+	// 绑定面：没注入保存通道（newEnv 默认没给）报不支持。
+	bare := newEnv(t)
+	if _, err := bare.service.SaveScreenCaptureSettings("", false, false, true); !errors.Is(err, ErrSaveUnsupported) {
+		t.Fatalf("没注入保存通道应报 ErrSaveUnsupported，got %v", err)
 	}
 }
 

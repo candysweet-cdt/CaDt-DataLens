@@ -105,6 +105,69 @@ func TestWindowsGrabRejectsAbsurdSize(t *testing.T) {
 	}
 }
 
+// TestWindowsGrabWithCursor 带鼠标指针抓真实屏幕：不崩、帧与显示器同尺寸、能编码成 PNG。指针此刻在不在
+// 这块屏上、是不是显示着都不影响——抓不到指针只是画面里没有它。
+func TestWindowsGrabWithCursor(t *testing.T) {
+	skipWithoutDesktop(t)
+	enterPerMonitorV2(t)
+	p := winPlatform{}
+	monitors, err := p.Monitors()
+	if err != nil || len(monitors) == 0 {
+		t.Fatalf("枚举显示器失败：%v（%d 块）", err, len(monitors))
+	}
+	SortMonitors(monitors)
+	m := monitors[0]
+	frame, err := p.GrabWithCursor(m, nil)
+	if err != nil {
+		t.Fatalf("带指针抓 %s 失败：%v", m.Device, err)
+	}
+	if frame.Width != m.Width || frame.Height != m.Height || len(frame.Pix) != m.Width*m.Height*4 {
+		t.Fatalf("帧与显示器不符：%dx%d（%d 字节），显示器 %dx%d", frame.Width, frame.Height, len(frame.Pix), m.Width, m.Height)
+	}
+	if _, err := encodeFramePNG(frame); err != nil {
+		t.Fatalf("带指针的帧编码不成 PNG：%v", err)
+	}
+	// 缓冲照常原地复用。
+	again, err := p.GrabWithCursor(m, frame.Pix)
+	if err != nil || &again.Pix[0] != &frame.Pix[0] {
+		t.Fatalf("容量合适的缓冲应被原地复用：err %v", err)
+	}
+}
+
+// TestCursorOrigin 指针热点的虚拟桌面坐标 → 本屏位图里的绘制原点；整只指针在屏外的不画。
+func TestCursorOrigin(t *testing.T) {
+	main := Monitor{Device: `\\.\DISPLAY1`, X: 0, Y: 0, Width: 1920, Height: 1080}
+	left := Monitor{Device: `\\.\DISPLAY2`, X: -1280, Y: 100, Width: 1280, Height: 1024}
+	// 箭头光标的热点在左上角附近；I 形光标的热点在正中。
+	arrow, iBeam := int32(0), int32(8)
+	tests := []struct {
+		name   string
+		m      Monitor
+		px, py int
+		hot    int32
+		wantX  int
+		wantY  int
+		wantOK bool
+	}{
+		{"主屏正中，箭头", main, 960, 540, arrow, 960, 540, true},
+		{"主屏正中，I 形（热点在图中间，原点上移左移）", main, 960, 540, iBeam, 952, 532, true},
+		{"副屏在主屏左侧：原点为负，换算到副屏本地", left, -640, 612, arrow, 640, 512, true},
+		{"指针贴着屏的左上角：原点为负也照画，GDI 自己裁", main, 0, 0, arrow, 0, 0, true},
+		{"指针在另一块屏上：不画，原点归零", main, -640, 612, arrow, 0, 0, false},
+		{"指针离屏边不到一只光标的距离：还画（会露出一半）", left, -1, 110, arrow, 1279, 10, true},
+		{"指针远在屏外下方", main, 960, 5000, arrow, 0, 0, false},
+		{"指针远在屏外右方", main, 100000, 540, arrow, 0, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			x, y, ok := cursorOrigin(tt.m, tt.px, tt.py, tt.hot, tt.hot)
+			if x != tt.wantX || y != tt.wantY || ok != tt.wantOK {
+				t.Fatalf("cursorOrigin = (%d, %d, %v), want (%d, %d, %v)", x, y, ok, tt.wantX, tt.wantY, tt.wantOK)
+			}
+		})
+	}
+}
+
 func TestWindowsCursorPositionAndRegion(t *testing.T) {
 	skipWithoutDesktop(t)
 	enterPerMonitorV2(t)

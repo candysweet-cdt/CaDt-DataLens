@@ -2,12 +2,15 @@ package screencap
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/png"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -204,9 +207,9 @@ func TestNormalizeHotkey(t *testing.T) {
 }
 
 func TestNormalizeSettingsFallsBackOnClash(t *testing.T) {
-	base := Settings{Enabled: true, Hotkey: "shift+ctrl+b", SaveDir: ` D:\shots `, CopyOnSave: true}
+	base := Settings{Enabled: true, Hotkey: "shift+ctrl+b", SaveDir: ` D:\shots `, CopyOnSave: true, IncludeCursor: true, RememberSelection: true}
 	got := NormalizeSettings(base, "Ctrl+Alt+A", "Ctrl+Alt+T", "Ctrl+Alt+D")
-	if got != (Settings{Enabled: true, Hotkey: "Ctrl+Shift+B", SaveDir: `D:\shots`, CopyOnSave: true}) {
+	if got != (Settings{Enabled: true, Hotkey: "Ctrl+Shift+B", SaveDir: `D:\shots`, CopyOnSave: true, IncludeCursor: true, RememberSelection: true}) {
 		t.Fatalf("归一结果不对：%+v", got)
 	}
 	// 与本应用其它全局热键撞车、或写法不合法：回落默认键，其余设置不受影响。
@@ -216,10 +219,51 @@ func TestNormalizeSettingsFallsBackOnClash(t *testing.T) {
 			t.Errorf("热键 %q 应回落默认：%+v", hotkey, got)
 		}
 	}
+	// 缺省：记住上次选区是开着的（反复截同一块是常态）；指针入图默认关（教程才需要）。
+	if def := DefaultSettings(); !def.RememberSelection || def.IncludeCursor {
+		t.Fatalf("默认值不对：%+v", def)
+	}
 }
 
+// TestValidateSaveOptions 保存目录要么留空（每次弹对话框），要么是绝对路径；目录不存在不算错（保存时会建）。
+func TestValidateSaveOptions(t *testing.T) {
+	tests := []struct {
+		name    string
+		in      SaveOptions
+		want    SaveOptions
+		wantErr error // nil 或 errors.Is 判定的哨兵
+	}{
+		{"留空", SaveOptions{SaveDir: "   ", CopyOnSave: true}, SaveOptions{SaveDir: "", CopyOnSave: true}, nil},
+		{"绝对路径并去掉首尾空白", SaveOptions{SaveDir: ` D:\shots\a `, RememberSelection: true}, SaveOptions{SaveDir: `D:\shots\a`, RememberSelection: true}, nil},
+		{"还不存在的目录也行", SaveOptions{SaveDir: `D:\还没建\截图`}, SaveOptions{SaveDir: `D:\还没建\截图`}, nil},
+		{"相对路径拒绝", SaveOptions{SaveDir: `shots\a`}, SaveOptions{SaveDir: `shots\a`}, ErrSaveDirRelative},
+		{"只有盘符跟相对部分也算相对", SaveOptions{SaveDir: `D:shots`}, SaveOptions{SaveDir: `D:shots`}, ErrSaveDirRelative},
+		{"超长拒绝", SaveOptions{SaveDir: `D:\` + strings.Repeat("a", saveDirMax)}, SaveOptions{SaveDir: `D:\` + strings.Repeat("a", saveDirMax)}, errAny},
+		{"含 NUL 拒绝", SaveOptions{SaveDir: "D:\\a\x00b"}, SaveOptions{SaveDir: "D:\\a\x00b"}, errAny},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ValidateSaveOptions(tt.in)
+			if got != tt.want {
+				t.Fatalf("归一结果 = %+v, want %+v", got, tt.want)
+			}
+			switch {
+			case tt.wantErr == nil && err != nil:
+				t.Fatalf("不该出错：%v", err)
+			case tt.wantErr == errAny && err == nil:
+				t.Fatal("应当出错")
+			case tt.wantErr != nil && tt.wantErr != errAny && !errors.Is(err, tt.wantErr):
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// errAny 是表驱动里「只要出错、不限定是哪个」的记号。
+var errAny = errors.New("<any error>")
+
 // TestCaptureConfigParity 钉住 config.json `capture` 段在 appconfig 与引擎两侧的一致性：
-// 磁盘形状归 appconfig、取值归 screencap，这里保证四个键名与 Go 字段一一对应，
+// 磁盘形状归 appconfig、取值归 screencap，这里保证每个键名与 Go 字段一一对应，
 // 改了任何一侧的 json tag 而不改另一侧就会红（MarketSource 的 parity 测试同款）。
 func TestCaptureConfigParity(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "appconfig", "appconfig.go"))
@@ -234,10 +278,73 @@ func TestCaptureConfigParity(t *testing.T) {
 	if end := bytes.Index(body, []byte("\n}")); end >= 0 {
 		body = body[:end]
 	}
-	for _, tag := range []string{`json:"enabled,omitempty"`, `json:"hotkey,omitempty"`, `json:"saveDir,omitempty"`, `json:"copyOnSave,omitempty"`} {
+	for _, tag := range []string{
+		`json:"enabled,omitempty"`, `json:"hotkey,omitempty"`, `json:"saveDir,omitempty"`, `json:"copyOnSave,omitempty"`,
+		`json:"includeCursor,omitempty"`, `json:"rememberSelection,omitempty"`, `json:"lastSelection,omitempty"`,
+	} {
 		if !bytes.Contains(body, []byte(tag)) {
-			t.Errorf("appconfig.Capture 缺 json tag %s（screencap.Settings 的四个键是 enabled / hotkey / saveDir / copyOnSave）", tag)
+			t.Errorf("appconfig.Capture 缺 json tag %s（与 screencap.Settings 的键一一对应）", tag)
 		}
+	}
+	// 多出来的键也要对得上：appconfig 里每个 json 标签都得是上面列出的之一，免得哪天磁盘上多了个没人读的键。
+	for _, m := range regexp.MustCompile(`json:"([A-Za-z]+)`).FindAllStringSubmatch(string(body), -1) {
+		if !slices.Contains(captureConfigKeys, m[1]) {
+			t.Errorf("appconfig.Capture 多出一个 screencap.Settings 不认识的键 %q", m[1])
+		}
+	}
+}
+
+var captureConfigKeys = []string{"enabled", "hotkey", "saveDir", "copyOnSave", "includeCursor", "rememberSelection", "lastSelection"}
+
+// TestRestoreFor 记住的选区只回到它所在的那块屏，并钳到当前屏内：换过分辨率后被裁得太小就不恢复。
+func TestRestoreFor(t *testing.T) {
+	mainScreen := Monitor{Device: `\\.\DISPLAY1`, Width: 1000, Height: 800}
+	otherScreen := Monitor{Device: `\\.\DISPLAY2`, X: -1000, Width: 1000, Height: 800}
+	remembered := &CaptureSelection{Device: `\\.\DISPLAY1`, X: 100, Y: 50, Width: 600, Height: 400}
+	tests := []struct {
+		name string
+		m    Monitor
+		s    Settings
+		want *CaptureRestore
+	}{
+		{"原样恢复", mainScreen, Settings{RememberSelection: true, LastSelection: remembered}, &CaptureRestore{100, 50, 600, 400}},
+		{"不是记下的那块屏", otherScreen, Settings{RememberSelection: true, LastSelection: remembered}, nil},
+		{"开关关着", mainScreen, Settings{LastSelection: remembered}, nil},
+		{"没截过", mainScreen, Settings{RememberSelection: true}, nil},
+		{"分辨率变小：裁掉出屏的部分", Monitor{Device: `\\.\DISPLAY1`, Width: 300, Height: 100}, Settings{RememberSelection: true, LastSelection: remembered},
+			&CaptureRestore{100, 50, 200, 50}},
+		{"整块都在屏外", Monitor{Device: `\\.\DISPLAY1`, Width: 50, Height: 50}, Settings{RememberSelection: true, LastSelection: remembered}, nil},
+		{"负坐标（屏原点变了）裁到屏内", mainScreen, Settings{RememberSelection: true,
+			LastSelection: &CaptureSelection{Device: `\\.\DISPLAY1`, X: -40, Y: -40, Width: 200, Height: 120}}, &CaptureRestore{0, 0, 160, 80}},
+		{"选区本身太小", mainScreen, Settings{RememberSelection: true,
+			LastSelection: &CaptureSelection{Device: `\\.\DISPLAY1`, X: 10, Y: 10, Width: 4, Height: 4}}, nil},
+		{"数值离谱当没截过", mainScreen, Settings{RememberSelection: true,
+			LastSelection: &CaptureSelection{Device: `\\.\DISPLAY1`, X: 1 << 62, Width: 600, Height: 400}}, nil},
+		{"没有设备名", mainScreen, Settings{RememberSelection: true,
+			LastSelection: &CaptureSelection{X: 10, Y: 10, Width: 600, Height: 400}}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := restoreFor(tt.m, NormalizeSettings(tt.s))
+			if (got == nil) != (tt.want == nil) {
+				t.Fatalf("restoreFor = %+v, want %+v", got, tt.want)
+			}
+			if got != nil && *got != *tt.want {
+				t.Fatalf("restoreFor = %+v, want %+v", *got, *tt.want)
+			}
+		})
+	}
+}
+
+// 帧元数据不带 restore 时整段省略（omitempty），页面按「没有要恢复的选区」处理。
+func TestFrameInfoOmitsRestoreWhenAbsent(t *testing.T) {
+	raw, err := json.Marshal(CaptureFrameInfo{SessionID: "s", Target: "capture", URL: "/__capture/ab.png"})
+	if err != nil || bytes.Contains(raw, []byte("restore")) {
+		t.Fatalf("没有上次选区时不该带 restore 字段：%s, err %v", raw, err)
+	}
+	raw, err = json.Marshal(CaptureFrameInfo{Restore: &CaptureRestore{1, 2, 3, 4}})
+	if err != nil || !bytes.Contains(raw, []byte(`"restore":{"x":1,"y":2,"width":3,"height":4}`)) {
+		t.Fatalf("restore 的 json 形状不对：%s, err %v", raw, err)
 	}
 }
 

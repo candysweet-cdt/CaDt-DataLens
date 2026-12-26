@@ -188,6 +188,48 @@ func TestRegistryCaptureOverlays(t *testing.T) {
 	}
 }
 
+// TestRegistryPinWindows 覆盖贴图的命名：数量不定，首扇占固定名。贴图是用户看得见的真窗口，
+// 关窗判定不排除它（只剩贴图时关掉最后一扇照样走应用级收尾）。
+func TestRegistryPinWindows(t *testing.T) {
+	reg := New[struct{}]()
+	if got := reg.NextName(ModePin); got != "pin" {
+		t.Fatalf("首扇贴图名 = %q，want pin", got)
+	}
+	reg.Add(Spec{Name: "pin", Mode: ModePin, PinImage: "pinabc"})
+	reg.Add(Spec{Name: "capture", Mode: ModeCapture})
+	if got := reg.NextName(ModePin); got != "pin-2" {
+		t.Fatalf("第二扇贴图名 = %q，want pin-2", got)
+	}
+	reg.Add(Spec{Name: "pin-2", Mode: ModePin})
+	if got := reg.CountExcept(ModeCapture); got != 2 {
+		t.Fatalf("CountExcept(capture) = %d，want 2（两扇贴图都算）", got)
+	}
+	if got := reg.CountMode(ModePin); got != 2 {
+		t.Fatalf("CountMode(pin) = %d，want 2", got)
+	}
+}
+
+// TestRegistryOcrWindows 覆盖截图文字识别结果窗的命名：一次识别一扇，首扇占固定名；它是用户要读、
+// 要复制走的普通窗口，关窗判定不排除它。
+func TestRegistryOcrWindows(t *testing.T) {
+	reg := New[struct{}]()
+	if got := reg.NextName(ModeOcr); got != "ocr" {
+		t.Fatalf("首扇结果窗名 = %q，want ocr", got)
+	}
+	reg.Add(Spec{Name: "ocr", Mode: ModeOcr, OcrToken: "ocrabc"})
+	reg.Add(Spec{Name: "pin", Mode: ModePin})
+	if got := reg.NextName(ModeOcr); got != "ocr-2" {
+		t.Fatalf("第二扇结果窗名 = %q，want ocr-2", got)
+	}
+	reg.Add(Spec{Name: "ocr-2", Mode: ModeOcr})
+	if got := reg.CountExcept(ModeCapture); got != 3 {
+		t.Fatalf("CountExcept(capture) = %d，want 3（结果窗与贴图都算）", got)
+	}
+	if got := reg.CountMode(ModeOcr); got != 2 {
+		t.Fatalf("CountMode(ocr) = %d，want 2", got)
+	}
+}
+
 func TestFindByWorkspace(t *testing.T) {
 	reg := New[struct{}]()
 	ws := `D:\Work\Repo`

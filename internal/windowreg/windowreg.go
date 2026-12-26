@@ -39,6 +39,8 @@ const (
 	ModeLightEdit Mode = "light-edit"
 	ModePreview   Mode = "preview"
 	ModeCapture   Mode = "capture" // 屏幕截图遮罩：每块显示器一扇，置顶、用后隐藏保活
+	ModePin       Mode = "pin"     // 钉在桌面的贴图：一张截图一扇，置顶透明小窗、不占任务栏
+	ModeOcr       Mode = "ocr"     // 截图文字识别的结果窗：一次识别一扇，置顶的普通小窗（文本可编辑、可复制）
 )
 
 // Spec 是创建窗口时的启动上下文（等价 v2 的进程启动参数）。
@@ -71,6 +73,10 @@ type Spec struct {
 	// PreviewPath：实时预览窗（ModePreview）的源文件路径；Origin 是
 	// 持有该文档的窗口名（预览窗只读，轮询磁盘 mtime 跟随变化）。
 	PreviewPath string
+	// PinImage：贴图窗（ModePin）显示的那张图的 token（页面据此从 /__capture/<token>.png 取图）。
+	PinImage string
+	// OcrToken：文字识别结果窗（ModeOcr）对应的识别结果 token（页面据此经绑定取文本）。
+	OcrToken string
 	// Harness：由 --harness 启动的窗口（不恢复上次工作区、工作区由会话自己绑定）。
 	// 只对主窗口有意义；批次 F 的前端据此置 window.__harnessWindow，供 scopeRootOf
 	// 的第 3 步判断（harness 下未绑定会话 = 无根）。
@@ -450,6 +456,18 @@ func (r *Registry[W]) NextName(mode Mode) string {
 			return "capture"
 		}
 		return fmt.Sprintf("capture-%d", r.seq)
+	case ModePin:
+		// 贴图：数量不定，首扇占固定名，其余按序号。
+		if _, ok := r.states["pin"]; !ok {
+			return "pin"
+		}
+		return fmt.Sprintf("pin-%d", r.seq)
+	case ModeOcr:
+		// 文字识别结果窗：一次识别一扇，首扇占固定名，其余按序号。
+		if _, ok := r.states["ocr"]; !ok {
+			return "ocr"
+		}
+		return fmt.Sprintf("ocr-%d", r.seq)
 	case ModeMemo:
 		if _, ok := r.states["memo"]; !ok {
 			return "memo"

@@ -13,6 +13,16 @@ export interface CaptureFramePayload {
 	width: number;
 	height: number;
 	scale: number;
+	/** 本轮要恢复的上次选区（本屏本地的物理像素）：设置里开了「记住上次选区」且记下的正是这块屏时才有。 */
+	restore: CaptureRestore | null;
+}
+
+/** 随帧下发的「上次选区」（screencap.CaptureRestore 的 json 形状）。 */
+export interface CaptureRestore {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
 }
 
 function finite(v: unknown): v is number {
@@ -22,6 +32,35 @@ function finite(v: unknown): v is number {
 /** 帧路由的形状：`/__capture/<十六进制 token>.png`（与 Go 侧 screencap.FramePrefix 一致）。只认这一种——
  * 协议相对地址（//host/…）、带查询串或上级目录的 URL 一律丢弃，页面不会拿着坏元数据去加载帧。 */
 const FRAME_URL = /^\/__capture\/[0-9a-f]+\.png$/;
+
+/** 贴图 token 的形状：`pin<十六进制>`（与 Go 侧 screencap.PinTokenPrefix 一致）。它出现在贴图窗的 URL
+ * 查询串里，同样当不可信数据：形状不对就不取图。 */
+const PIN_TOKEN = /^pin[0-9a-f]+$/;
+
+/** 从贴图窗的查询串（`?t=<token>`）里取 token；形状不对返回 null。 */
+export function pinTokenFromSearch(search: string): string | null {
+	const raw = new URLSearchParams(search).get('t') ?? '';
+	return PIN_TOKEN.test(raw) ? raw : null;
+}
+
+/** 贴图的路由地址（与帧同一条路由）；token 形状不对返回 null，不拼出别处的地址。 */
+export function pinImageURL(token: string): string | null {
+	return PIN_TOKEN.test(token) ? '/__capture/' + token + '.png' : null;
+}
+
+/** 文字识别结果 token 的形状：`ocr<十六进制>`（与 Go 侧 screencap.OCRTokenPrefix 一致）。 */
+const OCR_TOKEN = /^ocr[0-9a-f]+$/;
+
+/** 从文字识别结果窗的查询串（`?t=<token>`）里取 token；形状不对返回 null。 */
+export function ocrTokenFromSearch(search: string): string | null {
+	const raw = new URLSearchParams(search).get('t') ?? '';
+	return OCR_TOKEN.test(raw) ? raw : null;
+}
+
+/** 贴图窗一次滚轮的缩放倍率：向上放大 10%，向下缩小 10%。 */
+export function zoomFactor(deltaY: number): number {
+	return deltaY < 0 ? 1.1 : 1 / 1.1;
+}
 
 /** 帧画好后的进度串：带 sessionId，防止上一轮迟到的 painted 把新一轮没画好的窗口标成已画好。 */
 export function paintedStage(sessionId: string): string {
@@ -40,16 +79,28 @@ export function parseCaptureFrame(payload: unknown): CaptureFramePayload | null 
 	if (typeof p.target !== 'string' || !p.target || typeof p.url !== 'string' || !FRAME_URL.test(p.url)) return null;
 	if (!finite(p.x) || !finite(p.y) || !finite(p.width) || !finite(p.height)) return null;
 	if (p.width < 1 || p.height < 1) return null;
+	const width = Math.round(p.width), height = Math.round(p.height);
 	return {
 		sessionId: typeof p.sessionId === 'string' ? p.sessionId : '',
 		target: p.target,
 		url: p.url,
 		x: Math.round(p.x),
 		y: Math.round(p.y),
-		width: Math.round(p.width),
-		height: Math.round(p.height),
+		width,
+		height,
 		scale: finite(p.scale) && p.scale > 0 ? p.scale : 1,
+		restore: parseRestore(p.restore, width, height),
 	};
+}
+
+/** 解析「要恢复的上次选区」：只认落在帧范围内的正整数矩形；形状不对返回 null（不做钳制——Go 已经钳过）。 */
+function parseRestore(raw: unknown, width: number, height: number): CaptureRestore | null {
+	if (!raw || typeof raw !== 'object') return null;
+	const r = raw as Record<string, unknown>;
+	const px = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
+	if (!px(r.x) || !px(r.y) || !px(r.width) || !px(r.height)) return null;
+	if (r.x < 0 || r.y < 0 || r.width < 1 || r.height < 1 || r.x + r.width > width || r.y + r.height > height) return null;
+	return {x: r.x, y: r.y, width: r.width, height: r.height};
 }
 
 /** Go 广播的选区持有者快照（screencap.CaptureOwnerInfo 的 json 形状）：全局只允许一个选区。 */

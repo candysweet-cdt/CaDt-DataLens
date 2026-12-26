@@ -6,7 +6,7 @@ package main
 // 所有窗口共用同一个 App 服务实例；窗口级状态经 windowState 归属（见 window_host.go）。
 
 import (
-	"datalens/internal/windowreg"
+	"net/url"
 	"strings"
 	"time"
 
@@ -17,6 +17,7 @@ import (
 	"datalens/internal/launchargs"
 	"datalens/internal/terminal"
 	"datalens/internal/windowgeom"
+	"datalens/internal/windowreg"
 )
 
 // createWindow 创建并登记窗口，随后 app.Run 会跑它。
@@ -58,7 +59,7 @@ func (a *App) createRegisteredWindow(st *windowState) *application.WebviewWindow
 	// 而应用没有任何依赖浏览器下载的功能。见 platform_windows.go 的 attachDownloadGuard。
 	attachDownloadGuard(win, spec.Name)
 	// 只在动态创建、默认隐藏的独立窗使用。主窗、托盘及复用窗口保留原有显示策略。
-	if !spec.StartHidden && (spec.Mode == windowreg.ModeLight || spec.Mode == windowreg.ModePreview || spec.Mode == windowreg.ModeDiff || spec.Mode == windowreg.ModeCapture || (spec.Mode == windowreg.ModeMonitor && windowreg.UseStandaloneMonitorEntry())) {
+	if !spec.StartHidden && (spec.Mode == windowreg.ModeLight || spec.Mode == windowreg.ModePreview || spec.Mode == windowreg.ModeDiff || spec.Mode == windowreg.ModeCapture || spec.Mode == windowreg.ModePin || (spec.Mode == windowreg.ModeMonitor && windowreg.UseStandaloneMonitorEntry())) {
 		prepareIndependentPaint(win)
 	}
 	if spec.StartHidden {
@@ -115,7 +116,7 @@ func (a *App) createRegisteredWindow(st *windowState) *application.WebviewWindow
 		hookStart := time.Now()
 		writeAppLog("info", "WindowClosing 钩子触发：%s", st.Name())
 		// 关窗前采集一次并同步落盘：拖拽刚结束就关窗时防抖计时器可能还没到点。
-		a.geom.capture(st)
+		a.geom.capture(st, nil, "closing")
 		a.geom.flush()
 		cancelled := a.beforeCloseWindow(st)
 		writeAppLog("info", "退出诊断：WindowClosing 决策：%s cancel=%v force=%v quit=%v elapsed=%dms", st.Name(), cancelled, st.ForceClosed(), a.quitRequested.Load(), time.Since(hookStart).Milliseconds())
@@ -126,6 +127,10 @@ func (a *App) createRegisteredWindow(st *windowState) *application.WebviewWindow
 		if spec.Mode == windowreg.ModeCapture && a.screenCap != nil {
 			// 遮罩窗真的关掉了（显示器拔掉 / 空闲到点 / 应用退出）：从引擎的花名册摘除。
 			a.screenCap.Detach(st.Name())
+		}
+		if spec.Mode == windowreg.ModePin && a.screenCap != nil {
+			// 贴图窗关掉：放掉它那张图（没有别的窗口还在用的话）。
+			a.screenCap.DetachPin(st.Name())
 		}
 		// Retire before publishing handback: a stale registration from this
 		// incarnation is rejected and the live receiver can register at once.
@@ -251,6 +256,19 @@ func windowOptionsFor(spec windowSpec, initialRect windowgeom.Rect, hasInitialRe
 		opts.URL = windowreg.SettingsBootURL()
 	case windowreg.ModeCapture:
 		opts.URL = "/capture.html"
+	case windowreg.ModePin:
+		// 贴图页按 token 取图（与帧同一条 /__capture/<token>.png 路由）；token 是十六进制随机串，
+		// 转义只是不让它有机会带上别的查询参数。
+		opts.URL = "/pin.html?t=" + url.QueryEscape(strings.TrimSpace(spec.PinImage))
+	case windowreg.ModeOcr:
+		// 文字识别结果窗按 token 经绑定取文本（与贴图同一个转义口径）。
+		opts.URL = "/ocr.html?t=" + url.QueryEscape(strings.TrimSpace(spec.OcrToken))
+	}
+	if spec.Mode == windowreg.ModeCapture || spec.Mode == windowreg.ModePin {
+		// 透明窗口背景：这两类窗都「等页面把图取到 / 画好」再显示，而隐藏着的 WebView2 不出帧——
+		// 实心的窗口背景会先露出背景色再出画面（遮罩窗整块屏幕先黑一下就是这么来的）。
+		// 透明背景在首帧之前什么都不画：遮罩窗透出的就是它自己截下的那块桌面，贴图窗则不会闪空窗。
+		opts.BackgroundType = application.BackgroundTypeTransparent
 	}
 	if policy.HiddenOnTaskbar {
 		// Windows 的任务栏隐藏在嵌套选项里（options.Windows.HiddenOnTaskbar）。
@@ -296,6 +314,11 @@ func (a *App) windowReady(st *windowState) {
 			win.SetSize(rect.Width, rect.Height)
 		}
 		maximised = rect.Maximised
+	}
+	// 设置窗不在导航完成时抢跑显示：此刻 JS 还没装配完设置面板，Show 只会露出启动占位壳。
+	// 首屏路由渲染并绘制后由 SettingsWindowFirstPaint 显示；上方 8 秒兜底计时器负责异常强显。
+	if spec.Mode == windowreg.ModeSettings {
+		return
 	}
 	// 显示只做一次：托盘隐藏的窗口遇到 reload（HMR / location.reload）时
 	// 不能被重新弹出（审查 P2-4）。ManualShow 的窗口（截图遮罩）另由宿主统一显示。

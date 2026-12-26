@@ -1,0 +1,84 @@
+/* 截图标签页（bridge/views/bridge-capture-image-view.ts）：工具条 + 画面 + 取色读数。 */
+.capture-image-pane { display: flex; flex-direction: column; background: var(--panel); }
+.capture-image-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    padding: var(--sp-2) var(--sp-3);
+    border-bottom: 1px solid var(--border);
+}
+/* 工具条上的纯图标按钮（createIconButton，appearance: plain）。 */
+.capture-image-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--text);
+    cursor: pointer;
+    font: inherit;
+}
+.capture-image-btn:hover { background: var(--hover); }
+.capture-image-btn.is-active { color: var(--accent); background: var(--accent-weak); }
+.capture-image-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.capture-image-info { margin-left: auto; color: var(--muted); font-size: var(--fs-12); white-space: nowrap; }
+.capture-image-stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    /* 细格棋盘底：透明区域（圆角、马赛克之外）才看得出哪里是图、哪里是空的。 */
+    background-color: var(--bg);
+    background-image:
+        linear-gradient(45deg, var(--border) 25%, transparent 25%, transparent 75%, var(--border) 75%),
+        linear-gradient(45deg, var(--border) 25%, transparent 25%, transparent 75%, var(--border) 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 8px 8px;
+    cursor: crosshair;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+.capture-image-img {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
+    pointer-events: none;
+}
+/* 放大到不小于 1:1 时看得到一个个像素（取色时对得上）；缩小时交给浏览器平滑。 */
+.capture-image-img.is-zoomed { image-rendering: pixelated; }
+.capture-image-stage.is-missing .capture-image-img { display: none; }
+/* 取色读数跟着指针走：色块 + HEX + RGB。 */
+.capture-image-readout {
+    position: absolute;
+    left: 0;
+    top: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: 3px var(--sp-2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--panel);
+    box-shadow: var(--elev-2);
+    color: var(--text);
+    font-size: var(--fs-12);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+}
+.capture-image-swatch { width: 12px; height: 12px; border-radius: var(--r-xs); outline: 1px solid var(--border); }
+.capture-image-empty {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    padding: var(--sp-6);
+    color: var(--muted);
+}

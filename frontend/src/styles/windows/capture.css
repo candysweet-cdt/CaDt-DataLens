@@ -1,9 +1,12 @@
 /* 截图遮罩窗（docs/unfinished-plans/screen-capture.md）：冻结帧铺满、选区外压暗、工具条贴在选区下方。
  * 压暗层、手柄、尺寸标签用固定的黑白色是有意为之——它盖在任意画面上，不该随主题变；
  * 工具条等控件走主题令牌。弹层 z-index 由 core/ui/overlay-stack 分配，这里不写。 */
-html, body.capture-only { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #000; }
+/* 页面底色保持透明：遮罩窗是透明窗口（建窗时 BackgroundTypeTransparent），WebView2 的第一帧出来
+ * 之前什么都不画、透出真实桌面。此前底色是黑，而隐藏的 WebView2 不出帧——窗口一露出来到首帧之间
+ * 整块屏幕先黑一下（「全屏先黑」的根因）。 */
+html, body.capture-only { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
 body.capture-only { user-select: none; -webkit-user-select: none; }
-body.capture-only #view-start { margin: auto; padding: var(--sp-4); text-align: center; }
+body.capture-only #view-start { margin: auto; padding: var(--sp-4); text-align: center; background: var(--panel); color: var(--text); }
 body.capture-only #view-start a { color: var(--accent); }
 
 .capture-root {
@@ -51,6 +54,22 @@ body.capture-only #view-start a { color: var(--accent); }
     outline-offset: -1px;
     pointer-events: none;
 }
+/* 已有选区时指针落在它外面认出的窗口：更淡的框，不和选区抢视线（在那里点一下就换成它）。 */
+.capture-hover.is-faint {
+    outline-color: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+/* 选区四角的 L 形角标：1px 的细线在复杂画面上不显眼，四个白角一眼就能看出框在哪儿。 */
+.capture-corner {
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    border: 0 solid #fff;
+    filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.7));
+}
+.capture-corner-nw { left: -1px; top: -1px; border-left-width: 2px; border-top-width: 2px; }
+.capture-corner-ne { right: -1px; top: -1px; border-right-width: 2px; border-top-width: 2px; }
+.capture-corner-sw { left: -1px; bottom: -1px; border-left-width: 2px; border-bottom-width: 2px; }
+.capture-corner-se { right: -1px; bottom: -1px; border-right-width: 2px; border-bottom-width: 2px; }
 .capture-shapes {
     position: absolute;
     inset: 0;
@@ -66,6 +85,19 @@ body.capture-only #view-start a { color: var(--accent); }
     background: #fff;
     border: 1px solid var(--accent);
     border-radius: var(--r-xs);
+}
+/* 选中标注的选框：虚线框 + 小一号的八个手柄（拖动 = 缩放这个标注）。 */
+.capture-shape-box {
+    position: absolute;
+    left: 0;
+    top: 0;
+    outline: 1px dashed var(--accent);
+    pointer-events: none;
+}
+.capture-shape-box .capture-handle {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
 }
 
 .capture-size {
@@ -83,7 +115,10 @@ body.capture-only #view-start a { color: var(--accent); }
     border-radius: var(--r-xs);
 }
 
-/* 工具条：plain 外观的图标按钮 + 本页样式（独立窗口不加载主窗的 overlay.css）。 */
+/* 工具条：plain 外观的图标按钮 + 本页样式（独立窗口不加载主窗的 overlay.css）。
+ * 条的空白处可以拖（抓手只是提示），所以关掉触摸手势与文字选择。
+ * 尺寸比主窗的图标按钮紧凑一档（30px 的钮、8px 的内边距）：工具有八个，再加动作按钮，
+ * 按常规尺寸在几百像素宽的小选区上会横着伸出去一大截。 */
 .capture-toolbar {
     position: absolute;
     left: 0;
@@ -92,22 +127,32 @@ body.capture-only #view-start a { color: var(--accent); }
     /* 单行不换行 + 子项不收缩：工具条位置按实测外宽贴屏，折行会把关闭按钮挤到第二行并溢出条外。 */
     flex-wrap: nowrap;
     align-items: center;
-    gap: var(--sp-1);
+    gap: 2px;
     max-width: calc(100vw - 16px);
-    padding: var(--sp-3);
+    padding: var(--sp-2);
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: var(--r-lg);
     box-shadow: var(--elev-2);
     white-space: nowrap;
+    cursor: grab;
+    touch-action: none;
 }
+.capture-toolbar.is-dragging { cursor: grabbing; }
+/* 选区出现时淡入一下；之后位置只动 transform，不会重播。 */
+.capture-toolbar:not([hidden]) { animation: capture-bar-in var(--dur-2) var(--ease-out); }
+@keyframes capture-bar-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+.capture-toolbar-grip { flex: none; display: inline-flex; margin-right: 2px; color: var(--muted); pointer-events: none; }
 .capture-tool {
     flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 36px;
-    height: 36px;
+    width: 30px;
+    height: 30px;
     padding: 0;
     border: none;
     border-radius: var(--r-sm);
@@ -121,12 +166,19 @@ body.capture-only #view-start a { color: var(--accent); }
 .capture-tool.capture-tool-primary { color: var(--on-accent-fill); background: var(--accent-fill); }
 .capture-tool.capture-tool-primary:hover:not(:disabled) { color: var(--on-accent-fill); background: var(--accent-fill-hover); }
 .capture-tool.capture-tool-close:hover:not(:disabled) { color: var(--danger); background: var(--danger-weak); }
+/* 带下拉的工具：小箭头贴在按钮右下角当角标，图标往左让一点，按钮仍是 30px 见方。 */
+.capture-tool { position: relative; }
+.capture-tool:has(.capture-picker-arrow:not([hidden])) > svg { transform: translateX(-2px); }
+.capture-tool .capture-picker-arrow { position: absolute; right: 1px; bottom: 1px; }
 .capture-tool:disabled { color: var(--muted); opacity: 0.45; cursor: default; }
 .capture-tool:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.capture-toolbar-sep { flex: none; width: 1px; height: 20px; margin: 0 var(--sp-1); background: var(--border); }
+/* 文字识别进行中：图标缓缓转圈，提示「在等外部工具」。 */
+.capture-ocr.is-busy svg { animation: capture-ocr-spin 1.2s linear infinite; }
+@keyframes capture-ocr-spin { to { transform: rotate(360deg); } }
+.capture-toolbar-sep { flex: none; width: 1px; height: 16px; margin: 0 2px; background: var(--border); }
 
-/* 颜色 / 粗细下拉触发器：主图标 + 小箭头 */
-.capture-picker { width: 48px; gap: var(--sp-1); }
+/* 颜色触发器（二级菜单里）：色块 + 小箭头 */
+.capture-picker { width: 46px; height: 30px; gap: var(--sp-1); border-radius: var(--r-sm); }
 .capture-color-dot {
     flex: none;
     width: 16px;
@@ -136,27 +188,79 @@ body.capture-only #view-start a { color: var(--accent); }
 }
 .capture-picker-arrow { display: inline-flex; flex: none; color: var(--muted); }
 .capture-picker[aria-expanded="true"] { background: var(--hover); }
-.capture-line-sample {
-    flex: none;
-    display: inline-block;
-    width: 18px;
-    height: 2px;
-    border-radius: var(--r-full);
-    background: currentColor;
-}
+.capture-picker-arrow[hidden] { display: none; }
 
-/* 工具条下拉浮层（颜色 / 粗细）：z-index 由 overlay-stack 内联分配 */
+/* 工具条二级菜单与下拉浮层（调色板 / 贴图窗菜单）：z-index 由 overlay-stack 内联分配。
+ * 二级菜单紧贴工具条，上下各留出小三角的位置；行与行之间用一条细线分开。 */
 .capture-popover {
     position: absolute;
     left: 0;
     top: 0;
-    padding: var(--sp-4);
+    padding: var(--sp-2);
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: var(--r-md);
     box-shadow: var(--elev-2);
     color: var(--text);
+    animation: capture-pop-in var(--dur-1) var(--ease-out);
 }
+/* 小三角：对着锚点（当前工具的按钮 / 选中标注的选框）的中心，指向锚点那一侧。
+ * --capture-arrow-x 是锚点中心相对菜单左缘的偏移，data-side 说菜单在锚点的哪一侧。 */
+.capture-flyout::after {
+    content: '';
+    position: absolute;
+    left: var(--capture-arrow-x, 50%);
+    width: 8px;
+    height: 8px;
+    margin-left: -4px;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+}
+.capture-flyout[data-side='below']::after { top: -5px; transform: rotate(-135deg); }
+.capture-flyout[data-side='above']::after { bottom: -5px; transform: rotate(45deg); }
+/* 进场：淡入并从锚点方向浮出 4px。用独立的 translate 属性——定位靠内联 transform，关键帧不能碰它。 */
+@keyframes capture-pop-in {
+    from { opacity: 0; translate: 0 4px; }
+    to { opacity: 1; translate: 0 0; }
+}
+.capture-color-pop { padding: var(--sp-3); }
+.capture-flyout { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); }
+.capture-flyout-row { display: flex; align-items: center; gap: var(--sp-2); }
+.capture-flyout-row + .capture-flyout-row { padding-top: var(--sp-2); border-top: 1px solid var(--border); }
+.capture-flyout-label { flex: none; font-size: var(--fs-12); color: var(--muted); }
+.capture-variant { width: 28px; height: 28px; }
+/* 行内的细竖线：把「选中的标注的类型图标」与档位、把动作（删除 / 复制）与选项分开。 */
+.capture-flyout-sep { flex: none; align-self: stretch; width: 1px; margin: 2px 2px; background: var(--border); }
+/* 类型图标用主色：它标的是「这个菜单现在调的是选中的那个标注」。 */
+.capture-tool.capture-pick { color: var(--accent); background: var(--accent-weak); }
+/* 滑杆走 core 的 createSlider（.fc-slider），这里只给它在菜单里的宽度与主色。 */
+.capture-flyout .fc-slider { width: 120px; }
+.capture-flyout .fc-slider-line { gap: var(--sp-2); }
+.capture-flyout .fc-slider-line .opt-range { accent-color: var(--accent-fill); cursor: pointer; }
+/* 单选分段（遮罩的落法 / 效果）：浅槽里并排的文字钮。 */
+.capture-seg {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    background: var(--hover);
+    border-radius: var(--r-sm);
+}
+.capture-seg + .capture-seg { margin-left: var(--sp-1); }
+.capture-seg-btn {
+    height: 24px;
+    padding: 0 var(--sp-3);
+    border: none;
+    border-radius: var(--r-xs);
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    font: inherit;
+    font-size: var(--fs-12);
+}
+.capture-seg-btn:hover { color: var(--text); }
+.capture-seg-btn.is-active { color: var(--accent); background: var(--panel); box-shadow: var(--elev-1); }
+.capture-seg-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .capture-swatch-grid {
     display: grid;
     grid-template-columns: repeat(4, 26px);
@@ -191,40 +295,9 @@ body.capture-only #view-start a { color: var(--accent); }
     background: none;
     cursor: pointer;
 }
-.capture-size-list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-1);
-    min-width: 132px;
-}
-.capture-size-option {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-4);
-    height: 34px;
-    padding: 0 var(--sp-4);
-    border: none;
-    border-radius: var(--r-sm);
-    background: none;
-    color: var(--text);
-    cursor: pointer;
-    font: inherit;
-    font-size: var(--fs-13);
-    text-align: left;
-}
-.capture-size-option:hover { background: var(--hover); }
-.capture-size-option.is-active { color: var(--accent); background: var(--accent-weak); }
-.capture-size-option:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.capture-size-sample {
-    flex: none;
-    display: inline-block;
-    width: 42px;
-    border-radius: var(--r-full);
-    background: currentColor;
-}
-.capture-size-label { flex: 1; }
 
-/* 文字标注编辑框：贴在选区坐标系里，提交后由画布按同一字体重画 */
+/* 文字标注输入框贴在选区坐标系里，提交后由画布按同一字体重画。多行：回车换行，框随行数长高；
+ * 行高与画布的行高一致（1.3），提交前后字不跳。 */
 .capture-text-input {
     position: absolute;
     left: 0;
@@ -238,11 +311,37 @@ body.capture-only #view-start a { color: var(--accent); }
     color: #fff;
     font-family: var(--font-sans);
     font-weight: 600;
-    line-height: 1.2;
+    line-height: 1.3;
     outline: none;
     pointer-events: auto;
+    resize: none;
+    overflow: hidden;
+    white-space: pre;
+    min-height: 1.3em;
 }
 .capture-text-input::placeholder { color: rgba(255, 255, 255, 0.6); }
+
+/* 自绘的笔刷光标：画笔 / 荧光笔 / 序号标 / 涂抹 / 橡皮擦在指针处画一个实际大小的圈，
+ * 系统光标藏掉（cursor: none）。白圈 + 一圈深色外描边，深浅背景上都看得见；中心一个小点标落点。 */
+.capture-brush-cursor {
+    position: absolute;
+    left: 0;
+    top: 0;
+    border: 1px solid #fff;
+    outline: 1px solid rgba(0, 0, 0, 0.55);
+    border-radius: var(--r-full);
+    pointer-events: none;
+}
+.capture-brush-cursor::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 2px;
+    height: 2px;
+    margin: -1px 0 0 -1px;
+    background: #fff;
+}
 
 /* 放大镜：画布边长须与 capture-magnifier.ts 的 MAG_SIZE_CSS 一致。边框用 outline 画在盒外——
    border 会把内容区挤成 87px，位图被非整数缩放，像素格和网格线发虚。 */
@@ -289,5 +388,12 @@ body.capture-only #view-start a { color: var(--accent); }
     font-size: var(--fs-13);
     opacity: 0;
     pointer-events: none;
+    transition: opacity var(--dur-2) var(--ease-out);
 }
 .capture-toast.is-on { opacity: 1; }
+
+/* 系统开了「减少动态效果」就不做进场与转圈。 */
+@media (prefers-reduced-motion: reduce) {
+    .capture-popover, .capture-ocr.is-busy svg, .capture-toolbar:not([hidden]) { animation: none; }
+    .capture-toast { transition: none; }
+}

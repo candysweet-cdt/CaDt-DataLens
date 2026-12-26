@@ -25,7 +25,10 @@ func PolicyFor(mode Mode) ModePolicy {
 	case ModeFloat:
 		return ModePolicy{Title: "AI 助手 · CaDt-DataLens", Width: 560, Height: 760, MinWidth: 360, MinHeight: 480, AlwaysOnTop: true}
 	case ModeSettings:
-		return ModePolicy{Title: "设置 · CaDt-DataLens", Width: 1120, Height: 780, MinWidth: 620, MinHeight: 460}
+		// 设置窗承载完整的设置页与模型账号编辑弹层（表单两栏 + 子卡片），默认给足尺寸：
+		// 1120×780 在 1.5× 缩放的 2K 屏上仍显局促，弹层要一路滚动。Normalize 会按工作区收敛，
+		// 小屏不会溢出。
+		return ModePolicy{Title: "设置 · CaDt-DataLens", Width: 1380, Height: 880, MinWidth: 900, MinHeight: 600}
 	case ModeDebug:
 		return ModePolicy{Title: "调试控制台 · CaDt-DataLens", Width: 780, Height: 460, MinWidth: 400, MinHeight: 300, HiddenOnTaskbar: true}
 	case ModeTerminal:
@@ -45,6 +48,13 @@ func PolicyFor(mode Mode) ModePolicy {
 	case ModeCapture:
 		// 宽高只是占位：显示时由宿主按显示器原生贴屏。置顶盖住任务栏，不占任务栏按钮。
 		return ModePolicy{Title: "截图 · CaDt-DataLens", Width: 1280, Height: 720, AlwaysOnTop: true, HiddenOnTaskbar: true, ManualShow: true}
+	case ModePin:
+		// 钉在桌面的贴图：宽高只是占位（宿主按图像的物理像素贴屏），置顶、不占任务栏；
+		// 与遮罩一样由宿主掌握显示时机（页面把图取到之后才显示，免得闪一扇空窗）。
+		return ModePolicy{Title: "贴图 · CaDt-DataLens", Width: 320, Height: 240, AlwaysOnTop: true, HiddenOnTaskbar: true, ManualShow: true}
+	case ModeOcr:
+		// 截图文字识别的结果窗：置顶（对着截图位置核对文字），普通的不透明窗口，占任务栏按钮。
+		return ModePolicy{Title: "文字识别 · CaDt-DataLens", Width: 560, Height: 520, MinWidth: 360, MinHeight: 240, AlwaysOnTop: true}
 	default:
 		return ModePolicy{Title: "CaDt-DataLens", Width: 1280, Height: 800, MinWidth: 720, MinHeight: 480}
 	}

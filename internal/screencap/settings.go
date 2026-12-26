@@ -3,7 +3,10 @@
 package screencap
 
 import (
+	"errors"
+	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"datalens/internal/keyaccel"
 )
@@ -18,11 +21,26 @@ type Settings struct {
 	SaveDir string
 	// CopyOnSave 为真时保存后同时写剪贴板。
 	CopyOnSave bool
+	// IncludeCursor 为真时抓帧把鼠标指针画进画面（做教程用）。
+	IncludeCursor bool
+	// RememberSelection 为真时，新一轮截图里页面恢复上次的选区（反复截同一块时省事）。
+	RememberSelection bool
+	// LastSelection 是上一次截走的选区（哪块屏 + 该屏本地的物理像素）；nil = 还没截过。
+	LastSelection *CaptureSelection
+}
+
+// CaptureSelection 是记住的一块选区：显示器设备名 + 该屏本地的物理像素矩形（原点在左上角）。
+// 按屏记是因为每块屏各有一扇遮罩页、坐标不出屏；换过分辨率后被钳到屏内。
+type CaptureSelection struct {
+	Device string
+	X, Y   int
+	Width  int
+	Height int
 }
 
 // DefaultSettings 是没有配置时的取值。
 func DefaultSettings() Settings {
-	return Settings{Enabled: true, Hotkey: DefaultHotkey}
+	return Settings{Enabled: true, Hotkey: DefaultHotkey, RememberSelection: true}
 }
 
 // NormalizeSettings 归一设置：热键不合法、或与本应用其它全局热键撞车时回落默认值。
@@ -32,6 +50,9 @@ func NormalizeSettings(s Settings, reserved ...string) Settings {
 	out.Enabled = s.Enabled
 	out.SaveDir = strings.TrimSpace(s.SaveDir)
 	out.CopyOnSave = s.CopyOnSave
+	out.IncludeCursor = s.IncludeCursor
+	out.RememberSelection = s.RememberSelection
+	out.LastSelection = NormalizeSelection(s.LastSelection)
 	if hotkey := NormalizeHotkey(s.Hotkey); hotkey != "" {
 		clash := false
 		for _, r := range reserved {
@@ -42,6 +63,77 @@ func NormalizeSettings(s Settings, reserved ...string) Settings {
 		}
 	}
 	return out
+}
+
+// SaveOptions 是设置页能改的那几项截图设置（热键与总开关走统一的全局快捷键设置，不在这里）。
+type SaveOptions struct {
+	SaveDir           string
+	CopyOnSave        bool
+	IncludeCursor     bool
+	RememberSelection bool
+}
+
+// saveDirMax 是保存目录的长度上限（字节）：正常路径远短于此，超长的只可能是粘贴错了东西。
+const saveDirMax = 1024
+
+// ErrSaveDirRelative 保存目录不是绝对路径。
+var ErrSaveDirRelative = errors.New("保存目录必须是绝对路径")
+
+// ErrSaveUnsupported 当前宿主不支持改截图设置（没注入 SaveSettings：不支持的平台与测试环境）。
+var ErrSaveUnsupported = errors.New("当前不支持修改截图设置")
+
+// SaveOptions 校验并落盘设置页提交的取值，返回落定后的设置视图（以重新读到的为准，不用提交上来的回填：
+// 宿主可能对取值再归一一次）。
+func (e *Engine) SaveOptions(opts SaveOptions) (*CaptureSettingsView, error) {
+	if e.deps.SaveSettings == nil {
+		return nil, ErrSaveUnsupported
+	}
+	clean, err := ValidateSaveOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.deps.SaveSettings(clean); err != nil {
+		return nil, err
+	}
+	e.logf("info", "截图设置已保存（保存时复制=%v，指针入图=%v，记住选区=%v）", clean.CopyOnSave, clean.IncludeCursor, clean.RememberSelection)
+	return e.settingsView(), nil
+}
+
+// ValidateSaveOptions 校验设置页提交上来的取值：保存目录要么留空（每次弹对话框），要么是合法的绝对路径。
+// 不检查目录是否存在——保存时会按需建出来（手输一个还没建的目录是常有的事）。
+func ValidateSaveOptions(opts SaveOptions) (SaveOptions, error) {
+	out := opts
+	out.SaveDir = strings.TrimSpace(opts.SaveDir)
+	if out.SaveDir == "" {
+		return out, nil
+	}
+	if !utf8.ValidString(out.SaveDir) || len(out.SaveDir) > saveDirMax || strings.ContainsRune(out.SaveDir, 0) {
+		return out, errors.New("保存目录不是合法的路径")
+	}
+	if !filepath.IsAbs(out.SaveDir) {
+		return out, ErrSaveDirRelative
+	}
+	return out, nil
+}
+
+// minRestore 是选区被记住 / 恢复的最小边长（物理像素）：分辨率变小后钳到屏内只剩一条边的不算选区。
+const minRestore = 8
+
+// NormalizeSelection 归一记住的选区：没有面积、或数值离谱（config.json 可以手改）的一律当没截过。
+func NormalizeSelection(sel *CaptureSelection) *CaptureSelection {
+	if sel == nil || sel.Device == "" || sel.Width < minRestore || sel.Height < minRestore {
+		return nil
+	}
+	if !bounded(sel.X) || !bounded(sel.Y) || !bounded(sel.Width) || !bounded(sel.Height) {
+		return nil
+	}
+	return sel
+}
+
+// bounded 判一个坐标分量是不是还像话：远大于任何显示器尺寸的只可能是坏数据。
+func bounded(v int) bool {
+	const limit = 1 << 40
+	return v >= -limit && v <= limit
 }
 
 // NormalizeHotkey 把热键写法归一成 Wails 加速器：修饰键按 Ctrl → Alt → Shift → Super 固定排序、

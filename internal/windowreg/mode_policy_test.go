@@ -13,7 +13,7 @@ func TestModePolicy(t *testing.T) {
 		{ModeFloat, "AI 助手 · CaDt-DataLens", 560, 760, 360, 480, true, false},
 		{ModeDebug, "调试控制台 · CaDt-DataLens", 780, 460, 400, 300, false, true},
 		{ModeTerminal, "终端 · CaDt-DataLens", 900, 600, 480, 320, false, false},
-		{ModeSettings, "设置 · CaDt-DataLens", 1120, 780, 620, 460, false, false},
+		{ModeSettings, "设置 · CaDt-DataLens", 1380, 880, 900, 600, false, false},
 		{ModeMemo, "便签 · CaDt-DataLens", 400, 560, 300, 360, true, false},
 		{ModeMonitor, "会话监控 · CaDt-DataLens", 560, 780, 420, 480, false, false},
 		{ModeDiff, "文件对比 · CaDt-DataLens", 980, 680, 680, 440, false, false},
@@ -31,7 +31,17 @@ func TestModePolicy(t *testing.T) {
 	if capture.Title != "截图 · CaDt-DataLens" || !capture.AlwaysOnTop || !capture.HiddenOnTaskbar || !capture.ManualShow {
 		t.Fatalf("ModeCapture: %+v", capture)
 	}
-	for _, mode := range []Mode{ModeMain, ModeFloat, ModeDebug, ModeTerminal, ModeSettings, ModeMemo, ModeMonitor, ModeDiff, ModeLightEdit, ModeLight, ModePreview, Mode("future")} {
+	// 钉在桌面的贴图：置顶、不占任务栏、由宿主掌握显示时机（页面把图取到之后才显示）。
+	pin := PolicyFor(ModePin)
+	if pin.Title != "贴图 · CaDt-DataLens" || !pin.AlwaysOnTop || !pin.HiddenOnTaskbar || !pin.ManualShow {
+		t.Fatalf("ModePin: %+v", pin)
+	}
+	// 截图文字识别的结果窗：置顶（对着截图位置核对文字），但是普通的不透明窗口——占任务栏、导航完成即显示。
+	ocr := PolicyFor(ModeOcr)
+	if ocr.Title != "文字识别 · CaDt-DataLens" || !ocr.AlwaysOnTop || ocr.HiddenOnTaskbar || ocr.ManualShow {
+		t.Fatalf("ModeOcr: %+v", ocr)
+	}
+	for _, mode := range []Mode{ModeMain, ModeFloat, ModeDebug, ModeTerminal, ModeSettings, ModeMemo, ModeMonitor, ModeDiff, ModeLightEdit, ModeLight, ModePreview, ModeOcr, Mode("future")} {
 		if PolicyFor(mode).ManualShow {
 			t.Errorf("mode %q 不该是 ManualShow（导航完成即显示是默认行为）", mode)
 		}

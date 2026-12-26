@@ -7,8 +7,9 @@
 import {type Rect} from './capture-geometry.ts';
 import {type Shape, drawShape} from './capture-shapes.ts';
 
-/** 合成导出画布；选区没有面积或拿不到 2D 上下文时返回 null。scale 是标注绘制时的缩放比（箭头头部口径）。 */
-export function composeCaptureCanvas(doc: Document, image: CanvasImageSource, selection: Rect, shapes: readonly Shape[], scale: number): HTMLCanvasElement | null {
+/** 合成导出画布；选区没有面积或拿不到 2D 上下文时返回 null。scale 是标注绘制时的缩放比（箭头头部口径），
+ * scratch 是遮罩（马赛克 / 模糊）的暂存画布（可省略，省略时每个遮罩自己临时建一张）。 */
+export function composeCaptureCanvas(doc: Document, image: CanvasImageSource, selection: Rect, shapes: readonly Shape[], scale: number, scratch?: HTMLCanvasElement): HTMLCanvasElement | null {
 	if (selection.w < 1 || selection.h < 1) return null;
 	const canvas = doc.createElement('canvas');
 	canvas.width = selection.w;
@@ -19,7 +20,7 @@ export function composeCaptureCanvas(doc: Document, image: CanvasImageSource, se
 	// 与遮罩画布同一口径：圆头圆角，所见即所得。
 	ctx.lineCap = 'round';
 	ctx.lineJoin = 'round';
-	for (const s of shapes) drawShape(ctx, s, scale);
+	for (const s of shapes) drawShape(ctx, s, scale, scratch);
 	return canvas;
 }
 

@@ -164,8 +164,18 @@ type scBitmapInfo struct {
 }
 
 // Grab 抓取一块显示器的当前画面到 buf（容量合适时原地复用）。输出的行序自下而上，
-// 与 BMP 正文一致。CAPTUREBLT 让分层窗口也入镜；鼠标指针不入镜（P2 的可选项）。
+// 与 BMP 正文一致。CAPTUREBLT 让分层窗口也入镜；鼠标指针不入镜（要指针用 GrabWithCursor）。
 func (winPlatform) Grab(m Monitor, buf []byte) (Frame, error) {
+	return grab(m, buf, false)
+}
+
+// GrabWithCursor 同 Grab，但把鼠标指针画进画面（设置里开了「指针入图」）。指针正被隐藏、不在这块屏上、
+// 或取不到形状时照常抓帧，只是没有指针——它是锦上添花，不能因为它让抓帧失败。
+func (winPlatform) GrabWithCursor(m Monitor, buf []byte) (Frame, error) {
+	return grab(m, buf, true)
+}
+
+func grab(m Monitor, buf []byte, withCursor bool) (Frame, error) {
 	w, h := m.Width, m.Height
 	if w <= 0 || h <= 0 || int64(w)*int64(h) > maxPixels {
 		return Frame{}, fmt.Errorf("显示器 %s 尺寸无效（%dx%d）", m.Device, w, h)
@@ -206,6 +216,10 @@ func (winPlatform) Grab(m Monitor, buf []byte) (Frame, error) {
 		// 安全桌面（UAC）、锁屏会话下 BitBlt 会在这里失败。
 		return Frame{}, fmt.Errorf("抓取屏幕失败（%v）", err)
 	}
+	// 指针画在还选着这张位图的内存 DC 上（彩色的与单色的光标都由 DrawIconEx 自己合成）。
+	if withCursor {
+		scDrawCursor(mem, m)
+	}
 	// GetDIBits 的文档要求位图此刻不在任何 DC 里：先把原位图选回去再读像素
 	// （defer 里那一次成了重复选入，无害）。
 	procScSelectObject.Call(mem, old)
@@ -219,6 +233,77 @@ func (winPlatform) Grab(m Monitor, buf []byte) (Frame, error) {
 		return Frame{}, fmt.Errorf("读取位图像素失败")
 	}
 	return Frame{Pix: pix, Width: w, Height: h}, nil
+}
+
+// ---- 鼠标指针入图 ----
+
+const (
+	// scCURSOR_SHOWING：CURSORINFO.flags 里「指针正被显示」那一位。
+	scCURSOR_SHOWING = 0x1
+	// scDI_NORMAL：DrawIconEx 画彩色层与掩码层（单色光标只有掩码，也走这一档）。
+	scDI_NORMAL = 0x3
+	// scCursorReach 是指针图的最大边长：绘制原点离屏超过它，整只指针必然在这块屏之外。
+	scCursorReach = 256
+)
+
+// scCursorInfo 是 Win32 的 CURSORINFO；scIconInfo 是 ICONINFO（取指针图里的热点偏移）。
+type scCursorInfo struct {
+	Size   uint32
+	Flags  uint32
+	Cursor uintptr
+	X, Y   int32
+}
+
+type scIconInfo struct {
+	Icon  int32
+	HotX  uint32
+	HotY  uint32
+	Mask  uintptr
+	Color uintptr
+}
+
+var (
+	procScGetCursorInfo = scUser32.NewProc("GetCursorInfo")
+	procScGetIconInfo   = scUser32.NewProc("GetIconInfo")
+	procScDrawIconEx    = scUser32.NewProc("DrawIconEx")
+)
+
+// scDrawCursor 把当前的鼠标指针画进 memDC 里选着的位图（此刻是一块显示器 m 的画面）。任何一步取不到
+// 都直接返回：指针入图是可选的修饰，抓帧本身不能受它牵连。GetIconInfo 给出的两张位图是本调用方
+// 该释放的副本；光标句柄是系统的共享句柄，不能销毁。
+func scDrawCursor(mem uintptr, m Monitor) {
+	var ci scCursorInfo
+	ci.Size = uint32(unsafe.Sizeof(ci))
+	if r, _, _ := procScGetCursorInfo.Call(uintptr(unsafe.Pointer(&ci))); r == 0 || ci.Flags&scCURSOR_SHOWING == 0 || ci.Cursor == 0 {
+		return
+	}
+	var ii scIconInfo
+	if r, _, _ := procScGetIconInfo.Call(ci.Cursor, uintptr(unsafe.Pointer(&ii))); r == 0 {
+		return
+	}
+	if ii.Mask != 0 {
+		defer procScDeleteObject.Call(ii.Mask)
+	}
+	if ii.Color != 0 {
+		defer procScDeleteObject.Call(ii.Color)
+	}
+	x, y, ok := cursorOrigin(m, int(ci.X), int(ci.Y), int32(ii.HotX), int32(ii.HotY))
+	if !ok {
+		return
+	}
+	// cx = cy = 0 且不带 DI_DEFAULTSIZE：按光标自己的像素尺寸画（置顶屏上各屏的光标本就按该屏 DPI 加载）。
+	procScDrawIconEx.Call(mem, uintptr(int32(x)), uintptr(int32(y)), ci.Cursor, 0, 0, 0, 0, scDI_NORMAL)
+}
+
+// cursorOrigin 把指针热点在虚拟桌面里的位置换算成这块屏的位图里的绘制原点：指针尖端落在热点上，
+// 所以原点 = 热点位置 − 热点在光标图里的偏移 − 本屏原点。原点离屏太远（整只指针必然在屏外）就不画。
+// 坐标用的是进程的 DPI 感知上下文（PerMonitorV2）下的物理像素，与 BitBlt 取屏同一套。
+func cursorOrigin(m Monitor, px, py int, hotX, hotY int32) (x, y int, ok bool) {
+	x, y = px-int(hotX)-m.X, py-int(hotY)-m.Y
+	if x <= -scCursorReach || y <= -scCursorReach || x >= m.Width+scCursorReach || y >= m.Height+scCursorReach {
+		return 0, 0, false
+	}
+	return x, y, true
 }
 
 // ---- 鼠标位置 ----

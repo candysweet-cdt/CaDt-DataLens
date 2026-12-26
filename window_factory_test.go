@@ -7,9 +7,11 @@ package main
 // ② 只透传 data-drop-* 属性——落点元素常常是 body 或整块面板，别的属性没有理由进 WebView。
 
 import (
+	"context"
 	"reflect"
 	"runtime"
 	"testing"
+	"time"
 
 	"datalens/internal/windowgeom"
 	"datalens/internal/windowreg"
@@ -103,6 +105,32 @@ func TestLightEditorUsesCustomFrame(t *testing.T) {
 	l := windowOptionsFor(windowSpec{Name: "light-1", Mode: windowreg.ModeLightEdit}, windowgeom.Rect{}, false)
 	if !l.Frameless || l.URL != "/light-edit.html" || l.Windows.HiddenOnTaskbar || !l.EnableFileDrop {
 		t.Fatalf("light editor options: %+v", l)
+	}
+}
+
+// TestCaptureAndPinWindowOptions 截图遮罩与钉在桌面的贴图都是透明窗口（首帧之前什么都不画，
+// 遮罩窗才不会整屏先黑一下），都不参与拖放 / 右键菜单 / 用户缩放；贴图页从 URL 查询串拿 token。
+// 其余窗口照旧是实心背景。
+func TestCaptureAndPinWindowOptions(t *testing.T) {
+	capture := windowOptionsFor(windowSpec{Name: "capture", Mode: windowreg.ModeCapture}, windowgeom.Rect{}, false)
+	if capture.URL != "/capture.html" || capture.BackgroundType != application.BackgroundTypeTransparent {
+		t.Fatalf("capture options: URL=%q background=%v", capture.URL, capture.BackgroundType)
+	}
+	if !capture.DisableResize || !capture.DefaultContextMenuDisabled || capture.EnableFileDrop {
+		t.Fatalf("capture options 应关掉缩放 / 右键菜单 / 拖放：%+v", capture)
+	}
+	pin := windowOptionsFor(windowSpec{Name: "pin", Mode: windowreg.ModePin, PinImage: " pinabc "}, windowgeom.Rect{}, false)
+	if pin.URL != "/pin.html?t=pinabc" || pin.BackgroundType != application.BackgroundTypeTransparent || !pin.DisableResize {
+		t.Fatalf("pin options: URL=%q background=%v", pin.URL, pin.BackgroundType)
+	}
+	main := windowOptionsFor(windowSpec{Name: "main", Mode: windowModeMain}, windowgeom.Rect{}, false)
+	if main.BackgroundType != application.BackgroundTypeSolid || main.URL != "/" {
+		t.Fatalf("main options 应保持实心背景：background=%v URL=%q", main.BackgroundType, main.URL)
+	}
+	// 截图文字识别的结果窗：按 token 经绑定取文本；不透明窗口、能缩放（文本可长可短）、右键菜单照常（文本框要能复制粘贴）。
+	ocr := windowOptionsFor(windowSpec{Name: "ocr", Mode: windowreg.ModeOcr, OcrToken: " ocrabc "}, windowgeom.Rect{}, false)
+	if ocr.URL != "/ocr.html?t=ocrabc" || ocr.BackgroundType != application.BackgroundTypeSolid || ocr.DisableResize {
+		t.Fatalf("ocr options: URL=%q background=%v disableResize=%v", ocr.URL, ocr.BackgroundType, ocr.DisableResize)
 	}
 }
 
@@ -205,5 +233,68 @@ func TestWindowModeOptionsAndBounds(t *testing.T) {
 	m := windowOptionsFor(windowSpec{Name: "memo", Mode: windowModeMemo}, saved, true)
 	if !m.AlwaysOnTop || m.Windows.HiddenOnTaskbar || m.MinWidth != 300 || m.MinHeight != 360 || m.InitialPosition != application.WindowXY || m.X != saved.X || m.Y != saved.Y || m.Width != saved.Width || m.Height != saved.Height {
 		t.Fatalf("restored memo: %+v", m)
+	}
+}
+
+func TestSettingsWindowDefersShowUntilFirstPaint(t *testing.T) {
+	a := &App{winReg: windowreg.New[*application.WebviewWindow]()}
+	st := a.winReg.Add(windowSpec{Name: "settings", Mode: windowreg.ModeSettings})
+	w := application.NewWindow(application.WebviewWindowOptions{Name: "settings", Hidden: true})
+	st.SetWindow(w)
+	// windowReady 不得直接 Show（测试环境无原生窗口，调用 w.Show 会暴露误走显示分支），
+	// 也不得消耗 shownOnce。
+	a.windowReady(st)
+	if st.SettingsHidden() {
+		t.Fatal("windowReady 不应把设置窗标记为隐藏")
+	}
+	if !st.MarkShownOnce() {
+		t.Fatal("设置窗 windowReady 不应提前消耗 shownOnce（应留给首屏渲染后显示）")
+	}
+
+	// 隐藏途中（HideSettings 已置位）的迟到 reveal 不得唤醒窗口。
+	if !st.HideSettings() {
+		t.Fatal("无 dirty 的设置窗应可 HideSettings")
+	}
+	ctx := context.WithValue(context.Background(), application.WindowKey, w)
+	a.SettingsWindowFirstPaint(ctx) // 若未拦截会进入 activateWindow 触碰原生实现
+
+	// 非设置窗调用同样不得触发激活。
+	mainW := application.NewWindow(application.WebviewWindowOptions{Name: "main", Hidden: true})
+	mainSt := a.winReg.Add(windowSpec{Name: "main", Mode: windowModeMain})
+	mainSt.SetWindow(mainW)
+	mainCtx := context.WithValue(context.Background(), application.WindowKey, mainW)
+	a.SettingsWindowFirstPaint(mainCtx)
+	a.SettingsWindowFirstPaint(nil)
+}
+
+// TestGeometryHookGuard：最大化/还原状态采集的防抖保护（不依赖 Wails/桌面）。
+// 回归点：原生还原走 WindowRestore 而非 WindowUnMaximise；延迟到达的
+// WindowDidMove 不能越过权威状态事件把过时的 maximised 标记写回磁盘。
+func TestGeometryHookGuard(t *testing.T) {
+	var guard geometryHookGuard
+	base := time.Now()
+	if guard.inStateGrace(base) {
+		t.Fatal("没有状态事件时不应处于静默期")
+	}
+
+	guard.markStateEvent()
+	if !guard.inStateGrace(base) {
+		t.Fatal("状态事件刚发生时应处于静默期")
+	}
+	if !guard.inStateGrace(base.Add(geometryStateGrace - time.Millisecond)) {
+		t.Fatal("静默期内应拦住滞后的 move/resize 采集")
+	}
+	if guard.inStateGrace(base.Add(geometryStateGrace)) {
+		t.Fatal("静默期结束后应恢复常规采集")
+	}
+
+	// 连续的状态切换应以最后一次为准重新计时。
+	later := base.Add(geometryStateGrace / 2)
+	guard.markStateEventAt(later)
+	if !guard.inStateGrace(later.Add(geometryStateGrace - time.Millisecond)) {
+		t.Fatal("新的状态事件应重置静默期")
+	}
+	if guard.inStateGrace(later.Add(geometryStateGrace)) {
+		t.Fatal("新静默期结束后应恢复常规采集")
 	}
 }

@@ -1,0 +1,55 @@
+/* 贴图窗（钉在桌面，docs/unfinished-plans/screen-capture.md）：一张图铺满，整扇窗都能拖。
+ * 浮层（右键菜单）的底子在 capture.css 里，入口一并引入；这里只有贴图窗自己的规则。 */
+html, body.pin-only { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
+body.pin-only { user-select: none; -webkit-user-select: none; }
+/* 取到图之前什么都不显示：贴图窗是透明窗口，启动占位要是露出来就是一块悬空的字。 */
+body.pin-only #view-start { display: none; }
+
+/* 宿主节点铺满窗口：贴图与悬停操作条都在它里面，滚轮由它接。 */
+.pin-host { position: fixed; inset: 0; }
+.pin-root {
+    position: absolute;
+    inset: 0;
+    /* Wails 的原生窗口拖动：整张贴图都是「标题栏」，按住即拖。 */
+    --wails-draggable: drag;
+    cursor: move;
+    /* 一圈细边把贴图从桌面上分出来（贴图内容是白色时也要看得出边界），外加一层投影。 */
+    outline: 1px solid rgba(0, 0, 0, 0.5);
+    box-shadow: var(--elev-2);
+}
+.pin-image {
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    -webkit-user-drag: none;
+}
+/* 悬停操作条：指针在贴图上才浮出，贴在右上角；贴图再小也不出界（按钮换行）。
+ * 它不跟着贴图变透明——四成不透明的图上面，操作条也看得清、点得着。 */
+.pin-bar {
+    /* 操作条上的按下是点按钮，不是拖窗口。 */
+    --wails-draggable: no-drag;
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 2px;
+    max-width: calc(100% - 12px);
+    padding: var(--sp-1);
+    background: color-mix(in srgb, var(--panel) 92%, transparent);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: var(--elev-2);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-1) var(--ease-out);
+}
+.pin-host:hover .pin-bar { opacity: 1; pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) {
+    .pin-bar { transition: none; }
+}
+
+.capture-pin-menu { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2); }
+.capture-pin-menu .dlg-btn { justify-content: flex-start; }

@@ -16,6 +16,12 @@ export const HANDLES: readonly Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw'
 /** 手柄命中半径（CSS px）：随 DPR 放大，高 DPI 屏上触感不变。 */
 export const HANDLE_RADIUS_CSS = 7;
 
+/**
+ * 选中标注的选框手柄的命中半径（CSS px）。比选区手柄小：标注的选框贴着图形，半径一大图形自己的
+ * 线就落进了边手柄的命中带（细线的直线 / 箭头整条中线都是），点着它去拖就变成了缩放。
+ */
+export const SHAPE_HANDLE_RADIUS_CSS = 4;
+
 /** 拖选小于这个尺寸（物理像素）视为点击，不进入标注。 */
 export const MIN_SELECTION = 3;
 
@@ -70,9 +76,9 @@ export function clampRectInside(r: Rect, bounds: Bounds): Rect {
 	return {x: Math.min(maxX, Math.max(0, r.x)), y: Math.min(maxY, Math.max(0, r.y)), w: r.w, h: r.h};
 }
 
-/** 手柄命中：先四角、再四边，都不中返回 null。 */
-export function handleAt(p: Point, sel: Rect, dpr: number): Handle | null {
-	const r = HANDLE_RADIUS_CSS * scaleOf(dpr);
+/** 手柄命中：先四角、再四边，都不中返回 null。radius 是命中半径（CSS px；缺省是选区手柄的）。 */
+export function handleAt(p: Point, sel: Rect, dpr: number, radius: number = HANDLE_RADIUS_CSS): Handle | null {
+	const r = radius * scaleOf(dpr);
 	const left = sel.x, right = sel.x + sel.w, top = sel.y, bottom = sel.y + sel.h;
 	const nearX = (x: number): boolean => Math.abs(p.x - x) <= r;
 	const nearY = (y: number): boolean => Math.abs(p.y - y) <= r;
@@ -134,6 +140,61 @@ export function toolbarPlacement(sel: Rect, dpr: number, viewportCssH: number, t
 	if ((sel.y + sel.h) / scale + need <= viewportCssH) return 'below';
 	if (sel.y / scale >= need) return 'above';
 	return 'inside';
+}
+
+/**
+ * 宽高标签贴在选区右上角的外侧（全部 CSS px；label 是标签的实测尺寸）：贴着选区右缘、压在
+ * 上边缘之上。选区顶到屏幕时翻到选区内侧右上——工具条在选区下方，标签放右下会被它压住。
+ */
+export function sizeLabelAnchor(sel: Rect, dpr: number, label: Bounds, viewportCssW: number, viewportCssH: number): Point {
+	const scale = scaleOf(dpr);
+	const right = (sel.x + sel.w) / scale;
+	const top = sel.y / scale;
+	const gap = 4;
+	const outside = top >= label.h + gap;
+	return {
+		x: Math.max(0, Math.min(viewportCssW - label.w, right - label.w - (outside ? 0 : gap))),
+		y: outside ? top - label.h - gap : Math.min(viewportCssH - label.h, top + gap),
+	};
+}
+
+/** 把左上角坐标钳在视口内（尺寸比视口还大时对齐到原点）。工具条拖动用它。 */
+export function clampOrigin(p: Point, box: Bounds, viewportCssW: number, viewportCssH: number): Point {
+	return {
+		x: Math.max(0, Math.min(Math.max(0, viewportCssW - box.w), p.x)),
+		y: Math.max(0, Math.min(Math.max(0, viewportCssH - box.h), p.y)),
+	};
+}
+
+/** 点到线段的最短距离（标注的描边命中用它）。 */
+export function distanceToSegment(p: Point, a: Point, b: Point): number {
+	const dx = b.x - a.x, dy = b.y - a.y;
+	const len2 = dx * dx + dy * dy;
+	const t = len2 > 0 ? Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
+	return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+/**
+ * 双击靠「自己量」：pointerdown 不带连击计数（Chromium 里 pointerdown.detail 恒为 0，同一下的
+ * mousedown.detail 才是 2），拿 e.detail 判双击永远不会成立。口径：两次按下相隔不超过
+ * DOUBLE_PRESS_MS、落点相距不超过 DOUBLE_PRESS_SLOP_CSS，而且上一下是一次「点击」（按下到松开
+ * 没有拖出 CLICK_SLOP_CSS——拖动过的不算）。距离都按 CSS px 给、随 DPR 换算成物理像素比。
+ */
+export const DOUBLE_PRESS_MS = 500;
+export const DOUBLE_PRESS_SLOP_CSS = 6;
+export const CLICK_SLOP_CSS = 6;
+
+/** 选区里一次主键按下的记号（遮罩页每按一下记一笔，用来认双击）。past 是按下时的历史长度。 */
+export type PressMark = {at: number; p: Point; past: number; released: boolean};
+
+/** 两点相距不超过 cssDistance 个 CSS px。 */
+export function withinCss(a: Point, b: Point, cssDistance: number, dpr: number): boolean {
+	return Math.hypot(a.x - b.x, a.y - b.y) <= cssDistance * scaleOf(dpr);
+}
+
+/** 这一下按下是不是接着上一下「点击」的双击。 */
+export function isDoublePress(mark: PressMark | null, p: Point, now: number, dpr: number): boolean {
+	return !!mark && mark.released && now - mark.at <= DOUBLE_PRESS_MS && withinCss(p, mark.p, DOUBLE_PRESS_SLOP_CSS, dpr);
 }
 
 /**

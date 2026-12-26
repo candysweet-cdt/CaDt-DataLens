@@ -90,6 +90,22 @@ type Platform interface {
 	DefaultSaveDir() string
 }
 
+// CursorGrabber 是 Platform 的可选能力：抓帧时把鼠标指针也画进画面。设置了「指针入图」而平台实现了它，
+// 引擎才走这条；没实现的平台开了设置也照常抓帧，只是没有指针。
+type CursorGrabber interface {
+	GrabWithCursor(m Monitor, buf []byte) (Frame, error)
+}
+
+// grab 抓一帧：开了「指针入图」且平台支持时连鼠标指针一起画进去（做教程、演示悬停提示用）。
+func (e *Engine) grab(m Monitor, buf []byte) (Frame, error) {
+	if e.deps.LoadSettings().IncludeCursor {
+		if cg, ok := e.platform.(CursorGrabber); ok {
+			return cg.GrabWithCursor(m, buf)
+		}
+	}
+	return e.platform.Grab(m, buf)
+}
+
 // Deps 是宿主注入的依赖，全部是函数直传；缺必需项在 New 里 panic（Go 的零值能编译通过，
 // 漏注入只会在运行期静默失效）。
 type Deps struct {
@@ -104,6 +120,11 @@ type Deps struct {
 	EmitOwner func(info CaptureOwnerInfo)
 	// LoadSettings 读当前截图设置（config.json 的 capture 段）。
 	LoadSettings func() Settings
+	// SaveSettings 落盘设置页改的那几项（可选，见 settings.go 的 SaveOptions）：没注入时保存绑定报不支持。
+	SaveSettings func(opts SaveOptions) error
+	// SaveLastSelection 记住一块刚截走的选区（可选）：页面导出成功后上报，开了「记住上次选区」时
+	// 下一轮在同一块屏上把它框出来。没注入 = 不记。
+	SaveLastSelection func(sel CaptureSelection) error
 	// HotkeyRegistered 报告截图热键当前是否注册成功（设置页回显用）。
 	HotkeyRegistered func() bool
 	// ClipboardWriteImage 把 PNG 写进系统剪贴板（internal/clipboard.SetImage）。
@@ -119,6 +140,27 @@ type Deps struct {
 	FrameFailed func(reason string)
 	// IsOverlayWindow 判定一个原生窗口句柄是不是截图遮罩（可选）；nil 时区域识别保守跳过本进程全部窗口。
 	IsOverlayWindow func(hwnd uintptr) bool
+	// ---- 钉在桌面（可选，见 pins.go）：三项要么都给、要么都不给（不支持的平台与测试环境）。 ----
+	// PinImage 把一张贴图开成桌面上的置顶窗（物理像素的虚拟桌面坐标）；返回前宿主调 AttachPin 登记。
+	PinImage func(ctx context.Context, token string, pngData []byte, x, y, width, height int) error
+	// PinShown 贴图页已把图画好：宿主显示这扇窗并停掉看护计时。
+	PinShown func(windowName string)
+	// PinZoom 贴图页收到滚轮：宿主以光标为锚按倍率缩放这扇窗。
+	PinZoom func(windowName string, factor float64) error
+	// ---- 文字识别（可选，见 ocr.go）：OCR 与 OCRLabel 都给了才支持。 ----
+	// OCR 把一张 PNG 交给外部工具的 ocr 能力槽识别，返回文本；宿主负责临时文件与后端选择。
+	OCR func(ctx context.Context, pngData []byte) (text string, err error)
+	// OCRLabel 给出 ocr 能力槽当前后端的可读名（空 = 没配置，工具条不出「文字识别」）。
+	OCRLabel func() string
+	// OCRReady 文本已入仓：宿主开结果窗（可选）。
+	OCRReady func(token string)
+	// OCRFailed 识别失败：宿主发系统通知（可选）。
+	OCRFailed func(err error)
+	// ---- 发给 AI / 应用内打开（可选，见 share.go）：两个钩子各自可选，没注入的报不支持。 ----
+	// SendToAI 把一张 PNG 交给宿主送进 AI 输入区（宿主负责选窗口与投递）。
+	SendToAI func(image SharedImage, pngData []byte) error
+	// OpenImage 把一张 PNG 交给宿主在应用内以图片标签页打开。
+	OpenImage func(image SharedImage, pngData []byte) error
 }
 
 // CaptureFrameInfo 是投给遮罩页的帧元数据——只有元数据，帧字节走路由不进事件
@@ -132,6 +174,17 @@ type CaptureFrameInfo struct {
 	Width     int     `json:"width"`
 	Height    int     `json:"height"`
 	Scale     float64 `json:"scale"` // 有效缩放比（96 dpi = 1）
+	// Restore 是本轮要恢复的上次选区（本屏本地的物理像素）：设置里开了「记住上次选区」且记下的正是
+	// 这块屏时才有；页面据此直接框出选区，不用再拖一遍。
+	Restore *CaptureRestore `json:"restore,omitempty"`
+}
+
+// CaptureRestore 是随帧下发的「上次选区」：本屏本地的物理像素矩形，已经钳在屏内。
+type CaptureRestore struct {
+	X      int `json:"x"`
+	Y      int `json:"y"`
+	Width  int `json:"width"`
+	Height int `json:"height"`
 }
 
 // CaptureOwnerInfo 是选区持有权变化的广播载荷：全局只允许一个选区，先起手的遮罩窗持有，
@@ -178,7 +231,11 @@ func New(deps Deps) (*Service, *Engine) {
 			panic("screencap.New：缺少必需依赖 " + name)
 		}
 	}
-	e := &Engine{deps: deps, platform: deps.Platform, buffers: map[string][]byte{}, finishGrace: finishGrace}
+	e := &Engine{
+		deps: deps, platform: deps.Platform, buffers: map[string][]byte{}, finishGrace: finishGrace,
+		pins: map[string]*pinImage{}, pinWindows: map[string]string{},
+		ocrTexts: map[string]string{},
+	}
 	return &Service{engine: e}, e
 }
 
@@ -221,6 +278,14 @@ type Engine struct {
 
 	bufMu   sync.Mutex
 	buffers map[string][]byte // 显示器设备名 → 复用中的帧缓冲
+
+	// 钉在桌面的图像仓：token → 图；窗口名 → token（见 pins.go）。
+	pinWindows map[string]string
+	pins       map[string]*pinImage
+
+	// 文字识别的结果仓：token → 文本，order 是入仓顺序（见 ocr.go，只留最近几份）。
+	ocrTexts map[string]string
+	ocrOrder []string
 }
 
 func (e *Engine) logf(level, format string, args ...any) {
@@ -286,7 +351,7 @@ func (e *Engine) Begin() (CaptureBegin, error) {
 				errs[i] = err
 				return
 			}
-			f, err := e.platform.Grab(m, buf)
+			f, err := e.grab(m, buf)
 			if err != nil {
 				errs[i] = err
 				return
@@ -312,9 +377,11 @@ func (e *Engine) Begin() (CaptureBegin, error) {
 	}
 
 	e.mu.Lock()
+	settings := e.deps.LoadSettings()
 	for i, m := range monitors {
 		info := CaptureFrameInfo{
 			SessionID: s.id, X: m.X, Y: m.Y, Width: m.Width, Height: m.Height, Scale: m.Scale,
+			Restore: restoreFor(m, settings),
 		}
 		token := newToken(16)
 		info.URL = FramePrefix + token + ".png"
@@ -342,6 +409,57 @@ func (e *Engine) abort() {
 	e.mu.Lock()
 	e.session = nil
 	e.mu.Unlock()
+}
+
+// restoreFor 给出显示器 m 本轮要恢复的选区：记下的正是这块屏、开关开着才恢复；矩形钳到当前屏内
+// （分辨率变小后可能被裁掉一截），裁完太小的当没有。换过显示器排列也不受影响——记的是屏内相对位置。
+func restoreFor(m Monitor, s Settings) *CaptureRestore {
+	last := NormalizeSelection(s.LastSelection)
+	if !s.RememberSelection || last == nil || last.Device != m.Device {
+		return nil
+	}
+	x0 := clamp(last.X, 0, m.Width)
+	y0 := clamp(last.Y, 0, m.Height)
+	x1 := clamp(last.X+last.Width, 0, m.Width)
+	y1 := clamp(last.Y+last.Height, 0, m.Height)
+	if x1-x0 < minRestore || y1-y0 < minRestore {
+		return nil
+	}
+	return &CaptureRestore{X: x0, Y: y0, Width: x1 - x0, Height: y1 - y0}
+}
+
+func clamp(v, lo, hi int) int {
+	return max(lo, min(v, hi))
+}
+
+// RememberSelection 记住调用方遮罩屏上刚截走的一块选区（本屏本地的物理像素）。设置里关了
+// 「记住上次选区」或宿主没给存储时什么都不做；尺寸离谱的报错，不写进配置。
+func (e *Engine) RememberSelection(ctx context.Context, x, y, width, height int) error {
+	name := e.deps.CallerName(ctx)
+	if name == "" {
+		return errors.New("无法识别调用方窗口")
+	}
+	e.mu.Lock()
+	ov := e.find(name)
+	e.mu.Unlock()
+	if ov == nil {
+		return errors.New("当前窗口不是截图遮罩")
+	}
+	if e.deps.SaveLastSelection == nil || !e.deps.LoadSettings().RememberSelection {
+		return nil
+	}
+	if width < minRestore || height < minRestore || width > maxPixels || height > maxPixels {
+		return fmt.Errorf("选区尺寸无效（%dx%d）", width, height)
+	}
+	sel := CaptureSelection{Device: ov.Device, X: x, Y: y, Width: width, Height: height}
+	if NormalizeSelection(&sel) == nil {
+		return errors.New("选区坐标无效")
+	}
+	if err := e.deps.SaveLastSelection(sel); err != nil {
+		e.logf("warn", "记住截图选区失败：%v", err)
+		return fmt.Errorf("记住截图选区失败：%w", err)
+	}
+	return nil
 }
 
 // Attach 登记根壳刚建好的遮罩窗。
@@ -633,6 +751,11 @@ func (e *Engine) serveFrame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, FramePrefix), ".png")
+	// 钉在桌面的贴图与帧共用这条路由：token 带前缀的查贴图仓，其余查本轮的帧。
+	if data, ok := e.pinData(token); ok {
+		servePNG(w, r, data)
+		return
+	}
 	e.mu.Lock()
 	var f *frame
 	if e.session != nil {
@@ -648,16 +771,19 @@ func (e *Engine) serveFrame(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	servePNG(w, r, f.data)
+}
+
+// servePNG 回一张 PNG：只收 GET / HEAD，不缓存，单次写完（Wails 的资产管线在处理器没写状态时默认回 501）。
+func servePNG(w http.ResponseWriter, r *http.Request, data []byte) {
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Length", fmt.Sprint(len(f.data)))
+	w.Header().Set("Content-Length", fmt.Sprint(len(data)))
 	if r.Method == http.MethodHead {
-		// 显式写状态：Wails 的资产管线在处理器没写状态时默认回 501。
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	// 单次写完整个 PNG（约 4 MB，原 BMP 是 14.75 MB）：减少 WebView2 跨进程拉流与 buffer 拷贝。
-	_, _ = w.Write(f.data)
+	_, _ = w.Write(data)
 }
 
 // CaptureRegion 是 ScreenCaptureRegionAt 的返回：点的自动识别结果（虚拟桌面物理坐标）。
@@ -771,18 +897,25 @@ func (e *Engine) finish(ctx context.Context, dataURL, action, hint string) (*Cap
 
 // CaptureSettingsView 是 GetScreenCaptureSettings 的返回：设置真源与热键的真实注册状态。
 type CaptureSettingsView struct {
-	Supported        bool   `json:"supported"`
-	Enabled          bool   `json:"enabled"`
-	Hotkey           string `json:"hotkey"`
-	HotkeyRegistered bool   `json:"hotkeyRegistered"`
-	SaveDir          string `json:"saveDir"`
-	CopyOnSave       bool   `json:"copyOnSave"`
-	DefaultSaveDir   string `json:"defaultSaveDir"`
+	Supported         bool   `json:"supported"`
+	Enabled           bool   `json:"enabled"`
+	Hotkey            string `json:"hotkey"`
+	HotkeyRegistered  bool   `json:"hotkeyRegistered"`
+	SaveDir           string `json:"saveDir"`
+	CopyOnSave        bool   `json:"copyOnSave"`
+	DefaultSaveDir    string `json:"defaultSaveDir"`
+	IncludeCursor     bool   `json:"includeCursor"`
+	RememberSelection bool   `json:"rememberSelection"`
+	// OcrBackend 是文字识别外部工具当前后端的可读名（「来源/工具」）；空 = 没配置。
+	OcrBackend string `json:"ocrBackend"`
 }
 
 func (e *Engine) settingsView() *CaptureSettingsView {
 	s := e.deps.LoadSettings()
-	view := &CaptureSettingsView{Enabled: s.Enabled, Hotkey: s.Hotkey, SaveDir: s.SaveDir, CopyOnSave: s.CopyOnSave}
+	view := &CaptureSettingsView{
+		Enabled: s.Enabled, Hotkey: s.Hotkey, SaveDir: s.SaveDir, CopyOnSave: s.CopyOnSave,
+		IncludeCursor: s.IncludeCursor, RememberSelection: s.RememberSelection, OcrBackend: e.OCRBackend(),
+	}
 	if e.platform != nil {
 		view.Supported = true
 		view.DefaultSaveDir = e.platform.DefaultSaveDir()
@@ -828,9 +961,76 @@ func (s *Service) ScreenCaptureRelease(ctx context.Context) error {
 	return s.engine.Release(ctx)
 }
 
+// ScreenCapturePin 把选区（dataURL 是页面合成的 PNG）钉在桌面：开成一扇置顶贴图窗，落在虚拟桌面的
+// (x, y)，按 width × height 物理像素 1:1 显示（见 pins.go）。
+func (s *Service) ScreenCapturePin(ctx context.Context, dataURL string, x, y, width, height int) error {
+	return s.engine.Pin(ctx, dataURL, x, y, width, height)
+}
+
+// ScreenCapturePinReady 贴图页的握手：图已取到并画好，宿主据此显示窗口。
+func (s *Service) ScreenCapturePinReady(ctx context.Context) error {
+	return s.engine.PinReady(ctx)
+}
+
+// ScreenCapturePinZoom 贴图窗的滚轮缩放：以光标为锚，factor 是这一下的倍率。
+func (s *Service) ScreenCapturePinZoom(ctx context.Context, factor float64) error {
+	return s.engine.ZoomPin(ctx, factor)
+}
+
+// ScreenCapturePinCopy 把调用方贴图窗里的图写进剪贴板。
+func (s *Service) ScreenCapturePinCopy(ctx context.Context) error {
+	return s.engine.CopyPin(ctx)
+}
+
+// ScreenCapturePinSave 另存调用方贴图窗里的图（弹保存对话框）。
+func (s *Service) ScreenCapturePinSave(ctx context.Context) (*CaptureFinishResult, error) {
+	return s.engine.SavePin(ctx)
+}
+
 // GetScreenCaptureSettings 读截图设置与热键的真实注册状态。
 func (s *Service) GetScreenCaptureSettings() (*CaptureSettingsView, error) {
 	return s.engine.settingsView(), nil
+}
+
+// SaveScreenCaptureSettings 保存设置页改的那几项截图设置（保存目录 / 保存时复制 / 鼠标指针入图 / 记住上次选区），
+// 返回落定后的设置视图。热键与总开关不在这里改（走统一的全局快捷键设置）。
+func (s *Service) SaveScreenCaptureSettings(saveDir string, copyOnSave, includeCursor, rememberSelection bool) (*CaptureSettingsView, error) {
+	return s.engine.SaveOptions(SaveOptions{
+		SaveDir: saveDir, CopyOnSave: copyOnSave, IncludeCursor: includeCursor, RememberSelection: rememberSelection,
+	})
+}
+
+// ScreenCaptureRememberSelection 记住刚截走的选区（本屏本地的物理像素）：开了「记住上次选区」时，
+// 下一轮在同一块屏上直接框出它。
+func (s *Service) ScreenCaptureRememberSelection(ctx context.Context, x, y, width, height int) error {
+	return s.engine.RememberSelection(ctx, x, y, width, height)
+}
+
+// ScreenCaptureReleaseImage 释放一张发给 AI / 应用内打开的图（主窗口的页面用完后调）。
+func (s *Service) ScreenCaptureReleaseImage(token string) error {
+	return s.engine.ReleaseImage(token)
+}
+
+// ScreenCaptureToAI 把选区图（连同标注）交给主窗口的 AI 输入区：作为一张图片附件进输入区，不自动发送。
+// 受理即返回；主窗口取图与附加由宿主经窗口事件安排。
+func (s *Service) ScreenCaptureToAI(dataURL string) error {
+	return s.engine.ToAI(dataURL)
+}
+
+// ScreenCaptureOpenInApp 把选区图交给主窗口，以图片标签页打开。
+func (s *Service) ScreenCaptureOpenInApp(dataURL string) error {
+	return s.engine.OpenInApp(dataURL)
+}
+
+// ScreenCaptureOCR 受理一次文字识别：dataURL 是页面合成的选区图（PNG）。立即返回、不等结果——
+// 识别在后台按外部工具的 ocr 能力槽做，完成后宿主开结果窗，失败发系统通知（见 ocr.go）。
+func (s *Service) ScreenCaptureOCR(dataURL string) error {
+	return s.engine.OCR(dataURL)
+}
+
+// ScreenCaptureOCRText 结果窗按 token 取识别出的文本。
+func (s *Service) ScreenCaptureOCRText(token string) (string, error) {
+	return s.engine.OCRText(token)
 }
 
 // newToken 生成 n 字节的十六进制随机串；帧 token 与会话 id 都靠它不可猜。
