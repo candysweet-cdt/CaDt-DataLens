@@ -20,6 +20,10 @@ const windowEntries = [
         entry: '/src/shell/windows/entries/light-view-window.ts'},
     {mode: 'capture', html: fileURLToPath(new URL('./capture.html', import.meta.url)),
         entry: '/src/shell/windows/entries/capture-window.ts'},
+    {mode: 'pin', html: fileURLToPath(new URL('./pin.html', import.meta.url)),
+        entry: '/src/shell/windows/entries/pin-window.ts'},
+    {mode: 'ocr', html: fileURLToPath(new URL('./ocr.html', import.meta.url)),
+        entry: '/src/shell/windows/entries/ocr-window.ts'},
 ];
 
 const themeDefinitions = JSON.parse(readFileSync(new URL('./src/core/theme/themes.json', import.meta.url), 'utf8'));

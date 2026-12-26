@@ -38,6 +38,7 @@ import (
 	"datalens/internal/autostart"
 	"datalens/internal/bridgembox"
 	"datalens/internal/browser"
+	"datalens/internal/capability"
 	"datalens/internal/clipboard"
 	"datalens/internal/cmdbridge"
 	"datalens/internal/cognition"
@@ -257,6 +258,9 @@ type App struct {
 	// 绑定面在上方嵌入的 *screencapService。
 	screenCap *screencap.Engine
 	capture   captureKeeper // 截图宿主运行态：热键注册结果、本轮是否在等遮罩画好、空闲销毁计时
+	// 外部工具能力槽的直调器（internal/capability）：截图的文字识别按 tools.json 的 ocr 槽调后端。
+	// 不嵌入——它没有绑定面。
+	capability *capability.Runner
 	// 全局快捷键（internal/hotkeys）：引擎不嵌入——注册编排不产生 Wails 绑定，
 	// 绑定面在上方嵌入的 *hotkeysService。
 	globalHotkeys *hotkeys.Manager
@@ -549,15 +553,6 @@ func NewApp() *App {
 			}
 			return ""
 		}(),
-		WorkspaceForCall: func(ctx context.Context) string {
-			name := callerWindowName(ctx)
-			if name != "" {
-				if st := winReg.Get(name); st != nil {
-					return st.Workspace()
-				}
-			}
-			return ""
-		},
 		Hooks: sessionstore.Hooks{
 			BodyChanged: a.sessionIndex.MarkDirty,
 			MetaChanged: a.sessionIndex.UpdateMeta,
@@ -632,14 +627,24 @@ func NewApp() *App {
 	a.resources.OnEvent = a.sessionIndex.ResourceChanged
 	a.wireServiceHooks()
 	a.autoStartService = autostart.New(appconfig.AutoStart, appconfig.SaveAutoStart)
+	// 外部工具能力槽的直调器：用户亲自点的功能（截图的文字识别）按槽里配置的后端调 MCP 工具，
+	// 不经 AI 会话与审批卡。读配置 / 列工具 / 调工具都在本壳接 MCP 客户端。
+	a.capability = capability.New(capability.Deps{
+		Logf:       func(format string, args ...any) { writeAppLog("info", format, args...) },
+		ReadConfig: readToolsConfig,
+		Tools:      a.mcpCapableTools,
+		Call:       a.mcpCallTool,
+	})
 	// 屏幕截图引擎（方案见 docs/unfinished-plans/screen-capture.md）：依赖全是函数直传，
 	// 窗口动作（投帧、贴屏显示、隐藏保活）经回调回到本壳（window_aux.go）。
 	a.screencapService, a.screenCap = screencap.New(screencap.Deps{
-		Logf:             writeAppLog,
-		Platform:         screencap.NativePlatform(),
-		CallerName:       callerWindowName,
-		LoadSettings:     captureSettings,
-		HotkeyRegistered: a.captureHotkeyRegistered,
+		Logf:              writeAppLog,
+		Platform:          screencap.NativePlatform(),
+		CallerName:        callerWindowName,
+		LoadSettings:      captureSettings,
+		SaveSettings:      saveCaptureSettings,
+		SaveLastSelection: saveCaptureSelection,
+		HotkeyRegistered:  a.captureHotkeyRegistered,
 		EmitFrame: func(windowName string, info screencap.CaptureFrameInfo) {
 			if st := winReg.Get(windowName); st != nil {
 				// 事件名写字面量：前端 event-contract-guard 按字面量抽取 Go 侧发射点，与
@@ -662,6 +667,18 @@ func NewApp() *App {
 			a.notifyCapture("截图失败", reason)
 		},
 		IsOverlayWindow: a.isCaptureOverlay,
+		// 钉在桌面：引擎存图与路由，窗口动作（建窗贴屏、显示、缩放）回到本壳（window_aux.go）。
+		PinImage: a.pinCaptureImage,
+		PinShown: a.pinShown,
+		PinZoom:  a.zoomPin,
+		// 文字识别：引擎存结果，临时文件 / 按能力槽调后端 / 开结果窗 / 失败通知回到本壳。
+		OCR:       a.captureOCR,
+		OCRLabel:  a.captureOCRLabel,
+		OCRReady:  a.captureOCRReady,
+		OCRFailed: a.captureOCRFailed,
+		// 发给 AI / 应用内打开：选窗口、投事件、把窗口带到前面回到本壳（图在引擎的内存仓）。
+		SendToAI:  a.captureToAI,
+		OpenImage: a.captureOpenImage,
 	})
 	// 全局快捷键引擎：动作回调、系统注册与配置读写全走注入；启动时在 startup 里登记。
 	a.hotkeysService, a.globalHotkeys = hotkeys.New(hotkeys.Deps{
@@ -797,6 +814,13 @@ func (a *App) secondInstance(args []string, workingDir string) {
 		// --quit：外部（重建脚本等）请求优雅退出。先走设置与便签预检，再让各窗口
 		// 结算 AI 回合并落盘，收齐 ack（或超时）再收尾。见 window_close.go。
 		a.beginSettingsReviewedQuit()
+		return
+	case "capture":
+		// --screenshot 转发到运行实例：与菜单 / 托盘同一条链路。截图不依附任何窗口——
+		// 不清托盘态、不把窗口拉到前台（下面的分支都会）。
+		if err := a.ScreenCaptureStart(); err != nil {
+			writeAppLog("info", "转发截图没能开始：%v", err)
+		}
 		return
 	case "float":
 		a.ensureFloatWindow(plan.Targets...)

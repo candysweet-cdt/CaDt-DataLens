@@ -86,6 +86,10 @@ const STRUCT_INTERFACES = {
     CaptureSettingsView: [
         ['supported', 'boolean'], ['enabled', 'boolean'], ['hotkey', 'string'], ['hotkeyRegistered', 'boolean'],
         ['saveDir', 'string'], ['copyOnSave', 'boolean'], ['defaultSaveDir', 'string'],
+        // 画面包含鼠标指针 / 记住上次选区：设置页「截图」组的两个开关。
+        ['includeCursor', 'boolean'], ['rememberSelection', 'boolean'],
+        // 文字识别后端的可读名（空 = 没配置）：截图工具条据此决定出不出「文字识别」。
+        ['ocrBackend', 'string'],
     ],
     // internal/hotkeys（全局快捷键，设置 → 快捷键）：视图与条目字段全是基础类型。
     HotkeyView: [

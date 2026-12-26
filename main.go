@@ -167,6 +167,8 @@ func main() {
 
 	var lightTarget launchargs.OpenTarget
 	var lightLaunch bool
+	// screenshotLaunch：--screenshot 冷启动，程序起来后自动截一轮（见下方建窗之后）。
+	var screenshotLaunch bool
 	if !isAgent && !isConvert {
 		if err := launchargs.ValidateGUIFlags(topArgs); err != nil {
 			winutil.AttachParentConsole()
@@ -273,7 +275,10 @@ func main() {
 	if isAgent {
 		primary = windowSpec{Name: "agent", Mode: windowModeMain, Harness: true}
 	} else if !isConvert {
-		primary.StartHidden = launchargs.HasFlag(topArgs, "--tray") && traySupported()
+		// --screenshot 冷启动（程序没在跑）：与 --tray 同款在后台起来——不闪主窗口，稍后截一次；
+		// 托盘不可用就正常显示主窗口。转发场景在 application.New() 里就退出了，走不到这里。
+		screenshotLaunch = launchargs.HasFlag(topArgs, "--screenshot")
+		primary.StartHidden = (launchargs.HasFlag(topArgs, "--tray") || screenshotLaunch) && traySupported()
 		primary.Targets = launchargs.ParseOpenTargets(topArgs)
 		primary.SessionID = launchargs.ParseAISessionArg(topArgs)
 		primary.SettingsPane = launchargs.ParseOpenSettingsArg(topArgs)
@@ -319,6 +324,18 @@ func main() {
 			}
 		}
 		w := app.createWindow(primary)
+		if screenshotLaunch {
+			// 等启动期最忙的一段过去再截。抓的是触发那一刻的屏幕——遮罩晚一点出现，内容不会丢；
+			// 抓帧与建遮罩窗都在后台做，不占这里。
+			time.AfterFunc(1500*time.Millisecond, func() {
+				if app.teardownDone.Load() {
+					return
+				}
+				if err := app.ScreenCaptureStart(); err != nil {
+					writeAppLog("warn", "启动截图没能开始：%v", err)
+				}
+			})
+		}
 		if primary.StartHidden {
 			app.showTray()
 			// Explorer can be unavailable at sign-in. Never leave a hidden,

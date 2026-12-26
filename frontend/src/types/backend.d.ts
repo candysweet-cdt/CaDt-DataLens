@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，603 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，617 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 369 / 含 unknown 234 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 383 / 含 unknown 234 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -85,6 +85,9 @@ export interface CaptureSettingsView {
     saveDir: string;
     copyOnSave: boolean;
     defaultSaveDir: string;
+    includeCursor: boolean;
+    rememberSelection: boolean;
+    ocrBackend: string;
 }
 export interface HotkeyView {
     enabled: boolean;
@@ -241,8 +244,8 @@ export interface Backend {
     /** @go AIUsageQuery(cfg aitransport.Config) → (AIUsageResult) // 待补: Config, AIUsageResult */
     AIUsageQuery(cfg: unknown): Promise<unknown>;
     AIUsageStatsRecord(payloadJSON: string): Promise<string>;
-    /** @go AIUsageStatsRequests(offset int, limit int) → (RequestPage) // 待补: RequestPage */
-    AIUsageStatsRequests(offset: number, limit: number): Promise<unknown>;
+    /** @go AIUsageStatsRequests(offset int, limit int, filterJSON string) → (RequestPage) // 待补: RequestPage */
+    AIUsageStatsRequests(offset: number, limit: number, filterJSON: string): Promise<unknown>;
     /** @go AIUsageStatsSnapshot(rangeKey string) → (Snapshot) // 待补: Snapshot */
     AIUsageStatsSnapshot(rangeKey: string): Promise<unknown>;
     AIUsageStatsSync(): Promise<string>;
@@ -740,15 +743,28 @@ export interface Backend {
     SaveFileChecked(path: string, content: string, eol: string, hasBom: boolean, enc: string, expectMtime: string): Promise<unknown>;
     SaveFileDialog(defaultName: string): Promise<string>;
     SaveHttpCollection(payload: string): Promise<string>;
+    SaveScreenCaptureSettings(saveDir: string, copyOnSave: boolean, includeCursor: boolean, rememberSelection: boolean): Promise<CaptureSettingsView | null>;
     /** @go ScanReadingRoot(root string, opts ReadingScanOptions) → (*ReadingScan, error) // 待补: ReadingScanOptions, ReadingScan */
     ScanReadingRoot(root: string, opts: unknown): Promise<unknown>;
     ScreenCaptureClaim(): Promise<string>;
+    ScreenCaptureDelay(seconds: number): Promise<void>;
     ScreenCaptureDismiss(): Promise<void>;
     ScreenCaptureFinish(dataURL: string, action: string, hint: string): Promise<CaptureFinishResult | null>;
+    ScreenCaptureOCR(dataURL: string): Promise<void>;
+    ScreenCaptureOCRText(token: string): Promise<string>;
+    ScreenCaptureOpenInApp(dataURL: string): Promise<void>;
+    ScreenCapturePin(dataURL: string, x: number, y: number, width: number, height: number): Promise<void>;
+    ScreenCapturePinCopy(): Promise<void>;
+    ScreenCapturePinReady(): Promise<void>;
+    ScreenCapturePinSave(): Promise<CaptureFinishResult | null>;
+    ScreenCapturePinZoom(factor: number): Promise<void>;
     ScreenCaptureProgress(stage: string): Promise<string>;
     ScreenCaptureRegionAt(x: number, y: number): Promise<CaptureRegion | null>;
     ScreenCaptureRelease(): Promise<void>;
+    ScreenCaptureReleaseImage(token: string): Promise<void>;
+    ScreenCaptureRememberSelection(x: number, y: number, width: number, height: number): Promise<void>;
     ScreenCaptureStart(): Promise<void>;
+    ScreenCaptureToAI(dataURL: string): Promise<void>;
     /** @go SearchReadingBook(requestID string, root string, query string, opts ReadingSearchOptions) → (*ReadingSearchResult, error) // 待补: ReadingSearchOptions, ReadingSearchResult */
     SearchReadingBook(requestID: string, root: string, query: string, opts: unknown): Promise<unknown>;
     /** @go SearchWorkspace(root string, query string, caseSensitive bool, maxResults int) → (*SearchResult, error) // 待补: SearchResult */
@@ -792,6 +808,7 @@ export interface Backend {
     SettingsOwnerActionResult(ticket: string, status: string, message: string): Promise<boolean>;
     SettingsOwnerPageReceipt(id: string, status: string): Promise<boolean>;
     SettingsSaveVote(id: string, status: string): Promise<boolean>;
+    SettingsWindowFirstPaint(): Promise<void>;
     ShowInFolder(path: string): Promise<void>;
     ShowOpenFileDialog(title: string, filter: string): Promise<string>;
     ShowSaveFileDialog(title: string, defaultName: string, filter: string): Promise<string>;

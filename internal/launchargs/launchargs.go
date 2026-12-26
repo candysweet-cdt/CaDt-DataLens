@@ -42,6 +42,7 @@ const TopLevelUsage = `CaDt-DataLens —— 轻量级多格式数据查看与编
   --harness                主窗口按 harness 形态启动（不恢复上次工作区，工作区由会话各自绑定）
   --tray                   登录后启动到系统托盘（Windows，单独使用）
   --quit                   优雅退出已运行的实例（无实例时静默退出，不闪窗）
+  --screenshot             立即截一轮屏幕截图（单独使用；程序没在跑时先在后台起来再截，方便启动器绑定）
 
 其他：
   --desktop-worker         内部桌面执行器，仅接受标准输入输出管道，不启动界面
@@ -91,7 +92,7 @@ func validateGUIFlags(args []string) error {
 			if !inline || strings.TrimSpace(value) == "" {
 				return fmt.Errorf("%s 需要用等号传入非空值", key)
 			}
-		case "--goto", "-g", "--new-window", "--ai-float", "--debug-console", "--harness", "--quit", "--tray", "--light", "--full":
+		case "--goto", "-g", "--new-window", "--ai-float", "--debug-console", "--harness", "--quit", "--tray", "--light", "--full", "--screenshot":
 			if inline {
 				return fmt.Errorf("%s 不接受附加值", key)
 			}
@@ -118,6 +119,9 @@ func validateGUIFlags(args []string) error {
 	}
 	if HasFlag(args, "--quit") && len(args) > 1 {
 		return fmt.Errorf("--quit 必须单独使用")
+	}
+	if HasFlag(args, "--screenshot") && len(args) > 1 {
+		return fmt.Errorf("--screenshot 必须单独使用")
 	}
 	if HasFlag(args, "--ai-float") && HasFlag(args, "--debug-console") {
 		return fmt.Errorf("--ai-float 与 --debug-console 不能同时使用")

@@ -67,7 +67,8 @@ var goEnginePackages = map[string]bool{
 	"aiimagepolicy": true, "aimemory": true, "aipermissions": true, "aischedule": true,
 	"aitimer": true, "aitransport": true, "aiusage": true, "aiworklog": true,
 	"autostart": true, "appconfig": true, "applog": true, "appservices": true, "bridgembox": true, "browser": true,
-	"clipboard": true, "cmdbridge": true, "cognition": true, "convertcli": true,
+	"capability": true, // 外部工具能力槽的直调器：零状态，读配置 / 列工具 / 调工具全经 Deps 注入（只 import 叶子 toolconfig）
+	"clipboard":  true, "cmdbridge": true, "cognition": true, "convertcli": true,
 	"crashrecovery": true, "dbclient": true, "debugconsole": true, "desktopmcp": true,
 	"dpapi": true, "envvars": true, "eventowner": true, "filehash": true,
 	"fileio": true, "fsops": true, "gitguard": true, "gitinfo": true, "httpclient": true,

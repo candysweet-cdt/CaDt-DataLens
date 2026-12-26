@@ -58,6 +58,23 @@ type Capture struct {
 	Hotkey     string `json:"hotkey,omitempty"`
 	SaveDir    string `json:"saveDir,omitempty"`
 	CopyOnSave bool   `json:"copyOnSave,omitempty"`
+	// IncludeCursor：抓帧时把鼠标指针画进画面（做教程用）。缺省关。
+	IncludeCursor bool `json:"includeCursor,omitempty"`
+	// RememberSelection：下一轮截图自动框出上次的选区（反复截同一块时省事）。同样用指针区分
+	// 「没写」与「写了 false」：没写 = 开。
+	RememberSelection *bool `json:"rememberSelection,omitempty"`
+	// LastSelection：上一次截走的选区（哪块屏 + 该屏本地的物理像素矩形），只留最后一块，给
+	// 「记住上次选区」恢复用。这是运行期记下的状态而不是用户偏好，跟着开关住在同一段里。
+	LastSelection *CaptureSelection `json:"lastSelection,omitempty"`
+}
+
+// CaptureSelection 是 config.json 里 `capture.lastSelection` 一项的原始形状（物理像素，相对显示器原点）。
+type CaptureSelection struct {
+	Device string `json:"device,omitempty"`
+	X      int    `json:"x"`
+	Y      int    `json:"y"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
 }
 
 // GitGuard 是 config.json 里 `gitGuard` 一项的原始形状。

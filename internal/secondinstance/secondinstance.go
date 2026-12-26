@@ -29,7 +29,7 @@ import (
 
 // Plan 是转发决策结果；窗口操作语义由根的 secondInstance 执行。
 type Plan struct {
-	Kind      string                  // quit | float | debug | settings | memo | sessionOpen | newWindow | harnessWindow | lightEdit | deliver | show
+	Kind      string                  // quit | capture | float | debug | settings | memo | sessionOpen | newWindow | harnessWindow | lightEdit | deliver | show
 	Targets   []launchargs.OpenTarget // float：浮窗打开目标；settings/memo：随事件投递的打开目标
 	Groups    []Group                 // deliver：按路由窗口分组的打开目标（缺陷 E）
 	SessionID string                  // sessionOpen/deliver/newWindow：目标 AI 会话
@@ -95,6 +95,9 @@ func decide(args []string, targets []launchargs.OpenTarget, workingDir string, d
 		return Plan{Kind: "show"}
 	case launchargs.HasFlag(args, "--quit"):
 		return Plan{Kind: "quit"}
+	case launchargs.HasFlag(args, "--screenshot"):
+		// 截图不依附任何窗口：交给运行实例直接开一轮，不把窗口拉到前台（热键被占时给启动器 / AutoHotkey 用）。
+		return Plan{Kind: "capture"}
 	case launchargs.HasFlag(args, "--ai-float"):
 		return Plan{Kind: "float", Targets: targets}
 	case launchargs.HasFlag(args, "--debug-console"):

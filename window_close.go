@@ -18,6 +18,7 @@ import (
 	"datalens/internal/agentcli"
 	"datalens/internal/appconfig"
 	"datalens/internal/cmdbridge"
+	"datalens/internal/hotkeys"
 	"datalens/internal/tray"
 	"datalens/internal/windowreg"
 	"datalens/internal/winutil"
@@ -1308,6 +1309,7 @@ func (a *App) teardownAppServices() {
 	if !a.teardownDone.CompareAndSwap(false, true) {
 		return
 	}
+	a.closeCaptureDelay() // 还在等的延迟截图气泡：应用都要退了，别把它留在屏幕上
 	a.stopTray()
 	// 应用级服务按启动的逆序收口（表在 app_lifecycle.go：MCP 子进程先关，
 	// 编排引擎最后停）。此前这里是手写的五行，与启动侧各写各的。
@@ -1340,13 +1342,22 @@ func (a *App) hideToTray(w *application.WebviewWindow) {
 // showTray 懒创建托盘对象并挂图标。
 func (a *App) showTray() {
 	if a.tray == nil {
-		a.tray = tray.New(tray.Options{
+		options := tray.Options{
 			Logf:    writeAppLog,
 			IconID:  appTrayIconID(),
 			Tooltip: "CaDt-DataLens",
 			OnShow:  func() { a.restoreFromTray() },
 			OnQuit:  func() { a.quitFromTray() },
-		})
+		}
+		// 托盘菜单里的「屏幕截图」：主窗口藏在托盘时它是热键之外最顺手的入口。平台不支持截图时
+		// 不给回调，菜单里就不出这一项。
+		if actionAvailable(hotkeys.ActionCapture) {
+			options.OnCapture = func() {
+				writeAppLog("info", "截图：托盘菜单触发")
+				a.startScreenCapture()
+			}
+		}
+		a.tray = tray.New(options)
 	}
 	a.tray.Show()
 }

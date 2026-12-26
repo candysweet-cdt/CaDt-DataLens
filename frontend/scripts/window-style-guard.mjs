@@ -72,6 +72,8 @@ export const WINDOW_ENTRIES = [
     {html: 'memo.html', entry: 'bridge/memo/memo-window.ts', name: '便签'},
     {html: 'light-view.html', entry: 'shell/windows/entries/light-view-window.ts', name: '轻量查看'},
     {html: 'capture.html', entry: 'shell/windows/entries/capture-window.ts', name: '截图'},
+    {html: 'pin.html', entry: 'shell/windows/entries/pin-window.ts', name: '贴图'},
+    {html: 'ocr.html', entry: 'shell/windows/entries/ocr-window.ts', name: '文字识别'},
     {html: 'settings-standalone.html', entry: 'shell/windows/entries/settings-window.ts', name: '独立设置'},
 ];
 
@@ -395,12 +397,35 @@ export const WINDOW_STYLE_REQUIREMENTS = [
         ],
     },
     {
+        // 截图遮罩：工具条图标钮走 buttons；二级菜单里的粗细 / 大小 / 强度滑杆是 createSlider，走 inputs。
         html: 'capture.html',
         entry: 'shell/windows/entries/capture-window.ts',
+        families: ['styles/components/buttons.css', 'styles/components/inputs.css'],
+        evidence: [
+            {file: 'shell/windows/entries/read-only.ts', factory: 'createButton'},
+            {file: 'capture/toolbar/capture-toolbar.ts', factory: 'createIconButton'},
+            {file: 'capture/toolbar/capture-toolbar.ts', factory: 'createSlider'},
+        ],
+    },
+    {
+        // 钉在桌面的贴图：右键菜单的文字钮 + 失败页的「关闭」钮。
+        html: 'pin.html',
+        entry: 'shell/windows/entries/pin-window.ts',
         families: ['styles/components/buttons.css'],
         evidence: [
             {file: 'shell/windows/entries/read-only.ts', factory: 'createButton'},
-            {file: 'capture/capture-overlay.ts', factory: 'createIconButton'},
+            {file: 'capture/pin/capture-pin.ts', factory: 'createButton'},
+        ],
+    },
+    {
+        // 截图文字识别的结果窗：顶栏的文字钮（复制 / 保存 / 关闭）+ 失败页的「关闭」钮 + 可编辑的文本框。
+        html: 'ocr.html',
+        entry: 'shell/windows/entries/ocr-window.ts',
+        families: ['styles/components/buttons.css', 'styles/components/inputs.css'],
+        evidence: [
+            {file: 'shell/windows/entries/read-only.ts', factory: 'createButton'},
+            {file: 'capture/ocr/capture-ocr-result.ts', factory: 'createButton'},
+            {file: 'capture/ocr/capture-ocr-result.ts', factory: 'createTextarea'},
         ],
     },
     {

@@ -51,7 +51,7 @@ func (a *App) WindowList(ctx context.Context) []map[string]string {
 	for _, st := range a.winReg.List() {
 		// 截图遮罩平时隐藏、只在截图的几秒钟里出现，不是用户可切换的窗口：
 		// 截过一次图后保活的遮罩不该以「窗口 capture」出现在快速切换里。
-		if st.SettingsHidden() || st.Startup().Mode == windowreg.ModeCapture {
+		if st.SettingsHidden() || isDesktopOverlay(st) {
 			continue
 		}
 		item := map[string]string{
@@ -73,7 +73,7 @@ func (a *App) WindowList(ctx context.Context) []map[string]string {
 // WindowFocusByName 前置并聚焦指定窗口（切换器跳转用）；窗口不存在返回 false。
 func (a *App) WindowFocusByName(ctx context.Context, name string) (bool, error) {
 	st := a.winReg.Get(strings.TrimSpace(name))
-	if st == nil || st.Window() == nil || st.SettingsHidden() || st.Startup().Mode == windowreg.ModeCapture {
+	if st == nil || st.Window() == nil || st.SettingsHidden() || isDesktopOverlay(st) {
 		return false, nil
 	}
 	activateWindow(st.Window())

@@ -32,9 +32,7 @@ const (
 	wmRButtonUp  = 0x0205
 	wmContext    = 0x007B
 
-	// 右键菜单
-	menuShowID     = 1
-	menuQuitID     = 2
+	// 右键菜单项的命令 id 在 tray.go（菜单组成是平台无关的纯函数 trayMenuItems）
 	mfString       = 0x00000000
 	mfSeparator    = 0x00000800
 	tpmRightButton = 0x0002
@@ -283,6 +281,8 @@ func trayWndProc(hwnd, umsg, wparam, lparam uintptr) uintptr {
 		switch uint32(wparam) & 0xFFFF {
 		case menuShowID:
 			t.fire(t.opts.OnShow)
+		case menuCaptureID:
+			t.fire(t.opts.OnCapture)
 		case menuQuitID:
 			t.fire(t.opts.OnQuit)
 		}
@@ -416,9 +416,13 @@ func (t *Tray) showMenu() {
 		return
 	}
 	defer procDestroyMenu.Call(hmenu)
-	appendMenuItem(hmenu, menuShowID, "显示主窗口")
-	procAppendMenuW.Call(hmenu, mfSeparator, 0, 0)
-	appendMenuItem(hmenu, menuQuitID, "退出 CaDt-DataLens")
+	for _, item := range trayMenuItems(t.opts) {
+		if item.id == 0 {
+			procAppendMenuW.Call(hmenu, mfSeparator, 0, 0)
+			continue
+		}
+		appendMenuItem(hmenu, item.id, item.label)
+	}
 
 	var pt point
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))

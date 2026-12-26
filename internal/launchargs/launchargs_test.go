@@ -11,7 +11,14 @@ func TestValidateGUIFlags(t *testing.T) {
 	if err := ValidateGUIFlags([]string{"--new-window", "-g", "示例 文档", "--line=2", "-c", "4", "--open-settings=ai"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"--typo"}, {"--line", "-1"}, {"--column="}, {"--memo"}, {"--quit", "file.txt"}, {"--ai-float", "--debug-console"}} {
+	// --screenshot：无值开关，必须单独使用（与 --quit / --tray 同款：给启动器 / AutoHotkey 绑定）。
+	if err := ValidateGUIFlags([]string{"--screenshot"}); err != nil {
+		t.Fatalf("--screenshot 单独使用应通过：%v", err)
+	}
+	for _, args := range [][]string{
+		{"--typo"}, {"--line", "-1"}, {"--column="}, {"--memo"}, {"--quit", "file.txt"}, {"--ai-float", "--debug-console"},
+		{"--screenshot", "file.txt"}, {"--screenshot", "--tray"}, {"--screenshot="},
+	} {
 		if ValidateGUIFlags(args) == nil {
 			t.Fatalf("应拒绝：%v", args)
 		}

@@ -50,6 +50,8 @@ func TestDecide(t *testing.T) {
 		want  Plan
 	}{
 		{"quit", []string{"--quit"}, nil, Plan{Kind: "quit"}},
+		// --screenshot：截图不依附窗口，交给运行实例直接开一轮（不带任何打开目标）。
+		{"screenshot", []string{"--screenshot"}, nil, Plan{Kind: "capture"}},
 		{"float-with-targets", []string{"--ai-float", projFile}, nil,
 			Plan{Kind: "float", Targets: []launchargs.OpenTarget{{Path: projFile}}}},
 		{"float-bare", []string{"--ai-float"}, nil,
