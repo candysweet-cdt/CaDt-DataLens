@@ -27,6 +27,11 @@ import {workspaceDataRootForWrite} from '../../core/workspace/workspace-profile-
 // 纯函数改 import（依赖倒置 R1）。
 import {sessionImageBytes} from '../panel/pure-metrics.ts';
 import {ELEMENT_MAX_ATTACHMENTS, elementDedupKeys} from './ai-element-attachment.ts';
+import {comboFromEvent} from '../../core/keymap.ts';
+import {
+    createComposerHistoryNavigator, normalizeHistoryCombo, matchComposerHistoryCombo,
+    isBareCombo, DEFAULT_HISTORY_PREV_KEY, DEFAULT_HISTORY_NEXT_KEY,
+} from './ai-composer-history.ts';
 
 function attachmentChipPrefix(item: any) {
     if (item.kind === 'skill') return '技能 · ';
@@ -267,6 +272,10 @@ type ComposerSettingsRef = {
     aiLongPaste?: unknown;
     /** 发送键：`'ctrl-enter'` 时 Ctrl/Cmd+Enter 才发送。 */
     aiSendKey?: string;
+    /** 历史输入召回开关（默认开；只召回文本到输入框，不删消息）。 */
+    aiComposerHistory?: unknown;
+    aiComposerHistoryPrevKey?: unknown;
+    aiComposerHistoryNextKey?: unknown;
 };
 
 /** 模型条目里本模块读的两个字段（未勾选图像/视频输入时拒绝附加）。 */
@@ -1444,6 +1453,50 @@ export function createAIComposer(ctx: AIComposerDeps) {
         return sent;
     }
 
+    // —— 历史输入召回（ai-composer-history.ts 状态机；只填文本到输入框，不删会话消息）——
+    const historyNav = createComposerHistoryNavigator();
+
+    function applyHistoryText(text: string) {
+        if (!el.input) return;
+        // 先把文字写进输入框，再通知预测覆盖层重画：sync() 的显示判定读的是输入框当前值。
+        // 顺序反了（2026-12-25 实测）：↑ 召回后输入框已有字，覆盖层仍判定为空而压在文字上；
+        // ↓ 翻回空草稿时判定有字而藏起来，之后没有新事件把它叫回来——表现为「切一下建议就没了」。
+        el.input.value = text;
+        if (suggestion) suggestion.invalidate('history');
+        const end = text.length;
+        if (typeof el.input.setSelectionRange === 'function') el.input.setSelectionRange(end, end);
+        resizeInput();
+        ctx.ui.updateSendState();
+        ctx.ui.updateContextCount();
+        ctx.ui.updateSlash();
+        el.input.focus();
+    }
+
+    // composer 局部键位（不经过全局 keymap，裸 ↑↓ 只在输入框聚焦时生效）。
+    // 不与唤出的弹层抢 ↑↓ 的判定顺序（命中即停，未命中绝不 preventDefault，保留原生光标移动）：
+    // 组字态（handleComposerKey 入口已挡）→ defaultPrevented → slash 补全 →
+    // ui.hasBlockingOverlay 探针报告的其他打开弹层（注入方排除查找条 bar）→ 用户绑定组合 →
+    // 裸组合「输入框为空或浏览中」门槛（带修饰键组合允许非空输入召回并暂存草稿）。
+    function handleComposerHistoryKey(e: any): boolean {
+        if (!e || settings.aiComposerHistory === false || e.defaultPrevented) return false;
+        if (slashState.open || (typeof ctx.ui.hasBlockingOverlay === 'function' && ctx.ui.hasBlockingOverlay())) return false;
+        const combo = comboFromEvent(e);
+        if (!combo) return false;
+        const prevKey = normalizeHistoryCombo(settings.aiComposerHistoryPrevKey, DEFAULT_HISTORY_PREV_KEY);
+        const nextKey = normalizeHistoryCombo(settings.aiComposerHistoryNextKey, DEFAULT_HISTORY_NEXT_KEY);
+        const direction = matchComposerHistoryCombo(combo, prevKey, nextKey);
+        if (!direction) return false;
+        const currentText = String((el.input && el.input.value) || '');
+        const text = direction === 'prev'
+            ? historyNav.prev(currentSession(), currentText, !isBareCombo(combo))
+            : historyNav.next(currentText);
+        if (text === null) return false;
+        e.preventDefault();
+        e.stopPropagation();
+        applyHistoryText(text);
+        return true;
+    }
+
     function handleComposerKey(e: any) {
         // 双击 Esc 判定：每个 keydown 都喂给状态机（中间按任意键 / 输入法组字清零配对），
         // 真正触发在 keyup 结算（handleComposerKeyUp）。放在 isComposing 早退之前，
@@ -1510,6 +1563,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             e.stopPropagation();
             return;
         }
+        if (handleComposerHistoryKey(e)) return;
         if (e.key !== 'Enter') return;
         // 按住 Enter 产生的键盘重复（repeat）不是新的发送意图：只认第一次按下。
         // 输入法确认候选词的双事件里也可能夹一个 repeat，一并在这里挡掉。
@@ -1718,6 +1772,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         sendComposerMessage,
         handleComposerKey,
         handleComposerKeyUp,
+        resetHistoryNavigation: () => historyNav.reset(),
         currentQueueItems,
         captureComposerMessage,
         editQueuedMessage,

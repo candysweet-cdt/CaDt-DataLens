@@ -59,3 +59,28 @@ export function estimateApiMessagesContext(messages: any, anchor: any) {
     for (let i = from; i < list.length; i++) estimated += estimateMessageTokens(list[i]);
     return {tokens: measured + estimated, measured, estimated};
 }
+
+// estimateUsageFromPrompt 上游未回 usage 时按本地口径拼一条 usage：
+// 输入由调用方给本轮 prompt 估算（主路径已用实测锚点 + apiMessages + 工具 schema 算好），
+// 输出复用 estimateMessageTokens（正文 + 思考 + 工具调用参数）。
+// 调用方负责把返回值写回 assistant.usage 并打 usageEstimated=true 标记（随 JSONL 落盘，重扫同值）。
+export function estimateUsageFromPrompt(promptTokens: any, output: any, toolCalls?: any) {
+    const prompt = Math.max(0, Math.round(Number(promptTokens) || 0));
+    const calls = toolCalls
+        ? (toolCalls instanceof Map ? [...toolCalls.values()] : (Array.isArray(toolCalls) ? toolCalls : []))
+        : (output && Array.isArray(output.toolCalls) ? output.toolCalls : []);
+    const completion = estimateMessageTokens({
+        content: output && output.content,
+        thinking: (output && (output.reasoning || output.thinking)) || '',
+        toolCalls: calls,
+    });
+    return {
+        promptTokens: prompt,
+        completionTokens: completion,
+        totalTokens: prompt + completion,
+        // 缓存命中量没有上游数据无从得知，记 0 并由展示层对估算行把缓存列/命中率显示为「—」
+        cachedTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+    };
+}

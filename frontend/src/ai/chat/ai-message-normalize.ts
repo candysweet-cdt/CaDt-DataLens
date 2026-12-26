@@ -277,6 +277,11 @@ export function normalizeAsk(raw: any) {
         // 继续时用 remainingMs 重算 deadline。历史消息恢复后不重建计时器，仅保证文案一致。
         paused: !!raw.paused,
         remainingMs: Math.max(0, Number(raw.remainingMs) || 0),
+        // 非阻塞提问（ask_user_async）的标记：状态真源就是这份载荷，重载后仍可回答，
+        // key 用来找回窗口服务里的记录，askId 是模型撤回时定位用的批次 id。
+        async: raw.async === true,
+        key: aiTextOf(raw.key),
+        askId: aiTextOf(raw.askId),
     };
 }
 
@@ -429,7 +434,8 @@ export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null 
             message.content = APPROVAL_LOST_TEXT;
         }
         message.ask = normalizeAsk(raw.ask);
-        if (message.ask && message.ask.state === 'pending') {
+        // 非阻塞提问不过期：工具调用早已结束（正文是「已送达」，没有占位可换），问题留在对话区等用户回答。
+        if (message.ask && message.ask.state === 'pending' && !message.ask.async) {
             message.ask.state = 'expired';
             message.ask.answeredAt = Date.now();
             message.status = 'done';

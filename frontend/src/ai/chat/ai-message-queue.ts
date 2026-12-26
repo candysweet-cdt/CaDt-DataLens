@@ -960,7 +960,8 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
 
     // 取项（纯守卫，不碰 UI）：返回 {session, item} 并把条目从队列摘掉；不满足条件返回 null。
     // 后台会话与当前会话共用这一套守卫——输入区草稿保护只对「用户正看着的那个输入区」有意义。
-    function takeQueuedItem(sessionId: any) {
+    // opts.ignoreDraft：跳过草稿保护，只给「用户刚明确提交的内容」用（回答非阻塞提问）。
+    function takeQueuedItem(sessionId: any, opts?: any) {
         if (!sessionId || sessionBusy(sessionId)) return null;
         // 停止后暂停态：不取队首（队列停着，等用户点【继续】）。所有冲刷路径都汇到这一个守卫。
         if (queuePaused.has(sessionId)) return null;
@@ -982,7 +983,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         const item = model.forSession(sessionId)[0];
         if (!item) return null;
         const viewing = typeof currentSession === 'function' ? currentSession() : null;
-        if (viewing && viewing.id === sessionId &&
+        if (!(opts && opts.ignoreDraft) && viewing && viewing.id === sessionId &&
             ((el.input && el.input.value.trim()) || getAttachments().length)) return null;
         model.remove(item);
         renderMessageQueue();
@@ -1079,12 +1080,13 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
 
     // 冲刷排队消息（一轮一条，队首优先）：取项 → 内核起轮，没有第二套发送路径。
     // opts.fromRetry：失败自动重试的那次调用——防止重试自身失败后再排下一次。
+    // opts.ignoreDraft：透传给取项守卫，跳过输入区草稿保护。
     async function flushMessageQueue(sessionId: any, opts?: any) {
         if (!sessionId || flushingSessions.has(sessionId)) return;
         const flush = {cleared: false};
         flushingSessions.set(sessionId, flush);
         try {
-            const taken = takeQueuedItem(sessionId);
+            const taken = takeQueuedItem(sessionId, opts);
             if (!taken) return;
             cancelFlushRetry(sessionId);
             return await dispatchQueuedItem(taken.session, taken.item, opts, flush);

@@ -567,6 +567,26 @@ test('当前会话：同样走内核起轮，不再经过输入区代发', async
     assert.equal(shell.itemsForSession('s1').length, 0);
 });
 
+test('输入区有草稿时冲刷被拦；带 ignoreDraft（回答非阻塞提问）照发，草稿不动', async () => {
+    const current = {id: 's1', title: '当前会话', messages: []};
+    const input = {value: '还没写完的半句话', trim() { return String(this.value || '').trim(); }};
+    const {ctx, calls} = shellCtx({currentSession: () => current, sessionById: () => current, el: {input}});
+    const shell = (createAIMessageQueue as any)(ctx);
+    shell.enqueueItem({sessionId: 's1', text: '排队消息'});
+    await shell.flushMessageQueue('s1');
+    assert.equal(calls.start.length, 0, '用户正看着输入区、里面还有草稿：队列不动');
+    assert.equal(shell.itemsForSession('s1').length, 1);
+    // 回答异步提问是用户刚明确提交的内容：跳过草稿保护，草稿原样留在输入框
+    shell.enqueueItem({sessionId: 's1', text: '（回答你之前发出的提问）…'});
+    await shell.flushMessageQueue('s1', {ignoreDraft: true});
+    assert.equal(calls.start.length, 1, '只发队首那一条');
+    assert.equal(calls.start[0].text, '排队消息');
+    assert.equal(input.value, '还没写完的半句话', '冲刷不读不写输入区');
+    // 其余条目仍受草稿保护
+    await shell.flushMessageQueue('s1');
+    assert.equal(calls.start.length, 1);
+});
+
 // ---------- plan 模式抢占（实测：抢占消息停在排队框发不出去） ----------
 
 const planSession = () => ({id: 's1', title: '计划会话', planMode: true, messages: [],

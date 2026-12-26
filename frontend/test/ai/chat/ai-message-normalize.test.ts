@@ -124,6 +124,38 @@ test('提问数据不完整（解析后为空）：也要换掉占位，不能�
     assert.match(m.content, /数据不完整/);
 });
 
+test('非阻塞提问（ask_user_async）停在 pending：不过期——工具早已返回，重开后仍可回答', () => {
+    const m = normalizeMessage({
+        role: 'tool', content: '已把 1 个问题发给用户，本轮不等待', name: 'ask_user_async', status: 'done',
+        ask: {
+            questions: [{id: 'q1', question: '选哪个？', options: [{label: 'A'}, {label: 'B'}]}],
+            answers: [{id: 'q1', selected: [], custom: ''}], state: 'pending',
+            async: true, key: 'call-9', askId: 'db',
+        },
+    });
+    assert.equal(m.ask.state, 'pending');
+    assert.equal(m.ask.async, true, '标记要留着：接管区与对话区卡片都靠它认出异步提问');
+    assert.equal(m.ask.key, 'call-9', '重开后靠它找回窗口服务里的记录');
+    assert.equal(m.ask.askId, 'db', '模型撤回时按它定位');
+    assert.equal(m.content, '已把 1 个问题发给用户，本轮不等待', '正文是工具真实返回的「已送达」，不换');
+    assert.notEqual(m._recovered, true);
+    // 阻塞提问没有 async 标记：上面那条「过期」规则照常生效
+    const blocking = normalizeMessage({
+        role: 'tool', content: '等待用户回答…', name: 'ask_user', status: 'running',
+        ask: {questions: [{id: 'q1', question: '选哪个？'}], state: 'pending'},
+    });
+    assert.equal(blocking.ask.async, false);
+    assert.equal(blocking.ask.state, 'expired');
+    // 已结算的异步提问：终态原样保留（选中的标签要是题目里的选项，否则会被归一化滤掉）
+    const settled = normalizeMessage({
+        role: 'tool', content: '已送达', name: 'ask_user_async', status: 'done',
+        ask: {questions: [{id: 'q1', question: '选哪个？', options: [{label: 'A'}]}],
+            answers: [{id: 'q1', selected: ['A']}], state: 'answered', async: true, key: 'c1'},
+    });
+    assert.equal(settled.ask.state, 'answered');
+    assert.deepEqual(settled.ask.answers, [{id: 'q1', selected: ['A'], custom: ''}]);
+});
+
 test('变量填写卡停在 pending：收敛为 cancelled 并换掉占位', () => {
     const m = normalizeMessage({
         role: 'tool', content: '等待用户填写变量值…', name: 'env_create', status: 'running',

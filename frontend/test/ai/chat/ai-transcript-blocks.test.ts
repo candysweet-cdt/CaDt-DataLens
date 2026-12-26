@@ -746,6 +746,47 @@ test('引用块内部滚动：新增步骤贴底跟随，用户上翻停跟，�
     assert.equal(blockBody.scrollTop, 1400, '回到底部后重新贴底');
 }));
 
+test('引用块内部滚动：流式新元素触发整轮重建后保留位置与跟随态', withDom(async () => {
+    const env = makeEnv({live: {startedAt: Date.now()}, settings: {aiToolChainStyle: 'quote'}, blocks: {
+        message: (message, index, _session, parent) => {
+            const node = fakeEl();
+            node.className = 'ai-msg ' + (message.role || '');
+            parent.appendChild(node);
+        },
+        thinking: () => fakeEl(),
+        changesSummary: () => fakeEl(),
+    }});
+    const mod = createAITranscriptBlocks(env.deps);
+    // 每次整轮重建都换一个全新宿主（对应增量渲染 rebuild / 全量重建换掉整棵 DOM）
+    const render = () => {
+        const host = fakeEl();
+        const g = group([
+            {message: toolMsg({name: 'run_command', status: 'done'}), index: 1},
+            {message: toolMsg({name: 'run_command', status: 'done'}), index: 2},
+        ], userMsg());
+        mod.renderTurn(g, {id: 's1', messages: []}, true, host);
+        const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
+        const body = fold.children.find((c) => c.className === 'ai-process-body');
+        return body.children[0].children[1];
+    };
+    const first = render();
+    assert.equal(first.scrollTop, 600, '首次展开贴底');
+    // 用户上翻读历史（离开底部）
+    first.scrollTop = 120;
+    first.listeners.scroll[0]();
+    // 新元素 / 新一轮助手消息到达 → 整轮重建：位置与停跟态必须还原
+    const rebuilt = render();
+    assert.equal(rebuilt.scrollTop, 120, '重建后保留上翻位置，不回到顶部/底部');
+    rebuilt.scrollHeight = 1600;
+    rebuilt.listeners['ai-step-block-grow'][0]();
+    assert.equal(rebuilt.scrollTop, 120, '重建后仍停跟，新元素不抢滚动');
+    // 用户滚回底部恢复跟随 → 再次重建仍贴底
+    rebuilt.scrollTop = 1200;
+    rebuilt.listeners.scroll[0]();
+    const again = render();
+    assert.equal(again.scrollTop, 600, '跟随态重建后按新高度贴底');
+}));
+
 test('引用块滚动遮罩：未溢出 none；可上滚 top、可下滚 bottom、中间 both', () => {
     assert.equal(resolveStepBlockScrollMask(300, 200, 0), 'none', '内容未溢出');
     assert.equal(resolveStepBlockScrollMask(300, 900, 0), 'bottom', '顶部起始只能向下滚');

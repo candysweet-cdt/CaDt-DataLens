@@ -181,11 +181,15 @@ test('队列行按钮：按 delivery 切换插话 / 排队，改投是同步 set
 
 test('takeQueuedItem：计划审批卡「正显示」才拦队列，收起后与手动发送同口径放行', () => {
     // 实测：pending 计划曾把队列冲刷永远钉住（plan 模式抢占消息停在排队框）
-    const guard = sliceFunction(queue, 'function takeQueuedItem(sessionId: any) {');
+    const guard = sliceFunction(queue, 'function takeQueuedItem(sessionId: any, opts?: any) {');
     assert.match(guard, /getDismissedPlanApproval\(\) !== planApprovalKey\(session, pendingPlan\)/);
     // 待回答（ask 卡）仍然无条件拦：它必须被回答或取消，没有「收起」语义。
     // B21 起提问归窗口服务，队列只要存在性判断（不再交付整条记录）。
     assert.match(guard, /hasPendingAsk\(sessionId\)/);
+    // 草稿保护只对「用户正看着的输入区」有意义：非阻塞提问的回答（opts.ignoreDraft）是用户刚明确
+    // 提交的内容，不受它拦挡，否则输入框里有半句话时回答会无声卡在队列里。flush 把 opts 透传给守卫。
+    assert.match(guard, /if \(!\(opts && opts\.ignoreDraft\) && viewing && viewing\.id === sessionId/);
+    assert.match(queue, /const taken = takeQueuedItem\(sessionId, opts\);/);
 });
 
 test('队列行提供点击抢占（⚡ 图标，仅当前轮活着时显示）', () => {
@@ -412,7 +416,7 @@ test('停止后暂停队列：横幅 + 【继续】按钮 + 用户主动提交�
     assert.match(render, /queuePaused\.delete\(session\.id\)/);
     assert.match(render, /flushMessageQueue\(session\.id\)/);
     // takeQueuedItem：暂停态一律不取队首（所有冲刷路径共用这一个守卫）
-    const guard = sliceFunction(queue, 'function takeQueuedItem(sessionId: any) {');
+    const guard = sliceFunction(queue, 'function takeQueuedItem(sessionId: any, opts?: any) {');
     assert.match(guard, /if \(queuePaused\.has\(sessionId\)\) return null;/);
     // 队列 API 导出暂停三件套 + clearPause（composer 直发成功后解除暂停用）
     for (const api of ['pauseQueue', 'resumeQueue', 'clearPause', 'isQueuePaused']) {

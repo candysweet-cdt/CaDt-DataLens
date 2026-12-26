@@ -185,6 +185,9 @@ export function createAIInputStack(deps: AIInputStackDeps) {
         writeComposerText: (text: string) => {
             if (!el.input) return;
             el.input.value = text;
+            // 展开编辑页回写不派发 input 事件：先写值再主动同步预测覆盖层，
+            // 否则覆盖层还按旧输入态显示（有字时压住文字 / 清空后不回来）。
+            if (suggestion) suggestion.invalidate('input');
             composerMod.resizeInput();
             deps.view.updateSendState();
             deps.view.updateContextCount();

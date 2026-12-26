@@ -134,6 +134,10 @@ export function resolveStepBlockScrollMask(clientHeight: number, scrollHeight: n
 export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
     // ---- 模块自持状态（宿主不再持有）----
     const processFoldState = new Map<string, boolean>();   // 轮次折叠开合记忆（中途手动折叠保留到结束后）
+    // 引用块内部滚动的跨重绘记忆：流式期间每来一批消息整轮都会重建，新块体的 scrollTop 归零、
+    // 「是否贴底跟随」也回默认值——用户上翻读历史时，每出现一个新元素就被拽走。
+    // 块键 = 轮键 + 首个步骤的消息下标（追加只往后走、键不漂移），按它记位置与跟随态。
+    const stepBlockScroll = new Map<string, {top: number; follow: boolean}>();
 
     // 工具消息是否仍在等用户 / 外部事件（审批、回答、后台作业）：
     // 只有这类「组尾是 tool」才真是未完成。工具已执行完的轮次（典型：start_timer
@@ -314,7 +318,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                 let pendingRun: RunEntry[] = [];
                 // 用 ref 容器而不是裸 let：赋值发生在 renderStepBlock 闭包里，TS 控制流分析
                 // 看不到闭包内的写入，会把后面读取的 lastBlock 收窄成 never。
-                const lastBlockRef: {current: {block: HTMLElement; chain: HTMLElement; head: HTMLElement; blockBody: HTMLElement; scrollToBottom: () => void; entries: RunEntry[]} | null} = {current: null};
+                const lastBlockRef: {current: {block: HTMLElement; chain: HTMLElement; head: HTMLElement; blockBody: HTMLElement; scrollToBottom: () => void; followScroll: () => void; entries: RunEntry[]} | null} = {current: null};
                 const renderStepBlock = (run: RunEntry[]) => {
                     if (!run.length) return;
                     const block = document.createElement('div');
@@ -322,6 +326,9 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     // 块键用首个条目的消息下标：同一轮内新块只往后追加，已有块的键不漂移。
                     const blockKey = key + '|s' + String(run[0].index);
                     block.dataset.stepBlockKey = blockKey;
+                    // 重建（整轮替换 DOM）后按块键恢复上次的滚动状态：上翻阅读中保持原位、
+                    // 贴底跟随中继续跟；没有记录的新块仍默认贴底。
+                    const savedScroll = stepBlockScroll.get(blockKey);
                     const summary = quoteStepSummary(run);
                     const labelText = summary || (run.some((e) => e.message.role === 'assistant') ? '思考过程' : '过程步骤');
                     const head = createButton({label: labelText, appearance: 'plain', className: 'ai-step-block-head'});
@@ -346,10 +353,10 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                         processFoldState.set(blockKey, nextExpanded);
                         block.classList.toggle('collapsed', !nextExpanded);
                         head.setAttribute('aria-expanded', String(nextExpanded));
-                        // 展开后布局才可量：贴底跟随中则直接滚到底，否则重算一次遮罩状态
+                        // 展开后布局才可量：贴底跟随中则直接滚到底，否则还原上翻位置并重算遮罩
                         if (nextExpanded) {
                             if (followBottom) scrollToBottom();
-                            else syncMask();
+                            else { restorePendingScroll(); syncMask(); }
                         }
                     });
                     const blockBody = document.createElement('div');
@@ -366,16 +373,38 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     };
                     // 内部滚动默认贴底跟随：新步骤追加时滚到底部，用户上翻后停跟，
                     // 滚回底部再恢复（与 ZCode useBottomFollowingScroll 同口径）。
-                    let followBottom = true;
+                    let followBottom = savedScroll ? savedScroll.follow : true;
+                    // 上翻态的还原点：重建出来的块体未连接时没有布局，写 scrollTop 不生效，
+                    // 等连接后的首次 ResizeObserver 回调（或已有布局的宿主）再写。
+                    let restoreTop: number | null = savedScroll && !savedScroll.follow
+                        ? Math.max(0, Number(savedScroll.top) || 0) : null;
+                    const rememberScroll = () => {
+                        stepBlockScroll.set(blockKey, {top: Number(blockBody.scrollTop) || 0, follow: followBottom});
+                    };
                     const scrollToBottom = () => {
                         const max = Math.max(0, blockBody.scrollHeight - blockBody.clientHeight);
                         if (blockBody.scrollTop !== max) blockBody.scrollTop = max;
                         syncMask();
+                        rememberScroll();
+                    };
+                    const restorePendingScroll = () => {
+                        if (restoreTop === null) return;
+                        if (blockBody.isConnected === false) return;
+                        const top = restoreTop;
+                        restoreTop = null;
+                        if (blockBody.scrollTop !== top) blockBody.scrollTop = top;
+                        syncMask();
+                    };
+                    // 追加新步骤 / 卡片长高时：贴底态继续贴底，上翻态原地不动。
+                    const followScroll = () => {
+                        if (followBottom) scrollToBottom();
+                        else { restorePendingScroll(); syncMask(); }
                     };
                     blockBody.addEventListener('scroll', () => {
                         const max = Math.max(0, blockBody.scrollHeight - blockBody.clientHeight);
                         followBottom = max - blockBody.scrollTop <= 2;
                         syncMask();
+                        rememberScroll();
                     }, {passive: true});
                     blockBody.addEventListener('ai-step-block-grow', () => {
                         if (followBottom) scrollToBottom();
@@ -385,6 +414,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     if (typeof ResizeObserver !== 'undefined') {
                         const observer = new ResizeObserver(() => {
                             if (!blockBody.isConnected) { observer.disconnect(); return; }
+                            if (restoreTop !== null) { restorePendingScroll(); return; }
                             if (followBottom) scrollToBottom();
                             else syncMask();
                         });
@@ -397,9 +427,9 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                         if (entry.thinkOnly) chain.appendChild(deps.blocks.thinking(entry.message, entry.index, session));
                         else deps.blocks.message(entry.message, entry.index, session, chain, turnOptions);
                     }
-                    if (!block.classList.contains('collapsed')) scrollToBottom();
+                    if (!block.classList.contains('collapsed')) followScroll();
                     else syncMask();
-                    lastBlockRef.current = {block, chain, head, blockBody, scrollToBottom, entries: run};
+                    lastBlockRef.current = {block, chain, head, blockBody, scrollToBottom, followScroll, entries: run};
                 };
                 const flushRun = () => {
                     if (!pendingRun.length) return;
@@ -432,7 +462,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     if (tailKey && !processFoldState.has(tailKey)) {
                         tail.block.classList.remove('collapsed');
                         tail.head.setAttribute('aria-expanded', 'true');
-                        tail.scrollToBottom();
+                        tail.followScroll();
                     }
                 }
                 if (segReasoning) {

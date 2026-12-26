@@ -8,7 +8,8 @@ type StopActions = Omit<Parameters<typeof createStopOptions>[0], 'stopBtn'>;
 export type AIInputBindingsDeps = {
     el: AIComposerDeps['el'];
     composer: Pick<ReturnType<typeof createAIComposer>,
-        'resizeInput' | 'handleComposerKey' | 'handleComposerKeyUp' | 'handleInputPaste' | 'submitFromComposer'>;
+        'resizeInput' | 'handleComposerKey' | 'handleComposerKeyUp' | 'handleInputPaste' | 'submitFromComposer'
+        | 'resetHistoryNavigation'>;
     stop: StopActions;
     layout: {
         positionOverlays: () => void;
@@ -32,6 +33,8 @@ export function createAIInputBindings(deps: AIInputBindingsDeps) {
         timers.add(timer);
     }
     function onInput() {
+        // 用户手动打字 / 粘贴（非程序回填）退出历史浏览态，保留当前已输入文本。
+        composer.resetHistoryNavigation();
         // 先登记重排，保持与原先分开的两个 input 监听器相同的时序。
         later(() => {
             layout.positionOverlays();

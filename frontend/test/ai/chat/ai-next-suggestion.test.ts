@@ -1,8 +1,8 @@
 // ai-next-suggestion.test.ts：预测下一句的协调器（一测一实例，不碰 DOM）。
 //
 // 钉五件事：① 只在自然完成 + 来源可复用 + 会话不忙时发一次；② 同轮去重；
-// ③ 建议按会话常驻：后台会话也发，切过去/清空输入就显示，本会话新一轮才作废；
-// ④ 迟到 / 别窗口的事件不能发布或复活预览；⑤ 清洗与 Tab 终检。
+// ③ 建议按会话常驻：后台会话也发，切过去/清空输入就显示，本会话新一轮才作废，
+//    切模型 / 换账号 / 换端点 / 设置保存都**不作废**；④ 迟到 / 别窗口的事件不能发布或复活预览；⑤ 清洗与 Tab 终检。
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createAINextSuggestion, AI_SUGGEST_TIMEOUT_MS, AI_SUGGEST_MAX_TOKENS} from '../../../src/ai/chat/ai-next-suggestion.ts';
@@ -163,8 +163,11 @@ test('同轮只发一次：重复完成事件不去重失败', () => {
     assert.equal(h.sent.length, 1);
 });
 
-test('remember 之后切换来源（账号 / 条目 / 端点）：发布时丢弃', () => {
+test('在途期间切换来源（模型 / 账号 / 端点）：已发出的预测照常发布', () => {
+    // 实测 bug：预测请求在途时切换模型，建议被丢弃（显示一下就没了）。建议文本与模型无关，
+    // 在途期间换来源不丢结果。
     for (const source of [
+        {account: {id: 'a1', baseURL: 'https://api.openai.com/v1'}, entry: {id: 'e2', model: 'm2'}},
         {account: {id: 'a2', baseURL: 'https://api.openai.com/v1'}, entry: {id: 'e1', model: 'm1'}},
         {account: {id: 'a1', baseURL: 'https://api.deepseek.com/v1'}, entry: {id: 'e1', model: 'm1'}},
     ]) {
@@ -173,8 +176,8 @@ test('remember 之后切换来源（账号 / 条目 / 端点）：发布时丢�
         h.state.source = source;
         h.suggestion.handleStreamEvent('ai-chunk', {id: req.id, delta: '补上测试'});
         h.suggestion.handleStreamEvent('ai-done', {id: req.id, naturalEnd: true});
-        assert.equal(h.suggestion.snapshot().showing, '', '不该发布：' + JSON.stringify(source));
-        assert.equal(h.suggestion.snapshot().suggestions, 0);
+        assert.equal(h.suggestion.snapshot().showing, '补上测试', '应照常发布：' + JSON.stringify(source));
+        assert.equal(h.suggestion.snapshot().suggestions, 1);
     }
 });
 
@@ -254,22 +257,41 @@ test('本会话开新一轮：建议作废；别的会话开新一轮：不动�
     assert.ok(h.warns.some((line) => line.includes('预览已清除（new-round）')), h.warns.join('\n'));
 });
 
-test('设置保存：所有会话的建议一并作废', () => {
+test('设置保存：功能仍开启时建议保留（切模型也经 config-saved）；关掉功能才清空', () => {
+    // 实测 bug：切换模型 → saveAIConfig → onSaved → invalidate('config-saved') 把全部建议清掉，
+    // 输入框的预测覆盖层随之消失。
     const h = makeHarness();
     publishOnce(h);
     h.suggestion.invalidate('config-saved');
-    assert.equal(h.suggestion.snapshot().suggestions, 0);
-    assert.equal(h.suggestion.snapshot().showing, '');
+    assert.equal(h.suggestion.snapshot().suggestions, 1, '仍开启时不清空');
+    assert.equal(h.suggestion.snapshot().showing, '补上测试', '预览照旧显示');
+    assert.equal(h.suggestion.adopt(), '补上测试', '仍可 Tab 采纳');
+
+    // 关掉「预测下一句」后再保存：旧建议一并清空，免得重新打开时冒出上一轮的旧句子。
+    const h2 = makeHarness();
+    publishOnce(h2);
+    h2.config.suggestNext = false;
+    h2.suggestion.invalidate('config-saved');
+    assert.equal(h2.suggestion.snapshot().suggestions, 0);
+    assert.equal(h2.suggestion.snapshot().showing, '');
+    h2.config.suggestNext = true;
+    h2.suggestion.sync();
+    assert.equal(h2.suggestion.snapshot().showing, '', '重新打开不会复活旧建议');
 });
 
-test('来源在显示期间变化：sync 时作废并记原因', () => {
+test('切模型（来源变化）：显示期间建议保留，sync 不丢弃，仍可 Tab 采纳', () => {
     const h = makeHarness();
     publishOnce(h);
     h.state.source = {account: {id: 'a9', baseURL: 'https://x.example/v1'}, entry: {id: 'e9', model: 'm9'}};
     h.suggestion.sync();
-    assert.equal(h.suggestion.snapshot().showing, '');
-    assert.equal(h.suggestion.snapshot().suggestions, 0);
-    assert.ok(h.warns.some((line) => line.includes('来源模型 / 端点已变化')), h.warns.join('\n'));
+    assert.equal(h.suggestion.snapshot().showing, '补上测试');
+    assert.equal(h.suggestion.snapshot().suggestions, 1);
+    assert.equal(h.warns.some((line) => line.includes('来源模型 / 端点已变化')), false, '不再以来源变化为由清除预览');
+
+    // 完整走一遍切模型链路：switchModel → saveConfig → onSaved → invalidate('config-saved')
+    h.suggestion.invalidate('config-saved');
+    assert.equal(h.suggestion.snapshot().showing, '补上测试', '切模型后覆盖层仍在');
+    assert.equal(h.suggestion.adopt(), '补上测试');
 });
 
 test('关闭设置：请求前不发，已有的也不显示、不可采纳', () => {

@@ -22,7 +22,7 @@ export const SLIM_SKIP_TOOLS = [
     'read_file',
     // 写/改/补丁/派单/待办/提问的结果是操作回执，体积小且重跑有副作用
     'write_file', 'edit_file', 'apply_patch', 'propose_patch', 'patch_manage',
-    'spawn_agent', 'agent_send', 'agent_stop', 'agent_compact', 'todo_write', 'ask_user',
+    'spawn_agent', 'agent_send', 'agent_stop', 'agent_compact', 'todo_write', 'ask_user', 'ask_user_async',
 ];
 
 // 命令输出的结论（失败统计 / 测试结果）不一定压在最尾——结尾可能是长堆栈或编译警告，

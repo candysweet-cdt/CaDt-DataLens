@@ -12,6 +12,7 @@ import {inspectToolArguments} from '../tools/ai-tool-args.ts';
 import {toolArgsErrorText} from '../panel/pure-format.ts';
 import {commitRoundTiming, commitThinkTime, markFirstToken} from '../panel/pure-metrics.ts';
 import {resolveTruncation, truncatedNotice} from './ai-truncation.ts';
+import {estimateUsageFromPrompt} from './ai-token-estimate.ts';
 
 // 重试 / 排队提示条：**归属轮次由宿主在分发前写进 noteRouteTarget**（handleEvent 里那行
 // `noteRouteTarget = current`），模块只下指令，所以 show / clear 一律针对那条流而不是当前会话。
@@ -137,6 +138,12 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         current.sourceReusable = payload.sourceReusable === true;
         if (payload.thinkingSignature) current.assistant.thinkingSignature = payload.thinkingSignature;
         if (payload.usage) current.assistant.usage = payload.usage;
+        else if (payload.finishReason !== 'stopped') {
+            // 上游未回 usage：本地估算并打标记写回 assistant.usage，随会话 JSONL 落盘——
+            // 实时上报与后台重扫读同一组数字（同幂等键），重扫不会让数字漂移。
+            current.assistant.usage = estimateUsageFromPrompt(current.estimatedPromptTokens, current.assistant, current.toolCalls);
+            current.assistant.usageEstimated = true;
+        }
         if (payload.finishReason === 'stopped') {
             current.assistant.status = 'stopped';
             deps.turn.finish(current);
@@ -159,7 +166,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         }
         if (payload.finishReason === 'tool' && calls.length) {
             // 工具续轮跳过 finishStream，这条请求的用量在这里记。
-            if (payload.usage) deps.turn.reportUsage(current.sessionId, current.assistant);
+            if (current.assistant.usage) deps.turn.reportUsage(current.sessionId, current.assistant);
             current.assistant.status = 'done';
             current.assistant.toolCalls = calls;
             const session = deps.sessions.byId(current.sessionId);
@@ -213,7 +220,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
             if (session) {
                 commitThinkTime(current);
                 current.assistant.status = 'done';
-                if (payload.usage) deps.turn.reportUsage(current.sessionId, current.assistant);
+                if (current.assistant.usage) deps.turn.reportUsage(current.sessionId, current.assistant);
                 const assistant = deps.turn.newAssistantMessage(deps.sessions.profileOf(session), deps.sessions.entryOf(session));
                 assistant.planMode = !!current.plan;
                 session.messages.push(assistant);

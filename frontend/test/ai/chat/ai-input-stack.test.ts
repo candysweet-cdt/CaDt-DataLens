@@ -49,7 +49,7 @@ test('附件预览：普通附件用快照，粘贴附件用原文，超限不�
     assert.equal(log.length, 5);
 });
 
-function fixture(opts: {backend?: object; settings?: object; root?: string; menu?: (items: any[]) => void; flash?: (msg: string) => void} = {}) {
+function fixture(opts: {backend?: object; settings?: object; root?: string; menu?: (items: any[]) => void; flash?: (msg: string) => void; suggestion?: unknown} = {}) {
     const noop = () => {};
     let current = {id: 'A'};
     let busy = false;
@@ -60,7 +60,7 @@ function fixture(opts: {backend?: object; settings?: object; root?: string; menu
         view: {el, ui: new Proxy({}, {get: () => noop}), settings: opts.settings || {}, flash: opts.flash || noop, showContextMenu: opts.menu,
             updateSendState: noop, updateContextCount: noop, positionOverlays: noop},
         files: {backend: opts.backend || {}, getScopeRoot: () => opts.root || '', nextAttachSeq: () => 1},
-        commands: {slashState: {open: false}, hideSlash: noop},
+        commands: {slashState: {open: false}, hideSlash: noop, suggestion: opts.suggestion},
         pending: {hasPendingAsk: () => false, planApprovalMessage: () => null, getDismissedPlanApproval: () => ''},
         mailbox: {notices: {listPending: () => []}, popKind: () => ''},
         menu: {},
@@ -129,6 +129,18 @@ test('展开桥写入即原输入，旧宿主失效；生成中 Enter 只入 A �
     assert.equal(stack.queueMod.itemsForSession('A').length, 1);
     assert.equal(stack.queueMod.itemsForSession('B').length, 0);
     assert.deepEqual(sent, []);
+});
+
+test('展开编辑回写先写值再同步预测覆盖层（有字隐藏 / 清空后回来）', t => {
+    const global = globalThis as any, original = global.getComputedStyle;
+    global.getComputedStyle = () => ({lineHeight: '20'});
+    t.after(() => { if (original) global.getComputedStyle = original; else delete global.getComputedStyle; });
+    const seen: string[] = [];
+    const {stack, input} = fixture({suggestion: {invalidate: () => seen.push(input.value)}});
+    stack.expanded.writeComposerText('展开页里打的字');
+    assert.deepEqual(seen, ['展开页里打的字'], '通知时输入框必须已是新值，否则覆盖层还按旧空值压着');
+    stack.expanded.writeComposerText('');
+    assert.deepEqual(seen, ['展开页里打的字', ''], '清空后也要同步一次，建议才能重新显示');
 });
 
 test('展开宿主在文件选择中销毁：晚到附件、写入和刷新都不再作用于原输入区', async () => {

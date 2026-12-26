@@ -9,9 +9,10 @@
 //  ① 身份独立：请求 ID 用 ai-predict- 前缀，不带会话 id——AIStop(会话 id) 按前缀取消，
 //     带上会把预测和主对话一起误杀；各窗口只认自己登记的完整 ID，其余静默吞掉。
 //  ② 同轮一次：同一 sessionId+roundId 最多发起一次，重复完成事件不再发。
-//  ③ 建议按会话常驻：生成后存进本会话的槽位，**保留到该会话开新一轮**（或来源模型/端点变化、
-//     设置关闭）。Tab 采纳只是把文字写进输入框，记录仍在——用户删掉那段文字建议会再出现。
-//     它只是覆盖层文本，不写草稿、不落盘。
+//  ③ 建议按会话常驻：生成后存进本会话的槽位，**保留到该会话开新一轮**（或设置关闭）。
+//     切模型 / 换账号 / 换端点都**不作废**已有建议——它只是一句用户会说的话，与模型无关
+//     （实测切换模型后建议消失是 bug）。Tab 采纳只是把文字写进输入框，记录仍在——用户删掉
+//     那段文字建议会再出现。它只是覆盖层文本，不写草稿、不落盘。
 //  ④ 显示是纯函数：当前会话有建议 + 面板打开 + 输入框空（无附件、未组字）就显示，
 //     否则隐藏但**不丢**——打字时藏起来，清空输入区又回来；切到别的会话看到的是它自己的，
 //     切回来还是原来那条。后台会话也照常发请求：切过去就有，不必「正看着」才预测。
@@ -58,7 +59,7 @@ export const AI_SUGGEST_PROMPT = '根据上面这条回复，直接写出用户�
     + '不要用「需要我」「要不要我」这类助手征询用户的口吻，不要复述回复里的句子。'
     + '**不要输出思考过程，也不要复述这条指令**：「用户问的是……」「我需要预测用户会说什么」「Based on the above reply…」这类分析文字一律不要——只给出最终那一句话。'
     + '**用对话的主要语言**写那句话：对话是中文就写中文，是英文就写英文，与用户一直在用的语言一致。'
-    + '长度：中文不超过 16 字，其他语言不超过 8 个词；不要引号、编号、解释或任何前后缀。';
+    + '长度：中文不超过 32 字，其他语言不超过 16 个词；不要引号、编号、解释或任何前后缀。';
 
 export type AINextSuggestionSnapshot = {
     sessionId: string;
@@ -68,7 +69,10 @@ export type AINextSuggestionSnapshot = {
     profileCfg: any;
 };
 
-/** 来源身份签名：账号 / 条目 / 条目模型 / 端点的变化都会作废建议。 */
+/**
+ * 来源身份签名：只用于「记住来源 → 轮末检查点」之间的一致性判定（期间换了账号 / 端点 /
+ * 模型就不发起新预测，免得拿旧快照的 profileCfg 发错地方）。**不作废已生成的建议**。
+ */
 type SourceSignature = {accountId: string; entryId: string; entryModel: string; baseURL: string};
 
 export type AINextSuggestionDeps = {
@@ -122,7 +126,6 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         id: string;
         sessionId: string;
         roundId: string;
-        source: SourceSignature;
         buffer: string;
         assistantText: string;
         cancelRequested: boolean;
@@ -130,10 +133,10 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
     };
     const jobs = new Map<string, PredictionJob>();
     /**
-     * 已生成的建议：key 是会话 id。**常驻**——不清 TTL，只由该会话开新一轮 / 来源变化 /
-     * 设置关闭 / 会话消失来作废。显示与否看 sync() 的那几条（面板、输入区）。
+     * 已生成的建议：key 是会话 id。**常驻**——不清 TTL，只由该会话开新一轮 / 设置关闭 /
+     * 会话消失来作废（切模型 / 换账号 / 换端点不作废）。显示与否看 sync() 的那几条（面板、输入区）。
      */
-    const records = new Map<string, {text: string; roundId: string; source: SourceSignature; at: number}>();
+    const records = new Map<string, {text: string; roundId: string; at: number}>();
     /** 当前已经渲染到覆盖层上的那条（只是视图态，与 records 分开）。 */
     let shown: {sessionId: string; text: string} | null = null;
     /** 已发起过的 sessionId+roundId：重复完成事件不再发请求。 */
@@ -228,7 +231,8 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
      * **唯一**的显示入口：当前会话有常驻建议 + 面板打开 + 输入框空（无附件、未组字）
      * 就渲染，否则隐藏（记录保留）。切会话 / 开面板 / 打字 / 清空输入 / 发布后都调它。
      *
-     * 顺带做来源复核：模型 / 端点 / 账号换过就把这条记录作废（旧建议基于别的模型）。
+     * 不比对来源模型 / 账号 / 端点：切换模型只是换了下一位回答者，建议文本本身仍有效，
+     * 记录保留到该会话开新一轮。
      */
     function sync() {
         const session = deps.currentSession();
@@ -236,12 +240,6 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         const record = id ? records.get(id) : null;
         if (!record || !enabled()) {
             clearShown(record ? 'disabled' : '');
-            return;
-        }
-        if (!sameSignature(record.source, sourceSignature(session))) {
-            records.delete(id);
-            clearShown('source-changed');
-            skip('来源模型 / 端点已变化', '作废该会话的建议');
             return;
         }
         if (!deps.isOpen()) {
@@ -267,15 +265,9 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
     function adopt() {
         const id = currentId();
         if (!id || !shown || shown.sessionId !== id) return null;
-        const session = deps.currentSession();
         const record = records.get(id);
         if (!record) { clearShown('adopt:no-record'); return null; }
         if (!enabled()) { clearShown('disabled'); return null; }
-        if (!sameSignature(record.source, sourceSignature(session))) {
-            records.delete(id);
-            clearShown('adopt:source-changed');
-            return null;
-        }
         const input = deps.inputState();
         if (!input.empty || input.attachments > 0 || input.composing) return null;
         // **不消费记录**：Tab 只是把文字写进输入框（此后有字 → 覆盖层藏起来）。用户又删掉那段
@@ -334,7 +326,8 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             return;
         }
         candidates.delete(sessionId);
-        // 从记住来源到轮末，账号、端点或开关可能已变。不要先发出旧上下文再在发布时丢弃。
+        // 从记住来源到轮末，账号、端点或开关可能已变：快照的 profileCfg 属于旧来源，不要拿它
+        // 发下一句请求（此时还没有建议，只是不发起）。已有建议不受影响，见 sync()。
         const session = deps.sessionById(sessionId);
         if (!enabled() || !session || !sameSignature(snapshot.source, sourceSignature(session))) return;
         if (meta.stopped || meta.status !== 'done' || meta.finishReason !== 'stop') {
@@ -415,7 +408,6 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             id,
             sessionId: String(snapshot.sessionId),
             roundId: snapshot.roundId,
-            source: snapshot.source,
             buffer: '',
             // 来源回复正文：清洗时用来判「抄了回复最后一句」这种复述。
             assistantText: String(assistant.content || ''),
@@ -565,11 +557,8 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             skip('会话已不存在');
             return false;
         }
-        if (!sameSignature(job.source, sourceSignature(session))) {
-            skip('发布前来源已变化', '建议作废');
-            return false;
-        }
-        records.set(job.sessionId, {text, roundId: job.roundId, source: job.source, at: now()});
+        // 在途期间切模型 / 换账号不丢弃：请求已经发出，结果只是一句与模型无关的用户口吻建议。
+        records.set(job.sessionId, {text, roundId: job.roundId, at: now()});
         sync();
         return true;
     }
@@ -624,23 +613,27 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         }
     }
 
-// ===== 失效（invalidate）：来源作废才丢记录，其余只重画 =====
+// ===== 失效（invalidate）：只有该会话开新一轮或关掉功能才丢记录，其余只重画 =====
     /**
-     * 宿主的所有「有变化了」通知都收在这里，但**只有来源真的作废才丢记录**：
+     * 宿主的所有「有变化了」通知都收在这里，但**只有建议真的失效才丢记录**：
      *  - `new-round` / `send` / `capture` / `edit-queued` / `takeover`：这个会话要开新一轮了，
      *    旧建议不再有意义 → 丢掉该会话的记录、候选与在途请求。
-     *  - `config-saved`：模型 / 端点 / 插件配置可能变了 → 全部作废。
+     *  - `config-saved`：设置保存（含切换模型 / 换账号 / 换端点，它们也经 saveAIConfig 落盘）
+     *    **不清空建议**——建议文本与模型无关，保留到该会话开新一轮；只有把「预测下一句」
+     *    关掉才顺手丢掉全部记录（免得重新打开时冒出上一轮的旧建议）。
      *  - 其余（`input` / `composing` / `attachment*` / `panel-toggle` / `switch-session` /
-     *    `compact`）：只调 sync() 重画。打字时藏起来，清空输入区又回来，切会话看到各自的那条。
+     *    `compact` / `history`）：只调 sync() 重画。打字时藏起来，清空输入区又回来，切会话看到各自的那条。
      * 传 sessionId 时只作用于该会话（别的会话 / 子代理的新一轮不许动本会话的建议）。
      */
     function invalidate(reason?: string, sessionId?: string) {
         const kind = String(reason || '');
         const id = String(sessionId || currentId());
         if (kind === 'config-saved') {
-            records.clear();
-            candidates.clear();
-            for (const job of [...jobs.values()]) endJob(job, true);
+            if (!enabled()) {
+                records.clear();
+                candidates.clear();
+                for (const job of [...jobs.values()]) endJob(job, true);
+            }
             sync();
             return;
         }

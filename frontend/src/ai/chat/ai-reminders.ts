@@ -8,6 +8,7 @@
 import {aiTextOf, AI_REMINDER_LIMIT, AI_REMINDER_TITLE_MAX, AI_REMINDER_DETAIL_MAX} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createInput} from '../../core/ui/form-controls.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
 // ---------- 纯函数（可单测） ----------
@@ -285,6 +286,7 @@ export function createAIReminders(ctx: AIRemindersDeps) {
             ]);
         for (const control of [titleField.control, detailField.control]) {
             control.addEventListener('keydown', (e) => {
+                if (isComposingKey(e)) return;
                 if (e.key === 'Enter') {
                     e.preventDefault();
                     submit();
@@ -407,6 +409,7 @@ export function createAIReminders(ctx: AIRemindersDeps) {
         addBtn.addEventListener('click', submit);
         for (const input of [titleInput, detailInput]) {
             input.addEventListener('keydown', (e) => {
+                if (isComposingKey(e)) return;
                 if (e.key === 'Enter') {
                     e.preventDefault();
                     e.stopPropagation();

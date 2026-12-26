@@ -46,7 +46,6 @@ export function createAttachmentPreview({openVirtualDoc, readTextFile, flash}: P
 
 type Actions = {
     canExpand: () => boolean;
-    pickBrowserElement?: () => unknown;
     createTimer: () => unknown;
     createReminder: () => unknown;
     openDeliverComposer: () => unknown;
@@ -63,18 +62,19 @@ export function createAttachmentMenu(el: AIComposerDeps['el'],
         composerMod: Pick<ReturnType<typeof createAIComposer>, 'attachCurrentFile' | 'attachSelection' |
             'attachFilesDialog' | 'showSkillPicker' | 'openExpandEditor'>, actions: Actions) {
     const {attachCurrentFile, attachSelection, attachFilesDialog, showSkillPicker} = composerMod;
-    const {canExpand, pickBrowserElement, createTimer, createReminder, openDeliverComposer, openSideChat,
+    const {canExpand, createTimer, createReminder, openDeliverComposer, openSideChat,
         requestCompact, runInitAgentsMd, showPromptDialog, showMemoryDialog, showSkillsDialog} = actions;
     function showAttachMenu() {
         if (!el.attachBtn || !showContextMenu) return;
         showContextMenu([
-            {label: '当前文件', icon: 'doc', action: () => attachCurrentFile()},
-            {label: '选中内容', icon: 'select-all', action: () => attachSelection()},
-            {label: '附加文件…', icon: 'file', action: () => attachFilesDialog()},
+            {label: '附加…', icon: 'file', submenu: [
+                {label: '当前文件', icon: 'doc', action: () => attachCurrentFile()},
+                {label: '选中内容', icon: 'select-all', action: () => attachSelection()},
+                {label: '附加文件…', icon: 'file', action: () => attachFilesDialog()},
+            ]},
             {label: '技能…', icon: 'sparkles', action: () => showSkillPicker()},
             // 展开编辑：长文在大标签页里写，与输入区双向同步（浮窗无内容区，不显示）
             (canExpand() ? {label: '展开编辑', icon: 'expand-diagonal', action: () => composerMod.openExpandEditor()} : null),
-            (pickBrowserElement ? {label: '指向网页元素…', icon: 'scan', action: () => pickBrowserElement()} : null),
             // 手动创建计时器：统一弹层（顶部分段切换倒计时/正计时），与 start_timer 同一条 Go 侧链路
             {label: '计时器…', icon: 'clock', action: () => createTimer()},
             {label: '任务提醒…', icon: 'bell', action: () => createReminder()},
