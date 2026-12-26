@@ -135,6 +135,15 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     const queryUsageForAccount = ctx.queryUsageForAccount;
     const switchProfile = ctx.switchProfile;
     const getConfig = ctx.getConfig;
+    // 编辑器正在编辑的账号：以 modelEditorState（editingId / newId）为唯一来源，不看窗口当前账号
+    // config.activeProfileId。打开「编辑已有账号」不再改窗口当前账号，别的窗口写盘 / 主窗口会话
+    // 同步回写 activeProfileId 也不会把打开着的编辑器跳成别的账号（此前会回落到列表第一个账号）。
+    function editorTarget(): AISettingsProfile | null {
+        const state = modelEditorState;
+        if (!state) return null;
+        const id = state.isCreate ? state.newId : state.editingId;
+        return ((getConfig().profiles || []) as any[]).find((item: any) => item && item.id === id) || null;
+    }
     // 「更多」菜单里的测试连接：由设置页注入（复用 AITestConnection 通道）
     const testConnection = typeof extras.testConnection === 'function' ? extras.testConnection : null;
     // 组头菜单「拉取模型列表」：由设置页注入（分组级拉取，当前成员优先、失败试下一个）
@@ -1194,14 +1203,20 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
                 snapshot: null,
             };
         }
-        getConfig().activeProfileId = profile.id;
-        getConfig().activeModelId = modelEditorState.entryId;
-        // 编辑器打开的是组内成员时，外部选中同步到它所属组（编辑器关闭时按保存/取消恢复或跟随）
-        getConfig().activeGroupId = String((profile && profile.groupId) || '');
+        // 「编辑已有账号」不碰窗口当前账号（activeProfileId / activeModelId / activeGroupId）也不写盘：
+        // 编辑器表单绑定的是 editorTarget()（modelEditorState 指向的账号）。此前这里把被编辑账号
+        // 顺手设成窗口当前账号并落盘，另一窗口写盘 / 主窗口会话同步回写 activeProfileId 后，
+        // 重刷新会把打开着的编辑器跳成别的账号（实测跳成列表第一个账号）。
+        // 「新建账号」仍按旧口径立刻设为当前账号（取消时撤回）。
+        if (modelEditorState.isCreate) {
+            getConfig().activeProfileId = profile.id;
+            getConfig().activeModelId = modelEditorState.entryId;
+            getConfig().activeGroupId = String((profile && profile.groupId) || '');
+            saveAIConfig();
+        }
         // 子账号编辑窗口不显示「模型」板块：组内成员的模型清单归分组，在「编辑账号分组」里维护；
         // 散账号没有组，模型仍在自己身上，照常显示。
         if (opt.modelCard) (opt.modelCard as HTMLElement).style.display = profile.groupId ? 'none' : '';
-        saveAIConfig();
         extras.refreshSettingsPane();
         renderModelList();
         if (opt.modelTitle) opt.modelTitle.textContent = modelEditorState.isCreate ? '新建模型账号' : '编辑模型账号';
@@ -1270,7 +1285,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             if (opt.modelEditor) opt.modelEditor.classList.add('hidden');
             return;
         }
-        const profile = activeProfile();
+        const profile = editorTarget() || activeProfile();
         if (save) {
             const name = String((opt.name && opt.name.value) || '').trim();
             if (!name) {
@@ -1288,10 +1303,11 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
                     if (!findModelEntry(profile, profile.lastModelId)) profile.lastModelId = entries[0].id;
                 }
             }
-            if (state.isCreate) getConfig().activeProfileId = profile ? profile.id : getConfig().activeProfileId;
-            else getConfig().activeProfileId = state.previousActiveId || (profile ? profile.id : '');
-            // 保存后窗口默认 = 该账号所属组（散账号清外部选中）
-            getConfig().activeGroupId = String((profile && profile.groupId) || '');
+            // 新建账号保存后成为当前账号；编辑已有账号不动窗口当前账号（打开时就没改过它）。
+            if (state.isCreate && profile) {
+                getConfig().activeProfileId = profile.id;
+                getConfig().activeGroupId = String(profile.groupId || '');
+            }
             const activeAccount = getConfig().profiles.find((item?: any) => item.id === getConfig().activeProfileId) as AISettingsProfile | undefined;
             if (activeAccount && !findModelEntry({models: effectiveModelsOf(getConfig(), activeAccount)}, getConfig().activeModelId)) {
                 getConfig().activeModelId = resolveModelId({models: effectiveModelsOf(getConfig(), activeAccount)}, effectiveLastModelIdOf(getConfig(), activeAccount), '');
@@ -1312,13 +1328,12 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             getConfig().profiles = getConfig().profiles.filter((item) => item.id !== state.newId);
             const rest = getConfig().profiles;
             getConfig().activeProfileId = state.previousActiveId || (rest[0] ? rest[0].id : '');
+            // 新建期间改过窗口选中：撤回时恢复外部选中
+            getConfig().activeGroupId = state.previousActiveGroupId || '';
         } else {
             const editing = getConfig().profiles.find((item?: any) => item.id === state.editingId) as AISettingsProfile | undefined;
             if (editing && state.snapshot) Object.assign(editing, state.snapshot);
-            getConfig().activeProfileId = state.previousActiveId || (editing ? editing.id : '');
         }
-        // 取消：外部选中恢复到打开编辑器前的组
-        getConfig().activeGroupId = state.previousActiveGroupId || '';
         const activeAccount = getConfig().profiles.find((item?: any) => item.id === getConfig().activeProfileId) as AISettingsProfile | undefined;
         if (activeAccount && !findModelEntry({models: effectiveModelsOf(getConfig(), activeAccount)}, getConfig().activeModelId)) {
             getConfig().activeModelId = resolveModelId({models: effectiveModelsOf(getConfig(), activeAccount)}, effectiveLastModelIdOf(getConfig(), activeAccount), '');
@@ -1339,7 +1354,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     // 勾选添加，若把空条目也画出来，用户还得专门删它。空条目仍留在数据层，保存时由
     // collectEditorEntries 统一清掉。
     function renderModelEntries() {
-        const profile = activeProfile();
+        const profile = editorTarget() || activeProfile();
         const allModels = profile && Array.isArray(profile.models) ? profile.models : [];
         const models = allModels.filter((entry?: any) => entry && String(entry.model || '').trim());
         if (opt.modelCount) opt.modelCount.textContent = String(models.length);
@@ -1390,7 +1405,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
 
 // ===== 条目增删改 =====
     function addEditorEntry() {
-        const profile = activeProfile();
+        const profile = editorTarget() || activeProfile();
         if (!profile) return;
         // 复用已有的空条目：新建账号默认带一条空条目，反复点「新增模型」不该堆出多个
         // （空条目不画 chip，用户点新增就是想填一条）。只有确实没有空条目时才新建。
@@ -1418,7 +1433,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
 
     // 删除模型条目：chip 内联 × 传条目 id，独立按钮（无参）删当前选中条目
     function deleteEditorEntry(entryId?: any) {
-        const profile = activeProfile();
+        const profile = editorTarget() || activeProfile();
         if (!profile || !profile.models) return;
         if (profile.models.length <= 1) {
             extras.setSettingsStatus('账号至少保留一个模型', 'error');
@@ -1489,6 +1504,8 @@ return {
         deleteModel,
         duplicateModel,
         editorEntryOf,
+        editorOpen: () => !!modelEditorState,
+        editorTarget,
         openGroupDialog,
         openModelEditor,
         providerLabelFor,

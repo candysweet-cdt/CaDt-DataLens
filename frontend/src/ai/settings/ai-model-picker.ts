@@ -1,10 +1,15 @@
-// ai-model-picker.js：双层级模型选择器（搜索 + 按账号分组 + 行内思考等级 + 会话上下文上限）。
+// ai-model-picker.ts：模型选择器（搜索 + 全部/收藏/最近使用筛选 + 供应商紧凑吸顶折叠分组
+// + 原始模型 ID 行（默认自动不外显）+ 会话上下文上限 + 底部「自动开关 + 递增档位滑块」）。
 // 方案 M1 从 ai-panel.js 逐字搬入（docs/finished-plans/side-chat-tab.md §7.4）。
 // 状态自持（弹层节点与文档监听器）；配置 / 会话 / 动作经 ctx 注入，档位与窗口计算
-// 直接复用 ai-config-model.js 的纯函数（单一来源）。
+// 直接复用 ai-config-model.ts 与 ai-model-picker-state.ts 的纯函数（单一来源）。
 import {iconSvg} from '../../core/icons.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
-import {createButton, createInput, createSegmentedControl} from '../../core/ui/public.ts';
+import {
+    createButton, createIconButton, createInput, createMarkerButton, createProgressBar,
+    createSegmentedControl, createSlider, renderEmptyState,
+} from '../../core/ui/public.ts';
 import type {AIAppConfig, AIProfileGroup, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AISettingsModelEntry, AISettingsProfile, AIUsageSnapshotPort} from './ai-settings-shapes.ts';
@@ -13,7 +18,10 @@ import {
 } from '../core/ai-config-model.ts';
 import {groupCurrentMemberId, effectiveModelsOf} from '../config/ai-account-groups.ts';
 import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
-import {formatUsageCompactText, usageTightSummary} from '../usage/ai-usage-quota.ts';
+import {
+    effortBarModel, loadFavoriteKeys, loadRecentKeys, modelRefKey, quotaMeterModel,
+    recordRecentKey, rowEffortBadge, saveFavoriteKeys, toggleFavoriteKey,
+} from './ai-model-picker-state.ts';
 
 /**
  * createAIModelPicker 的依赖：会话、账号与模型共用配置层契约。
@@ -43,8 +51,13 @@ export type AIModelPickerDeps = {
     switchModel: (accountId: string, entryId: string) => unknown;
     /** 切到组内某成员（点子账户行）：会话 pin 过去 + 同步组默认成员；不关选择器（圆环原地重画）。 */
     switchGroupMember: (groupId: string, memberId: string) => unknown;
-    /** 账号用量快照源（分组头右侧的「最紧」单值）：peek 取缓存，不触发查询。 */
-    usageQuota: () => {peek: (accountId: string) => AIUsageSnapshotPort | null};
+    /** 账号用量快照源（分组头右侧的「最紧」单值）：peek 读缓存，sweep 打开时按节流补查。 */
+    usageQuota: () => {
+        peek: (accountId: string) => AIUsageSnapshotPort | null;
+        sweep?: (profiles: AISettingsProfile[], onChange?: () => void) => void;
+    };
+    /** 额度补查完成后的宿主回调（刷新 composer 胶囊等）。 */
+    onUsageQuotaUpdated?: () => void;
     /** 模型配置表（读 match().reasoningLevels）：命中时按表里的档位，未命中走模型族默认。 */
     modelCatalog: {match: (modelId: string) => {reasoningLevels?: readonly string[]} | null};
 };
@@ -64,20 +77,24 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
     const flash = ctx.flash;
     // 额度外显（可选依赖）：分组头右侧显示余额主句；管线未注入时保持原样
     const usageQuota = typeof ctx.usageQuota === 'function' ? ctx.usageQuota : null;
+    const onUsageQuotaUpdated = typeof ctx.onUsageQuotaUpdated === 'function' ? ctx.onUsageQuotaUpdated : null;
     const modelCatalog = ctx.modelCatalog;
 
     let modelPickerEl: HTMLElement | null = null;
     let quickBarControl: ReturnType<typeof createSegmentedControl> | null = null;
-    // 底部常驻「思考强度」分段控件（原上下文滑杆位置）
-    let effortBarControl: ReturnType<typeof createSegmentedControl> | null = null;
+    let filterBarControl: ReturnType<typeof createSegmentedControl> | null = null;
+    // 供应商分组折叠态在面板生命周期内保持（重开选择器不丢，搜索时强制展开命中项）
+    const collapsedAccounts = new Set<string>();
+    // 「自动」态下滑块停住的位置（退出自动时落回这一档）
+    let lastEffortIdx = -1;
     // 浮层的弹层栈条目（页面级 body 浮层，popover 档）：Esc 与外点关闭都由栈处理
     let modelPickerStackHandle: { dispose: Function } | null = null;
 
     function closeModelPicker() {
         quickBarControl?.destroy();
         quickBarControl = null;
-        effortBarControl?.destroy();
-        effortBarControl = null;
+        filterBarControl?.destroy();
+        filterBarControl = null;
         if (modelPickerStackHandle) {
             modelPickerStackHandle.dispose();
             modelPickerStackHandle = null;
@@ -133,21 +150,49 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         });
         searchWrap.append(searchIco, search);
         topRow.append(searchWrap, settingsBtn);
+        // 筛选行：「全部 / 收藏 / 最近使用」分段控件在左，右侧是匹配计数
+        const filterRow = document.createElement('div');
+        filterRow.className = 'ai-model-picker-filterrow';
+        const filterCount = document.createElement('span');
+        filterCount.className = 'ai-model-picker-count';
+        type PickerTab = 'all' | 'fav' | 'recent';
+        let activeTab: PickerTab = 'all';
+        const filterControl = createSegmentedControl(
+            [
+                {value: 'all', label: '全部'},
+                {value: 'fav', label: '收藏'},
+                {value: 'recent', label: '最近使用'},
+            ],
+            {
+                value: activeTab,
+                ariaLabel: '模型筛选',
+                size: 'sm',
+                semantics: 'tabs',
+                onChange: (value) => {
+                    activeTab = value === 'fav' || value === 'recent' ? value : 'all';
+                    expandedKey = '';
+                    renderList();
+                },
+            },
+        );
+        filterBarControl = filterControl;
+        filterRow.append(filterControl.element, filterCount);
         const listBox = document.createElement('div');
         listBox.className = 'ai-model-picker-list';
         const limitRow = document.createElement('div');
         limitRow.className = 'ai-model-picker-limits';
-        picker.append(topRow, listBox, limitRow);
+        picker.append(topRow, filterRow, listBox, limitRow);
 
         type MemberBlock = {member: AISettingsProfile; entries: AISettingsModelEntry[]};
         let flatItems: HTMLButtonElement[] = [];
         let navIndex = -1;
-        // 行内展开的思考等级档位条（accountId|entryId）；搜索重建列表时收起
+        // 行内展开的上下文档位条（accountId|entryId）；搜索/切筛选时收起
         let expandedKey = '';
+        let favorites = loadFavoriteKeys();
         // 账号分组的展开态：组内成员默认折叠成「当前成员」一行；
-        // 搜索时全展开（要能看到所有命中项）。散账号（不属于任何组）永远直接展示。
+        // 搜索时全展开（要能看到所有命中项）。
         const expandedGroups = new Set<string>();
-        // 搜索过滤（备注也进搜索，与旧口径一致）：返回该账号命中的模型条目。
+        // 搜索过滤（模型 ID / 账号名 / 备注）：返回该账号命中的模型条目。
         // 模型归分组后组内成员的清单看分组的 models[]（effectiveModelsOf 单点）。
         function entriesOf(account: AISettingsProfile, tokens: string[]) {
             return effectiveModelsOf(getConfig(), account).filter((entry) => {
@@ -157,57 +202,100 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             });
         }
 
-        // 额度单值徽标：开启了查询的账号显示「最紧」那一档（显示规范 v1），悬浮看全量行
+        // 分组头右侧的单行额度：窗口百分比给横向细进度条，币种余额只给文字；悬浮看全量行。
         function buildUsageBadge(account: AISettingsProfile) {
             if (!usageQuota) return null;
-            const snapshot = usageQuota().peek(account.id);
-            if (!snapshot || (snapshot.state !== 'error' && !(snapshot.items || []).length)) return null;
+            const meter = quotaMeterModel(usageQuota().peek(account.id));
+            if (!meter) return null;
             const headUsage = document.createElement('span');
-            headUsage.className = 'ai-model-picker-usage' + (snapshot.state === 'error' ? ' error' : '');
-            const tight = snapshot.state === 'error' ? null : usageTightSummary(snapshot);
-            if (tight) {
-                if (tight.label) headUsage.appendChild(document.createTextNode(tight.label));
-                const value = document.createElement('b');
-                value.className = 'ai-usage-value' + (tight.tone ? ' tone-' + tight.tone : '');
-                value.textContent = tight.value;
-                headUsage.appendChild(value);
+            headUsage.className = 'ai-model-picker-usage tone-' + (meter.tone || 'normal')
+                + (meter.kind === 'error' ? ' error' : '');
+            if (meter.kind === 'percent') {
+                if (meter.label) {
+                    const lbl = document.createElement('span');
+                    lbl.className = 'ai-model-picker-usagelabel';
+                    lbl.textContent = meter.label;
+                    headUsage.appendChild(lbl);
+                }
+                headUsage.appendChild(createProgressBar({
+                    className: 'ai-model-picker-usagebar', percent: meter.pct,
+                }).element);
+                const val = document.createElement('span');
+                val.className = 'ai-model-picker-usageval';
+                val.textContent = meter.value;
+                headUsage.appendChild(val);
             } else {
-                headUsage.textContent = snapshot.state === 'error' ? (snapshot.error || '查询失败') : '';
+                if (meter.label) {
+                    const lbl = document.createElement('span');
+                    lbl.className = 'ai-model-picker-usagelabel';
+                    lbl.textContent = meter.label;
+                    headUsage.appendChild(lbl);
+                }
+                const val = document.createElement('span');
+                val.className = 'ai-model-picker-usageval';
+                val.textContent = meter.value;
+                headUsage.appendChild(val);
             }
-            // 悬浮提示给全量行（全部窗口 + 倒计时）；与单值相同时（币种）不挂
-            const full = snapshot.state === 'error' ? '' : formatUsageCompactText(snapshot);
-            if (full && full !== headUsage.textContent) headUsage.dataset.tip = full;
-            else delete headUsage.dataset.tip;
+            if (meter.tip) headUsage.dataset.tip = meter.tip;
             return headUsage;
         }
 
-        // 模型行（账号块 / 组块共用）：名称 + 备注 + 思考等级 + 窗口 + 勾选
-        function appendEntryRows(container: HTMLElement, account: AISettingsProfile, entries: AISettingsModelEntry[]) {
+        // 模型行：左侧勾选位 + 原始模型 ID（mono，有备注带备注）+ 右侧非自动强度徽标 / 上下文胶囊 / 星标。
+        // flat = true（收藏 / 最近使用平铺）时在 ID 下方补一行供应商名，区分跨账号同名 ID。
+        function appendEntryRows(container: HTMLElement, account: AISettingsProfile, entries: AISettingsModelEntry[], flat = false) {
             const activeAccountId = (sessionRef.profile && sessionRef.profile.id) || '';
             const activeEntryId = (sessionRef.entry && sessionRef.entry.id) || '';
             for (const entry of entries) {
                 const isActive = account.id === activeAccountId && entry.id === activeEntryId;
-                const item = document.createElement('button');
-                item.type = 'button';
-                item.className = 'ai-model-picker-item' + (isActive ? ' active' : '');
+                const favKey = modelRefKey(account.id, entry.id);
+                const isFav = favorites.includes(favKey);
+                const item = createMarkerButton({
+                    appearance: 'plain',
+                    className: 'ai-model-picker-item' + (isActive ? ' active' : '') + (flat ? ' flat' : ''),
+                    accessibleName: (account.name || '未命名账号') + ' ' + (entry.model || '未填写模型 ID'),
+                });
+                item.dataset.key = favKey;
+
+                const check = document.createElement('span');
+                check.className = 'ai-model-picker-check';
+                check.innerHTML = isActive ? iconSvg('check', 14) : '';
+
+                const main = document.createElement('div');
+                main.className = 'ai-model-picker-main';
+                const nameLine = document.createElement('div');
+                nameLine.className = 'ai-model-picker-namerow';
                 const name = document.createElement('span');
                 name.className = 'ai-model-picker-name';
                 name.textContent = entry.model || '（未填写模型 ID）';
+                nameLine.appendChild(name);
                 // 用户备注小字（有备注才渲染）：模型名右侧的轻量记号，纯偏好不参与请求
                 const noteText = String(entry.note || '').trim();
-                let note: HTMLElement | null = null;
                 if (noteText) {
-                    note = document.createElement('span');
+                    const note = document.createElement('span');
                     note.className = 'ai-model-picker-note';
                     note.textContent = noteText;
+                    nameLine.appendChild(note);
                 }
-                // 思考强度徽标：静态显示每模型自己的等级（分色见 --ai-lv-*），
-                // 调整入口在弹层底部常驻分段控件。
+                main.appendChild(nameLine);
+                if (flat) {
+                    const sub = document.createElement('div');
+                    sub.className = 'ai-model-picker-sub';
+                    sub.textContent = account.name || '未命名账号';
+                    main.appendChild(sub);
+                }
+
+                const side = document.createElement('span');
+                side.className = 'ai-model-picker-side';
+                // 默认「自动 / 不设」不占列表空间，只有非自动档位才出徽标
                 const info = reasoningLevelInfo(account, entry, modelCatalog.match(entry.model));
-                const effort = document.createElement('span');
-                effort.className = 'ai-model-picker-effort';
-                effort.dataset.tone = info.tone;
-                effort.textContent = info.label;
+                const badge = rowEffortBadge(info);
+                if (badge) {
+                    const effort = document.createElement('span');
+                    effort.className = 'ai-model-picker-effort';
+                    effort.dataset.tone = badge.tone;
+                    effort.textContent = badge.label;
+                    side.appendChild(effort);
+                }
                 // 上下文胶囊：点击在行下展开分段选上下文上限（本次会话级）。
                 const baseWindow = entry.contextWindow || 128000;
                 const sessionLimit = isActive ? normalizeCtxLimit(currentSession() && currentSession()!.ctxLimit) : 0;
@@ -222,41 +310,80 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                     },
                 });
                 win.setAttribute('aria-label', '上下文上限');
-                const check = document.createElement('span');
-                check.className = 'ai-model-picker-check';
-                check.innerHTML = isActive ? iconSvg('check', 14) : '';
-                item.append(...(note ? [name, note, effort, win, check] : [name, effort, win, check]));
+                const favBtn = createIconButton({
+                    icon: 'star',
+                    iconSize: 13,
+                    appearance: 'plain',
+                    accessibleName: isFav ? '取消收藏' : '收藏模型',
+                    tip: isFav ? '取消收藏' : '收藏模型',
+                    className: 'ai-model-picker-fav' + (isFav ? ' on' : ''),
+                    onClick: (e: Event) => {
+                        e.stopPropagation();
+                        favorites = toggleFavoriteKey(favorites, favKey);
+                        saveFavoriteKeys(favorites);
+                        renderList();
+                    },
+                });
+                favBtn.setAttribute('aria-pressed', isFav ? 'true' : 'false');
+                side.append(win, favBtn);
+
+                item.append(check, main, side);
                 item.addEventListener('click', () => {
+                    recordRecentKey(favKey);
                     closeModelPicker();
                     switchModel(account.id, entry.id);
                 });
                 flatItems.push(item);
                 container.appendChild(item);
                 // 上下文档位条是 item 的兄弟节点（按钮不能嵌套），展开态单开
-                if (account.id + '|' + entry.id === expandedKey) {
+                if (favKey === expandedKey) {
                     const bar = buildContextQuickBar(account, entry);
                     if (bar) container.appendChild(bar);
                 }
             }
         }
 
-        // 一个账号块（散账号用）：头 = provider 图标 + 名称 + 额度外显；下面是模型行。
+        // 散账号块：紧凑单行吸顶头（左折叠箭头 + 图标 + 名称，右单行额度），点标题折叠 / 展开模型。
         function renderAccountBlock(account: AISettingsProfile, entries: AISettingsModelEntry[], nested: boolean) {
+            const collapsed = !search.value.trim() && collapsedAccounts.has(account.id);
             const group = document.createElement('div');
-            group.className = 'ai-model-picker-group' + (nested ? ' ai-model-picker-member' : '');
-            const head = document.createElement('div');
-            head.className = 'ai-model-picker-group-head';
+            group.className = 'ai-model-picker-group ai-model-picker-provider'
+                + (nested ? ' ai-model-picker-member' : '');
+            const head = createMarkerButton({
+                appearance: 'plain',
+                className: 'ai-model-picker-group-head ai-model-picker-provider-head',
+                accessibleName: (account.name || '未命名账号') + (collapsed ? ' 展开模型' : ' 折叠模型'),
+            });
+            head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+
+            const headLeft = document.createElement('span');
+            headLeft.className = 'ai-model-picker-headleft';
+            const chev = document.createElement('span');
+            chev.className = 'ai-model-picker-collapse-chev' + (collapsed ? '' : ' open');
+            chev.innerHTML = iconSvg(collapsed ? 'chevron-right' : 'chevron-down', 12);
             const headIcon = document.createElement('span');
             headIcon.className = 'ai-model-picker-headicon';
-            headIcon.innerHTML = providerIconTileHtml(account, 16);
-            head.appendChild(headIcon);
+            headIcon.innerHTML = providerIconTileHtml(account, 14);
             const headName = document.createElement('span');
+            headName.className = 'ai-model-picker-provname';
             headName.textContent = account.name || '未命名账号';
-            head.append(headName);
+            headLeft.append(chev, headIcon, headName);
+            if (collapsed) {
+                const count = document.createElement('span');
+                count.className = 'ai-model-picker-gcount';
+                count.textContent = String(entries.length);
+                headLeft.appendChild(count);
+            }
+            head.appendChild(headLeft);
             const usage = buildUsageBadge(account);
             if (usage) head.appendChild(usage);
+            head.addEventListener('click', () => {
+                if (collapsedAccounts.has(account.id)) collapsedAccounts.delete(account.id);
+                else collapsedAccounts.add(account.id);
+                renderList();
+            });
             group.appendChild(head);
-            appendEntryRows(group, account, entries);
+            if (!collapsed) appendEntryRows(group, account, entries);
             return group;
         }
 
@@ -301,11 +428,46 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             sessionRef = sessionModelRef(currentSession());
             const query = search.value.trim().toLowerCase();
             const tokens = query.split(/\s+/).filter(Boolean);
+            const prevScroll = listBox.scrollTop;
             listBox.innerHTML = '';
             flatItems = [];
             const config = getConfig();
             const profiles = config.profiles;
             const hasQuery = tokens.length > 0;
+
+            // 平铺视图（收藏 / 最近使用）：不按供应商分组，副标题带供应商名区分同名模型
+            if (activeTab !== 'all') {
+                const byKey = new Map<string, {account: AISettingsProfile; entry: AISettingsModelEntry}>();
+                for (const profile of profiles) {
+                    if (!profile) continue;
+                    for (const entry of entriesOf(profile, tokens)) {
+                        const key = modelRefKey(profile.id, entry.id);
+                        if (!byKey.has(key)) byKey.set(key, {account: profile, entry});
+                    }
+                }
+                const orderedKeys = activeTab === 'fav' ? favorites : loadRecentKeys();
+                const seen = new Set<string>();
+                for (const key of orderedKeys) {
+                    const hit = byKey.get(key);
+                    if (!hit || seen.has(key)) continue;
+                    seen.add(key);
+                    appendEntryRows(listBox, hit.account, [hit.entry], true);
+                }
+                filterCount.textContent = hasQuery ? '匹配 ' + flatItems.length : '共 ' + flatItems.length;
+                if (!flatItems.length) {
+                    listBox.appendChild(renderEmptyState({
+                        title: hasQuery ? '没有匹配「' + search.value.trim() + '」的模型'
+                            : (activeTab === 'fav' ? '还没有收藏的模型' : '暂无最近使用的模型'),
+                        hint: activeTab === 'fav' && !hasQuery ? '点模型右侧的星标即可加入收藏' : '',
+                    }));
+                }
+                navIndex = -1;
+                listBox.scrollTop = 0;
+                return;
+            }
+
+            const matchedTotal = profiles.reduce((sum, p) => sum + (p ? entriesOf(p, tokens).length : 0), 0);
+            filterCount.textContent = hasQuery ? '匹配 ' + matchedTotal : '共 ' + matchedTotal;
             const groupMetas = (config.profileGroups || []).filter((g) => g && g.id);
             // 组块：折叠 = 只出「当前成员」一行 + 它的模型；展开 = 列出全部成员（圆环可切换），
             // 下面仍是选中那个成员的模型。搜索时全展开，便于看到所有命中项。
@@ -400,15 +562,13 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 const members = profiles.filter((p) => p && p.groupId === groupMeta.id);
                 if (!members.length) listBox.appendChild(renderGroupBlock(groupMeta, []));
             }
-            if (!flatItems.length) {
-                const empty = document.createElement('div');
-                empty.className = 'ai-model-picker-empty';
-                empty.textContent = query
-                    ? '没有匹配「' + search.value.trim() + '」的模型'
-                    : '还没有模型';
-                listBox.appendChild(empty);
+            if (!listBox.children.length) {
+                listBox.appendChild(renderEmptyState({
+                    title: query ? '没有匹配「' + search.value.trim() + '」的模型' : '还没有模型',
+                }));
             }
             navIndex = -1;
+            listBox.scrollTop = Math.min(prevScroll, listBox.scrollHeight);
         }
 
         // 上下文档位（本次会话上限）：比模型窗口小的固定档 + 末尾「默认」（value=0 用满窗口）。
@@ -481,11 +641,9 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             if (target && target.scrollIntoView) target.scrollIntoView({block: 'nearest'});
         }
 
-        // 底部常驻「思考强度」分段（原上下文滑杆的位置）：改当前会话模型的思考档位。
-        // 未设置 / 空串 = 自动（不发送推理参数），由 reasoningLevelInfo 归一出选中值。
+        // 底部思考强度：滑块只排递增档位（关 → 低 → …），「自动」是独立开关胶囊。
+        // 默认自动（不发送推理参数），由 reasoningLevelInfo 归一；写回仍走 setReasoningLevelFor。
         function renderLimits() {
-            effortBarControl?.destroy();
-            effortBarControl = null;
             limitRow.innerHTML = '';
             const session = currentSession();
             const ref = sessionModelRef(session);
@@ -495,29 +653,107 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 limitRow.style.display = 'none';
                 return;
             }
+            const model = effortBarModel(
+                reasoningLevelInfo(profile, entry, modelCatalog.match(entry.model)),
+                lastEffortIdx,
+            );
+            if (!model.stops.length) {
+                limitRow.style.display = 'none';
+                return;
+            }
             limitRow.style.display = '';
-            const info = reasoningLevelInfo(profile, entry, modelCatalog.match(entry.model));
+            if (model.index !== lastEffortIdx && !model.isAuto) lastEffortIdx = model.index;
+
+            const applyLevel = (level: string) => {
+                const stopIdx = model.stops.findIndex((s) => s.value === level);
+                if (stopIdx >= 0) lastEffortIdx = stopIdx;
+                setReasoningLevelFor(profile, entry, level);
+                flash('已更新 ' + (entry.model || '未命名模型') + ' 思考强度：' + reasoningLevelInfo(profile, entry, modelCatalog.match(entry.model)).label);
+                renderList();
+                renderLimits();
+            };
+
+            const head = document.createElement('div');
+            head.className = 'ai-model-picker-effort-head';
+            const headLeft = document.createElement('div');
+            headLeft.className = 'ai-model-picker-effort-headleft';
             const label = document.createElement('span');
             label.className = 'ai-model-picker-limits-label';
             label.textContent = '思考强度';
-            const control = createSegmentedControl(
-                info.options.map(([value, text]) => ({value, label: text})),
-                {
-                    value: info.value,
-                    ariaLabel: '思考强度',
-                    size: 'sm',
-                    block: true,
-                    semantics: 'radio',
-                    onChange: (value) => {
-                        setReasoningLevelFor(profile, entry, value);
-                        flash('已更新 ' + (entry.model || '未命名模型') + ' 思考强度：' + reasoningLevelInfo(profile, entry, modelCatalog.match(entry.model)).label);
-                        renderList();
-                        renderLimits();
+            headLeft.appendChild(label);
+            if (model.canAuto) {
+                const autoBtn = createMarkerButton({
+                    appearance: 'plain',
+                    className: 'ai-model-picker-auto' + (model.isAuto ? ' on' : ''),
+                    accessibleName: '自动思考强度',
+                    tip: model.isAuto ? '点击关闭自动，使用滑块档位' : '点击开启自动思考强度',
+                    onClick: () => {
+                        if (model.isAuto) {
+                            const target = model.stops[model.index] || model.stops[0];
+                            applyLevel(target.value);
+                        } else {
+                            applyLevel('auto');
+                        }
                     },
-                },
-            );
-            limitRow.append(label, control.element);
-            effortBarControl = control;
+                });
+                autoBtn.setAttribute('aria-pressed', model.isAuto ? 'true' : 'false');
+                const checkIco = document.createElement('span');
+                checkIco.className = 'ai-model-picker-auto-check';
+                checkIco.innerHTML = model.isAuto ? iconSvg('check', 12) : '';
+                const autoText = document.createElement('span');
+                autoText.textContent = '自动';
+                autoBtn.append(checkIco, autoText);
+                headLeft.appendChild(autoBtn);
+            }
+            const currentEl = document.createElement('span');
+            currentEl.className = 'ai-model-picker-effort-current';
+            currentEl.textContent = model.currentLabel;
+            head.append(headLeft, currentEl);
+
+            const span = Math.max(1, model.stops.length - 1);
+            const applyStopIndex = (idx: number) => {
+                const clamped = Math.min(model.stops.length - 1, Math.max(0, Math.round(idx)));
+                const stop = model.stops[clamped];
+                if (stop) applyLevel(stop.value);
+            };
+            const paintPreview = (idx: number) => {
+                const clamped = Math.min(model.stops.length - 1, Math.max(0, Math.round(idx)));
+                slider.control.style.setProperty('--slider-fill', (clamped / span * 100).toFixed(2) + '%');
+                currentEl.textContent = model.stops[clamped].label;
+                ticks.querySelectorAll('.ai-model-picker-effort-tick').forEach((node, i) => {
+                    node.classList.toggle('active', i === clamped);
+                });
+            };
+            const slider = createSlider({
+                min: 0,
+                max: model.stops.length - 1,
+                step: 1,
+                value: model.index,
+                showValue: false,
+                className: 'ai-model-picker-slider' + (model.isAuto ? ' is-auto' : ''),
+                rangeClassName: 'opt-range ai-model-picker-range',
+                onInput: (v: number) => paintPreview(Math.round(v)),
+                onChange: (v: number) => applyStopIndex(Math.round(v)),
+            });
+            slider.control.setAttribute('aria-label', '思考强度');
+            slider.control.style.setProperty('--slider-fill', (model.index / span * 100).toFixed(2) + '%');
+            if (model.stops.length <= 1) slider.control.disabled = true;
+
+            const ticks = document.createElement('div');
+            ticks.className = 'ai-model-picker-effort-ticks';
+            model.stops.forEach((stop, i) => {
+                const active = !model.isAuto && i === model.index;
+                const tick = createButton({
+                    label: stop.label,
+                    appearance: 'plain',
+                    className: 'ai-model-picker-effort-tick' + (active ? ' active' : ''),
+                    onClick: () => applyStopIndex(i),
+                });
+                tick.setAttribute('aria-label', '思考强度 ' + stop.label);
+                ticks.appendChild(tick);
+            });
+
+            limitRow.append(head, slider.element, ticks);
         }
 
         search.addEventListener('input', () => {
@@ -525,6 +761,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             renderList();
         });
         search.addEventListener('keydown', (e) => {
+            if (isComposingKey(e)) return;
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
                 setNav(navIndex < 0 ? 0 : navIndex + 1);
@@ -541,9 +778,22 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
 
         renderList();
         renderLimits();
+        // 打开时对开启额度查询的账号补查一次：选择器只 peek 缓存，而缓存只在设置页 /
+        // 轮末刷新——登录前落盘的错误快照（如「没有 OAuth 登录凭据」）会一直挂在成员行上。
+        // sweep 自带 autoIntervalMin 节流与凭据类失败的短冷却，不会每次打开都打请求。
+        const quota = usageQuota ? usageQuota() : null;
+        if (quota && typeof quota.sweep === 'function') {
+            const enabled = getConfig().profiles.filter((p) => p && p.usage && p.usage.enabled === true);
+            if (enabled.length) {
+                quota.sweep(enabled, () => {
+                    if (modelPickerEl) renderList();
+                    if (onUsageQuotaUpdated) onUsageQuotaUpdated();
+                });
+            }
+        }
         document.body.appendChild(picker);
         picker.style.visibility = 'hidden';
-        const width = Math.min(360, window.innerWidth - 16);
+        const width = Math.min(420, window.innerWidth - 16);
         picker.style.width = width + 'px';
         // 锁定打开时的高度：搜索过滤只重建列表内容，弹层高度不再随结果条数变化。
         // 列表自身 flex:1 + min-height:0 + overflow:auto，内容变少时留白、变多时内部滚动。
