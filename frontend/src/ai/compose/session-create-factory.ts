@@ -19,6 +19,7 @@
 //   ④ 纯函数直接 import（isNoWorkspaceSession / aiNormalizePath /
 //      aiWorkspaceKey / aiTextOf / isMultiWorkspace / showNewSessionPicker），不占端口键。
 import {
+    isChatSession,
     isNoWorkspaceSession,
     isWorkspaceEligibleSession,
     normalizePath as aiNormalizePath,
@@ -95,6 +96,7 @@ export type SessionCreatePorts = {
 
 export type SessionCreateDomain = {
     newNoWorkspaceSession: () => void;
+    newChatSession: () => void;
     showNewSessionMenu: () => void;
     newSessionInWorkspace: (group: any) => void;
     requestNewSession: () => void;
@@ -139,7 +141,8 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
         // 当前就是一张没写过的会话沙盒：直接复用（连点不刷一堆空会话）。
         // 排除 _stub：会话沙盒持久保留，重启后会被懒加载成占位（messages 空但正文未读），
         // 复用它会提示「已复用」却不新建。
-        if (isNoWorkspaceSession(current) && !current._stub && !current.archivedAt && !(current.messages || []).length) {
+        // 聊天会话有自己的入口与复用判据（newChatSession），这里不复用它的空会话。
+        if (isNoWorkspaceSession(current) && !isChatSession(current) && !current._stub && !current.archivedAt && !(current.messages || []).length) {
             clearPendingEdit();
             flash('当前会话沙盒为空，已复用');
             if (el.input) el.input.focus();
@@ -163,6 +166,36 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
         revealSession(session.id, session);
         syncActiveSessionUI();
         // 沙盒目录预取：建完就发 IPC，用户写第一条消息时根已经就位（失败按无根处理）
+        sessionBackingWorkspace(session);
+        if (el.input) el.input.focus();
+    }
+
+    // 聊天会话（侧栏「聊天」段 → 新建聊天）：属于会话沙盒的一种（不绑工作区，根是会话沙盒目录），
+    // 但带 mode='chat'（注入聊天模式提示词、只在聊天段显示）；默认权限档由 createSessionData
+    // 取设置默认（「设置 → 默认读写权限」），不固定只读。与旧「新建会话沙盒」入口互不复用空会话。
+    function newChatSession(): void {
+        if (groupBridge.getPanelView() !== 'session') setPanelView('session');
+        const current = currentSession();
+        if (isChatSession(current) && !current._stub && !current.archivedAt && !(current.messages || []).length) {
+            clearPendingEdit();
+            flash('当前聊天为空，已复用');
+            if (el.input) el.input.focus();
+            return;
+        }
+        saveComposerDraft(current && current.id);
+        discardVirginOnLeave(current);
+        // 标题留空 → createSessionData 回落「新会话」，首条消息与 AI 标题都能正常生成
+        const session = createSessionData('', {noWorkspace: true, mode: 'chat'});
+        clearPendingEdit();
+        sessionRegistry.add(session);
+        setActiveSessionId(session.id, 'new-session');
+        saveConfig();
+        // 不接工作区草稿（聊天会话不绑工作区）
+        loadComposerDraft(session.id, null);
+        persistSessions();
+        logActivity('ai.session', session.id, {op: 'create', title: session.title || '', noWorkspace: true, mode: 'chat'}, {actor: 'user', source: 'user'});
+        revealSession(session.id, session);
+        syncActiveSessionUI();
         sessionBackingWorkspace(session);
         if (el.input) el.input.focus();
     }
@@ -342,6 +375,7 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
 
     return {
         newNoWorkspaceSession,
+        newChatSession,
         showNewSessionMenu,
         newSessionInWorkspace,
         requestNewSession,

@@ -12,6 +12,7 @@
 import {attachDismissibleLayer, createButton, createInput} from '../../core/ui/public.ts';
 import {el} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 import {normalizePath, workspaceKey} from './ai-session-scope.ts';
 
 const PICKER_ID = 'ai-workspace-picker';
@@ -164,7 +165,6 @@ export function showWorkspacePicker(opts: WorkspacePickerOptions): void {
         className: 'ai-workspace-picker-input',
         placeholder: '搜索工作区',
         spellcheck: false,
-        tabFillPlaceholder: false,
         attrs: {'aria-label': '搜索工作区'},
     });
     const input = inputCtl.control as HTMLInputElement;
@@ -245,7 +245,7 @@ export function showWorkspacePicker(opts: WorkspacePickerOptions): void {
         rebuildNav();
     });
     input.addEventListener('keydown', (e: any) => {
-        if (e && e.isComposing) return;
+        if (isComposingKey(e)) return;
         if (e.key === 'ArrowDown') {
             e.preventDefault();
             moveActive(1);

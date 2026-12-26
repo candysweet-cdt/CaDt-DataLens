@@ -39,8 +39,14 @@ function makeEnv(over: any = {}) {
             return {text: 'line1\nline2\nline3', data: {size: 18}};
         },
         missingFileHint: async () => '',
-        readWindowOf: (text, win) => ({text, startLine: win && win.start, endLine: 3, totalLines: 3, hint: ''}),
-        normalizeReadWindow: (input) => ({start: input.start || 1}),
+        readWindowOf: (text, win) => ({
+            text,
+            startLine: win.mode === 'chars' ? 1 : win.startLine,
+            endLine: win.mode === 'chars' ? 3 : (win.endLine ?? 3),
+            totalLines: 3,
+            hint: '',
+        }),
+        normalizeReadWindow: (input) => ({startLine: input.startLine || 1}),
         dirTreeLines: (children) => (children || []).map((c) => '└ ' + c.name),
         humanSizeBytes: (size) => size + ' B',
         normalizeSearchOptions: (input) => ({regex: false, wholeWord: false, pattern: input.pattern || '', excludePattern: '', outputMode: 'content', context: 0, offset: 0, limit: 50}),
@@ -91,6 +97,16 @@ test('read_file：读窗口 + 文件头（字节数 / 行范围）', async () =>
     assert.ok(calls.includes('read:D:/ws/a.txt'));
     assert.match(out, /^文件：a\.txt（18 字节，行 1-3，共 3 行）/);
     assert.match(out, /line1\nline2\nline3/);
+});
+
+test('read_file：非法读窗口在磁盘读取前拒绝，合法窗口共用同一解析结果', async () => {
+    const {deps, calls} = makeEnv();
+    const mod = createAIGroupMemberTools(deps);
+    const out = await mod.execMemberTool('read_file',
+        '{"path":"a.txt","startLine":1,"offset":5,"limit":40}', WS);
+    assert.match(out, /code=READ_WINDOW_CONFLICT/);
+    assert.match(out, /path\/to\/file/);
+    assert.equal(calls.some((c) => c.startsWith('read:')), false, '非法窗口不能触发文件读取');
 });
 
 test('read_file：文件不存在时给可行动提示；没有提示则回原始错误', async () => {

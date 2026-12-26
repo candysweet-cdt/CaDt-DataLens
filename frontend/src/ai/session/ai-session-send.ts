@@ -9,6 +9,7 @@
 // 传输层不在这里：投递走 ai-agent-notices.js 的信箱（三态投递与逐目标回执都在那边），
 // 本模块只负责「选谁 + 写什么 + 回执怎么讲清楚」。
 import {createInput, createTextarea} from '../../core/ui/form-controls.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 
 export const SESSION_PICK_MAX = 10;
 
@@ -309,6 +310,7 @@ export function createAISessionSend(ctx: AISessionSendDeps) {
             renderList();
         });
         search.addEventListener('keydown', (e) => {
+            if (isComposingKey(e)) return;
             const items = visible();
             if (e.key === 'Escape') {
                 e.preventDefault();
@@ -357,6 +359,7 @@ export function createAISessionSend(ctx: AISessionSendDeps) {
         if (area) {
             area.addEventListener('input', () => updateFooter());
             area.addEventListener('keydown', (e: any) => {
+                if (isComposingKey(e)) return;
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                     e.preventDefault();
                     submit();
@@ -448,6 +451,7 @@ export function createAISessionSend(ctx: AISessionSendDeps) {
         }
         send.addEventListener('click', submit);
         area.addEventListener('keydown', (e) => {
+            if (isComposingKey(e)) return;
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
                 submit();

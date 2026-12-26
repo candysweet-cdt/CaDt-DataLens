@@ -49,8 +49,8 @@ test('createSessionData：noWorkspace = 只读 + 空 workspace + 标记 + 默认
     // B40：数据构造搬进 session/ai-session-new-data.ts（主文件只剩一行转发）
     const newData = read('../../src/ai/session/ai-session-new-data.ts');
     const fn = sliceFunction(newData, 'function build(');
-    assert.match(fn, /const noWorkspace = !!\(sessionOpts && sessionOpts\.noWorkspace === true\);/);
-    assert.match(fn, /scope: noWorkspace \? 'read' : \(AI_SCOPES\.includes\(scopeOverride\)/);
+    assert.match(fn, /const noWorkspace = chat \|\| !!\(sessionOpts && sessionOpts\.noWorkspace === true\);/);
+    assert.match(fn, /scope: chat\s*\? \(AI_SCOPES\.includes\(scopeOverride\)[\s\S]*?: noWorkspace \? 'read'/);
     // 多工作区下默认 workspace 也留空：windowWorkspacePath 那时为空、或退化成「活动文件
     // 所在目录」（可能属于别的仓库），猜出来的根比空更难排查。真正的根由调用方补 viewRoot。
     assert.match(fn, /workspace: \(noWorkspace \|\| deps\.multiWorkspace\(\)\) \? '' : deps\.workspace\(\)/);

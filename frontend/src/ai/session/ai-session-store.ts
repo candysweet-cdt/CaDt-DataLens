@@ -679,6 +679,8 @@ export function buildSessionMeta(session: any) {
         scope: ['read', 'edit', 'auto', 'full'].includes(session && session.scope) ? session.scope : 'read',
         // 无工作区会话：持久保留、不绑工作区。
         noWorkspace: (session && session.noWorkspace) === true,
+        // 会话模式（'chat' = 聊天模式；缺省 'work'）：列表归属与聊天提示词注入的唯一依据。
+        mode: session && session.mode === 'chat' ? 'chat' : 'work',
         profileId: textOf(session && session.profileId),
         modelId: textOf(session && session.modelId),
         // 账号分组轮换（docs/unfinished-plans/ai-api-key-rotation.md）：会话跟随的组节点。

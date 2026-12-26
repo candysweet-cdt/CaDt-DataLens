@@ -6,6 +6,8 @@ import {el as domEl} from '../../core/dom.ts';
 import {Button, IconButton, createInput, createNumber, createSelect, createSwitch, createTextarea, renderEmptyState} from '../../core/ui/public.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {relativeTime} from '../../core/humanize.ts';
+import {kvGet, kvSet} from '../../core/kv-store.ts';
+import {SESSION_SECTION_FOLD_PREFIX} from '../../core/storage-keys.ts';
 import {aiNowId} from '../core/ai-constants.ts';
 import {AGENT_COLOR_HEX, agentGroups, agentsByGroup} from '../agent/ai-agent-model.ts';
 import {agentsUpsert} from '../agent/ai-agent-model.ts';
@@ -61,6 +63,8 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         segment: document.getElementById('ai-list-segment'),
         sessionList: document.getElementById('ai-session-list'),
         sessionActions: document.getElementById('ai-session-actions'),
+        chatLists: document.getElementById('ai-chat-lists'),
+        groupSectionHost: document.getElementById('ai-group-section-host'),
         groupList: document.getElementById('ai-group-list'),
         groupActions: document.getElementById('ai-group-actions'),
         groupNew: document.getElementById('ai-group-action-new'),
@@ -71,10 +75,19 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
     function bindSidebar() {
         if (els.segment && !els.segment.dataset.gcBound) {
             els.segment.dataset.gcBound = '1';
+            // 分段按钮由公共 Button 工厂动态创建（index.html 不放原生 button，UI 守卫要求走 core/ui/public）。
+            if (!els.segment.querySelector('button[data-list]')) {
+                for (const spec of [{list: 'sessions', label: '会话'}, {list: 'chats', label: '聊天'}]) {
+                    const button = Button({label: spec.label, appearance: 'plain', className: 'ai-list-segment-btn'});
+                    button.dataset.list = spec.list;
+                    button.classList.toggle('active', spec.list === 'sessions');
+                    els.segment.appendChild(button);
+                }
+            }
             for (const button of els.segment.querySelectorAll('button[data-list]')) {
                 button.addEventListener('click', () => {
                     runtime.setListMode((button as HTMLElement).dataset.list);
-                    if (!runtime.groupList().length && (button as HTMLElement).dataset.list === 'groups') {
+                    if (!runtime.groupList().length && (button as HTMLElement).dataset.list === 'chats') {
                         // 切到空列表时兜底刷一次（首次进入可能还没拉完）
                         runtime.refreshList().catch(() => {});
                     }
@@ -85,6 +98,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
             els.groupNew.dataset.gcBound = '1';
             els.groupNew.addEventListener('click', () => openCreateDialog());
         }
+        renderGroupSection();
         runtime.subscribe((snap: any) => {
             applyListMode(snap.listMode);
             renderGroupList(snap.groups);
@@ -94,22 +108,61 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
     }
 
     function applyListMode(mode: any) {
-        const groups = mode === 'groups';
+        const chats = mode === 'chats';
         if (els.panel) {
             // 分段模式同步到面板根：CSS 据此隐藏会话过滤按钮/行（过滤只作用于会话列表）
-            els.panel.dataset.listMode = groups ? 'groups' : 'sessions';
+            els.panel.dataset.listMode = chats ? 'chats' : 'sessions';
         }
         if (els.segment) {
             // 分段控件的滑动指示块由 data-mode 驱动（thumb 的 transform 过渡）
-            els.segment.dataset.mode = groups ? 'groups' : 'sessions';
+            els.segment.dataset.mode = chats ? 'chats' : 'sessions';
             for (const button of els.segment.querySelectorAll('button[data-list]')) {
                 button.classList.toggle('active', (button as HTMLElement).dataset.list === mode);
             }
         }
-        if (els.sessionList) els.sessionList.classList.toggle('hidden', groups);
-        if (els.sessionActions) els.sessionActions.classList.toggle('hidden', groups);
-        if (els.groupList) els.groupList.classList.toggle('hidden', !groups);
-        if (els.groupActions) els.groupActions.classList.toggle('hidden', !groups);
+        if (els.chatLists) els.chatLists.classList.toggle('hidden', !chats);
+        if (els.sessionList) els.sessionList.classList.toggle('hidden', chats);
+        if (els.sessionActions) els.sessionActions.classList.toggle('hidden', chats);
+        // 群聊列表与操作行在聊天段内常显（折叠由 renderGroupSection 的分区体管）
+        if (els.groupList) els.groupList.classList.remove('hidden');
+        if (els.groupActions) els.groupActions.classList.remove('hidden');
+    }
+
+    // 聊天段的「群聊」模块：分区头（可折叠）+ 原群聊操作行与列表（#ai-group-actions / #ai-group-list）。
+    // 首次调用时在 #ai-group-section-host 里建 section 骨架，把两个既有节点移进 body（保留节点身份与 id）。
+    function renderGroupSection() {
+        const host = els.groupSectionHost;
+        if (!host) return;
+        let region = host.querySelector<HTMLElement>('section.ai-session-section');
+        if (!region) {
+            const created = node('section', 'ai-session-section') as HTMLElement;
+            created.dataset.aiSessionSection = 'groups';
+            const head = node('div', 'ai-session-section-head');
+            const body = node('div', 'ai-session-section-body');
+            body.id = 'ai-group-section-body';
+            if (els.groupActions) body.appendChild(els.groupActions);
+            if (els.groupList) body.appendChild(els.groupList);
+            created.append(head, body);
+            host.appendChild(created);
+            region = created;
+        }
+        const head = region.querySelector<HTMLElement>('.ai-session-section-head');
+        const body = region.querySelector<HTMLElement>('.ai-session-section-body');
+        if (!head || !body) return;
+        const folded = kvGet(SESSION_SECTION_FOLD_PREFIX + 'groups') === '1';
+        head.innerHTML = '';
+        body.hidden = folded;
+        const toggle = Button({label: '群聊', icon: 'chevron-right', iconSize: 12, appearance: 'plain',
+            className: 'ai-session-section-toggle', onClick: () => {
+                kvSet(SESSION_SECTION_FOLD_PREFIX + 'groups', folded ? '0' : '1');
+                renderGroupSection();
+            }});
+        toggle.id = 'ai-group-section-title';
+        toggle.dataset.aiListFocus = 'section:groups';
+        toggle.setAttribute('aria-expanded', String(!folded));
+        toggle.setAttribute('aria-controls', body.id);
+        region.setAttribute('aria-labelledby', toggle.id);
+        head.appendChild(toggle);
     }
 
     // 当前在 AI 面板打开的群（panel onViewChange 回填）：列表行高亮

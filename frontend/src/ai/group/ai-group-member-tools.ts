@@ -14,6 +14,8 @@
 //   ④ 任何异常都转成文案返回（成员工具失败不能让整轮讨论崩掉）。
 
 import type {GroupWorkspaceBinding} from '../tools/ai-file-tools.ts';
+import {inspectReadWindow} from '../tools/ai-file-tools.ts';
+import {formatToolArgumentMessage} from '../tools/ai-tool-contract.ts';
 import {workspaceProfileForPath} from '../../core/workspace/workspace-profile-registry.ts';
 import {workspaceScanPrefix} from '../core/ai-workspace-paths.ts';
 
@@ -89,6 +91,10 @@ export function createAIGroupMemberTools(deps: AIGroupMemberToolsDeps) {
                 if (!resolved.ok) return resolved.error;
                 const appDeny = await memberAppDataDeny(resolved.path as string);
                 if (appDeny) return appDeny;
+                const checked = inspectReadWindow(input);
+                if (!checked.ok) {
+                    return formatToolArgumentMessage({...checked.issue, category: 'invalid_arguments', retryable: true});
+                }
                 let read: any;
                 try {
                     read = await deps.readTextFile(resolved.path as string, null);
@@ -101,7 +107,7 @@ export function createAIGroupMemberTools(deps: AIGroupMemberToolsDeps) {
                     });
                     return hint || ('文件读取失败：' + ((err && err.message) || err));
                 }
-                const view = deps.readWindowOf(read.text, deps.normalizeReadWindow(input));
+                const view = deps.readWindowOf(read.text, checked.window);
                 let head = '文件：' + input.path + '（' + (read.data && read.data.size) + ' 字节';
                 if (view.startLine != null) head += '，行 ' + view.startLine + '-' + view.endLine + '，共 ' + view.totalLines + ' 行';
                 head += '）\n\n';

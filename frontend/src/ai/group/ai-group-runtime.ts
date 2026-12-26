@@ -4,7 +4,8 @@
 // main.js 把 ai-* 事件转发到 handleEvent（payload.id === roundId 精确认领）；侧栏与
 // 标签页视图经 subscribe 拿快照。
 import {publishMember,type GroupMember} from '../agent/ai-monitor-owned.ts';
-import {aiClampInt, aiEstimateTokens, aiNowId} from '../core/ai-constants.ts';
+import {aiClampInt, aiEstimateToolsTokens, aiEstimateTokens, aiNowId} from '../core/ai-constants.ts';
+import {estimateApiMessagesTokens, estimateUsageFromPrompt} from '../chat/ai-token-estimate.ts';
 import {friendlyRetryReason} from '../tools/ai-terminal-tools.ts';
 import {aiStreamRetryBudget, shouldAutoRetryStream} from '../chat/ai-stream-retry.ts';
 import {
@@ -164,7 +165,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
     }
 
     function setListMode(mode: any) {
-        if (mode !== 'sessions' && mode !== 'groups') return;
+        if (mode !== 'sessions' && mode !== 'chats') return;
         if (listMode === mode) return;
         listMode = mode;
         notify();
@@ -557,7 +558,15 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         if (!g) return;
         const gid = aiNowId('gm-');
         const finishedAt = Date.now();
-        reportStreamUsage(backend, stream, gid, finishedAt, info && info.usage);
+        let speechUsage = (info && info.usage) || null;
+        let speechEstimated = false;
+        if (!speechUsage && !(info && (info.status === 'error' || info.error))) {
+            const promptEst = estimateApiMessagesTokens(stream.apiMessages || [])
+                + (Array.isArray(stream.tools) && stream.tools.length ? aiEstimateToolsTokens(stream.tools) : 0);
+            speechUsage = estimateUsageFromPrompt(promptEst, {content: stream.content, reasoning: stream.thinking}, stream.toolCalls);
+            speechEstimated = true;
+        }
+        reportStreamUsage(backend, stream, gid, finishedAt, speechUsage, speechEstimated);
         const msg = {
             gid,
             role: 'assistant',
@@ -577,7 +586,8 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
             addressedTo: [],
             stance: (stream.groupBlock && stream.groupBlock.stance) || '',
             groupBlock: stream.groupBlock || null,
-            usage: info.usage || null,
+            usage: speechUsage,
+            usageEstimated: speechEstimated,
             hasPrivate: !!(stream.thinking || (stream.toolSteps && stream.toolSteps.length)) && !stream.noPrivate,
             timing: {
                 startedAt: stream.startedAt,

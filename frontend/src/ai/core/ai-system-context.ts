@@ -15,7 +15,7 @@ import {isReadableImagePath} from '../tools/ai-image-encode.ts';
 import {isReadableVideoPath} from './ai-constants.ts';
 import {collectTurnSections, type TurnAuthorityStamp, type TurnContextMeta, type TurnContextSnapshot, type TurnSection} from './ai-turn-context.ts';
 import {cognitionRulesText} from '../settings/ai-cognition.ts';
-import {isDiscussionSideChat, isNoWorkspaceSession} from '../session/ai-session-scope.ts';
+import {isChatSession, isDiscussionSideChat, isNoWorkspaceSession} from '../session/ai-session-scope.ts';
 // 路径归属判定与 aiPathInside 同口径（大小写不敏感、只认完整目录段）——<workspace_context>
 // 按工作区分层渲染时用它把「本会话根下」与「其它工作区」分开，不另写一份比较。
 import {readRootCovers} from '../security/ai-read-roots.ts';
@@ -67,7 +67,13 @@ export function injectPreviewSampleSession(nowMs = Date.now()) {
     return {id: '', title: '示例', messages: [{role: 'user', ts: nowMs - 12 * 60e3}], todos: []};
 }
 // 示例的「项目与记忆 / 环境变量」输入：与工作区示例同源，全部是固定文案，不读盘、不查运行时。
-const SAMPLE_AGENTS_MD_TEXT = '（示例）这里是工作区根目录 AGENTS.md 的全文：项目约定、构建命令、代码红线。';
+const SAMPLE_AGENTS_MD_TEXT = [
+    '# 项目约定（示例）',
+    '- 构建：npm run build',
+    '- 测试：go test ./...',
+    '- 提交前运行门禁：tools/check.ps1',
+    '- 代码红线：单文件不超过 3000 行',
+].join('\n');
 const SAMPLE_MEMORY_INDEX_TEXT = '# 记忆索引\n- （示例）事实一：构建用 npm run build\n- （示例）事实二：门禁是 tools/check.ps1';
 const INJECT_PREVIEW_SAMPLE_SKILLS = Object.freeze([
     {name: 'code-review', description: '按严重度审查代码，列出证据与修复建议', source: 'builtin'},
@@ -95,6 +101,22 @@ export function planModeBlock() {
         'A user follow-up message means revise the current plan: modify the original and re-submit the complete revision with submit_plan (unchanged parts stay as they are); do not start over.',
         'Isolated development. ' + WORKTREE_RULE_TEXT + ' call worktree_manage(action=create) as the first step of the plan, and write every later step\'s paths under the .cadt/worktree/<slug>/ prefix; this mode creates nothing — it runs only after approval.',
         '</plan_mode>',
+    ].join('\n');
+}
+
+// 聊天模式守则块：只有 mode=chat 的会话注入（侧栏「聊天」段新建的会话）。
+// 目标是把对话本身做成结果：少创建文件、优先内联可视化——不改权限裁决与工具面（写工具仍按权限档下发）。
+export function chatModeBlock() {
+    return [
+        '<chat_mode>',
+        '这是聊天模式会话（侧栏「聊天」段）：目标是把对话本身做成结果，而不是在磁盘上留下文件。',
+        '- 优先在回答里直接给出结果：Markdown 表格、代码块，以及内联可视化围栏（```svg / ```html / ```echarts / ```mermaid / ```graph / ```wordcloud / ```model / ```gallery；规则与模板见 inline-visual 技能）。html 围栏是可交互活卡，适合需要点击、输入或切换状态的展示。',
+        '- 默认不创建、不修改文件：不要为了展示写临时脚本、草稿或 HTML 文件。',
+        '- 只有用户明确要求保存 / 导出 / 分享 / 打印一个文件，或确实需要一页 HTML 且用户同意时，才写文件；此时才用 answer-me-with-html（先用卡片回答，用户说「留一份」再升级）。',
+        '- 确实要写文件时，先用一句话说明要写什么、写到哪里，再调用写入工具。',
+        '- 记忆、偏好、提醒、计时（memory_write、reminder_*、start_timer 等）不是交付文件，该记就记。',
+        '- 权限档与审批规则仍以 <workspace_rules> 为准；计划模式下以 <plan_mode> 为准。',
+        '</chat_mode>',
     ].join('\n');
 }
 
@@ -162,6 +184,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
             aiTextOf(session && session.scope), !!(session && session.planMode),
             !!(session && session.worktree && session.worktree.name),
             isNoWorkspaceSession(session),
+            isChatSession(session),
             sessionRoot(session),
         ]);
         // 预算是数值项（上面的 flags 只映射布尔开关），必须单列进 digest：调大 / 调小时稳定区要重算。
@@ -169,7 +192,10 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         const sourceSig = workspaceSourceSignature(workspaceProfileForScope(sessionRoot(session)));
         // 数据目录位置进 digest：存放位置改了必须重算稳定区，旧的数据目录不能留在缓存里。
         const dataSig = workspaceDataRootSync(sessionRoot(session)) || '';
-        return contextDigest([base, flags, clampBudgetKb(settings.aiAgentsBudgetKb), personaSig, sessionSig, sourceSig, dataSig, aiTextOf(catalog)].join('\u0001'));
+        // 认知索引开关进 digest：守则段随开关出现 / 消失，不进去会让 warm cache 命中旧文本
+        // （走「digest 命中但文本不一致」兜底分支，白打一条诊断日志）。
+        const cognitionSig = typeof ctx.cognitionEnabled === 'function' && ctx.cognitionEnabled() ? '1' : '0';
+        return contextDigest([base, flags, clampBudgetKb(settings.aiAgentsBudgetKb), personaSig, sessionSig, sourceSig, dataSig, cognitionSig, aiTextOf(catalog)].join('\u0001'));
     }
 
     // 会话根（AI 作用域的唯一取根入口）：有面板注入的 ctx.scopeRootOf(session) 时**完全信任它**
@@ -233,7 +259,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
             '- schedule_* manage scheduled tasks (「定时任务」). Create one only when the user explicitly asks for a schedule, and confirm the content first. The scope parameter may only inherit or narrow the target session; when the task writes files or runs commands, warn about the approvals it will need at trigger time.',
             '- In replies you may embed local images with Markdown image syntax: ![alt](workspace-relative path). Supported: png/jpg/jpeg/gif/webp/bmp/svg (≤30MB); absolute paths only under full access. Never output base64 data URLs.',
             '- To reference a workspace file, wrap its relative path in backticks; add :line[:column] or :startLine-endLine to jump to it (e.g. `src/main.js`, `src/main.js:42`, `src/main.js:42-56`).',
-            '- Use ask_user only for key decisions the user must make: make the question and options specific, and mark recommended=true when one option is clearly better. Do not use it for information you can verify yourself.',
+            '- Use ask_user only for key decisions the user must make: make the question and options specific, and mark recommended=true when one option is clearly better. Do not use it for information you can verify yourself. When you can keep working without the answer, use ask_user_async instead (it returns immediately; the answer arrives later as a message).',
             ...(planMode ? [
                 '- Plan mode: read-only exploration plus a written plan; see <plan_mode> for the process and submission rules.',
             ] : [
@@ -706,7 +732,9 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
                 '这是一条不绑定工作区的持久会话：它的根是应用数据下的「会话沙盒」目录（相对路径落在沙盒里，是会话自己的草稿区，不是用户的项目）；' +
                     '没有注入 AGENTS.md、记忆、认知索引等工作区知识。',
                 '不要假定工作区上下文（用户说的「这个文件 / 这里」若指真实仓库，需要先问清路径或请用户绑定工作区）；当前权限档见 workspace_rules。',
-                '这条会话默认只读（用户可自行提权），会保留在会话列表里，重启应用后仍可继续。',
+                isChatSession(session)
+                    ? '这条聊天会话的权限档按新建时的默认权限（可在输入区切换，见 workspace_rules），会保留在聊天列表里，重启应用后仍可继续。'
+                    : '这条会话默认只读（用户可自行提权），会保留在会话列表里，重启应用后仍可继续。',
                 '</no_workspace_session>',
             ].join('\n'));
             meta.noWorkspace = {workspace: '', scope: aiTextOf(session && session.scope)};
@@ -719,6 +747,12 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
                 parts.push(sideChatBlock(session));
                 meta.sideChat = {owner: sideOf};
             }
+        }
+
+        // 聊天模式守则块（mode=chat 的会话）：紧跟定性块之后、persona 之前；属稳定区。
+        if (isChatSession(session)) {
+            parts.push(chatModeBlock());
+            meta.chatMode = {active: true};
         }
 
         // 隔离 worktree 块：会话持有活跃 worktree 时每轮注入（含目录存在性校验，
@@ -898,11 +932,13 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         if (catalog) parts.push(catalog);
         const rules = workspaceRulesText(ctx.currentScopeOf(session), !!(session && session.planMode), session, sample ? sampleRoot : undefined);
         if (rules) parts.push(rules);
-        // 认知索引守则（两态固定文案，属稳定区——变的是卷不是守则，§5.4）：存在性判断交给
-        // 动态块（<cognition_index> 只在有卷时出现），这里只描述「有索引怎么做 / 没有怎么开」。
+        // 认知索引守则（固定文案，属稳定区——变的是卷不是守则，§5.4）：存在性判断交给
+        // 动态块（<cognition_index> 只在有卷时出现）。**只在启用时注入**：关闭态既不下发
+        // 认知三件工具、也不注入任何相关提示词（省 token，且不诱导模型去调注定被拒的工具）。
         // 会话沙盒不注入（没有工作区归属，卷本身也读不到）。
-        if (!unbound && typeof ctx.cognitionEnabled === 'function') {
-            parts.push(cognitionRulesText(ctx.cognitionEnabled()));
+        if (!unbound && typeof ctx.cognitionEnabled === 'function' && ctx.cognitionEnabled()) {
+            const cogRules = cognitionRulesText(true);
+            if (cogRules) parts.push(cogRules);
         }
         parts.push(outputLanguageRuleText());
 
@@ -976,11 +1012,13 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
     // 复用真实组装抽取原文——工作区组走 turnContextBundle（同步），其余三组在稳定区里，
     // 只能跑一次 assembleSystemContext（异步、含读盘）后按标签抽取。**只为预览跑组装**：
     // 设置页打开 / 拨开关时触发，频率低；结果不缓存、不写会话状态（assemble 本身无副作用）。
-    // AGENTS.md 例外：全文动辄数万字且可达 512 KiB，只回占位信息（文件清单、注入字符数、
-    // 裁剪缺口），正文不进预览——设置页点占位链接直接打开原文件看全文。
+    // AGENTS.md：真实预览全文动辄数万字且可达 512 KiB，只回占位信息（文件清单、注入字符数、
+    // 裁剪缺口），正文不进预览——设置页点占位链接直接打开原文件看全文；
+    // 示例预览（sample=true）本来就是固定短示例且不对应真实文件，直接展开 <agents_md> 原文、
+    // 不带 agents 文件链接（否则示例路径点开会报「找不到文件」）。
     // 返回 {workspace, workspaceSample, project, persona, env}：workspace 为纯文本（现有预览框直接用），
     // workspaceSample 标记工作区组是否示例（设置页据此显示「示例」徽标），
-    // 其余三组为块数组 [{tag, text, agents?}]，agents 块的 text 是占位说明、agents 带文件清单。
+    // 其余三组为块数组 [{tag, text, agents?}]：真实 AGENTS.md 的 text 是占位说明、agents 带文件清单。
     // sample：设置窗示例模式——根 / 工作区 / AGENTS.md / 记忆 / 技能 / 环境变量全部用固定示例输入，
     // 不读盘、不查运行时（个性化与用户偏好是应用级配置，照旧取真实值）。
     async function injectionPreview(session: any, isolated = false, sample = false) {
@@ -1019,20 +1057,24 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         const project: any[] = [];
         const agentsMeta = meta.agents || {};
         if (agentsMeta.loaded) {
-            const files = (Array.isArray(agentsMeta.files) ? agentsMeta.files : []).map((f: any) => ({
-                path: f.path, file: f.file, chars: f.chars, clipped: f.clipped || 0,
-            }));
-            const lines = files.map((f: any) =>
-                '· ' + ctx.aiDisplayPath(f.path, sample ? sampleRoot : sessionRoot(session)) + '（' + f.chars + ' 字符' +
-                (f.clipped ? '，尾部 ' + f.clipped + ' 字符因预算未注入' : '') + '）');
-            if (Array.isArray(agentsMeta.dropped) && agentsMeta.dropped.length) {
-                lines.push('· 以下文件因预算整份未注入：' + agentsMeta.dropped.join('、'));
+            if (sample) {
+                for (const text of pickAll(stable, 'agents_md')) project.push({tag: 'agents_md', text});
+            } else {
+                const files = (Array.isArray(agentsMeta.files) ? agentsMeta.files : []).map((f: any) => ({
+                    path: f.path, file: f.file, chars: f.chars, clipped: f.clipped || 0,
+                }));
+                const lines = files.map((f: any) =>
+                    '· ' + ctx.aiDisplayPath(f.path, sample ? sampleRoot : sessionRoot(session)) + '（' + f.chars + ' 字符' +
+                    (f.clipped ? '，尾部 ' + f.clipped + ' 字符因预算未注入' : '') + '）');
+                if (Array.isArray(agentsMeta.dropped) && agentsMeta.dropped.length) {
+                    lines.push('· 以下文件因预算整份未注入：' + agentsMeta.dropped.join('、'));
+                }
+                project.push({
+                    tag: 'agents_md',
+                    text: 'AGENTS.md 全文不展开预览（共注入 ' + agentsMeta.chars + ' 字符），点下方文件打开看全文：\n' + lines.join('\n'),
+                    agents: files,
+                });
             }
-            project.push({
-                tag: 'agents_md',
-                text: 'AGENTS.md 全文不展开预览（共注入 ' + agentsMeta.chars + ' 字符），点下方文件打开看全文：\n' + lines.join('\n'),
-                agents: files,
-            });
         }
         const memoryBlock = pickFrom(stable, 'memory');
         if (memoryBlock) project.push({tag: 'memory', text: memoryBlock});

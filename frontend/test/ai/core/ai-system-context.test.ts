@@ -322,6 +322,25 @@ test('注入开关逐段生效，关闭时不留空壳', async () => {
     assert.equal(meta.workspace.loaded, false);
 });
 
+// 认知索引未启用：工具不下发（ai-tool-defs 侧另有断言），系统提示词也不注入任何相关
+// 提示词——关闭态零成本，不省下这点 token 反而会诱导模型去调注定被拒的认知工具。
+test('认知索引关闭时不注入守则，提示词里没有 cognition 字样；启用时才注入', async () => {
+    const off = createAISystemContext(makeCtx({
+        ctx: {cognitionEnabled: () => false, cognitionTurnBlocks: () => ({index: '', nudge: ''})},
+    }));
+    const offOut = await off.assembleSystemContext({todos: []}, []);
+    assert.equal(sectionOf(offOut.text, 'cognition_rules'), null);
+    assert.ok(!/cognition/i.test(offOut.text), '关闭态提示词不应出现认知索引相关内容');
+    assert.ok(!/cognition/i.test(offOut.turnBlock));
+    assert.equal(offOut.meta.cognition, undefined);
+    assert.equal(offOut.meta.cognitionNudge, undefined);
+
+    const on = createAISystemContext(makeCtx({ctx: {cognitionEnabled: () => true}}));
+    const onOut = await on.assembleSystemContext({todos: []}, []);
+    const rules = sectionOf(onOut.text, 'cognition_rules');
+    assert.ok(rules && rules.includes('cognition_edit'), '启用态必须注入守则');
+});
+
 // 无工作区会话（session.noWorkspace）：不注入工作区知识，定性块是 <no_workspace_session>
 //（持久、无「关闭后消失」文案）；已移除的临时会话块 <transient_session> 不再出现。
 test('无工作区会话：不注入工作区知识，拿 no_workspace_session 块而非 transient_session', async () => {
@@ -896,7 +915,9 @@ test('示例模式：设置窗预览用示例输入渲染，不读盘，并带 s
     assert.equal(full.workspaceSample, true, '三张卡预览同样带示例标记');
     assert.deepEqual(reads, [], '示例模式一律不读盘、不查运行时：' + reads.join(','));
     const agentsBlock = full.project.find((b: any) => b.tag === 'agents_md');
-    assert.ok(agentsBlock && agentsBlock.agents[0].path.startsWith('/example/workspace'), 'AGENTS.md 占位指向示例根');
+    assert.ok(agentsBlock && agentsBlock.text.includes('<agents_md'), '示例模式直接展开 AGENTS.md 正文：' + (agentsBlock && agentsBlock.text));
+    assert.ok(!agentsBlock.agents, '示例模式不带文件链接（示例路径不可打开）');
+    assert.ok(agentsBlock.text.includes('# 项目约定（示例）'), '示例 AGENTS.md 正文：' + agentsBlock.text);
     assert.ok(full.project.some((b: any) => b.tag === 'memory'), '示例记忆块');
     assert.ok(full.project.some((b: any) => b.tag === 'skills'), '示例技能块');
     assert.ok(full.env.some((b: any) => b.tag === 'env_vars' && b.text.includes('DEMO_TOKEN')), '示例环境变量块');
@@ -908,6 +929,18 @@ test('示例模式：设置窗预览用示例输入渲染，不读盘，并带 s
     const offPreview = offMod.workspaceContextPreview(session, false, true);
     assert.ok(!offPreview.text.includes('范围根：'), '示例模式下范围根开关同样生效');
     assert.ok(!offPreview.text.includes('当前活动文件'), '示例模式下活动文件开关同样生效');
+
+    // 示例模式下卡片开关全关时对应预览组为空（设置页据此连「示例」徽标一起隐藏）
+    const closedMod = createAISystemContext(makeCtx({
+        settings: {
+            aiInjectAgentsMd: false, aiInjectMemory: false, aiInjectSkills: false, aiInjectPreferences: false,
+            aiInjectPersona: false, aiInjectEnvVars: false,
+        },
+    }));
+    const closedFull = await closedMod.injectionPreview(session, false, true);
+    assert.deepEqual(closedFull.project, [], '示例模式项目与记忆开关全关时 project 为空');
+    assert.deepEqual(closedFull.persona, [], '示例模式个性化开关关时 persona 为空');
+    assert.deepEqual(closedFull.env, [], '示例模式环境变量开关关时 env 为空');
 });
 
 // 三张注入卡预览（项目与记忆 / 个性化 / 环境变量）：复用真实 assembleSystemContext 按组抽取。

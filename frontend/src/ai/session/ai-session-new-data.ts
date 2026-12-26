@@ -69,7 +69,9 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
         const inherited = inheritModelRef();
         // 无工作区会话（会话沙盒）：不绑工作区、默认只读，持久保留，标题正常生成。
         // opts 只在这里用，其余入口不传即普通会话。
-        const noWorkspace = !!(sessionOpts && sessionOpts.noWorkspace === true);
+        // 聊天会话（mode=chat）属于会话沙盒的一种：默认不绑工作区，但权限档取设置默认（不固定只读）。
+        const chat = !!(sessionOpts && sessionOpts.mode === 'chat');
+        const noWorkspace = chat || !!(sessionOpts && sessionOpts.noWorkspace === true);
         // app_control ai_new_session 的可选覆盖：scope/model/group 都由调用方（bridge）校验过，
         // 这里只落值。model 是 {account, entry}（与 subAgentModelPick 同款），没传走继承值。
         const modelTarget = sessionOpts && sessionOpts.model;
@@ -84,15 +86,22 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
             updatedAt: Date.now(),
             pinned: false,
             unread: '',
-            // 新会话取「设置 → AI → 权限 → 新会话默认读写权限」；缺省回退每次询问（edit）。无工作区会话固定只读
-            // （无工作区、不注入工作区知识）。scopeOverride 由 ai_new_session 传入（已校验「不比调用方宽」），只在这里落值。
-            scope: noWorkspace ? 'read' : (AI_SCOPES.includes(scopeOverride) ? scopeOverride : normalizeDefaultScope(config.defaultScope)),
+            // 新会话取「设置 → AI → 权限 → 新会话默认读写权限」；缺省回退每次询问（edit）。旧「新建会话沙盒」
+            // 入口（非聊天）固定只读；聊天会话同样取设置默认档（用户可在输入区切换）。
+            // scopeOverride 由 ai_new_session 传入（已校验「不比调用方宽」），只在这里落值。
+            scope: chat
+                ? (AI_SCOPES.includes(scopeOverride) ? scopeOverride : normalizeDefaultScope(config.defaultScope))
+                : noWorkspace ? 'read'
+                    : (AI_SCOPES.includes(scopeOverride) ? scopeOverride : normalizeDefaultScope(config.defaultScope)),
             // 多工作区下**不猜根**：窗口绑定工作区此时为空，或退化成「活动文件所在目录」（那个文件可能属于别的仓库）。
             // 猜出来的根比空更难排查——工具根、记忆、AGENTS.md 全跟着错。真正的根由调用方补（newSession /
             // newSessionInWorkspace 都用 viewRoot）；兜底新建（删光会话后）保持无根，这与 noWorkspace 会话的合法状态一致。
             workspace: (noWorkspace || deps.multiWorkspace()) ? '' : deps.workspace(),
             // 无工作区会话标记（持久、不绑工作区；见 isNoWorkspaceSession）
             noWorkspace,
+            // 会话模式（'chat' = 聊天模式；缺省 'work'）：列表归属与聊天提示词注入的唯一依据。
+            // 与 noWorkspace 独立——旧会话沙盒入口建的是 work 模式。
+            mode: chat ? 'chat' : 'work',
             profileId: modelTarget ? (modelTarget.account ? modelTarget.account.id : '') : inherited.profileId,
             modelId: modelTarget ? (modelTarget.entry ? modelTarget.entry.id : '') : inherited.modelId,
             // 新会话继承当前会话跟随的组（外部选中 = 组）；调用方显式指定模型时固定到该账号

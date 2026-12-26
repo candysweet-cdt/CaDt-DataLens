@@ -2,6 +2,7 @@
 
 import {Button, createInput, createTextarea, renderEmptyState} from '../../core/ui/public.ts';
 import {el} from '../../core/dom.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai-scroll-follow.ts';
 import {STANCE_LABELS, stripHandoffMarker} from './ai-group-model.ts';
 import {buildRichHtml, memberColorHex, memberInitial} from './ai-group-ui-model.ts';
@@ -386,6 +387,7 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
                 // 表单控件硬规范：一律走 core/form-controls.js 工厂
                 const titleCtl = createInput({placeholder: '新任务（回车添加）'});
                 titleCtl.control.addEventListener('keydown', (e) => {
+                    if (isComposingKey(e)) return;
                     if (e.key === 'Enter' && titleCtl.control.value.trim()) {
                         runtime.addActionItem(state.groupId, titleCtl.control.value.trim()).then((result: any) => {
                             if (result.ok) titleCtl.control.value = '';

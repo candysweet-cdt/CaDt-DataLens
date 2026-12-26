@@ -208,22 +208,86 @@ export const AI_BUILTIN_SKILLS = [
     },
 ];
 
-// 账号预设：常用厂商的快捷模板。model 取当期主力型号（核对），
-// 具体窗口/能力由模型配置表（model-catalog.js）在该模型 ID 被填入时自动回填。
-export const AI_PRESETS = [
-    {id: 'deepseek', name: 'DeepSeek（OpenAI）', provider: 'openai', baseURL: 'https://api.deepseek.com/v1', model: 'deepseek-flash'},
-    {id: 'deepseek-anthropic', name: 'DeepSeek（Anthropic）', provider: 'anthropic', baseURL: 'https://api.deepseek.com/anthropic', model: 'deepseek-flash'},
-    {id: 'qwen', name: '通义千问', provider: 'openai', baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen3.7-plus'},
-    {id: 'glm', name: '智谱 GLM', provider: 'openai', baseURL: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-5.3'},
-    {id: 'kimi', name: 'Kimi', provider: 'openai', baseURL: 'https://api.moonshot.cn/v1', model: 'kimi-k3.1-pro'},
-    {id: 'openrouter', name: 'OpenRouter', provider: 'openai', baseURL: 'https://openrouter.ai/api/v1', model: 'openrouter/auto'},
-    {id: 'ollama', name: 'Ollama', provider: 'openai', baseURL: 'http://localhost:11434/v1', model: 'llama3.1'},
-    {id: 'anthropic', name: 'Anthropic 官方', provider: 'anthropic', baseURL: 'https://api.anthropic.com', model: 'claude-sonnet-5-5'},
+// 账号预设：常用厂商与编程套餐的快捷模板。名称 / 协议 / 端点参考 ZCode 的
+// config/provider/zcode-builtin.json（templateRules），并保留既有预设的 id 与端点兼容。
+// 不预置模型 ID：用户填好 Key 后用「拉取模型列表」自选，避免猜测值失效。
+// icon 取 PROVIDER_ICONS 键（core/ai-settings/provider-icons.ts）；keywords 供下拉搜索别名匹配。
+export type AIPreset = {
+    id: string;
+    name: string;
+    /** 接口协议：openai = Chat Completions / anthropic = Messages / responses = Responses。 */
+    provider: 'openai' | 'anthropic' | 'responses';
+    baseURL: string;
+    brandIcon: string;
+    keywords?: string[];
+    /** 兼容旧字段（当前添加预设不再预置模型 ID）。 */
+    model?: string;
+};
+
+export const AI_PRESETS: AIPreset[] = [
+    // —— 常用厂商（既有预设，id 与端点保持不变） ——
+    {id: 'deepseek', name: 'DeepSeek（OpenAI）', provider: 'openai', baseURL: 'https://api.deepseek.com/v1', brandIcon: 'deepseek', keywords: ['ds'], model: 'deepseek-flash'},
+    {id: 'deepseek-anthropic', name: 'DeepSeek（Anthropic）', provider: 'anthropic', baseURL: 'https://api.deepseek.com/anthropic', brandIcon: 'deepseek', keywords: ['ds'], model: 'deepseek-flash'},
+    {id: 'qwen', name: '通义千问', provider: 'openai', baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1', brandIcon: 'qwen', keywords: ['qwen', 'bailian', '阿里', '百炼'], model: 'qwen3.7-plus'},
+    {id: 'glm', name: '智谱 GLM', provider: 'openai', baseURL: 'https://open.bigmodel.cn/api/paas/v4', brandIcon: 'zhipu', keywords: ['zhipu', 'bigmodel', 'glm', '智谱'], model: 'glm-5.3'},
+    {id: 'kimi', name: 'Kimi', provider: 'openai', baseURL: 'https://api.moonshot.cn/v1', brandIcon: 'kimi', keywords: ['moonshot', '月之暗面'], model: 'kimi-k3.1-pro'},
+    {id: 'openrouter', name: 'OpenRouter', provider: 'openai', baseURL: 'https://openrouter.ai/api/v1', brandIcon: 'openrouter', model: 'openrouter/auto'},
+    {id: 'ollama', name: 'Ollama', provider: 'openai', baseURL: 'http://localhost:11434/v1', brandIcon: 'ollama', keywords: ['本地', 'local'], model: 'llama3.1'},
+    {id: 'anthropic', name: 'Anthropic 官方', provider: 'anthropic', baseURL: 'https://api.anthropic.com', brandIcon: 'anthropic', keywords: ['claude'], model: 'claude-sonnet-5-5'},
     // OpenCode（Zen 按量 / Go 订阅）：端点见 https://opencode.ai/docs/console/ 。
     // Go 走 /inference/go/<协议>/v1，Zen 按量走 /inference/<协议>/v1；协议随模型原生 API 选。
-    {id: 'opencode-go', name: 'OpenCode Go（OpenAI）', provider: 'openai', baseURL: 'https://opencode.ai/inference/go/openai/v1', model: 'kimi-k3'},
-    {id: 'opencode-go-anthropic', name: 'OpenCode Go（Anthropic）', provider: 'anthropic', baseURL: 'https://opencode.ai/inference/go/anthropic/v1', model: 'claude-haiku-5-5'},
-    {id: 'opencode-zen', name: 'OpenCode Zen（按量）', provider: 'openai', baseURL: 'https://opencode.ai/inference/openai/v1', model: 'gpt-6-luna'},
+    {id: 'opencode-go', name: 'OpenCode Go（OpenAI）', provider: 'openai', baseURL: 'https://opencode.ai/inference/go/openai/v1', brandIcon: 'opencode', model: 'kimi-k3'},
+    {id: 'opencode-go-anthropic', name: 'OpenCode Go（Anthropic）', provider: 'anthropic', baseURL: 'https://opencode.ai/inference/go/anthropic/v1', brandIcon: 'opencode', model: 'claude-haiku-5-5'},
+    {id: 'opencode-zen', name: 'OpenCode Zen（按量）', provider: 'openai', baseURL: 'https://opencode.ai/inference/openai/v1', brandIcon: 'opencode', model: 'gpt-6-luna'},
+
+    // —— 智谱 / Z.ai（Coding Plan 与标准 API，对齐 ZCode） ——
+    {id: 'zai-coding-plan', name: 'Z.ai Coding Plan', provider: 'anthropic', baseURL: 'https://api.z.ai/api/anthropic', brandIcon: 'zai', keywords: ['zai', 'z.ai', '智谱', 'glm', 'coding plan']},
+    {id: 'zai-api', name: 'Z.ai API', provider: 'openai', baseURL: 'https://api.z.ai/api/paas/v4', brandIcon: 'zai', keywords: ['zai', 'z.ai', '智谱', 'glm']},
+    {id: 'bigmodel-coding-plan', name: 'BigModel Coding Plan', provider: 'anthropic', baseURL: 'https://open.bigmodel.cn/api/anthropic', brandIcon: 'bigmodel', keywords: ['bigmodel', '智谱', 'glm', 'coding plan']},
+
+    // —— Kimi / 月之暗面 ——
+    {id: 'kimi-code-cn', name: 'Kimi Code（国内）', provider: 'openai', baseURL: 'https://api.kimi.com/coding/v1', brandIcon: 'kimi', keywords: ['kimi', 'moonshot', 'coding plan']},
+    {id: 'kimi-code-intl', name: 'Kimi Code（国际）', provider: 'openai', baseURL: 'https://api.kimi.ai/coding/v1', brandIcon: 'kimi', keywords: ['kimi', 'moonshot', 'coding plan']},
+    {id: 'kimi-anthropic', name: 'Kimi（Anthropic）', provider: 'anthropic', baseURL: 'https://api.moonshot.cn/anthropic', brandIcon: 'kimi', keywords: ['moonshot', '月之暗面']},
+
+    // —— MiniMax ——
+    {id: 'minimax', name: 'MiniMax', provider: 'anthropic', baseURL: 'https://api.minimaxi.com/anthropic', brandIcon: 'minimax'},
+    {id: 'minimax-m-plan-cn', name: 'MiniMax M Plan（中国）', provider: 'anthropic', baseURL: 'https://api.minimax.cn/anthropic', brandIcon: 'minimax', keywords: ['minimax', 'm plan']},
+
+    // —— 阿里云百炼 / 通义 ——
+    {id: 'qwen-cn-anthropic', name: '阿里云百炼（中国）', provider: 'anthropic', baseURL: 'https://dashscope.aliyuncs.com/apps/anthropic', brandIcon: 'bailian', keywords: ['qwen', '通义', '百炼']},
+    {id: 'qwen-intl', name: '阿里云百炼（国际）', provider: 'openai', baseURL: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', brandIcon: 'bailian', keywords: ['qwen', '通义', '百炼']},
+    {id: 'qwen-coding-plan-cn', name: '阿里云百炼 Coding Plan（中国）', provider: 'openai', baseURL: 'https://coding.dashscope.aliyuncs.com/v1', brandIcon: 'bailian', keywords: ['qwen', '通义', '百炼', 'coding plan']},
+    {id: 'qwen-token-plan-team-cn', name: '阿里云百炼 Token Plan 团队版（中国）', provider: 'openai', baseURL: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1', brandIcon: 'bailian', keywords: ['qwen', '通义', '百炼', 'token plan']},
+
+    // —— 小米 MiMo ——
+    {id: 'xiaomi-mimo', name: 'Xiaomi MiMo API', provider: 'anthropic', baseURL: 'https://api.xiaomimimo.com/anthropic', brandIcon: 'xiaomimimo', keywords: ['小米', 'mimo']},
+    {id: 'xiaomi-mimo-token-plan', name: 'Xiaomi MiMo Token Plan', provider: 'anthropic', baseURL: 'https://token-plan-cn.xiaomimimo.com/anthropic', brandIcon: 'xiaomimimo', keywords: ['小米', 'mimo', 'token plan']},
+
+    // —— 腾讯 TokenHub ——
+    {id: 'tencent-tokenhub-cn', name: '腾讯 TokenHub 广州 API（中国站）', provider: 'openai', baseURL: 'https://tokenhub.tencentmaas.com/v1', brandIcon: 'tencent', keywords: ['腾讯', 'tokenhub']},
+    {id: 'tencent-tokenhub-intl', name: '腾讯 TokenHub 新加坡 API（中国站）', provider: 'openai', baseURL: 'https://tokenhub-intl.tencentmaas.com/v1', brandIcon: 'tencent', keywords: ['腾讯', 'tokenhub']},
+
+    // —— 火山方舟 ——
+    {id: 'volcengine-ark', name: '火山方舟 API', provider: 'anthropic', baseURL: 'https://ark.cn-beijing.volces.com/api/compatible', brandIcon: 'doubao', keywords: ['volcengine', '豆包', '方舟']},
+    {id: 'volcengine-coding-plan', name: '火山方舟 Coding Plan', provider: 'anthropic', baseURL: 'https://ark.cn-beijing.volces.com/api/coding', brandIcon: 'doubao', keywords: ['volcengine', '豆包', '方舟', 'coding plan']},
+    {id: 'volcengine-agent-plan', name: '火山方舟 Agent Plan', provider: 'anthropic', baseURL: 'https://ark.cn-beijing.volces.com/api/plan', brandIcon: 'doubao', keywords: ['volcengine', '豆包', '方舟', 'agent plan']},
+
+    // —— 阶跃星辰 ——
+    {id: 'stepfun', name: '阶跃星辰 API', provider: 'anthropic', baseURL: 'https://api.stepfun.com', brandIcon: 'stepfun', keywords: ['step', '阶跃']},
+    {id: 'stepfun-step-plan', name: '阶跃星辰 Step Plan', provider: 'anthropic', baseURL: 'https://api.stepfun.com/step_plan', brandIcon: 'stepfun', keywords: ['step', '阶跃', 'step plan']},
+
+    // —— 国际厂商与聚合平台 ——
+    {id: 'openai', name: 'OpenAI（Responses）', provider: 'responses', baseURL: 'https://api.openai.com/v1', brandIcon: 'openai', keywords: ['gpt', 'chatgpt']},
+    {id: 'xai', name: 'xAI', provider: 'responses', baseURL: 'https://api.x.ai/v1', brandIcon: 'grok', keywords: ['grok']},
+    {id: 'google-gemini', name: 'Google Gemini', provider: 'openai', baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai/', brandIcon: 'gemini', keywords: ['google', 'gemini']},
+    {id: 'siliconflow', name: '硅基流动', provider: 'openai', baseURL: 'https://api.siliconflow.cn/v1', brandIcon: 'siliconflow', keywords: ['siliconflow']},
+    {id: 'openrouter-anthropic', name: 'OpenRouter（Anthropic）', provider: 'anthropic', baseURL: 'https://openrouter.ai/api', brandIcon: 'openrouter'},
+
+    // —— OpenCode 订阅 / 按量的其余协议 ——
+    {id: 'opencode-go-responses', name: 'OpenCode Go（Responses）', provider: 'responses', baseURL: 'https://opencode.ai/zen/go/v1', brandIcon: 'opencode'},
+    {id: 'opencode-zen-responses', name: 'OpenCode Zen（Responses）', provider: 'responses', baseURL: 'https://opencode.ai/zen/v1', brandIcon: 'opencode'},
+    {id: 'opencode-zen-anthropic', name: 'OpenCode Zen（Anthropic）', provider: 'anthropic', baseURL: 'https://opencode.ai/zen/v1', brandIcon: 'opencode'},
 ];
 
 // 压缩摘要提示词。对齐 opencode 的保真清单：摘要最容易丢的恰是越界后最要紧的东西——

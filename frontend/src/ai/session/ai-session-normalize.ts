@@ -44,6 +44,9 @@ export function normalizeSession(raw: unknown, index = 0) {
         workspace: aiTextOf(raw.workspace),
         // 无工作区会话标记：持久保留，不绑工作区、不注入工作区知识
         noWorkspace: raw.noWorkspace === true,
+        // 会话模式：'chat' = 聊天模式（侧栏「聊天」段），其余一律 'work'（普通会话）。
+        // 丢了这一行 → 重启后聊天会话掉回会话段且不再注入聊天提示词（与 noWorkspace 独立）。
+        mode: raw.mode === 'chat' ? 'chat' : 'work',
         profileId: aiTextOf(raw.profileId),
         // 会话级模型：账号 + 条目 id（未选择时回落到窗口默认）
         modelId: aiTextOf(raw.modelId),

@@ -49,6 +49,8 @@ export function forkSettings(source?: unknown): Record<string, unknown> {
         scope: src.scope || 'read',
         // 无工作区会话派生出来的会话同样不绑工作区；语义不能因分支/支线漂移成工作区会话。
         noWorkspace: src.noWorkspace === true,
+        // 会话模式随快照继承：从聊天会话 fork 出来的会话仍在聊天段、仍注入聊天提示词。
+        mode: src.mode === 'chat' ? 'chat' : 'work',
         profileId: src.profileId || '',
         modelId: src.modelId || '',
         // 账号分组轮换：支线 / 分支继承母会话跟随的组（此前漏拷，分叉后组跟随丢失）

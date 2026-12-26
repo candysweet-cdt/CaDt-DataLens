@@ -5,6 +5,7 @@
 import {createGroupViewParts} from './ai-group-view-parts.ts';
 import {Button, IconButton, createInput, createTextarea, openActionMenu, type ActionMenuItem} from '../../core/ui/public.ts';
 import {el} from '../../core/dom.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 import {STANCE_LABELS, stripHandoffMarker} from './ai-group-model.ts';
 import {
     buildRichHtml,
@@ -587,7 +588,7 @@ export function createAIGroupView(deps: GroupViewDeps) {
         control.addEventListener('keydown', (e: any) => {
             if (state.mentionOpen && handleMentionKeys(state, e)) return;
             // QQ 式原子删除：Backspace/Delete 命中胶囊整段删（execCommand 参与原生撤销栈）
-            if ((e.key === 'Backspace' || e.key === 'Delete') && !e.isComposing) {
+            if ((e.key === 'Backspace' || e.key === 'Delete') && !isComposingKey(e)) {
                 const range = expandDeletionRange(state.pills, control.selectionStart, control.selectionEnd,
                     e.key === 'Backspace' ? 'backspace' : 'delete');
                 if (range) {
@@ -603,7 +604,7 @@ export function createAIGroupView(deps: GroupViewDeps) {
                     return;
                 }
             }
-            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+            if (e.key === 'Enter' && !e.shiftKey && !isComposingKey(e)) {
                 e.preventDefault();
                 sendComposer(state);
             }
@@ -689,6 +690,7 @@ export function createAIGroupView(deps: GroupViewDeps) {
     }
 
     function handleMentionKeys(state: any, e: any) {
+        if (isComposingKey(e)) return false; // 组字态 ↑↓/Enter 是选词，不触发 @ 补全
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
             const total = state.mentionItems.length;

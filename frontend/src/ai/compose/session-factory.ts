@@ -132,6 +132,8 @@ export type SessionPorts = {
         vacuumSessionArchive: (...args: any[]) => any;
         newSession: (...args: any[]) => any;
         newSessionInWorkspace: (...args: any[]) => any;
+        /** 新建聊天（聊天模式会话）：侧栏「聊天」段的入口。 */
+        newChatSession: (...args: any[]) => any;
         /** 菜单「更多 → 重新生成标题」：显式重算一次会话标题（不吃自动开关 / 节流 / 钉住）。 */
         regenerateTitle: (...args: any[]) => any;
         getVisibleSessions: () => any[];
@@ -298,6 +300,7 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         regenerateTitle: (...args: any[]) => ports.actions.regenerateTitle(...args),
         newSession: ports.actions.newSession,
         newSessionInWorkspace: ports.actions.newSessionInWorkspace,
+        newChatSession: (...args: any[]) => ports.actions.newChatSession(...args),
         showContextMenu: ports.host.showContextMenu,
         workspaceMenu: ports.host.workspaceMenu,
         getSessions: () => ports.actions.getVisibleSessions(),

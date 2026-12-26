@@ -25,6 +25,7 @@ import {
     sideBadgeOn,
 } from './ai-session-list-incremental.ts';
 import {sessionActivityTs} from './ai-session-store.ts';
+import {isChatSession} from './ai-session-scope.ts';
 import {isMultiWorkspace} from '../../core/root-scope.ts';
 import {kvGet, kvSet} from '../../core/kv-store.ts';
 import {SESSION_SECTION_FOLD_PREFIX, SESSION_WORKSPACE_SORT_KEY} from '../../core/storage-keys.ts';
@@ -206,6 +207,8 @@ export type AISessionListDeps = {
     isOpen: () => boolean;
     messageCount: (session: SessionLike) => number;
     newSession: () => void;
+    /** 新建聊天（聊天模式会话）：侧栏「聊天」段的新建入口（缺省空操作，浮窗/测试不报错）。 */
+    newChatSession?: () => void;
     newSessionInGroup: (name: string, group: AISessionGroup) => void;
     newSessionInWorkspace: (group: AISessionGroup) => void;
     onBadgeChange: (kind: string) => void;
@@ -306,6 +309,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
     const vacuumSessionArchive = typeof ctx.vacuumSessionArchive === 'function' ? ctx.vacuumSessionArchive : () => {};
     const newSession = ctx.newSession;
     const newSessionInWorkspace = ctx.newSessionInWorkspace;
+    // 聊天段「新建聊天」入口（缺省空操作：浮窗/测试不报错）
+    const newChatSession = typeof ctx.newChatSession === 'function' ? ctx.newChatSession : () => {};
     const showContextMenu = ctx.showContextMenu;
     // 工作区管理菜单的宿主能力（由 main.js 注入；缺省空操作，浮窗/测试不报错）
     const workspaceMenuHost = ctx.workspaceMenu || {};
@@ -330,6 +335,10 @@ export function createAISessionList(ctx: AISessionListDeps) {
 
     // —— 随域迁入的列表状态（原 ai-panel.js 闭包级）；会话搜索框已删（并入全局搜索的「AI 会话」分类）——
     let archivedExpanded = false;
+    // 聊天段（mode=chat 的会话）：独立容器与独立折叠状态（会话段不列它们；容器缺失时跳过）。
+    const chatSectionHost = typeof document !== 'undefined' ? document.getElementById('ai-chat-section-host') : null;
+    let chatSectionFolded = kvGet(SESSION_SECTION_FOLD_PREFIX + 'chats') === '1';
+    let chatArchivedOpen = false;
     // 用户偏好按三个独立键保存；读取失败时仍可在此窗口内操作。
     const sectionFolds = new Map<SessionSection, boolean>();
     for (const section of ['pinned', 'workspace', 'recent'] as const) {
@@ -636,8 +645,9 @@ export function createAISessionList(ctx: AISessionListDeps) {
      * `session` 是渲染那一刻的实例——切工作区 / 重读会换实例，菜单与停止动作就会落到废弃对象上。
      * 委托后一律按 `dataset.aiSessionId` 现查，节点复用与重建都不会留旧引用。
      */
-    function bindListEvents() {
-        if (!sessionListEl) return;
+    function bindListEvents(container?: HTMLElement | null) {
+        const host = container || sessionListEl;
+        if (!host) return;
         const itemOf = (target: any): HTMLElement | null => {
             if (!target || typeof target.closest !== 'function') return null;
             return target.closest('.ai-session-item') as HTMLElement | null;
@@ -646,7 +656,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             const id = itemEl ? String(itemEl.dataset.aiSessionId || '') : '';
             return id ? sessionById(id) : null;
         };
-        sessionListEl.addEventListener('click', (e) => {
+        host.addEventListener('click', (e) => {
             const target = e.target as HTMLElement | null;
             if (!target || typeof target.closest !== 'function') return;
             const kind = resolveListClickTarget((selector: string) => target.closest(selector));
@@ -697,7 +707,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 renderSessionList();
             }
         });
-        bindHeaderMenu(sessionListEl, null, (x, y, anchor, target) => {
+        bindHeaderMenu(host, null, (x, y, anchor, target) => {
             const item = itemOf(target);
             const session = sessionOf(item);
             if (!item || !session) return false;
@@ -735,6 +745,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
         if (!sessionsPending()) ctx.ui.updateHeadHud();
         // 活动栏状态点跟随每次列表刷新（读盘期间也重算一次，占位会话不产生点）
         refreshBadge();
+        // 聊天段与会话段同源刷新：切段只切显隐，两边都保持最新（容器不存在时跳过）。
+        renderChatSection();
         if (!sessionListEl) return;
 
         // 结构相同（运行期绝大多数刷新：状态 / 标题 / 条数 / 高亮）→ 只原地刷新条目内容。
@@ -777,6 +789,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
         const {children: orchChildren, childOf: orchChildOf} = buildOrchMaps(ordered, getSessions());
         const orchExpanded = (parent: any) => isOrchGroupExpanded(parent, orchChildren.get(parent.id) || [], (id: string) => orchestrationExpanded.get(id));
         const filtered = ordered.filter((session: any) => {
+            // 聊天会话只在「聊天」段显示：会话段（工作区 / 置顶 / 最近 / 归档）一律不列。
+            if (isChatSession(session)) return false;
             if (sessionFilterText && !sessionFilterHit(session, sessionFilterText) &&
                 !profileFor(sessionWorkspacePath(session))?.name.toLowerCase().includes(sessionFilterText.toLowerCase())) return false;
             if (sessionFilterText) return true;
@@ -788,7 +802,9 @@ export function createAISessionList(ctx: AISessionListDeps) {
             return !parent || orchExpanded(parent);
         });
         if (!filtered.length && !workspaceMenuHost.createWorkspace) {
-            sessionListEl.appendChild(renderEmptyState({icon: 'search', title: '没有匹配的会话'}));
+            sessionListEl.appendChild(renderEmptyState(sessionFilterText
+                ? {icon: 'search', title: '没有匹配的会话'}
+                : {icon: 'tray', title: '没有进行中的会话'}));
             return;
         }
 
@@ -1279,6 +1295,110 @@ export function createAISessionList(ctx: AISessionListDeps) {
         incremental.restoreItemFocus(focusId);
     }
 
+    // 聊天段（mode=chat）：与「会话」段同源刷新，独立容器与独立折叠状态；容器缺失（浮窗/测试）时跳过。
+    function renderChatSection() {
+        if (!chatSectionHost) return;
+        if (sessionsPending()) { chatSectionHost.innerHTML = ''; return; }
+        const current = currentSession();
+        const chats = (getSessions() || []).filter((s: any) => isChatSession(s));
+        const active = chats.filter((s: any) => !s.archivedAt).sort((a: any, b: any) =>
+            (Number(!!b.pinned) - Number(!!a.pinned)) || (sessionActivityTs(b) - sessionActivityTs(a)));
+        const archivedChats = chats.filter((s: any) => !!s.archivedAt)
+            .sort((a: any, b: any) => sessionActivityTs(b) - sessionActivityTs(a));
+        const scrollTop = chatSectionHost.scrollTop;
+        chatSectionHost.innerHTML = '';
+        const region = document.createElement('section');
+        region.className = 'ai-session-section';
+        region.dataset.aiSessionSection = 'chats';
+        const head = document.createElement('div');
+        head.className = 'ai-session-section-head';
+        const body = document.createElement('div');
+        body.className = 'ai-session-section-body';
+        body.id = 'ai-chat-section-body';
+        body.hidden = chatSectionFolded;
+        const toggle = Button({label: '聊天', icon: 'chevron-right', iconSize: 12, appearance: 'plain',
+            className: 'ai-session-section-toggle', onClick: () => {
+                chatSectionFolded = !chatSectionFolded;
+                kvSet(SESSION_SECTION_FOLD_PREFIX + 'chats', chatSectionFolded ? '1' : '0');
+                renderChatSection();
+            }});
+        toggle.id = body.id + '-title';
+        toggle.dataset.aiListFocus = 'section:chats';
+        toggle.setAttribute('aria-expanded', String(!chatSectionFolded));
+        toggle.setAttribute('aria-controls', body.id);
+        region.setAttribute('aria-labelledby', toggle.id);
+        head.appendChild(toggle);
+        const actions = document.createElement('span');
+        actions.className = 'ai-session-workspace-head-actions';
+        const add = IconButton({icon: 'plus', iconSize: 12, accessibleName: '新建聊天',
+            appearance: 'plain', className: 'ai-session-group-action'});
+        add.dataset.aiListFocus = 'chats:new';
+        add.addEventListener('click', (e) => { e.stopPropagation(); ensureOpen(); newChatSession(); });
+        actions.appendChild(add);
+        head.appendChild(actions);
+        region.append(head, body);
+        chatSectionHost.appendChild(region);
+        if (!chatSectionFolded) {
+            if (!active.length && !archivedChats.length) {
+                body.appendChild(renderEmptyState({icon: 'tray', title: '还没有聊天',
+                    action: {label: '新建聊天', onClick: () => { ensureOpen(); newChatSession(); }}}));
+            }
+            for (const session of active) renderChatItem(body, session, false, current);
+            if (archivedChats.length) {
+                const archToggle = Button({label: '已归档 ' + archivedChats.length,
+                    icon: chatArchivedOpen ? 'chevron-down' : 'chevron-right', iconSize: 12, appearance: 'plain',
+                    className: 'ai-session-section-toggle ai-chat-archive-toggle', onClick: () => {
+                        chatArchivedOpen = !chatArchivedOpen;
+                        renderChatSection();
+                    }});
+                archToggle.dataset.aiListFocus = 'section:chats-archive';
+                archToggle.setAttribute('aria-expanded', String(chatArchivedOpen));
+                body.appendChild(archToggle);
+                if (chatArchivedOpen) for (const session of archivedChats) renderChatItem(body, session, true, current);
+            }
+        }
+        chatSectionHost.scrollTop = scrollTop;
+    }
+
+    // 聊天条目：复用会话条目的样式类与事件委托协议（点击 / 右键 / 停止由容器级委托按 dataset.aiSessionId 处理）。
+    function renderChatItem(host: HTMLElement, session: any, archived: boolean, current: any) {
+        const item = document.createElement('div');
+        item.className = 'ai-session-item' + (current && current.id === session.id ? ' active' : '') + (archived ? ' archived' : '');
+        item.style.setProperty('--ai-session-indent', SESSION_INDENT_SECTION + 'px');
+        item.dataset.aiSessionId = session.id;
+        item.dataset.aiListSection = 'chat';
+        const main = document.createElement('div');
+        main.className = 'ai-session-main';
+        const titleRow = document.createElement('div');
+        titleRow.className = 'ai-session-title-row';
+        const title = Button({label: String(session.title || '').trim() || '新会话', appearance: 'plain', className: 'ai-session-title ai-session-open'});
+        title.dataset.aiListFocus = 'open';
+        if (current && current.id === session.id) title.setAttribute('aria-current', 'true');
+        titleRow.appendChild(title);
+        if (session.pinned && !archived) {
+            const pin = document.createElement('span');
+            pin.className = 'ai-session-pin';
+            pin.innerHTML = iconSvg('pin', 12);
+            titleRow.appendChild(pin);
+        }
+        const meta = document.createElement('div');
+        meta.className = 'ai-session-meta';
+        meta.textContent = sessionMetaText(messageCountOf(session), archived, aiFormatSessionTime(sessionActivityTs(session) || 0));
+        main.append(titleRow, meta);
+        const side = document.createElement('div');
+        side.className = 'ai-session-side';
+        const statusKind = sessionEntryStatus(session, archived);
+        if (statusKind) side.appendChild(incremental.buildStatusBadge(statusKind));
+        const more = IconButton({icon: 'more', accessibleName: '会话操作', appearance: 'plain', className: 'ai-session-more'});
+        more.dataset.aiListFocus = 'more';
+        more.setAttribute('aria-haspopup', 'true');
+        side.appendChild(more);
+        item.appendChild(main);
+        if (statusKind === 'running' || statusKind === 'pending') item.appendChild(incremental.buildStopButton());
+        item.appendChild(side);
+        host.appendChild(item);
+    }
+
     function showSessionMenu(session: any, x: any, y: any, anchor?: HTMLElement) {
         if (!showContextMenu) return;
         const actions = {
@@ -1423,7 +1543,9 @@ export function createAISessionList(ctx: AISessionListDeps) {
         showContextMenu(items, x, y, {anchor, focusFirst: true});
     }
     // 事件委托只挂一次（节点会被重建/复用，逐节点监听会捕获废弃的会话实例）。
-    bindListEvents();
+    bindListEvents(sessionListEl);
+    // 聊天段容器缺失（浮窗 / 测试夹具）时跳过：否则无参数回落会把同一会话列表绑两次（一次点击切两次）。
+    if (chatSectionHost) bindListEvents(chatSectionHost);
     workspaceMenuHost.onWorkspaceProfilesChanged?.(renderSessionList);
     return {
         renderProfileSelect,

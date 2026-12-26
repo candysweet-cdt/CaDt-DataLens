@@ -186,6 +186,13 @@ export function isNoWorkspaceSession(session?: any) {
     return !!(session && session.noWorkspace === true);
 }
 
+// 聊天模式会话（侧栏「聊天」段新建的会话）：与会话沙盒是两件事——聊天会话默认是会话沙盒
+// （noWorkspace=true），但旧「新建会话沙盒」建的沙盒会话是 work 模式。列表归属与提示词注入
+// 一律按本谓词判定，判「是不是聊天」绝不能用 isNoWorkspaceSession 代替。
+export function isChatSession(session?: any) {
+    return !!(session && session.mode === 'chat');
+}
+
 // 本工作区里最近更新的会话；没有返回 null。keyOf 把会话映射成归一化工作区 key。
 export function pickWorkspaceSession(list?: any, ownKey?: any, keyOf?: any, excludeId?: any) {
     if (!ownKey) return null;
