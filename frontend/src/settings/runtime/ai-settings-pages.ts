@@ -18,6 +18,7 @@ import {CATALOG_URL_DEFAULT, CATALOG_URL_GITHUB, catalogSummaryFromText} from '.
 import {createStandaloneAIPageStore} from './ai-settings-standalone.ts';
 import {createAIAccountEditor} from './ai-account-editor.ts';
 import {createAIModelListView} from './ai-model-list.ts';
+import {mountKeyPairRecorder, refreshKeyPairRecorder} from '../../core/ui/public.ts';
 
 type BackendLike = {
     AIConfigRead?: () => Promise<unknown> | unknown;
@@ -126,6 +127,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
     let rulesReadSeq = 0;
     let classifierSeq = 0;
     let pendingOwnerAction = '';
+    let disposeHistoryKeyControls: (() => void) | null = null;
     let flashToast: (message: string, isError?: boolean) => void = deps.flash;
 
     const view = () => store.getPageConfig();
@@ -185,6 +187,24 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             (view() as any)[field] = el.value;
             saveConfig(message);
         });
+    }
+
+    // 历史召回开关用 createSwitch 动态生成（避免 index.html 原生 input 触发 UI 守卫），幂等。
+    function ensureHistorySwitch(): void {
+        const host = document.getElementById('ai-opt-history-recall-host');
+        if (host && !host.querySelector('input')) {
+            const sw = createSwitch({id: 'ai-opt-history-recall'});
+            host.appendChild(sw.element);
+        }
+    }
+
+    // 工具并行与熔断总开关同样动态生成（静态 index.html 的 set-switch 会触发 UI 守卫），幂等。
+    function ensureToolExecSwitch(): void {
+        const host = document.getElementById('ai-opt-tool-exec-host');
+        if (host && !host.querySelector('input')) {
+            const sw = createSwitch({id: 'ai-opt-tool-exec-enabled'});
+            host.appendChild(sw.element);
+        }
     }
 
     function bindSettingCheck(id: string, key: string, invert = false) {
@@ -442,7 +462,13 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         setCheck('ai-opt-auto-title-refresh', v.autoTitleRefresh);
         setCheck('ai-opt-suggest-next', v.suggestNext);
         setCheck('ai-opt-log-enabled', v.logEnabled);
+        ensureToolExecSwitch();
+        setCheck('ai-opt-tool-exec-enabled', v.toolExecEnabled !== false);
         setSelect('ai-opt-tool-failure-max', String(v.toolFailureMax));
+        // 工具并行与熔断总开关关闭时，下方分项禁用（值保留）。
+        const toolExecEnabled = v.toolExecEnabled !== false;
+        const failureSelect = byId<HTMLSelectElement>('ai-opt-tool-failure-max');
+        if (failureSelect) failureSelect.disabled = !toolExecEnabled;
         setValue('ai-opt-subagent-max', String(v.subAgentMax));
         setValue('ai-opt-subagent-depth', String(v.subAgentMaxDepth));
         setValue('ai-opt-subagent-rounds', String(v.subAgentRounds));
@@ -481,6 +507,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
                 input = created.control;
             }
             input.value = String(val);
+            input.disabled = !toolExecEnabled;
         }
         if (s) {
             const setSettingCheck = (id: string, key: string, fallback: boolean) => {
@@ -497,6 +524,9 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             setSettingCheck('ai-opt-inline-widgets', 'aiInlineWidgets', true);
             setSettingCheck('ai-opt-context-slim', 'aiContextSlim', true);
             setSettingCheck('ai-opt-cognition', 'aiCognition', false);
+            ensureHistorySwitch();
+            setSettingCheck('ai-opt-history-recall', 'aiComposerHistory', true);
+            refreshKeyPairRecorder(byId('ai-opt-history-keys-host'));
             setSettingCheck('ai-opt-auto-collapse-editor', 'aiAutoCollapseEditor', false);
             setSettingCheck('ai-opt-expand-editor-on-tab', 'editorExpandOnNewTab', true);
             const chain = byId<HTMLSelectElement>('ai-opt-tool-chain-style');
@@ -1309,6 +1339,8 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         bindConfigCheck('ai-opt-auto-title-refresh', 'autoTitleRefresh');
         bindConfigCheck('ai-opt-suggest-next', 'suggestNext');
         bindConfigCheck('ai-opt-log-enabled', 'logEnabled');
+        ensureToolExecSwitch();
+        bindConfigCheck('ai-opt-tool-exec-enabled', 'toolExecEnabled');
         bindConfigSelect('ai-opt-tool-failure-max', 'toolFailureMax');
         bindConfigInput('ai-opt-subagent-max', 'subAgentMax');
         bindConfigInput('ai-opt-subagent-depth', 'subAgentMaxDepth');
@@ -1340,6 +1372,29 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         bindSettingCheck('ai-opt-context-slim', 'aiContextSlim');
         bindSettingCheck('ai-opt-cognition', 'aiCognition');
         bindSettingSelect('ai-opt-sendkey', 'aiSendKey');
+        ensureHistorySwitch();
+        bindSettingCheck('ai-opt-history-recall', 'aiComposerHistory');
+        disposeHistoryKeyControls = mountKeyPairRecorder({
+            host: document.getElementById('ai-opt-history-keys-host'),
+            labels: {prev: '上一条', next: '下一条'},
+            defaults: {prev: 'ArrowUp', next: 'ArrowDown'},
+            resetAllLabel: '恢复默认 ↑↓',
+            read: () => {
+                const s = (settings() || {}) as Record<string, unknown>;
+                return {
+                    prev: typeof s.aiComposerHistoryPrevKey === 'string' ? s.aiComposerHistoryPrevKey : 'ArrowUp',
+                    next: typeof s.aiComposerHistoryNextKey === 'string' ? s.aiComposerHistoryNextKey : 'ArrowDown',
+                };
+            },
+            write: (patch) => {
+                const s = (settings() || null) as Record<string, unknown> | null;
+                if (!s) return;
+                if (patch.prev !== undefined) s.aiComposerHistoryPrevKey = patch.prev;
+                if (patch.next !== undefined) s.aiComposerHistoryNextKey = patch.next;
+                if (deps.applySettings) deps.applySettings();
+            },
+            notify: (msg) => flash(msg, true),
+        }).dispose;
         bindSettingCheck('ai-opt-auto-collapse-editor', 'aiAutoCollapseEditor');
         bindSettingCheck('ai-opt-expand-editor-on-tab', 'editorExpandOnNewTab');
         const fontRange = byId<HTMLInputElement>('ai-opt-chatfont');
@@ -1545,6 +1600,10 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         dispose: () => {
             disposed = true;
             clearTimeout(personaTimer);
+            if (disposeHistoryKeyControls) {
+                disposeHistoryKeyControls();
+                disposeHistoryKeyControls = null;
+            }
         },
         store: () => store,
     };

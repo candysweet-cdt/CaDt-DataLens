@@ -66,6 +66,8 @@ type HostDeps = {
     isMaximised?(): Promise<boolean>;
     /** 状态栏提示的可见出口：设置窗里 #app 被整体隐藏，flash 只写状态栏，用户看不到。 */
     toast?(text: string, isError: boolean): void;
+    /** 首屏/导航路由已渲染并画完一帧后通知原生窗显示（首开与复用隐藏窗共用）。 */
+    reveal?(): void | Promise<void>;
 };
 export async function startStandaloneSettings(d: HostDeps): Promise<void> {
     document.body.classList.add('settings-window');
@@ -185,6 +187,16 @@ export async function startStandaloneSettings(d: HostDeps): Promise<void> {
         else d.open(pane);
         document.documentElement.classList.remove('app-booting');
         if (!target) dlg?.focus({preventScroll:true});
+        // 让浏览器先把刚渲染的设置页画进一帧，再叫原生窗 Show——否则 Show 拿到的还是旧合成帧。
+        await new Promise<void>(resolve => {
+            if (typeof globalThis.requestAnimationFrame === 'function') {
+                globalThis.requestAnimationFrame(() => globalThis.setTimeout(resolve, 0));
+            } else {
+                globalThis.setTimeout(resolve, 0);
+            }
+        });
+        if (own !== epoch) return; // 等帧期间又有更新的导航，交给最新那次去显示
+        try { await d.reveal?.(); } catch (error) { console.warn('显示设置窗口失败', error); }
     };
     // Subscribe before consuming the snapshot. A request arriving mid-boot cannot be lost.
     d.onNavigate(() => { void navigate().catch(error => console.warn('切换设置页失败', error)); });

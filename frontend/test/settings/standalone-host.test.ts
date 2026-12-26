@@ -355,3 +355,83 @@ test('directory waits for one activation; global pages do not depend on local wo
     await scoped;
     assert.deepEqual(egress, ['9/claim', '9/mounted', '10/claim', '10/failed']);
 });
+
+test('独立设置窗导航渲染完画完一帧后才触发 reveal，旧请求不触发', async t => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, 'document', original);
+        else Reflect.deleteProperty(globalThis, 'document');
+    });
+    const calls: string[] = [];
+    Object.defineProperty(globalThis, 'document', {configurable: true, value: {
+        body: {classList: {add() {}}},
+        documentElement: {classList: {remove: (v: string) => calls.push('remove ' + v)}},
+        querySelector: () => null,
+        querySelectorAll: () => [{dataset: {pane: 'models'}}],
+        getElementById: () => null,
+    }});
+    await startStandaloneSettings({
+        onNavigate: () => {}, getRoute: async () => ({workspace: '', pane: 'models'}),
+        workspace: () => {}, apply: () => calls.push('apply'),
+        open: (pane: string) => calls.push('open ' + pane), locate: () => {},
+        minimize() {}, maximize() {},
+        reveal: () => { calls.push('reveal'); },
+    });
+    assert.deepEqual(calls, ['apply', 'open models', 'remove app-booting', 'reveal']);
+});
+
+test('设置窗 closeDialogs 保留可见界面直到原生窗隐藏，普通弹层仍隐藏 DOM', async t => {
+    const {createSettingsDialogs} = await import('../../src/settings/runtime/settings-dialogs.ts');
+    const makeEl = () => {
+        const classes = new Set<string>();
+        const styles = new Map<string, string>();
+        const el: any = {
+            dataset: {}, style: {
+                getPropertyValue: (k: string) => styles.get(k) || '',
+                setProperty: (k: string, v: string) => { styles.set(k, v); },
+                removeProperty: (k: string) => { styles.delete(k); },
+            },
+            classList: {
+                add: (...cs: string[]) => cs.forEach(c => classes.add(c)),
+                remove: (...cs: string[]) => cs.forEach(c => classes.delete(c)),
+                contains: (c: string) => classes.has(c),
+            },
+            addEventListener() {}, append() {}, appendChild() {},
+        };
+        return el;
+    };
+    const ids = ['mask', 'settings', 'confirm', 'closeConfirm', 'conflict', 'runDirty', 'runConfirm',
+        'name', 'goto', 'props', 'update', 'writing', 'writingName'];
+    const els: Record<string, any> = {};
+    for (const id of ids) { els[id] = makeEl(); els[id].classList.add('hidden'); }
+    for (const id of ['conflictText', 'conflictReload', 'conflictOverwrite', 'conflictCancel', 'nameError', 'nameOk', 'nameInput', 'nameLabel', 'nameTitle']) els[id] = makeEl();
+    els.nameInput.value = '';
+    els.nameOk.disabled = false;
+    const cancelBtn = makeEl();
+
+    const runCase = async (settingsWindow: boolean) => {
+        const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+        t.after(() => {
+            if (original) Object.defineProperty(globalThis, 'document', original);
+            else Reflect.deleteProperty(globalThis, 'document');
+        });
+        for (const id of ids) { els[id].classList.remove('hidden'); }
+        els.mask.classList.remove('hidden');
+        let closedCount = 0;
+        const bodyClasses = new Set<string>(settingsWindow ? ['settings-window'] : []);
+        Object.defineProperty(globalThis, 'document', {configurable: true, value: {
+            body: {classList: {contains: (c: string) => bodyClasses.has(c)}},
+            getElementById: (id: string) => id === 'btn-name-cancel' ? cancelBtn : null,
+            createElement: () => makeEl(),
+        }});
+        const mod = createSettingsDialogs({
+            elsDialogs: els as any, openSettings: () => {}, onClosed: () => { closedCount++; },
+        });
+        mod.openDialogEl(els.settings);
+        assert.equal(els.mask.classList.contains('hidden'), false);
+        mod.closeDialogs();
+        return {maskHidden: els.mask.classList.contains('hidden'), settingsHidden: els.settings.classList.contains('hidden'), closedCount};
+    };
+    assert.deepEqual(await runCase(true), {maskHidden: false, settingsHidden: false, closedCount: 1});
+    assert.deepEqual(await runCase(false), {maskHidden: true, settingsHidden: true, closedCount: 1});
+});

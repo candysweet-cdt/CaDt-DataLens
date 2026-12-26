@@ -2310,10 +2310,8 @@ fieldset.set-control { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
 }
 .settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)):hover:not(:disabled, :focus-visible),
 .settings-content textarea:hover:not(:disabled, :focus-visible) { border-color: color-mix(in srgb, var(--ctl-line) 50%, var(--muted)); }
-.settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)):focus {
-    border-color: var(--accent);
-    background-color: color-mix(in srgb, var(--accent) 7%, var(--panel2));
-}
+/* 与 .dlg-input / .mcfg-input 同口径：聚焦保持常态底色 + 焦点环，不叠主题色 */
+.settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)):focus,
 .settings-content textarea:focus {
     border-color: var(--accent);
     background-color: var(--panel2);
@@ -2561,3 +2559,26 @@ body.settings-window .settings-local-hint { display:block; color:var(--muted); m
 .ghk-footer { padding: 8px 0 12px; min-height: 0; }
 .ghk-footer .set-main { display: flex; justify-content: flex-end; }
 
+
+/* ===== 应用页面：工具诊断（.td- 前缀）===== */
+.td-toolbar { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; flex-wrap: wrap; }
+.td-toolbar .opt-select { flex: 0 0 auto; max-width: 180px; }
+.td-guard { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; }
+.td-guard-title { font-size: var(--fs-12); font-weight: 600; color: var(--text); margin-bottom: 2px; }
+.td-guard-row { font-size: var(--fs-12); color: var(--muted); font-variant-numeric: tabular-nums; }
+.td-list { display: flex; flex-direction: column; gap: 4px; }
+.td-row { border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); }
+.td-row-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; min-width: 0; }
+.td-row-title { font-size: var(--fs-13); font-weight: 600; color: var(--text); white-space: nowrap; }
+.td-row-sub { font-size: var(--fs-11); color: var(--muted); margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.td-toggle { flex: none; }
+.td-detail { border-top: 1px solid var(--border); padding: 6px 8px 8px; display: flex; flex-direction: column; gap: 4px; }
+.td-detail-line { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.td-detail-label { flex: 0 0 72px; font-size: var(--fs-11); color: var(--muted); }
+.td-detail-value { flex: 1 1 auto; min-width: 0; margin: 0; font-size: var(--fs-12); color: var(--text); white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
+.td-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+
+/* 设置 → 截图：热键与文字识别两行是「回显 + 跳转」，回显的组合键与「来源/工具」是原样字符串，用等宽字体。 */
+.capture-hotkey-accel,
+.capture-ocr-name { margin-right: var(--sp-2); font-family: var(--font-mono); font-size: var(--fs-12); color: var(--text); white-space: nowrap; }
+#capture-save-dir-host .fc-path { width: min(420px, 56vw); }

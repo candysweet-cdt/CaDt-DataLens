@@ -11,13 +11,14 @@ package main
 // 可能是另一个工作区），按名字存会让位置在重启后错位。
 
 import (
-	"datalens/internal/windowreg"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"datalens/internal/windowgeom"
+	"datalens/internal/windowreg"
 )
 
 type windowGeometryManager struct {
@@ -94,7 +95,11 @@ func (g *windowGeometryManager) initialGeometry(reg *windowreg.Registry[*applica
 }
 
 // capture 把当前窗口几何写进内存并安排落盘；最小化/全屏/最大化时保留还原矩形。
-func (g *windowGeometryManager) capture(st *windowState) {
+//
+// maximisedHint 来自权威的状态事件（WindowMaximise / WindowUnMaximise / WindowRestore），
+// 非 nil 时直接采用，不再用延迟回调时的 w.IsMaximised() 反推：Wails 的 WindowDidMove
+// 经 50ms 防抖才发，回调时刻的最大化态可能已经和事件时刻相反（见 installGeometryHooks）。
+func (g *windowGeometryManager) capture(st *windowState, maximisedHint *bool, source string) {
 	if st == nil {
 		return
 	}
@@ -119,8 +124,12 @@ func (g *windowGeometryManager) capture(st *windowState) {
 		return
 	}
 
+	maximised := w.IsMaximised()
+	if maximisedHint != nil {
+		maximised = *maximisedHint
+	}
 	var r windowgeom.Rect
-	if w.IsMaximised() {
+	if maximised {
 		// 最大化时的 Position/Size 是屏幕尺寸，不能当还原矩形；只置标记。
 		prev, ok := g.state.Get(key)
 		if !ok || !prev.Valid() {
@@ -144,6 +153,11 @@ func (g *windowGeometryManager) capture(st *windowState) {
 		}
 		r = windowgeom.Rect{X: x, Y: y, Width: width, Height: height}
 	}
+	prev, hadPrev := g.state.Get(key)
+	if !hadPrev || prev.Maximised != r.Maximised {
+		writeAppLog("info", "窗口几何状态：%s maximised %v→%v（来源=%s，%d,%d %dx%d）",
+			key, hadPrev && prev.Maximised, r.Maximised, source, r.X, r.Y, r.Width, r.Height)
+	}
 	g.state.Put(key, r)
 }
 
@@ -153,18 +167,63 @@ func (g *windowGeometryManager) flush() {
 	}
 }
 
+// geometryStateGrace 是权威状态事件之后的静默期：Wails 的 WindowDidMove 把
+// WM_MOVE 防抖 50ms 后才发出，回调可能跨过一次最大化/还原切换。静默期内忽略
+// 滞后的 move/resize 采集，避免把过时的 maximised 标记写进 window-state.json。
+const geometryStateGrace = 150 * time.Millisecond
+
+type geometryHookGuard struct {
+	mu             sync.Mutex
+	lastStateEvent time.Time
+}
+
+func (h *geometryHookGuard) markStateEvent() {
+	h.markStateEventAt(time.Now())
+}
+
+func (h *geometryHookGuard) markStateEventAt(now time.Time) {
+	h.mu.Lock()
+	h.lastStateEvent = now
+	h.mu.Unlock()
+}
+
+func (h *geometryHookGuard) inStateGrace(now time.Time) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return !h.lastStateEvent.IsZero() && now.Sub(h.lastStateEvent) < geometryStateGrace
+}
+
 // installGeometryHooks 给窗口挂几何采集钩子。v3 在 Windows 上发的是
-// events.Windows.*（WindowDidMove 自带 50ms 防抖），最大化/还原也采集一次，
-// 保证「最大化后关窗」能记住还原矩形。
+// events.Windows.*（WindowDidMove 自带 50ms 防抖）：
+//   - 最大化/还原状态只认状态事件（WindowMaximise / WindowUnMaximise / WindowRestore）
+//     在事件当下给出的权威值，不让防抖后的 move/resize 反推；
+//   - 原生还原（Win+↓ / 拖离顶边 / 贴靠还原）走 WM_SIZE(SIZE_RESTORED) →
+//     WindowRestore，不经过 WindowUnMaximise，漏挂会让 maximised=true 粘住，
+//     下次启动就按最大化还原、无边框自绘标题栏贴死屏幕上沿。
 func installGeometryHooks(reg *windowreg.Registry[*application.WebviewWindow], g *windowGeometryManager, win *application.WebviewWindow, st *windowState) {
 	if win == nil || st == nil {
 		return
 	}
-	capture := func(_ *application.WindowEvent) { g.capture(st) }
-	win.RegisterHook(events.Windows.WindowDidMove, capture)
-	win.RegisterHook(events.Windows.WindowDidResize, capture)
-	win.RegisterHook(events.Windows.WindowMaximise, capture)
-	win.RegisterHook(events.Windows.WindowUnMaximise, capture)
+	guard := &geometryHookGuard{}
+	stateHook := func(source string, maximised bool) func(*application.WindowEvent) {
+		return func(_ *application.WindowEvent) {
+			guard.markStateEvent()
+			g.capture(st, &maximised, source)
+		}
+	}
+	geometryHook := func(source string) func(*application.WindowEvent) {
+		return func(_ *application.WindowEvent) {
+			if guard.inStateGrace(time.Now()) {
+				return
+			}
+			g.capture(st, nil, source)
+		}
+	}
+	win.RegisterHook(events.Windows.WindowDidMove, geometryHook("move"))
+	win.RegisterHook(events.Windows.WindowDidResize, geometryHook("resize"))
+	win.RegisterHook(events.Windows.WindowMaximise, stateHook("maximise", true))
+	win.RegisterHook(events.Windows.WindowUnMaximise, stateHook("unmaximise", false))
+	win.RegisterHook(events.Windows.WindowRestore, stateHook("restore", false))
 }
 
 // ---- 显示器布局看护（拔屏 / 改分辨率的运行期收敛） ----
@@ -218,7 +277,7 @@ func (a *App) reclampVisibleWindows() {
 			continue
 		}
 		// 截图遮罩按物理像素贴屏（SetPhysicalBounds），不走 DIP 收敛；每轮截图都会重新贴。
-		if st.Startup().Mode == windowreg.ModeCapture {
+		if isDesktopOverlay(st) {
 			continue
 		}
 		x, y := w.Position()

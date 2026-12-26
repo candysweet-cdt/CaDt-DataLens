@@ -76,7 +76,7 @@ function mountEnvEditorControls() {
         const input = createInput({
             className: 'ai-settings-input', type: 'text',
             spellcheck: false, autocomplete: 'off', placeholder: 'MY_API_KEY',
-            tabFillPlaceholder: false, attrs: {'aria-label': '变量名称'},
+            attrs: {'aria-label': '变量名称'},
             onInput: () => {
                 const warn = document.getElementById('env-opt-name-warn');
                 if (warn) warn.classList.toggle('hidden', input.control.value.trim().toUpperCase() !== 'PATH');
@@ -90,7 +90,7 @@ function mountEnvEditorControls() {
         const input = createInput({
             className: 'ai-settings-input', type: 'text',
             spellcheck: false, autocomplete: 'off', placeholder: '这个变量是什么、用在哪里（AI 可见）',
-            tabFillPlaceholder: false, attrs: {'aria-label': '变量描述'},
+            attrs: {'aria-label': '变量描述'},
         });
         descSlot.replaceChildren(input.element);
         envDescCtl = input.control;
@@ -100,7 +100,7 @@ function mountEnvEditorControls() {
         const input = createInput({
             className: 'ai-settings-input', type: 'password',
             spellcheck: false, autocomplete: 'off', placeholder: '仅保存在本机，不进入 AI 对话',
-            tabFillPlaceholder: false, attrs: {'aria-label': '变量值'},
+            attrs: {'aria-label': '变量值'},
         });
         valueSlot.replaceChildren(input.element);
         envValueCtl = input.control;

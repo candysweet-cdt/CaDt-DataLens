@@ -2,6 +2,7 @@
 // 从 settings-ui.js 拆出；elsDialogs 与 openSettings 由宿主经 deps 注入。
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {createInput} from '../../core/ui/public.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 
 // 对话框族静态元素表（index.html 静态节点；工厂创建时即挂监听的键必然存在，非空注解）。
 type SettingsDialogsEls = {
@@ -148,6 +149,14 @@ function closeDialogs() {
     if (aiPanel && typeof aiPanel.closeModelEditor === 'function') {
         try { aiPanel.closeModelEditor(false); } catch (e) {}
     }
+    if (typeof document !== 'undefined' && document.body?.classList?.contains('settings-window')) {
+        // 独立设置窗：原生隐藏由 WindowClose → Go WindowClosing → w.Hide() 完成。
+        // 若先把 mask / dlg-settings 藏起来，到原生 Hide 生效之间的 IPC + geom.flush + 等锁期间
+        // 窗口只剩一个裸 body（用户看到的「关闭先闪一块空面板」）；而且关窗若被审查拦截或中止，
+        // 窗口恢复可见时也只剩空壳。这里保留最后一帧完整界面与弹层栈原样在屏，只发关窗请求。
+        if (wasOpen && deps.onClosed) deps.onClosed();
+        return;
+    }
     deps.elsDialogs.mask.classList.add('hidden');
     deps.elsDialogs.settings.classList.add('hidden');
     deps.elsDialogs.confirm.classList.add('hidden');
@@ -229,6 +238,7 @@ function ensureNameFieldsBox(): HTMLElement {
     box.className = 'dlg-name-fields hidden';
     // Enter 提交 / Esc 关闭：与静态输入框同一套语义（就地处理，不冒泡到弹层栈的全局 Esc）
     box.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (isComposingKey(e)) return;
         if (e.key === 'Enter') {
             e.preventDefault();
             submitNameDialog();
@@ -337,6 +347,7 @@ async function submitNameDialog() {
 deps.elsDialogs.nameOk.addEventListener('click', submitNameDialog);
 ( (document.getElementById('btn-name-cancel')) as (HTMLElement)).addEventListener('click', closeTopDialog);
 deps.elsDialogs.nameInput.addEventListener('keydown', (e) => {
+    if (isComposingKey(e)) return; // 输入法选词 Enter / 取消 Esc 不触发提交或关窗
     // 多行模式（偏好正文）：Enter 换行不提交，Ctrl+Enter 才提交。
     if (nameMultiline) {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {

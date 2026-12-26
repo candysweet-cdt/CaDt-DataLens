@@ -473,6 +473,7 @@ async function boot() {
         apply: () => settingsUI.applySettings(),
         open: (pane: string) => settingsUI.openSettings(pane),
         locate: (pane: string, row: HTMLElement) => settingsUI.openSettingsAtRow(pane, row),
+        reveal: () => backend.SettingsWindowFirstPaint(),
         minimize: () => rt?.WindowMinimise?.(),
         maximize: () => rt?.WindowToggleMaximise?.(),
         isMaximised: () => rt?.WindowIsMaximised?.() ?? Promise.resolve(false),

@@ -32,11 +32,11 @@ func RestoreKey(mode, name string, modeCount int) (key string, cascade int) {
 	case "terminal":
 		// 终端窗口数量不定：都从 "terminal" 槽位级联，避免叠在一起。
 		return "terminal", extra(modeCount)
-	case "memo", "monitor", "diff", "light", "preview":
-		// 辅助窗（便签/监控/对比/轻量查看/实时预览）：数量不定，同形态槽位级联。
+	case "memo", "monitor", "diff", "light", "preview", "ocr":
+		// 辅助窗（便签/监控/对比/轻量查看/实时预览/文字识别结果）：数量不定，同形态槽位级联。
 		return mode, extra(modeCount)
-	case "capture":
-		// 截图遮罩按显示器原生贴屏，没有「上次的位置」可记；不登记的话 default 分支会把它
+	case "capture", "pin":
+		// 截图遮罩按显示器原生贴屏、贴图按图像的物理像素贴屏，没有「上次的位置」可记；不登记的话 default 分支会把它们
 		// 当成主窗口——按主窗口存档的位置恢复、关闭时再覆写主窗口的几何。
 		return "", 0
 	default:
@@ -63,9 +63,9 @@ func PersistKey(mode, name string, isPrimary bool) string {
 	case "terminal":
 		// 终端窗口数量不定，全部写同一个槽位（最后一次移动的窗口生效）。
 		return "terminal"
-	case "memo", "monitor", "diff", "light", "preview":
+	case "memo", "monitor", "diff", "light", "preview", "ocr":
 		return mode
-	case "capture":
+	case "capture", "pin":
 		return ""
 	default:
 		if isPrimary {

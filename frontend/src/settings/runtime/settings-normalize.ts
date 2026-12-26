@@ -187,6 +187,16 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     // AI 面板停靠侧（dock 分屏模式下与内容区互换左右）
     s.aiPanelSide = s.aiPanelSide === 'left' ? 'left' : 'right';
     s.aiSendKey = s.aiSendKey === 'ctrl-enter' ? 'ctrl-enter' : 'enter';
+    // composer 历史输入召回键位（自包含归一，不跨区 import ai 域；精确按键合法性由消费侧 normalizeHistoryCombo 再校）
+    s.aiComposerHistory = s.aiComposerHistory !== false;
+    const hkPrev = typeof s.aiComposerHistoryPrevKey === 'string' ? s.aiComposerHistoryPrevKey.trim() : 'ArrowUp';
+    let hkNext = typeof s.aiComposerHistoryNextKey === 'string' ? s.aiComposerHistoryNextKey.trim() : 'ArrowDown';
+    if (hkNext && hkNext === hkPrev) {
+        hkNext = 'ArrowDown';
+        if (hkNext === hkPrev) hkNext = '';
+    }
+    s.aiComposerHistoryPrevKey = hkPrev;
+    s.aiComposerHistoryNextKey = hkNext;
     // 长文本粘贴模式（两档，非法值含存量 collapse 回落 attachment）
     s.aiLongPaste = s.aiLongPaste === 'off' ? 'off' : 'attachment';
     // 出厂字号调整（编辑器 13 → 15、聊天 13 → 14）：存量配置里仍停在旧出厂值的各跟一次，

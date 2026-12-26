@@ -6,7 +6,7 @@
 //
 // 持久化文件是应用数据目录下的 window-state.json：
 //
-//	{"version":1,"windows":{"main":{...},"float":{...},"debug":{...}}}
+//	{"version":3,"windows":{"main":{...},"float":{...},"debug":{...}}}
 //
 // key 是窗口角色而不是窗口名——额外主窗口（main-2/…）不单独持久化，由宿主
 // 按 main 的还原矩形级联，避免下次启动时窗口名与打开顺序对不上。
@@ -188,7 +188,11 @@ func overlap(a1, a2, b1, b2 int) int {
 
 // ---- 磁盘存储 ----
 
-const storeVersion = 1
+// storeVersion 3（2026-12-25）：设置窗默认尺寸两次上调（980×720 → 1120×780 → 1380×880），
+// 而旧默认首次显示时就被采集落盘（v1 里的 980 挡过 1120；v2 里的 1120 又挡住 1380），
+// 默认尺寸永远压不住已保存的记录。每次上调默认尺寸就把版本号 +1：读到旧版本时丢弃 settings
+// 条目一次（其余窗口的几何照常保留），让新默认生效；此后继续按用户实际调整记忆。
+const storeVersion = 3
 
 type fileData struct {
 	Version int             `json:"version"`
@@ -217,7 +221,11 @@ func Load(path string) *Store {
 	if json.Unmarshal(raw, &data) != nil {
 		return s
 	}
+	dropLegacySettings := data.Version < storeVersion
 	for key, r := range data.Windows {
+		if dropLegacySettings && key == "settings" {
+			continue
+		}
 		if key != "" && r.Valid() {
 			s.windows[key] = r
 		}

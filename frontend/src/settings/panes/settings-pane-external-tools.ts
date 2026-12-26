@@ -1069,7 +1069,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
                 flash('在「自有接口」点「新建接口」，再粘贴厂商的连接配置即可（可参考已有桥的 JSON 形状）');
             },
         });
-        const keyInput = createInput({placeholder: '密钥（可留空）', type: 'password', tabFillPlaceholder: false});
+        const keyInput = createInput({placeholder: '密钥（可留空）', type: 'password'});
         keyInput.control.classList.add('extcap-preset-key');
         const addBtn = button('接入', 'dlg-btn primary', async () => {
             const presetID = String(select.control.value || '');

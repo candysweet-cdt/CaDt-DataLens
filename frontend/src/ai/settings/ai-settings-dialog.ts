@@ -13,7 +13,8 @@ import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.ts';
 import {createAIPreferenceSettings} from '../../core/ai-settings/preference-pane.ts';
 import {relativeTime} from '../../core/humanize.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {createButton, createMultiSelect, createNumber, createSwitch, setSelectOptions} from '../../core/ui/public.ts';
+import {isComposingKey} from '../../core/keymap.ts';
+import {createButton, createMultiSelect, createNumber, createSwitch, refreshKeyPairRecorder, setSelectOptions} from '../../core/ui/public.ts';
 import {createAISettingsIO} from './ai-settings-io.ts';
 import {normalizePasteMode} from '../chat/ai-paste.ts';
 import {installChatDisplayBindings} from './ai-chat-display-bindings.ts';
@@ -289,6 +290,8 @@ export type AISettingsDialogDeps = {
         peek: (accountId: string) => any;
         /** 探测该账号的额度是否可用。 */
         testConfig: (...args: any[]) => any;
+        /** 强制重查某账号并写缓存（登录 / 保存后覆盖旧错误快照）。 */
+        queryAccountUsage: (...args: any[]) => any;
     };
 };
 
@@ -356,7 +359,17 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const open = ctx.open;
     const switchSession = ctx.switchSession;
     const sendAppMessage = ctx.sendAppMessage;
-    const activeProfile = ctx.activeProfile;
+    const windowActiveProfile = ctx.activeProfile;
+    // 模型账号编辑器打开时（modelEditorState 存在），设置页表单 / 字段绑定写的是「正在编辑的账号」，
+    // 不是窗口当前账号：openModelEditor 不再把窗口当前账号切到被编辑账号（那会触发跨窗口写盘，
+    // 别的窗口回写 activeProfileId 时编辑器会被重刷新成列表第一个账号）。modelMod 在构造期后段
+    // 才创建，这里用槽位晚绑定（构造期内的调用 editorTargetOf 还是 null，按窗口当前账号走）。
+    let editorOpenOf: (() => boolean) | null = null;
+    let editorTargetOf: (() => AISettingsProfile | null) | null = null;
+    function activeProfile(): AISettingsProfile | null {
+        if (editorOpenOf && editorOpenOf()) return editorTargetOf ? editorTargetOf() : null;
+        return windowActiveProfile();
+    }
     const appControlOn = ctx.appControlOn;
     const defaultModelEntry = ctx.defaultModelEntry;
     const defaultProfile = ctx.defaultProfile;
@@ -471,6 +484,23 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             if (!ctl) continue;
             ctl.setValue(clampToolParallelLimit(cfg[TOOL_PARALLEL_LIMIT_CONFIG_KEYS[tier]], tier));
         }
+        applyToolExecAvailability();
+    }
+    // 总开关关闭时下方分项禁用（值保留），重新开启恢复；熔断阈值下拉同步禁用。
+    function applyToolExecAvailability(): void {
+        const enabled = getConfig().toolExecEnabled !== false;
+        for (const tier of TOOL_PARALLEL_TIERS) {
+            const ctl = toolParallelControls[tier];
+            if (!ctl) continue;
+            ctl.control.disabled = !enabled;
+            if (enabled) {
+                // setValue 静默回填并重排 +/- 按钮禁用态（dec/inc 在极值处应禁用）。
+                ctl.setValue(clampToolParallelLimit(getConfig()[TOOL_PARALLEL_LIMIT_CONFIG_KEYS[tier]], tier));
+            } else if (typeof ctl.element.querySelectorAll === 'function') {
+                ctl.element.querySelectorAll('.fc-number-btn').forEach((btn: any) => { btn.disabled = true; });
+            }
+        }
+        if (opt.toolFailureMax) opt.toolFailureMax.disabled = !enabled;
     }
 
 // ===== 状态与表单禁用 =====
@@ -593,7 +623,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     // （workspaceContextPreview 同步产工作区组；injectionPreview 异步产其余三组）。
     // 无当前会话 / 宿主未注入预览函数 / 组装抛错时清空——预览是辅助信息，不该把设置页带崩；
     // 失败原因写进调试日志（logFrontend 可选注入），不弹提示打断用户。
-    // AGENTS.md 全文不进预览：占位块渲染成「文件路径（字符数）」链接行，点击在编辑区打开原文件。
+    // AGENTS.md：真实预览只回占位块并渲染成「文件路径（字符数）」链接行（点击打开原文件）；
+    // 示例预览直接给 <agents_md> 正文块，按纯文本渲染、不出链接。
     let injectPreviewSeq = 0;
     function renderInjectBlocks(node: any, blocks: any) {
         if (!node) return;
@@ -667,16 +698,20 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             if (seq !== injectPreviewSeq) return;
             if (opt.injectPreview && preview && typeof preview.workspace === 'string') {
                 opt.injectPreview.textContent = preview.workspace;
-                renderInjectSampleBadge(opt.injectPreviewSample, preview.workspaceSample === true);
+                renderInjectSampleBadge(opt.injectPreviewSample, preview.workspaceSample === true && !!preview.workspace);
             }
-            renderInjectBlocks(opt.injectPreviewProject, preview && preview.project);
-            renderInjectBlocks(opt.injectPreviewPersona, preview && preview.persona);
-            renderInjectBlocks(opt.injectPreviewEnv, preview && preview.env);
-            // 三张卡的「示例」徽标：跟随工作区组的示例标记（设置窗示例模式下四框同源）
+            const projectBlocks = preview && Array.isArray(preview.project) ? preview.project : [];
+            const personaBlocks = preview && Array.isArray(preview.persona) ? preview.persona : [];
+            const envBlocks = preview && Array.isArray(preview.env) ? preview.env : [];
+            renderInjectBlocks(opt.injectPreviewProject, projectBlocks);
+            renderInjectBlocks(opt.injectPreviewPersona, personaBlocks);
+            renderInjectBlocks(opt.injectPreviewEnv, envBlocks);
+            // 三张卡的「示例」徽标：跟随工作区组的示例标记（设置窗示例模式下四框同源），
+            // 但本卡开关全关、预览为空时不显示——预览框 :empty 已隐藏，只剩徽标悬空会误导。
             const sample = !!(preview && preview.workspaceSample === true);
-            renderInjectSampleBadge(opt.injectPreviewProjectSample, sample);
-            renderInjectSampleBadge(opt.injectPreviewPersonaSample, sample);
-            renderInjectSampleBadge(opt.injectPreviewEnvSample, sample);
+            renderInjectSampleBadge(opt.injectPreviewProjectSample, sample && projectBlocks.length > 0);
+            renderInjectSampleBadge(opt.injectPreviewPersonaSample, sample && personaBlocks.length > 0);
+            renderInjectSampleBadge(opt.injectPreviewEnvSample, sample && envBlocks.length > 0);
         }).catch((e: any) => {
             if (seq !== injectPreviewSeq) return;
             if (typeof ctx.logFrontend === 'function') {
@@ -988,6 +1023,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.toolChainStyle) opt.toolChainStyle.value = settings.aiToolChainStyle === 'quote' ? 'quote' : 'card';
         if (opt.showUsage) opt.showUsage.checked = settings.aiShowUsage === true;
         if (opt.sessionRail) opt.sessionRail.checked = settings.aiSessionRail !== false; // 默认开启
+        if (opt.historyRecall) opt.historyRecall.checked = settings.aiComposerHistory !== false;
+        refreshKeyPairRecorder(opt.historyKeysHost);
         if (opt.showQuotaPill) opt.showQuotaPill.checked = settings.aiShowQuotaPill === true;
         if (opt.turnMetaAll) opt.turnMetaAll.checked = settings.aiShowEveryTurnMeta === true;
         if (opt.contextSlim) opt.contextSlim.checked = settings.aiContextSlim !== false;
@@ -1024,6 +1061,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.notifySystem) opt.notifySystem.checked = getConfig().notifySystem === true;
         if (opt.notifyFinish) opt.notifyFinish.checked = getConfig().notifyFinish !== false;
         if (opt.retryMax) opt.retryMax.value = String(getConfig().retryMax);
+        if (opt.toolExecEnabled) opt.toolExecEnabled.checked = getConfig().toolExecEnabled !== false;
         if (opt.toolFailureMax) opt.toolFailureMax.value = String(resolveToolFailureMax(getConfig().toolFailureMax));
         if (opt.subAgentMax) opt.subAgentMax.value = String(getConfig().subAgentMax);
         if (opt.subAgentMaxDepth) opt.subAgentMaxDepth.value = String(getConfig().subAgentMaxDepth);
@@ -1458,8 +1496,27 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             ctx.ui.updateContextCount();
             setSettingsStatus('默认输出语言已更新（下一轮生效）', 'ok');
         });
+        // 历史召回开关由 createSwitch 动态挂载（避免 index.html 原生 input 触发 UI 守卫），句柄挂到 opt 供刷新读取。
+        if (opt.historyRecallHost && !opt.historyRecall) {
+            const sw = createSwitch({id: 'ai-opt-history-recall', checked: settings.aiComposerHistory !== false});
+            opt.historyRecallHost.appendChild(sw.element);
+            opt.historyRecall = sw.control;
+        }
         disposeDisplayBindings = installChatDisplayBindings({
-            controls: opt,
+            controls: {
+                ...opt,
+                historyKeys: {
+                    read: () => ({
+                        prev: typeof settings.aiComposerHistoryPrevKey === 'string' ? settings.aiComposerHistoryPrevKey : 'ArrowUp',
+                        next: typeof settings.aiComposerHistoryNextKey === 'string' ? settings.aiComposerHistoryNextKey : 'ArrowDown',
+                    }),
+                    write: (patch: {prev?: string; next?: string}) => {
+                        if (patch.prev !== undefined) settings.aiComposerHistoryPrevKey = patch.prev;
+                        if (patch.next !== undefined) settings.aiComposerHistoryNextKey = patch.next;
+                        saveSettings();
+                    },
+                },
+            },
             panel,
             save: (key, value) => {
                 settings[key] = value;
@@ -1604,6 +1661,14 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 ? '工具熔断：连续同类失败 ' + getConfig().toolFailureMax + ' 次即拦截'
                 : '工具熔断：已关闭', 'ok');
         });
+        if (opt.toolExecEnabled) opt.toolExecEnabled.addEventListener('change', () => {
+            getConfig().toolExecEnabled = !!opt.toolExecEnabled.checked;
+            saveAIConfig();
+            applyToolExecAvailability();
+            setSettingsStatus(getConfig().toolExecEnabled
+                ? '工具并行与熔断：已开启'
+                : '工具并行与熔断：已关闭（逐条串行、不熔断）', 'ok');
+        });
         if (opt.subAgentMax) opt.subAgentMax.addEventListener('change', () => {
             getConfig().subAgentMax = aiClampInt(opt.subAgentMax.value, 1, 20, 20);
             opt.subAgentMax.value = String(getConfig().subAgentMax);
@@ -1676,6 +1741,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             setSettingsStatus('响应空闲超时：' + (sec >= 60 ? (sec / 60) + ' 分钟' : sec + ' 秒'), 'ok');
         });
         ensureToolParallelControls();
+        applyToolExecAvailability();
         if (opt.openLogs) {
             // 目录条右端的图标按钮：沿用原静态 <button> 节点（UI 守卫按静态形态记账），
             // 在这里换成图标样式并补无障碍名——不新增静态按钮债。
@@ -1839,6 +1905,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.permissionAddBtn) opt.permissionAddBtn.addEventListener('click', addPermissionRuleFromForm);
         if (opt.permissionAddPattern) {
             opt.permissionAddPattern.addEventListener('keydown', (e: any) => {
+                if (isComposingKey(e)) return;
                 if (e.key === 'Enter') {
                     e.preventDefault();
                     addPermissionRuleFromForm();
@@ -2018,6 +2085,12 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         renderModelList: () => modelMod.renderModelList(),
         onUsageQuotaUpdated: ctx.onUsageQuotaUpdated,
         testUsageConfig: (profile, draft) => ctx.usageQuota().testConfig(profile, draft),
+        // 登录 / 保存后强制重查该账号额度快照（旧错误不能继续占着缓存）
+        refreshUsage: (profileId) => {
+            const profile = (getConfig().profiles || []).find((item: any) => item && item.id === profileId);
+            if (!profile) return Promise.resolve(null);
+            return Promise.resolve(ctx.usageQuota().queryAccountUsage(profile, {force: true}));
+        },
         // OAuth 额度模板的登录/状态/登出绑定（通用引擎，provider 参数化）
         oauth: {
             login: (id: unknown, accountId: unknown, user: string, pass: string, remember: boolean) => backend.AIOAuthQuotaLogin(String(id), String(accountId), user, pass, remember) as Promise<{ok?: boolean; username?: string; error?: string}>,
@@ -2085,6 +2158,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             return {list, usedProfile};
         },
     });
+    editorOpenOf = () => modelMod.editorOpen();
+    editorTargetOf = () => modelMod.editorTarget();
     // 智能体管理页（群聊成员）：数据层在 ai-agent-model.js；已迁为应用页面标签页
     // （core/app-pages.js 的 agents），这里只转发 mount / 刷新给 ai-panel 的桥
     const agentsMod = createAIAgentSettings(ctx);

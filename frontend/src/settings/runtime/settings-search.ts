@@ -2,6 +2,7 @@
 // 从 settings-ui.js 拆出；设置项跳转经 selectSettingsPane，应用页面跳转经 openAppPageTab。
 
 import {afterSettingsOwnerOpen} from '../../settings/runtime/settings-owner-destination.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 
 // 搜索索引条目（pane 定位 + 标题文案 + 可选的行内元素 / 应用页面跳转）。
 // text 只放标题（设置项标题 / 分组标题 / 子标题），描述不进索引（见 buildSettingsSearchIndex）；
@@ -200,12 +201,14 @@ function resetSettingsSearch() {
 if (deps.elsSettings.settingsSearch) {
     deps.elsSettings.settingsSearch.addEventListener('input', () => renderSettingsSearch(deps.elsSettings.settingsSearch.value));
     deps.elsSettings.settingsSearch.addEventListener('keydown', (e) => {
+        if (isComposingKey(e)) return;
         if (e.key === 'Escape') {
             e.stopPropagation();
             e.preventDefault();
             resetSettingsSearch();
             deps.elsSettings.settingsSearch.blur();
         } else if (e.key === 'Enter') {
+            e.preventDefault();
             const first =  (deps.elsSettings.settingsSearchResults.querySelector('.settings-search-item')) as (HTMLElement | null);
             if (first) first.click();
         }
