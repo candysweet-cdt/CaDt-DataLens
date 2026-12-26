@@ -28,6 +28,7 @@ import {settleSettingsForClose, settingsCloseFailureHint, attachSettingsCloseLed
 import {installSettingsSaveReview, createInertFreeze} from './settings/runtime/settings-save-review.ts';
 import {createWindowLifetime} from './shell/windows/window-lifetime.ts';
 import {installWindowCommands, installWorkspaceEvents} from './shell/windows/window-events.ts';
+import {captureShareHandlers} from './shell/windows/capture-share.ts';
 import {createQuickSwitchEntries} from './shell/palette/quick-switch-entries.ts';
 import {els} from './shell/windows/dom-refs.ts';
 import {APP_SETTING_RULES} from './core/setting-rules.ts';
@@ -998,7 +999,7 @@ const aiPanelHost = createAiPanelHost({
 const {
     aiEditorReferenceMenuItems, aiReferenceFileMenuItems, aiReferencePath,
     attachPathsToAI, openAIPanelWithDraft, setAIPanelMode, toggleAIPanel,
-    attachBrowserElement,
+    attachBrowserElement, attachCaptureToAI,
 } = aiPanelHost;
 
 // 内置浏览器元素拾取：editor 域的会话 controller → 宿主桥（attachBrowserElement）。
@@ -1534,6 +1535,7 @@ const editorGroupsMod = createEditorGroups({
     get createComposerExpandView() { return createComposerExpandView; },
     // 桌面控制标签页（段列表 + 操作流水，每会话一个）
     get createDesktopOpsView() { return createDesktopOpsView; },
+    get createCaptureImageView() { return createCaptureImageView; },
     get createGroupMemberView() { return createGroupMemberView; },
     get createOrchestrationView() { return createOrchestrationView; },
     get createBgTermView() { return createBgTermView; },
@@ -2340,7 +2342,7 @@ function createWindowPanel() {
         get aiGroupSidebar() { return aiStartup.group?.sidebar; },
         get aiGroupView() { return aiStartup.group?.view; },
         applySessionBadge: (kind: any) => applySessionBadge(els.abChats, kind),
-        pickBrowserElement, isEditorCollapsed, setEditorCollapsed, applyAutoCollapse,
+        isEditorCollapsed, setEditorCollapsed, applyAutoCollapse,
         browserViewportLabel, setBrowserViewport, updateAiWidthWidget,
         get browserShouldAutoShow() { return sessionBrowser.browserShouldAutoShow; },
         get showBrowserTab() { return sessionBrowser.showBrowserTab; },
@@ -2383,7 +2385,7 @@ function createWindowPanel() {
         get openOrchestrationTab() { return openOrchestrationTab; },
         get openSideChatTab() { return openSideChatTab; },
         get openComposerExpandTab() { return openComposerExpandTab; },
-        get openVirtualDoc() { return openVirtualDoc; },
+        get openVirtualDoc() { return openVirtualDoc; }, hasBlockingOverlay: () => overlayStack.hasOpenExcept(['bar']),
     });
     return deps ? createAIPanel(deps) : null;
 }
@@ -2917,7 +2919,7 @@ const appActions = createAppActions({
 });
 const {
     copyExternalIntoDir, exitApp, parentDirOf, readRecentOpen, recentOpenMenuItems, rememberRecentOpen,
-    openNewWindow, openHarnessWindow,
+    openNewWindow, openHarnessWindow, startScreenCapture, startScreenCaptureDelayed,
 } = appActions;
 const sessionRestore = createSessionRestore({
     get backend() { return backend; },   // IsWorkspaceOpen / WindowActivate（同一工作区禁止双开 + 切会话后置前）
@@ -3150,7 +3152,7 @@ const {menuItems, viewMoreSections} = createMenuItems({
     rtFullscreen: () => rtFullscreen, aiPanel: () => aiPanel, editor: () => docSvc.editor, palette: () => palette,
     keymap: () => keymap, themeRegistry: () => themeRegistry, runController: () => runController, batchConvert: () => batchConvert,
     readingMode: () => readingMode, namedSessionUI: () => namedSessionUI, CODE_STYLE_AUTO: () => CODE_STYLE_AUTO, appFeedbackUrl: () => appFeedbackUrl,
-    parentDirOf: (...a: any[]) => (parentDirOf as any)(...a), newDocumentMenuItems: (...a: any[]) => (newDocumentMenuItems as any)(...a), openNewWindow: (...a: any[]) => (openNewWindow as any)(...a), openHarnessWindow: (...a: any[]) => (openHarnessWindow as any)(...a),
+    parentDirOf: (...a: any[]) => (parentDirOf as any)(...a), newDocumentMenuItems: (...a: any[]) => (newDocumentMenuItems as any)(...a), openNewWindow: (...a: any[]) => (openNewWindow as any)(...a), openHarnessWindow: (...a: any[]) => (openHarnessWindow as any)(...a), appActions: () => appActions,
     openBrowserTab: (...a: any[]) => (openBrowserTab as any)(...a), openMemoTab: (...a: any[]) => (openMemoTab as any)(...a), openDialog: (...a: any[]) => (openDialog as any)(...a), openFolderDialog: (...a: any[]) => (openFolderDialog as any)(...a),
     recentOpenMenuItems: (...a: any[]) => (recentOpenMenuItems as any)(...a), save: (...a: any[]) => (save as any)(...a), closeFolder: (...a: any[]) => (closeFolder as any)(...a), saveAs: (...a: any[]) => (saveAs as any)(...a),
     saveAll: (...a: any[]) => (saveAll as any)(...a), requestReload: (...a: any[]) => (requestReload as any)(...a), reloadAllFromDisk: (...a: any[]) => (reloadAllFromDisk as any)(...a), showInFolder: (...a: any[]) => (showInFolder as any)(...a),
@@ -3426,6 +3428,7 @@ if (rt) {
             flash(settingsOwnerActionBlockedMessage(payload), true);
         },
         openMemo: locator => memoJumpHook?.(locator),
+        ...captureShareHandlers({backend, flash, attachToAI: attachCaptureToAI, get openImageTab() { return openCaptureImageTab; }}),
         openTerminal: () => toggleDockView('terminal'),
         reply: (id, status) => backend.WindowReuseResult?.(id, status),
     });
@@ -3702,10 +3705,7 @@ const bridgeUI = createBridgeUI({
     settingsEntry, auxWindowKind,
     get startSettingsWindowMode() { return () => startStandaloneSettings({
         getRoute: () => backend.GetSettingsWindowRoute(),
-        closeReview: hasWails ? {
-            events: windowLifetime.appEvents,
-            vote: (id, status) => backend.SettingsSaveVote(id, status),
-        } : undefined,
+        closeReview: hasWails ? {events: windowLifetime.appEvents, vote: (id, status) => backend.SettingsSaveVote(id, status)} : undefined,
         ownerGeneration: generation => { settingsOwnerGeneration = generation; },
         workspace: path => { setWindowWorkspaceFolderForSearch(path); windowPanes.syncPlanWorkspace(); },
         onNavigate: fn => {
@@ -3714,7 +3714,7 @@ const bridgeUI = createBridgeUI({
                 fn();
             });
         },
-        apply: applySettings, open: openSettings, locate: openSettingsAtRow,
+        apply: applySettings, open: openSettings, locate: openSettingsAtRow, reveal: () => backend.SettingsWindowFirstPaint(),
         minimize: () => rt?.WindowMinimise?.(),
         maximize: () => rt?.WindowToggleMaximise?.(),
         isMaximised: () => rt?.WindowIsMaximised?.() ?? Promise.resolve(false),
@@ -3774,7 +3774,7 @@ const {
     createAgentTeamView,
     createSideChatView,
     createComposerExpandView,
-    createDesktopOpsView,
+    createDesktopOpsView, createCaptureImageView, openCaptureImageTab,
     createGroupMemberView,
     openGroupMemberTab,
     createOrchestrationView,
@@ -4007,7 +4007,7 @@ function memoPendingChanged() {
 // 编排常驻订阅放到组合根末尾：冷启动恢复可能在 AI 面板未打开时派发，但此时各域常量必须已就绪。
 // 设置辅助窗复用编辑器壳，但不拥有编排订阅或首次引导；引导会遮住独立设置。
 if (await auxWindowKind !== 'settings') {
-    aiStartup.startOrchestration(currentRoot);
+    if (!window.__aiFloatWindow) aiStartup.startOrchestration(); // 编排派发由主窗口承载（浮窗同跑 main.ts 但没有主窗口作用域）
 
     // 首次启动：AppData/onboarding.json 不存在或 done=false 就弹（判定在后端，前端只读）。
     try {

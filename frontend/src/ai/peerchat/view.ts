@@ -6,7 +6,7 @@ import {timeline} from './timeline.ts';
 import './peerchat.css';
 
 function field(label: string, value: string, limit: number) {
-    return createInput({value,tabFillPlaceholder:false,attrs:{'aria-label':label,maxlength:limit}});
+    return createInput({value,attrs:{'aria-label':label,maxlength:limit}});
 }
 
 // 入口本身不读写任何群数据。只有主动进入试用才会打开独立的本地数据库。
@@ -60,7 +60,7 @@ function openPreview(api: API, launch: HTMLButtonElement) {
     const recipients = el('div','peer-line');
     const quoted = el('div','peer-line');
     const sendInfo = el('small','peer-note');
-    const composer = createTextarea({rows:2,placeholder:'说点什么，输入 @ 选人，Shift + Enter 换行',tabFillPlaceholder:false,attrs:{'aria-label':'群消息',maxlength:2000}});
+    const composer = createTextarea({rows:2,placeholder:'说点什么，输入 @ 选人，Shift + Enter 换行',attrs:{'aria-label':'群消息',maxlength:2000}});
     const submit = createButton({label:'发送',variant:'primary',onClick:()=>void send()});
     let selection = new Set<string>();
     let mode: Audience = 'auto';

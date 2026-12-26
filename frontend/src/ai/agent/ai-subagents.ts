@@ -20,7 +20,7 @@ import {agentTreeText} from '../group/ai-team-model.ts';
 import {createAgentIsolation, isSnapshot, snapshotMeta} from '../tools/isolation-provider.ts';
 import {addReadRoot} from '../security/ai-read-roots.ts';
 import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
-import {aiClampInt, aiNowId, aiTextOf, AI_COMPACT_SYSTEM_PROMPT, AI_SCOPES, AI_SUB_ROUNDS_WARN_EVERY} from '../core/ai-constants.ts';
+import {aiClampInt, aiEstimateToolsTokens, aiNowId, aiTextOf, AI_COMPACT_SYSTEM_PROMPT, AI_SCOPES, AI_SUB_ROUNDS_WARN_EVERY} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
 import {aiStreamRetryBudget, shouldAutoRetryStream} from '../chat/ai-stream-retry.ts';
 import {encodeAgentEvent} from '../session/ai-session-store.ts';
@@ -50,7 +50,7 @@ import {compactTranscriptOf,compactRetainBudget,applyCompactToSession,compactThr
 import {prepareCheckpoint,saveCheckpointArchive,invalidSummary,finishCheckpoint,releasesContext} from '../chat/ai-compact-checkpoint.ts';
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 // 纯函数改 import（依赖倒置 R1）。
-import {estimateApiMessagesContext, estimateApiMessagesTokens} from '../chat/ai-token-estimate.ts';
+import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateUsageFromPrompt} from '../chat/ai-token-estimate.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {outputReserveOf} from '../session/ai-session-model-ref.ts';
 
@@ -1508,6 +1508,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         // 收尾轮明确不下发工具（注释承诺的「模型只能输出文本」）。Go 侧三套 body 都是
         // `if len(tools) > 0` 才写 tools 字段，空数组等价于「无工具」，不会让服务商报错。
         const tools = s.wrapUp ? [] : subToolsForCapabilities(sub);
+        // 上游未回 usage 时的输入侧兜底估算（流结束收到真实 usage 时不使用）。
+        s.estimatedPromptTokens = estimateApiMessagesTokens(apiMessages) + (tools.length ? aiEstimateToolsTokens(tools) : 0);
         try {
             const request = backend.AISendChat(s.roundId, s.profileCfg, apiMessages, tools, getConfig().retryMax);
             if (request && typeof request.then === 'function') {
@@ -1672,14 +1674,16 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 子代理消息只活在内存与 ai-artifacts 转录里（会话 JSONL 只有最后一轮的汇总），
     // 兜底扫描拿不到，所以必须在这里每轮流结束时实时上报。
     function reportSubUsage(sub: any, assistant: any, usage: any) {
-        if (!usage || !sub || !sub.id) return;
+        if (!sub || !sub.id) return;
         const api = backend && backend.AIUsageStatsRecord;
         if (typeof api !== 'function') return;
+        usage = usage || {};
         let payload = '';
         try {
             payload = JSON.stringify({
                 sessionId: sub.id,
                 ts: Number(assistant && assistant.ts) || Date.now(),
+                usageEstimated: !!(assistant && assistant.usageEstimated),
                 model: (assistant && assistant.model) || '',
                 modelAccount: (assistant && assistant.modelAccount) || '',
                 accountId: (assistant && assistant.modelAccountId) || '',
@@ -1767,18 +1771,21 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 break;
             }
             case 'ai-done': {
-                if (payload.usage) {
-                    s.usage = payload.usage;
-                    // 子代理没有主会话的 finishStream：用本轮起点补请求耗时/首字后再上报
-                    if (s.roundStartedAt && s.assistant) {
-                        const finishedAt = Date.now();
-                        s.assistant.modelMs = Math.max(0, finishedAt - s.roundStartedAt);
-                        s.assistant.firstTokenMs = s.firstTokenAt ? Math.max(0, s.firstTokenAt - s.roundStartedAt) : 0;
-                        s.assistant.turnMs = s.assistant.modelMs;
-                    }
-                    if (s.assistant) s.assistant.statusCode = Number(payload.statusCode) || 0;
-                    reportSubUsage(sub, s.assistant, payload.usage);
+                if (payload.usage) s.usage = payload.usage;
+                else if (s.assistant) {
+                    s.assistant.usage = estimateUsageFromPrompt(s.estimatedPromptTokens, s.assistant, s.toolCalls);
+                    s.assistant.usageEstimated = true;
                 }
+                // 子代理没有主会话的 finishStream：用本轮起点补请求耗时/首字后再上报；
+                // 上游没回 usage 也要上报（token 记 0），否则这类模型在使用统计里整段失踪。
+                if (s.roundStartedAt && s.assistant) {
+                    const finishedAt = Date.now();
+                    s.assistant.modelMs = Math.max(0, finishedAt - s.roundStartedAt);
+                    s.assistant.firstTokenMs = s.firstTokenAt ? Math.max(0, s.firstTokenAt - s.roundStartedAt) : 0;
+                    s.assistant.turnMs = s.assistant.modelMs;
+                }
+                if (s.assistant) s.assistant.statusCode = Number(payload.statusCode) || 0;
+                reportSubUsage(sub, s.assistant, payload.usage || (s.assistant && s.assistant.usage));
                 // 结束「进行中」转录条目
                 const list = subAgentTranscripts.get(sub.key);
                 const last = list && list.length ? list[list.length - 1] : null;
@@ -2082,12 +2089,15 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             reg.ms = Math.max(0, Date.now() - sub.startedAt);
             reg.tokens = s.usage ? (Number(s.usage.totalTokens) || 0) : 0;
         }
-        refreshHeadChips();
-        refreshAgentViewIfOpen(sub.key);
+        // 先从运行表摘除并落终态记录，再刷 HUD：listAgentsForHud 把 subAgents 里的条目当运行中，
+        // 早一步刷新会让团队胶囊停在运行态（图标一直转、角标显示运行数），而弹层/团队页晚一步
+        // 渲染时读到的已是终态——表现为「子代理已完成，胶囊还在转」。
         subAgents.delete(sub.id);
         // 终态记录：done 可续（冷唤醒），error/stopped 不可续但仍可查（「停止并收集记录」）。
         // 转录一律保留至本运行期——原语 2 要拿它做「收集对话记录」；内存由 records LRU 兜底。
         pushSubAgentRecord(sub, state, summary);
+        refreshHeadChips();
+        refreshAgentViewIfOpen(sub.key);
         // 转录落盘：内存里的转录只活到本进程退出，`agent_stop` 承诺的「收集过程记录」
         // 因此重启即失效。这里顺手留一份到 ai-artifacts/<根会话>/sub-<agentId>.txt
         // ——用**根会话** id 分桶：嵌套代理的 parentSessionId 是上层子代理的会话 id，

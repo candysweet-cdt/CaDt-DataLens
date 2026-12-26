@@ -2,6 +2,7 @@
 // 从 titlebar-popovers.js 拆出；定位工具与 SVG 常量由宿主经 deps 注入，关闭项目弹层经 deps.closeProjectPopover。
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {iconSvg} from '../../core/icons.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 
 // Go 侧 GitBranchesResult 里的单条分支（本层收窄；d.ts 该绑定仍是 unknown 占位）。
 type GitBranchInfo = {
@@ -723,6 +724,7 @@ if (deps.els.gbSearch) {
         renderGitBranchPopover();
     });
     deps.els.gbSearch.addEventListener('keydown', (e) => {
+        if (isComposingKey(e)) return;
         if (e.key === 'ArrowDown') {
             e.preventDefault();
             gitBranchMoveActive(1);

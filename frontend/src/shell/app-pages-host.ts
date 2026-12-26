@@ -136,6 +136,7 @@ type AppPagePorts = {
     ensureAiPanel: () => {
         bridgeMountSchedules(root: HTMLElement): ReturnType<Mount>;
         bridgeMountAgents(root: HTMLElement): ReturnType<Mount>;
+        bridgeMountToolDiagnostics(root: HTMLElement): ReturnType<Mount>;
     } | null;
     mountBoard: Mount;
     mountPlugins: (root: HTMLElement) => ReturnType<Mount>;
@@ -161,6 +162,7 @@ export function createAppPageMounters(appPagesHost: ReturnType<typeof createAppP
         'schedules': (root) => ports.ensureAiPanel()?.bridgeMountSchedules(root),
         'agents': (root) => ports.ensureAiPanel()?.bridgeMountAgents(root),
         'external-tools': (root) => ports.externalTools.mount(root) ?? undefined,
+        'tool-diagnostics': (root) => ports.ensureAiPanel()?.bridgeMountToolDiagnostics(root),
         'plugins': (root) => ports.mountPlugins(root),
         'cognition': (root, ws) => {
             const inst = appPagesHost.makeCognitionPage(ws);

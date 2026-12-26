@@ -256,7 +256,8 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
             if (!belongs(sub.rootSessionId || sub.parentSessionId)) continue;
             out.push({toolCallId: sub.toolCallId || sub.key, key: sub.key, subId: sub.id, parentSessionId: sub.parentSessionId,
                 name: sub.name, task: sub.task,
-                depth: sub.depth, state: 'running', startedAt: sub.startedAt,
+                // 状态读活对象（收尾时 sub.state 已置终态、尚未摘表的那一小段不能报成运行中）
+                depth: sub.depth, state: sub.state || 'running', startedAt: sub.startedAt,
                 mode: sub.mode || 'blocking', continuable: true,
                 sandboxMode: sub.sandboxMode || '',
                 inboxCount: unseenInboxCount(sub),

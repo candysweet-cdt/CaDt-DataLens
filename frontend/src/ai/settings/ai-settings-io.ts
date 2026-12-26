@@ -134,6 +134,7 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             askTimeout: getConfig().askTimeout,
             askTimeoutAction: getConfig().askTimeoutAction,
             idleTimeoutSec: getConfig().idleTimeoutSec,
+            toolExecEnabled: getConfig().toolExecEnabled !== false,
             toolParallelLiteRead: getConfig().toolParallelLiteRead,
             toolParallelScan: getConfig().toolParallelScan,
             toolParallelWeb: getConfig().toolParallelWeb,
@@ -271,6 +272,8 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             if (Number.isFinite(Number(data.idleTimeoutSec))) {
                 getConfig().idleTimeoutSec = aiClampInt(data.idleTimeoutSec, 30, 3600, 300);
             }
+            // 工具并行与熔断总开关：只在导出方明确带了布尔值时合并
+            if (typeof data.toolExecEnabled === 'boolean') getConfig().toolExecEnabled = data.toolExecEnabled;
             // 工具并行等级上限：逐字段合并（导出方没带该项时保留本地值），范围与归一化一致。
             for (const key of ['toolParallelLiteRead', 'toolParallelScan', 'toolParallelWeb',
                 'toolParallelWrite', 'toolParallelSpawn'] as const) {

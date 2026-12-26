@@ -34,6 +34,7 @@ import {createTrackedBackendWrite} from './runtime/settings-mode-sync.ts';
 import {requestExternalVoiceConfig} from './panes/settings-pane-external-tools.ts';
 import {createVoiceInputSettings} from './panes/voice-input-settings.ts';
 import {createSettingsPaneHotkeys} from './panes/settings-pane-hotkeys.ts';
+import {createSettingsPaneCapture} from './panes/settings-pane-capture.ts';
 // 插件中心已迁为应用页面：openSettings('plugins', …) 的深链要先把目标段压进页面入口队列。
 // 只 import 模块级函数（不碰工厂），不构成循环依赖——该模块不 import settings-ui。
 import {requestPluginCenterSegment} from './panes/settings-pane-plugins.ts';
@@ -311,8 +312,27 @@ const SETTINGS_NAV_GROUPS = [
         {pane: 'permissions-advanced', label: '沙箱与审阅'},
     ]},
 ];
+// 平铺的顶层导航项：静态 HTML 里不能再加 <button>（UI raw-control 守卫），所以同样用工厂生成，
+// 插到 after 指的那个静态导航项之后。pane 字面量必须留在这个区段里（settings-pane-mount-wiring 对账）。
+const SETTINGS_NAV_TOP = [
+    {pane: 'capture', label: '截图', icon: 'crop', after: 'integration'},
+];
 
 export function ensureSettingsNavGroups() {
+    for (const item of SETTINGS_NAV_TOP) {
+        const existing = document.querySelector(`.settings-nav .snav-item[data-pane="${item.pane}"]`);
+        const anchor = document.querySelector(`.settings-nav .snav-item[data-pane="${item.after}"]`);
+        if (existing || !anchor) continue;
+        const btn = createButton({label: item.label, appearance: 'plain', className: 'snav-item'});
+        btn.dataset.pane = item.pane;
+        const itemIcon = document.createElement('span');
+        itemIcon.className = 'snav-ic';
+        itemIcon.innerHTML = iconSvg(item.icon, 14);
+        const itemText = document.createElement('span');
+        itemText.textContent = item.label;
+        btn.append(itemIcon, itemText);
+        anchor.after(btn);
+    }
     for (const spec of SETTINGS_NAV_GROUPS) {
         const group = document.getElementById(spec.id);
         if (!group || group.querySelector('.snav-parent')) continue;
@@ -763,6 +783,8 @@ function selectSettingsPane(pane: string) {
     selMod.enhanceSetSelects();
     // 全局快捷键卡片：进入快捷键页时重新拉一次（后端 config.json 可能被手动编辑 / 别的窗口改动）。
     if (pane === 'shortcuts') hotkeysPane.refresh();
+    // 截图组同理：热键的注册状态与 OCR 后端都可能在这页没开着的时候变过。
+    if (pane === 'capture') void capturePane.refresh();
 }
 
 /** @param {string} [pane='general'] @param {string} [preset] */
@@ -1028,6 +1050,13 @@ if (elsDialogs.settings) {
         flash: (msg, isErr = false) => deps.notify.flash(msg, isErr),
     });
     hotkeysPane.mount();
+
+    // 截图组（设置 → 截图）：真源是 Go 的 config.json，控件在这里挂载（主窗与独立设置窗各装配一次）。
+    const capturePane = createSettingsPaneCapture({
+        backend: deps.backend,
+        flash: (msg, isErr = false) => deps.notify.flash(msg, isErr),
+    });
+    capturePane.mount();
 
     // 窗口与只读模式（settings-window.ts）：三个「已应用值」缓存随实现一起搬走。
     // applySettings 仍在本文件（它是跨节的总出口），本节经 deps.applySettings 回指。

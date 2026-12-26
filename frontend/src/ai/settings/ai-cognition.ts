@@ -158,25 +158,19 @@ function safeParse(raw: any) {
     return parseJson(raw, null);
 }
 
-// cognitionRulesText：守则段两态文案（属系统提示词稳定区——变的是卷不是守则，§5.4）。
-// 关闭态只留一句启用入口（app_control 的 cognition_toggle，必弹审批面板由用户拍板）。
+// cognitionRulesText：守则段文案（属系统提示词稳定区——变的是卷不是守则，§5.4）。
+// 未启用时返回空串：关闭态不下发认知三件工具，也不注入任何认知相关提示词（省 token，
+// 且不诱导模型去调注定被拒的工具）。开关入口在 设置 → AI → 上下文与记忆，由用户自己拨。
 export function cognitionRulesText(enabled: any) {
-    if (enabled) {
-        return [
-            '<cognition_rules>',
-            'The workspace cognition index (the <cognition_index> block, injected once per session) answers "what is this file / what else must change with it":',
-            '- Before changing code, confirm the entries for the affected files (map hits, or cognition_read filtered by paths / labels / query); an entry\'s R (strong relations) and S (latent constraints) are what you must know before touching it.',
-            '- After a substantive change, maintain the affected entries with cognition_edit — a responsibility, not an option; if you changed files without maintaining them, the next turn shows a <cognition_nudge>: update the related entries and ignore the rest.',
-            '- When cognition_status reports drift (Missing / Stale) relevant to the task, fix it. Missing does not have to reach zero — patterns in the scope-exclusion file .cadt/cognition/ignore.txt (gitignore-style syntax) never enter the list and need no entries; when Missing is noisy and no exclusion file exists yet (the status hint says so), create one with the ignore argument on the next cognition_edit (full replacement; a syntax error at worst excludes nothing and can be fixed next turn), or suggest that the user write the file.',
-            '- When an entry contradicts the code, trust the code, fix the entry, and point out the conflict in your reply.',
-            '- Division of labor: find code content with search_text / glob (the index stores no code); chat history with session_search; user preferences and lessons in memory; global conventions in AGENTS.md / <workspace_rules>. Entries never restate these rules.',
-            '</cognition_rules>',
-        ].join('\n');
-    }
+    if (!enabled) return '';
     return [
         '<cognition_rules>',
-        'The workspace cognition index is not enabled in this session. It is an optional semantic layer that remembers file responsibilities / change coupling / latent constraints across sessions; the switch is in 设置 → AI → 上下文与记忆.',
-        'When to enable it: the user runs many AI coding sessions in this workspace, or wants coupling and latent constraints settled across sessions — you may suggest enabling it (app_control cognition_toggle {enabled:true}, which opens an approval card for the user to decide). Do not build an index for a data directory.',
+        'The workspace cognition index (the <cognition_index> block, injected once per session) answers "what is this file / what else must change with it":',
+        '- Before changing code, confirm the entries for the affected files (map hits, or cognition_read filtered by paths / labels / query); an entry\'s R (strong relations) and S (latent constraints) are what you must know before touching it.',
+        '- After a substantive change, maintain the affected entries with cognition_edit — a responsibility, not an option; if you changed files without maintaining them, the next turn shows a <cognition_nudge>: update the related entries and ignore the rest.',
+        '- When cognition_status reports drift (Missing / Stale) relevant to the task, fix it. Missing does not have to reach zero — patterns in the scope-exclusion file .cadt/cognition/ignore.txt (gitignore-style syntax) never enter the list and need no entries; when Missing is noisy and no exclusion file exists yet (the status hint says so), create one with the ignore argument on the next cognition_edit (full replacement; a syntax error at worst excludes nothing and can be fixed next turn), or suggest that the user write the file.',
+        '- When an entry contradicts the code, trust the code, fix the entry, and point out the conflict in your reply.',
+        '- Division of labor: find code content with search_text / glob (the index stores no code); chat history with session_search; user preferences and lessons in memory; global conventions in AGENTS.md / <workspace_rules>. Entries never restate these rules.',
         '</cognition_rules>',
     ].join('\n');
 }

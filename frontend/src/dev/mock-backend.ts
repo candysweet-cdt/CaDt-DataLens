@@ -840,6 +840,8 @@ function mockUsageStats() {
             totalRequests: heatDays.reduce((sum, day) => sum + day.requests, 0),
             firstDay: heatDays[0].date,
             lastDay: heatDays[heatDays.length - 1].date,
+            todayTokens: heatDays[heatDays.length - 1].tokens,
+            todayRequests: heatDays[heatDays.length - 1].requests,
         },
         heatmap: {
             startDate: heatDays[0].date,
@@ -849,6 +851,7 @@ function mockUsageStats() {
         },
         dailyModelUsage,
         models: modelList,
+        allModels: [...new Set([...modelList.map((m) => m.model), 'gpt-5.2'])],
     };
     mockUsageCache = {snapshot};
     return mockUsageCache;
@@ -923,7 +926,7 @@ const mockBackend: any = {
     },
     async AIUsageStatsSnapshot(rangeKey: any) {
         const {snapshot} = mockUsageStats();
-        const days = rangeKey === '7d' ? 7 : 30;
+        const days = rangeKey === 'today' ? 1 : rangeKey === '7d' ? 7 : 30;
         const dailyModelUsage = snapshot.dailyModelUsage.slice(-days);
         // 与 Go 侧一致：summary/heatmap 恒为全量，models 按窗口重算
         const totals = new Map();
@@ -944,14 +947,28 @@ const mockBackend: any = {
             .sort((a, b) => b.tokens - a.tokens);
         return {
             ...snapshot,
-            range: rangeKey === '7d' ? '7d' : '30d',
+            range: days === 1 ? 'today' : days === 7 ? '7d' : '30d',
             generatedAt: Date.now(),
             dailyModelUsage,
             models,
         };
     },
-    async AIUsageStatsRequests(offset: any, limit: any) {
-        const rows = mockUsageRequests();
+    async AIUsageStatsRequests(offset: any, limit: any, filterJSON: any) {
+        let filter: any = {};
+        try { filter = filterJSON ? JSON.parse(String(filterJSON)) : {}; } catch { filter = {}; }
+        let rows = mockUsageRequests();
+        if (filter.model) rows = rows.filter((r: any) => r.model === filter.model);
+        const q = String(filter.query || '').trim().toLowerCase();
+        if (q) {
+            rows = rows.filter((r: any) => String(r.model).toLowerCase().includes(q)
+                || String(r.modelAccount).toLowerCase().includes(q)
+                || String(r.provider || '').toLowerCase().includes(q));
+        }
+        const now = new Date();
+        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        if (filter.range === 'today') rows = rows.filter((r: any) => r.ts >= todayStart);
+        else if (filter.range === '7d') rows = rows.filter((r: any) => r.ts >= todayStart - 6 * 86400000);
+        else if (filter.range === '30d') rows = rows.filter((r: any) => r.ts >= todayStart - 29 * 86400000);
         const start = Math.max(0, Number(offset) || 0);
         const size = Math.max(1, Math.min(200, Number(limit) || 10));
         return {items: rows.slice(start, start + size), total: rows.length, offset: start, limit: size};
@@ -4452,7 +4469,7 @@ const mockBackend: any = {
         const retryLead = mockScenario.has('airetry');
         const leadDelay = retryLead ? 2000 : 0;
         const reasoningText = mockScenario.has('aithink') ? '先读取用户的问题，再给出简洁回答。' : '';
-        // 群成员只读工具（G5）：roundId 带 #（群命名空间）且下发了工具时模拟一轮 read_file；
+        // 群成员只读工具（G5）：roundId 的 # 后不是数字（群命名空间）且下发了 read_file 时模拟一轮工具调用；
         // 真正的读取由面板 execMemberTool 走 mock OpenFile 完成，这里只负责「模型决定调工具」。
         // schedule 在下方定义，工具模拟统一挪到 schedule 之后（见 hasReadTool 分支）
         let content = '这是浏览器 mock 回复：已收到「' + prompt.slice(0, 60) + '」。\n\n';
@@ -4470,9 +4487,11 @@ const mockBackend: any = {
         if (retryLead) {
             schedule(() => emit('ai-retry', {id: sessionId, attempt: 1, max: 5, delayMs: 1500, reason: 'HTTP 429'}), 60);
         }
-        // 群成员只读工具（G5）：roundId 带 #（群命名空间）且下发了 read_file 时模拟一轮工具调用；
+        // 群成员只读工具（G5）：roundId 的 # 后不是数字（群命名空间 `<群id>#<成员id>-<序号>`，
+        // 主席 `#chair-`、压缩 `#compress-`）且下发了 read_file 时模拟一轮工具调用。主面板与子代理的
+        // 回合 id 是 `<会话id>#<轮次>-<步数>`，同样带 #——只看「有没有 #」会把它们一并劫持成 read_file。
         // 真正的读取由面板 execMemberTool 走 mock OpenFile 完成，这里只负责「模型决定调工具」
-        const isGroupRound = /#/.test(String(sessionId || ''));
+        const isGroupRound = /#(?!\d)/.test(String(sessionId || ''));
         // 接力轮（G7）：接力焦点（棒次/回问/纪要）出现时不走 G5 工具模拟，让链能推进
         const relayRound = isGroupRound && /接力第|【交棒】|成果纪要/.test(prompt);
         const hasReadTool = (tools || []).some((tool: any) => tool && tool.name === 'read_file');
@@ -5018,6 +5037,61 @@ const mockBackend: any = {
             }, finalDelay + 40);
             return null;
         }
+        // 非阻塞提问（ask_user_async）走查场景：mock 模型提问后不等答案，接着慢慢输出一大段正文。
+        // 用户在流式期间作答 → 插话，本轮结束后续一轮；回合结束后作答 → 开新一轮。两种都会带着
+        // 那条回答再进这里（user 消息里有「回答你之前发出的提问」/「选择不回答」）。
+        // 只认下发了 ask_user_async 的请求——标题生成 / 预测这类不带工具的旁路请求照走原来的路径。
+        if (mockScenario.has('aiaskasync') && (tools || []).some((tool: any) => tool && tool.name === 'ask_user_async')) {
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
+            const answered = (messages || []).some((message: any) =>
+                message.role === 'user' && /回答你之前发出的提问|选择不回答/.test(String(message.content || '')));
+            const finishWith = (finalText: string) => {
+                const finalChunks = finalText.match(/[^\n]{1,8}|[\n]{1,2}/g) || [];
+                let finalDelay = 30;
+                finalChunks.forEach((chunk, i) => {
+                    schedule(() => emit('ai-chunk', {id: sessionId, delta: chunk}), finalDelay + i * slow);
+                });
+                finalDelay += finalChunks.length * slow;
+                schedule(() => {
+                    emit('ai-done', {id: sessionId, finishReason: 'stop'});
+                    (window.__mockAiRuns || new Map()).delete(sessionId);
+                }, finalDelay + 40);
+                return null;
+            };
+            if (answered) {
+                return finishWith('收到你对非阻塞提问的回答，我按它继续。\n\n（mock ask_user_async 链路结束）');
+            }
+            if (!toolMessages.some((message: any) => String(message.content || '').includes('已把 2 个问题发给用户'))) {
+                schedule(() => emit('ai-chunk', {id: sessionId, delta: '先问一下方向，我这边不等着。\n\n'}), 20);
+                schedule(() => emit('ai-toolcall', {
+                    id: sessionId,
+                    index: 0,
+                    callId: 'call_mock_ask_async',
+                    name: 'ask_user_async',
+                    argsDelta: JSON.stringify({
+                        id: 'mock-direction',
+                        questions: [
+                            {
+                                id: 'db',
+                                header: '数据库',
+                                question: '数据层用哪个数据库？',
+                                options: [
+                                    {label: 'SQLite', description: '零配置，单文件', recommended: true},
+                                    {label: 'PostgreSQL', description: '需要单独部署'},
+                                ],
+                            },
+                            {id: 'note', header: '补充', question: '有什么要注意的约束吗？', options: []},
+                        ],
+                    }),
+                }), 70);
+                schedule(() => emit('ai-done', {id: sessionId, finishReason: 'tool'}), 180);
+                return null;
+            }
+            // 提问已登记、工具早已返回：模型接着干自己的事（正文故意放慢，留出作答时间）
+            const lines = Array.from({length: 14},
+                (_, i) => '第 ' + (i + 1) + ' 步：我先按默认方案往下做，你随时回答上面的提问。\n\n');
+            return finishWith(lines.join('') + '（mock ask_user_async：本轮先到这里，问题仍可在卡片里回答）');
+        }
         if (mockScenario.has('aibigwrite')) {
             const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
             if (!toolMessages.length) {
@@ -5329,6 +5403,7 @@ const mockBackend: any = {
     async OpenAIFloatWindow(root: any) { window.__mockAIFloatRoot = root; return null; },
     async OpenSettingsWindow(pane: string, row: string) { this._calls.push('settings-window:' + pane + ':' + row); },
     async GetSettingsWindowRoute() { return {pane: window.__mockStartupSettings || 'general', workspace: '', row: '', generation: '0'}; },
+    async SettingsWindowFirstPaint() { return; },
     async SettingsDirectoryReceipt(_id: string, _stage: string) { return false; },
     async SettingsOwnerPageReceipt(_id: string, _status: string) { return true; },
     async SettingsOwnerAction(action: string, generation: string, requestId: string) {
@@ -5537,6 +5612,10 @@ const mockBackend: any = {
     async CaptureAppScreenshotRegion(x: any, y: any, width: any, height: any) { return MOCK_PIXEL_PNG; },
     // ---- 屏幕截图（internal/screencap）：dev 没有真实屏幕，握手回固定窗口名、区域恒未命中 ----
     async ScreenCaptureStart() {},
+    // 延迟截图：dev 没有桌面气泡，过一会儿把「遮罩已显示」的 mock 事件派发出去
+    async ScreenCaptureDelay(seconds: any) {
+        setTimeout(() => window.dispatchEvent(new CustomEvent('mock-capture-delay-end', {detail: {seconds}})), Math.min(300, Number(seconds) * 100));
+    },
     async ScreenCaptureProgress(stage: any) { return 'capture'; },
     async ScreenCaptureRegionAt(x: any, y: any) { return {found: false, x: 0, y: 0, width: 0, height: 0}; },
     async ScreenCaptureFinish(dataURL: any, action: any) {
@@ -5545,8 +5624,32 @@ const mockBackend: any = {
     async ScreenCaptureDismiss() {},
     async ScreenCaptureClaim() { return 'capture'; },
     async ScreenCaptureRelease() {},
-    async GetScreenCaptureSettings() {
-        return {supported: false, enabled: true, hotkey: 'Ctrl+Alt+X', hotkeyRegistered: false, saveDir: '', copyOnSave: false, defaultSaveDir: ''};
+    // ---- 钉在桌面：dev 没有桌面可钉，只记一下次数 ----
+    async ScreenCapturePin() { window.__mockPinned = (window.__mockPinned || 0) + 1; },
+    async ScreenCapturePinReady() {},
+    async ScreenCapturePinZoom() {},
+    async ScreenCapturePinCopy() {},
+    async ScreenCapturePinSave() {
+        return {ok: false, canceled: true, copied: false, path: '', message: 'dev mock：没有真的保存'};
+    },
+    // ---- 文字识别：dev 没有外部工具，过一会儿给一段假结果，让结果窗能在浏览器里调 ----
+    async ScreenCaptureOCR() { setTimeout(() => window.dispatchEvent(new CustomEvent('mock-ocr-ready')), 600); },
+    async ScreenCaptureOCRText(token: any) {
+        return token ? '这是 dev mock 的识别结果。\n第二行文字：截图文字识别的结果窗。' : '';
+    },
+    // 记住上次选区：dev 的遮罩页没有真实帧，调用到此为止即可
+    async ScreenCaptureRememberSelection() {},
+    // ---- 发给 AI / 应用内打开：dev 用一张 1×1 的 PNG 走完事件链，主窗口的接收端能在浏览器里调 ----
+    async ScreenCaptureToAI() { window.setTimeout(() => window.dispatchEvent(new CustomEvent('mock-capture-to-ai')), 100); },
+    async ScreenCaptureOpenInApp() { window.setTimeout(() => window.dispatchEvent(new CustomEvent('mock-capture-open-image')), 100); },
+    async ScreenCaptureReleaseImage() {},
+    // 截图设置的内存态：保存绑定改它、读取绑定回它，浏览器里能试设置页的「截图」组。
+    async GetScreenCaptureSettings() { return {...mockCaptureSettings()}; },
+    async SaveScreenCaptureSettings(saveDir: any, copyOnSave: any, includeCursor: any, rememberSelection: any) {
+        const state = mockCaptureSettings();
+        if (saveDir && !/^[A-Za-z]:[\\/]/.test(String(saveDir))) throw new Error('保存目录必须是绝对路径');
+        Object.assign(state, {saveDir: String(saveDir || '').trim(), copyOnSave: !!copyOnSave, includeCursor: !!includeCursor, rememberSelection: !!rememberSelection});
+        return {...state};
     },
     // ---- 全局快捷键（internal/hotkeys）：dev mock 维护内存态，模拟改键 / 清除 / 恢复默认 ----
     async GetGlobalHotkeys() { return mockHotkeyView(); },
@@ -5783,6 +5886,15 @@ const mockHotkeyDefs = [
     {id: 'debug', label: '调试控制台', defaultAccel: 'Ctrl+Alt+D'},
     {id: 'capture', label: '屏幕截图', defaultAccel: 'Ctrl+Alt+X'},
 ];
+/** 截图设置的内存态（挂 window 上，HMR 重载不丢）：dev mock 没有真的 config.json。 */
+function mockCaptureSettings() {
+    const w = window as any;
+    w.__mockCaptureSettings = w.__mockCaptureSettings || {
+        supported: true, enabled: true, hotkey: 'Ctrl+Alt+X', hotkeyRegistered: true,
+        saveDir: '', copyOnSave: false, defaultSaveDir: '', includeCursor: false, rememberSelection: true, ocrBackend: 'dev-mock/ocr',
+    };
+    return w.__mockCaptureSettings;
+}
 function mockHotkeyState() {
     const w = window as any;
     w.__mockGlobalHotkeys = w.__mockGlobalHotkeys || {enabled: true, bindings: {}};

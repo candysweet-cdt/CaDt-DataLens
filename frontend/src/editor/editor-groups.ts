@@ -89,6 +89,8 @@ interface EditorGroupsDeps {
     createComposerExpandView: (...args: any[]) => any;
     /** 桌面控制标签页（段列表 + 操作流水，每会话一个）。 */
     createDesktopOpsView: (...args: any[]) => any;
+    /** 截图标签页（屏幕截图「在应用内打开」，每张图一个；视图在 bridge 域）。 */
+    createCaptureImageView: (...args: any[]) => any;
     findDocByPath: (...args: any[]) => any;
     flash: (...args: any[]) => any;
     /** 浏览器标签页【AI】胶囊点击：打开 AI 面板并切到绑定会话（main.ts 后段定义，getter 注入）。 */
@@ -522,6 +524,8 @@ const VIRTUAL_TAB_VIEWS = {
     modelPreview: (doc: any) => modelView.createModelPreviewDoc(doc, deps.els.tabsHost),
     // 桌面控制（每会话一个标签页）：段列表 + 操作流水，正文在 ai/desktop/ai-desktop-ops-view.ts
     desktopOps: (doc: any) => deps.createDesktopOpsView(doc),
+    // 截图（屏幕截图「在应用内打开」，每张图一个）：视图在 bridge/views/bridge-capture-image-view.ts
+    captureImage: (doc: any) => deps.createCaptureImageView(doc),
     // 数据库（侧栏会话树打开，方案 §11.8）：数据表 / 查询控制台 / Redis 键查看器三个标签类型，
     // 分派都在 main.js 注入的同一工厂内部（按 doc.dbTableSpec / doc.dbConsoleSpec / doc.dbRedisKeySpec）
     dbTable: (doc: any) => deps.createDbTabView(doc),

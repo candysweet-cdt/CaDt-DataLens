@@ -395,6 +395,9 @@ export type ToolsPorts = {
         requestActionApproval: (...args: any[]) => any;
         requestEnvCreation: (...args: any[]) => any;
         runAskQuestion: (...args: any[]) => any;
+        // 非阻塞提问（ask_user_async）：提问与撤回两个口，都落到提问适配器
+        runAskQuestionAsync: (...args: any[]) => any;
+        cancelAsyncQuestion: (...args: any[]) => any;
     };
     actions: {
         runHostAppAction: (...args: any[]) => any;
@@ -483,7 +486,7 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
     const {resolveMemoryDir, resolveScanRoot, formatOutlineText, redactToolText, gateWebTarget,
         gateWebRule, videoCapableOf, imageLimits, fileNameOf} = fs;
     const {ensureProjectRules, approveCommandForRun, requestActionApproval,
-        requestEnvCreation, runAskQuestion} = approval;
+        requestEnvCreation, runAskQuestion, runAskQuestionAsync, cancelAsyncQuestion} = approval;
     const {runHostAppAction, hostAppActions, appControlOn, runRequestDesktopControl, runRequestBridgeMailbox,
         externalModeOf, externalProviderHost, externalConfig,
         loadExternalConfig, invokeExternalMcp, capabilityChain, approveCapabilityChain, invokeBackend,
@@ -735,6 +738,8 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
             ask: {
                 sub: (...args: any[]) => mods.subagents().runSubAskQuestion(...args),
                 user: (...args: any[]) => runAskQuestion(...args),
+                userAsync: (...args: any[]) => runAskQuestionAsync(...args),
+                cancelAsync: (...args: any[]) => cancelAsyncQuestion(...args),
             },
             planMode: {
                 set: (...args: any[]) => setPlanMode(...args),
@@ -843,6 +848,8 @@ export type ToolCardsPorts = {
         openWidgetFullscreen: (...args: any[]) => void;
         openModelPreview?: ((...args: any[]) => any) | null;
         openPlan: (...args: any[]) => any;
+        /** 对话区异步提问卡点「回答」：把待答提问送回接管区。 */
+        openAsyncAsk: (...args: any[]) => any;
         settings: any;
         getScopeRoot: (...args: any[]) => string;
         currentSession: () => any;
@@ -880,7 +887,7 @@ export function createToolCardsModule(ports: ToolCardsPorts) {
     const {uiPort, backend, mod, host} = ports;
     const {
         copyText, flash, renderMarkdown, renderMermaidBlocks, openExternal, openTargets,
-        openWidgetFullscreen, openPlan, openModelPreview, settings, getScopeRoot, currentSession, currentScopeOf,
+        openWidgetFullscreen, openPlan, openAsyncAsk, openModelPreview, settings, getScopeRoot, currentSession, currentScopeOf,
         persistSessions, renderMessages, submitText, streamOf, updateScopeUI,
         addCommandApprovalRule, appendActions, renderPatchApprovalBody,
         renderPendingApprovalPlaceholder, renderThinkBody, aiThinkKey, aiThinkLabel,
@@ -904,6 +911,8 @@ export function createToolCardsModule(ports: ToolCardsPorts) {
         openModelPreview,
         // submit_plan 工具卡「查看计划」：与接管区同一条落盘 + 打开路径
         openPlan: (...args: any[]) => openPlan(...args),
+        // 异步提问卡「回答」：把这条待答提问送回接管区
+        openAsyncAsk: (...args: any[]) => openAsyncAsk(...args),
         settings,
         getScopeRoot,
         // 会话根（批次 B）：计划审批卡记命令规则的 cwd 按会话根，不按当前显示的工作区

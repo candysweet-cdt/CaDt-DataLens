@@ -13,6 +13,9 @@ type WindowCommandDeps = {
     openTargets: (targets: any) => void;
     handleNotifyActivation: (payload: unknown) => void;
     openMemo: (locator: unknown) => void;
+    /** 屏幕截图「发给 AI」「在应用内打开」：Go 投给主窗口的图（见 shell/windows/capture-share.ts）。 */
+    receiveCaptureToAI?: (payload: unknown) => void;
+    receiveCaptureImage?: (payload: unknown) => void;
     openTerminal: () => void;
     handleReuseSessionRequest: (req: any) => Promise<string>;
     reply: (id: string, status: 'ok' | 'mismatch') => unknown;
@@ -28,6 +31,9 @@ export function installWindowCommands(deps: WindowCommandDeps) {
     appEvents.onWindow('open-targets', targets => deps.openTargets(targets));
     appEvents.onWindow('ai-notify-activate', payload => deps.handleNotifyActivation(payload));
     appEvents.onWindow('app-open-memo', locator => deps.openMemo(locator));
+    // 载荷先在接收端过形状校验（shell/capture-share.ts）：token / URL 对不上的一律丢弃。
+    appEvents.onWindow('capture-to-ai', payload => deps.receiveCaptureToAI?.(payload));
+    appEvents.onWindow('capture-open-image', payload => deps.receiveCaptureImage?.(payload));
     appEvents.onWindow('app-open-terminal', () => deps.openTerminal());
 
     // reqId 由 Go 每次投递单独分配。只对有回执的复用请求去重：

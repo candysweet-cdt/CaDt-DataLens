@@ -3,6 +3,7 @@
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {iconSvg, resolveIconName} from '../../core/icons.ts';
 import {kvGetJson, kvSetJson} from '../../core/kv-store.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 import {PALETTE_RECENT_KEY} from '../../core/storage-keys.ts';
 import {groupActions, parsePaletteLabel} from './palette-model.ts';
 
@@ -186,6 +187,7 @@ export function createPalette(options: any) {
     }
 
     function handleKey(e: any) {
+        if (isComposingKey(e)) return false; // 组字态 Enter 上屏 / ↑↓ 选词不执行命令
         if (e.key === 'ArrowDown') {
             index = Math.min(rows.length - 1, index + 1);
             updateSelection();

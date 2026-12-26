@@ -97,7 +97,7 @@ export function createDesktopCredential(deps: DesktopCredentialDeps) {
         });
         const secret = createInput({
             type: 'password', className: 'dlg-input ai-settings-input', placeholder: '密码', autocomplete: 'off',
-            spellcheck: false, tabFillPlaceholder: false,
+            spellcheck: false,
         });
         const inputs = [label.control, secret.control] as HTMLInputElement[];
         const wipe = () => { for (const input of inputs) input.value = ''; };

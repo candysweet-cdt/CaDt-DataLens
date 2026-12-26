@@ -6,7 +6,6 @@ import {el} from '../core/dom.ts';
 import {Button, IconButton, createCheckbox, createInput, createTextarea, createModal} from '../core/ui/public.ts';
 import {copyTextToClipboard} from '../core/clipboard.ts';
 import {iconSvg} from '../core/icons.ts';
-import {isMultiWorkspace} from '../core/root-scope.ts';
 import {
     acceptsWorkspace, batchDoneRatio, batchStatusLabel, buildPlanRequest, computeAuditIdleMs, failureLabel,
     formatElapsed, isTerminalStatus, ownsFromInput, ownsToInput,
@@ -901,9 +900,10 @@ ${affected}`,
     }
 
     async function handleDispatch(payload: any) {
-        // 多工作区 harness 聚焦别的仓库时也要接派发：各窗口都收到事件，后端 ClaimBatch
-        // 的 90 秒互斥保证只有一个窗口认领，不会重复建会话；不再按当前根把事件丢掉。
-        if (!payload || (!acceptsWorkspace(payload.root, getWorkspace()) && !isMultiWorkspace())) return;
+        // 各主窗口都接派发，不按窗口当前工作区过滤：窗口的工作区视图随时可切，运行中的
+        // 编排不该因此停摆（编排按 payload.root 归属）。后端 ClaimBatch 的 90 秒互斥保证
+        // 只有一个窗口认领，不会重复建会话。
+        if (!payload) return;
         const key = payload.orchestrationId + '#' + payload.batchId;
         const current = inflightClaims.get(key);
         if (current) {
@@ -1003,8 +1003,8 @@ ${affected}`,
     }
 
     async function handleArbiterEvent(payload: any) {
-        // harness 聚焦别的根时也要处理：事件按 payload.root 归属，不按当前视图过滤。
-        if (!payload || (!isMultiWorkspace() && !acceptsWorkspace(payload.root, getWorkspace()))) return;
+        // 事件按 payload.root 归属，不按窗口当前工作区（视图）过滤。
+        if (!payload) return;
         const ai = ensureAI();
         if (payload.sessionId) {
             let delivered: any = null;
@@ -1028,7 +1028,7 @@ ${affected}`,
     }
 
     async function performHandoff(payload: any) {
-        if (!payload || (!isMultiWorkspace() && !acceptsWorkspace(payload.root, getWorkspace()))) return;
+        if (!payload) return;
         if (handoffInFlight.has(payload.orchestrationId)) return;
         handoffInFlight.add(payload.orchestrationId);
         const ai = ensureAI();
@@ -1080,7 +1080,7 @@ ${affected}`,
     }
 
     function handleStop(payload: any) {
-        if (!payload || (!isMultiWorkspace() && !acceptsWorkspace(payload.root, getWorkspace()))) return;
+        if (!payload) return;
         // Stop 可能先于 StartBatch 回包到达，此时还没有流可停。只取消精确命中的占位会话。
         const ids = Array.isArray(payload.sessionIds) ? payload.sessionIds : [];
         for (const dispatch of inflightClaims.values()) {
@@ -1745,18 +1745,17 @@ export function createOrchestrationHost(deps: Parameters<typeof createOrchestrat
         onTurnWaiting: (session: any, waiting: any) => { if (domain) domain.onTurnWaiting(session, waiting); },
         refreshProjections: () => ensure().bootstrapSessionProjections(),
     };
-    function subscribe(appEvents: any, getWorkspace: any) {
+    function subscribe(appEvents: any) {
         for (const eventName of [
             'orchestration-dispatch', 'orchestration-changed', 'orchestration-stop',
             'orchestration-arbiter-event', 'orchestration-arbiter-handoff', 'orchestration-audit',
         ]) {
-            // 六类事件都按 payload.root 归属消费，而不是按「当前聚焦根」过滤：
-            // harness 可以停在仓库 B，但仓库 A 的编排仍需要派发、唤醒仲裁、交接与停止。
-            // 普通窗口在这里先按工作区档，等价于 onWorkspace；多工作区 harness 全收，
-            // 具体处理器再按 payload.root 更新对应看板。
+            // 六类事件都按 payload.root 归属消费，不按「窗口当前工作区」过滤：单工作区窗口
+            // 与多工作区 harness 一致，主窗口全收（Go 侧按调用窗口类型鉴权：主窗口放行，
+            // 浮窗/调试窗 fail-closed）。窗口视图切去看别的项目时，原工作区的编排仍需要
+            // 派发、唤醒仲裁、交接与停止；具体处理器再按 payload.root 更新对应看板。
             appEvents.onApp(eventName, (payload: any) => {
                 if (!payload) return;
-                if (!isMultiWorkspace() && !acceptsWorkspace(payload.root, getWorkspace())) return;
                 ensure().handleEvent(eventName, payload);
             });
         }

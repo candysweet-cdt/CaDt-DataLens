@@ -228,6 +228,8 @@ export function normalizeAIConfig(rawStored: unknown, env?: {isMock?: boolean; m
             : 'recommended',
         // 响应空闲超时：连续 N 秒无数据即中断请求，默认 300 秒（30~3600）。
         idleTimeoutSec: aiClampInt(stored.idleTimeoutSec, IDLE_TIMEOUT_MIN_SEC, IDLE_TIMEOUT_MAX_SEC, IDLE_TIMEOUT_DEFAULT_SEC),
+        // 工具并行与熔断总开关（设置 → AI → 工具执行）：默认开；关 = 逐条串行 + 不熔断（分项保留）
+        toolExecEnabled: stored.toolExecEnabled !== false,
         // 工具并行等级上限（设置 → AI → 工具并行）：缺省取 PARALLEL_TIER_LIMITS，钳到 1~32。
         toolParallelLiteRead: clampToolParallelLimit(stored.toolParallelLiteRead, 'lite-read'),
         toolParallelScan: clampToolParallelLimit(stored.toolParallelScan, 'scan'),

@@ -34,6 +34,8 @@ import {
     toolHeartbeatIntervalMs,
     withOpencodeSessionHeader,
 } from '../../../src/ai/core/ai-config-model.ts';
+import {AI_PRESETS} from '../../../src/ai/core/ai-constants.ts';
+import {PROVIDER_ICONS} from '../../../src/core/ai-settings/provider-icons.ts';
 
 test('parseTokenAmount：支持 K / M / 纯数字 / 小数 / 千分位，非法返回 null', () => {
     assert.equal(parseTokenAmount('256K'), 262144);
@@ -849,4 +851,20 @@ test('configForModel：DeepSeek 关思考按协议下发（OpenAI 格式 thinkin
     const anthropicCfg = configForModel({provider: 'anthropic', baseURL: '', apiKey: ''}, {model: 'deepseek-v4.1-flash', outputWindow: 4096, thinking: false}, undefined, hit);
     assert.equal(anthropicCfg.thinking, false);
     assert.deepEqual(anthropicCfg.thinkingOff, {thinking: {type: 'disabled'}}, 'Anthropic 兼容端点也要显式关闭片段');
+});
+
+test('AI_PRESETS：id 唯一、协议合法、品牌图标均已注册、端点为 https 或本机', () => {
+    const ids = new Set<string>();
+    const endpoints = new Set<string>();
+    assert.ok(AI_PRESETS.length >= 30, '预设目录应覆盖主流厂商与编程套餐');
+    for (const preset of AI_PRESETS) {
+        assert.ok(preset.id && !ids.has(preset.id), '预设 id 必须唯一：' + preset.id);
+        ids.add(preset.id);
+        assert.ok(['openai', 'anthropic', 'responses'].includes(preset.provider), '协议非法：' + preset.id);
+        assert.ok(/^https:\/\//.test(preset.baseURL) || /^http:\/\/(localhost|127\.0\.0\.1)/.test(preset.baseURL),
+            '端点必须是 https 或本机：' + preset.id);
+        assert.ok(!endpoints.has(preset.provider + '|' + preset.baseURL), '同协议同端点重复：' + preset.id);
+        endpoints.add(preset.provider + '|' + preset.baseURL);
+        assert.ok(PROVIDER_ICONS[preset.brandIcon], '品牌图标未注册：' + preset.id + ' → ' + preset.brandIcon);
+    }
 });

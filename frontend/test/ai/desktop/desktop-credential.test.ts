@@ -81,7 +81,7 @@ test('对话框：密码框是 password 类型；保管时明文只交给 keepSe
     assert.equal(secret.type, 'password', '密码不能以明文显示');
     assert.equal(secret.autocomplete, 'off');
     assert.equal(secret.dataset.tabFillBound, undefined, '密码框不启用「空值 Tab 填 placeholder」');
-    assert.equal(label.dataset.tabFillBound, '1');
+    assert.equal(label.dataset.tabFillBound, undefined, '用途提示「例如：登录密码」也不能被 Tab 填成值');
     assert.equal(calls.opened.buttons.map((button) => button.label).join(','), '取消,保管', '还没保管过时不显示撤回');
     label.value = '  登录密码  ';
     secret.value = 'p@ss';

@@ -444,6 +444,8 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         applyCtxLimit: ports.model.applyCtxLimit,
         flash: ports.flash,
         usageQuota: ports.model.usageQuota,
+        // 选择器打开时补查额度完成 → 刷新 composer 胶囊
+        onUsageQuotaUpdated: () => ports.ui.onUsageQuotaUpdated(),
         modelCatalog: ports.modelCatalog,
     }) as any;
 

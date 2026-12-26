@@ -131,8 +131,29 @@ async function openHarnessWindow() {
     }
 }
 
+// 开始一轮屏幕截图：与全局热键、托盘菜单、`--screenshot` 同一条链路（Go 侧 ScreenCaptureStart）。
+// 热键被别的软件占着、或当前根本没绑热键时，菜单 / 命令面板是唯一的入口。
+async function startScreenCapture() {
+    try {
+        await deps.backend.ScreenCaptureStart();
+    } catch (e) {
+        // 「上一轮截图尚未结束」「仅支持 Windows」都从这里出来：遮罩没出现，只能在应用里说一声。
+        deps.flash('截图没能开始：' + e, true);
+    }
+}
+
+// 延迟 seconds 秒再截一轮（等悬停提示 / 右键菜单摆出来）。倒计时气泡挂在鼠标所在的屏上、不抢焦点；
+// 等不及再触发一次截图（热键 / 菜单）就立刻开始。
+async function startScreenCaptureDelayed(seconds: number) {
+    try {
+        await deps.backend.ScreenCaptureDelay(seconds);
+    } catch (e) {
+        deps.flash('延迟截图没能开始：' + e, true);
+    }
+}
+
     return {
         copyExternalIntoDir, exitApp, parentDirOf, readRecentOpen, recentOpenMenuItems, rememberRecentOpen,
-        openNewWindow, openHarnessWindow,
+        openNewWindow, openHarnessWindow, startScreenCapture, startScreenCaptureDelayed,
     };
 }

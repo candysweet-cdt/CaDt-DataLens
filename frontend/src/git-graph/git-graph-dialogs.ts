@@ -4,6 +4,7 @@
 // 遮罩点击 / 取消按钮一律按取消收场。
 // 写操作是用户主动 UI 动作：走只读锁（调用方把关），不涉 AI 审批链。
 import {createInput, createSwitch} from '../core/ui/form-controls.ts';
+import {isComposingKey} from '../core/keymap.ts';
 import {openModal} from '../core/ui/modal-shell.ts';
 
 // git-graph 主模块下发的上下文（真实构造见 git-graph.js createGitGraph，getter 转发）。
@@ -111,6 +112,7 @@ export function createGitGraphDialogs(ctx: GitGraphDialogsCtx) {
             }
         };
         nameInput.control.addEventListener('keydown', (e) => {
+            if (isComposingKey(e)) return;
             if (e.key === 'Enter') {
                 e.preventDefault();
                 submit();

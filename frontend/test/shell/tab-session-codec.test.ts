@@ -44,11 +44,19 @@ test('serializeVirtual：覆盖 TAB_KINDS 每一项，未知类型返回 null �
         modelPreview: baseVirtualDoc('modelPreview', 'modelPreview', {modelText: 'solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid s'}),
         // 真实形状：doc.desktopOps 就是 sessionId（流水由会话消息派生，不存快照）
         desktopOps: baseVirtualDoc('desktopOps', 'desktopOps', {desktopOpsSpec: {sessionId: 's-9', title: '桌面控制'}}),
+        // 截图标签：图只在内存仓里，重启后恢复不出来——刻意不进快照（见下方 excluded）
+        captureImage: baseVirtualDoc('captureImage', 'captureImage', {captureImageSpec: {token: 'imgabc', name: '截图.png', url: '/__capture/imgabc.png', width: 10, height: 10}}),
     };
+    // 刻意不进命名快照的类型：恢复不出来，存了只会多一个空标签页。
+    const excluded = new Set(['captureImage']);
     for (const spec of TAB_KINDS) {
         const doc = docs[spec.kind];
         assert.ok(doc, '测试缺 ' + spec.kind + ' 的样例 doc');
         const out = serializeVirtual(doc, warn);
+        if (excluded.has(spec.kind)) {
+            assert.equal(out, null, spec.kind + ' 刻意不进快照，应返回 null');
+            continue;
+        }
         assert.ok(out, spec.kind + ' 应能编码');
         assert.equal(out.kind, spec.kind);
         assert.equal(out.marker, spec.marker);
@@ -66,6 +74,11 @@ test('serializeVirtual：覆盖 TAB_KINDS 每一项，未知类型返回 null �
 test('serializeVirtual：dock 只读终端标签被排除；browser 个人登录降级为普通实例', () => {
     const dock = baseVirtualDoc('terminal', 'bgTerm', {bgTermSource: 'dock', bgTermCommand: 'x'});
     assert.equal(serializeVirtual(dock, () => {}), null, 'dock 终端不进快照');
+    // 截图标签：图只在内存仓里（不落盘），不进快照，并说明缘由。
+    const warns = [];
+    const shot = serializeVirtual(baseVirtualDoc('captureImage', 'captureImage', {captureImageSpec: {token: 'imgabc'}}), (m) => warns.push(m));
+    assert.equal(shot, null, '截图标签不进快照');
+    assert.equal(warns.length, 1, '跳过时记一条 warn');
     const browser = baseVirtualDoc('browser', 'browser', {browserUrl: 'https://x', browserPersist: true});
     const out = serializeVirtual(browser, () => {});
     assert.equal(out.personal, false, '个人浏览器降级为未登录新实例，不污染自动槽');

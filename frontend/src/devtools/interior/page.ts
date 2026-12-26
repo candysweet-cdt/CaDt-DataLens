@@ -40,7 +40,7 @@ export function mountEvaluation(root: HTMLElement): () => void {
     });
     tips.append(el('span','ci-small','优先体验'),hot.element);
     const frame=el('div','ci-frame'), aside=el('aside','set-card ci-side'), article=el('section','ci-content');
-    const field=createInput({type:'search',placeholder:'搜中英文或编号',tabFillPlaceholder:false,attrs:{'aria-label':'搜索评测项目','data-esc-local':true}});
+    const field=createInput({type:'search',placeholder:'搜中英文或编号',attrs:{'aria-label':'搜索评测项目','data-esc-local':true}});
     field.control.dataset.ciSearch='true';
     const nav=el('nav','ci-list');nav.setAttribute('aria-label','分组目录');
     const count=el('p','ci-small');

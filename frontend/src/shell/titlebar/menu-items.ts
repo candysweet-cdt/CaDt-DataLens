@@ -16,6 +16,8 @@ type MenuItemsDeps = {
     newDocumentMenuItems: AnyFn;
     openNewWindow: AnyFn;
     openHarnessWindow: AnyFn;
+    /** 应用动作表（截图等动作从这里取，避免逐项注入长参数）。 */
+    appActions: () => any;
     openBrowserTab: AnyFn;
     openMemoTab: AnyFn;
     openDialog: AnyFn;
@@ -422,6 +424,22 @@ function menuItems(kind: string) {
                 icon: 'doc',
                 disabled: deps.docs().filter((d: any) => d.path && !d.binary).length < 2,
                 action: () => deps.openDiffDialog(),
+            }, {
+                // 屏幕截图：与全局热键同一条链路。热键提示不写在这里——热键可改绑，菜单是同步构造的，
+                // 写死一个组合键会失真（当前键在「设置 → 快捷键」里看）。
+                label: '屏幕截图',
+                icon: 'crop',
+                action: () => void deps.appActions().startScreenCapture(),
+            }, {
+                // 延迟截图：等悬停提示 / 右键菜单摆出来再截。倒计时气泡挂在鼠标所在屏的正中、不抢焦点，
+                // 点它取消；等不及就再触发一次截图（热键 / 菜单），立刻开始。
+                // 子项名自带「延迟」二字：命令面板展开子菜单时不带父项名。
+                label: '延迟截图',
+                icon: 'clock',
+                submenu: [3, 5, 10].map((seconds) => ({
+                    label: '延迟 ' + seconds + ' 秒截图',
+                    action: () => void deps.appActions().startScreenCaptureDelayed(seconds),
+                })),
             }, {
                 label: 'JSON Schema 校验…',
                 icon: 'check',

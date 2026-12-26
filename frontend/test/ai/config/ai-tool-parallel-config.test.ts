@@ -28,3 +28,10 @@ test('normalizeAIConfig：工具并行上限缺省用默认值，越界钳位、
     assert.equal(custom.toolParallelWrite, 6, '数字字符串可用');
     assert.equal(custom.toolParallelSpawn, PARALLEL_TIER_LIMITS.spawn, '非法值回落默认');
 });
+
+test('normalizeAIConfig：工具执行总开关默认开启，显式关闭保留', () => {
+    assert.equal(normalizeAIConfig({}).toolExecEnabled, true, '缺省默认开启');
+    assert.equal(normalizeAIConfig({toolExecEnabled: false}).toolExecEnabled, false, '显式 false 保留');
+    assert.equal(normalizeAIConfig({toolExecEnabled: true}).toolExecEnabled, true);
+    assert.equal(normalizeAIConfig({toolExecEnabled: 'nope'}).toolExecEnabled, true, '非 false 一律按开启');
+});

@@ -92,7 +92,7 @@ test('设置页导航与子页：静态 nav 与 pane 一一对应，拆页后控
     };
     for (const [pid, ids] of [
         ['ai', ['ai-opt-inline-widgets', 'ai-opt-export', 'ai-opt-display-mode']],
-        ['ai-runtime', ['ai-opt-tool-failure-max', 'ai-opt-parallel-lite-read', 'ai-opt-subagent-max', 'ai-opt-retry-max', 'ai-opt-log-enabled']],
+        ['ai-runtime', ['ai-opt-tool-exec-host', 'ai-opt-tool-failure-max', 'ai-opt-parallel-lite-read', 'ai-opt-subagent-max', 'ai-opt-retry-max', 'ai-opt-log-enabled']],
         ['ai-notify', ['ai-opt-notify-inapp', 'ai-opt-notify-system', 'ai-opt-notify-sound', 'ai-opt-voice-enabled']],
         ['context', ['ai-opt-memory-mode', 'ai-opt-threshold', 'ai-opt-autocompact', 'ai-opt-context-slim', 'ai-opt-cognition']],
         ['permissions', ['ai-opt-default-scope', 'ai-opt-worklog', 'ai-opt-approved-clear']],

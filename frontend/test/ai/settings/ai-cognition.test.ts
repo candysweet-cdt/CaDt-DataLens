@@ -154,15 +154,13 @@ test('shouldNudgeCognition：覆盖内改动积累、edit 清账、提醒过的�
     assert.equal(shouldNudgeCognition([toolCall('write_file', {path: 'a.go'})], []), null);
 });
 
-test('cognitionRulesText 两态：启用态讲职责与分工，关闭态给审批卡入口', () => {
+test('cognitionRulesText：启用态讲职责与分工，关闭态返回空串（不注入任何认知相关提示词）', () => {
     const on = cognitionRulesText(true);
     assert.match(on, /<cognition_rules>/);
     assert.match(on, /cognition_edit/);
     assert.match(on, /session_search/);
-    const off = cognitionRulesText(false);
-    assert.match(off, /cognition_toggle \{enabled:true\}/);
-    assert.match(off, /approval card/);
-    assert.doesNotMatch(off, /cognition_edit/);
+    assert.equal(cognitionRulesText(false), '', '关闭态不注入任何文案');
+    assert.equal(cognitionRulesText(undefined), '', '缺省按关闭处理');
 });
 
 test('overview 注入正文预算默认值与方案口径一致（4–6K 字符带余量）', () => {

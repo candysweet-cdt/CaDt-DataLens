@@ -6,7 +6,7 @@ import {iconSvg} from '../../src/core/icons.ts';
 // DataLens-native interaction studies: no app bridge, model, remote data or persistence.
 const field = (name:string, placeholder = '', type = 'text') =>
     createInput({type, placeholder, autocomplete: type === 'password' ? 'new-password' : 'off',
-        tabFillPlaceholder:false, className:'lab-field ac-field', attrs:{'aria-label':name}}).control as HTMLInputElement;
+        className:'lab-field ac-field', attrs:{'aria-label':name}}).control as HTMLInputElement;
 function group(host:HTMLElement, label:string, ...items: (Node | string)[]) {
     const frame = el('section','ac-frame');
     frame.append(el('div','ac-heading',label), ...items);

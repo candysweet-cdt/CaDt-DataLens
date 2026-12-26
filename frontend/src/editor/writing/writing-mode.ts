@@ -2,6 +2,7 @@
 // 中文排版整理、起名器、场景分隔符、光标位置与 goto 对话框、关闭确认对话框。
 // 从 writing-ui.js 拆出；四个模块级 let（基线/光标 rAF）随本域迁入，deps.flash 由宿主注入。
 import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../../core/writing.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 import {kvGetJson, kvSetJson} from '../../core/kv-store.ts';
 import {WRITING_DAILY_KEY as WRITING_DAILY_STORAGE_KEY} from '../../core/storage-keys.ts';
 // 确认框的跨域契约（唯一真源）：各域 deps 里注入的 confirmAction / openConfirmDialog 用它，
@@ -586,6 +587,7 @@ function submitGotoDialog() {
 document.getElementById('btn-goto-ok')!.addEventListener('click', submitGotoDialog);
 document.getElementById('btn-goto-cancel')!.addEventListener('click', deps.closeTopDialog);
 deps.elsDialogs.gotoInput.addEventListener('keydown', (e: any) => {
+    if (isComposingKey(e)) return;
     if (e.key === 'Enter') {
         e.preventDefault();
         submitGotoDialog();
@@ -611,6 +613,7 @@ document.getElementById('btn-writing-name-insert')!.addEventListener('click', in
 document.getElementById('btn-writing-name-close')!.addEventListener('click', deps.closeDialogs);
 deps.elsDialogs.writingNameGender.addEventListener('change', rollWritingName);
 deps.elsDialogs.writingGoalInput.addEventListener('keydown', (e: any) => {
+    if (isComposingKey(e)) return;
     if (e.key === 'Enter') {
         e.preventDefault();
         saveWritingGoal();

@@ -157,7 +157,6 @@ test('编排先行不建面板；无挂载点可重试；boot 重入、设置、
     const raw = createAppEventBridge({rt: {EventsOn: (n, cb) => bus.set(n, cb)}});
     const lifetime = createWindowLifetime(new EventTarget() as Window, raw);
     let available = false;
-    let root = 'one';
     let mockEmit!: (name: string, payload: unknown) => void;
     const panel = {
         boot() { log.push('boot'); assert.equal(startup.ensureAiPanel(), panel); },
@@ -173,10 +172,10 @@ test('编排先行不建面板；无挂载点可重试；boot 重入、设置、
             assert.equal(read(), null);
             log.push('host');
             return {
-                subscribe(events, workspace) {
+                subscribe(events) {
                     log.push('subscribe');
                     events.onApp('orchestration-dispatch', () => {
-                        log.push(workspace());
+                        log.push('dispatch');
                         ensure();
                     });
                 },
@@ -190,18 +189,17 @@ test('编排先行不建面板；无挂载点可重试；boot 重入、设置、
         events: {...makeHarness().deps, appEvents: lifetime.appEvents},
     });
     assert.deepEqual(log, []);
-    startup.startOrchestration(() => root);
-    startup.startOrchestration(() => 'wrong');
+    startup.startOrchestration();
+    startup.startOrchestration();
     assert.deepEqual(log, ['host', 'subscribe']);
     assert.equal(startup.ensureAiPanel(), null);
     assert.equal(bus.has('ai-done'), false);
     available = true;
-    root = 'two';
     bus.get('orchestration-dispatch')!({});
     assert.equal(startup.ensureAiPanel(), panel);
     assert.equal(startup.ensureAiPanel(), panel);
     assert.equal(startup.group, group);
-    assert.deepEqual(log, ['host', 'subscribe', 'two', 'boot', 'badge', 'follow', 'voice', 'group', 'project']);
+    assert.deepEqual(log, ['host', 'subscribe', 'dispatch', 'boot', 'badge', 'follow', 'voice', 'group', 'project']);
     const names = ['ai-chunk', 'ai-think', 'ai-toolcall', 'ai-done', 'ai-error', 'ai-retry', 'ai-param-adjust', 'ai-queue'];
     for (const fire of [(name: string) => bus.get(name)!({}), (name: string) => mockEmit(name, {})]) {
         seen.length = 0;

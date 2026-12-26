@@ -124,7 +124,7 @@ const palette:Demo={id:'command-palette',title:'命令面板',hint:'输入“导
     const m=sheet(host,ctx,'打开命令面板','搜索命令','palette');
     const message=announce(host,'可用关键词：固定、CSV、表格');
     const {control:field}=createInput({type:'search',className:'lab-field',placeholder:'输入命令名称…',
-        autocomplete:'off',tabFillPlaceholder:false,attrs:{'aria-label':'搜索命令'}});
+        autocomplete:'off',attrs:{'aria-label':'搜索命令'}});
     const list=described(el('div','nv-results'),'候选命令');
     list.setAttribute('role','listbox');list.id='nv-result-list';
     field.setAttribute('role','combobox');state(field,'controls',list.id);state(field,'autocomplete','list');

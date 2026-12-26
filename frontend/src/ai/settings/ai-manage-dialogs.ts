@@ -183,13 +183,31 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         });
         return aiDialogShell;
     }
+    let activeDialogCardClass = '';
+    function clearDialogExtras(): void {
+        if (activeDialogCardClass && el.dialogCard) {
+            el.dialogCard.classList.remove(activeDialogCardClass);
+        }
+        activeDialogCardClass = '';
+        if (el.dialog) {
+            el.dialog.querySelectorAll('[data-ai-dialog-extra]').forEach((node: Element) => node.remove());
+        }
+    }
+
     function openAIDialog(title: any, bodyNodes: any, footerNodes?: any, options?: any) {
         if (!el.dialog) return;
+        clearDialogExtras();
         if (options && options.top) attachDialogTop();
         else if (dialogOnTop) detachDialogTop();
         el.dialog.classList.remove('ai-permission-dialog');
         // 宽弹窗：内容密集的编辑器（生成条目等）在 560px 里太挤，调用方传 options.wide 加宽
-        if (el.dialogCard) el.dialogCard.classList.toggle('ai-dialog-card-wide', !!(options && options.wide));
+        if (el.dialogCard) {
+            el.dialogCard.classList.toggle('ai-dialog-card-wide', !!(options && options.wide));
+            if (options && options.cardClass) {
+                activeDialogCardClass = String(options.cardClass);
+                el.dialogCard.classList.add(activeDialogCardClass);
+            }
+        }
         const shell = ensureAIDialogShell();
         if (!shell) return;
         shell.open({title: title || '', body: (bodyNodes || []).filter(Boolean), footer: footerNodes || []});
@@ -201,6 +219,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         if (aiDialogShell) aiDialogShell.close();
         el.dialog.classList.remove('ai-permission-dialog');
         if (el.dialogCard) el.dialogCard.classList.remove('ai-dialog-card-wide');
+        clearDialogExtras();
         detachDialogTop();
     }
 

@@ -137,6 +137,7 @@ test('退出预检参与者清单：只允许可恢复写，破坏性清理不�
         'ai-chat-font',             // 300ms 字体防抖冲刷
         'ai-project-rules',         // 项目规则串行队列
         'ai-config-writer',         // AI 配置 CAS 写（P5 Batch 2）
+        'settings-capture',         // 截图设置：关设置前等在途保存落定（可恢复写）
     ]);
     const found = new Map<string, string>();
     const walk = (dir: string) => {

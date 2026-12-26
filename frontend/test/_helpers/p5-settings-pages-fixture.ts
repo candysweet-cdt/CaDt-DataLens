@@ -90,7 +90,7 @@ function fillPagesFixture() {
         + checkbox('ai-opt-auto-title') + checkbox('ai-opt-auto-title-refresh') + checkbox('ai-opt-suggest-next')
         + checkbox('ai-opt-auto-collapse-editor') + checkbox('ai-opt-expand-editor-on-tab')
         + checkbox('ai-opt-log-enabled') + '<span id="ai-opt-log-path"></span>' + button('ai-opt-open-logs')
-        + select('ai-opt-tool-failure-max', ['0', '3', '5', '10', '20'])
+        + checkbox('ai-opt-tool-exec-enabled') + select('ai-opt-tool-failure-max', ['0', '3', '5', '10', '20'])
         + '<span id="ai-opt-parallel-lite-read"></span><span id="ai-opt-parallel-scan"></span><span id="ai-opt-parallel-web"></span><span id="ai-opt-parallel-write"></span><span id="ai-opt-parallel-spawn"></span>'
         + numberInput('ai-opt-subagent-max') + numberInput('ai-opt-subagent-depth') + numberInput('ai-opt-subagent-rounds')
         + select('ai-opt-subagent-model', ['']) + '<span id="ai-opt-subagent-choices"></span>'
@@ -723,6 +723,18 @@ export async function verifyAIPagesModelsPermissionsAndGuards(check: Check) {
     change(parallel!);
     await tick(30);
     check(JSON.parse(made.disk()).toolParallelScan === 32, '工具并行上限应钳到 32');
+    const execSwitch = el<HTMLInputElement>('ai-opt-tool-exec-enabled');
+    check(!!execSwitch && execSwitch.checked === true, '工具执行总开关应渲染并默认开启');
+    execSwitch.checked = false;
+    change(execSwitch);
+    await tick(40);
+    check(JSON.parse(made.disk()).toolExecEnabled === false, '工具执行总开关关闭应落盘');
+    check(parallel!.disabled === true, '总开关关闭后并行上限控件应禁用');
+    execSwitch.checked = true;
+    change(execSwitch);
+    await tick(40);
+    check(JSON.parse(made.disk()).toolExecEnabled === true, '工具执行总开关重新开启应落盘');
+    check(parallel!.disabled === false, '重新开启后并行上限控件应恢复可用');
     const rail = el<HTMLInputElement>('ai-opt-session-rail');
     rail.checked = false;
     change(rail);

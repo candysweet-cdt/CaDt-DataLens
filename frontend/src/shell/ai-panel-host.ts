@@ -165,11 +165,23 @@ export function createAiPanelHost(deps: AiPanelHostDeps) {
         return true;
     }
 
+    // 屏幕截图 → AI 输入区：作为一张图片附件进输入区，不自动发送（发不发由用户决定）。
+    // 浮窗态不跨窗口投递（主文档取不到 #ai-panel），同 attachBrowserElement。
+    function attachCaptureToAI(name: string, dataUrl: string): boolean {
+        const panel = ensure();
+        const inThisWindow = typeof document !== 'undefined' && !!document.getElementById('ai-panel');
+        if (!panel || !inThisWindow || typeof panel.attachImageDataUrl !== 'function') return false;
+        panel.open(true);
+        void panel.attachImageDataUrl(name, dataUrl);
+        return true;
+    }
+
     return {
         aiEditorReferenceMenuItems,
         aiReferenceFileMenuItems,
         aiReferencePath,
         attachPathsToAI,
+        attachCaptureToAI,
         openAIPanelWithDraft,
         setAIPanelMode,
         toggleAIPanel,

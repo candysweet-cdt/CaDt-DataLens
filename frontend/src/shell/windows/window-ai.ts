@@ -9,7 +9,7 @@ type Panel = Stream & {boot: () => void; bootSettings: () => void; refreshSessio
 type Group = {runtime: Stream};
 type Host = {
     bootstrapSessionProjections: () => Promise<unknown>;
-    subscribe: (events: WindowEvents, workspace: () => string) => void;
+    subscribe: (events: WindowEvents) => void;
 };
 
 type StartupPorts<P, G, H> = {
@@ -39,10 +39,10 @@ export function createWindowAI<P extends Panel, G extends Group, H extends Host>
         return host ??= ports.createHost(getAiPanel, ensureAiPanel);
     }
 
-    function startOrchestration(currentRoot: () => string) {
+    function startOrchestration() {
         if (subscribed) return;
         subscribed = true;
-        ensureOrchestrationHost().subscribe(ports.events.appEvents, currentRoot);
+        ensureOrchestrationHost().subscribe(ports.events.appEvents);
     }
 
     function bootstrapSessionProjections() {

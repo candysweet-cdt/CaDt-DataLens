@@ -140,6 +140,10 @@ export function serializeVirtual(doc: Record<string, any>, warn?: (msg: string) 
             spec.sessionId = String(doc.desktopOps || '');
             spec.title = doc.name || '';
             break;
+        case 'captureImage':
+            // 截图只活在内存仓里（不落盘），进程一退就没了：不进命名快照，免得恢复出一个取不到图的空标签页。
+            if (typeof warn === 'function') warn('命名会话跳过截图标签（图只在内存里，重启后恢复不出来）');
+            return null;
         default:
             break;
     }

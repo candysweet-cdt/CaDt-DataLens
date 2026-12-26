@@ -3,6 +3,7 @@
 // run() → memo-store.mutate（缓存 + 防抖 CAS 保存 + 广播），AI 工具
 // （memoApi）走同一套 store，保证用户与 AI 的编辑互相可见。
 import {iconSvg} from '../../core/icons.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 import {pathKey} from '../../core/event-scope.ts';
 import {createMemoExportCoordinator} from '../../state/memo/export-coordinator.ts';
 import {copyImageUrlToClipboard, dataUrlToFile} from '../../core/image-clipboard.ts';
@@ -343,7 +344,6 @@ function render(view: any) {
     const jumpSearch = createInput({
         placeholder: '搜索便签…',
         title: '按块标题 / 条目标题 / 正文 / 标签搜索，回车跳到第一条',
-        tabFillPlaceholder: false,
     });
     const jumpInput = jumpSearch.control;
     jumpInput.classList.add('memo-jump-input');
@@ -449,6 +449,7 @@ function bindJumpSearch(view: any, input: any, anchor: any) {
         }, 120);
     });
     input.addEventListener('keydown', (e: any) => {
+        if (isComposingKey(e)) return;
         if (e.key === 'Enter' && jumpPanel) {
             const first = jumpPanel.querySelector('.memo-jump-row');
             if (first) { e.preventDefault(); (first as HTMLElement).click(); }

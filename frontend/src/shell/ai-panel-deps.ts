@@ -1,5 +1,6 @@
 import {buildWorkspaceProfileMenu} from './workspace/workspace-profile-menu.ts';
 import {workspaceQuickGitMainOnlyHint} from './workspace/workspace-profile-view.ts';
+import {registerWorkspaceRootsDrop} from './drop/window-drop.ts';
 // shell/ai-panel-deps.ts：createAIPanel 的装配参数（宿主能力清单）。
 //
 // 从 main.js 的 initAIPanel 搬出。这里只是**清单**，没有逻辑：
@@ -37,6 +38,8 @@ export interface AIPanelHost {
     backend: any;
     baseNameOf: any;
     browserViewportLabel: any;
+    /** composer 历史召回让路探针：是否有其他已打开弹层占用方向键（排除 bar 查找条）。 */
+    hasBlockingOverlay?: () => boolean;
     cjkFonts: any;
     closeDocNow: any;
     closeFolder: any;
@@ -55,8 +58,6 @@ export interface AIPanelHost {
     findDocByPath: any;
     fitActiveTerm: any;
     flash: any;
-    /** 内置浏览器元素拾取：当前激活浏览器标签页 → 进入拾取态（main.ts 的 pickBrowserElement）。 */
-    pickBrowserElement: any;
     getPanel: () => {
         bridgeShowGroupView?: (group: {groupId: string; title: string}) => void;
         bridgeSwitchToWorkspaceSession?: (path: string) => boolean;
@@ -160,6 +161,7 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         backend: host.backend, pickFolder, open: path => host.openFolderSmart(path),
         currentRoot: () => host.currentRoot(), boundRoot: () => host.isMultiWorkspace() ? null : host.wsSvc.folder,
         flash: host.flash,
+        registerDrop: registerWorkspaceRootsDrop,
         // 设置窗（只启动设置域）与 AI 浮窗都不是工作区配置的归属窗口：工作区配置绑定只对
         // 主窗口（含多编辑窗口）开放，非编辑器窗口不订阅、不预取，避免误弹「工作区配置不可用」。
         canManage: () => !host.settingsEntry &&
@@ -402,6 +404,7 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         },
         setDragCursor: (...args: any[]) => host.setDragCursor(...args),
         openVirtualDoc: (...args: any[]) => host.openVirtualDoc(...args),
+        hasBlockingOverlay: host.hasBlockingOverlay,
         commandOutput: (id: any, handlers: any) => {
             const off = () => {
                 host.cmdOutHandlers.delete(id);
@@ -614,7 +617,6 @@ export function buildAIPanelDeps(host: AIPanelHost) {
             baseName: (path: any) => host.baseNameOf(path),
             recent: () => host.readRecentOpen().filter((entry: any) => entry && entry.isDir && entry.path),
         },
-        pickBrowserElement: () => host.pickBrowserElement(),
         getSelection: () => {
             const text = host.selectedText();
             if (!host.docSvc.file || !text) return null;

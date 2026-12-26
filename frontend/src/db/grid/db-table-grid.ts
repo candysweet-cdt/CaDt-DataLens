@@ -7,6 +7,7 @@
 
 import {iconSvg} from '../../core/icons.ts';
 import {createInput, createSelect} from '../../core/ui/form-controls.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 import {openDbDialog} from '../views/db-modal.ts';
 import {formats} from '../../core/formats.ts';
 import {createDbGrid} from './db-grid-core.ts';
@@ -808,7 +809,10 @@ function startCellEdit(rowIdx: any, colIdx: any, cellEl: any) {
     input.control.focus();
     input.control.select();
 
+    let settled = false;
     const commit = () => {
+        if (settled) return;
+        settled = true;
         const value = input.control.value;
         cellEl.classList.remove('db-cell-editing');
         if (editingInsert) {
@@ -842,15 +846,20 @@ function startCellEdit(rowIdx: any, colIdx: any, cellEl: any) {
         rebuildToolbar();
     };
     const cancel = () => {
+        if (settled) return;
+        settled = true;
         cellEl.classList.remove('db-cell-editing');
         applyToGrid(true);
     };
     input.control.addEventListener('keydown', (ev) => {
+        if (isComposingKey(ev)) return;
         if (ev.key === 'Enter') {
             ev.preventDefault();
+            ev.stopPropagation();
             commit();
         } else if (ev.key === 'Escape') {
             ev.preventDefault();
+            ev.stopPropagation();
             cancel();
         }
     });

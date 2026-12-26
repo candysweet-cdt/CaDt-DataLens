@@ -7,6 +7,7 @@
 import {createInput, createSelect, createSwitch, createTextarea} from '../../core/ui/public.ts';
 import {el} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {placePopover} from '../../core/ui/popover-position.ts';
 import {aiNowId} from '../core/ai-constants.ts';
@@ -259,6 +260,7 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
             setTimeout(() => closeGroupSuggest(), 150);
         });
         groupCtl.control.addEventListener('keydown', (e) => {
+            if (isComposingKey(e)) return;
             // Esc 归弹层栈（建议 popover 在栈顶，先于所在对话框关闭）
             if (e.key === 'Enter') {
                 e.preventDefault();

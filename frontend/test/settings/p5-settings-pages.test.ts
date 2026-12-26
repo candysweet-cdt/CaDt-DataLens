@@ -115,6 +115,7 @@ test('页级窄端口：白名单字段可读写、只读字段不可改、无�
     assert.ok(approvedDesc && typeof approvedDesc.get === 'function' && approvedDesc.set === undefined, 'approvedPaths 只读视图应只有 getter');
     try { (view as any).approvedPaths = []; } catch { /* 严格模式对只读属性赋值应抛错 */ }
     view.toolFailureMax = 100 as any;
+    view.toolExecEnabled = false;
     view.turnReview = {capture: true, history: true, maxTurns: 30, days: 9};
     assert.equal(await store.save(), true);
     const saved = JSON.parse(disk);
@@ -123,6 +124,7 @@ test('页级窄端口：白名单字段可读写、只读字段不可改、无�
     assert.equal(saved.defaultScope, 'full');
     assert.equal(saved.defaultScopeExplicit, true);
     assert.equal(saved.toolFailureMax, 20);
+    assert.equal(saved.toolExecEnabled, false, '工具执行总开关应随页面视图写回');
     assert.deepEqual(saved.turnReview, {capture: true, history: true, maxTurns: 30, days: 9});
     assert.deepEqual(saved.approvedPaths, ['D:/approved'], '只读字段赋空不得改写');
     assert.equal(saved.untouched, 'keep');

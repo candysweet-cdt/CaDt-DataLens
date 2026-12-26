@@ -20,6 +20,7 @@ import {createBridgeModelPreviewView} from './views/bridge-model-preview-view.ts
 import {createBridgeDatabaseView} from './views/bridge-database-view.ts';
 import {createBridgeOrchestrationView} from './views/bridge-orchestration-view.ts';
 import {createBridgeDesktopOpsView} from './views/bridge-desktop-ops-view.ts';
+import {createBridgeCaptureImageView} from './views/bridge-capture-image-view.ts';
 import {createSandboxStartupCheck} from '../ai/security/ai-sandbox-startup-check.ts';
 import {WINDOW_BOOTED_KEY} from '../core/storage-keys.ts';
 
@@ -46,6 +47,8 @@ const databaseMod = createBridgeDatabaseView(deps);
 const orchestrationMod = createBridgeOrchestrationView(deps);
 // 桌面控制标签页：每会话一个（doc.desktopOps = sessionId），正文渲染在 ai/desktop
 const desktopOpsMod = createBridgeDesktopOpsView(deps);
+// 截图标签页（屏幕截图「在应用内打开」，doc.captureImage = 内存仓 token）：缩放 / 拖动 / 取色
+const captureImageMod = createBridgeCaptureImageView(deps);
 // git 域要开虚拟文档标签：经 Object.create 委托原 deps（保持 getter 惰性），只补一个宿主函数
 const gitDeps = Object.create(deps);
 gitDeps.openVirtualDoc = openVirtualDoc;
@@ -537,6 +540,7 @@ function materializeBrowserTab(tabId: any, info: any = undefined) {
     return {
         ...termMod, ...agentMod, ...teamMod, ...sideChatMod, ...composerExpandMod, ...groupMemberMod, ...memoMod, ...appPageMod, ...databaseMod, ...orchestrationMod, ...gitMod, ...cliMod, ...modelPreviewMod,
         ...desktopOpsMod,
+        ...captureImageMod,
         openBrowserTab, materializeBrowserTab, openVirtualDoc,
     };
 }

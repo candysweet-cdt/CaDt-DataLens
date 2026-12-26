@@ -20,6 +20,7 @@ import type {AIFlash} from '../core/ai-contract-types.ts';
 import type {Backend} from '../../types/backend.d.ts';
 import {el as domEl} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
+import {isComposingKey} from '../../core/keymap.ts';
 import {createInput, createSegmentedControl, createSelect} from '../../core/ui/public.ts';
 import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.ts';
 
@@ -496,6 +497,7 @@ export function createAITimer(ctx: AITimerDeps) {
             markTimer(info.id, markInput.control.value).catch(() => {});
         });
         markInput.control.addEventListener('keydown', (e?: any) => {
+            if (isComposingKey(e)) return;
             if (e.key === 'Enter') {
                 e.preventDefault();
                 markTimer(info.id, markInput.control.value).catch(() => {});
@@ -656,6 +658,7 @@ export function createAITimer(ctx: AITimerDeps) {
         for (const control of [labelField.control, waySelect.control, presetSelect.control,
             cdTimeField.control, autoStopField.control]) {
             control.addEventListener('keydown', (e?: any) => {
+                if (isComposingKey(e)) return;
                 if (e.key === 'Enter') {
                     e.preventDefault();
                     submit().catch(() => {});

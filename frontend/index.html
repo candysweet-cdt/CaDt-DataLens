@@ -1009,6 +1009,14 @@
                                 </div>
                             </div>
                             <div class="set-row">
+                                <div class="set-main"><div class="set-title">方向键召回历史输入</div><div class="set-desc">输入框为空（或已在翻阅历史）时按 ↑ 填入当前会话上一条已发内容、↓ 往回翻；只填入输入框，不删除聊天记录，不与其他弹层抢按键</div></div>
+                                <div class="set-control" id="ai-opt-history-recall-host"></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">历史输入键位</div><div class="set-desc">composer 专属绑定（不影响全局）。带修饰键的组合（如 Alt+↑）可在输入框非空时召回并暂存草稿；避免与全局快捷键重复</div></div>
+                                <div class="set-control" id="ai-opt-history-keys-host"></div>
+                            </div>
+                            <div class="set-row">
                                 <div class="set-main"><div class="set-title">长文本粘贴</div><div class="set-desc">默认超过 1000 字符转为附件。选择原样键入时，超过 8192 字符或正文剩余容量也转为附件，避免输入框卡顿。超过 65536 字符的附件保存在工作区临时目录。</div></div>
                                 <div class="set-control" id="ai-opt-long-paste-host"></div>
                             </div>
@@ -1086,6 +1094,10 @@
 <div class="settings-pane hidden" data-pane="ai-runtime">
                         <div class="set-group-title">工具执行（并行与熔断）</div>
                         <div class="set-card">
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">启用工具并行与熔断</div><div class="set-desc">总开关：关闭后所有工具逐条串行执行，也不做失败熔断与重复调用拦截；下列分项保留，重新开启即恢复</div></div>
+                                <div class="set-control" id="ai-opt-tool-exec-host"></div>
+                            </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">轻量本地读</div><div class="set-desc">read_file / list_dir / code_outline（只读）；默认 12</div></div>
                                 <div class="set-control">
@@ -2016,6 +2028,36 @@
                             </div>
                         </div>
                     </div>
+                    <!-- 截图（docs/unfinished-plans/screen-capture.md）：真源是 Go 的 config.json，控件全由 settings-pane-capture.ts 用工厂建出来，这里只留控件位。 -->
+                    <div class="settings-pane hidden" data-pane="capture">
+                        <div class="set-group-title">截图</div>
+                        <div class="set-card">
+                            <div class="set-row" id="capture-row-hotkey">
+                                <div class="set-main"><div class="set-title" id="capture-hotkey-title">屏幕截图热键</div><div class="set-desc" id="capture-hotkey-desc">需要本程序在后台运行</div></div>
+                                <div class="set-control" id="capture-hotkey-host"></div>
+                            </div>
+                            <div class="set-row" id="capture-row-save-dir">
+                                <div class="set-main"><div class="set-title">快速保存目录</div><div class="set-desc" id="capture-save-dir-desc">留空则每次弹保存对话框</div></div>
+                                <div class="set-control" id="capture-save-dir-host"></div>
+                            </div>
+                            <div class="set-row" id="capture-row-copy">
+                                <div class="set-main"><div class="set-title">保存时同时复制</div></div>
+                                <div class="set-control" id="capture-copy-host"></div>
+                            </div>
+                            <div class="set-row" id="capture-row-remember">
+                                <div class="set-main"><div class="set-title">记住上次选区</div><div class="set-desc">下次截图直接框出同一块</div></div>
+                                <div class="set-control" id="capture-remember-host"></div>
+                            </div>
+                            <div class="set-row" id="capture-row-cursor">
+                                <div class="set-main"><div class="set-title">画面包含鼠标指针</div><div class="set-desc">做操作教程时打开</div></div>
+                                <div class="set-control" id="capture-cursor-host"></div>
+                            </div>
+                            <div class="set-row" id="capture-row-ocr">
+                                <div class="set-main"><div class="set-title">文字识别</div><div class="set-desc" id="capture-ocr-desc"></div></div>
+                                <div class="set-control" id="capture-ocr-host"></div>
+                            </div>
+                        </div>
+                    </div>
                     <div class="settings-pane hidden" data-pane="envvars">
                         <div class="set-group-title">环境变量</div>
                         <div class="set-card">
@@ -2815,8 +2857,6 @@
                 </div>
                 <div id="ai-list-segment" class="ai-list-segment" data-mode="sessions">
                     <span class="ai-list-segment-thumb" aria-hidden="true"></span>
-                    <button type="button" data-list="sessions" class="active">会话</button>
-                    <button type="button" data-list="groups">群聊</button>
                 </div>
                 <div id="ai-session-filter-row" class="sb-filter-row hidden">
                     <input id="ai-session-filter" type="text" class="sb-filter-input" placeholder="输入 ID 或标题过滤…" spellcheck="false" autocomplete="off">
@@ -2847,12 +2887,19 @@
                     </div>
                 </div>
                 <div id="ai-session-list" class="ai-session-list"></div>
-                <div id="ai-group-actions" class="ai-session-actions hidden">
-                    <button type="button" id="ai-group-action-new" class="ai-session-action-btn" data-tip="新建群聊：多智能体圆桌讨论" aria-label="新建群聊：多智能体圆桌讨论">
-                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>新建群聊</span>
-                    </button>
+                <div id="ai-chat-lists" class="ai-chat-lists hidden">
+                    <!-- 聊天段模块一：聊天（由 ai-session-list.ts 渲染分区） -->
+                    <div id="ai-chat-section-host"></div>
+                    <!-- 聊天段模块二：群聊（分区头由 ai-group-sidebar.ts 渲染；列表与操作行沿用原 id） -->
+                    <div id="ai-group-section-host">
+                        <div id="ai-group-actions" class="ai-session-actions hidden">
+                            <button type="button" id="ai-group-action-new" class="ai-session-action-btn" data-tip="新建群聊：多智能体圆桌讨论" aria-label="新建群聊：多智能体圆桌讨论">
+                                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>新建群聊</span>
+                            </button>
+                        </div>
+                        <div id="ai-group-list" class="ai-session-list hidden"></div>
+                    </div>
                 </div>
-                <div id="ai-group-list" class="ai-session-list hidden"></div>
             </div>
             <div id="sidebar-resize" class="sidebar-resize" role="separator" aria-orientation="vertical" data-tip="拖动调整宽度" aria-label="拖动调整侧栏宽度"></div>
         </aside>

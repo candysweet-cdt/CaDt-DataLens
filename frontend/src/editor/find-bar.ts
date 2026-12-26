@@ -4,6 +4,7 @@
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import {overlayStack} from '../core/ui/overlay-stack.ts';
 import {kvGetJson, kvSetJson} from '../core/kv-store.ts';
+import {isComposingKey} from '../core/keymap.ts';
 import {FIND_HISTORY_KEY} from '../core/storage-keys.ts';
 
 type Dict = Record<string, any>;
@@ -536,6 +537,7 @@ function bindFindBar() {
         scheduleFind();
     });
     deps.els.findInput.addEventListener('keydown', (e: any) => {
+        if (isComposingKey(e)) return;
         if (e.key === 'Enter') {
             e.preventDefault();
             e.stopPropagation();

@@ -370,7 +370,7 @@ async function run(installWindow: InstallWindow) {
         } catch(e) {if (gen===state.generation) notify(errorText(e),true);}
     }
     async function goTo() {
-        const {control}=createInput({placeholder:'行:列，如 24:5',tabFillPlaceholder:false});
+        const {control}=createInput({placeholder:'行:列，如 24:5'});
         control.setAttribute('aria-label','行号和列号');
         if (await ask('转到行列','',[['cancel','取消'],['go','定位']],control)!=='go') return;
         const p=parsePosition(control.value);
