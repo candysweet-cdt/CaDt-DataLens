@@ -106,6 +106,7 @@ export function createAISidechat(ctx: AISidechatCtx) {
             flash('来源消息已变化，请重新选择', true); return null;
         }
         const child = createSessionData('支线 · ' + (source.title || '新会话'));
+        // 不继承聊天模式（mode 默认 work）：支线是讨论支线（sideChatMode='ask'），有自己的定性块与工具面。
         Object.assign(child, {workspace: source.workspace || '', group: source.group || '', noWorkspace: source.noWorkspace === true,
             profileId: source.profileId || '', modelId: source.modelId || '', accountGroupId: source.accountGroupId || '',
             ctxLimit: source.ctxLimit || 0, systemPrompt: source.systemPrompt || '', promptTemplateId: source.promptTemplateId || '',

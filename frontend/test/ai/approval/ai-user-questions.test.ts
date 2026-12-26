@@ -54,6 +54,9 @@ function harness(settings = {timeoutSec: 300, timeoutAction: 'recommended'}) {
         notifyAsked: () => { log.notify += 1; },
         stopStream: () => { log.stop += 1; },
         updateCountdown: () => { log.countdown += 1; },
+        // 非阻塞提问的两个口（ai-user-questions-async.test.ts 专测）：阻塞提问走不到，给空桩
+        deliverAsyncAnswer: () => null,
+        refreshSide: () => {},
         flash: (text) => { log.flashed.push(text); },
     });
     const session = {id: 's1', title: '会话'};
@@ -198,6 +201,9 @@ test('真实入口：plan-bundle 的 ask_user 普通会话走本适配器，子�
             sub: async () => { calls.sub += 1; return '子代理结果'; },
             // ask(input, ctx) 是定参函数，展开 any[] 需先收成二元组（运行时仍是原样透传）
             user: async (...args) => { calls.user += 1; return facade.ask(...(args as [any, any])); },
+            // ask_user_async 的两个口：本用例只走 ask_user，不该被调到
+            userAsync: async () => { throw new Error('ask_user 不该走到 userAsync'); },
+            cancelAsync: async () => { throw new Error('ask_user 不该走到 cancelAsync'); },
         },
         planMode: {set: () => true},
         view: {isOpen: () => true, renderMessages: () => {}},

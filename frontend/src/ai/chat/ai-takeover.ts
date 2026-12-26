@@ -5,6 +5,7 @@
 // approvalTakeoverKey/Collapsed、dismissedPlanApproval、stickBottom 经访问器读写（核心域他处亦写）。
 import {iconSvg} from '../../core/icons.ts';
 import {createSwitch, createCheckbox} from '../../core/ui/form-controls.ts';
+import {createMarkerButton} from '../../core/ui/public.ts';
 import {humanSizeBytes} from '../tools/ai-file-tools.ts';
 import {AI_WRITE_SCOPES, AI_DELETE_BULK_WARN, AI_DELETE_SIZE_ASK} from '../core/ai-constants.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
@@ -31,6 +32,18 @@ export function manualClassifierNotice(approval: any): string {
     if (!approval?.manualRequired) return '';
     const reason = String(approval.classifyNote || '无法完整判定').trim();
     return '端侧未评分：' + reason + '。请人工确认，授权仅限本次。';
+}
+
+// 计划批准卡「批准后本会话允许的命令」折叠区的展开决策（纯函数，ai-plan-grant.test.ts 覆盖）：
+// 换计划（key 变化）默认折叠，存在危险命令时展开提醒；同一计划内授权范围签名变化自动展开，
+// 否则保留用户手动展开/收起的选择（整卡收起再展开、局部重绘都不弹开用户已收起的面板）。
+export function planGrantExpanded(
+    prev: {key: string; scopeSig: string; expanded: boolean} | null,
+    next: {key: string; scopeSig: string; hasDanger: boolean},
+): boolean {
+    if (!prev || prev.key !== next.key) return !!next.hasDanger;
+    if (prev.scopeSig !== next.scopeSig) return true;
+    return prev.expanded;
 }
 
 export function classifyVerdictRows(info: any) {
@@ -196,6 +209,10 @@ export type AITakeoverDeps = {
     acceptPlan: (session: SessionLike, grants: unknown[], opts?: {inWorktree?: boolean}) => unknown;
     /** 会话 id → 压缩中的 oneShot（null = 没在压缩）；只喂忙探针。 */
     compactOf: (sessionId: unknown) => unknown;
+    /** 异步提问卡右上角「×」：让出接管区，问题仍待答（提问卡经原样 ctx 读它）。 */
+    closeAsk: (entry: unknown) => unknown;
+    /** 某会话正占着接管区的非阻塞提问（到达即弹出、「×」收起后为 null）；省略 = 面板当前会话。 */
+    currentOpenAsyncAskEntry: (sessionId?: string) => AITakeoverEntry | null;
     /** 某会话当前待审批项；`sessionId` 省略 = 面板当前会话。 */
     currentPendingApprovalEntry: (sessionId?: string) => AITakeoverEntry | null;
     /** 某会话当前待回答的提问（窗口提问服务的视图）；省略 = 面板当前会话。 */
@@ -316,6 +333,9 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     const registerPendingApproval = (key: any, entry: any) => { pendingApprovals.set(key, entry); };
     const currentPendingApprovalEntry = ctx.currentPendingApprovalEntry;
     const currentPendingAskEntry = ctx.currentPendingAskEntry;
+    // 异步提问的查询口：旧装配 / 测试桩可能没接，分发器按 typeof 判过再调。
+    const currentOpenAsyncAskEntry = ctx.currentOpenAsyncAskEntry as
+        ((sessionId?: string) => AITakeoverEntry | null) | undefined;
     const currentPendingEnvEntry = ctx.currentPendingEnvEntry;
     const currentSystemTakeoverEntry = ctx.currentSystemTakeoverEntry;
     const systemTakeoverHost = ctx.systemTakeoverHost;
@@ -977,6 +997,9 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     // 宿主不需要读写它，故存在本工厂闭包内（createAITakeover 只在面板初始化时创建一次）。
     let planTakeoverKey = '';
     let planTakeoverCollapsed = false;
+    // 计划预授权清单的折叠与勾选状态：按 planApprovalKey 记忆，同一条计划重绘不丢勾选、不强制弹开折叠。
+    let planGrantView: {key: string; scopeSig: string; expanded: boolean} | null = null;
+    const planGrantChecked = new Map<string, boolean>();
 
     // ---- 系统接管（通用；系统发起、模型不可见） ----
     const systemCountdownTimers = new Map();
@@ -1165,30 +1188,64 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         const grantItems = mergePlanGrantItems(plan.declaredCommands, collectCommandFamilies(text));
         const selectedGrants = new Map();
         if (grantItems.length && AI_WRITE_SCOPES.includes(currentScopeOf(session))) {
+            // 勾选记忆只在同一条计划内有效：换计划必须恢复默认全选，避免旧计划取消项在新计划里静默漏授权。
+            if (!planGrantView || planGrantView.key !== key) planGrantChecked.clear();
+            const scopeSig = grantItems.map((item: any) => (item.dangerous ? 'D:' : '') +
+                item.mode + ':' + (item.mode === 'family' ? item.signature : item.command)).join('|');
+            const expanded = planGrantExpanded(planGrantView, {key, scopeSig, hasDanger: grantItems.some((item: any) => item.dangerous)});
+            planGrantView = {key, scopeSig, expanded};
             const grant = document.createElement('div');
             grant.className = 'ai-plan-grant';
-            const grantTitle = document.createElement('div');
+            // 默认折叠成单行标题：左箭头 + 标题，右侧实时「已选 N 项」，点击整行展开/收起
+            const toggle = createMarkerButton({className: 'ai-plan-grant-toggle', accessibleName: '批准后本会话允许的命令'});
+            toggle.setAttribute('aria-expanded', String(expanded));
+            const grantChev = document.createElement('span');
+            grantChev.className = 'ai-plan-grant-chevron';
+            grantChev.innerHTML = iconSvg(expanded ? 'chevron-down' : 'chevron-right', 12);
+            const grantTitle = document.createElement('span');
             grantTitle.className = 'ai-plan-grant-title';
-            grantTitle.textContent = '批准后本会话允许的命令（可取消勾选）';
-            grant.appendChild(grantTitle);
+            grantTitle.textContent = '批准后本会话允许的命令';
+            const grantCount = document.createElement('span');
+            grantCount.className = 'ai-plan-grant-count';
+            const syncGrantCount = () => {
+                grantCount.textContent = '已选 ' + selectedGrants.size + ' 项';
+            };
+            toggle.append(grantChev, grantTitle, grantCount);
+
+            const grantBody = document.createElement('div');
+            grantBody.className = 'ai-plan-grant-body';
+            grantBody.hidden = !expanded;
+            toggle.addEventListener('click', () => {
+                const nextExpanded = grantBody.hidden;
+                grantBody.hidden = !nextExpanded;
+                toggle.setAttribute('aria-expanded', String(nextExpanded));
+                grantChev.innerHTML = iconSvg(nextExpanded ? 'chevron-down' : 'chevron-right', 12);
+                if (planGrantView && planGrantView.key === key) planGrantView = {...planGrantView, expanded: nextExpanded};
+                positionOverlays();
+            });
+
             let withheldCount = 0;
             for (const item of grantItems) {
                 const grantable = !item.dangerous && (item.mode === 'family' || item.mode === 'exact');
                 const shown = item.mode === 'family' ? item.signature : item.command;
                 if (!grantable) withheldCount += 1;
-                const label = document.createElement('label');
-                label.className = 'ai-plan-grant-item' + (grantable ? '' : ' ai-plan-grant-item-off') +
-                    (item.dangerous ? ' ai-plan-grant-item-danger' : '');
+                let label: HTMLElement;
                 if (grantable) {
-                    const key = item.mode + ':' + shown;
-                    selectedGrants.set(key, item);
-                    const box = document.createElement('input');
-                    box.type = 'checkbox';
-                    box.checked = true;
-                    box.addEventListener('change', () => {
-                        if (box.checked) selectedGrants.set(key, item);
-                        else selectedGrants.delete(key);
+                    const grantKey = item.mode + ':' + shown;
+                    const initiallyChecked = planGrantChecked.has(grantKey) ? !!planGrantChecked.get(grantKey) : true;
+                    const cb = createCheckbox({
+                        checked: initiallyChecked,
+                        onChange: () => {
+                            if (cb.control.checked) selectedGrants.set(grantKey, item);
+                            else selectedGrants.delete(grantKey);
+                            planGrantChecked.set(grantKey, cb.control.checked);
+                            syncGrantCount();
+                        },
                     });
+                    const box = cb.control;
+                    label = cb.element;
+                    label.className = 'ai-plan-grant-item';
+                    if (box.checked) selectedGrants.set(grantKey, item);
                     const code = document.createElement('code');
                     code.textContent = shown;
                     if (item.mode === 'exact') {
@@ -1196,8 +1253,11 @@ export function createAITakeover(ctx: AITakeoverDeps) {
                         code.classList.add('ai-plan-grant-cmd');
                         code.dataset.tip = item.command;
                     }
-                    label.append(box, code);
+                    label.appendChild(code);
                 } else {
+                    label = document.createElement('label');
+                    label.className = 'ai-plan-grant-item ai-plan-grant-item-off' +
+                        (item.dangerous ? ' ai-plan-grant-item-danger' : '');
                     const code = document.createElement('code');
                     code.textContent = shown;
                     const why = document.createElement('span');
@@ -1213,13 +1273,15 @@ export function createAITakeover(ctx: AITakeoverDeps) {
                     purpose.textContent = item.purpose;
                     label.appendChild(purpose);
                 }
-                grant.appendChild(label);
+                grantBody.appendChild(label);
             }
             const grantHint = document.createElement('div');
             grantHint.className = 'ai-approval-more';
             grantHint.textContent = '只对同工作目录、不含管道 / 重定向 / 命令串联的简单命令生效。' +
                 (withheldCount ? '灰项不预授权：危险命令执行时仍逐次确认。' : '');
-            grant.appendChild(grantHint);
+            grantBody.appendChild(grantHint);
+            syncGrantCount();
+            grant.append(toggle, grantBody);
             body.appendChild(grant);
         }
         const foot = document.createElement('div');
@@ -1296,6 +1358,11 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         const session = sessionOverride || currentSession();
         const plan = (systemEntry || ask || env || approvalEntry) ? null : planApprovalMessage(session);
         const planKey = plan ? planApprovalKey(session, plan) : '';
+        // 非阻塞提问优先级最低：模型还在干活，审批 / 环境变量 / 计划卡任一在场都得先让路，
+        // 结束后它自己回来（记录上的 open 标记不变）。
+        const planActive = !!plan && getDismissedPlanApproval() !== planKey;
+        const asyncAsk = (systemEntry || ask || env || approvalEntry || planActive) ? null
+            : (typeof currentOpenAsyncAskEntry === 'function' ? currentOpenAsyncAskEntry(sessionId) : null);
         if (!systemEntry) {
             for (const key of [...systemCountdownTimers.keys()]) stopSystemCountdown(key);
         }
@@ -1304,7 +1371,8 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         else if (ask) key = 'ask:' + askTakeoverKey(ask);
         else if (env) key = 'env:' + ((env.toolMessage && env.toolMessage.toolCallId) || '');
         else if (approvalEntry) key = 'approval:' + ((approvalEntry.toolMessage && approvalEntry.toolMessage.toolCallId) || '');
-        else if (plan && getDismissedPlanApproval() !== planKey) key = 'plan:' + planKey;
+        else if (planActive) key = 'plan:' + planKey;
+        else if (asyncAsk) key = 'ask-async:' + askTakeoverKey(asyncAsk);
         if (!force && key && host.dataset.takeoverKey === key) return;
         if (!key) {
             host.dataset.takeoverKey = '';
@@ -1325,7 +1393,8 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             else if (ask) renderAskTakeover(ask);
             else if (env) renderEnvAskTakeover(env);
             else if (approvalEntry) renderApprovalTakeover(approvalEntry);
-            else if (plan) renderPlanTakeover(session, plan);
+            else if (planActive) renderPlanTakeover(session, plan);
+            else if (asyncAsk) renderAskTakeover(asyncAsk);
         } finally {
             if (takeoverHost) el.takeover = prevTakeover;
         }

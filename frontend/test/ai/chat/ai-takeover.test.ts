@@ -1,7 +1,11 @@
-// ai-takeover 纯函数测试：审批卡判定区的行描述（classifyVerdictRows）、ask 键盘导航（askNavAction）。
+// ai-takeover 测试：审批卡判定区的行描述（classifyVerdictRows）、ask 键盘导航（askNavAction），
+// 以及非阻塞提问在接管区的接线（查询口 / 分发器优先级 / 卡片上的「×」与「不回答」）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {classifyVerdictRows, askNavAction, manualClassifierNotice} from '../../../src/ai/chat/ai-takeover.ts';
+import {createPendingInput} from '../../../src/ai/chat/ai-input-takeover.ts';
+import {inBrowser} from '../../_helpers/ui-browser.ts';
 
 test('classifyVerdictRows：端侧 + AI 复核双层输出两行', () => {
     const rows = classifyVerdictRows({engine: '线性', score: 1.0, threshold: 0.15, aiReason: '联网请求并写入文件，非只读'});
@@ -83,4 +87,94 @@ test('未评分：卡片说明本次人工和原因，不展示零分仪表；�
     assert.equal(manualClassifierNotice({}), '');
     assert.equal(classifyVerdictRows({engine: '语义', score: null})[0].reason, '未评分');
     assert.equal(classifyVerdictRows({engine: '语义', score: 0})[0].score, 0);
+});
+
+// ---------- 非阻塞提问（ask_user_async）在接管区 ----------
+
+test('currentOpenAsyncAskEntry：按会话对象取最后登记且仍占着接管区的那条；没接 asyncRecords 就当没有', () => {
+    const session = {id: 's1'};
+    // 同 id 的另一个对象（重载前的 stub）：不该被它领走
+    const stale = {id: 's1'};
+    const records = [
+        {id: 's1:c1', open: false, subject: {session}, ask: {state: 'pending'}},
+        {id: 's1:c2', open: true, subject: {session}, ask: {state: 'pending'}},
+        {id: 's1:c3', open: true, subject: {session: stale}, ask: {state: 'pending'}},
+    ];
+    const facade = {
+        records: () => [],
+        viewOf: (record: any) => ({key: record.id, record}),
+        asyncRecords: () => records,
+    };
+    const host = {pick: () => null};
+    const sessions = {currentSession: () => session, sessionById: (id: string) => (id === 's1' ? session : null)};
+    const {currentOpenAsyncAskEntry} = createPendingInput(sessions as any, facade as any, host as any);
+    assert.equal(currentOpenAsyncAskEntry().key, 's1:c2');
+    assert.equal(currentOpenAsyncAskEntry('nope'), null, '查不到会话');
+    // 旧测试桩只接了 records / viewOf：没有 asyncRecords 就当没有异步提问，不能崩
+    const legacy = createPendingInput(sessions as any, {records: () => [], viewOf: () => null} as any, host as any);
+    assert.equal(legacy.currentOpenAsyncAskEntry(), null);
+});
+
+test('分发器：非阻塞提问优先级最低——系统接管 / 阻塞提问 / 环境变量 / 审批 / 计划任一在场都盖过它', () => {
+    const src = readFileSync(new URL('../../../src/ai/chat/ai-takeover.ts', import.meta.url), 'utf8');
+    const at = src.indexOf('function updateComposerTakeover(');
+    assert.ok(at > 0, '找不到分发器');
+    const fn = src.slice(at, src.indexOf('requestPatchApproval,\n        planApprovalMessage', at));
+    assert.match(fn, /const asyncAsk = \(systemEntry \|\| ask \|\| env \|\| approvalEntry \|\| planActive\) \? null/,
+        '任一更高优先级的卡在场，异步提问就不占接管区（模型还在干活，审批不能被它挡住）');
+    assert.match(fn, /else if \(asyncAsk\) key = 'ask-async:' \+ askTakeoverKey\(asyncAsk\);/);
+    assert.match(fn, /else if \(asyncAsk\) renderAskTakeover\(asyncAsk\);/);
+    // key 的判定顺序里它排在最后
+    const asyncAt = fn.indexOf("key = 'ask-async:'");
+    for (const higher of ["key = 'system:'", "key = 'ask:'", "key = 'env:'", "key = 'approval:'", "key = 'plan:'"]) {
+        const at2 = fn.indexOf(higher);
+        assert.ok(at2 > 0 && at2 < asyncAt, higher + ' 必须排在异步提问之前');
+    }
+});
+
+test('异步提问接管卡（真实 DOM）：「×」只收起、次按钮是「不回答」、没有倒计时；阻塞提问卡不变', t => {
+    inBrowser(t, ['src/ai/chat/ai-ask-cards.ts'], async ({createAIAskCards}, check) => {
+        const el = {takeover: document.createElement('div')};
+        const calls = [];
+        const cards = createAIAskCards({
+            el,
+            AI_CHEVRON_SVG: '<svg data-chev></svg>',
+            askCountdownText: () => '',
+            decideEnvCreation: () => {},
+            draftOf: () => [{id: 'q1', selected: [], custom: ''}],
+            skipAsk: (entry) => { calls.push(['skip', entry.key]); },
+            submitAskAnswers: () => {},
+            toggleAskPause: () => {},
+            closeAsk: (entry) => { calls.push(['close', entry.key]); },
+        }, {askNavAction: () => null, updateComposerTakeover: () => { calls.push(['update']); }});
+
+        const base = {
+            questions: [{id: 'q1', question: '用哪个？', options: [{label: 'A'}, {label: 'B'}]}],
+            answers: [{id: 'q1', selected: [], custom: ''}],
+            state: 'pending',
+        };
+        const labels = () => [...el.takeover.querySelectorAll('.ai-takeover-foot button')].map((b) => b.textContent);
+
+        // ① 异步卡
+        cards.renderAskTakeover({key: 'c1', toolMessage: {toolCallId: 'c1'}, ask: {...base, async: true, deadline: 0}});
+        let card = el.takeover.querySelector('.ai-takeover-card');
+        check(!!card && el.takeover.dataset.takeoverKey === 'ask:c1', '画在接管区');
+        check(!card.querySelector('.ai-ask-countdown') && !card.querySelector('.ai-ask-pause'), '不限时：没有倒计时与暂停键');
+        check(labels().join(',') === '不回答,提交回答', '次按钮是「不回答」：' + labels().join(','));
+        const close = card.querySelector('.ai-takeover-collapse') as HTMLElement;
+        check(close.getAttribute('aria-label') === '收起，稍后再答', '右上角是「×」');
+        check(!close.innerHTML.includes('data-chev'), '不是折叠箭头');
+        close.click();
+        check(calls.some((c) => c[0] === 'close' && c[1] === 'c1'), '「×」交给宿主收起（不结算）');
+        check(!calls.some((c) => c[0] === 'update'), '异步卡不折成细条');
+        (card.querySelector('.ai-takeover-foot button') as HTMLElement).click();
+        check(calls.some((c) => c[0] === 'skip' && c[1] === 'c1'), '「不回答」走 skipAsk');
+
+        // ② 阻塞提问卡：折叠箭头与「跳过」照旧
+        cards.renderAskTakeover({key: 'k1', toolMessage: {toolCallId: 'k1'}, ask: {...base, deadline: Date.now() + 60000}});
+        card = el.takeover.querySelector('.ai-takeover-card');
+        check(card.querySelector('.ai-takeover-collapse').innerHTML.includes('data-chev'), '阻塞卡仍是折叠箭头');
+        check(card.querySelector('.ai-takeover-collapse').getAttribute('aria-label') === '收起提问卡', '折叠箭头的无障碍标签不变');
+        check(labels().join(',') === '跳过,提交回答', '阻塞卡是「跳过」');
+    });
 });

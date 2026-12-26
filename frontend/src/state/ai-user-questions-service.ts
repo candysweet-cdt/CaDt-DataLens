@@ -20,6 +20,11 @@
 //
 // 不做的事：不读工作区、不读整份 config、不持 streams、不碰 DOM（这些留在适配器闭包里，
 // 只有回调能把它们带回来）。服务不认识 stream 是什么，只知道"这次结算要求停本轮"。
+//
+// 非阻塞提问（ask_user_async）另走一张表 asyncPending：它的状态真源是 toolMessage.ask（持久化、
+// 重启不丢），服务只留「哪张卡正占着接管区 + 未提交草稿」。刻意不进 pending——hasPending 是队列
+// 冲刷的守卫、cancelSession 会在停止回合时结算、重载时在途提问会被标 expired，这三条对
+// 「不等答案」的提问都不成立。
 
 import type {Service} from '../core/service.ts';
 
@@ -105,6 +110,33 @@ export type AIAskOpenRequest = {
     subject?: any;
 };
 
+/** 非阻塞提问的在途记录：终态写在 toolMessage.ask（持久化），这里只留「卡是否开着 + 草稿」。 */
+export type AIAsyncAskRecord = {
+    /** sessionId:toolCallId——会话分支后的副本各有自己的记录。 */
+    id: string;
+    sessionId: string;
+    /** 模型给的批次 id（撤回时定位；可为空）。 */
+    askId: string;
+    questions: AIAskQuestion[];
+    /** 持久化载荷（toolMessage.ask）：终态由适配器写，服务不动它。 */
+    ask: any;
+    /** 宿主上下文（session / toolMessage / key），服务不解释。 */
+    subject: any;
+    /** 未提交草稿（内存；出表即释放）。 */
+    draft: AIAskAnswer[];
+    /** 是否占着接管区：到达即弹出为 true，「×」收起为 false；同会话新问题到来时旧的让位。 */
+    open: boolean;
+};
+
+export type AIAsyncAskOpenRequest = {
+    id: string;
+    sessionId: string;
+    askId: string;
+    questions: AIAskQuestion[];
+    ask: any;
+    subject?: any;
+};
+
 /** 时钟与定时器注入：测试用假时钟，生产不传。 */
 export type AIUserQuestionsClock = {
     now: () => number;
@@ -175,6 +207,8 @@ export class AIUserQuestionsService implements Service {
     private readonly clock: AIUserQuestionsClock;
     /** 在途请求。结算即删——Map 本身就是"尚未结算"的唯一判据。 */
     private readonly pending = new Map<string, AIAskRecord>();
+    /** 非阻塞提问的在途记录。回答 / 拒答 / 撤回即删；与 pending 互不相干。 */
+    private readonly asyncPending = new Map<string, AIAsyncAskRecord>();
     private readonly resolvers = new WeakMap<AIAskRecord, (value: string) => void>();
     private disposed = false;
 
@@ -245,9 +279,111 @@ export class AIUserQuestionsService implements Service {
         return this.pending.get(id);
     }
 
-    /** 未提交草稿（活引用：卡片输入直接写它，视图之间共享同一份）。 */
-    draftOf(record: AIAskRecord | null | undefined): AIAskAnswer[] {
+    /** 未提交草稿（活引用：卡片输入直接写它，视图之间共享同一份）。阻塞与非阻塞记录同形。 */
+    draftOf(record: AIAskRecord | AIAsyncAskRecord | null | undefined): AIAskAnswer[] {
         return record ? record.draft : [];
+    }
+
+    // ── 非阻塞提问（ask_user_async）──
+    // 状态真源是 toolMessage.ask；这里只管「哪张卡开着 + 草稿」，不结算、不定时、不回调。
+
+    /** 非阻塞提问的在途记录（按登记先后）。 */
+    asyncRecords(): AIAsyncAskRecord[] {
+        return [...this.asyncPending.values()];
+    }
+
+    /** 按 id 取非阻塞提问记录（已出表返回 undefined）。 */
+    getAsync(id: string): AIAsyncAskRecord | undefined {
+        return this.asyncPending.get(id);
+    }
+
+    /**
+     * 登记一条非阻塞提问并让它占住接管区。同会话其它在途异步提问让位——每张卡只自动弹一次，
+     * 新问题到来时替换当前卡，旧的回到对话区卡片等用户点「回答」。
+     * 同 id 已在表里直接抛错：那意味着同一个 toolCallId 被执行了两次。
+     */
+    openAsync(request: AIAsyncAskOpenRequest): AIAsyncAskRecord {
+        if (this.disposed) throw new Error('提问服务已销毁');
+        if (!request || !request.id) throw new Error('异步提问请求缺少 id');
+        if (this.asyncPending.has(request.id)) throw new Error('异步提问请求重复登记：' + request.id);
+        for (const record of this.asyncPending.values()) {
+            if (record.sessionId === request.sessionId) record.open = false;
+        }
+        const record: AIAsyncAskRecord = {
+            id: request.id,
+            sessionId: request.sessionId,
+            askId: request.askId || '',
+            questions: request.questions,
+            ask: request.ask,
+            subject: request.subject,
+            draft: emptyAnswers(request.questions),
+            open: true,
+        };
+        this.asyncPending.set(record.id, record);
+        return record;
+    }
+
+    /** 让一条在途异步提问回到接管区（对话区卡片点「回答」）；已出表返回 undefined。 */
+    reopenAsync(id: string): AIAsyncAskRecord | undefined {
+        const record = this.asyncPending.get(id);
+        if (!record) return undefined;
+        for (const other of this.asyncPending.values()) {
+            if (other !== record && other.sessionId === record.sessionId) other.open = false;
+        }
+        record.open = true;
+        return record;
+    }
+
+    /** 「×」收起：只让出接管区，问题仍在表里、仍可回答。 */
+    closeAsync(record: AIAsyncAskRecord | null | undefined): void {
+        if (!record) return;
+        const live = this.asyncPending.get(record.id);
+        if (live) live.open = false;
+    }
+
+    /**
+     * 提交回答：归一化后出表并交回答案（写入消息与投递归调用方）。
+     * 记录已出表返回 null；没有一题被作答也返回 null（调用方负责提示"请至少回答一个问题"）。
+     */
+    answerAsync(
+        record: AIAsyncAskRecord | null | undefined,
+        answers: readonly any[] | null | undefined,
+    ): AIAskAnswer[] | null {
+        if (!record || !this.asyncPending.has(record.id)) return null;
+        const normalized = normalizeAskAnswers(record.questions, answers);
+        if (!normalized.some(hasAnswer)) return null;
+        this.dropAsync(record);
+        return normalized;
+    }
+
+    /** 「不回答」：出表并交还题目（写消息、是否通知模型归调用方）；已出表返回 null。 */
+    declineAsync(record: AIAsyncAskRecord | null | undefined): AIAskQuestion[] | null {
+        if (!record || !this.asyncPending.has(record.id)) return null;
+        this.dropAsync(record);
+        return record.questions;
+    }
+
+    /** 模型撤回：取出该会话在途的异步提问（askId 缺省 = 全部）并出表。 */
+    cancelAsync(sessionId: string, askId?: string): AIAsyncAskRecord[] {
+        const targets = [...this.asyncPending.values()].filter((record) =>
+            record.sessionId === sessionId && (!askId || record.askId === askId));
+        targets.forEach((record) => this.dropAsync(record));
+        return targets;
+    }
+
+    /** 直接出表（宿主对象换过要重建记录时用）；返回是否真的出表了。 */
+    forgetAsync(record: AIAsyncAskRecord | string | null | undefined): boolean {
+        const id = typeof record === 'string' ? record : (record && record.id) || '';
+        if (!id || !this.asyncPending.has(id)) return false;
+        this.dropAsync(this.asyncPending.get(id)!);
+        return true;
+    }
+
+    private dropAsync(record: AIAsyncAskRecord): void {
+        this.asyncPending.delete(record.id);
+        // 草稿内存释放：同一 toolCallId 复用时不会带着上一轮进度。
+        record.draft.length = 0;
+        record.open = false;
     }
 
     /**
@@ -322,6 +458,8 @@ export class AIUserQuestionsService implements Service {
     dispose(): void {
         if (this.disposed) return;
         this.cancelAll('窗口已关闭');
+        // 非阻塞提问的终态在 toolMessage.ask 里，重开后按消息惰性重建，这里直接丢表。
+        this.asyncPending.clear();
         this.disposed = true;
     }
 

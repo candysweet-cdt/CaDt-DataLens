@@ -3,6 +3,8 @@
 // askNavAction 纯函数（宿主留守，ai-takeover.test.ts 覆盖）与宿主分发器经 extras 注入。
 import {aiClampInt, aiNowId} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
+import {isComposingKey} from '../../core/keymap.ts';
+import {IconButton} from '../../core/ui/public.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIAskAnswer} from '../../state/ai-user-questions-service.ts';
 
@@ -33,6 +35,8 @@ export type AIAskCardsDeps = {
     el: AIDomRefs;
     /** 跳过提问（记为 skipped，模型看得到「用户跳过」）。 */
     skipAsk: (entry: unknown) => unknown;
+    /** 异步提问卡右上角「×」：只收起让出接管区，问题仍待答（与 skipAsk 的「不回答」是两回事）。 */
+    closeAsk: (entry: unknown) => unknown;
     /** 提交答案；宿主只在「一题都没答」时 flash 提示。 */
     submitAskAnswers: (entry: unknown, answers: AIAskAnswer[]) => unknown;
     /** 倒计时暂停 / 继续。 */
@@ -54,6 +58,7 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
     const askCountdownText = ctx.askCountdownText;
     const toggleAskPause = ctx.toggleAskPause;
     const skipAsk = ctx.skipAsk;
+    const closeAsk = ctx.closeAsk;
     const submitAskAnswers = ctx.submitAskAnswers;
     const AI_CHEVRON_SVG = ctx.AI_CHEVRON_SVG;
     // ask 接管卡的键盘导航决策（宿主留守的导出纯函数，测试从 ai-takeover.js 取）
@@ -147,6 +152,7 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
         input.autocomplete = 'off';
         const submit = (approved: any) => decideEnvCreation(toolMessage, approved, input.value);
         input.addEventListener('keydown', (e) => {
+            if (isComposingKey(e)) return;
             e.stopPropagation();
             if (e.key === 'Enter') { e.preventDefault(); submit(true); }
             else if (e.key === 'Escape') { e.preventDefault(); submit(false); }
@@ -184,6 +190,9 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
             dropNav(askTakeoverKey(entry));
             return;
         }
+        // 非阻塞提问（ask_user_async）：同一张卡，三处不同——右上角是「×」（收起即让出接管区，
+        // 不折成细条）、没有倒计时、次按钮是「不回答」而不是「跳过」。
+        const isAsync = ask.async === true;
         const draft = askDraftFor(entry);
         const key = askTakeoverKey(entry);
         const multi = ask.questions.length > 1;
@@ -218,16 +227,23 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
         if (pauseBtn) head.appendChild(pauseBtn);
         // 临时收起：整卡折成单行细条，方便继续看上方消息；倒计时保留在细条上（renderAskCollapsedBar），
         // 答案草稿与题目进度在 askDrafts 里不丢。展开态头部无倒计时时收起按钮自己推右（CSS 兄弟选择器分工）
-        const collapse = document.createElement('button');
-        collapse.type = 'button';
-        collapse.className = 'ai-takeover-collapse';
-        collapse.innerHTML = AI_CHEVRON_SVG;
-        collapse.setAttribute('aria-label', '收起提问卡');
-        collapse.addEventListener('click', () => {
-            draft.collapsed = true;
-            updateComposerTakeover(true);
-        });
-        head.appendChild(collapse);
+        // 右上角控件。异步卡是「×」：让出接管区，问题仍在对话区卡片里等回答（不结算、不折成细条）。
+        // 阻塞卡保持折叠箭头：整卡折成细条，草稿与题目进度不丢。
+        if (isAsync) {
+            head.appendChild(IconButton({icon: 'close', accessibleName: '收起，稍后再答', appearance: 'plain',
+                className: 'ai-takeover-collapse', onClick: () => closeAsk(entry)}));
+        } else {
+            const collapse = document.createElement('button');
+            collapse.type = 'button';
+            collapse.className = 'ai-takeover-collapse';
+            collapse.innerHTML = AI_CHEVRON_SVG;
+            collapse.setAttribute('aria-label', '收起提问卡');
+            collapse.addEventListener('click', () => {
+                draft.collapsed = true;
+                updateComposerTakeover(true);
+            });
+            head.appendChild(collapse);
+        }
         const body = document.createElement('div');
         body.className = 'ai-takeover-body';
         const qi = draft.idx;
@@ -392,12 +408,14 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
         hint.className = 'ai-takeover-hint';
         hint.textContent = multi
             ? '上下键选择，回车或空格选中，左右方向键切换问题'
-            : '上下键选择，回车或空格选中，超时按设置处理';
+            : (isAsync ? '上下键选择，回车或空格选中' : '上下键选择，回车或空格选中，超时按设置处理');
         const skip = document.createElement('button');
         skip.type = 'button';
         skip.className = 'dlg-btn';
         skip.textContent = '跳过';
         skip.addEventListener('click', () => skipAsk(entry));
+        // 异步卡：模型没在等，次按钮是「不回答」而不是「跳过」（只在回合进行中才通知它）。
+        if (isAsync) skip.textContent = '不回答';
         // 主按钮动作提成具名函数：Ctrl/Cmd+Enter 在卡片级触发同一动作（等同点主按钮）。
         // 多题未到末题时是「继续」，末题 / 单题时是「提交回答」。
         const primaryAction = () => {
@@ -425,8 +443,9 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
             }
         });
         if (navCount) {
-            card.addEventListener('keydown', (e: any) => {
-                const tag = e.target && e.target.tagName;
+        card.addEventListener('keydown', (e: any) => {
+            if (isComposingKey(e)) return;
+            const tag = e.target && e.target.tagName;
                 const action = askNavAction(e.key, {
                     multi,
                     questionCount: ask.questions.length,

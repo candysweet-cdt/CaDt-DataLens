@@ -9,7 +9,7 @@ import type {createSystemTakeoverHost} from '../core/ai-system-takeover.ts';
 
 type SystemHost = Takeover['systemTakeoverHost'] & Pick<ReturnType<typeof createSystemTakeoverHost>, 'pick'>;
 type Questions = Pick<ReturnType<typeof createAIUserQuestions>,
-    'records' | 'viewOf' | 'skip' | 'submit' | 'togglePause' | 'draftOf'>;
+    'records' | 'viewOf' | 'skip' | 'submit' | 'togglePause' | 'draftOf' | 'asyncRecords' | 'closeAsync'>;
 type Session = ReturnType<Takeover['currentSession']>;
 type SessionAccess = {
     currentSession: Takeover['currentSession'];
@@ -17,7 +17,8 @@ type SessionAccess = {
 };
 
 // 按会话对象（不只是 id）匹配，避免重载后的同名会话误领已过期的回答。
-export function createPendingInput(sessions: SessionAccess, askFacade: Pick<Questions, 'records' | 'viewOf'>,
+export function createPendingInput(sessions: SessionAccess,
+                                   askFacade: Pick<Questions, 'records' | 'viewOf'> & Partial<Pick<Questions, 'asyncRecords'>>,
                                    systemTakeoverHost: SystemHost) {
     const {currentSession, sessionById} = sessions;
     function pendingSessionOf(sessionId?: string) {
@@ -44,7 +45,20 @@ export function createPendingInput(sessions: SessionAccess, askFacade: Pick<Ques
         return null;
     }
 
-    return {currentPendingAskEntry, currentSystemTakeoverEntry};
+    // 非阻塞提问里正占着接管区的那条（按会话对象匹配，取最后登记的）。它的优先级最低，
+    // 见 ai-takeover.ts 的分发器。旧测试桩可能没接 asyncRecords：没有这个口就当没有异步提问。
+    function currentOpenAsyncAskEntry(sessionId?: string) {
+        const session = pendingSessionOf(sessionId);
+        if (!session || typeof askFacade.asyncRecords !== 'function') return null;
+        let found = null;
+        for (const record of askFacade.asyncRecords()) {
+            const subject = record.subject || {};
+            if (subject.session === session && record.open) found = record;
+        }
+        return found ? askFacade.viewOf(found) : null;
+    }
+
+    return {currentPendingAskEntry, currentOpenAsyncAskEntry, currentSystemTakeoverEntry};
 }
 
 export type AIInputTakeoverDeps = {
@@ -63,7 +77,7 @@ export function createAIInputTakeover(deps: AIInputTakeoverDeps) {
     const {compactOf, currentSession, currentScopeOf, persistSessions, setScope, streamOf} = deps.sessions;
     const {openPlan, projectRulesPath, hasProjectScope, acceptPlan, getDismissedPlanApproval, setDismissedPlanApproval} = deps.plans;
     const {decideApproval, decideEnvCreation, toolMeta, notifyWaiting} = deps.decisions;
-    const {currentPendingAskEntry, currentSystemTakeoverEntry} = createPendingInput(deps.sessions, askFacade, systemTakeoverHost);
+    const {currentPendingAskEntry, currentOpenAsyncAskEntry, currentSystemTakeoverEntry} = createPendingInput(deps.sessions, askFacade, systemTakeoverHost);
     const AI_CHEVRON_SVG = iconSvg('chevron-down');
     const takeoverMod = createAITakeover({
             ui: aiUiPort,
@@ -80,6 +94,7 @@ export function createAIInputTakeover(deps: AIInputTakeoverDeps) {
         decideEnvCreation,
         currentPendingApprovalEntry: approvals.currentPendingApprovalEntry,
         currentPendingAskEntry,
+        currentOpenAsyncAskEntry,
         currentPendingEnvEntry: approvals.currentPendingEnvEntry,
         currentSystemTakeoverEntry,
         systemTakeoverHost,
@@ -94,6 +109,8 @@ export function createAIInputTakeover(deps: AIInputTakeoverDeps) {
         },
         askCountdownText,
         toggleAskPause: (entry: any) => askFacade.togglePause(entry),
+        // 异步提问卡右上角「×」：只让出接管区，不结算。
+        closeAsk: (entry: any) => askFacade.closeAsync(entry),
         // 未提交草稿归服务（主面板与支线共享同一份），卡片只读活引用。
         draftOf: (entry: any) => askFacade.draftOf(entry),
         streamOf,
