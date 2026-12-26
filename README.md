@@ -50,6 +50,7 @@
 - **格式**：JSON / JSONL、YAML、XML / SVG、CSV / TSV、TOML、INI、Markdown、几十种代码语言、PDF、STL / OBJ 三维模型、Office 文档与压缩包、图片 / 视频 / 音频与二进制，完整清单见 [支持的文件类型](docs/reference/file-types.md)。
 - **视图**：同一文件可在树视图、代码视图（Ace：语法高亮 / 折叠 / 括号匹配）、纯文本、结构大纲（代码大纲按函数 / 分节列出，点击跳转）、预览、百万行级虚拟滚动表格、SQL 查询之间自由切换。PDF 可翻页、适配宽度与缩放；3D 模型可拖动旋转、滚轮缩放；Office 文档与压缩包以只读文档视图打开。
 - **编辑与窗口**：支持代码补全、列选择（矩形选区）、行操作（排序 / 去重 / 反序 / 拼接）、粘性上下文条、查找历史（`Alt+↑` / `Alt+↓`）、代码截图、多窗口多标签、临时文件（新建 → 临时文件：选语言即选扩展名、免起名、自动落 `.cadt/scratch/` 并持续保存）、Git 图谱和写作 / 阅读模式。编辑区单独显示或分屏时都使用圆角外框，可在侧栏与内容区之间的留白处拖动调节侧栏宽度。
+- **屏幕截图**：全局热键（默认 `Ctrl+Alt+X`，可改绑）、菜单 / 命令面板 / 托盘 / `--screenshot` 都能触发，所有显示器同时冻结。自动识别窗口、放大镜取色；标注有矩形 / 椭圆 / 直线与虚线 / 单头与双头箭头 / 画笔 / 荧光笔 / 序号标 / 多行文字 / 马赛克与模糊 / 橡皮擦，选中后可再调整。复制、保存、钉在桌面（贴图可缩放、调不透明度）、延迟截图、记住上次选区、画面包含鼠标指针；在「外部工具」里给 OCR 能力槽配了后端时可直接文字识别；截图还能发给 AI 输入区（不自动发送）或在应用内以图片标签页打开。
 - **自动保存**：开启后，停止编辑约 1 秒即写盘，编辑焦点保持原位。中文输入法确认候选词后重新计时，CSV/TSV 表格在单元格提交后保存。
 - **开发工具**：数据工具箱（时间戳 / Base64 / URL / Hex / Unicode / JWT / Cron / JSON↔YAML）、接口调试页（收藏集 / 环境变量 / cURL 导入 / 响应对比）、正则测试器（Worker 隔离防回溯卡死）、批量转换队列、CSV / TSV 列级脱敏导出、文件哈希（MD5 / SHA 系）、JSON 光标路径复制与光标导航历史（`Alt+←` / `Alt+→`）、图片信息与取色器。
 - **可扩展**：插件可注册新格式、新视图与主题。
@@ -84,7 +85,7 @@
 | 主界面（浅色主题） | AI 助手 + 内置浏览器标签页 |
 | --- | --- |
 | ![主界面（浅色）](docs/screenshots/main-light.png) | ![AI 助手 + 内置浏览器](docs/screenshots/ai-browser.png) |
-| **AI 会话 / 群聊侧栏**：每个会话一条独立生成流，可分组、排队、插话与投递 | **表格视图**：百万行级虚拟滚动，逐列筛选与列统计 |
+| **AI 会话 / 聊天侧栏**：「会话 | 聊天」分段，聊天会话与群聊分区上下排布；聊天模式少建文件、优先内联可视化 | **表格视图**：百万行级虚拟滚动，逐列筛选与列统计 |
 | ![AI 助手面板](docs/screenshots/ai-panel.png) | ![表格视图](docs/screenshots/table-view.png) |
 | **数据库客户端**：SQLite / MySQL / MariaDB / Redis，默认只读 + 受控写入 | **Maven 工具窗口**：生命周期、依赖、插件、模块与运行输出 |
 | ![数据库](docs/screenshots/database.png) | ![Maven](docs/screenshots/maven.png) |
@@ -138,7 +139,7 @@ CaDt-DataLens.exe --open-settings=general
 
 轻量编辑：右键文件树文件或文件标签 → 更多 →「在轻量编辑窗口打开」。每窗独立编辑一份磁盘文件，不带入主窗未保存的内容。默认外部打开仍进入完整界面，可在设置 → 通用 →「外部单文件打开方式」改为轻量；也可以在命令行临时指定。Markdown 在轻量窗按源码编辑。主窗 AI 可列出、查询、打开、定位、切换和关闭本窗所辖且会话有权访问的轻量窗，不自动读取未保存正文。
 
-支持打开定位（`路径[:行[:列]]`、`--line` / `--column` / `--goto`）、定点打开（`--open-settings` / `--ai-session` / `--memo`）、窗口形态（`--light` / `--full` / `--new-window` / `--ai-float` / `--debug-console` / `--harness` / `--quit`），以及 headless 子命令（`--convert` 格式互转、`--check-patch` / `--apply-patch` / `--revert-patch` 补丁、`--integrate` / `--unintegrate` 系统集成、`agent` AI 无头执行（`--resume` 续跑、`--fork-session` 分叉后运行）、`mcp-bridge` HTTP 工具桥）。完整参数与退出码见 [命令行参考](docs/reference/cli.md)。
+支持打开定位（`路径[:行[:列]]`、`--line` / `--column` / `--goto`）、定点打开（`--open-settings` / `--ai-session` / `--memo`）、窗口形态（`--light` / `--full` / `--new-window` / `--ai-float` / `--debug-console` / `--harness` / `--quit` / `--screenshot`），以及 headless 子命令（`--convert` 格式互转、`--check-patch` / `--apply-patch` / `--revert-patch` 补丁、`--integrate` / `--unintegrate` 系统集成、`agent` AI 无头执行（`--resume` 续跑、`--fork-session` 分叉后运行）、`mcp-bridge` HTTP 工具桥）。完整参数与退出码见 [命令行参考](docs/reference/cli.md)。
 
 ### 支持的文件类型
 

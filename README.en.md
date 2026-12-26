@@ -43,6 +43,7 @@ Details: [Agent host capabilities](docs/features/agent-host.md) (Chinese).
 - **Formats**: JSON / JSONL, YAML, XML / SVG, CSV / TSV, TOML, INI, Markdown, dozens of programming languages, images / video / audio and binary — full list in [supported file types](docs/reference/file-types.md).
 - **Views**: switch freely between tree view, code view (Ace: syntax highlighting / folding / bracket matching), plain text, structure outline (code outline by function / section, click to jump), preview, million-row virtual-scrolling table and SQL query — all on the same file.
 - **Editing and windows**: code completion, code screenshots, multiple windows and tabs, scratch files (New → Scratch file: pick the language, get the extension, auto-saved under `.cadt/scratch/`), Git graph, writing / reading modes.
+- **Screen capture**: a global hotkey (default `Ctrl+Alt+X`, rebindable), the menu / command palette / tray or `--screenshot` freezes every monitor at once. Window auto-detect and a magnifier color readout; annotations include rectangle / ellipse / solid and dashed lines / single and double-headed arrows / pen / highlighter / numbered markers / multi-line text / mosaic and blur / eraser, all re-editable after drawing. Copy, save, pin to desktop (pins zoom and change opacity), delayed capture, remember last selection, optional mouse pointer in the image; text recognition goes through the OCR capability slot under External tools; a capture can also be attached to the AI input (never auto-sent) or opened in-app as an image tab.
 - **Dev tools**: data toolbox (timestamp / Base64 / URL / Hex / Unicode / JWT / Cron / JSON↔YAML), HTTP request page (collections / environment variables / cURL import / response diff), regex tester (Worker-isolated against catastrophic backtracking), batch conversion queue, CSV / TSV column-level masking export, file hashes (MD5 / SHA family), copy JSON path at cursor and cursor navigation history (`Alt+←` / `Alt+→`), image info and color picker.
 - **Extensible**: plugins can register new formats, views and themes.
 
@@ -122,7 +123,7 @@ CaDt-DataLens.exe --convert config.yaml --to json --stdout > config.json
 CaDt-DataLens.exe --ai-session=<id>
 ```
 
-Supports open-and-locate (`path[:line[:column]]`, `--line` / `--column` / `--goto`), targeted opening (`--open-settings` / `--ai-session` / `--memo`), window shapes (`--new-window` / `--ai-float` / `--debug-console` / `--harness` / `--quit`) and headless subcommands (`--convert`, `--check-patch` / `--apply-patch` / `--revert-patch`, `--integrate` / `--unintegrate`). Full reference and exit codes: [CLI reference](docs/reference/cli.md).
+Supports open-and-locate (`path[:line[:column]]`, `--line` / `--column` / `--goto`), targeted opening (`--open-settings` / `--ai-session` / `--memo`), window shapes (`--new-window` / `--ai-float` / `--debug-console` / `--harness` / `--quit` / `--screenshot`) and headless subcommands (`--convert`, `--check-patch` / `--apply-patch` / `--revert-patch`, `--integrate` / `--unintegrate`). Full reference and exit codes: [CLI reference](docs/reference/cli.md).
 
 ### Supported file types
 

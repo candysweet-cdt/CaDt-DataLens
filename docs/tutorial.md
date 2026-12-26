@@ -223,7 +223,7 @@ CaDt-DataLens.exe --help
 - 可以一次传多个文件；图片和二进制文件忽略行列。
 - **`--help` 打印全部参数**（含下面 headless 子命令的完整用法），`--version` 打印版本号。
 - **定点打开**：`--open-settings=<pane>` 直达设置页指定 pane；`--ai-session=<id>` 打开指定 AI 会话；`--memo` 传便签定位点（见上一节）。
-- **窗口形态**：`--new-window` 强制开新窗口；`--ai-float` 只开 AI 浮窗；`--debug-console` 只开调试控制台；`--quit` 优雅退出已运行的实例（无实例时静默退出）。
+- **窗口形态**：`--new-window` 强制开新窗口；`--ai-float` 只开 AI 浮窗；`--debug-console` 只开调试控制台；`--quit` 优雅退出已运行的实例（无实例时静默退出）；`--screenshot` 立即截一轮屏幕截图（单独使用，程序没在运行时先在后台起来再截）。
 - headless 子命令（不启动窗口、处理完直接退出）：`--convert <输入...> --to/-t <格式>` 批量格式互转（json / jsonl / yaml / xml / csv / toml / ini，`--out` / `--stdout` / `--force` 见 `--help`）；`--check-patch` / `--apply-patch --yes` / `--revert-patch` 检查、应用、撤销补丁。
 
 ### 边界

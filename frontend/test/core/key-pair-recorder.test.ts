@@ -28,14 +28,14 @@ test('mountKeyPairRecorder：按钮出生即带可见文案，挂载不抛', (t)
             read: () => pair,
             write: (patch) => { writes.push(patch); pair = Object.assign({}, pair, patch); },
         });
-        const buttons = [...host.querySelectorAll('.ghk-record')];
+        const buttons = [...host.querySelectorAll<HTMLElement>('.ghk-record')];
         check(buttons.length === 2, '渲染上一条 / 下一条两个录制按钮');
         // formatComboLabel 先把方向键名转成箭头字符再交给 displayAccel
         check(buttons[0].textContent === api.displayAccel('↑') && buttons[1].textContent === api.displayAccel('↓'),
             '按钮出生即显示当前组合，而不是空文案');
         check(buttons[0].dataset.tip.includes('上一条') && buttons[1].dataset.tip.includes('下一条'), '提示语带上方向名');
 
-        const clears = [...host.querySelectorAll('.key-pair-recorder-clear')];
+        const clears = [...host.querySelectorAll<HTMLElement>('.key-pair-recorder-clear')];
         check(clears.length === 2 && clears.every((b) => b.style.display === ''), '有绑定时显示清空按钮');
 
         // 解绑后刷新：显示「未绑定」占位，清空按钮隐藏

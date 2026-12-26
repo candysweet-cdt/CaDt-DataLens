@@ -48,6 +48,10 @@ const name = createInput({id: 'foo-name', placeholder: 'MY_API_KEY', spellcheck:
 const prompt = createTextarea({id: 'foo-prompt', rows: 5, spellcheck: false});
 ```
 
+`placeholder` 只是输入提示，`Tab` 只做焦点切换——任何输入框都不得把 `placeholder` 文本填进 `value`（历史上的「空值 Tab 填 placeholder」已移除）。
+
+输入法组字态约定：文本输入框、搜索框、弹窗的 `keydown` 处理（Enter 提交、Esc 关闭、↑↓ 移动高亮）开头必须先判 `isComposingKey(e)`（`core/keymap.ts`，覆盖 `isComposing` 与 `keyCode === 229`）并放行——组字期间这些键属于输入法选词，不能触发提交、关窗或列表跳转。
+
 ### 静态 HTML
 
 ```html
@@ -100,6 +104,6 @@ const prompt = createTextarea({id: 'foo-prompt', rows: 5, spellcheck: false});
 
 - `createNumber({value, min, max, step, unit, ...})`：`[- 输入 +]` 一体数字步进。按钮 / 键盘 ↑↓ / 手输三条路收敛到导出的纯函数 `stepNumber` / `normalizeNumberInput`（失焦钳制、非法回退上次有效值）；按钮长按连发（400ms 延迟后 110ms 一步）。返回 `{element, control, value}`：control 是中间的原生 input（字符串真源），`value` getter 返回数值。
 - `createSlider({value, min, max, step, segments, format, ...})`：原生 `<input type=range>` + `.opt-range`（accent-color 跟主题，与设置页字号/温度滑杆同款），可选右侧等宽读数（`.fc-slider-value`，tabular-nums）。`segments: N` 把轨道分成 N 段只能停 N+1 档——内部 0..N 整数步进（原生 step 锁死拖动与键盘），读取映射回真实区间，轨道下自动加 N+1 个点标位；onChange / onInput 收到的都是映射后的数值。
-- `createPathInput({value, placeholder, onBrowse, ...})`：`dlg-input` + 「浏览」按钮。core 不碰后端——`onBrowse(control)` 由调用方注入（闭包里拿 mode/filters 调 Wails 文件对话框，把结果写回 `control.value`）；没传 `onBrowse` 按钮禁用，不给「点了没反应」的假按钮留位置。path 输入默认关闭「空值 Tab 填 placeholder」（这里的 placeholder 是提示语）。
+- `createPathInput({value, placeholder, onBrowse, ...})`：`dlg-input` + 「浏览」按钮。core 不碰后端——`onBrowse(control)` 由调用方注入（闭包里拿 mode/filters 调 Wails 文件对话框，把结果写回 `control.value`）；没传 `onBrowse` 按钮禁用，不给「点了没反应」的假按钮留位置。
 
 配套组件：可过滤下拉 `core/combo-select.js` 的 `createComboSelect`（面板 body 挂载 + `placePopover` 视口钳制，外点/Esc 走 overlay-stack；过滤复用 `completion.js` 的 `scoreMatch`，副标题命中降 200 分）、胶囊徽标 `core/badge.js` 的 `createBadge`（五档语义色，见 `style.css` `.mi-badge` 段）、空状态占位 `core/empty-state.js` 的 `renderEmptyState`。
