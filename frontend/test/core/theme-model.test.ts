@@ -36,9 +36,9 @@ test('浅色主题保持 harness 视觉基线：灰框架、白内容、轻描�
     assert.equal(light.vars['--bg'], '#ffffff');
     assert.equal(light.vars['--chat-bg'], '#ffffff');
     assert.notEqual(light.vars['--chat-bg'], light.vars['--panel'], '聊天区不能与侧栏同灰');
-    assert.equal(light.vars['--panel'], '#f7f7f8');
-    assert.equal(light.vars['--border'], '#e6e7eb');
-    assert.equal(light.vars['--text'], '#1f2328');
+    assert.equal(light.vars['--panel'], '#f3f4f6');
+    assert.equal(light.vars['--border'], '#dfe2e7');
+    assert.equal(light.vars['--text'], '#24272d');
     // P3c（方案 §3.4「几何不再随主题变」）：--ai-composer-radius（深 12px / 浅 14px）已从
     // themes.json 删除，composer 圆角统一吃 tokens.css 的 --r-lg（12px）。主题不得再声明几何。
     assert.ok(!('--ai-composer-radius' in light.vars), '--ai-composer-radius 是几何令牌，不得出现在 themes.json');

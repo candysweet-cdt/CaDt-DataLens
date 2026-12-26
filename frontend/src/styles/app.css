@@ -1002,9 +1002,9 @@ select,
 .ws-mode-icon svg { width: 14px; height: 14px; }
 /* 多工作区态：强调色 + 细描边，与单工作区态（纯灰）拉开差别 */
 .ws-mode.is-multi {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 34%, transparent);
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    color: var(--accent-text);
+    border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+    background: var(--accent-weak);
 }
 .ws-mode.is-multi:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .ws-branch-icon { flex: none; color: var(--muted); }
@@ -2733,7 +2733,11 @@ html[data-theme="dark"] .md-preview .hljs-comment { font-style: normal; }
 .ab-btn:hover { background: var(--hover); color: var(--text); }
 .ab-btn:active:not(:disabled) { background: var(--surface-pressed); }
 .ab-btn:focus { outline: none; }
-.ab-btn.active { color: var(--accent); background: var(--accent-weak); }
+.ab-btn.active { color: var(--accent-text); background: var(--accent-weak); }
+/* AI 主面板和会话侧栏可同时打开，保留侧栏的活动图标，避免相邻双选底色。 */
+#activity-bar:has(#ab-ai.active:not(.hidden)) #ab-chats.active:not(:hover, :active) {
+    background: transparent;
+}
 .ab-btn:disabled { opacity: .4; cursor: not-allowed; pointer-events: none; }
 .ab-btn.hidden { display: none; }
 .ab-btn svg { width: 18px; height: 18px; display: block; }
@@ -3042,10 +3046,7 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
 }
 .ai-session-item:hover { background: var(--hover); }
 .ai-session-item.active {
-    /* P3c：选中态直接吃 --ai-row-selected-bg / --ai-row-selected-fg（themes.json 深浅各一套值），
-       不再由 theme-light.css 打补丁。border-color 不再声明——基线已是 1px solid transparent。
-       观感变化：深色从「accent 弱底 + accent 30% 描边 + accent 蓝标题」变成
-       「accent 22% 混表面底 + 无描边 + --text 标题」（浅色观感不变）。 */
+    /* 正式选中与最近引用共享当前会话，只有正式行承载 aria-current。 */
     background: var(--ai-row-selected-bg);
 }
 .ai-session-item:has(.ai-session-open:focus-visible) { outline: 1px solid var(--accent); outline-offset: -1px; }
@@ -3190,7 +3191,9 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     white-space: nowrap;
 }
 .ai-session-item.active .ai-session-title { color: var(--ai-row-selected-fg); }
-.ai-session-item.current-reference .ai-session-title { color: var(--accent); }
+.ai-session-item.current-reference { background: var(--ai-row-reference-bg); }
+.ai-session-item.current-reference .ai-session-title { color: var(--text); }
+.ai-session-item:is(.active, .current-reference) .ai-session-title { font-weight: 500; }
 .ai-session-meta {
     color: var(--muted);
     font-size: var(--fs-12);

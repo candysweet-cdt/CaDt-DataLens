@@ -473,6 +473,27 @@ test('会话侧栏：最近按运行显示、点击不刷新最近时间、标�
         await verifyLayout();
         assert.deepEqual(await activeRow(), [['rail-a','canonical']]);
         assert.equal(await evaluate("document.querySelector('#ai-session-list .current-reference')?.dataset.aiSessionId"), 'rail-a');
+        // 两套主题均能辨认最近引用，切换时不改变列表几何或正式选中语义。
+        const rows = await evaluate(`(() => {
+            const root = document.documentElement, prev = root.dataset.theme;
+            const row = document.querySelector('#ai-session-list .current-reference');
+            const active = document.querySelector('#ai-session-list .ai-session-item.active');
+            try {
+                return ['dark', 'light'].map(theme => {
+                    root.dataset.theme = theme;
+                    return [getComputedStyle(row).backgroundColor, getComputedStyle(active).backgroundColor, row.offsetHeight];
+                });
+            } finally {
+                if (prev == null) delete root.dataset.theme;
+                else root.dataset.theme = prev;
+            }
+        })()`);
+        for (const [ref, active] of rows) {
+            assert.notEqual(ref, 'rgba(0, 0, 0, 0)');
+            assert.notEqual(ref, active);
+        }
+        assert.notEqual(rows[0][0], rows[1][0]);
+        assert.equal(rows[0][2], rows[1][2]);
         assert.equal(await evaluate("document.querySelectorAll('[data-ai-list-section=recent] .ai-session-pin').length"), 0);
         await click('#ai-session-list [data-ai-list-focus="archive"]');
         let archived = (await layout()).at(-1);
@@ -549,9 +570,9 @@ test('设置搜索：输入 JSON 可检索到动态格式设置', async () => {
     assert.deepEqual(await page.evaluate('window.__early || []'), []);
 });
 
-test('独立设置：冷直达权限时装配轮次审阅，采集默认开启', async () => {
+test('独立设置：冷直达沙箱与审阅时装配轮次审阅，采集默认开启', async () => {
     const page = state.page;
-    const init = await page.addInitScript("window.__mockStartupSettings = 'permissions'");
+    const init = await page.addInitScript("window.__mockStartupSettings = 'permissions-advanced'");
     try {
         // Native settings boots this HTML entry; the index.html mock-mode flag arrives too late.
         await page.navigate(new URL('/settings.html?turnReviewSettingsCold', state.server.url).href);

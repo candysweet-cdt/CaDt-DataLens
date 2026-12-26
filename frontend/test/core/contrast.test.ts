@@ -155,8 +155,8 @@ const AI_PAIRS: {fg: string; bg: string; min: number; why: string}[] = [
     {fg: '--ai-bubble-fg', bg: '--ai-bubble-bg', min: 4.5, why: '用户气泡正文'},
     {fg: '--text', bg: '--ai-card-bg', min: 4.5, why: 'AI 卡片正文'},
     {fg: '--text-2', bg: '--ai-code-bar-bg', min: 4.5, why: '代码条语言标签'},
-    {fg: '--accent', bg: '--ai-composer-bg', min: 3, why: '输入框焦点描边对输入框底色'},
-    {fg: '--accent', bg: '--chat-bg', min: 3, why: '输入框焦点描边对消息区底色'},
+    {fg: '--ai-composer-focus-line', bg: '--ai-composer-bg', min: 3, why: '输入框焦点描边对输入框底色'},
+    {fg: '--ai-composer-focus-line', bg: '--chat-bg', min: 3, why: '输入框焦点描边对消息区底色'},
     {fg: '--ai-pill-fg', bg: '--ai-pill-bg', min: 4.5, why: '底栏胶囊文字'},
     {fg: '--text', bg: '--ai-pill-hover-bg', min: 4.5, why: '底栏胶囊 hover 文字'},
     {fg: '--ai-pill-danger-fg', bg: '--ai-pill-bg', min: 4.5, why: '危险档胶囊文字'},
@@ -168,12 +168,21 @@ const AI_PAIRS: {fg: string; bg: string; min: number; why: string}[] = [
     {fg: '--ai-usage-danger', bg: '--surface-0', min: 4.5, why: '额度数值（危险档）'},
     {fg: '--ai-ctx-tools', bg: '--surface-1', min: 3, why: '上下文分段条 / 图例点（非文本）'},
     {fg: '--ai-ctx-saved', bg: '--surface-1', min: 4.5, why: '上下文「已节省」数值（文本）'},
+    {fg: '--text', bg: '--chat-bg', min: 9, why: '长对话正文'},
+    {fg: '--accent-text', bg: '--chat-bg', min: 4.5, why: '正文链接'},
+    {fg: '--accent-text', bg: '--surface-1', min: 4.5, why: '工作区文字'},
+    {fg: '--text-2', bg: '--ai-notice-bg', min: 4.5, why: '应用消息说明与当前任务'},
+    {fg: '--muted', bg: '--ai-notice-bg', min: 4.5, why: '应用消息时间'},
+    {fg: '--text', bg: '--ai-row-reference-bg', min: 4.5, why: '最近会话引用'},
+    {fg: '--muted', bg: '--ai-row-selected-bg', min: 4.5, why: '选中会话时间'},
+    {fg: '--ai-step-error', bg: '--chat-bg', min: 4.5, why: '失败次数与删除行数'},
+    {fg: '--ai-step-add', bg: '--chat-bg', min: 4.5, why: '新增行数'},
     {fg: '--ai-row-selected-fg', bg: '--ai-row-selected-bg', min: 4.5, why: '会话行选中标题'},
     {fg: '--ai-seg-active-fg', bg: '--ai-seg-thumb-bg', min: 4.5, why: '会话列表分段控件选中文字'},
     {fg: '--text', bg: '--seg-ctl-active-bg', min: 4.5, why: '通用分段控件选中文字'},
     {fg: '--muted', bg: '--seg-ctl-track-bg', min: 4.5, why: '通用分段控件未选中文字'},
     // 选中面刻意不描边（作者 2026-12-12 定：无内发光、无描边，只靠面差 + 外阴影），
-    // 因此「选中边界」不再有可钉的颜色：浅色主题下选中面 #ffffff 与轨道 #f7f7f8 只差 1.06:1，
+    // 因此「选中边界」不再有可钉的颜色：浅色主题下选中面 #ffffff 与轨道 #f3f4f6 只差约 1.1:1，
     // 分层完全由 0 1px 2px 外阴影承担，强行按 3:1 钉会逼着把轨道压暗、改掉设计。
 ];
 

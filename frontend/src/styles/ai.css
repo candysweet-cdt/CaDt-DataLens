@@ -640,6 +640,7 @@
 .ai-head-title-row { justify-content: space-between; padding: 0 1px; }
 .ai-head-actions { display: flex; align-items: center; gap: 3px; flex: 1 1 0; justify-content: flex-end; }
 .ai-title {
+    color: var(--text-heading);
     font-size: var(--fs-12);
     font-weight: 600;
     letter-spacing: .2px;
@@ -847,6 +848,11 @@
 }
 /* 用户超长消息折叠：展开按钮等外观由公共组件 .ui-more（core/ui/interaction-motion.css）提供 */
 .ai-user-fold { margin-top: 2px; }
+/* 操作行已保留 24px 点击区，只收回相邻消息间的部分空白，悬停时高度不变。 */
+.ai-messages > .ai-msg.user:has(> .ai-user-foot):not(.archived, .editing, :last-child),
+.ai-messages > .ai-msg.assistant:has(> .ai-msg-actions):not(.archived, :last-child) {
+    margin-bottom: -8px;
+}
 .ai-user-foot {
     display: flex;
     align-items: center;
@@ -856,7 +862,7 @@
     opacity: 0;
     transition: opacity var(--dur-1) var(--ease-out);
 }
-.ai-msg.user:hover .ai-user-foot { opacity: 1; }
+.ai-msg.user:is(:hover, :focus-within) .ai-user-foot { opacity: 1; }
 .ai-user-foot .ai-msg-actions { margin-top: 0; }
 .ai-msg.user .ai-msg-meta { justify-content: flex-end; }
 /* AI：应用注入消息（Git 快捷操作 / 定时任务）——全宽卡片，不是用户胶囊 */
@@ -865,8 +871,8 @@
     max-width: 100%;
     align-items: stretch;
 }
+.ai-app-msg-card, #ai-todos { background: var(--ai-notice-bg); }
 .ai-app-msg-card {
-    /* 描边 / 底色来自 .ai-card 基类；圆角回改前 8px */
     border-radius: var(--r-md);
     padding: 7px 10px;
     font-size: var(--ai-chat-font);
@@ -903,7 +909,7 @@
     font-variant-numeric: tabular-nums;
 }
 .ai-app-msg-foot { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
-.ai-app-msg-hint { font-size: var(--fs-11); color: var(--faint); }
+.ai-app-msg-hint { font-size: var(--fs-11); color: var(--text-2); }
 .ai-app-msg-toggle {
     display: inline-flex;
     align-items: center;
@@ -1096,8 +1102,9 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 }
 .ai-process-chev svg { width: 9px; height: 9px; display: block; }
 .ai-process.collapsed .ai-process-chev { transform: rotate(-90deg); }
-.ai-process.streaming .ai-process-head { color: var(--accent); }
-.ai-process.streaming .ai-process-label { font-weight: 600; }
+.ai-process.streaming .ai-process-head { color: var(--text-2); }
+.ai-process.streaming :is(.ai-process-chev, .ai-process-dots, .ai-process-mascot) { color: var(--accent); }
+.ai-process.streaming .ai-process-label { font-weight: 500; }
 .ai-process-mascot {
     flex: none;
     width: 18px;
@@ -1251,7 +1258,7 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 .ai-md h3,
 .ai-md h4 {
     margin: 13px 0 7px;
-    color: var(--text);
+    color: var(--text-heading);
     font-weight: 600;
     line-height: 1.35;
 }
@@ -1690,7 +1697,7 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
     border-left: 2px solid var(--border);
     color: var(--muted);
 }
-.ai-md a { color: var(--accent); text-decoration: none; }
+.ai-md a { color: var(--accent-text); text-decoration: none; }
 .ai-md a:hover { text-decoration: underline; }
 /* 回复正文里的图片限高展示：生图/截图按面板宽铺满会吃掉整屏，细节靠点击进查看层看 */
 .ai-md img {
@@ -1736,7 +1743,7 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
     opacity: 0;
     transition: opacity var(--dur-1) var(--ease-out);
 }
-.ai-msg:hover .ai-msg-actions,
+.ai-msg:is(:hover, :focus-within) .ai-msg-actions,
 .ai-msg.actions-visible .ai-msg-actions { opacity: 1; }
 .ai-msg-action {
     width: var(--ctl-h-sm);
@@ -2085,8 +2092,9 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 }
 /* 聚焦指示只留外层卡片描边：输入框自身的 2px focus 环（下面的全局清单里已移除
    .ai-input）会和它套成双层蓝框，视觉上像两个输入框。 */
-html:is([data-theme="light"], [data-theme="dark"]) .ai-composer:focus-within {
-    border-color: var(--accent);
+.ai-composer:hover { border-color: var(--ai-composer-hover-line); }
+.ai-composer:focus-within {
+    border-color: var(--ai-composer-focus-line);
 }
 .ai-composer.ai-takeover-active > :not(#ai-takeover) { display: none; }
 .ai-takeover {
@@ -3827,14 +3835,14 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     white-space: nowrap;
 }
 .ai-tool-link { cursor: pointer; }
-.ai-tool-link:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.ai-tool-link:hover { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; }
 .ai-tool-dir { flex: 0 1 auto; min-width: 0; max-width: 30%; color: var(--muted); font-size: var(--fs-11); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 卡头 ± 统计：不用 tabular-nums——Inter 的表格数字在 11.5px 小字号下
    字形间距略大于字宽，+ 号与数字之间看着像多描了一道（截图放大才看得清）。
    换成等宽字体的比例数字，间距与字形严格对齐，不再有「重影」感。 */
 .ai-tool-stat { flex: none; font-family: var(--editor-font-family); font-size: var(--fs-11); letter-spacing: 0; }
-.ai-tool-stat.add { color: var(--green); }
-.ai-tool-stat.del { color: var(--red); }
+.ai-tool-stat.add { color: var(--ai-step-add); }
+.ai-tool-stat.del, .ai-step-failure { color: var(--ai-step-error); }
 /* 命令耗时徽标：贴右侧状态字左边（auto 吃掉中间空隙）；此时状态字的 auto 让位成固定间距
    （head 自带 6px flex gap，加 4px margin ≈ 10px 视觉分隔） */
 .ai-tool-stat.duration { margin-left: auto; }
@@ -3845,7 +3853,7 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
 .ai-tool-plan-open { flex: none; margin-left: 4px; padding: 0 5px; border: 1px solid var(--border); border-radius: var(--r-xs); background: transparent; color: var(--muted); font-size: var(--fs-11); cursor: pointer; }
 .ai-tool-plan-open:hover { color: var(--accent); border-color: var(--accent); }
 .ai-tool-state { flex: none; margin-left: auto; font-size: var(--fs-11); }
-.ai-tool-card.running .ai-tool-state { color: var(--accent); }
+.ai-tool-card.running .ai-tool-state { color: var(--accent-text); }
 .ai-tool-card.error .ai-tool-state { color: var(--red); }
 /* 应用重启时仍在执行的工具：结果未知（中断），用橙色区别于工具返回的失败 */
 .ai-tool-card.interrupted { background: color-mix(in srgb, var(--orange) 7%, var(--surface-2)); }
@@ -4009,16 +4017,16 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     mask-size: 100% 100%;
 }
 .ai-tool-chain-quote .ai-step-block-body[data-scroll-mask="top"] {
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 100%);
-    mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 100%);
 }
 .ai-tool-chain-quote .ai-step-block-body[data-scroll-mask="bottom"] {
-    -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 24px), transparent 100%);
-    mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 24px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 12px), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 12px), transparent 100%);
 }
 .ai-tool-chain-quote .ai-step-block-body[data-scroll-mask="both"] {
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
-    mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
 }
 .ai-tool-chain-quote .ai-step-block-head {
     display: flex;
@@ -4191,6 +4199,7 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     white-space: nowrap;
 }
 .ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool) .ai-tool-primary { max-width: 76%; }
+.ai-tool-chain-quote .ai-tool-primary:not(:hover) { color: var(--text-2); }
 .ai-tool-chain-quote .ai-tool-card.chain-row.command .ai-tool-primary { font-family: var(--ai-chat-code-font, var(--editor-font-family)); }
 .ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool) .ai-tool-dir { flex-shrink: 4; }
 .ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool) .ai-tool-tag { padding: 0; background: none; }
@@ -4307,7 +4316,7 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--fs-11);
-    color: var(--accent);
+    color: var(--text-2);
 }
 .ai-todos-cur-toggle {
     flex: none;

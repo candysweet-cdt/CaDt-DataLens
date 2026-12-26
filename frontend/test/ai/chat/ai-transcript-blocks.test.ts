@@ -445,7 +445,7 @@ test('连续工具步骤（含思考）收进独立引用块，中间回复留�
         {message: toolMsg({status: 'done'}), index: 1},
         {message: assistantMsg({status: 'done', content: '中间'}), index: 2},
         {message: toolMsg({status: 'done'}), index: 3},
-        {message: toolMsg({status: 'done'}), index: 4},
+        {message: toolMsg({status: 'error'}), index: 4},
         {message: assistantMsg({status: 'done', content: '答'}), index: 5},
     ], userMsg());
     mod.renderTurn(g, {id: 's1', messages: []}, true, host);
@@ -461,6 +461,9 @@ test('连续工具步骤（含思考）收进独立引用块，中间回复留�
     assert.equal(chain1.children.length, 1, '首块只有一个工具');
     assert.equal(body.children[1].className, 'ai-msg assistant', '中间回复不进引用块');
     assert.equal(body.children[2].className, 'ai-step-block');
+    const count = body.children[2].children[0].children[1].children[1];
+    assert.equal(count.className, 'ai-step-failure');
+    assert.equal(count.textContent, '1 次失败');
     const chain2 = body.children[2].children[1].children[0];
     assert.equal(chain2.children.length, 2, '连续两个工具共用后一个块');
 }));

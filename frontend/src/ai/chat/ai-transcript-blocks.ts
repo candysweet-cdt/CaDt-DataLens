@@ -87,6 +87,19 @@ export type AITranscriptBlocksDeps = {
     fillArchivedSidecar: (session: SessionLike, retry?: boolean) => void;
 };
 
+// 摘要只来自 quoteStepSummary。保留按钮的完整纯文本名称，只突出失败次数。
+function renderStepSummary(node: HTMLElement, text: string) {
+    const failure = /\d+ 次失败/.exec(text);
+    if (!failure) {
+        node.textContent = text;
+        return;
+    }
+    const count = document.createElement('span');
+    count.className = 'ai-step-failure';
+    count.textContent = failure[0];
+    node.append(text.slice(0, failure.index), count, text.slice(failure.index + failure[0].length));
+}
+
 /**
  * 过程体里的一项属于哪一类（决定它进不进步骤链）：
  *  'step'  工具行 / 没正文的助手项（思考、流式占位、空回合）——过程里的「一步」，进链；
@@ -338,7 +351,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     chev.innerHTML = iconSvg('chevron-down');
                     const label = document.createElement('span');
                     label.className = 'ai-step-block-label';
-                    label.textContent = labelText;
+                    renderStepSummary(label, labelText);
                     head.append(chev, label);
                     // 每个引用块各自独立折叠：完成后默认收起（与 ZCode 连续摘要组一致），
                     // 正在追加元素的活跃块由下方 loop 结束后统一切成默认展开（作者 2026-12-19）。
@@ -506,7 +519,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                 if (summary) {
                     const detail = document.createElement('span');
                     detail.className = 'ai-quote-summary';
-                    detail.textContent = summary;
+                    renderStepSummary(detail, summary);
                     head.appendChild(detail);
                 }
                 head.addEventListener('click', () => {
