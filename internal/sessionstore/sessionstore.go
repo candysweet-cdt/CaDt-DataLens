@@ -66,9 +66,10 @@ var ErrSessionGone = errors.New("session-gone: 会话已被删除")
 
 // ===== 存储结构与工作区分桶 =====
 type Store struct {
-	archiveOffsets archiveOffsetCache
-	Root           string
-	DeleteFn       func(string) error
+	historyPageCache historyPageCache
+	archiveOffsets   archiveOffsetCache
+	Root             string
+	DeleteFn         func(string) error
 	// bucketed=true 时会话目录按工作区短哈希分桶（仅 ai-sessions 用；aigroups 保持平铺）。
 	bucketed bool
 	// readLimitOverride 单会话正文读取上限的测试覆盖（0 = 用 aiSessionReadLimit 常量），
@@ -171,8 +172,11 @@ func WorkspaceBucketKey(workspace string) string {
 	return hex.EncodeToString(sum[:4])
 }
 
-// isBucketDirName 桶目录名：8 hex 短哈希或 _unbound。List/查找据此区分桶与杂物。
+// 工作侧聊继续共用根租约、墓碑和清理，使用旧客户端枚举不到的版本桶。
+const sideBucketPrefix = "_side_v1_"
+
 func isBucketDirName(name string) bool {
+	name = strings.TrimPrefix(name, sideBucketPrefix)
 	if name == UnboundBucketName {
 		return true
 	}
@@ -319,8 +323,11 @@ func (s *Store) ResolveSessionWorkspace(id string) (string, error) {
 
 // ===== 目录与租约锁 =====
 // ensureBucketDir 取工作区对应的桶目录，必要时创建并写 ws.json 说明文件。
-func (s *Store) ensureBucketDir(workspace string) (string, error) {
+func (s *Store) ensureBucketDir(workspace, id string) (string, error) {
 	name := WorkspaceBucketKey(workspace)
+	if strings.HasPrefix(id, "side-v1-") {
+		name = sideBucketPrefix + name
+	}
 	dir := filepath.Join(s.Root, name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("创建会话桶目录失败：%w", err)
@@ -361,7 +368,7 @@ func (s *Store) lockSessionDir(id, workspace string, allowCreate bool) (string, 
 	if !allowCreate {
 		return "", fmt.Errorf("%w：%s", ErrSessionGone, id)
 	}
-	bucket, err := s.ensureBucketDir(workspace)
+	bucket, err := s.ensureBucketDir(workspace, id)
 	if err != nil {
 		return "", err
 	}
@@ -618,6 +625,12 @@ func withHistoryHint(raw []byte, dir string) []byte {
 	if json.Unmarshal(raw, &meta) != nil || meta == nil {
 		return raw
 	}
+	for _, name := range []string{ImagesDir, VideosDir} {
+		if st, err := os.Stat(filepath.Join(dir, name)); err == nil && st.IsDir() {
+			meta["_hasMedia"] = json.RawMessage("true")
+			break
+		}
+	}
 	meta["_historyBytes"] = json.RawMessage(strconv.FormatInt(bytes, 10))
 	result, err := json.Marshal(meta)
 	if err != nil {
@@ -643,7 +656,12 @@ func synthesizeMetaFromHeader(logPath, id string) []byte {
 		return nil
 	}
 	defer f.Close()
-	buf := make([]byte, 64*1024)
+	limit := 64 * 1024
+	if strings.HasPrefix(id, "side-v1-") {
+		// 选文最多 12000 UTF-16 单元，JSON 控制字符转义后可能超过 64 KiB。
+		limit *= 2
+	}
+	buf := make([]byte, limit)
 	n, _ := f.Read(buf)
 	if n == 0 {
 		return nil
@@ -653,10 +671,14 @@ func synthesizeMetaFromHeader(logPath, id string) []byte {
 		line = line[:i]
 	}
 	var header struct {
-		T         string `json:"t"`
-		Title     string `json:"title"`
-		CreatedAt int64  `json:"createdAt"`
-		Workspace string `json:"workspace"`
+		SideOf    string          `json:"sideOf"`
+		Source    json.RawMessage `json:"sideSource"`
+		Promoted  bool            `json:"sidePromoted"`
+		Version   int             `json:"sideWorkVersion"`
+		T         string          `json:"t"`
+		Title     string          `json:"title"`
+		CreatedAt int64           `json:"createdAt"`
+		Workspace string          `json:"workspace"`
 	}
 	if json.Unmarshal([]byte(line), &header) != nil || header.T != "header" {
 		return nil
@@ -672,6 +694,18 @@ func synthesizeMetaFromHeader(logPath, id string) []byte {
 		"messageCount":  0,
 		"archivedCount": 0,
 		"summary":       nil,
+	}
+	if strings.HasPrefix(id, "side-v1-") {
+		meta["sideOf"] = header.SideOf
+		meta["sideChatMode"] = "ask"
+		meta["sideWorkVersion"] = header.Version
+		if len(header.Source) > 0 {
+			meta["sideSource"] = header.Source
+		}
+		if header.Promoted && header.SideOf == "" && header.Version == 0 {
+			meta["sidePromoted"] = true
+			meta["sideChatMode"] = ""
+		}
 	}
 	raw, err := json.Marshal(meta)
 	if err != nil {

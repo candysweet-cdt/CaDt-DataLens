@@ -5,7 +5,9 @@
 // 唯一的内存态 sideChatEditMedia（编辑重发时的媒体附件暂存）只服务本桥，随迁。
 // deps 26 键全是函数/对象直传（getter 活引用），模块内不写宿主状态（AP-4b 按
 // 修订的 deps 判据放行：形状合规 + 调用点受 test/core/ai-panel-deps-contract 对账）。
+import {workSideAllowed} from '../session/side-work.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
+import {groupAttachmentsForTurn,quoteMarkupFromAttachments} from './ai-quote.ts';
 import {splitQuotePrefix} from './ai-quote.ts';
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
 
@@ -83,6 +85,7 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         const owner = ownerId ? deps.sessionById(ownerId) : null;
         const viewing = deps.currentSession();
         const history = session.messages || [];
+        const source = (session as any).sideSource;
         let sourceCount = 0;
         while (sourceCount < history.length && history[sourceCount]?.kind === 'sidechat-context') sourceCount++;
         return {
@@ -90,7 +93,11 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
             sessionId: session.id,
             title: session.title || '支线对话',
             ownerId,
-            sourceCount,
+            viewingId:viewing?.id || '',
+            work: session.sideChatMode === 'work',
+            blocked: !workSideAllowed(session,deps.sessionById),
+            plan: !!session.planMode,
+            sourceCount:source?.parts?.length || sourceCount, source,
             askOnly: !!ownerId && session.sideChatMode === 'ask',
             ownerTitle: owner ? (owner.title || '主对话') : '',
             ownerGone: !!ownerId && !owner,
@@ -113,21 +120,25 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
      * 用户输入
      * {editIndex} 编辑重发的消息下标（截断在发送时进行，与面板 pendingEdit 同语义）
      */
-    async function sendSideChatMessage(sessionId: string, text: string, options?: {editIndex?: number | null}): Promise<SideChatResult> {
+    async function sendSideChatMessage(sessionId: string, text: string, options?: {editIndex?: number | null; items?:any[]}): Promise<SideChatResult> {
         const session = deps.sessionById(sessionId);
         if (!session) return {ok: false, reason: 'gone'};
+        if (!workSideAllowed(session, deps.sessionById) ||
+            (session.sideChatMode === 'work' && deps.currentSession()?.id !== session.sideOf)) return {ok:false,reason:'parent'};
         const opts = options || {};
         // 「编辑重发」：截断在发送时进行（与面板 pendingEdit 同语义）。编辑时记下的
         // 图片 / 视频附件这里自动带回——标签页输入行没有附件区，丢了就只能重贴。
-        const attachments: Record<string, TurnAttachment[]> = {};
+        const attachments: Record<string, any[]> = opts.items?.length ? groupAttachmentsForTurn(opts.items) : {};
         if (opts.editIndex != null) {
             const media = sideChatEditMedia.get(session);
             if (media) {
-                if (media.images.length) attachments.images = media.images;
-                if (media.videos.length) attachments.videos = media.videos;
+                if (media.images.length) attachments.images = media.images.concat(attachments.images || []);
+                if (media.videos.length) attachments.videos = media.videos.concat(attachments.videos || []);
             }
         }
-        const result = await deps.startSessionTurn(session, text, {
+        const markup=quoteMarkupFromAttachments(opts.items || []);
+        const value=markup ? (text ? markup+'\n\n'+text : markup) : text;
+        const result = await deps.startSessionTurn(session, value, {
             truncateAt: opts.editIndex != null ? opts.editIndex : null,
             attachments: Object.keys(attachments).length ? attachments : undefined,
         });
@@ -208,7 +219,7 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
      */
     function renderSideChatTakeover(root: HTMLElement | null, sessionId: string): boolean {
         const session = deps.sessionById(sessionId);
-        if (!root || !session) return false;
+        if (!root || !session || !workSideAllowed(session,deps.sessionById)) return false;
         deps.takeoverMod().updateComposerTakeover(false, session, root);
         return true;
     }
@@ -229,6 +240,7 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         } | null;
         if (!target || !target.closest) return {handled: false};
         const actionBtn = target.closest('.ai-msg-action');
+        if (!workSideAllowed(session,deps.sessionById) && actionBtn?.dataset.aiAct !== 'copy') return {handled:true};
         if (actionBtn) {
             deps.handleMessageClick(e, session);
             if (actionBtn.dataset.aiAct === 'edit') {
@@ -303,6 +315,7 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         const session = deps.sessionById(sessionId);
         if (!session) return {ok: false, message: '会话不存在'};
         const cmd = String(name || '').trim().toLowerCase();
+        if (!workSideAllowed(session,deps.sessionById)) return {ok:false,message:'当前侧聊只读'};
         if (session.sideOf && session.sideChatMode === 'ask') {
             if (cmd === '/help') return {ok:true, message:'追问支持 /context、/help。需要执行任务时，选择「转为独立会话」。'};
             if (cmd !== '/context') return {ok:false, message:'此追问不执行这条命令，原记录未改动。'};

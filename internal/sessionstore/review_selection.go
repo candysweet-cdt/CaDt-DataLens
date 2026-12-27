@@ -1,6 +1,62 @@
 package sessionstore
 
-import "context"
+import (
+	"context"
+	"datalens/internal/turnreview"
+	"encoding/json"
+	"strings"
+)
+
+// ReadSideReview 仅供原生宿主一次性确认后读取。保留主选择，拒绝跨根、过期选择或已卸载标签。
+func ReadSideReview(ctx context.Context, s *Service, id, turn, workspace string, live func() bool, confirm func(string) bool) (turnreview.Review, error) {
+	var empty turnreview.Review
+	if s == nil || !ValidSessionID(id) || !strings.HasPrefix(id, "side-v1-") || !reviewTokenID(turn) || !live() {
+		return empty, errReviewDenied
+	}
+	owner := s.owner(ctx)
+	s.reviewChoice.RLock()
+	selected := s.reviewSelected[owner]
+	ready := selected != nil && selected.ready
+	s.reviewChoice.RUnlock()
+	if !ready {
+		return empty, errReviewDenied
+	}
+	verify := func() (string, string, bool) {
+		store, err := s.store()
+		if err != nil {
+			return "", "", false
+		}
+		dir, err := store.SessionDir(id)
+		var meta struct {
+			SideOf          string
+			SideWorkVersion int
+		}
+		if err != nil || json.Unmarshal(store.sessionMetaRaw(dir, id), &meta) != nil ||
+			meta.SideWorkVersion != 1 || meta.SideOf != selected.session {
+			return "", "", false
+		}
+		scope, root, err := s.reviewAccess(ctx, id, workspace)
+		parent, _, parentErr := s.reviewAccess(ctx, selected.session, workspace)
+		return scope, root, err == nil && parentErr == nil && parent == scope
+	}
+	scope, root, ok := verify()
+	if !ok || !confirm(root) || ctx.Err() != nil {
+		return empty, errReviewDenied
+	}
+	s.reviewLife.RLock()
+	defer s.reviewLife.RUnlock()
+	s.reviewChoice.RLock()
+	defer s.reviewChoice.RUnlock()
+	current, _, ok := verify()
+	if !ok || current != scope || s.reviewSelected[owner] != selected || !live() {
+		return empty, errReviewDenied
+	}
+	result, err := s.reviews.Read(scope, id, turn)
+	if !live() {
+		return empty, errReviewDenied
+	}
+	return result, err
+}
 
 type reviewSelection struct {
 	session string
@@ -13,6 +69,17 @@ type reviewSelection struct {
 func BeginReviewSelection(s *Service, owner, id string) func(bool) {
 	if s == nil || owner == "" {
 		return func(bool) {}
+	}
+	if strings.HasPrefix(id, "side-v1-") {
+		store, err := s.store()
+		if err != nil {
+			return func(bool) {}
+		}
+		dir, err := store.SessionDir(id)
+		var meta struct{ SidePromoted bool }
+		if err != nil || json.Unmarshal(store.sessionMetaRaw(dir, id), &meta) != nil || !meta.SidePromoted {
+			return func(bool) {}
+		}
 	}
 	s.reviewChoice.Lock()
 	if id == "" || !ValidSessionID(id) {

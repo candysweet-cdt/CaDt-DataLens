@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -187,6 +188,47 @@ func openHistorySources(dir string) (historySources, error) {
 	return historySources{main, archive}, nil
 }
 
+// Keep one verified, immutable index per store. The log generation and
+// the sidecar fingerprint must both match. Never hold the lock during I/O.
+type historyPageCache struct {
+	mu                sync.Mutex
+	path, fingerprint string
+	index             *historyIndex
+}
+
+func (c *historyPageCache) load(path, generation string) *historyIndex {
+	source, err := openHistorySource(path)
+	if err != nil || source.file == nil {
+		c.mu.Lock()
+		if c.path == path {
+			c.index = nil
+		}
+		c.mu.Unlock()
+		return nil
+	}
+	defer source.close()
+	if source.info.Size() > 16<<20 {
+		return decodeHistoryCache(source.file, generation)
+	}
+	c.mu.Lock()
+	if c.index != nil && c.index.Generation == generation && path == c.path &&
+		source.fingerprint == c.fingerprint {
+		index := c.index
+		c.mu.Unlock()
+		return index
+	}
+	c.mu.Unlock()
+
+	// Read from the fingerprinted handle, even during atomic replacement.
+	index := decodeHistoryCache(source.file, generation)
+	if index != nil {
+		c.mu.Lock()
+		c.path, c.fingerprint, c.index = path, source.fingerprint, index
+		c.mu.Unlock()
+	}
+	return index
+}
+
 // Read a cache with an integrity check so corrupt data cannot choose arbitrary
 // seek offsets. Also repeat range + event validation when a page is read.
 func loadHistoryCache(path, generation string) *historyIndex {
@@ -195,6 +237,10 @@ func loadHistoryCache(path, generation string) *historyIndex {
 		return nil
 	}
 	defer f.Close()
+	return decodeHistoryCache(f, generation)
+}
+
+func decodeHistoryCache(f *os.File, generation string) *historyIndex {
 	stat, err := f.Stat()
 	if err != nil || stat.Size() > historyMaxIndex || !stat.Mode().IsRegular() {
 		return nil
@@ -579,7 +625,7 @@ func (s *Store) readHistory(ctx context.Context, id, expected string, offset, li
 		return out, errorHistoryChanged
 	}
 	cache := filepath.Join(dir, historyFile)
-	index := loadHistoryCache(cache, generation)
+	index := s.historyPageCache.load(cache, generation)
 	warm := index != nil
 	if !warm {
 		index, err = extendHistory(ctx, dir, source)

@@ -11,6 +11,46 @@ import (
 
 type receiptOwnerKey struct{}
 
+func TestSideReviewRequiresLiveRegistrationAndNativeChoice(t *testing.T) {
+	root := t.TempDir()
+	store := NewBucketed(t.TempDir())
+	s := NewService(Deps{Store: store, ReviewRoot: t.TempDir(), Owner: func(context.Context) string { return "main" }})
+	id := "side-v1-S1"
+	ctx := context.Background()
+	for _, key := range []string{id, "A", "B"} {
+		seedHeaderBody(t, store, key, filepath.ToSlash(root))
+	}
+	if err := store.WriteMeta(id, `{"sideOf":"A","sideWorkVersion":1,"workspace":"`+filepath.ToSlash(root)+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	live := true
+	read := func(confirm func(string) bool) error {
+		_, err := ReadSideReview(ctx, s, id, "turn-test", root, func() bool { return live }, confirm)
+		return err
+	}
+	BeginReviewSelection(s, "main", "A")(true)
+	BeginReviewSelection(s, "main", id)(true)
+	if _, err := s.AITurnReviewRead(ctx, id, "turn-test", root); err == nil {
+		t.Fatal("subscription granted side access")
+	}
+	if err := read(func(string) bool { return false }); err == nil {
+		t.Fatal("cancelled")
+	}
+	if err := read(func(string) bool {
+		BeginReviewSelection(s, "main", "B")(true)
+		BeginReviewSelection(s, "main", "A")(true)
+		return true
+	}); err == nil {
+		t.Fatal("stale selection")
+	}
+	if err := read(func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := read(func(string) bool { live = false; return true }); err == nil {
+		t.Fatal("unmounted")
+	}
+}
+
 func TestTurnReviewHostLifecycle(t *testing.T) {
 	dir := t.TempDir()
 	project := filepath.Join(dir, "docs")

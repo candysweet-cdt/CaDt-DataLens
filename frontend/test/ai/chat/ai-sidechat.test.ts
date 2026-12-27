@@ -2,11 +2,95 @@
 // 动作层（创建 / 带回 / 提升）依赖面板闭包，端到端行为靠手工回归清单（§6 第 11–13 条）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createAIContextEstimate} from '../../../src/ai/chat/ai-context-estimate.ts';
+import {mergeLoadedSessions} from '../../../src/ai/session/ai-session-merge.ts';
+import {groupWorkSides,workSideAllowed} from '../../../src/ai/session/side-work.ts';
 import {createAISidechat, sideChatQuote, sideChatSnapshot, isSideChat} from '../../../src/ai/chat/ai-sidechat.ts';
 import {normalizeSession} from '../../../src/ai/session/ai-session-normalize.ts';
-import {buildSessionMeta} from '../../../src/ai/session/ai-session-store.ts';
+import {encodeSessionHeader,buildSessionMeta} from '../../../src/ai/session/ai-session-store.ts';
 import {createAIToolDefs} from '../../../src/ai/tools/ai-tool-defs.ts';
 import {orderSessionsWithSides} from '../../../src/ai/session/ai-session-list.ts';
+
+test('四个独立侧聊，首发去重，保留失败稿，按父分组及版本降级保护', async () => {
+    const parent = {id:'A',workspace:'D:/a',messages:[{role:'user',content:'hello'}]};
+    const rows:any[] = [parent], opened:string[] = [];
+    const drafts = new Map<string,any>();
+    const byId = (id:string) => rows.find(x=>x.id===id) || drafts.get(id);
+    const mod = createAISidechat({drafts,getSessions:()=>rows,sessionById:byId,currentSession:()=>parent,
+        createSessionData:title=>({title,id:String(opened.length)}),openSideChatTab:spec=>{opened.push(spec.sessionId);return true;},
+        persistSessions:()=>{},renderSessionList:()=>{},setDraft:()=>{},appendParentDraft:()=>false,
+        switchSession:()=>assert.fail(),flash:()=>{},logActivity:()=>{}});
+    for (let i=0;i<4;i++) mod.openSideChat();
+    assert.equal(new Set(opened).size,4);
+    assert.equal(rows.length,1);
+    const [s1,s2,s3,s4] = opened;
+    let host={},valid=()=>false;
+    const opts=mod.settings(s1,'scope','full',{host:()=>host,isSessionBusy:()=>false,
+        config:{profiles:[{id:'p',groupId:'g',models:[]}],profileGroups:[{id:'g',models:[{id:'m',model:'group-model'}]}]},
+        permissionActions:{setScope:(_scope:string,_s:any,check:()=>boolean)=>{valid=check;}}});
+    assert.equal(opts?.models[0]?.label,'group-model');
+    assert.ok(valid());
+    host={};
+    assert.equal(valid(),false,'重挂后旧授权确认必须失效');
+    const sent = mod.submitSide(s1,'first',async()=>({ok:true}));
+    assert.equal((await mod.submitSide(s1,'duplicate',async()=>assert.fail())).reason,'busy');
+    await sent;
+    await mod.submitSide(s2,'second',async()=>({ok:true}));
+    const failed=mod.submitSide(s3,'failed',async()=>({ok:false}));
+    mod.closeDraft(s3,'failed');
+    await failed;
+    assert.deepEqual(mod.sideDraftRows().map(d=>d.id),[s3]);
+    mod.closeDraft(s4,'');
+    assert.deepEqual([...drafts.keys()],[s3]);
+    assert.equal(groupWorkSides(rows).get('A')?.length,2);
+    const stored = buildSessionMeta({...byId(s1),scope:'full'});
+    assert.ok('sideChatMode' in stored && stored.sideChatMode === 'ask');
+    const restored = normalizeSession(stored);
+    assert.equal(restored?.sideChatMode,'work');
+    assert.equal(restored?.scope,'full');
+    assert.ok(workSideAllowed(restored,byId));
+    assert.deepEqual(restored.messages,[]);
+    assert.deepEqual(restored.sideSource.parts,[{role:'user',content:'hello'}]);
+    const latest={...restored,_metaWrittenAt:20};
+    const disk={...restored};
+    mergeLoadedSessions([latest],[disk],{readStartedAt:10,metaOf:buildSessionMeta});
+    assert.equal(disk.sideChatMode,'work');
+    const estimate=createAIContextEstimate({setAnchor(){},getSettings:()=>({}),contextWindowOf:()=>32000,
+        setSavedTokens(){},setShrinkPressure(){},setShrinkRatio(){}});
+    for (const session of [disk,{...disk,summary:{text:'summary'}}]) {
+        const request=estimate.buildApiMessages(session,null,'system');
+        assert.equal(request.filter(m=>m.content.includes('hello')).length,1);
+        assert.equal(request.at(-1)?.role,'user');
+        assert.equal(session.messages.length,0);
+    }
+    for (const bad of [null,{...parent,_stub:true},{...parent,archivedAt:1},{...parent,workspace:'D:/b'},{...parent,worktree:{}}])
+        assert.equal(workSideAllowed(restored,()=>bad),false);
+    for (const v of [0,2]) assert.equal(workSideAllowed(normalizeSession({...stored,sideWorkVersion:v}),byId),false);
+    const detached:string[]=[];
+    const release=mod.onDetach(id=>detached.push(id));
+    assert.ok(mod.promoteSideChat(byId(s1)));
+    release();
+    assert.deepEqual(detached,[s1]);
+    await assert.rejects(mod.submitSide(s3,'accepted',async()=>{
+        byId(s3).messages.push({role:'user',content:'accepted'});
+        throw Error('late failure');
+    }),/late failure/);
+    assert.equal(drafts.has(s3),false);
+    assert.ok(rows.includes(byId(s3)));
+    parent.messages.push({role:'assistant',content:'无关前文'.repeat(2000)+'末尾选文'});
+    const chosen:any=mod.openSideChat({index:1,selected:true,quote:'末尾选文'});
+    assert.equal(chosen.sideSource.parts.at(-1).content,'末尾选文');
+    assert.deepEqual(chosen.messages,[]);
+    const passage='选择原文'.repeat(2200);
+    const long:any=mod.openSideChat({index:1,selected:true,quote:passage});
+    assert.equal(normalizeSession(buildSessionMeta(long)).sideSource.parts[0].content,passage);
+    assert.deepEqual(encodeSessionHeader(long).sideSource,long.sideSource);
+    mod.closeDraft(long.id,'');
+    assert.ok(mod.sideDraftRows().includes(long));
+    parent.messages.pop();
+    assert.equal(chosen.sideSource.parts.at(-1).content,'末尾选文');
+    assert.equal(normalizeSession(buildSessionMeta(byId(s1)))?.sideChatMode,'');
+});
 
 test('sideChatQuote：带来源标注，超长按行截断', () => {
     const quote = sideChatQuote('依赖调查', '第一行\n第二行');
@@ -104,6 +188,9 @@ test('从支线消息追问按实际来源截取，只挂根；带回是草稿�
         appendParentDraft:(id,t)=>{drafts.push([id,t]);return true;},setDraft:(id,t)=>drafts.push([id,t]),
         openSideChatTab:s=>{opens.push(s.sessionId);return true;},switchSession:()=>{throw Error('不切主会话');},
         renderSessionList:()=>{},persistSessions:()=>{},logActivity:()=>{},flash:()=>{}});
+    const chat = {...owner,mode:'chat'};
+    assert.equal(mod.openSideChat({session:chat}),null);
+    assert.equal(rows.length,2);
     assert.equal(mod.openSideChat({session:side,index:12}),null);
     assert.equal(mod.openSideChat({session:{...side,_stub:true}}),null);
     const child = mod.openSideChat({session:side,index:1,quote:'所选'});

@@ -456,3 +456,52 @@ func TestPagedHistoryLargeBounds(t *testing.T) {
 	}
 	t.Logf("warm after append: %d B actual committed tail replay (plus probes/requested page), %v full open", proof.End-proof.Start, postAppendElapsed)
 }
+
+func TestHistoryResidentIndex(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, historyFile)
+	if !saveHistoryCache(path, &historyIndex{V: historyVersion, Generation: "g"}) {
+		t.Fatal("save")
+	}
+	var c historyPageCache
+	first := c.load(path, "g")
+	if first == nil || first != c.load(path, "g") || c.load(path, "changed") != nil {
+		t.Fatal("generation or reuse")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if c.load(path, "g") != nil {
+		t.Fatal("stale index")
+	}
+	if err := os.Mkdir(filepath.Join(dir, ImagesDir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(withHistoryHint([]byte("{}"), dir)), "_hasMedia") {
+		t.Fatal("missing media hint")
+	}
+}
+
+func TestHistoryResidentIndexSameStatDamage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), historyFile)
+	if !saveHistoryCache(path, &historyIndex{V: historyVersion, Generation: "g"}) {
+		t.Fatal("save")
+	}
+	var cache historyPageCache
+	if cache.load(path, "g") == nil {
+		t.Fatal("cold load")
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, make([]byte, st.Size()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chtimes(path, st.ModTime(), st.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if cache.load(path, "g") != nil {
+		t.Fatal("reused corrupt index after same-size rewrite with restored mtime")
+	}
+}

@@ -21,6 +21,32 @@ func seedHeaderBody(t *testing.T, store *Store, id, workspace string) {
 	}
 }
 
+func TestSideWorkBucket(t *testing.T) {
+	store := NewBucketed(t.TempDir())
+	id := "side-v1-session-1"
+	header := `{"v":1,"t":"header","id":"side-v1-session-1","workspace":"D:/demo","sideOf":"parent","sideWorkVersion":1,"sideSource":{"parts":[{"content":"` + strings.Repeat("来源", 5500) + `"}]}}`
+	if err := store.AppendWithCreate(id, header+"\n", true); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := store.SessionDir(id)
+	if err != nil || filepath.Base(filepath.Dir(dir)) != "_side_v1_"+WorkspaceBucketKey("D:/demo") {
+		t.Fatal(dir, err)
+	}
+	list, err := store.List()
+	if err != nil || len(list) != 1 || !strings.Contains(list[0], `"sideOf":"parent"`) || !strings.Contains(list[0], `"sideWorkVersion":1`) || !strings.Contains(list[0], strings.Repeat("来源", 5500)) {
+		t.Fatal(list, err)
+	}
+	if ws, err := store.ResolveSessionWorkspace(id); err != nil || ws != "D:/demo" {
+		t.Fatal(ws, err)
+	}
+	if err := store.Remove(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendWithCreate(id, header+"\n", true); err == nil {
+		t.Fatal("removed side resurrected")
+	}
+}
+
 func TestResolveSessionWorkspaceFromMeta(t *testing.T) {
 	store := NewBucketed(t.TempDir())
 	seedHeaderBody(t, store, "ws-1", "D:/header-fallback")
