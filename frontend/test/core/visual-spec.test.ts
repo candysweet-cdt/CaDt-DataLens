@@ -13,6 +13,7 @@ import {
     resolveChartColors,
     resolveThemeColors,
     svgSanitizeConfig,
+    visualCore,
 } from '../../src/core/render/visual-spec.ts';
 
 test('SHADOW_STYLE 承载主题映射、宿主兼容层与九色身份', () => {
@@ -147,6 +148,53 @@ test('VISUAL_ROUTING 覆盖画图决策的主出口', () => {
         assert.equal(row.length, 2);
         assert.ok(row[0] && row[1]);
     }
+});
+
+test('VISUAL_RULES 分两层：core 常驻聊天会话，onDemand 按需加载，合起来是完整技能', () => {
+    const {core, onDemand, inlineVisual, templates} = VISUAL_RULES;
+    // core：判定 + 表达方式 + 写法 + 硬边界 + 主题变量 + 内容规则；不带模板与各图型速查
+    for (const anchor of ['宁可多画', '拿不准的时候，倾向画', '这份清单不是门槛', '场景 / 意象 / 体会',
+        '用户本人在倾诉情绪的时候', '## 2. 可以用的表达方式（选哪种由你按内容决定）', '```gallery', 'generate_image',
+        '## 3. 围栏怎么写', '## 5. 颜色必须跟主题走', '## 8. 内容规则', '## 9. 常见错误', '最小 SVG 骨架']) {
+        assert.ok(core.includes(anchor), '常驻层缺少：' + anchor);
+    }
+    for (const gone of ['## 7. 模板', '## 10. mermaid 声明式图速查', '## 11. echarts 声明式图表', '## 16. 多图围栏']) {
+        assert.ok(!core.includes(gone), '常驻层不应带按需内容：' + gone);
+    }
+    // onDemand：模板 + 速查，不带判定
+    assert.ok(onDemand.startsWith('## 7. 模板'), '按需层从模板开始');
+    assert.ok(onDemand.includes('## 10. mermaid 声明式图速查') && onDemand.includes('## 16. 多图围栏'));
+    assert.ok(!onDemand.includes('## 1. 什么时候画'));
+    assert.equal(templates, onDemand.slice(0, templates.length));
+    // 完整技能 = core 的表头 + 模板 + core 的表尾 + 速查；core 的两段都逐字出现在完整技能里
+    // （head 是 core 里「## 8. 内容规则」之前的部分，末尾多一个与表尾拼接的换行，比较时去掉）
+    const head = core.slice(0, core.indexOf('## 8. 内容规则'));
+    const tail = core.slice(core.indexOf('## 8. 内容规则'));
+    assert.ok(inlineVisual.startsWith(head), '完整技能以 core 的表头开头');
+    assert.ok(inlineVisual.includes(tail), '完整技能含 core 的表尾');
+    assert.equal(inlineVisual, head.slice(0, -1) + '\n\n' + templates + '\n\n' + tail + '\n\n' + onDemand.slice(templates.length + 2));
+    // 体积：常驻层明显小于完整技能（完整技能约 5.1K token，常驻层控制在三分之二以内）
+    const chars = (text: string) => Array.from(text).length;
+    assert.ok(chars(core) * 2 < chars(inlineVisual) + chars(core), '常驻层不应接近完整技能的体积');
+});
+
+test('配图三档：判定一节各有一份，较多档是默认；适中 / 较少只换判定，其余各节共用', () => {
+    assert.equal(visualCore('rich'), VISUAL_RULES.core, '较多档就是默认常驻层');
+    const normal = visualCore('normal');
+    const sparse = visualCore('sparse');
+    assert.ok(normal.includes('这一档画得克制些') && normal.includes('通常一张'));
+    assert.ok(sparse.includes('这一档以文字为主') && sparse.includes('至多一张'));
+    for (const text of [normal, sparse]) {
+        assert.ok(text.startsWith('# 内联可视化（inline-visual）'), '标题与较多档一致');
+        for (const shared of ['## 2. 可以用的表达方式（选哪种由你按内容决定）', '## 5. 颜色必须跟主题走', '## 9. 常见错误', '最小 SVG 骨架']) {
+            assert.ok(text.includes(shared), '其余各节共用：' + shared);
+        }
+        assert.ok(!text.includes('拿不准的时候，倾向画') && !text.includes('宁可多画'), '另两档不带较多档的鼓励语');
+        assert.ok(!text.includes('## 7. 模板'), '按需内容不进常驻层');
+        // 三档都不规定用哪种围栏：判定里不出现「关系 → mermaid」这类映射
+        assert.ok(!/→ ```(svg|mermaid|echarts|html)/.test(text.slice(0, text.indexOf('## 2. 可以用的表达方式'))));
+    }
+    assert.equal(visualCore('bogus' as any), VISUAL_RULES.core, '未知档位回落较多');
 });
 
 test('svgSanitizeConfig 保留 foreignObject 的 HTML 集成点，同时仍禁执行型内容', () => {

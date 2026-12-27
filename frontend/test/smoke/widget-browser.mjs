@@ -61,17 +61,20 @@ const server = createServer(async (req,res) => {
     } catch { res.writeHead(404).end(); }
 });
 await new Promise(r => server.listen(0,'127.0.0.1',r));
-// 夹具页把需要「真实用户点击」的位置放进 window.pendingClick：脚本模拟的点击 isTrusted 为 false，
-// 只有经浏览器输入管线派发的才算。派发完清掉并放行夹具页等待的 Promise。
+// 夹具页把需要「真实鼠标按键」的位置放进 window.pendingClick（左键）/ window.pendingRight（右键）：脚本模拟的
+// 事件 isTrusted 为 false，只有经浏览器输入管线派发的才算。派发完清掉并放行夹具页等待的 Promise。
 async function serveClicks(page) {
     for (;;) {
-        await page.waitFor('!!window.fixture || window.fixtureErrors?.length>0 || !!window.pendingClick', {timeoutMs:50000});
-        const point = await page.evaluate('window.pendingClick || null');
-        if (!point) return;
+        await page.waitFor('!!window.fixture || window.fixtureErrors?.length>0 || !!window.pendingClick || !!window.pendingRight', {timeoutMs:50000});
+        const left = await page.evaluate('window.pendingClick || null');
+        const right = left ? null : await page.evaluate('window.pendingRight || null');
+        if (!left && !right) return;
+        const point = left || right, button = left ? 'left' : 'right';
         await page.cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:point.x, y:point.y});
-        await page.cdp.send('Input.dispatchMouseEvent', {type:'mousePressed', x:point.x, y:point.y, button:'left', clickCount:1});
-        await page.cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased', x:point.x, y:point.y, button:'left', clickCount:1});
-        await page.evaluate('window.pendingClick = null; window.pendingClickResolve(); true');
+        await page.cdp.send('Input.dispatchMouseEvent', {type:'mousePressed', x:point.x, y:point.y, button, clickCount:1});
+        await page.cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased', x:point.x, y:point.y, button, clickCount:1});
+        await page.evaluate(left ? 'window.pendingClick = null; window.pendingClickResolve(); true'
+            : 'window.pendingRight = null; window.pendingRightResolve(); true');
     }
 }
 async function check(search, i) {

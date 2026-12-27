@@ -23,6 +23,7 @@ import latexLang from 'highlight.js/lib/languages/latex';
 import propertiesLang from 'highlight.js/lib/languages/properties';
 import pgsqlLang from 'highlight.js/lib/languages/pgsql';
 import markdownItKatex from '@vscode/markdown-it-katex';
+import markdownItCjkFriendly from 'markdown-it-cjk-friendly';
 import {fenceClosed, widgetMode} from './widget-fence.ts';
 import {buildWidgetPlaceholder, widgetKindOf} from './widget.ts';
 
@@ -433,6 +434,12 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
         linkify: true,
         breaks: false,
     });
+    // CJK 友好强调（markdown-it-cjk-friendly，~2.5 KB gzip）：纯 CommonMark 的 flanking 规则下，
+    // 「我选**《虞美人》**。」这类紧贴全角标点的 ** 不算加粗、原样露出星号——中文/日文/韩文正文里
+    // 模型与作者都这么写。插件只放宽 `*` 的左右向判定（`_` 保持原样，护住 snake_case），
+    // 不动源码文本与 HTML，行内代码/围栏/链接语法不受影响。注意：GitHub 未采用该规范，同一份 .md
+    // 在本应用会加粗、在 GitHub 上仍是原文。
+    markdownRenderer.use(markdownItCjkFriendly);
     // KaTeX 的 strict 默认 'warn'：数学模式里出现非 ASCII 字符（中文）时**逐字符**打一条
     // console warning。中文 markdown 里 `$` 往往根本不是公式（价格、"$HOME"、两处无关的 $
     // 被规则配成一对），于是控制台被刷屏、真警告被淹没（实测一次渲染几十行）。
@@ -484,7 +491,7 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
         const widgetInfo = env?.aiWidgets ? widgetKindOf(infoText) : null;
         const mode = widgetInfo && widgetMode(infoText, widgetInfo.lang);
         if (widgetInfo && mode) {
-            const closed = mode === 'static' || fenceClosed(token, env?.src);
+            const closed = fenceClosed(token, env?.src);
             return buildWidgetPlaceholder(code, widgetInfo.lang, widgetInfo.kind, {mode, closed, specVersion: mode === 'static' ? 0 : 1, fence: infoText});
         }
         if (infoText.toLowerCase() === 'mermaid' && mermaidPlaceholder) {

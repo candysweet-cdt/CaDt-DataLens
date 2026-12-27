@@ -247,6 +247,37 @@ test('别名语言的代码块经归一后上色（mysql→sql）', () => {
     assert.ok(html.includes('language-mysql'), 'langClass 应保留原文: ' + html.slice(0, 160));
 });
 
+// CJK 友好强调（markdown-it-cjk-friendly）：`**` 紧贴全角标点时仍是加粗。
+// 起因：真实对话里「我选**《虞美人·春花秋月何时了》**。」整段原样露出星号——纯 CommonMark 的
+// flanking 规则要求开侧 `**` 后面不是标点（或前面是空白/标点），汉字+《 两条都不满足。
+// 插件只放宽 `*` 的判定；`_`、行内代码、围栏与纯英文输入的行为不变。
+test('CJK 友好强调：紧贴全角标点的 * 仍能加粗（开侧/闭侧/引号/链接内）', () => {
+    const md = createMarkdownRenderer().markdownRenderer;
+    const cases: Array<[string, string]> = [
+        ['我选**《虞美人》**，它写于', '我选<strong>《虞美人》</strong>，它写于'],
+        ['**这些星号原样显示。**都是因为这个句子。', '<strong>这些星号原样显示。</strong>都是因为这个句子。'],
+        ['中文**（x）**中文', '中文<strong>（x）</strong>中文'],
+        ['中文**粗体。**中文', '中文<strong>粗体。</strong>中文'],
+        ['中文 *斜体（x）*中文', '中文 <em>斜体（x）</em>中文'],
+        ['链接 [**《x》**](https://example.com)', '链接 <a href="https://example.com" target="_blank" rel="noopener noreferrer"><strong>《x》</strong></a>'],
+    ];
+    for (const [input, expected] of cases) {
+        assert.equal(md.renderInline(input), expected, input);
+    }
+    assert.equal(md.renderInline('我选**"虞美人"**。它写于'), '我选<strong>&quot;虞美人&quot;</strong>。它写于');
+});
+
+test('CJK 友好强调不越界：_ 保持原样，行内代码/围栏/纯英文与算式不受影响', () => {
+    const md = createMarkdownRenderer().markdownRenderer;
+    // `_` 走 canSplitWord=false，不享用放宽：snake_case 与中文下划线加粗都维持 CommonMark 结果
+    assert.equal(md.renderInline('中文__下划线（x）__中文'), '中文__下划线（x）__中文');
+    assert.equal(md.renderInline('foo_bar_baz'), 'foo_bar_baz');
+    assert.equal(md.renderInline('行内代码 `**不渲染**` 与**粗体（x）**'), '行内代码 <code>**不渲染**</code> 与<strong>粗体（x）</strong>');
+    assert.equal(md.renderInline('算式 a * b * c = d'), '算式 a * b * c = d');
+    assert.equal(md.renderInline('a**b**c'), 'a<strong>b</strong>c');
+    assert.ok(!md.render('```\n中文**《x》**\n```', {}).includes('<strong>'), '围栏代码里的星号仍是原文');
+});
+
 test('tableSourceSlice 按 0 基行范围切片，越界钳制、空范围返回空串', () => {
     const src = 'l0\nl1\nl2\nl3';
     assert.equal(tableSourceSlice(src, 1, 3), 'l1\nl2');

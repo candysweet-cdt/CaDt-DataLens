@@ -40,6 +40,8 @@ export type DynamicHandle = {
     theme: () => void;
     dispose: () => void;
     park: (parked: boolean) => void;
+    /** 当前画面的静态 SVG（已过 checkedSnapshot）；没就绪 / 已停用 / 已释放时为 null。 */
+    snapshot?: () => string | null;
 };
 
 export function mountDynamicWidget(node: HTMLElement, mode: Mode, code: string, opts: DynamicOptions, ticket: object): DynamicHandle {
@@ -167,6 +169,8 @@ export function mountDynamicWidget(node: HTMLElement, mode: Mode, code: string, 
     return {
         theme() { if (!disposed) view?.theme(); },
         park(value) { parked = value; if (!parked) updateVisibility(); },
+        // 「复制为图像」取当前画面：与全屏 / 另存同一份快照口径。取不到时不抛——调用方退回窗口区域截图。
+        snapshot() { try { return canSnapshot ? snapshot() : null; } catch { return null; } },
         dispose() {
             if (disposed) return;
             disposed = true; revision++;

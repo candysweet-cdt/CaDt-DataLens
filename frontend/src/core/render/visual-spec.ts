@@ -23,8 +23,9 @@ export const VISUAL_BUDGET = {
     liveCharts: 2, parkedStates: 128, canvasPixels: 2_000_000, maxDpr: 2,
     modelCovers: 12, modelCoverBytes: 32 * 1024 * 1024,
     galleryMaxItems: 60,
-    // 活 HTML 卡（widget-live.ts）：每窗同时挂载的 iframe 上限、高度钳制（上限对齐 ZCode 的 10000px）。
-    liveHtmlCards: 12, liveHtmlMaxHeight: 10000, liveHtmlMinHeight: 80,
+    // 活 HTML 卡（widget-live.ts）：每窗同时挂载的 iframe 上限、初始/最小高度。
+    // 高度随内容按文档流自然撑开，外部不设最大高度上限（防视口相对尺寸失控靠引导脚本的 dr>dv 闸）。
+    liveHtmlCards: 12, liveHtmlMinHeight: 80,
 };
 
 // 可视化围栏语言清单（单一来源）：widget.js 的卡片渲染与 AI 工具名的「围栏误用」识别共用。
@@ -158,7 +159,11 @@ export const SHADOW_STYLE = [
 
 // 活 HTML 卡片的基础样式：内边距对齐静态卡的 .ai-widget-body；svg 不再限高——iframe 按内容撑高，
 // min(1080px,200vh) 里的 vh 指的是卡片自己的视口，会让高度反馈来回震荡。
-export const LIVE_HTML_BASE_STYLE = 'html,body{margin:0}body{padding:10px 12px}svg{max-height:none}';
+// 活卡基础排版样式：独立放在 #cadt-widget-base，不随主题回灌重写，且排在主题样式之后以覆盖
+// SHADOW_STYLE 里的 svg{max-height:min(1080px,200vh)}——vh 在 iframe 里是「iframe 自身高度」，
+// 一旦作用到 SVG 上就会和 iframe 高度互相反馈。html,body 保持 margin:0 / height:auto，
+// 让内容按文档流自然排布（margin 若非 0，body 底边与根 scrollHeight 会差出底外边距，撑高来回抖动）。
+export const LIVE_HTML_BASE_STYLE = 'html,body{margin:0;height:auto}body{padding:10px 12px}svg{max-height:none}';
 
 // 活 HTML 卡片的主题样式：iframe 是不透明源，继承不到宿主的自定义属性。把 SHADOW_STYLE 引用到的变量
 // 与图表 / 系列色槽位按**计算值**抄成具体色值（界面主题、插件主题、全局令牌一并覆盖，不维护第二份色板），
@@ -290,36 +295,120 @@ export const VISUAL_ROUTING = [
     ['判断不清时', '先给卡片，用户说「还不够 / 想留一份」再升级成页面'],
 ];
 
-// 提示词规范文本（单一来源）：ai-constants 的技能 content 从这里拼装。
-// inline-visual 正文自 ai-constants.ts 原文逐句搬运（阶段 1 纯重构，字节级一致由测试保证）；
-// 阶段 3 在此追加 mermaid 图型速查与 echarts 模板。
-const INLINE_VISUAL_BASE = [
+// 提示词规范文本（单一来源）：ai-constants 的技能 content 与聊天会话常驻的 <visual> 块都从这里拼装。
+// 分两层（2026-12-27）：
+//   · core —— 判定（何时画 / 不画 / 画几张）+ 表达方式清单 + 围栏写法 + 硬边界 + 主题变量 + 内容规则。
+//     聊天会话把它常驻进系统提示词：模型不必先决定画、再去加载技能，才看得到「能画就别只写」；
+//   · onDemand —— 模板与各图型速查，skill_use 才加载（聊天会话加载时只给这一层，不与常驻层重复）。
+// 完整技能（工作会话按需加载）= 表头三段 + 模板 + 表尾两段 + 速查，节号保持 1–16 不变。
+// 判定只回答「画不画、画几张」，不规定用哪种围栏——选型交给模型按内容决定。
+const VISUAL_TITLE = [
     '# 内联可视化（inline-visual）',
     '',
-    '能画就别只写。回答里用 ```svg 或 ```html 围栏，应用会把代码块渲染成卡片：svg 是静态图，html 是可点击可输入的活卡；用户看到的是图，不是代码。',
+    '能画就别只写。回答里用 ```svg 或 ```html 等围栏，应用会把代码块渲染成卡片：svg 是静态图，html 是可点击可输入的活卡；用户看到的是图，不是代码。',
+];
+
+// 第 1 节「什么时候画」按聊天会话的配图档位分三份（权限菜单「聊天配图」切换；禁用档不注入常驻块）。
+// 三份只差判定的松紧：较多 = 拿不准倾向画；适中 = 明显更清楚才画；较少 = 用户开口或非图不可才画。
+const VISUAL_GATE_RICH = [
     '',
     '## 1. 什么时候画',
     '',
-    '满足任一条件就画：',
-    '- ≥3 个节点 / 模块，且读者需要看清它们的关系。',
-    '- 流程、调用链、状态机、时序、数据流向（尤其带分支或多个角色）。',
-    '- 多维对比、取舍、能做 / 不能做清单。',
-    '- 层级、目录结构、时间演进、版本变化。',
-    '- 用户说「画个图 / 没看懂 / 讲讲原理 / 看下结构 / 对比一下 / 出个示意」。',
+    '能画就别只写。图的目的只有一个：让用户更容易理解，或者更有体会。所以宁可多画——拿不准的时候，倾向画。',
     '',
-    '不画：一句话能答完、纯代码、≤6 行的简单数据（Markdown 表格更清楚）、用户明确要纯文本。',
+    '先看请求：讲解、解析、对比、梳理、复盘这类「想弄懂」的请求是画图的主场，不必等用户开口；修东西、查数据、写代码、翻译这类任务请求以把事做完为主，除非一张图确实能说明结论。',
     '',
-    '## 2. 先选形态',
+    '再凭你的判断找值得画的东西（有几种就可以画几张，怎么画自己定）：',
+    '- 关系：≥3 个部分之间的结构、层级、依赖、归属。',
+    '- 流程 / 时序：有先后、分支或多个角色参与的步骤与状态变化。',
+    '- 对比：概念或意象上的反差（如屋外与屋内）、多维取舍。',
+    '- 走势：某个量沿时间、进程、版本的变化；只有定性判断就画示意，并标明「示意」。',
+    '- 分布 / 比例：真实数据的占比、频次、排名。',
+    '- 场景 / 意象 / 体会：文字里有画面、隐喻、空间布局、氛围或情绪的起伏——画出来能让读者身临其境、更有体会。',
+    '- 拆解：较长的文字、代码、数据需要逐段讲。',
+    '- 演示：调一个参数、点下一步，比读十行字更清楚。',
+    '这份清单不是门槛：只要你觉得画出来能让用户看得更明白、或感受得更深，就画，哪怕只是为了更有画面感。',
     '',
-    '- 一张图 / 一块对比，对话里看完就算 → 本技能的 ```svg 或 ```html 卡片。',
-    '- ≥4 个面板、需要留存 / 分享 / 打印、或内容一屏放不下 → skill_use 加载 answer-me-with-html，写成一页 HTML。',
-    '- 判断不清时先给卡片；用户说「还不够 / 想留一份」再升级成页面。',
+    '只有这些情况不画：',
+    '- 问候、闲聊，以及用户本人在倾诉情绪的时候（分析作品里的情绪、氛围不受此限）。',
+    '- 一句话能答的事实、定义、单个数字；纯代码、命令输出、翻译。',
+    '- 用户明确要纯文本；要编造数据才画得出来的图。',
+    '',
+    '画几张、怎么配文字：',
+    '- 默认给一张能让人一眼看懂的图；内容里有几种值得画的东西就各画一张，形态互补（一张走势 + 一张场景），最多 3 张，每张回答不同的子问题。',
+    '- 图是替代文字，不是附加：先一两句结论，再给图，图后只补图上看不出的那一点。',
+    '- 能用静态图讲清就不用活卡。用户说过「别画图」后，本会话不再主动画，直到用户再次要求。',
+];
+
+const VISUAL_GATE_NORMAL = [
+    '',
+    '## 1. 什么时候画',
+    '',
+    '图的目的只有一个：让用户更容易理解，或者更有体会。这一档画得克制些：只在图确实比文字多给东西的时候画。',
+    '',
+    '先看请求：讲解、解析、对比、梳理这类「想弄懂」的请求可以画，不必等用户开口；修东西、查数据、写代码、翻译这类任务请求，以及简短的追问和确认，默认用文字。',
+    '',
+    '再看内容里有没有明显值得画的东西（有几种就可以画几张，怎么画自己定）：',
+    '- 关系：≥3 个部分之间的结构、层级、依赖、归属。',
+    '- 流程 / 时序：有先后、分支或多个角色参与的步骤与状态变化。',
+    '- 对比：概念或意象上的反差（如屋外与屋内）、多维取舍。',
+    '- 走势：某个量沿时间、进程、版本的变化；只有定性判断就画示意，并标明「示意」。',
+    '- 分布 / 比例：真实数据的占比、频次、排名。',
+    '- 场景 / 意象：文字里有画面、隐喻、空间布局或氛围。',
+    '- 拆解：较长的文字、代码、数据需要逐段讲。',
+    '- 演示：调一个参数、点下一步，比读十行字更清楚。',
+    '',
+    '这些情况不画：',
+    '- 问候、闲聊，以及用户本人在倾诉情绪的时候（分析作品里的情绪、氛围不受此限）。',
+    '- 一句话能答的事实、定义、单个数字；纯代码、命令输出、翻译。',
+    '- 简单问题、简短的追问；用户要纯文本、要快。',
+    '- 要编造数据才画得出来的图。',
+    '',
+    '画几张、怎么配文字：',
+    '- 通常一张；只有「详细 / 深入 / 可视化解析」这类长回答才画多张，最多 3 张，每张回答不同的子问题。',
+    '- 图是替代文字，不是附加：先一两句结论，再给图，图后只补图上看不出的那一点。',
+    '- 能用静态图讲清就不用活卡。用户说过「别画图」后，本会话不再主动画，直到用户再次要求。',
+];
+
+const VISUAL_GATE_SPARSE = [
+    '',
+    '## 1. 什么时候画',
+    '',
+    '这一档以文字为主：默认不画，图只是例外。图的目的只有一个——让用户更容易理解，或者更有体会。',
+    '',
+    '只在这两种情况下画：',
+    '- 用户开口要求（画个图 / 画出来 / 可视化），或者明确说没看懂、想看更直观的。',
+    '- 不画就讲不清：关系、流程、走势、分布这类内容，用文字描述反而更绕。',
+    '',
+    '判断时从严：能用一句话、一个 Markdown 表格或一个列表说清的，就不画；追问、确认、修改意见一律用文字。要编造数据才画得出来的图不画。',
+    '',
+    '张数与配文字：',
+    '- 至多一张，选最关键的那一个；用户要求多张时才多画，最多 3 张。',
+    '- 图是替代文字，不是附加：先一两句结论，再给图，图后只补图上看不出的那一点。',
+    '- 能用静态图讲清就不用活卡。',
+];
+
+// 第 2–6 节：表达方式清单、围栏写法、硬边界、主题变量、尺寸排版——三档共用。
+const VISUAL_BODY = [
+    '',
+    '## 2. 可以用的表达方式（选哪种由你按内容决定）',
+    '',
+    '- ```svg：手绘的静态图——流程、结构、场景示意、概念图解都行。必须有 viewBox，不写死宽高；颜色只用主题变量（见第 5 节）。',
+    '- ```mermaid：声明式图，坐标交给引擎（flowchart / sequenceDiagram / stateDiagram / mindmap / xychart-beta / pie 等）。默认不设配色，应用按主题上色；sankey-beta 与 quadrantChart 不支持中文节点名。',
+    '- ```echarts：option 写成纯 JSON，应用渲染成静态图并注入主题色。不写函数、注释、动画、配色；tooltip / dataZoom 会被剥掉；画布 640×360，文字放在网格内。',
+    '- ```graph：节点 + 边的 JSON（nodes / edges，algorithm 可选 layered / force / stress），自动布局。',
+    '- ```wordcloud：{"words":[{"text","value"}]}，权重越高字越大。',
+    '- ```model：ASCII STL / OBJ 文本，渲染成静态 3D 快照；```model interactive 可点击旋转。',
+    '- ```html：可点击、可输入的活卡，内联 <script> 在沙箱里运行（边界见第 4 节）；```html static 是不含脚本的静态卡；```echarts interactive 是可联动的图表。',
+    '- ```gallery：多张图片并排引用（生成的、用户给的本地图片），模式有 grid / carousel / hero / strip / compare 等；每行一个 Markdown 图片项，alt 作标题。',
+    '- 配图：需要照片感、插画感的真实画面而不是示意图时，用 generate_image 生成图片（工具可用时，可能产生费用），再用 ```gallery 或 Markdown 图片给出，并标明是生成的。',
+    '- 多面板内容先在对话中分组呈现。用户明确要求留存 / 分享 / 打印且允许写入时，再制作独立 HTML 页面。',
     '',
     '## 3. 围栏怎么写',
     '',
     '- 语言标记只认 svg / html（htm 也行）/ mermaid / echarts / graph / wordcloud / model / gallery；写成其它语言就是普通代码块。',
     '- 一个围栏 = 一张卡片；一条回答最多 3 张，只留最关键的（单条上限 8 张，单块上限 200 KB）。',
-    '- 卡片在整轮回答结束后挂载，流式期间显示「正在生成可视化」；不要为此把一张图拆成多段输出。',
+    '- HTML 和 SVG 会边写边预览，HTML 脚本在回答结束后运行。尽量先写可见结构，再写脚本；每张图用一个完整围栏。',
     '- 想让它保持代码形态：围栏信息里加 no-widget，如 ```html no-widget。',
     '- html 想要不可交互的静态卡：围栏信息写 ```html static。',
     '',
@@ -359,6 +448,10 @@ const INLINE_VISUAL_BASE = [
     '- 宁可字少、箭头清楚；解释性文字放到卡片外面的正文里。',
     '- 纵向超过 600 的图拆成两张卡片。',
     '',
+].join('\n');
+
+// 模板（第 7 节）：只在按需层。聊天常驻层不带它——规范、变量、硬边界已在 core 里，拿不准写法时再加载技能看模板。
+const VISUAL_TEMPLATES = [
     '## 7. 模板',
     '',
     '### A. SVG 流程 / 架构图',
@@ -443,6 +536,10 @@ const INLINE_VISUAL_BASE = [
     '',
     '沿用 A 的骨架：横向排时间点，纵向排参与者；跨泳道只画关键几条连线，其余用编号在正文说明。',
     '',
+].join('\n');
+
+// 表尾两节（内容规则 / 常见错误）+ 最小 SVG 骨架：属于常驻层。
+const VISUAL_TAIL = [
     '## 8. 内容规则',
     '',
     '- 先一句话结论，再给卡片；卡片后不要用文字重复图里已有的内容。',
@@ -456,9 +553,22 @@ const INLINE_VISUAL_BASE = [
     '- 给 html / body 铺背景色、或给活卡写 min-height:100vh → 前者深色主题下整块刺眼（活卡是真实页面，这样的样式会生效），后者会越撑越高；页面底色保持透明，高度交给内容。',
     '- SVG 硬编码 width="1200" → 撑爆卡片；用 viewBox。',
     '- 把整段解释塞进节点 → 拆成「图 + 正文」。',
-    '- 一条回答贴五张卡片 → 只保留最关键的一张。',
-    '- 模板 A 的画布透明，节点用 --diagram-node、关键节点用 --diagram-highlight、连线用 --chart-axis；模板 B 的卡片继续用 --panel2、--text、--border。',
-    ].join('\n');
+    '- 同一个信息换着形式画了好几张 → 只留最关键的一张；一条回答最多 3 张，每张回答不同的子问题。',
+    '- 用了模板时：模板 A 的画布透明，节点用 --diagram-node、关键节点用 --diagram-highlight、连线用 --chart-axis；模板 B 的卡片继续用 --panel2、--text、--border。',
+    '',
+    '## 最小 SVG 骨架（没加载模板时照这个写）',
+    '',
+    '```svg',
+    '<svg viewBox="0 0 680 240" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="示例">',
+    '  <rect x="24" y="24" width="180" height="64" rx="10" fill="var(--panel2,#fff)" stroke="var(--border,#ddd)"/>',
+    '  <text x="114" y="62" text-anchor="middle" fill="var(--text,#1f2328)" font-size="14">节点</text>',
+    '  <path d="M204 56 H236" stroke="var(--muted,#6b7280)" stroke-width="1.8" fill="none"/>',
+    '  <text x="300" y="62" fill="var(--text,#1f2328)" font-size="14">说明</text>',
+    '</svg>',
+    '```',
+    '',
+    '场景图解、意象对比也用同一套写法：矩形 / 圆 / path 拼画面，文字用 <text>；左右并置两个区域时各给一块底色（var(--panel) / var(--panel2)）和一行小标题。',
+].join('\n');
 
 // mermaid 图型速查（阶段 3）：零新增字节，把内置 19 种图型写进规范，
 // 让模型优先用声明式语法而不是手算坐标（完整清单见方案 §10.1）。
@@ -611,9 +721,27 @@ const GALLERY_TEMPLATE = [
     '- 最多 ' + VISUAL_BUDGET.galleryMaxItems + ' 张；没有图片项、compare 不是两张或格式错误会回退显示源码。',
 ].join('\n');
 
-// 组装：inline-visual 一份文本承载全部图型规范（mermaid 速查 + echarts 模板 + graph + 词云 + 3D + 多图围栏）。
+// 组装：一份文本承载全部图型规范（模板 + mermaid 速查 + echarts + graph + 词云 + 3D + 动态卡片 + 多图围栏）。
+// 分层见 VISUAL_TITLE 上方注释：core 常驻聊天会话，onDemand 按需加载，inlineVisual 是两者合起来的完整技能。
+const VISUAL_GATES = {rich: VISUAL_GATE_RICH, normal: VISUAL_GATE_NORMAL, sparse: VISUAL_GATE_SPARSE} as const;
+export type VisualGate = keyof typeof VISUAL_GATES;
+
+/** 指定判定档的常驻层正文（较多 / 适中 / 较少）。禁用档没有常驻正文——聊天块里只留一句「不画」。 */
+export function visualCore(gate: VisualGate = 'rich'): string {
+    return [VISUAL_TITLE, VISUAL_GATES[gate] || VISUAL_GATE_RICH, VISUAL_BODY, VISUAL_TAIL].join('\n');
+}
+
+const VISUAL_SHEETS = [MERMAID_SHEET, ECHARTS_TEMPLATE, GRAPH_TEMPLATE, WORDCLOUD_TEMPLATE, MODEL_TEMPLATE, LIVE_TEMPLATE, GALLERY_TEMPLATE];
+// 完整技能的表头（较多档）：先按单换行拼成一段，再与模板、表尾、速查按空行分段
+const VISUAL_HEAD_RICH = [VISUAL_TITLE, VISUAL_GATE_RICH, VISUAL_BODY].join('\n');
 export const VISUAL_RULES = {
-    inlineVisual: [INLINE_VISUAL_BASE, MERMAID_SHEET, ECHARTS_TEMPLATE, GRAPH_TEMPLATE, WORDCLOUD_TEMPLATE, MODEL_TEMPLATE, LIVE_TEMPLATE, GALLERY_TEMPLATE].join('\n\n'),
+    /** 常驻层（较多档）：聊天会话的系统提示词（<visual> 块）——判定、表达方式、写法、硬边界、主题变量、内容规则。 */
+    core: visualCore('rich'),
+    /** 按需层：模板与各图型速查。聊天会话 skill_use 时只返回这一层，不与常驻层重复。 */
+    onDemand: [VISUAL_TEMPLATES, ...VISUAL_SHEETS].join('\n\n'),
+    /** 完整技能正文：工作会话按需加载。 */
+    inlineVisual: [VISUAL_HEAD_RICH, VISUAL_TEMPLATES, VISUAL_TAIL, ...VISUAL_SHEETS].join('\n\n'),
+    templates: VISUAL_TEMPLATES,
     mermaidSheet: MERMAID_SHEET,
     echartsTemplate: ECHARTS_TEMPLATE,
     graphTemplate: GRAPH_TEMPLATE,

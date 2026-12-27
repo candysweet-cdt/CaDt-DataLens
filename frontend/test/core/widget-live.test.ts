@@ -5,10 +5,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {widgetMode} from '../../src/core/render/widget-fence.ts';
 import {createMarkdownRenderer} from '../../src/core/render/markdown.ts';
-import {LIVE_HTML_CDN, VISUAL_BUDGET, liveHtmlCsp, liveThemeCss} from '../../src/core/render/visual-spec.ts';
+import {LIVE_HTML_BASE_STYLE, LIVE_HTML_CDN, VISUAL_BUDGET, liveHtmlCsp, liveThemeCss} from '../../src/core/render/visual-spec.ts';
 import {
-    LIVE_BOOTSTRAP, LIVE_FRAME_ALLOW, LIVE_FRAME_SANDBOX, LIVE_OPEN_MIN_INTERVAL_MS, PONG_GRACE_MS, PONG_TIMEOUT_MS,
-    bootstrapFor, buildLiveSrcdoc, clampLiveHeight, hasHintRel, isLiveHref, liveOpenAllowed, stripLinkHints,
+    LIVE_BOOTSTRAP, LIVE_FRAME_ALLOW, LIVE_FRAME_SANDBOX, LIVE_MENU_MIN_INTERVAL_MS, LIVE_OPEN_MIN_INTERVAL_MS,
+    PONG_GRACE_MS, PONG_TIMEOUT_MS, bootstrapFor, buildLiveSrcdoc, clampLiveHeight, hasHintRel, isLiveHref,
+    liveMenuAllowed, liveMenuPoint, liveOpenAllowed, stripLinkHints,
 } from '../../src/core/render/widget-live.ts';
 
 test('围栏语法：html / htm 默认活卡，static 退回静态卡，冲突修饰显示源码', () => {
@@ -59,10 +60,20 @@ test('srcdoc 模板：CSP meta 是文档第一个元素，源码原样在 body�
     assert.ok(head.indexOf('x-dns-prefetch-control') > 0, '关掉 DNS 预取（URL 主机名可夹带数据）');
     assert.ok(head.includes('<style id="cadt-widget-theme">'), '主题样式节点有固定 id，供 theme 消息回灌');
     assert.ok(head.indexOf('<style id="cadt-widget-theme">') < head.indexOf('</style>'), '主题样式闭合在 head 内');
+    // 基础样式与主题样式分节点：theme 回灌只改 #cadt-widget-theme，冲不掉 margin:0 / body padding / svg{max-height:none}
+    // （2026-12-27 切主题后高度狂闪的根因）；base 排在主题之后，确保 svg{max-height:none} 压过 SHADOW_STYLE 的 200vh。
+    assert.ok(head.includes('<style id="cadt-widget-base">' + LIVE_HTML_BASE_STYLE + '</style>'), '基础样式在独立节点且内容完整');
+    assert.ok(head.indexOf('id="cadt-widget-base"') > head.indexOf('id="cadt-widget-theme"'), '基础样式排在主题样式之后');
+    assert.ok(doc.includes('<style id="cadt-widget-theme">:root{--text:#111}</style>'), '主题节点只装主题样式，不混基础样式');
+    assert.ok(LIVE_BOOTSTRAP.includes("getElementById('cadt-widget-theme')") && !LIVE_BOOTSTRAP.includes('cadt-widget-base'),
+        '引导脚本的主题回灌只写主题节点、不碰基础节点');
+    assert.ok(LIVE_HTML_BASE_STYLE.includes('margin:0') && LIVE_HTML_BASE_STYLE.includes('height:auto') && LIVE_HTML_BASE_STYLE.includes('svg{max-height:none}'),
+        '基础样式按文档流排布并去掉 SVG 的 vh 上限');
     assert.equal((doc.match(/<script>/g) || []).length, 1 + 1, '引导脚本 + 源码自己的脚本');
-    // 主题样式里的 </style 不能提前闭合元素
+    // 主题样式里的 </style 不能提前闭合元素（文档固定有主题 + 基础两个 </style>）
     const hostile = buildLiveSrcdoc('x', ':root{} </style><script>window.x=1</script>');
-    assert.equal((hostile.match(/<\/style>/g) || []).length, 1, '主题样式里的闭合标签被转义');
+    assert.equal((hostile.match(/<\/style>/g) || []).length, 2, '主题样式里的闭合标签被转义');
+    assert.ok(!hostile.includes('</style><script>window.x=1</script>'), '敌意样式不能逃出 style 节点执行脚本');
     assert.equal(buildLiveSrcdoc('', '').includes('<body></body>'), true);
 });
 
@@ -124,14 +135,19 @@ test('iframe 属性：sandbox 只有 allow-scripts，设备类权限全关，引
     assert.ok(LIVE_BOOTSTRAP.includes("Math.ceil(body.getBoundingClientRect().bottom))"),
         '量内容实高，不是被视口高度托底的根元素 scrollHeight');
     assert.ok(LIVE_BOOTSTRAP.includes("if(root.scrollHeight>root.clientHeight+1)"), '根元素只在真溢出时参与');
-    assert.ok(LIVE_BOOTSTRAP.includes("if(height>reported&&!trust&&!(dr>dv))return;"),
-        '上报之后只允许变矮或非视口跟随的真实增长（dr>dv）：视口相对尺寸不会越撑越高');
+    assert.ok(LIVE_BOOTSTRAP.includes("if(height<reported||trust||dr>dv)") && LIVE_BOOTSTRAP.includes("settleLeft"),
+        '正常增长即时放行；dr<=dv 的模糊增长走有 settle 额度上限的延迟复测');
     assert.ok(LIVE_BOOTSTRAP.includes("['pointerdown','keydown','input']") && !LIVE_BOOTSTRAP.includes("'wheel'"),
         '滚轮 / 触摸滑动只是滚动，不解锁高度增长');
-    assert.ok(LIVE_BOOTSTRAP.includes("if(height===reported)return;"), '同值不重复上报');
+    assert.ok(LIVE_BOOTSTRAP.includes("if(height===reported){pendingRaw=0;return;}"), '同值不重复上报');
     // 动态插入的资源提示尽快摘掉
     assert.ok(LIVE_BOOTSTRAP.includes("rel.contains(hints[i])") && LIVE_BOOTSTRAP.includes("meta[http-equiv]"),
         'MutationObserver 里摘掉 prerender / preconnect / dns-prefetch 与 http-equiv');
+    // 右键：只拦真实事件（合成事件不触发原生菜单），拦下后把卡内坐标报给宿主
+    assert.ok(LIVE_BOOTSTRAP.includes("addEventListener('contextmenu',function(event){if(!event.isTrusted)return;event.preventDefault();"),
+        '真实的 contextmenu 必须 preventDefault——不拦就是 WebView 的原生 frame 菜单；合成事件不拦也不报');
+    assert.ok(LIVE_BOOTSTRAP.includes("post({cadtWidget:'menu',x:event.clientX,y:event.clientY});},true);"),
+        '拦下后上报卡内坐标，宿主据此换算落点');
 });
 
 test('资源提示判定：rel 是大小写不敏感的令牌列表，只认 CSP 管不到的三种', () => {
@@ -153,6 +169,31 @@ test('外开链接门控：焦点必须在卡里，且两次之间有最小间�
     assert.equal(LIVE_OPEN_MIN_INTERVAL_MS, 1500);
 });
 
+test('右键菜单限频：卡内脚本伪造不了用户手势，只能拦刷屏；两次之间不足最小间隔不弹', () => {
+    assert.equal(liveMenuAllowed(1000, -Infinity), true, '第一次');
+    assert.equal(liveMenuAllowed(1000 + LIVE_MENU_MIN_INTERVAL_MS - 1, 1000), false, '太快');
+    assert.equal(liveMenuAllowed(1000 + LIVE_MENU_MIN_INTERVAL_MS, 1000), true);
+    assert.ok(LIVE_MENU_MIN_INTERVAL_MS >= 250 && LIVE_MENU_MIN_INTERVAL_MS < LIVE_OPEN_MIN_INTERVAL_MS,
+        '右键比外开链接频繁得多：间隔要短于 open 的 1500ms，又不至于让伪造消息刷屏');
+});
+
+test('右键落点：卡内坐标换算到宿主视口并钳进卡片矩形；不是有限的数字就不弹', () => {
+    const rect = {left: 120, top: 40, width: 600, height: 800};
+    // 未缩放时 1:1（WebView 的缩放因子对整页统一生效）
+    assert.deepEqual(liveMenuPoint(rect, 600, 33, 44), {x: 153, y: 84});
+    // CSS 缩放：实际渲染宽 900、布局宽 600 → ×1.5
+    assert.deepEqual(liveMenuPoint({left: 0, top: 0, width: 900, height: 1200}, 600, 100, 200), {x: 150, y: 300});
+    // 量不到布局宽（未挂载 / 隐藏）时不除零，按 1:1
+    assert.deepEqual(liveMenuPoint(rect, 0, 10, 10), {x: 130, y: 50});
+    // 越界钳回卡片矩形：伪造的消息至多让菜单出现在卡片自己身上
+    assert.deepEqual(liveMenuPoint(rect, 600, -9999, 99999), {x: 120, y: 840});
+    // '3' / '' / null 经 Number() 都能变成数：卡里报来的坐标只认真正的数字
+    for (const bad of [NaN, Infinity, -Infinity, undefined, null, '', '3', {}, {valueOf: () => 5}]) {
+        assert.equal(liveMenuPoint(rect, 600, bad, 0), null, 'x=' + String(bad));
+        assert.equal(liveMenuPoint(rect, 600, 0, bad), null, 'y=' + String(bad));
+    }
+});
+
 test('握手时限：有 gone 时短，没有 gone 时给足宽限（卡内同步初始化的正常卡片不能被误停）', () => {
     assert.ok(PONG_GRACE_MS > PONG_TIMEOUT_MS, '没有 gone 的宽限必须更长');
     assert.ok(PONG_GRACE_MS >= 2500, '审查实测：加载后 2 秒同步初始化的正常卡片不能被停');
@@ -168,25 +209,43 @@ test('消息路由：先按 event.source 与各活卡 iframe 此刻的 contentWi
     const source = readFileSync(new URL('../../src/core/render/widget-live.ts', import.meta.url), 'utf8');
     assert.ok(source.includes('card.frame?.contentWindow === source'), '第一档：按当前 contentWindow 比对');
     assert.ok(source.includes("data.cadtWidget === 'open' && bySource"), '标识档不收 open：不能让没焦点的卡借别的卡的焦点');
-    assert.ok(source.includes('liveById.delete(cid)'), '标识是字符串键，释放时删除');
+    assert.ok(source.includes("data.cadtWidget === 'menu' && bySource"),
+        '标识档不收 menu：合成事件要派发到 iframe 上，只认对得上 source 的卡（伪造的至多刷屏，见 liveMenuAllowed）');
+    assert.ok(source.includes("frame.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true,"),
+        '在 iframe 元素上派发合成 contextmenu：沿宿主文档冒泡，各宿主照常出自己的菜单');
+    assert.ok(source.includes('liveById.delete(mountId)'), '标识是字符串键，释放时删除');
     assert.ok(!/new Map<MessageEventSource/.test(source), '不留代理对象登记表');
     assert.ok(source.includes('mountedLiveCards() >= VISUAL_BUDGET.liveHtmlCards'), '额度按真正挂着的卡数算');
     // 引导脚本：每条消息带标识；标识占位只能换成本身安全的字符
     assert.ok(LIVE_BOOTSTRAP.includes("var cid='__CID__';") && LIVE_BOOTSTRAP.includes('message.cid=cid;'));
     assert.equal(bootstrapFor('lc-abc123').includes("var cid='lc-abc123';"), true);
+    // 每次挂载在标识后加一代序号：上一份文档卸载时晚到的消息据此认不出来，不会把刚重新挂上的卡误停
+    assert.equal(bootstrapFor('lc-abc123-7').includes("var cid='lc-abc123-7';"), true);
+    assert.ok(source.includes("mountId = cid + '-' + ++generation;") && source.includes('buildLiveSrcdoc(code, card.themeCss(), mountId)'),
+        '标识按挂载换代，并真的写进这份 srcdoc');
     assert.throws(() => bootstrapFor("x';alert(1);//"), '标识落在 JS 字符串字面量里，必须校验');
     assert.equal(bootstrapFor('').includes("var cid='none';"), true);
 });
 
-test('高度钳制：忽略非法值，夹在 [最小, 上限] 之间', () => {
+test('高度处理：忽略非法值并保最小高度，外部不设最大高度上限', () => {
     assert.equal(clampLiveHeight(NaN), VISUAL_BUDGET.liveHtmlMinHeight);
     assert.equal(clampLiveHeight(Infinity), VISUAL_BUDGET.liveHtmlMinHeight);
     assert.equal(clampLiveHeight(0), VISUAL_BUDGET.liveHtmlMinHeight);
     assert.equal(clampLiveHeight(-5), VISUAL_BUDGET.liveHtmlMinHeight);
     assert.equal(clampLiveHeight(12.6), VISUAL_BUDGET.liveHtmlMinHeight, '不足最小高度按最小值');
     assert.equal(clampLiveHeight(321.4), 321);
-    assert.equal(clampLiveHeight(1e9), VISUAL_BUDGET.liveHtmlMaxHeight, '对齐 ZCode 的 10000px 上限');
-    assert.equal(VISUAL_BUDGET.liveHtmlMaxHeight, 10000);
+    assert.equal(clampLiveHeight(1e9), 1e9, '外部不设最大高度上限，超长卡按内容自然撑开');
+    assert.ok(!('liveHtmlMaxHeight' in VISUAL_BUDGET), '预算表不再保留外部最大高度上限');
+});
+
+test('滚动卸载保高：活卡 suspend 移除 iframe 时 body 保持上次高度、重挂从上次高度起步，不把整页滚动高度抽掉', () => {
+    // 2026-12-27 实测：上方 HTML 活卡（646px）滚出 200px 余量后 iframe 被移除、卡片塌成 44px，
+    // 整页 scrollHeight 从 2540 掉到 1938、scrollTop 被钳回 198（页面猛跳，下方两张 SVG 卡高度本身不变）。
+    const src = readFileSync(new URL('../../src/core/render/widget-live.ts', import.meta.url), 'utf8');
+    assert.ok(src.includes('card.resized(clamped);'), '每次 resize 记录最近实测高度 knownHeight');
+    assert.ok(src.includes("body.style.height = knownHeight + 'px';"), 'suspend 移除 iframe 后 body 以 knownHeight 占位');
+    assert.ok(src.includes("frame.style.height = knownHeight + 'px';"), '重挂 iframe 初始高度取 knownHeight 而非 80px 最小值');
+    assert.ok(src.includes("body.style.height = '';"), 'activate 挂载前清掉占位高度让 body 贴合 iframe');
 });
 
 test('链接校验：只有 http(s) 交给系统浏览器（宿主的 openExternal 也只放行这两个）', () => {
@@ -282,9 +341,11 @@ function createBootstrapSim(initialContent: number, contentOf?: (viewport: numbe
         flush();
     };
     flush();
-    return {state, heights, flush, applyHost,
+    return {state, heights, flush, applyHost, posted,
         notifyResize: () => { for (const cb of resizeCbs) cb(); flush(); },
-        fireWin: (type: string, isTrusted = true) => { for (const fn of winListeners[type] || []) fn({isTrusted}); flush(); }};
+        fireWin: (type: string, isTrusted = true, props: Record<string, unknown> = {}) => {
+            for (const fn of winListeners[type] || []) fn({isTrusted, ...props}); flush();
+        }};
 }
 
 test('高度自适应：首帧测到中间高后靠内容实高自动收敛到全高，不需要用户滚轮解锁', () => {
@@ -300,14 +361,34 @@ test('高度自适应：首帧测到中间高后靠内容实高自动收敛到�
     assert.equal(sim.state.viewport, 636, 'iframe 撑到全高后内部不再溢出，不需要滚轮触发');
 });
 
-test('高度防失控：100vh 卡片跟随视口涨一截后收敛稳定，不滚轮也不会继续涨', () => {
+test('高度防失控：100vh 卡片耗尽小额 settle 额度后彻底停稳，不滚轮也不会继续涨', () => {
     // 盒高 = 100vh + 36px（8px 上下 margin + 20px body padding，与冒烟夹具一致）
     const sim = createBootstrapSim(116, v => v + 36);
     assert.deepEqual(sim.heights(), [116]);
-    sim.applyHost(); // iframe 变为 116，100vh 跟着变为 116 → 内容盒变成 152
-    assert.equal(sim.state.viewport, 116, '第二轮只跟随视口涨了 dv（dr==dv）被拦下，停在首轮高度');
+    // 多轮模拟宿主应用上报高度：settle 额度（2 次）只允许有限收敛，之后任何 applyHost / notifyResize 都不再上报
+    for (let i = 0; i < 8; i++) {
+        sim.applyHost();
+        for (let j = 0; j < 5; j++) sim.notifyResize();
+    }
+    const final = sim.heights().at(-1)!;
+    assert.ok(final > 0 && final < 200, '100vh 在耗尽 settle 额度后停在小高度（远低于 260px 冒烟上限），实测 ' + final);
+    const count = sim.heights().length;
+    sim.applyHost();
+    for (let j = 0; j < 20; j++) sim.notifyResize();
+    assert.equal(sim.heights().length, count, '额度用尽后反复 resize / RO / 宿主改视口都不再增长');
+});
+
+test('高度自适应：内容在宿主改视口的同时排完长高（dr<=dv 模糊区间）不锁死，无需用户点击即收敛到真高', () => {
+    // 诗笺卡实测回归：初始 80px 视口上报 483，宿主改到 483 的同一轮里卡片脚本/字体把内容从 483 撑到 494
+    // （dr=11 <= dv=403）。旧逻辑被拒后 lastRaw 已被更新，后续 dr=0,dv=0 永远锁死在 483 冒滚动条，点击才解开。
+    const sim = createBootstrapSim(483, v => (v >= 483 ? 494 : 483));
+    assert.deepEqual(sim.heights(), [483], '首轮上报 483');
+    sim.applyHost(); // 宿主把视口改为 483，内容同时变为 494（差 11px）
+    assert.equal(sim.heights().at(-1), 494, '下一帧复测自动补齐真实高度 494，不需要 pointerdown');
+    sim.applyHost();
     for (let i = 0; i < 10; i++) sim.notifyResize();
-    assert.deepEqual(sim.heights(), [116], '反复触发 RO 也不会重复上报或越撑越高');
+    assert.equal(sim.state.viewport, 494, 'iframe 稳定在真高，内部不再溢出');
+    assert.deepEqual(sim.heights(), [483, 494], '收敛后同值不再重复上报');
 });
 
 test('滚轮与触摸滑动不解锁高度，真实点击输入仍解锁', () => {
@@ -323,4 +404,23 @@ test('滚轮与触摸滑动不解锁高度，真实点击输入仍解锁', () =>
     // 真实点击仍走 mark() → trust=1
     sim.fireWin('pointerdown', true);
     assert.equal(sim.heights().at(-1), 141, '真实用户点击解锁后按当前内容实高上报');
+});
+
+test('右键上报：真实事件拦下并报卡内坐标；合成事件既不拦也不报', () => {
+    const sim = createBootstrapSim(120);
+    const menus = () => sim.posted.filter(m => m.cadtWidget === 'menu');
+    const contextmenu = (isTrusted: boolean) => {
+        // 桩会把事件字段抄进新对象再交给监听，所以「拦没拦」记在外面的seen上
+        let prevented = false;
+        sim.fireWin('contextmenu', isTrusted, {clientX: 37.5, clientY: 82, preventDefault() { prevented = true; }});
+        return prevented;
+    };
+    // 阳性对照先立住：真实右键确实会被拦下并上报（否则下面「合成事件不拦」什么都没验证）
+    assert.equal(contextmenu(true), true, '真实 contextmenu 必须 preventDefault（压掉 WebView 原生 frame 菜单）');
+    assert.deepEqual(menus(), [{cadtWidget: 'menu', x: 37.5, y: 82, cid: 'lc-sim'}], '上报卡内视口坐标与卡片标识');
+    assert.equal(contextmenu(false), false, '卡内脚本派发的合成事件不触发原生菜单，不必拦');
+    assert.equal(menus().length, 1, '合成事件不报——宿主只会收到真实右键');
+    // 限频在宿主侧：引导脚本每次真实右键都照实上报，不自己吞
+    contextmenu(true);
+    assert.equal(menus().length, 2);
 });

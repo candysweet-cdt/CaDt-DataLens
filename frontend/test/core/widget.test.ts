@@ -10,6 +10,7 @@ import {galleryGridLayout, galleryRatioValue, justifiedRows, parseGalleryFence} 
 import {acquireModelLease, modelDistance, modelPixelRatio, waitModelCover} from '../../src/core/render/model-scene.ts';
 import {parseInlineModel, modelAngles} from '../../src/core/render/widget-model.ts';
 import {parseLiveChart, initialChartState, chartOption} from '../../src/core/render/widget-chart.ts';
+import {BUILTIN_UI_THEMES} from '../../src/core/theme/theme-model.ts';
 
 test('3D：竖幅按水平半视角取景，缩放相对值不丢，像素预算不因高 DPI 超标', () => {
     assert.ok(Math.abs(modelDistance(1, 640, 1080) - 4.82) < .02);
@@ -171,7 +172,7 @@ test('多图围栏：Markdown 占位带围栏信息与静态模式，源码/接�
     const other = markdownRenderer.render(source.replace('cols=3', 'cols=2'), {src: source, aiWidgets: true});
     const key = (text: string) => text.match(/data-widget-key="([^"]+)"/)?.[1];
     assert.notEqual(key(html), key(other));
-    // gallery 走静态模式（流式期间等整轮结束再挂，靠 streamMountable 拒绝）；no-widget 保持源码
+    // gallery 走静态模式，围栏闭合后即可挂载；no-widget 保持源码
     assert.equal(widgetMode('gallery grid cols=3 rows=2', 'gallery'), 'static');
     assert.equal(widgetMode('gallery no-widget', 'gallery'), null);
     const raw = markdownRenderer.render(source, {src: source});
@@ -235,6 +236,7 @@ import {
     preserveLocalImageSrc,
     restoreParkedWidgets,
     sanitizeWidgetCss,
+    streamWidgetAction,
     svgStandalone,
     svgToDataUrl,
     svgXmlSafe,
@@ -244,6 +246,26 @@ import {
     widgetKindOf,
     widgetLangOf,
 } from '../../src/core/render/widget.ts';
+
+test('流式卡片按围栏进度预览、等待或挂载，不提前执行 HTML 脚本', () => {
+    const {markdownRenderer} = createMarkdownRenderer();
+    for (const info of ['svg', 'html static', 'htm', 'html', 'mermaid', 'graph', 'gallery', 'model', 'echarts interactive']) {
+        const lang = info.split(' ')[0];
+        const mode = widgetMode(info, lang)!;
+        const source = '~~~' + info + '\n内容\n';
+        for (const closed of [false, true]) {
+            const src = source + (closed ? '~~~\n后续回答' : '~~');
+            const html = markdownRenderer.render(src, {src, aiWidgets: true});
+            assert.ok(html.includes('data-widget-closed="' + Number(closed) + '"'), info);
+            const expected = mode === 'html' ? 'preview' : closed ? 'mount' :
+                ['html', 'svg'].includes(lang) ? 'preview' : 'wait';
+            assert.equal(streamWidgetAction(lang, mode, closed, '内容'), expected, info);
+        }
+    }
+    assert.equal(streamWidgetAction('echarts', 'static', false, '{"series":'), 'wait');
+    assert.equal(streamWidgetAction('echarts', 'static', false, '{"series":[]}'), 'mount');
+    assert.equal(streamWidgetAction('echarts', 'echarts', false, '{"series":[]}'), 'wait');
+});
 
 test('widgetLangOf 只认 svg / html / htm / mermaid / echarts（chart 是 echarts 别名）', () => {
     assert.equal(widgetLangOf('svg'), 'svg');
@@ -481,6 +503,32 @@ test('svgStandalone 注入卡片基础样式（:host→:root + 当前主题色�
     assert.ok(out2.indexOf(':root{') < out2.indexOf('.a{fill:red}'), '注入在原 style 内容之前（同块内顺序不影响变量解析）');
 });
 
+test('svgStandalone：<style> 在 <svg> 外或裸片段时收成单一 <svg> 根且样式在根内（2026-12-27 全屏解码失败回归）', () => {
+    // 模型常把 <style> 放在 <svg> 前：XML 不允许两个顶层元素，<img> 会拒载。内联卡能显示是因为抽出了 style。
+    const outside = '<style>.w{fill:#f3ead8}</style>\n<svg viewBox="0 0 100 50"><rect class="w" width="100" height="50"/></svg>';
+    const out = svgStandalone(outside).trim();
+    assert.ok(out.startsWith('<svg') && out.endsWith('</svg>'), '根区间外只保留一个 <svg> 根');
+    assert.equal((out.match(/<style\b/g) || []).length, 1, '作者样式与基础样式合并为一个 <style>');
+    assert.ok(out.indexOf('<style') > out.indexOf('<svg') && out.lastIndexOf('</style>') < out.lastIndexOf('</svg>'), 'style 必须在 <svg> 内部');
+    assert.ok(out.includes('.w{fill:#f3ead8}'), '作者样式内容保留');
+    assert.equal((out.match(/xmlns=/g) || []).length, 1, 'xmlns 只补一次');
+
+    // 裸片段（围栏里只有 <rect>/<circle> 等、没有 <svg> 根）与内联 withSvgRoot 一样补默认视口根。
+    const bare = svgStandalone('<rect x="0" y="0" width="20" height="20"/>').trim();
+    assert.ok(bare.startsWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 400">') && bare.endsWith('</svg>'), '裸片段补成完整 <svg> 文档');
+    assert.equal(svgStandalone('   '), '', '空源码仍输出空串');
+});
+
+test('svgStandalone：--viz-series-N 取九色语义槽同名变量而非 ECharts --chart-series（第 6 槽琥珀不被填成蓝）', () => {
+    const out = svgStandalone('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect/></svg>');
+    const light = BUILTIN_UI_THEMES.find(t => t.id === 'light')!.vars;
+    const amber6 = String(light['--viz-series-6']);
+    assert.ok(out.includes('--viz-series-6:' + amber6), '无 DOM 时第 6 槽兜底为内置浅色主题琥珀色 ' + amber6);
+    // 源码不再用 resolveChartColors().series 按位顶替 --viz-series-N
+    const src = readFileSync(new URL('../../src/core/render/widget.ts', import.meta.url), 'utf8');
+    assert.ok(!src.includes('resolveChartColors().series'), '不得用 ECharts series 数组按位填 --viz-series-N');
+});
+
 test('全屏按钮只给 SVG 类卡片，且经 opts.openFullscreen 回调', () => {
     const src = readFileSync(new URL('../../src/core/render/widget.ts', import.meta.url), 'utf8');
     assert.match(src, /const isSvgLike = !!ASYNC_RENDERERS\[lang\] \|\| lang === 'svg'/,
@@ -655,7 +703,7 @@ test('restoreParkedWidgets：多出的旧节点被丢弃，空 parked / 非法�
 });
 
 test('restoreParkedWidgets：流式复用 pending 占位时源码同步到当前帧（echarts 流式挂载的读源）', () => {
-    // 旧占位冻结在首帧半截源码会让 streamMountable 永远读不到完整 JSON
+    // 旧占位冻结在首帧半截源码会让流式渲染永远读不到完整 JSON
     const oldPending = stubWidgetNode('echarts', 'k-first', false, '{"series":[{"type":"bar"');
     const parked = parkWidgetsForRerender(stubRoot([oldPending]));
     const freshSlot = stubWidgetNode('echarts', 'k-full', false, '{"series":[{"type":"bar","data":[1]}]}');
@@ -674,8 +722,9 @@ test('接线：流式重渲染按 park → innerHTML → restore(带 streaming) 
     const src = readFileSync(new URL('../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
     const parkAt = src.indexOf('const parked = parkWidgetsForRerender(md);');
     assert.ok(parkAt > 0, '摘出在 innerHTML 覆盖之前');
-    // D 类收口后渲染走 ui 端口：md.innerHTML = ctx.ui.renderMarkdown(content)
-    const writeAt = src.indexOf('md.innerHTML = ctx.ui.renderMarkdown(content);', parkAt);
+    // D 类收口后渲染走 ui 端口：md.innerHTML = ctx.ui.renderMarkdown(content, …)
+    // （实参随分支变：延迟高亮 / 高亮缓存 / 禁用配图的 visualOff，这里只认调用前缀）
+    const writeAt = src.indexOf('md.innerHTML = ctx.ui.renderMarkdown(', parkAt);
     assert.ok(writeAt > parkAt, 'innerHTML 覆盖在摘出之后');
     const restoreAt = src.indexOf('restoreParkedWidgets(parked, md, {streaming: !!streaming});', writeAt);
     assert.ok(restoreAt > writeAt, '移植在覆盖之后；streaming 决定 pending 占位是否复用');

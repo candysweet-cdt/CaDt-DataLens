@@ -94,6 +94,8 @@ async function checkLiveHtml() {
         + '<div style="height:220px"></div>'
         + '<script>'
         + '(async function(){function report(value){parent.postMessage({probe:value},"*");}var root=getComputedStyle(document.documentElement);'
+        // 右键在卡内的观感：引导脚本先于本脚本注册、捕获在先，这里读到的 defaultPrevented 就是「原生菜单有没有被压掉」
+        + 'addEventListener("contextmenu",function(event){report({menu:event.isTrusted,prevented:event.defaultPrevented,x:event.clientX,y:event.clientY})});'
         + 'var out={chrome:typeof window.chrome,accent:root.getPropertyValue("--accent").trim(),padding:getComputedStyle(document.body).paddingTop,'
         + 'live:getComputedStyle(document.querySelector(".live")).paddingTop};'
         + 'try{localStorage.setItem("x","1");out.storage="reached";}catch(e){out.storage="blocked";}'
@@ -106,8 +108,13 @@ async function checkLiveHtml() {
         // 没有任何用户交互就直接发 open：宿主必须不理
         + 'parent.postMessage({cadtWidget:"open",href:"https://example.test/unfocused"},"*");'
         + 'addEventListener("message",function(event){var data=event.data;if(!data)return;'
-        + 'if(data.probeTheme)report({accent:root.getPropertyValue("--accent").trim()});'
-        + 'if(data.probeOpen)parent.postMessage({cadtWidget:"open",href:data.probeOpen},"*");});'
+        + 'if(data.probeTheme){var bs=getComputedStyle(document.body);report({accent:root.getPropertyValue("--accent").trim(),margin:bs.marginTop,padding:bs.paddingTop});}'
+        + 'if(data.probeOpen)parent.postMessage({cadtWidget:"open",href:data.probeOpen},"*");'
+        // 右键菜单的宿主侧探针：卡内脚本直接发 menu（原生夹具造不出真实右键），以及卡内合成事件不被拦
+        + 'if(data.probeMenu)parent.postMessage({cadtWidget:"menu",x:data.x,y:data.y},"*");'
+        + 'if(data.probeSynthetic){var se=new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:5,clientY:6});'
+        + 'document.body.dispatchEvent(se);report({synthetic:se.defaultPrevented});}'
+        + '});'
         + 'var r=document.getElementById("l").getBoundingClientRect();report({link:[r.left,r.top,r.width,r.height]});'
         // 脚本模拟的点击：不能外开，也不能导航
         + 'document.getElementById("l").click();document.getElementById("j").click();document.getElementById("b").click();'
@@ -163,19 +170,98 @@ async function checkLiveHtml() {
         frame.contentWindow.postMessage({probeOpen:'https://example.test/later'}, '*');
         await until(() => opened.length === 2, 'reopen after interval ' + opened.join());
         assert(opened[1] === 'https://example.test/later', 'wrong href ' + opened[1]);
+        // 右键菜单：卡内 contextmenu 到不了宿主，引导脚本拦下并报坐标，宿主在 iframe 元素上派发合成 contextmenu
+        //（沿宿主文档冒泡，各宿主照常出自己的菜单）。宿主侧换算与限频两种夹具都测：卡内脚本直接发 menu。
+        const hostMenus = [];
+        const onHostMenu = event => hostMenus.push({target: event.target, x: event.clientX, y: event.clientY,
+            trusted: event.isTrusted, prevented: event.defaultPrevented});
+        wrap.addEventListener('contextmenu', onHostMenu);
+        try {
+            frame.scrollIntoView({block: 'start'});
+            await wait(60);
+            const box = frame.getBoundingClientRect();
+            frame.contentWindow.postMessage({probeMenu: true, x: 120.5, y: 40.25}, '*');
+            await until(() => hostMenus.length === 1, 'contextmenu handoff ' + JSON.stringify(hostMenus));
+            const first = hostMenus[0];
+            assert(first.target === frame && first.trusted === false, 'host event on the iframe element ' + JSON.stringify(first));
+            assert(Math.abs(first.x - (box.left + 120.5)) < 1 && Math.abs(first.y - (box.top + 40.25)) < 1,
+                'card coords mapped into host viewport ' + JSON.stringify(first) + ' box ' + [box.left, box.top]);
+            // 限频：紧接着的第二条不再弹（卡内脚本伪造不了用户手势，只能拦刷屏）
+            frame.contentWindow.postMessage({probeMenu: true, x: 60, y: 30}, '*');
+            await wait(150);
+            assert(hostMenus.length === 1, 'rate limit ' + hostMenus.length);
+            // 隔够了间隔再来一条：越界坐标钳回卡片矩形——伪造的至多让菜单落在卡片自己身上
+            await wait(450);
+            frame.contentWindow.postMessage({probeMenu: true, x: -5000, y: 99999}, '*');
+            await until(() => hostMenus.length === 2, 'contextmenu after interval');
+            assert(Math.abs(hostMenus[1].x - box.left) < 1 && Math.abs(hostMenus[1].y - (box.top + box.height)) < 1,
+                'out-of-range point clamped to the card rect ' + JSON.stringify(hostMenus[1]));
+            // 卡内脚本派发的合成事件：不拦、不报（上面真实路径已经立住阳性对照）。卡内的 contextmenu 监听对合成
+            // 事件也会上报一条（isTrusted=false），第二个字段才是「派发结束后 defaultPrevented 仍为 false」。
+            const before = probes.length;
+            frame.contentWindow.postMessage({probeSynthetic: true}, '*');
+            await until(() => probes.slice(before).some(p => p.synthetic !== undefined), 'synthetic contextmenu probe ' + JSON.stringify(probes.slice(before)));
+            const seen = probes[before];
+            assert(seen.menu === false && seen.prevented === false && probes.slice(before).some(p => p.synthetic === false),
+                'synthetic contextmenu need not be cancelled ' + JSON.stringify(probes.slice(before)));
+            await wait(120);
+            assert(hostMenus.length === 2, 'synthetic contextmenu must not reach the host ' + hostMenus.length);
+            if (!native) {
+                // 浏览器版经 CDP 派发一次真实右键（isTrusted）：引导脚本必须拦掉原生菜单，并报出卡内坐标
+                await wait(450);
+                const [fx, fy] = [30, 20];
+                const mark = probes.length;
+                window.pendingRight = {x: box.left + fx, y: box.top + fy};
+                await new Promise(resolve => { window.pendingRightResolve = resolve; });
+                await until(() => probes.length > mark && hostMenus.length === 3,
+                    'trusted contextmenu ' + JSON.stringify(probes.slice(mark)) + ' host ' + hostMenus.length);
+                const real = probes[mark];
+                assert(real.menu === true && real.prevented === true, 'trusted contextmenu not intercepted ' + JSON.stringify(real));
+                assert(Math.abs(real.x - fx) < 1 && Math.abs(real.y - fy) < 1, 'card coords ' + JSON.stringify(real));
+                const handed = hostMenus[2];
+                assert(handed.target === frame && handed.trusted === false && Math.abs(handed.x - (box.left + fx)) < 1 &&
+                    Math.abs(handed.y - (box.top + fy)) < 1, 'host event for trusted right click ' + JSON.stringify(handed));
+            }
+        } finally {
+            wrap.removeEventListener('contextmenu', onHostMenu);
+        }
         // 主题切换经 postMessage 回灌，不重载文档
         document.documentElement.style.setProperty('--accent', '#abcdef');
         document.documentElement.dataset.theme = 'dark';
         await wait(60);
+        // 右键探针在上面插了几条：主题这条按「发之前的位置」认，不按 started 的固定偏移
+        const themeMark = probes.length;
         frame.contentWindow.postMessage({probeTheme:true}, '*');
-        await until(() => probes.length >= started + 4, 'theme message');
-        assert(probes[started + 3].accent === '#abcdef', 'theme reload ' + probes[started + 3].accent);
+        await until(() => probes.length > themeMark, 'theme message');
+        assert(probes[themeMark].accent === '#abcdef', 'theme reload ' + probes[themeMark].accent);
+        // 切主题后基础排版不能被回灌冲掉（否则 body 底外边距与根 scrollHeight 差 8px，高度在两个值之间逐帧狂闪）：
+        // margin 保持 0、padding 保持 10px，且 360ms 内 iframe 高度纹丝不动、无内部滚动溢出。
+        assert(probes[themeMark].margin === '0px' && probes[themeMark].padding === '10px', 'theme reload wiped base style ' + JSON.stringify(probes[themeMark]));
+        const settledHeight = frame.style.height;
+        await wait(360);
+        assert(frame.style.height === settledHeight, 'height oscillating after theme switch: ' + settledHeight + ' -> ' + frame.style.height);
         // 滚出视口卸载、滚回重建（重新跑一遍脚本）
         const seen = probes.length;
         wrap.style.display = 'none';
         await until(() => !frameOf(), 'offscreen live release');
         wrap.style.display = '';
         await until(() => frameOf() && probes.length > seen, 'visible live restore');
+        // 重建后卡片标识换了代：上一份文档卸载时晚到的 gone / resize 带的是旧标识，必须认不出来——否则新卡还没回
+        // pong 就会被当成「页面试图打开其它页面」停掉（高负载下实测命中，pong 落后于旧卡的 gone）。
+        // 两条都从宿主窗口发（source 对不上任何卡），专走标识这一档路由；阳性对照在后面：当代标识照常生效。
+        const idOf = el => /var cid='([^']+)'/.exec(el.srcdoc)?.[1];
+        const [oldId, newId] = [idOf(frame), idOf(frameOf())];
+        assert(oldId && newId && oldId !== newId, 'card id must change per mount: ' + oldId + ' → ' + newId);
+        const heights = [];
+        new MutationObserver(() => heights.push(frameOf()?.style.height || '')).observe(frameOf(), {attributes: true, attributeFilter: ['style']});
+        for (const message of [{cadtWidget: 'gone', cid: oldId}, {cadtWidget: 'resize', height: 4321, cid: oldId}]) {
+            window.postMessage(message, '*');
+        }
+        await wait(150);
+        assert(frameOf()?.isConnected && !query('.ai-widget[data-widget-status="fallback"]'), 'stale gone from the previous mount must not stop the restored card');
+        assert(!heights.includes('4321px'), 'stale resize from the previous mount must be ignored: ' + heights.join());
+        window.postMessage({cadtWidget: 'resize', height: 4322, cid: newId}, '*');
+        await until(() => heights.includes('4322px'), 'current id is still routed ' + heights.join());
         render(fence('html static', '<details><summary>x</summary>y</details>'));
         assert(!frameOf() && query('.ai-widget-body').shadowRoot?.querySelector('details'), 'html static card');
         settings.aiWidgetHtml = false;

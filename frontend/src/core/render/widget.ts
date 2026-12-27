@@ -15,7 +15,8 @@ import {mountLiveHtml} from './widget-live.ts';
 import {GALLERY_STYLE, mountGallery, parseGalleryFence} from './widget-gallery.ts';
 import type {FenceMeta} from './widget-fence.ts';
 import DOMPurify from 'dompurify';
-import {SHADOW_STYLE, VISUAL_BUDGET, WIDGET_LANGS, resolveChartColors, resolveThemeColors, svgSanitizeConfig} from './visual-spec.ts';
+import {SHADOW_STYLE, VISUAL_BUDGET, WIDGET_LANGS, resolveThemeColors, svgSanitizeConfig} from './visual-spec.ts';
+import {BUILTIN_UI_THEMES} from '../theme/theme-model.ts';
 import {escapeHtml} from '../escape.ts';
 import {createBlockToolbar} from '../ui/public.ts';
 // 限额与 Shadow 基础样式来自 core/visual-spec.js（规范单一来源，代码与提示词共用一份预算）。
@@ -101,42 +102,56 @@ function svgThemeStyle() {
     const decls = Object.entries(colors)
         .filter(([, v]) => v)
         .map(([k, v]) => '--' + k + ':' + v);
-    // 系列色不在 resolveThemeColors 里（在 resolveChartColors 的 series 数组），按位补 --viz-series-N
-    const series = resolveChartColors().series || [];
-    series.slice(0, 9).forEach((c: string, i: number) => {
-        if (c) decls.push('--viz-series-' + (i + 1) + ':' + c);
-    });
+    // --viz-series-1…9 是九色语义槽（1蓝 2青 3珊瑚 4紫 5粉 6琥珀 7绿 8红 9灰），与 ECharts 的
+    // --chart-series 逗号列表不是同一组色、顺序也不同。2026-12-27 实测：这里原先按位抄 chart-series，
+    // 把第 6 槽从琥珀填成蓝 #326f9a，暖色「夏日」全屏后墙色变成冷蓝灰、被用户认成另一张冷色图。
+    // 与内联卡同口径：直接读宿主同名 --viz-series-N 变量，读不到再退对应明暗内置主题的同名槽。
+    const styles = typeof getComputedStyle === 'function' && typeof document !== 'undefined' && document.documentElement
+        ? getComputedStyle(document.documentElement) : null;
+    const defaults = BUILTIN_UI_THEMES.find(theme => theme.id === (styles?.colorScheme === 'dark' ? 'dark' : 'light'))?.vars || {};
+    for (let n = 1; n <= 9; n++) {
+        const name = '--viz-series-' + n;
+        const value = styles?.getPropertyValue(name)?.trim() || String(defaults[name] || '');
+        if (value) decls.push(name + ':' + value);
+    }
     const rootVars = ':root{' + decls.join(';') + '}';
     // SHADOW_STYLE 的 :host 块在图片文档里对应根元素 <svg>，改写为 :root 后整份注入
     const base = SHADOW_STYLE.replace(':host{', ':root{');
     return rootVars + base;
 }
 
+// 全屏 / 另存为的独立 SVG 文档：必须只有一个 <svg> 根元素，<style> 也必须在根内（XML 多顶层元素
+// 会直接解析失败，<img> 解码报「无法显示」）。内联渲染走 extractWidgetCss 把 <style> 抽出来拼进 shadow
+// 样式表、withSvgRoot 给裸片段补根，所以源码里常见「<style> 在 <svg> 外」或「裸 <rect/> 片段」在卡内看着
+// 正常、走旧 svgStandalone 进 <img> 就坏。这里复用同一份 extractWidgetCss + withSvgRoot，把基础样式
+// （在前）与作者样式（在后，与 fillShadow 的 SHADOW_STYLE + extracted.css 同序）合成单个 <style> 放进 <svg>。
 export function svgStandalone(svg: any) {
-    let text = svgXmlSafe(svg);
-    if (!/<svg[\s>]/i.test(text)) return text;
-    // 补 xmlns（只补一次）
-    if (!/xmlns=/i.test(text)) {
-        text = text.replace(/<svg(\s|>)/i, '<svg xmlns="http://www.w3.org/2000/svg"$1');
-    }
-    // 补固有尺寸：从 viewBox 取宽高（无 viewBox 或已写尺寸时不动）
-    const openTag = text.match(/<svg\b[^>]*>/i);
-    if (openTag && !SVG_SIZE_ATTRS.test(openTag[0])) {
-        const vb = openTag[0].match(/viewBox\s*=\s*"([^"]*)"/i) || openTag[0].match(/viewBox\s*=\s*'([^']*)'/i);
-        const nums = vb ? vb[1].trim().split(/[\s,]+/).map(Number) : [];
-        if (nums.length === 4 && nums.every((n) => Number.isFinite(n)) && nums[2] > 0 && nums[3] > 0) {
-            const sized = openTag[0].replace(/>$/, ' width="' + Math.round(nums[2]) + '" height="' + Math.round(nums[3]) + '">');
-            text = text.replace(openTag[0], sized);
+    const safe = svgXmlSafe(svg).trim();
+    if (!safe) return '';
+    const extracted = extractWidgetCss(safe);
+    const body = extracted.code.trim();
+    const styleBlock = '<style>' + svgThemeStyle() + extracted.css + '</style>';
+    const openMatch = body.match(/<svg\b[^>]*>/i);
+    if (openMatch) {
+        // 只取 <svg …>…</svg> 根区间，丢掉根外的游离注释 / 文字 / 未闭合杂标签，保证单一根。
+        const openStart = openMatch.index || 0;
+        const afterOpen = openStart + openMatch[0].length;
+        const closeIdx = body.toLowerCase().lastIndexOf('</svg>');
+        const inner = closeIdx > afterOpen ? body.slice(afterOpen, closeIdx) : body.slice(afterOpen);
+        let openTag = openMatch[0];
+        if (!/xmlns=/i.test(openTag)) openTag = openTag.replace(/^<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+        if (!SVG_SIZE_ATTRS.test(openTag)) {
+            const vb = openTag.match(/viewBox\s*=\s*"([^"]*)"/i) || openTag.match(/viewBox\s*=\s*'([^']*)'/i);
+            const nums = vb ? vb[1].trim().split(/[\s,]+/).map(Number) : [];
+            if (nums.length === 4 && nums.every((n) => Number.isFinite(n)) && nums[2] > 0 && nums[3] > 0) {
+                openTag = openTag.replace(/>$/, ' width="' + Math.round(nums[2]) + '" height="' + Math.round(nums[3]) + '">');
+            }
         }
+        return openTag + styleBlock + inner + '</svg>';
     }
-    // 注入卡片基础样式到首个 <style>（卡片产物通常已有 <style>；没有则插在 <svg …> 之后）
-    const style = svgThemeStyle();
-    if (/<style\b[^>]*>/i.test(text)) {
-        text = text.replace(/<style\b[^>]*>/i, (m: string) => m + style);
-    } else {
-        text = text.replace(/(<svg\b[^>]*>)/i, '$1<style>' + style + '</style>');
-    }
-    return text;
+    // 裸 SVG 片段（没有 <svg> 根）：与内联一致补默认视口的 <svg> 根。
+    const wrapped = withSvgRoot(body);
+    return wrapped.replace(/(<svg\b[^>]*>)/i, '$1' + styleBlock);
 }
 
 // 可视化卡片「全屏」：把渲染后的静态 SVG 编成可独立加载的 data URL。
@@ -216,13 +231,14 @@ export function preserveLocalImageSrc(code: any) {
     });
 }
 
+// 裸 SVG 片段（没有 <svg> 根）补命名空间与默认视口，否则部分渲染路径会得到 0 尺寸。
+function withSvgRoot(source: string): string {
+    return /^\s*<svg[\s>]/i.test(source) ? source
+        : '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 400">' + source + '</svg>';
+}
+
 export function sanitizeWidgetHtml(code: any, lang: any) {
-    let source = String(code || '');
-    // 裸 SVG 片段补命名空间与默认视口，否则部分渲染路径会得到 0 尺寸。
-    if (lang === 'svg' && !/^\s*<svg[\s>]/i.test(source)) {
-        source = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 400">' + source + '</svg>';
-    }
-    return DOMPurify.sanitize(source, svgSanitizeConfig());
+    return DOMPurify.sanitize(lang === 'svg' ? withSvgRoot(String(code || '')) : String(code || ''), svgSanitizeConfig());
 }
 
 function ensureShadow(host: any) {
@@ -492,19 +508,76 @@ function releaseCard(node: HTMLElement) {
     delete node.dataset.widgetReady;
 }
 
-// 流式期间可提前挂载的语言：只有 echarts。它的源码是纯 JSON，JSON 解析通过即视为围栏
-// 已写完——半截 JSON 解析失败 → 保持 pending 占位；渲染失败也退回 pending（见 mountAsyncCard）。
-// svg / html / mermaid 等半截源码也能渲染出无意义内容，挂上去只会每帧重渲染，仍等整轮结束再挂。
-const STREAM_MOUNT_LANGS = new Set(['echarts']);
+// 卡片当前画面的 SVG（「复制为图像」的矢量来路，取图口径见 widget-image.ts）。
+// - 静态 svg 卡：围栏源码（裸片段补成完整的 <svg>），与灯箱「全屏」是同一份——进 <img> 光栅化时脚本不执行、
+//   外链不加载，不必再过一遍清洗；
+// - mermaid / echarts / 关系图 / 词云 / 3D 静态卡：渲染结果（源码是文本 / JSON，本身画不出图）；
+// - 动态卡：当前画面的快照（跟着交互状态走）。
+// 活 HTML 卡、图集、静态 html 卡没有单一的 SVG，以及未就绪 / 已释放的卡，一律返回 null。
+export function widgetSvgSource(node: any): string | null {
+    if (!node || node.dataset?.widgetReady !== '1') return null;
+    const record = cards.get(node);
+    if (record?.dynamic) return record.dynamic.snapshot?.() ?? null;
+    if (record?.svg) return record.svg;
+    if (node.dataset.widgetLang !== 'svg') return null;
+    const code = node.querySelector('.ai-widget-src code')?.textContent || '';
+    return code.trim() ? withSvgRoot(code) : null;
+}
 
-function streamMountable(lang: any, code: any): boolean {
-    if (!STREAM_MOUNT_LANGS.has(lang)) return false;
+// 静态围栏写完就挂载。HTML 活卡即使闭合也只预览，避免整段重绘时反复执行脚本。
+export function streamWidgetAction(lang: string, mode: string, closed: boolean, code: string) {
+    if (mode === 'html') return 'preview';
+    if (closed) return 'mount';
+    if (lang === 'svg' || lang === 'html' || lang === 'htm') return 'preview';
+    if (lang !== 'echarts' || mode !== 'static') return 'wait';
     try {
-        const parsed = JSON.parse(String(code || ''));
-        return !!parsed && typeof parsed === 'object' && !Array.isArray(parsed);
+        const parsed = JSON.parse(code);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? 'mount' : 'wait';
     } catch {
-        return false;
+        return 'wait';
     }
+}
+
+// 预览随 pending 节点跨帧保留，不登记成正式卡。只显示净化后的结构，不解析本地图片。
+const previews = new WeakMap<HTMLElement, {body: HTMLElement; code: string; lang: string}>();
+
+function clearPreview(node: HTMLElement) {
+    const preview = previews.get(node);
+    if (!preview) return;
+    preview.body.remove();
+    previews.delete(node);
+    delete node.dataset.widgetStatus;
+}
+
+function previewMarkup(node: HTMLElement, lang: string, code: string) {
+    const previous = previews.get(node);
+    if (previous?.code === code && previous.lang === lang) return;
+    const {code: markup, css} = extractWidgetCss(code);
+    const config = svgSanitizeConfig();
+    const fragment = DOMPurify.sanitize(lang === 'svg' ? withSvgRoot(markup) : markup, {
+        ...config, RETURN_DOM_FRAGMENT: true,
+        FORBID_TAGS: [...config.FORBID_TAGS, 'style'],
+        FORBID_ATTR: [...config.FORBID_ATTR, 'src', 'srcset', 'href', 'xlink:href', 'autofocus'],
+    });
+    // 只有样式、脚本或一个空容器时继续显示生成提示。
+    if (!fragment.textContent?.trim() && !fragment.querySelector('path,rect,circle,ellipse,line,polyline,polygon,canvas,input,button,div[style]')) {
+        clearPreview(node);
+        return;
+    }
+    const body = previous?.body || document.createElement('div');
+    body.className = 'ai-widget-body';
+    body.inert = true;
+    const shadow = ensureShadow(body);
+    const style = document.createElement('style');
+    style.textContent = SHADOW_STYLE + css;
+    shadow.replaceChildren(style, fragment);
+    if (!previous) node.prepend(body);
+    if (lang === 'svg') {
+        fitTinySvg(shadow);
+        fitTallSvg(shadow);
+    }
+    node.dataset.widgetStatus = 'mounting';
+    previews.set(node, {body, code, lang});
 }
 
 // 先增强后接入的 DocumentFragment 并非卸载。观察真实移除，park/restore 之间免清理。
@@ -622,10 +695,7 @@ function ticketFor(owner: any, node: HTMLElement, source: string, index: number,
 }
 
 // 把 markdown 渲染出的 .ai-widget 占位升级成卡片。
-// streaming 为真时默认只标「生成中」，等整轮结束再挂载——流式期间每次增量都会整段重渲染，
-// 此时建卡片会被反复销毁重建（闪烁且浪费）。例外：echarts 的源码是纯 JSON，解析通过即视为
-// 围栏已写完，可以提前挂载（streamMountable），让图表在模型还在写后续文字时就出现在会话里。
-// 返回实际挂载的数量。
+// 返回正式挂载的数量，流式静态预览不占挂载计数。
 export function enhanceWidgets(root: any, opts: any = {}) {
     if (!root || typeof root.querySelectorAll !== 'function') return 0;
     sweepCards();
@@ -659,6 +729,7 @@ export function enhanceWidgets(root: any, opts: any = {}) {
         const src = node.querySelector('.ai-widget-src code');
         const code = src ? (src.textContent || '') : '';
         if (!code.trim()) {
+            clearPreview(node);
             if (!opts.streaming) {
                 node.dataset.widgetStatus = 'fallback';
                 const panel = node.querySelector('.ai-widget-src');
@@ -667,6 +738,7 @@ export function enhanceWidgets(root: any, opts: any = {}) {
             return;
         }
         if (index >= MAX_WIDGETS_PER_MESSAGE || code.length > MAX_WIDGET_CHARS) {
+            clearPreview(node);
             node.classList.add('ai-widget-oversize');
             // 不渲染卡片，但必须把源码放出来，否则用户只看到一句提示
             const srcPanel = node.querySelector('.ai-widget-src');
@@ -675,6 +747,16 @@ export function enhanceWidgets(root: any, opts: any = {}) {
         }
         node.classList.remove('ai-widget-oversize');
         const mode = node.dataset.widgetMode || 'static';
+        if (opts.streaming) {
+            const action = streamWidgetAction(lang, mode, node.dataset.widgetClosed === '1', code);
+            if (action !== 'mount') {
+                node.classList.add('ai-widget-pending');
+                if (action === 'preview') previewMarkup(node, lang, code);
+                else clearPreview(node);
+                return;
+            }
+        }
+        clearPreview(node);
         if (mode === 'html') {
             // 活 HTML 卡：围栏已闭合且整轮结束才挂——iframe 被 park/restore 重新插入会重载，
             // 流式期间每帧重渲染等于反复重跑脚本。只在有归属且开关打开时启用，其余退回静态卡。
@@ -714,10 +796,6 @@ export function enhanceWidgets(root: any, opts: any = {}) {
             const dynamic = mountDynamicWidget(node, mode, code, opts, ticketFor(opts.owner, node, code, index, nodes.length));
             cards.set(node, {owner, opts, dynamic, version: 0, attached: node.isConnected, parked: false});
             mounted++;
-            return;
-        }
-        if (opts.streaming && !streamMountable(lang, code)) {
-            node.classList.add('ai-widget-pending');
             return;
         }
         node.classList.remove('ai-widget-pending');
@@ -770,7 +848,7 @@ function widgetKeyOf(node: any) {
 
 // syncWidgetSource 流式复用 pending 占位时，把节点内部存的源码同步到当前帧（新占位带最新源码）。
 // 节点身份保留（CSS loading 动画连续），源码以当前帧为准——echarts 的流式挂载靠
-// streamMountable 读这份源码判断 JSON 是否已写完，冻结在首帧的旧源码会让它永远挂不上。
+// 预览与 JSON 完整性判断都要读最新源码。
 function syncWidgetSource(kept: any, slot: any) {
     for (const attr of ['lang','kind','mode','spec','closed','fence','key']) {
         const value = slot.getAttribute?.('data-widget-' + attr);

@@ -15,9 +15,14 @@
 //   进 iframe 之前会从源码里剥掉（stripLinkHints），之后由引导脚本尽快摘除，但拦不住「那一次」。
 // - 导航护栏是绊线不是边界：目标页面只要主动回 pong 就能留在沙箱里（仍是 sandbox，只是不再受 CSP）。
 //
-// 宿主与卡片之间：卡片 → 宿主 resize / pong / gone / open，宿主 → 卡片 ping / theme。卡片 → 宿主的消息
-// 页面脚本都能伪造（同一个 WindowProxy），宿主一律当不可信数据处理：高度钳制、链接只认 http(s)、
-// 要求焦点在这张卡里并限频。宿主 → 卡片的 theme 页面也看得到（本来就是它自己的主题）。
+// 宿主与卡片之间：卡片 → 宿主 resize / pong / gone / open / menu，宿主 → 卡片 ping / theme。卡片 → 宿主的
+// 消息页面脚本都能伪造（同一个 WindowProxy），宿主一律当不可信数据处理：高度钳制、链接只认 http(s)、
+// 要求焦点在这张卡里并限频；右键只认 source 对得上的卡、限频且落点钳进卡片矩形。宿主 → 卡片的 theme
+// 页面也看得到（本来就是它自己的主题）。
+//
+// 右键菜单：卡内的 contextmenu 到不了宿主——跨源 frame 的事件不冒泡到父文档，宿主的消息区菜单收不到，
+// 露出来的是 WebView 的原生 frame 菜单。引导脚本把它拦下并把卡内坐标报给宿主，宿主换算后在 iframe 元素上
+// 派发一次合成的 contextmenu：沿宿主文档正常冒泡，各个宿主照常出自己的菜单，不为卡片单开一条菜单通道。
 import {createBlockToolbar, type BlockToolbarAction} from '../ui/public.ts';
 import {escapeHtml} from '../escape.ts';
 import {newId} from '../id.ts';
@@ -44,6 +49,10 @@ export const PONG_TIMEOUT_MS = 1500;
 export const PONG_GRACE_MS = 3000;
 // 两次「在系统浏览器打开链接」的最小间隔。
 export const LIVE_OPEN_MIN_INTERVAL_MS = 1500;
+// 两次右键菜单之间的最小间隔。宿主验证不了卡内的用户手势，这条消息卡内脚本发得出来；
+// 拦不住「发」，只拦「刷屏」——伪造的后果至多是在卡片自己身上弹菜单。取值贴近真人连续两次右键的间隔下限，
+// 再长会把「关掉菜单立刻在别处再右键」误吞掉。
+export const LIVE_MENU_MIN_INTERVAL_MS = 300;
 
 // rel 里 CSP 管不到的三种资源提示。prerender 会让浏览器整页预取任意地址（完整 GET，不限次数、没有提示、
 // 不触发导航护栏）；preconnect / dns-prefetch 会向任意主机建连 / 解析域名，主机名可以夹带数据。
@@ -78,12 +87,15 @@ export function stripLinkHints(source: string): string {
 // - 高度：量内容实高（body 的盒与滚动溢出；根元素只有真的溢出视口时才算数——它的 scrollHeight 不会小于
 //   视口高度，拿它当主值就只增不减）。上报之后，非「卡里有了变化」（trust=0）时只允许变矮或按真实内容
 //   增长放行：内容增量超过视口增量（dr > dv，含视口没动时内容自己长高）说明不是视口尺寸跟随；而 100vh
-//   这类视口相对尺寸每轮只跟着视口涨 dv（dr <= dv），没有这道闸会一路涨到上限。防止「首帧测到中间高
-//   度后锁死在半高、内部冒出滚动条」。这不是安全边界（卡片想多高就多高，宿主另有钳制），只是防失控。
+//   这类视口相对尺寸每轮只跟着视口涨 dv（dr <= dv），没有闸会一路涨个不停。落在模糊区间的增长不立即
+//   也不永久锁死，而是下一帧复测后用每次真实变更 2 次的 settle 额度放行真实收敛（防锁死在半高冒滚动条，
+//   也防 100vh 无限跟随）。这不是安全边界，只是防失控；宿主外部不再设最大高度上限。
 // - 链接：点击 a[href] 一律不导航（含页内锚点，见下），真实点击（isTrusted）的 http(s) 链接报给宿主交给
 //   系统浏览器。脚本模拟的点击不外开。
 // - 握手：宿主每次 load 后发 ping，这里回 pong；文档离开前（pagehide）报 gone。宿主据此更快、更准地
 //   认出「换成了别的页面」。
+// - 右键：真实的 contextmenu 一律 preventDefault（不拦就是 WebView 的原生 frame 菜单），并把卡内坐标报给
+//   宿主换算成宿主坐标后派发合成事件（见文件头「右键菜单」）。
 // - 动态插入的资源提示与 http-equiv： MutationObserver 里尽快摘掉（请求可能已经发出，但预渲染会被取消）。
 export const LIVE_BOOTSTRAP = [
     "(function(){'use strict';",
@@ -93,18 +105,25 @@ export const LIVE_BOOTSTRAP = [
     "var cid='__CID__';",
     "var send;try{send=parent.postMessage.bind(parent);}catch(e){send=function(){};}",
     "function post(message){try{message.cid=cid;send(message,'*');}catch(e){}}",
-    "var pending=0,reported=0,trust=1,lastWidth=-1,lastViewport=-1,lastRaw=-1;",
+    "var pending=0,reported=0,trust=1,lastWidth=-1,lastViewport=-1,lastRaw=-1,pendingRaw=0,pendingView=-1,settleLeft=2;",
     "function measure(){pending=0;var root=document.documentElement,body=document.body;if(!body)return;",
     "var width=root.clientWidth,height=Math.max(body.scrollHeight,Math.ceil(body.getBoundingClientRect().bottom));",
     "if(root.scrollHeight>root.clientHeight+1)height=Math.max(height,root.scrollHeight);",
     "var viewport=root.clientHeight,dv=lastViewport<0?0:viewport-lastViewport,dr=lastRaw<0?0:height-lastRaw;",
     "lastViewport=viewport;lastRaw=height;",
-    "if(width!==lastWidth){lastWidth=width;trust=1;}",
-    "if(height>reported&&!trust&&!(dr>dv))return;",
-    "trust=0;if(height===reported)return;",
-    "reported=height;post({cadtWidget:'resize',height:height});}",
+    "if(width!==lastWidth){lastWidth=width;trust=1;settleLeft=2;}",
+    "if(height===reported){pendingRaw=0;return;}",
+    "if(height<reported||trust||dr>dv){pendingRaw=0;trust=0;reported=height;post({cadtWidget:'resize',height:height});return;}",
+    // 模糊增长（height>reported 且 !trust 且 dr<=dv，可能是视口跟随、也可能是字体/脚本晚一拍排完）：
+    // 旧逻辑这里直接 return，但上面已经把 lastRaw/lastViewport 更新成新值——下一轮 dr=0、dv=0 永远过不了
+    // 闸门，永久锁死在略矮高度、内部冒滚动条，直到用户点一下（2026-12-27 诗笺卡实测差 11px）。
+    // 改为约下一帧复测：视口与高度都没再变就动用一次 settle 额度放行真实收敛；settle 额度每次真实内容
+    // 变更（mark / MutationObserver）重置为 2，用完即不再排 rAF、不再上报，100vh 最多多走两小步就停死。
+    "if(settleLeft<=0)return;",
+    "if(height===pendingRaw&&viewport===pendingView){settleLeft--;pendingRaw=0;trust=0;reported=height;post({cadtWidget:'resize',height:height});return;}",
+    "pendingRaw=height;pendingView=viewport;schedule();}",
     "function schedule(){if(!pending)pending=requestAnimationFrame(measure);}",
-    "function mark(){trust=1;schedule();}",
+    "function mark(){trust=1;settleLeft=2;schedule();}",
     "var hints=['prerender','preconnect','dns-prefetch'];",
     "function badLink(node){if(!node||node.nodeName!=='LINK')return false;var rel=node.relList;if(!rel)return false;",
     "for(var i=0;i<hints.length;i++)if(rel.contains(hints[i]))return true;return false;}",
@@ -127,12 +146,16 @@ export const LIVE_BOOTSTRAP = [
     "if(!link)return;event.preventDefault();",
     "if(event.isTrusted&&/^https?:/i.test(link.href))post({cadtWidget:'open',href:link.href});},true);",
     "addEventListener('submit',function(event){event.preventDefault();},true);",
+    // 右键一律拦下并报给宿主（见文件头「右键菜单」）；合成事件不触发原生菜单，不必拦。
+    "addEventListener('contextmenu',function(event){",
+    "if(!event.isTrusted)return;event.preventDefault();",
+    "post({cadtWidget:'menu',x:event.clientX,y:event.clientY});},true);",
     "addEventListener('message',function(event){var data=event.data;",
     "if(data&&data.cadtWidget==='ping'){post({cadtWidget:'pong'});return;}",
     "if(!data||data.cadtWidget!=='theme'||typeof data.css!=='string')return;",
     "var style=document.getElementById('cadt-widget-theme');if(style)style.textContent=data.css;mark();});",
     "addEventListener('pagehide',function(){post({cadtWidget:'gone'});});",
-    "new MutationObserver(function(records){trust=1;",
+    "new MutationObserver(function(records){trust=1;settleLeft=2;",
     "for(var i=0;i<records.length;i++){var added=records[i].addedNodes;for(var j=0;j<added.length;j++)sweep(added[j]);}",
     "schedule();}).observe(document.documentElement,{childList:true,subtree:true,attributes:true});",
     // body 也要观察：溢出内容撑大的是 body，根元素的盒被 iframe 视口钉着时未必触发。
@@ -142,9 +165,10 @@ export const LIVE_BOOTSTRAP = [
     "})();",
 ].join('');
 
+// 外部不设最大高度上限：卡片按内容文档流自然撑开，这里只过滤非法值并保最小可读高度。
 export function clampLiveHeight(height: number): number {
     if (!Number.isFinite(height) || height <= 0) return VISUAL_BUDGET.liveHtmlMinHeight;
-    return Math.round(Math.min(VISUAL_BUDGET.liveHtmlMaxHeight, Math.max(VISUAL_BUDGET.liveHtmlMinHeight, height)));
+    return Math.round(Math.max(VISUAL_BUDGET.liveHtmlMinHeight, height));
 }
 
 // 只有 http(s) 能外开：宿主的 openExternal 本来也只放行这两个 scheme（mailto 会闪「不支持的链接」）。
@@ -152,10 +176,33 @@ export function isLiveHref(href: unknown): boolean {
     return /^https?:\/\//i.test(String(href ?? ''));
 }
 
+// 距上一次不足最小间隔就算「太快」。open 与右键菜单共用：这两种消息卡内脚本都发得出来。
+function tooSoon(now: number, lastAt: number, minInterval: number): boolean {
+    return now - lastAt < minInterval;
+}
+
 // 宿主验证不了卡内的用户手势（open 消息谁都能发）。退而求其次：焦点必须在这张卡里——用户得真的点进来过，
 // 跨源 iframe 抢不到宿主焦点——并且限频。
 export function liveOpenAllowed(focused: boolean, now: number, lastOpenedAt: number): boolean {
-    return focused && !(now - lastOpenedAt < LIVE_OPEN_MIN_INTERVAL_MS);
+    return focused && !tooSoon(now, lastOpenedAt, LIVE_OPEN_MIN_INTERVAL_MS);
+}
+
+// 右键菜单只限频：用户右键时 iframe 未必拿到焦点（各运行时不一），不能像 open 那样要求焦点在卡里。
+export function liveMenuAllowed(now: number, lastAt: number): boolean {
+    return !tooSoon(now, lastAt, LIVE_MENU_MIN_INTERVAL_MS);
+}
+
+// 卡内坐标（iframe 视口的 CSS px）→ 宿主视口坐标，并钳进卡片矩形。宿主对 iframe 没有缩放变换时 1:1
+// （WebView 的缩放因子对整个页面统一生效，卡内与宿主的 CSS px 等大）；真有 CSS 缩放时按「实际渲染宽 ÷
+// 布局宽」换算。坐标是卡里报来的：只认有限的数字（'3' / '' / null 这类经 Number() 也能变成数），否则不弹。
+export function liveMenuPoint(rect: {left: number; top: number; width: number; height: number}, layoutWidth: number,
+    x: unknown, y: unknown): {x: number; y: number} | null {
+    if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const scale = layoutWidth > 0 && rect.width > 0 ? rect.width / layoutWidth : 1;
+    return {
+        x: Math.min(rect.left + rect.width, Math.max(rect.left, rect.left + x * scale)),
+        y: Math.min(rect.top + rect.height, Math.max(rect.top, rect.top + y * scale)),
+    };
 }
 
 // 主题样式进 <style> 前把 </style 转义掉：色值来自计算样式，不能让其中的字符提前闭合元素。
@@ -172,12 +219,19 @@ export function bootstrapFor(cid: string): string {
 // srcdoc 模板：CSP meta 必须是文档的第一个元素——策略只约束它之后解析到的内容。
 // 围栏按片段处理，源码落在 <body> 里。模型若写了完整的 <html>/<head>/<body>，这些标签出现在 body 位置时
 // 被解析器忽略，但它们身上的属性（lang、class、style……）会合并到真实元素上，<head>/<body> 里的内容照常生效。
+// 基础样式独立成 #cadt-widget-base 且排在主题节点之后：theme 消息只回灌 #cadt-widget-theme 的 textContent，
+// 绝不能把 base 冲掉——2026-12-27 之前两者混在同一个节点里，第一次切主题就把 margin:0 / body padding /
+// svg{max-height:none} 抹掉，body 底外边距让测量高度与根 scrollHeight 差 8px，iframe 高度在两个值之间逐帧
+// 来回跳（伴随内部滚动条显隐 → clientWidth 变 → trust 重置 → 继续上报），卡片与下方正文一起狂闪。
+// base 排在主题之后还能保证 svg{max-height:none} 压过 SHADOW_STYLE 的 svg{max-height:...200vh}；卡片源码
+// 自带的 <style> 在 body 里、更靠后，作者自己的规则照常能覆盖 base。
 export function buildLiveSrcdoc(source: string, themeCss: string, cid = ''): string {
     return '<!doctype html><html><head>' +
         '<meta http-equiv="Content-Security-Policy" content="' + escapeHtml(liveHtmlCsp()) + '">' +
         '<meta http-equiv="x-dns-prefetch-control" content="off">' +
         '<script>' + bootstrapFor(cid) + '</script>' +
-        '<style id="cadt-widget-theme">' + cssText(LIVE_HTML_BASE_STYLE + themeCss) + '</style>' +
+        '<style id="cadt-widget-theme">' + cssText(themeCss) + '</style>' +
+        '<style id="cadt-widget-base">' + cssText(LIVE_HTML_BASE_STYLE) + '</style>' +
         '</head><body>' + stripLinkHints(String(source ?? '')) + '</body></html>';
 }
 
@@ -186,7 +240,9 @@ type LiveCard = {
     visible: boolean;
     update: () => void;
     themeCss: () => string;
+    resized: (height: number) => void;
     openRequested: (href: unknown) => void;
+    menuRequested: (x: unknown, y: unknown) => void;
     ponged: () => void;
     departed: () => void;
 };
@@ -205,11 +261,11 @@ function cardFor(source: MessageEventSource | null): LiveCard | undefined {
     return undefined;
 }
 
-// 路由分两档。source 对得上的，四类消息都收；只靠标识认出来的，不收 open——文档正在离开时（pagehide
+// 路由分两档。source 对得上的，五类消息都收；只靠标识认出来的，不收 open 与 menu——文档正在离开时（pagehide
 // 里发的 gone）以及刚开 parse 的头一条 resize，浏览器投递时会把 event.source 置成 null（实测），身份
 // 路由到不了；而 open 牵涉「焦点是不是在这张卡里」，必须确认消息就来自这个 iframe，不能让一张没获得
-// 焦点的卡借另一张卡的焦点。标识写在各自的 srcdoc 里，卡片脚本本来就能伪造自己的消息，这一档不增加
-// 任何新的信任。
+// 焦点的卡借另一张卡的焦点；menu 要在 iframe 元素上派发事件，同样只认对得上 source 的卡。标识写在各自
+// 的 srcdoc 里，卡片脚本本来就能伪造自己的消息，这一档不增加任何新的信任。
 function onMessage(event: MessageEvent) {
     const data = event.data;
     if (!data || typeof data !== 'object') return;
@@ -219,13 +275,19 @@ function onMessage(event: MessageEvent) {
     if (!card || !frame) return;
     if (data.cadtWidget === 'resize') {
         const height = Number(data.height);
-        if (Number.isFinite(height) && height > 0) frame.style.height = clampLiveHeight(height) + 'px';
+        if (Number.isFinite(height) && height > 0) {
+            const clamped = clampLiveHeight(height);
+            frame.style.height = clamped + 'px';
+            card.resized(clamped);
+        }
     } else if (data.cadtWidget === 'pong') {
         card.ponged();
     } else if (data.cadtWidget === 'gone') {
         card.departed();
     } else if (data.cadtWidget === 'open' && bySource) {
         card.openRequested(data.href);
+    } else if (data.cadtWidget === 'menu' && bySource) {
+        card.menuRequested(data.x, data.y);
     }
 }
 
@@ -255,18 +317,30 @@ export function mountLiveHtml(node: HTMLElement, code: string, opts: LiveHtmlOpt
     const current = () => !disposed && !parked && node.isConnected && (!owner || owner.valid());
     const notify = (message: string) => opts.notify?.(message, true);
 
+    // 最近一次上报的实测高度：滚出视口卸载 iframe 时让 body 按这个高度占位、重挂时也从这个高度起步。
+    // 2026-12-27 实测（真实消息：上方 HTML 活卡 646px + 下方两张 SVG 卡）：没有保高时滚过 200px 余量边界，
+    // iframe 移除后卡片塌成 44px 空壳，整页 scrollHeight 瞬间少 600px、scrollTop 被浏览器钳回去（页面猛跳），
+    // 滚回来重挂又先 80px 再涨到原高再跳一次。保高后滚动卸载/重挂不再改变文档总高度。
+    let knownHeight = VISUAL_BUDGET.liveHtmlMinHeight;
     const card: LiveCard = {frame: null, visible: false, update: () => undefined, themeCss: liveThemeCss,
-        openRequested: () => undefined, ponged: () => undefined, departed: () => undefined};
-    let pongTimer = 0, verified = false, departed = false, openedAt = -Infinity;
-    // 每次挂载一个新的卡片标识，写进这份 srcdoc 的引导脚本：标识是普通的字符串键，释放时一定能删掉。
+        resized: (height: number) => { knownHeight = height; },
+        openRequested: () => undefined, menuRequested: () => undefined, ponged: () => undefined, departed: () => undefined};
+    let pongTimer = 0, verified = false, departed = false, openedAt = -Infinity, menuAt = -Infinity;
+    // 卡片标识：写进 srcdoc 的引导脚本，消息在 source 认不出来时按它做第二档路由。标识是普通的字符串键，释放时
+    // 一定能删掉。
     const cid = newId('lc-', {suffixLength: 12});
-    liveById.set(cid, card);
+    // 每次挂载在标识后面加一代序号。卸载旧 iframe 时，它那份文档在 pagehide 里报的 gone 可能晚于新 iframe 挂上才到：
+    // 两代用同一个标识的话，新卡还没回 pong 就会被这条旧消息判成「页面试图打开其它页面」而停掉（冒烟在高负载下
+    // 实测命中：新卡跨进程启动慢，pong 落后于旧卡的 gone）。换了标识，上一代的消息就认不出来；同一份文档内
+    // 导航走的那次 gone 带的仍是当代标识，导航护栏的语义不变。
+    let mountId = cid, generation = 0;
 
     // 还没有 iframe 时 body 里的占位说明（等额度、页面跑走后被停掉）。
     function placeholder(text: string) {
         const div = document.createElement('div');
         div.className = 'ai-widget-wait';
         div.textContent = text;
+        body.style.height = '';
         body.textContent = '';
         body.append(div);
     }
@@ -274,9 +348,14 @@ export function mountLiveHtml(node: HTMLElement, code: string, opts: LiveHtmlOpt
     function suspend() {
         const frame = card.frame;
         if (!frame) return;
+        // 卸载前以 iframe 当前实际高度为准（resize 消息可能有一帧在途，没赶上最后一拍）。
+        const currentHeight = Math.round(frame.getBoundingClientRect().height);
+        if (currentHeight >= VISUAL_BUDGET.liveHtmlMinHeight) knownHeight = currentHeight;
         card.frame = null;
         clearTimeout(pongTimer);
         frame.remove();
+        // 同一同步块里改完，浏览器不会画出中间空帧；文档流里这张卡继续占 knownHeight，整页高度不变。
+        body.style.height = knownHeight + 'px';
         pump();
     }
 
@@ -330,12 +409,25 @@ export function mountLiveHtml(node: HTMLElement, code: string, opts: LiveHtmlOpt
         openedAt = performance.now();
         opts.openExternal?.(String(href));
     };
+    // 合成事件的 target 是 iframe 元素，冒泡路径与「用户直接右键这个 iframe」完全一致。
+    card.menuRequested = (x, y) => {
+        const frame = card.frame;
+        if (!frame) return;
+        const now = performance.now();
+        if (!liveMenuAllowed(now, menuAt)) return;
+        const point = liveMenuPoint(frame.getBoundingClientRect(), frame.offsetWidth, x, y);
+        if (!point) return;
+        menuAt = now;
+        frame.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, composed: true,
+            clientX: point.x, clientY: point.y, button: 2, buttons: 2}));
+    };
 
     function activate() {
         if (mountedLiveCards() >= VISUAL_BUDGET.liveHtmlCards) {
             placeholder('同时显示的交互卡片已达上限，滚远或关闭其它卡片后自动显示');
             return;
         }
+        body.style.height = '';
         body.textContent = '';
         if (!listening) {
             listening = true;
@@ -349,9 +441,12 @@ export function mountLiveHtml(node: HTMLElement, code: string, opts: LiveHtmlOpt
         frame.setAttribute('allow', LIVE_FRAME_ALLOW);
         frame.setAttribute('referrerpolicy', 'no-referrer');
         frame.title = '交互卡片';
-        frame.style.height = VISUAL_BUDGET.liveHtmlMinHeight + 'px';
+        frame.style.height = knownHeight + 'px';
         frame.addEventListener('load', handshake);
-        frame.srcdoc = buildLiveSrcdoc(code, card.themeCss(), cid);
+        liveById.delete(mountId);
+        mountId = cid + '-' + ++generation;
+        liveById.set(mountId, card);
+        frame.srcdoc = buildLiveSrcdoc(code, card.themeCss(), mountId);
         body.append(frame);
         // 同一个同步块里设好 card.frame：卡内脚本最早也要等本轮任务结束才跑，消息不会抢在这之前到。
         card.frame = frame;
@@ -425,7 +520,7 @@ export function mountLiveHtml(node: HTMLElement, code: string, opts: LiveHtmlOpt
             io.disconnect();
             document.removeEventListener('visibilitychange', update);
             liveCards.delete(card);
-            liveById.delete(cid);
+            liveById.delete(mountId);
             suspend();
         },
     };
