@@ -8,6 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import {normalizeSession} from '../../../src/ai/session/ai-session-normalize.ts';
 import {createAISettingsMenus} from '../../../src/ai/settings/ai-settings-menus.ts';
 
 function fakeStyle() {
@@ -226,6 +227,20 @@ test('权限菜单：运行中「计划 / 隔离」置灰，桌面控制只按�
     assert.equal(items.find((item) => item.label === '桌面控制').disabled, true, '未安装才置灰');
 });
 
+test('工作侧聊权限菜单绑定自己的会话，隔离工作区入口不出现',()=>{
+    const env=makeEnv(), calls=[];
+    const before=env.session.scope;
+    withFakeDom(()=>createAISettingsMenus(env.deps).showPermissionMenu({
+        anchor:env.deps.el.permission,session:normalizeSession({...env.session,id:'side',scope:'read'})!,
+        option:(key,value)=>calls.push([key,value]),
+    }));
+    const items=env.calls.menus[0].items;
+    assert.ok(!items.some(item=>item.label==='隔离工作区'));
+    items.find(item=>item.label==='完全权限').action();
+    assert.deepEqual(calls,[['scope','full']]);
+    assert.equal(env.session.scope,before);
+});
+
 test('权限菜单：点档位走宿主的 setScope（菜单不自己写会话字段）', () => {
     const env = makeEnv();
     withFakeDom(() => {
@@ -235,6 +250,45 @@ test('权限菜单：点档位走宿主的 setScope（菜单不自己写会话�
     assert.equal(env.session.scope, 'full');
 });
 
+test('权限菜单：聊天会话多一行「聊天配图」子菜单（四个档位名、无说明、父行带当前档）；工作会话没有', () => {
+    const isVisual = (item) => String(item && item.label).startsWith('聊天配图');
+    const work = makeEnv();
+    withFakeDom(() => {
+        createAISettingsMenus(work.deps).showPermissionMenu();
+    });
+    assert.ok(!work.calls.menus[0].items.some(isVisual), '工作会话不给这一项');
+
+    const picked = [];
+    const chatSession = {id: 'c1', mode: 'chat', scope: 'edit', planMode: false, visualMode: 'normal'};
+    const env = makeEnv({
+        currentSession: () => chatSession,
+        permission: {setVisualMode: (mode) => { picked.push(mode); return true; }},
+    });
+    withFakeDom(() => {
+        createAISettingsMenus(env.deps).showPermissionMenu();
+    });
+    const items = env.calls.menus[0].items;
+    // 位置：三个模式项之后、四档权限之前
+    assert.deepEqual(labelsOf(items),
+        ['计划模式', '隔离工作区', '桌面控制', '聊天配图 · 适中', '只读访问', '每次询问', '自动审批', '完全权限']);
+    const item = items.find(isVisual);
+    assert.equal(item.icon, 'image');
+    assert.deepEqual(item.submenu.map((sub) => sub.label), ['较多', '适中', '较少', '禁用']);
+    assert.ok(item.submenu.every((sub) => sub.description === undefined), '子菜单不带文字讲解（作者定）');
+    assert.deepEqual(item.submenu.map((sub) => !!sub.selected), [false, true, false, false], '当前档打勾');
+    assert.equal(item.defaultSubKey, undefined, '不声明默认子项：点父行只展开，不替用户切换');
+    // 选中走宿主的 setVisualMode（菜单不自己写会话字段）
+    item.submenu[2].action();
+    assert.deepEqual(picked, ['sparse']);
+
+    // 生成中：四个档位置灰，与计划模式同一道防误触
+    const busy = makeEnv({currentSession: () => chatSession, permission: {isSessionBusy: () => true}});
+    withFakeDom(() => {
+        createAISettingsMenus(busy.deps).showPermissionMenu();
+    });
+    assert.ok(busy.calls.menus[0].items.find(isVisual).submenu.every((sub) => sub.disabled === true));
+});
+
 test('更多菜单（停靠档）：显示方式三项 + 过程区折叠 + 管理入口 + 设置页两个出口', () => {
     const env = makeEnv();
     withFakeDom(() => {
@@ -242,7 +296,7 @@ test('更多菜单（停靠档）：显示方式三项 + 过程区折叠 + 管�
     });
     const items = env.calls.menus[0].items;
     const labels = labelsOf(items);
-    for (const label of ['显示方式', '新建支线对话（旁路追问）', '提示词…', '记忆管理…', '技能管理…',
+    for (const label of ['显示方式', '新建侧聊', '提示词…', '记忆管理…', '技能管理…',
         '会话数据诊断…', '对话日志目录…', '个性化设置…', '模型设置…']) {
         assert.ok(labels.includes(label), '缺菜单项：' + label);
     }

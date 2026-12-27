@@ -16,6 +16,8 @@
 //   ⑤ 跨域对象（gitUiMod / sidechatMod / groupBridge）构造于本模块之后，一律惰性箭头。
 
 import {AI_SCOPES, aiNowId} from '../core/ai-constants.ts';
+import {isChatSession} from '../session/ai-session-scope.ts';
+import {CHAT_VISUAL_MODES, CHAT_VISUAL_MODE_LABELS, chatVisualModeOf} from '../session/ai-session-visual-mode.ts';
 import {createInput} from '../../core/ui/public.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
@@ -29,7 +31,7 @@ import {paintUsageBody} from '../usage/ai-usage-render.ts';
 import {effectiveModelsOf} from '../config/ai-account-groups.ts';
 import type {AIAppConfig, SessionLike} from '../core/ai-contract-types.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
-import type {AIUsageSnapshotPort} from './ai-settings-shapes.ts';
+import type {AISettingsModelCatalogPort, AIUsageSnapshotPort} from './ai-settings-shapes.ts';
 
 /**
  * 浮层句柄：关闭时释放外点监听与定位钩子。
@@ -61,8 +63,8 @@ export type AISettingsMenusDeps = {
      * 与 ai-schedule / ai-settings-dialog 的 opt 同一口径，等 settings 域统一收口。
      */
     opt: any;
-    /** 模型目录（新增条目时顺手填窗口/能力）：本模块只调 fill。 */
-    modelCatalog: {fill: (entry: unknown, modelId: string) => unknown};
+    /** 模型目录（新增条目时顺手填窗口/能力）：填充经 modelList.fill 按账号上下文执行。 */
+    modelCatalog: AISettingsModelCatalogPort;
     /** 宿主上下文菜单（依赖注入；未提供时为 null，菜单静默不弹）。 */
     showContextMenu: ((items: unknown[], x: number | null, y: number | null, options?: {anchor?: unknown; anchorAbove?: boolean}) => void) | null;
     /** 当前查看会话（活引用）。 */
@@ -89,6 +91,8 @@ export type AISettingsMenusDeps = {
         currentScope: () => string;
         setScope: (scope: string) => void;
         togglePlanMode: () => void;
+        /** 改当前聊天会话的配图档位（较多 / 适中 / 较少 / 禁用）；非聊天会话与生成中返回 false。 */
+        setVisualMode: (mode: string) => boolean;
         isSessionBusy: (id: string) => boolean;
         /** 桌面控制可用性快照（可变 let，getter 只读）：kind 五态决定菜单描述文案。 */
         availability: () => {kind?: string; state?: string} | null;
@@ -138,10 +142,10 @@ export type AISettingsMenusDeps = {
         skills: () => void;
         openLogDir: () => void;
     };
-    /** 模型列表多选弹层：锚点 + 新增条目落盘 + 三处刷新。 */
+    /** 模型列表多选弹层：锚点 + 新增条目落盘 + 三处刷新。fill 带账号上下文（协议 + catalogPlatform）。 */
     modelList: {
         anchor: () => HTMLElement | null;
-        fill: (entry: unknown, id: string) => void;
+        fill: (entry: unknown, id: string, profile?: unknown) => void;
         save: () => void;
         refreshPane: () => void;
         renderList: () => void;
@@ -184,10 +188,29 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
 
     // ---------- 权限菜单（底边贴住权限胶囊，菜单向上展开） ----------
 
-    function showPermissionMenu() {
-        if (!el.permission || !showContextMenu) return;
-        const scope = deps.permission.currentScope();
-        const session = currentSession();
+    // 「聊天配图」子菜单：只对聊天会话出现。子项只有四个档位名，不带文字讲解（作者定）；
+    // 父行直接带当前档，不展开也看得到状态。不声明默认子项——点父行只展开，不替用户切换。
+    function chatVisualItem(session: any, running: boolean): any | null {
+        if (!isChatSession(session)) return null;
+        const current = chatVisualModeOf(session);
+        return {
+            label: '聊天配图 · ' + CHAT_VISUAL_MODE_LABELS[current],
+            icon: 'image',
+            submenu: CHAT_VISUAL_MODES.map((value) => ({
+                label: CHAT_VISUAL_MODE_LABELS[value],
+                selected: value === current,
+                // 与计划模式同一道防误触：生成中不切换
+                disabled: running,
+                action: () => deps.permission.setVisualMode(value),
+            })),
+        };
+    }
+
+    function showPermissionMenu(side?: {anchor:HTMLElement; session:SessionLike; option:(key:string,value:string)=>void}) {
+        const anchor = side ? side.anchor : el.permission;
+        if (!anchor || !showContextMenu) return;
+        const session = side ? side.session : currentSession();
+        const scope = side ? side.session.scope : deps.permission.currentScope();
         const worktree = normalizeWorktreeState(session && session.worktree);
         const config = deps.getConfig();
         const desktopAvail = deps.permission.availability();
@@ -205,7 +228,7 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
                 icon: 'compass',
                 selected: !!(session && session.planMode),
                 disabled: running,
-                action: () => deps.permission.togglePlanMode(),
+                action: () => side ? side.option('plan',String(!side.session.planMode)) : deps.permission.togglePlanMode(),
             },
             {
                 label: '隔离工作区',
@@ -238,11 +261,16 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
                 // 只有真没装才置灰；已装但没起来要让用户点得动（点了会给出真因与修法）
                 disabled: !deps.permission.installed(),
                 danger: !!(session && deps.permission.activeOn(session)),
-                action: () => deps.permission.toggle(),
+                action: () => side ? side.option('desktop',String(!deps.permission.enabledOn(side.session))) : deps.permission.toggle(),
             },
-            {sep: true},
         ];
-        const items: any[] = modeItems.concat(AI_SCOPES.map((value) => ({
+        // 「聊天配图」排在三个模式项之后、权限档之前：它也是会话级的状态，只是只对聊天会话存在
+        if (side) modeItems.splice(1,1); // 侧聊与父会话共用工作区，不能另建隔离区。
+        const visualItem = chatVisualItem(session, running);
+        const items: any[] = modeItems.concat(
+            visualItem ? [visualItem] : [],
+            {sep: true},
+            AI_SCOPES.map((value) => ({
             label: scopeLabel(value),
             description: scopeDescription(value),
             icon: scopeIcon(value),
@@ -251,11 +279,11 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
             // 分类器开启时在「自动审批」旁标注 AI 胶囊，提示该档位会额外请求模型判定
             ...(value === 'auto' && config.autoClassifier === true ? {badge: 'AI'} : {}),
             ...(value === 'auto' && config.localClassifierEnabled === true ? {badgeIcon: 'zap'} : {}),
-            action: () => deps.permission.setScope(value),
+            action: () => side ? side.option('scope',value) : deps.permission.setScope(value),
         })));
         // 底部的权限胶囊：菜单向上展开、底边贴住胶囊，按实测高度定位——写死偏移会在
         // 菜单高度变化（描述行 / 缩放）时飘出一段空档
-        showContextMenu(items, null, null, {anchor: el.permission, anchorAbove: true});
+        showContextMenu(items, null, null, {anchor, anchorAbove: true});
     }
 
     // ---------- 面板「更多」菜单 ----------
@@ -319,10 +347,12 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
             }
         }
         if (!floatWindow) items.push({sep: true});
-        items.push(
-            {label: '新建支线对话（旁路追问）', icon: 'bookmark', action: () => deps.cross.openSideChat({session: currentSession()})},
+        if (!isChatSession(currentSession())) items.push(
+            {label: '新建侧聊', icon: 'sidechat', action: () => deps.cross.openSideChat({session: currentSession()})},
             {label: '通知运行中的会话…', icon: 'bell', action: () => deps.sessionActions.notifyRunning()},
             {sep: true},
+        );
+        items.push(
             {label: '提示词…', icon: 'doc', action: () => deps.dialogs.prompt()},
             {label: '记忆管理…', icon: 'save', action: () => deps.dialogs.memory()},
             {label: '技能管理…', icon: 'sparkles', action: () => deps.dialogs.skills()},
@@ -387,6 +417,7 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
                 // 已添加的模型默认勾选（回显当前账号已有的模型）；未添加的保持未勾选。
                 // 添加时只取「勾选且尚未存在」的，已存在的勾不会重复建条目。
                 box.checked = checkedSet.has(id);
+                box.disabled = existing.has(id);
                 const text = document.createElement('span');
                 text.textContent = id + (existing.has(id) ? '（已添加）' : '');
                 label.append(box, text);
@@ -442,8 +473,9 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
             const targetList = group ? (group.models = group.models || []) : (profile.models = profile.models || []);
             for (const id of picked) {
                 const entry = normalizeModelEntry({model: id, autoFilled: true}, () => aiNowId('model-'));
-                // 拉下来的 ID 直接在配置表里有的，顺手把窗口/能力填好——这是「智能填充」命中率最高的一步
-                deps.modelCatalog.fill(entry, id);
+                // 拉下来的 ID 直接在配置表里有的，顺手把窗口/能力填好——这是「智能填充」命中率最高的一步。
+                // 传账号上下文：v2 目录按账号协议与 catalogPlatform 解析（跨平台同 ID 不串能力）。
+                deps.modelList.fill(entry, id, profile);
                 targetList.push(entry);
             }
             closeModelListPicker();

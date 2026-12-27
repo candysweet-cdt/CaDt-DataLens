@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {readAllStyles} from '../../_helpers/css.ts';
 import {
-    effortBarModel, loadFavoriteKeys, loadRecentKeys, modelRefKey, normalizeModelKeys,
-    pushRecentKey, quotaMeterModel, recordRecentKey, rowEffortBadge, saveFavoriteKeys, toggleFavoriteKey,
+    effortBarModel, effortPositionRatio, loadFavoriteKeys, loadRecentKeys, modelRefKey,
+    nearestEffortIndex, normalizeModelKeys, pushRecentKey, quotaMeterModel, recordRecentKey,
+    rowEffortBadge, saveFavoriteKeys, toggleFavoriteKey,
 } from '../../../src/ai/settings/ai-model-picker-state.ts';
 import {AI_MODEL_FAVORITES_KEY, AI_MODEL_RECENT_KEY} from '../../../src/core/storage-keys.ts';
 
@@ -78,14 +79,25 @@ test('打开选择器时按节流补查额度并重画（陈旧错误快照自�
     assert.match(js, /onUsageQuotaUpdated\?: \(\) => void;/, 'deps 暴露可选回调');
 });
 
-test('底部思考强度：createSlider 递增滑块 + 独立自动开关胶囊，无说明文案段落', () => {
+test('底部思考强度：自动/手动分段 + 连续滑杆松手吸附，不随拖动重建控件', () => {
     assert.match(js, /createSlider\(\{/, '底部滑块走 form-controls 的 createSlider，不手写裸 range input');
     assert.match(js, /label\.textContent = '思考强度'/, '底部带思考强度标签');
     assert.match(js, /slider\.control\.setAttribute\('aria-label', '思考强度'\)/, '滑块 aria-label 是思考强度');
-    assert.match(js, /setReasoningLevelFor\(profile, entry, level\)/, '滑块写回当前模型思考档位');
-    assert.match(js, /if \(model\.canAuto\) \{/, '仅支持 auto 的模型才出自动开关');
-    assert.match(js, /applyLevel\('auto'\)/, '自动胶囊可切回自动哨兵值');
-    assert.match(css, /\.ai-model-picker-slider input\[type="range"\]::-webkit-slider-thumb \{[^}]*width:\s*20px/s, '滑块大圆钮');
+    assert.match(js, /ariaLabel: '思考模式'/, '自动/手动分段控件有无障碍名称');
+    assert.match(js, /value: 'manual', label: '手动'/, '分段控件提供手动模式');
+    assert.match(js, /if \(model\.canAuto\) \{/, '仅支持 auto 的模型才出自动/手动分段');
+    assert.match(js, /applyLevel\('auto'\)/, '切到自动段时写回自动哨兵值');
+    assert.match(js, /step: 0\.001/, '滑杆用微步长连续跟手，不被原生 step=1 分段锁住');
+    assert.match(js, /onInput: \(v: number\) => \{[\s\S]*?paintPreview\(v\);/, 'input 只更新视觉预览');
+    assert.match(js, /onChange: \(v: number\) => \{[\s\S]*?commitPosition\(v\);/, 'change 时才提交吸附档位');
+    assert.match(js, /slider\.control\.addEventListener\('pointerup'/, '松手兜底提交连续位置');
+    assert.match(js, /setReasoningLevelFor\(activeProfile, activeEntry, level\)/, '滑块写回当前模型思考档位');
+    assert.match(js, /icon: 'refresh'/, '带恢复默认档位按钮');
+    const applyBlock = js.slice(js.indexOf('function applyLevel(level: string)'), js.indexOf('function paintStop('));
+    assert.doesNotMatch(applyBlock, /renderLimits\(\)/, '提交档位只原地更新视觉与列表，不重建滑杆中断吸附动画');
+    assert.match(css, /\.ai-model-picker-effort-thumb \{[^}]*width:\s*28px/s, 'Codex 风格大圆钮');
+    assert.match(css, /\.ai-model-picker-slider-wrap\.is-snapping \.ai-model-picker-effort-thumb \{[^}]*transition:\s*left var\(--dur-3\)/s, '松手吸附有过渡动画');
+    assert.doesNotMatch(css, /\.ai-model-picker-auto\b/, '旧自动开关胶囊样式已清理');
     assert.doesNotMatch(js, /effort\.addEventListener\('click'/, '行内强度徽标只做展示');
     // 上下文胶囊保留：仍在行内展开会话上下文档位
     assert.match(js, /ai-model-picker-ctx/, '上下文徽标保留');
@@ -130,7 +142,7 @@ test('纯逻辑：localStorage 读写往返（键名走 storage-keys 登记处�
     }
 });
 
-test('纯逻辑：effortBarModel 把自动移出滑块、按真实 options 排递增档、无自动模型不出胶囊', () => {
+test('纯逻辑：effortBarModel 把自动移出滑块、保留手动参考位与默认档，无自动模型不出分段', () => {
     const hybrid = effortBarModel({
         value: 'auto',
         label: '自动',
@@ -139,9 +151,17 @@ test('纯逻辑：effortBarModel 把自动移出滑块、按真实 options 排�
     assert.deepEqual(hybrid.stops.map((s) => s.label), ['关', '低', '高', '最大'], '滑块只排强度档位');
     assert.equal(hybrid.canAuto, true);
     assert.equal(hybrid.isAuto, true);
-    assert.equal(hybrid.index, 1, '自动态默认停驻在「低」档位置');
-    assert.equal(effortBarModel({value: 'auto', label: '自动', options: [['auto', '自动'], ['none', '关'], ['low', '低'], ['high', '高'], ['max', '最大']]}, 3).index, 3, '自动态记住上次档位');
+    assert.equal(hybrid.index, 1, '自动态默认参考位置停在中间档');
+    assert.equal(hybrid.defaultIndex, 1, '重置默认档取中间档');
+    assert.equal(hybrid.currentLabel, '自动');
+    const remembered = effortBarModel({value: 'auto', label: '自动', options: [['auto', '自动'], ['none', '关'], ['low', '低'], ['high', '高'], ['max', '最大']]}, 3);
+    assert.equal(remembered.index, 3, '自动态记住上次手动参考档位');
+    assert.equal(remembered.defaultIndex, 1, '默认档不受上次手动参考位影响');
     assert.equal(effortBarModel({value: 'auto', label: '自动', options: [['auto', '自动'], ['low', '低'], ['high', '高']]}, 4).index, 1, '从大档模型切到小档模型时记忆位置正确钳制不越界');
+
+    const unset = effortBarModel({value: 'auto', label: '不设', options: [['auto', '不设'], ['low', '低'], ['high', '高']]});
+    assert.equal(unset.autoLabel, '不设', 'OpenAI 预设保留「不设」文案');
+    assert.equal(unset.currentLabel, '不设');
 
     const picked = effortBarModel({
         value: 'high',
@@ -157,11 +177,24 @@ test('纯逻辑：effortBarModel 把自动移出滑块、按真实 options 排�
         label: '关',
         options: [['off', '关'], ['low', '低'], ['medium', '中'], ['high', '高']],
     });
-    assert.equal(anthropic.canAuto, false, 'Anthropic 无自动档，不出自动胶囊');
+    assert.equal(anthropic.canAuto, false, 'Anthropic 无自动档，不出自动/手动分段');
     assert.deepEqual(anthropic.stops.map((s) => s.label), ['关', '低', '中', '高']);
 
     const forced = effortBarModel({value: 'on', label: '开', options: [['on', '开']]});
     assert.equal(forced.stops.length, 1, '强制思考开关只剩一档可用');
+});
+
+test('纯逻辑：连续滑杆位置映射（松手四舍五入到最近档 + 轨道比例连续钳制）', () => {
+    assert.equal(nearestEffortIndex(1.49, 4), 1, '未过半仍吸附左档');
+    assert.equal(nearestEffortIndex(1.5, 4), 2, '过中点吸附右档');
+    assert.equal(nearestEffortIndex(-2, 4), 0);
+    assert.equal(nearestEffortIndex(99, 4), 3);
+    assert.equal(nearestEffortIndex(Number.NaN, 4), 0);
+    assert.equal(nearestEffortIndex(2, 0), 0, '空档位安全返回 0');
+    assert.equal(effortPositionRatio(1.5, 4), 0.5, '1.5 档位置正好在轨道 50%');
+    assert.equal(effortPositionRatio(99, 4), 1);
+    assert.equal(effortPositionRatio(0, 1), 0.5, '单档位参考圆钮居中');
+    assert.equal(effortPositionRatio(0, 0), 0);
 });
 
 test('纯逻辑：rowEffortBadge 隐藏自动/不设，保留非自动覆盖档', () => {

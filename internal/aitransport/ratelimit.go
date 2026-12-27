@@ -21,6 +21,7 @@ package aitransport
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,15 @@ const rateWindow = time.Minute
 
 // rateQueuePoll 是排队重试的最小粒度：既是 ctx 的响应间隔，也是看门狗的喂食间隔。
 const rateQueuePoll = 250 * time.Millisecond
+
+// rateQueueTotalLimit 是单个请求累计排队等待的上限（技术等待，不是人工审批）。
+// 没有上限时服务商长时间配额冻结会让请求无限轮询；测试可调小。
+var rateQueueTotalLimit = 30 * time.Minute
+
+// queueBudget 跨同一请求的重试累计排队时间（瞬时开始，不含模型正常响应耗时）。
+type queueBudget struct {
+	waited time.Duration
+}
 
 // 排队原因。两种等待的时间尺度差三个数量级，前端文案必须分开，
 // 否则「服务商配额用尽 9.9 小时」会被写成「RPM 限流」，用户只会去删请求而不是等配额。
@@ -170,7 +180,17 @@ func resetRateLimiter() {
 //   - 等待中必须持续 touch 看门狗，否则空闲超时（types.go 的 ErrIdleTimeout，默认 300s、可在设置里配置）会把「排队中」的请求当成卡死直接杀掉；
 //   - 等待必须能响应 ctx，否则用户点停止之后请求还会在队列里等着发出去；
 //   - 排队时长要通知前端（ai-queue），否则用户看到的是纯空转，比 429 更像卡死。
-func acquireSlot(ctx context.Context, cfg Config, id string, emit Emitter, touch func()) error {
+func acquireSlot(ctx context.Context, cfg Config, id string, emit Emitter, touch func(), budgets ...*queueBudget) error {
+	var budget *queueBudget
+	if len(budgets) > 0 {
+		budget = budgets[0]
+	}
+	started := time.Now()
+	accountWait := func() {
+		if budget != nil {
+			budget.waited += time.Since(started)
+		}
+	}
 	key := rateKey(cfg)
 	announced := false
 	lastKind := ""
@@ -182,8 +202,18 @@ func acquireSlot(ctx context.Context, cfg Config, id string, emit Emitter, touch
 	for {
 		wait, ok, kind := aiRateLimiter.tryAcquire(key, cfg.RPMLimit)
 		if ok {
+			accountWait()
 			clear()
 			return nil
+		}
+		base := time.Duration(0)
+		if budget != nil {
+			base = budget.waited
+		}
+		if rateQueueTotalLimit > 0 && base+time.Since(started) >= rateQueueTotalLimit {
+			accountWait()
+			clear()
+			return fmt.Errorf("排队等待限流超过 %d 分钟（%s），请求未发送，请稍后重试", int(rateQueueTotalLimit/time.Minute), kind)
 		}
 		if wait < rateQueuePoll {
 			wait = rateQueuePoll
@@ -212,6 +242,7 @@ func acquireSlot(ctx context.Context, cfg Config, id string, emit Emitter, touch
 		}
 		select {
 		case <-ctx.Done():
+			accountWait()
 			clear()
 			return ctx.Err()
 		case <-time.After(step):

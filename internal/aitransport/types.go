@@ -156,7 +156,17 @@ type Config struct {
 	// ThinkingOff 是模型配置表按厂商方言给出的「关闭思考」请求体片段
 	// （如 {"thinking":{"type":"disabled"}} / {"enable_thinking":false}）。
 	// 只在 OpenAI 兼容协议且 Thinking=false 时合并；为空则回退 aiThinkingDisableParam 的按模型名推断。
+	// v2（CatalogControl 非空）请求不再使用该字段。
 	ThinkingOff map[string]any `json:"thinkingOff,omitempty"`
+	// CatalogControl 是模型目录 v2 下发的只读能力投影（docs/unfinished-plans/model-catalog-v2.md §3.1）：
+	// 只描述「当前协议对当前模型」的思考能力（effort 三态、levels、off 关闭编码、Anthropic 的
+	// thinking/budget 三态）。nil 表示旧请求，维持 v1 的 ReasoningLevels / ThinkingOff 路径；
+	// v2 未命中也必须传含 version/revision/protocol/model/effort=unknown 的对象，不能为空。
+	// 只读、不修改；且不得透传到 HTTP 请求体。
+	CatalogControl *CatalogControl `json:"catalogControl,omitempty"`
+	// CatalogOffRequested 是 v2 主轮「用户显式选择关思考」的独立意图位（仅默认模式用户选「关」时为真）。
+	// v2 不再用 Thinking=false 推断显式关闭，也不回退按模型名猜测；与 CatalogControl 一样不透传请求体。
+	CatalogOffRequested bool `json:"catalogOffRequested,omitempty"`
 	// RPMLimit 是手动设置的每分钟请求数上限（0 = 不限）。按 baseURL+model 统计，
 	// 超出就在客户端排队，避免并发把接口打到 429。见 ratelimit.go。
 	RPMLimit int `json:"rpmLimit,omitempty"`
@@ -188,6 +198,22 @@ type Config struct {
 	// PredictSourceFragile 由绑定层在来源请求发生清洗/改写时置位：来源内容已与实际发出的
 	// 请求不一致，本次主请求的完成事件不携带 SourceReusable。只用于主请求，不进 JSON。
 	PredictSourceFragile bool `json:"-"`
+}
+
+// CatalogControl 是模型目录 v2 的协议级能力投影（只读，不透传请求体）。
+// version 固定 2；effort 取 supported / unsupported / unknown；levels 仅在数组已知时给出
+// （有序、不含 none）；off 为当前协议的显式关闭编码，缺省为空；thinking / budget 用 *bool
+// 保留三态（仅 Anthropic 协议有意义）。
+type CatalogControl struct {
+	Version  int      `json:"version"`
+	Revision int64    `json:"revision"`
+	Protocol string   `json:"protocol"`
+	Model    string   `json:"model"`
+	Effort   string   `json:"effort"`
+	Levels   []string `json:"levels,omitempty"`
+	Off      string   `json:"off,omitempty"`
+	Thinking *bool    `json:"thinking,omitempty"`
+	Budget   *bool    `json:"budget,omitempty"`
 }
 
 // Message 是前端与 Go 之间的会话消息（规范化中间格式）。
@@ -227,11 +253,12 @@ type ChunkPayload struct {
 }
 
 type ToolCallPayload struct {
-	Id        string `json:"id"`
-	Index     int    `json:"index"`
-	CallId    string `json:"callId,omitempty"`
-	Name      string `json:"name,omitempty"`
-	ArgsDelta string `json:"argsDelta,omitempty"`
+	Contract  *wireToolContract `json:"contract,omitempty"`
+	Id        string            `json:"id"`
+	Index     int               `json:"index"`
+	CallId    string            `json:"callId,omitempty"`
+	Name      string            `json:"name,omitempty"`
+	ArgsDelta string            `json:"argsDelta,omitempty"`
 }
 
 type aiUsage struct {

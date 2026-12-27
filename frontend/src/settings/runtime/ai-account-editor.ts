@@ -1,17 +1,28 @@
 // ai-account-editor.ts：独立设置窗的模型账号编辑器——复用主窗口同一份 #dlg-model-editor 弹层 DOM。
 //
-// 只经页级窄端口 store（AIPageConfigStore）读写 AI 配置：密钥与请求头值不回显到 DOM，
-// 测试连接 / 拉取模型列表也在 store 内部拼装请求配置。字段与主窗口模型账号编辑器保持一致：
-// 账号（名称 / 协议 / 温度）、连接（地址 / 完整 URL / 密钥 / 代理 / 请求头 / 请求体覆盖）、
-// 模型（条目 strip / 模型 ID / 上下文窗口 / 最大输出 / 频率上限 / 输入能力 / 推理模式与强度 /
-// 扩展思考 / 备注）。
-import {createButton, createCheckbox, createIconButton, createModal, createSelect, createTextarea, openModal, setSelectOptions, type ModalShell} from '../../core/ui/public.ts';
+// 经页级窄端口 store（AIPageConfigStore）读写配置：账号视图本身保持脱敏，编辑器打开时单独调
+// accountSecretForEdit 把密钥与请求头回填进输入框（方便复制；清空输入框并保存即删除密钥 / 请求头）。
+// 会话内维护多份内存草稿：切换左侧供应商时未保存的改动不丢，点「保存」一次性串行 CAS 落盘，
+// 点「取消 / 关闭」丢弃全部未保存草稿。与主窗口共用 account-editor-view 的列表 / 分段器 / 密钥复制组件。
 import {
-    OPENAI_REASONING_LEVELS, REASONING_MODES, openaiReasoningLabel,
-    normalizeReasoningMode, normalizeReasoningEffortForMode, parseReasoningCustom,
+    createButton, createCheckbox, createInput, createModal, createSelect, createTextarea,
+    openModal, setSelectOptions, type ModalShell,
+} from '../../core/ui/public.ts';
+import {
+    REASONING_MODES, normalizeReasoningMode, parseReasoningCustom,
 } from '../../core/reasoning/levels.ts';
+import {
+    EDITOR_CONTEXT_MAX, EDITOR_CONTEXT_MIN, EDITOR_OUTPUT_MAX, EDITOR_OUTPUT_MIN,
+    baseUrlPlaceholder, clampEditorInt, createDefaultEditorModel, editorEffortOptions,
+    editorWindowValue, exactTokenLabel, formatTokenAmount,
+} from '../../core/ai-settings/account-editor-model.ts';
+import {
+    createEffortControl, createInlineActionButton, createNewAccountButton, createPullModelsButton,
+    mountEditorViewSegment, mountKeyCopyButton, mountModelSearch, mountSupplierSearch,
+    renderModelListRows, renderSupplierList,
+} from '../../core/ai-settings/account-editor-view.ts';
 import type {AIPageConfigStore} from '../../core/ai-settings/page-config-store.ts';
-import type {AIAccountEditModel, AIAccountSaveInput} from '../../core/ai-settings/page-fields.ts';
+import type {AIAccountEditModel, AIAccountEditView, AIAccountSaveInput} from '../../core/ai-settings/page-fields.ts';
 
 type Deps = {
     store: AIPageConfigStore;
@@ -19,79 +30,72 @@ type Deps = {
     enhanceSelect?: () => void;
     onSaved?: (name: string) => void;
     onChanged?: () => void;
+    goCopy?: (text: string) => Promise<void> | void;
+    openDir?: () => void | Promise<void>;
+    /** 模型目录 v2 当前表提供的平台键（平台下拉；缺省只列「通用」+ 账号旧值）。 */
+    catalogPlatforms?: () => string[];
 };
 
 type Draft = {
+    key: string;
     id: string | null;
+    dirty: boolean;
     name: string;
     provider: string;
+    /** 模型目录 v2 平台键（空串 = 通用）；仅当配置页视图支持该字段时可编辑。 */
+    catalogPlatform: string;
+    catalogPlatformEditable: boolean;
     baseURL: string;
     temperature: number;
     fullUrl: boolean;
     proxy: string;
-    proxyURL: string;
-    note: string;
+    accountNote: string;
     apiKey: string;
-    clearKey: boolean;
-    hasApiKey: boolean;
     extraBodyText: string;
     headersText: string;
-    headerCount: number;
     grouped: boolean;
     groupId: string;
     groupName: string;
     modelEditable: boolean;
     models: AIAccountEditModel[];
-    activeModelId: string;
+    selectedModelId: string;
+    defaultModelId: string;
 };
 
-const MODALITY_KEYS = ['text', 'image', 'video', 'audio'] as const;
-const CONTEXT_MIN = 2048, CONTEXT_MAX = 8388608;
-const OUTPUT_MIN = 1, OUTPUT_MAX = 2097152;
-
-function defaultModel(): AIAccountEditModel {
-    return {
-        id: '', model: '', contextWindow: 262144, outputWindow: 65536, rpm: 0,
-        modalities: {text: true, image: true, video: false, audio: false},
-        reasoningMode: 'default', reasoningEffort: '', reasoningCustom: '',
-        thinking: false, thinkingBudget: 8000, note: '',
-    };
+function defaultModel(id?: string): AIAccountEditModel {
+    return createDefaultEditorModel(id || '');
 }
 
-function parseTokenAmount(raw: string): number | null {
-    const text = String(raw || '').trim().replace(/[,\s_]/g, '');
-    if (!text) return null;
-    const match = text.match(/^(\d+(?:\.\d+)?)([kKmM])?$/);
-    if (!match) return null;
-    const base = Number(match[1]);
-    if (!Number.isFinite(base) || base <= 0) return null;
-    const unit = (match[2] || '').toLowerCase();
-    const scale = unit === 'k' ? 1024 : (unit === 'm' ? 1024 * 1024 : 1);
-    return Math.max(1, Math.round(base * scale));
-}
-
-function formatTokenAmount(value: number): string {
-    const n = Math.round(Number(value));
-    if (!Number.isFinite(n) || n <= 0) return '';
-    if (n >= 1048576 && n % 1048576 === 0) return (n / 1048576) + 'M';
-    if (n >= 1024 && n % 1024 === 0) return (n / 1024) + 'K';
-    return String(n);
-}
-
-function clampInt(value: unknown, min: number, max: number, fallback: number): number {
-    const n = Math.round(Number(value));
-    if (!Number.isFinite(n)) return fallback;
-    return Math.min(max, Math.max(min, n));
+function copyModel(m: AIAccountEditModel): AIAccountEditModel {
+    return {...m, modalities: {...m.modalities}};
 }
 
 export function createAIAccountEditor(deps: Deps) {
     let shell: ModalShell | null = null;
     let draft: Draft | null = null;
+    const sessionDrafts = new Map<string, Draft>();
+    let currentKey = '';
+    let viewTab: 'account' | 'models' = 'models';
+    let supplierQuery = '';
+    let modelQuery = '';
     let bound = false;
+    let chromeBound = false;
     let saving = false;
     let newEntrySeq = 0;
+    let draftSeq = 0;
+    let switchToken = 0;
+    let tabsCtl: ReturnType<typeof mountEditorViewSegment> | null = null;
+    let effortCtl: ReturnType<typeof createEffortControl> | null = null;
+    let keyCopy: {sync: () => void} | null = null;
+    let acctModelsBtn: HTMLButtonElement | null = null;
 
     const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null;
+
+    function showNode(el: HTMLElement | null, visible: boolean) {
+        if (!el) return;
+        el.hidden = !visible;
+        el.classList.toggle('hidden', !visible);
+    }
 
     function ensureShell() {
         if (shell) return shell;
@@ -110,9 +114,16 @@ export function createAIAccountEditor(deps: Deps) {
                 body,
                 foot: (card.querySelector('.dialog-footer') as HTMLElement | null) || undefined,
             },
-            onClose: () => { draft = null; return true; },
+            onClose: () => { resetSession(); return true; },
         });
         return shell;
+    }
+
+    function resetSession() {
+        switchToken++;
+        draft = null;
+        sessionDrafts.clear();
+        currentKey = '';
     }
 
     function ensureDynamicControls() {
@@ -134,30 +145,132 @@ export function createAIAccountEditor(deps: Deps) {
             });
             customHost.appendChild(created.element);
         }
-        // 清除已保存密钥：独立窗不回显密钥，留空只表示保留原值，清除需要显式勾选。
-        if (!byId('ai-opt-clearkey')) {
-            const keyInput = byId<HTMLInputElement>('ai-opt-apikey');
-            const control = keyInput?.closest('.mcfg-row')?.querySelector<HTMLElement>('.mcfg-control');
-            if (control) {
-                const cb = createCheckbox({id: 'ai-opt-clearkey', label: '清除已保存的密钥', checked: false});
-                cb.element.id = 'ai-opt-clearkey-row';
-                control.appendChild(cb.element);
-            }
-        }
-        // 组内成员：模型清单归分组维护，与主窗口一致隐藏模型卡片，并说明所属分组。
-        const modelCard = byId<HTMLElement>('ai-opt-model-card');
-        if (modelCard && modelCard.parentElement && !byId('ai-opt-group-note')) {
-            const note = document.createElement('div');
-            note.id = 'ai-opt-group-note';
-            note.className = 'mcfg-row';
-            note.hidden = true;
-            modelCard.parentElement.insertBefore(note, modelCard);
-        }
+        // 旧版「清除密钥」勾选已废弃：密钥直接回填，清空输入框保存即清除。
+        byId('ai-opt-clearkey-row')?.remove();
+        byId('ai-opt-clearkey')?.remove();
+        // 模型平台下拉（模型目录 v2 的 catalogPlatform）：动态挂到「接口协议」字段后
+        // （与主窗口同款 #dlg-model-editor 模板；index.html 静态模板不在本批改动面）。
+        ensureCatalogPlatformField();
     }
 
-    function activeEntry(): AIAccountEditModel | null {
-        if (!draft) return null;
-        return draft.models.find(m => m.id === draft!.activeModelId) || draft.models[0] || null;
+    function ensureCatalogPlatformField() {
+        const provider = byId<HTMLSelectElement>('ai-opt-provider');
+        if (!provider || byId('ai-opt-catalog-platform')) return;
+        const field = document.createElement('div');
+        field.className = 'me-field';
+        field.id = 'ai-opt-catalog-platform-field';
+        const labelRow = document.createElement('div');
+        labelRow.className = 'me-f-label';
+        const label = document.createElement('label');
+        label.className = 'mcfg-label';
+        label.setAttribute('for', 'ai-opt-catalog-platform');
+        label.textContent = '模型平台';
+        const hint = document.createElement('span');
+        hint.className = 'me-f-hint';
+        hint.id = 'ai-opt-catalog-platform-hint';
+        labelRow.append(label, hint);
+        const select = createSelect({
+            id: 'ai-opt-catalog-platform', title: '模型平台', className: 'mcfg-select',
+            options: [{value: '', label: '通用（按模型 ID 匹配）'}],
+        });
+        field.append(labelRow, select.element);
+        const anchor = typeof provider.closest === 'function' ? provider.closest('.me-field') : null;
+        if (anchor && anchor.parentElement) anchor.after(field);
+        else if (provider.parentElement) provider.parentElement.insertBefore(field, provider);
+    }
+
+    /** 平台下拉选项：只列当前表提供的键及「通用」；旧值不在表内保留并提示。 */
+    function platformChoices(current: string): {options: Array<{value: string; label: string}>; missing: boolean; value: string} {
+        const list = (typeof deps.catalogPlatforms === 'function' ? deps.catalogPlatforms() : [])
+            .map(platform => String(platform || '').trim().toLowerCase()).filter(Boolean);
+        const raw = String(current || '').trim();
+        const key = raw.toLowerCase();
+        const options: Array<{value: string; label: string}> = [{value: '', label: '通用（按模型 ID 匹配）'}];
+        for (const platform of list) options.push({value: platform, label: platform});
+        const included = !key || list.includes(key);
+        let value = '';
+        if (key) value = included ? list[list.indexOf(key)] : raw;
+        if (!included) options.push({value: raw, label: raw + '（当前表未收录）'});
+        return {options, missing: !included, value};
+    }
+
+    function syncCatalogPlatformField() {
+        const field = byId<HTMLElement>('ai-opt-catalog-platform-field');
+        const select = byId<HTMLSelectElement>('ai-opt-catalog-platform');
+        if (!field || !select) return;
+        // 配置页视图尚未暴露 catalogPlatform（窄端口白名单未加时）不显示该字段，避免看起来能存其实存不下
+        const editable = !!draft && draft.catalogPlatformEditable;
+        showNode(field, editable);
+        if (!draft || !editable) return;
+        const choices = platformChoices(draft.catalogPlatform);
+        setSelectOptions(select, choices.options);
+        select.value = choices.value;
+        const hint = byId('ai-opt-catalog-platform-hint');
+        if (hint) hint.textContent = choices.missing ? '当前值不在配置表内，已保留原值' : '';
+    }
+
+    function ensureChrome() {
+        effortCtl = effortCtl || createEffortControl({
+            select: byId<HTMLSelectElement>('ai-opt-reasoning'),
+            segHost: byId('ai-opt-effort-seg-host'),
+            selectWrap: byId('ai-opt-reasoning-select-wrap'),
+        });
+        keyCopy = keyCopy || mountKeyCopyButton(
+            byId('ai-key-copy-host'), byId<HTMLInputElement>('ai-opt-apikey'),
+            (message, isError) => deps.flash(message, isError), deps.goCopy,
+        );
+        if (chromeBound) {
+            tabsCtl?.segment.refreshThumb();
+            return;
+        }
+        chromeBound = true;
+        tabsCtl = mountEditorViewSegment(byId('ai-model-view-seg-host'), (tab) => setViewTab(tab));
+        mountSupplierSearch(byId('ai-account-search-host'), (q) => {
+            supplierQuery = q;
+            renderSupplierRows();
+        });
+        mountModelSearch(byId('ai-model-search-host'), (q) => {
+            modelQuery = q;
+            renderModelRows();
+        });
+        const newHost = byId('ai-account-new-host');
+        if (newHost) {
+            newHost.replaceChildren(createNewAccountButton(() => addSessionDraft()));
+        }
+        const gotoHost = byId('ai-goto-models-host');
+        if (gotoHost) gotoHost.replaceChildren(createInlineActionButton('模型列表', () => setViewTab('models')));
+        const defHost = byId('ai-opt-detail-actions-host');
+        if (defHost) defHost.replaceChildren(createInlineActionButton('设为默认', () => {
+            if (draft && draft.modelEditable) setDefaultModel(draft.selectedModelId);
+        }));
+        const acctModelsHost = byId('ai-opt-models-acct-host');
+        if (acctModelsHost) {
+            acctModelsBtn = createPullModelsButton('拉取模型列表', () => { void pickModels(); });
+            acctModelsBtn.id = 'ai-opt-models-acct';
+            acctModelsHost.replaceChildren(acctModelsBtn);
+        }
+        const dirHost = byId('ai-dir-open-host');
+        if (dirHost && deps.openDir) {
+            dirHost.replaceChildren(createButton({
+                label: '应用数据目录', icon: 'folder', iconSize: 14, className: 'dlg-btn me-dir-btn',
+                tip: '在文件资源管理器中打开应用数据目录',
+                onClick: () => { void deps.openDir?.(); },
+            }));
+        }
+        tabsCtl.segment.refreshThumb();
+    }
+
+    function setViewTab(tab: 'account' | 'models') {
+        viewTab = tab;
+        tabsCtl?.setTab(tab, true);
+        showNode(byId('me-account-view'), tab === 'account');
+        showNode(byId('me-models-view'), tab === 'models');
+        if (tab === 'account') renderSupplierRows();
+    }
+
+    function activeEntry(d: Draft | null = draft): AIAccountEditModel | null {
+        if (!d) return null;
+        return d.models.find(m => m.id === d.selectedModelId) || d.models[0] || null;
     }
 
     function setStatus(text: string, kind?: 'ok' | 'error') {
@@ -168,85 +281,306 @@ export function createAIAccountEditor(deps: Deps) {
         el.classList.toggle('error', kind === 'error');
     }
 
-    function refreshReasoningOptions() {
-        const select = byId<HTMLSelectElement>('ai-opt-reasoning');
-        const entry = activeEntry();
-        if (!select || !entry || !draft) return;
-        const options: Array<{value: string; label: string}> = [{value: '', label: '自动（跟随模型默认）'}];
-        if (draft.provider === 'anthropic') {
-            options.push({value: 'low', label: '低'}, {value: 'medium', label: '中'}, {value: 'high', label: '高'});
-        } else if (entry.reasoningMode === 'openai') {
-            for (const id of OPENAI_REASONING_LEVELS) {
-                if (id === 'none') continue;
-                options.push({value: id, label: openaiReasoningLabel(id) || id});
+    function resetTestStatus() {
+        setStatus('未测试');
+        const apiKey = byId<HTMLInputElement>('ai-opt-apikey');
+        if (apiKey) apiKey.type = 'password';
+        const keyToggle = byId('ai-opt-key-toggle');
+        if (keyToggle) {
+            keyToggle.setAttribute('aria-pressed', 'false');
+            keyToggle.setAttribute('aria-label', '显示密钥');
+            keyToggle.dataset.tip = '显示密钥';
+        }
+    }
+
+    function markDirty() {
+        if (draft) draft.dirty = true;
+    }
+
+    function nextDraftName(): string {
+        const names = new Set<string>();
+        for (const a of deps.store.accountList().accounts) names.add(a.name);
+        for (const d of sessionDrafts.values()) names.add(d.name);
+        let n = names.size + 1;
+        while (names.has('账号 ' + n)) n++;
+        return '账号 ' + n;
+    }
+
+    function nextModelId(): string {
+        newEntrySeq++;
+        return 'draft-m-' + Date.now().toString(36) + '-' + newEntrySeq;
+    }
+
+    function siblingGroupModels(groupId: string): AIAccountEditModel[] {
+        if (!groupId) return [];
+        const sibling = deps.store.accountList().accounts.find(a => a.groupId === groupId);
+        if (!sibling) return [];
+        const view = deps.store.accountForEdit(sibling.id);
+        return view ? view.models.map(copyModel) : [];
+    }
+
+    function viewSupportsCatalogPlatform(view: AIAccountEditView | null | undefined): boolean {
+        return !!view && Object.prototype.hasOwnProperty.call(view, 'catalogPlatform');
+    }
+
+    /** 新建账号没有编辑视图可探：看已存在账号的视图是否带 catalogPlatform 字段。 */
+    function storeSupportsCatalogPlatform(): boolean {
+        const accounts = deps.store.accountList().accounts || [];
+        for (const item of accounts) {
+            const view = deps.store.accountForEdit(item.id);
+            if (view) return viewSupportsCatalogPlatform(view);
+        }
+        return false;
+    }
+
+    function draftFromView(view: AIAccountEditView, secret: {apiKey: string; headersText: string} | null, groupId: string): Draft {
+        const models = view.models.length
+            ? view.models.map(copyModel)
+            : (view.modelEditable ? [defaultModel(nextModelId())] : []);
+        const defaultModelId = models.some(m => m.id === view.activeModelId)
+            ? view.activeModelId : (models[0] ? models[0].id : '');
+        const rawPlatform = (view as AIAccountEditView & {catalogPlatform?: unknown}).catalogPlatform;
+        const platformText = typeof rawPlatform === 'string' ? rawPlatform.trim() : '';
+        return {
+            key: view.id,
+            id: view.id,
+            dirty: false,
+            name: view.name,
+            provider: view.provider,
+            // 与下拉选值对齐：表内键（大小写规范）取表键，表外旧值原样保留
+            catalogPlatform: platformChoices(platformText).value,
+            catalogPlatformEditable: viewSupportsCatalogPlatform(view),
+            baseURL: view.baseURL,
+            temperature: view.temperature,
+            fullUrl: view.fullUrl,
+            proxy: view.proxy || 'system',
+            accountNote: view.note || '',
+            apiKey: secret ? secret.apiKey : '',
+            extraBodyText: view.extraBodyText || '',
+            headersText: secret ? secret.headersText : '',
+            grouped: view.grouped,
+            groupId,
+            groupName: view.groupName,
+            modelEditable: view.modelEditable,
+            models,
+            selectedModelId: defaultModelId,
+            defaultModelId,
+        };
+    }
+
+    function freshDraft(opts?: {groupId?: string}): Draft | null {
+        const groupId = opts && opts.groupId ? String(opts.groupId) : '';
+        const newGroup = groupId
+            ? deps.store.accountList().groups.find(g => g.id === groupId) || null
+            : null;
+        if (groupId && !newGroup) {
+            deps.flash('账号分组不存在或已被删除', true);
+            return null;
+        }
+        const groupModels = groupId ? siblingGroupModels(groupId) : [];
+        const models = groupId ? groupModels : [defaultModel(nextModelId())];
+        const firstId = models[0] ? models[0].id : '';
+        const key = 'draft-' + (++draftSeq);
+        return {
+            key,
+            id: null,
+            dirty: true,
+            name: nextDraftName(),
+            provider: 'openai',
+            catalogPlatform: '',
+            catalogPlatformEditable: storeSupportsCatalogPlatform(),
+            baseURL: '',
+            temperature: 0.7,
+            fullUrl: false,
+            proxy: 'system',
+            accountNote: '',
+            apiKey: '',
+            extraBodyText: '',
+            headersText: '',
+            grouped: !!groupId,
+            groupId,
+            groupName: newGroup ? newGroup.name : '',
+            modelEditable: !groupId,
+            models,
+            selectedModelId: firstId,
+            defaultModelId: firstId,
+        };
+    }
+
+    function renderSupplierRows() {
+        const items: Array<{id: string; name: string; provider: string; modelCount: number; hasKey: boolean; isNew?: boolean}> = [];
+        const summaries = deps.store.accountList().accounts;
+        for (const s of summaries) {
+            const cached = sessionDrafts.get(s.id);
+            if (cached) {
+                items.push({
+                    id: s.id, name: cached.name, provider: cached.provider,
+                    modelCount: cached.models.length, hasKey: cached.apiKey.trim() !== '', isNew: cached.dirty,
+                });
+            } else {
+                items.push({
+                    id: s.id, name: s.name, provider: s.provider,
+                    modelCount: s.modelCount, hasKey: s.hasApiKey,
+                });
             }
-        } else if (entry.reasoningMode === 'custom') {
-            const parsed = parseReasoningCustom(entry.reasoningCustom);
-            if (!parsed.error) for (const level of parsed.levels) options.push({value: level.id, label: level.label});
-        } else {
-            options.push({value: 'low', label: '低'}, {value: 'medium', label: '中'}, {value: 'high', label: '高'});
         }
-        const current = normalizeReasoningEffortForMode(entry.reasoningMode, entry.reasoningEffort, entry.reasoningCustom);
-        if (current && !options.some(o => o.value === current)) {
-            options.push({value: current, label: current});
+        for (const d of sessionDrafts.values()) {
+            if (d.id !== null) continue;
+            items.push({
+                id: d.key, name: d.name, provider: d.provider,
+                modelCount: d.models.length, hasKey: d.apiKey.trim() !== '', isNew: true,
+            });
         }
-        setSelectOptions(select, options.map(o => ({...o, selected: o.value === current})));
+        const count = byId('ai-opt-account-count');
+        if (count) count.textContent = String(items.length);
+        renderSupplierList(byId('ai-opt-supplier-list'), items, currentKey, supplierQuery, (id) => {
+            void switchToAccount(id);
+        });
+    }
+
+    function renderModelRows() {
+        const count = byId('ai-opt-model-count');
+        const models = draft ? draft.models : [];
+        if (count) count.textContent = String(models.length);
+        tabsCtl?.setModelCount(models.length);
+        if (!draft) return;
+        renderModelListRows(
+            byId('ai-opt-entries'), models, draft.selectedModelId, draft.defaultModelId, modelQuery,
+            !draft.modelEditable,
+            {
+                onSelect: (id) => {
+                    if (!draft) return;
+                    draft.selectedModelId = id;
+                    syncModelFields();
+                    renderModelRows();
+                },
+                onSetDefault: (id) => setDefaultModel(id),
+                onDelete: (id) => {
+                    if (!draft || !draft.modelEditable || draft.models.length <= 1) return;
+                    draft.models = draft.models.filter(m => m.id !== id);
+                    if (draft.selectedModelId === id) draft.selectedModelId = draft.models[0] ? draft.models[0].id : '';
+                    if (draft.defaultModelId === id) draft.defaultModelId = draft.models[0] ? draft.models[0].id : '';
+                    markDirty();
+                    syncModelFields();
+                    renderModelRows();
+                },
+            },
+        );
+        syncModelScope();
+    }
+
+    function setDefaultModel(id: string) {
+        if (!draft || !draft.modelEditable) return;
+        if (!draft.models.some(m => m.id === id)) return;
+        draft.defaultModelId = id;
+        markDirty();
+        renderModelRows();
+    }
+
+    function syncModelScope() {
+        const readOnly = !draft || !draft.modelEditable;
+        const fs = byId<HTMLFieldSetElement>('ai-opt-model-fields-fs');
+        if (fs) fs.disabled = readOnly;
+        showNode(byId('ai-opt-group-note'), readOnly);
+        const gname = byId('ai-opt-group-name');
+        if (gname) gname.textContent = draft && draft.groupName ? draft.groupName : '账号分组';
+        showNode(byId('ai-opt-models-toolbar'), !readOnly);
+        showNode(byId('ai-opt-group-toolbar-note'), readOnly);
+        showNode(byId('ai-opt-detail-actions-host'), !readOnly);
+        const isDef = !!draft && !!activeEntry(draft) && activeEntry(draft)!.id === draft.defaultModelId;
+        showNode(byId('ai-opt-detail-default-tag'), isDef);
+        const sub = byId('ai-opt-detail-sub');
+        if (sub) sub.textContent = readOnly ? '只读预览 · 点击左侧模型切换查看' : '窗口与能力按模型单独生效';
+        if (acctModelsBtn) acctModelsBtn.disabled = !draft || readOnly;
+        const modelsBtn = byId<HTMLButtonElement>('ai-opt-models');
+        if (modelsBtn) modelsBtn.disabled = !draft || readOnly;
+        const entryAdd = byId<HTMLButtonElement>('ai-opt-entry-add');
+        if (entryAdd) entryAdd.disabled = !draft || readOnly;
+    }
+
+    function refreshTempAvailability() {
+        const entry = activeEntry();
+        const tempOff = !!draft && draft.provider === 'anthropic' && entry && entry.thinking === true;
+        const temp = byId<HTMLInputElement>('ai-opt-temp');
+        if (temp) temp.disabled = !draft || !!tempOff;
+        showNode(byId('ai-opt-temp-na'), !!tempOff);
+    }
+
+    function refreshWindowHints() {
+        const entry = activeEntry();
+        const ctx = byId('ai-opt-context-human');
+        const out = byId('ai-opt-maxtokens-human');
+        if (ctx) ctx.textContent = entry ? exactTokenLabel(entry.contextWindow) : '—';
+        if (out) out.textContent = entry ? exactTokenLabel(entry.outputWindow) : '—';
+    }
+
+    function syncEffortControl() {
+        const entry = activeEntry();
+        const select = byId<HTMLSelectElement>('ai-opt-reasoning');
+        if (!select) return;
+        if (!draft || !entry) {
+            effortCtl?.sync([{value: '', label: '自动'}], '', true);
+            return;
+        }
+        const options = editorEffortOptions(draft.provider, entry.model, entry.reasoningMode, entry.reasoningCustom);
+        if (entry.reasoningEffort && !options.some(o => o.value === entry.reasoningEffort)) {
+            options.push({value: entry.reasoningEffort, label: entry.reasoningEffort});
+        }
+        const meta = byId('ai-opt-effort-meta');
+        const useSeg = effortCtl ? effortCtl.sync(options, entry.reasoningEffort || '', false) : false;
+        if (meta) meta.textContent = options.length + (useSeg ? ' 档' : ' 档可选');
     }
 
     function syncReasoningVisibility() {
         const entry = activeEntry();
-        if (!entry || !draft) return;
-        const customGroup = byId<HTMLElement>('ai-opt-reasoning-custom-group');
-        if (customGroup) customGroup.classList.toggle('hidden', entry.reasoningMode !== 'custom');
-        const thinkingLabel = byId<HTMLElement>('ai-opt-thinking-label');
-        if (thinkingLabel) thinkingLabel.textContent = draft.provider === 'anthropic' ? '扩展思考' : '思考';
+        const anthropic = !!draft && draft.provider === 'anthropic';
+        const mode = normalizeReasoningMode(entry && entry.reasoningMode);
+        showNode(byId('ai-opt-reasoning-group'), !!draft && !anthropic);
+        showNode(byId('ai-opt-reasoning-mode-group'), !!draft && !anthropic);
+        showNode(byId('ai-opt-reasoning-custom-group'), !!draft && !anthropic && mode === 'custom');
+        showNode(byId('ai-opt-thinking-group'), !!draft);
+        const thinkingLabel = byId('ai-opt-thinking-label');
+        if (thinkingLabel) thinkingLabel.textContent = anthropic ? '扩展思考' : '思考';
+        for (const id of ['ai-opt-budget-note', 'ai-opt-budget', 'ai-opt-budget-unit']) {
+            showNode(byId(id), anthropic);
+        }
+        const hint = byId('ai-opt-thinking-hint');
+        if (hint) {
+            hint.textContent = anthropic
+                ? '开启后请求省略 temperature，预算须小于最大输出。'
+                : '按服务商协议下发思考开关（thinking.type / enable_thinking）。';
+        }
+        const customHint = byId('ai-opt-reasoning-custom-hint');
+        if (customHint) {
+            if (mode !== 'custom') customHint.textContent = 'JSON 需含 levels 数组，每档给出 id / label / body；body 会合并进请求体。';
+            else {
+                const parsed = parseReasoningCustom(entry && entry.reasoningCustom);
+                customHint.textContent = parsed.error ? parsed.error : 'JSON 合法：已解析 ' + parsed.levels.length + ' 个档位。';
+            }
+        }
+        refreshTempAvailability();
+        syncEffortControl();
     }
 
-    function renderEntries() {
-        const host = byId<HTMLElement>('ai-opt-entries');
-        const count = byId<HTMLElement>('ai-opt-model-count');
+    function updateBaseUrlMeta() {
         if (!draft) return;
-        const models = draft.models.filter(m => m.model.trim());
-        if (count) count.textContent = String(models.length || draft.models.length);
-        if (!host) return;
-        host.innerHTML = '';
-        for (const entry of draft.models) {
-            if (!entry.model.trim()) continue;
-            const active = entry.id === draft.activeModelId || (!draft.activeModelId && entry === draft.models[0]);
-            const item = document.createElement('span');
-            item.className = 'ai-entry-chip' + (active ? ' active' : '');
-            const switchEntry = () => {
-                if (!draft) return;
-                draft.activeModelId = entry.id;
-                syncModelFields();
-                renderEntries();
-            };
-            item.addEventListener('click', switchEntry);
-            const label = createButton({label: entry.model, appearance: 'plain', className: 'ai-entry-chip-main'});
-            item.appendChild(label);
-            if (draft.models.length > 1) {
-                const remove = createIconButton({
-                    icon: 'close', iconSize: 10, accessibleName: '删除模型 ' + entry.model,
-                    appearance: 'plain', className: 'ai-entry-chip-x',
-                    onClick: (event) => {
-                        event.stopPropagation();
-                        if (!draft || draft.models.length <= 1) return;
-                        draft.models = draft.models.filter(m => m !== entry);
-                        if (draft.activeModelId === entry.id) draft.activeModelId = draft.models[0].id;
-                        syncModelFields();
-                        renderEntries();
-                    },
-                });
-                item.appendChild(remove);
-            }
-            host.appendChild(item);
+        const baseURL = byId<HTMLInputElement>('ai-opt-baseurl');
+        if (baseURL) baseURL.placeholder = baseUrlPlaceholder(draft.provider, draft.fullUrl);
+        const tip = byId('ai-opt-baseurl-tip');
+        if (tip) {
+            tip.dataset.tip = draft.provider === 'anthropic'
+                ? '填写兼容 Claude API 的服务端点地址，不要以斜杠结尾'
+                : '填写兼容 OpenAI Chat Completions 的服务端点地址，不要以斜杠结尾';
         }
     }
 
     function syncModelFields() {
         const entry = activeEntry();
         if (!entry || !draft) return;
-        const set = (id: string, value: string) => { const el = byId<HTMLInputElement | HTMLTextAreaElement>(id); if (el && document.activeElement !== el) el.value = value; };
+        const set = (id: string, value: string) => {
+            const el = byId<HTMLInputElement | HTMLTextAreaElement>(id);
+            if (el) el.value = value;
+        };
         set('ai-opt-model', entry.model);
         set('ai-opt-context', formatTokenAmount(entry.contextWindow));
         set('ai-opt-maxtokens', formatTokenAmount(entry.outputWindow));
@@ -255,7 +589,8 @@ export function createAIAccountEditor(deps: Deps) {
         set('ai-opt-reasoning-custom', entry.reasoningCustom);
         const modeSelect = byId<HTMLSelectElement>('ai-opt-reasoning-mode');
         if (modeSelect) {
-            setSelectOptions(modeSelect, REASONING_MODES.map(m => ({value: m.id, label: m.label, selected: m.id === entry.reasoningMode})));
+            setSelectOptions(modeSelect, REASONING_MODES.map(m => ({value: m.id, label: m.label})));
+            modeSelect.value = normalizeReasoningMode(entry.reasoningMode);
         }
         const thinking = byId<HTMLInputElement>('ai-opt-thinking');
         if (thinking) thinking.checked = entry.thinking === true;
@@ -267,128 +602,121 @@ export function createAIAccountEditor(deps: Deps) {
                 node.checked = entry.modalities[node.dataset.modality || ''] === true;
             }
         }
-        refreshReasoningOptions();
+        refreshWindowHints();
         syncReasoningVisibility();
     }
 
     function fillForm() {
         if (!draft) return;
+        const d = draft;
         const name = byId<HTMLInputElement>('ai-opt-name');
-        if (name) name.value = draft.name;
+        if (name) name.value = d.name;
         const title = byId<HTMLElement>('dlg-model-title');
-        if (title) title.textContent = draft.id ? '编辑模型账号' : '新建模型账号';
+        if (title) title.textContent = d.id ? '编辑模型账号' : '新建模型账号';
         const provider = byId<HTMLSelectElement>('ai-opt-provider');
         if (provider) {
             setSelectOptions(provider, [
-                {value: 'openai', label: 'Chat Completions（/chat/completions）', selected: draft.provider === 'openai'},
-                {value: 'anthropic', label: 'Anthropic Messages（/v1/messages）', selected: draft.provider === 'anthropic'},
-                {value: 'responses', label: 'Responses（/responses）', selected: draft.provider === 'responses'},
+                {value: 'openai', label: 'Chat Completions（/chat/completions）'},
+                {value: 'anthropic', label: 'Anthropic Messages（/v1/messages）'},
+                {value: 'responses', label: 'Responses（/responses）'},
             ]);
+            provider.value = d.provider;
         }
+        syncCatalogPlatformField();
         const baseURL = byId<HTMLInputElement>('ai-opt-baseurl');
-        if (baseURL) baseURL.value = draft.baseURL;
+        if (baseURL) baseURL.value = d.baseURL;
+        updateBaseUrlMeta();
         const temp = byId<HTMLInputElement>('ai-opt-temp');
-        if (temp) temp.value = String(draft.temperature);
-        const tempVal = byId<HTMLElement>('ai-opt-temp-val');
-        if (tempVal) tempVal.textContent = String(draft.temperature);
+        if (temp) temp.value = String(d.temperature);
+        const tempVal = byId('ai-opt-temp-val');
+        if (tempVal) tempVal.textContent = String(d.temperature);
         const fullUrl = byId<HTMLInputElement>('ai-opt-fullurl');
-        if (fullUrl) fullUrl.checked = draft.fullUrl;
+        if (fullUrl) fullUrl.checked = d.fullUrl;
         const apiKey = byId<HTMLInputElement>('ai-opt-apikey');
         if (apiKey) {
             apiKey.type = 'password';
-            apiKey.value = '';
-            apiKey.placeholder = draft.hasApiKey ? '已配置，留空保持不变' : '请输入 API Key';
+            apiKey.value = d.apiKey;
+            apiKey.placeholder = '请输入 API Key';
         }
-        const keyToggle = byId<HTMLElement>('ai-opt-key-toggle');
-        if (keyToggle) {
-            keyToggle.setAttribute('aria-pressed', 'false');
-            keyToggle.setAttribute('aria-label', '显示密钥');
-            keyToggle.dataset.tip = '显示密钥';
-        }
+        keyCopy?.sync();
         const proxy = byId<HTMLSelectElement>('ai-opt-proxy');
         const proxyURL = byId<HTMLInputElement>('ai-opt-proxy-url');
-        const proxyMode = draft.proxy === 'direct' ? 'direct' : (draft.proxy && draft.proxy !== 'system' ? 'custom' : 'system');
+        const proxyMode = d.proxy === 'direct' ? 'direct' : (d.proxy && d.proxy !== 'system' ? 'custom' : 'system');
         if (proxy) {
             setSelectOptions(proxy, [
-                {value: 'system', label: '跟随系统', selected: proxyMode === 'system'},
-                {value: 'direct', label: '直连', selected: proxyMode === 'direct'},
-                {value: 'custom', label: '自定义', selected: proxyMode === 'custom'},
+                {value: 'system', label: '跟随系统'},
+                {value: 'direct', label: '直连'},
+                {value: 'custom', label: '自定义'},
             ]);
+            proxy.value = proxyMode;
         }
         if (proxyURL) {
-            proxyURL.value = proxyMode === 'custom' ? draft.proxy : '';
+            proxyURL.value = proxyMode === 'custom' ? d.proxy : '';
             proxyURL.disabled = proxyMode !== 'custom';
         }
         const headers = byId<HTMLTextAreaElement>('ai-opt-headers');
         if (headers) {
-            headers.value = '';
-            headers.placeholder = draft.headerCount > 0
-                ? '已配置 ' + draft.headerCount + ' 条（不回显）；留空保持不变，填写则替换，每行一条 Header-Name=value'
-                : '每行一条：Header-Name=value';
+            headers.value = d.headersText;
+            headers.placeholder = '每行一条：Header-Name=value';
         }
         const extraBody = byId<HTMLTextAreaElement>('ai-opt-extrabody');
-        if (extraBody) extraBody.value = draft.extraBodyText;
-        const modelCard = byId<HTMLElement>('ai-opt-model-card');
-        if (modelCard) modelCard.style.display = draft.grouped ? 'none' : '';
-        const groupNote = byId<HTMLElement>('ai-opt-group-note');
-        if (groupNote) {
-            groupNote.hidden = !draft.grouped;
-            groupNote.textContent = draft.grouped
-                ? '组内成员：模型清单由账号分组「' + (draft.groupName || '账号分组') + '」维护，在此只读。'
-                : '';
-        }
-        const clearRow = byId<HTMLElement>('ai-opt-clearkey-row');
-        if (clearRow) {
-            clearRow.style.display = draft.hasApiKey ? '' : 'none';
-            const clearControl = byId<HTMLInputElement>('ai-opt-clearkey');
-            if (clearControl) clearControl.checked = false;
-        }
-        const catalogNote = byId<HTMLElement>('ai-opt-catalog-note');
-        if (catalogNote) catalogNote.classList.add('hidden');
-        const modelsBtn = byId<HTMLButtonElement>('ai-opt-models');
-        if (modelsBtn) modelsBtn.disabled = draft.grouped;
+        if (extraBody) extraBody.value = d.extraBodyText;
+        const modelCard = byId('ai-opt-model-card');
+        if (modelCard) modelCard.style.display = '';
+        const catalogNote = byId('ai-opt-catalog-note');
+        showNode(catalogNote, false);
         setStatus('未测试');
+        setViewTab(viewTab);
         syncModelFields();
-        renderEntries();
+        renderModelRows();
+        renderSupplierRows();
+        syncModelScope();
+        tabsCtl?.segment.refreshThumb();
     }
 
+    // 把当前表单值收回当前草稿；只有实际发生变化的字段才标脏（纯切换浏览不弄脏账号）。
     function readDraftFromForm(): Draft | null {
         if (!draft) return null;
+        const d = draft;
+        const before = JSON.stringify([
+            d.name, d.provider, d.catalogPlatform, d.baseURL, d.temperature, d.fullUrl, d.proxy, d.apiKey,
+            d.extraBodyText, d.headersText, activeEntry(d)?.id, activeEntry(d)?.model,
+        ]);
         const name = byId<HTMLInputElement>('ai-opt-name');
-        if (name) draft.name = String(name.value || '');
+        if (name) d.name = String(name.value || '');
         const provider = byId<HTMLSelectElement>('ai-opt-provider');
-        if (provider) draft.provider = provider.value;
+        if (provider) d.provider = provider.value;
+        const platform = byId<HTMLSelectElement>('ai-opt-catalog-platform');
+        if (platform && d.catalogPlatformEditable) d.catalogPlatform = String(platform.value || '').trim();
         const baseURL = byId<HTMLInputElement>('ai-opt-baseurl');
-        if (baseURL) draft.baseURL = String(baseURL.value || '').trim();
+        if (baseURL) d.baseURL = String(baseURL.value || '').trim();
         const temp = byId<HTMLInputElement>('ai-opt-temp');
-        if (temp) draft.temperature = Math.min(2, Math.max(0, Number(temp.value) || 0));
+        if (temp) d.temperature = Math.min(2, Math.max(0, Number(temp.value) || 0));
         const fullUrl = byId<HTMLInputElement>('ai-opt-fullurl');
-        if (fullUrl) draft.fullUrl = fullUrl.checked === true;
+        if (fullUrl) d.fullUrl = fullUrl.checked === true;
         const apiKey = byId<HTMLInputElement>('ai-opt-apikey');
-        if (apiKey) draft.apiKey = String(apiKey.value || '');
-        const clearKey = byId<HTMLInputElement>('ai-opt-clearkey');
-        if (clearKey) draft.clearKey = clearKey.checked === true;
+        if (apiKey) d.apiKey = String(apiKey.value || '');
         const proxy = byId<HTMLSelectElement>('ai-opt-proxy');
         const proxyURL = byId<HTMLInputElement>('ai-opt-proxy-url');
         if (proxy) {
-            if (proxy.value === 'system') draft.proxy = 'system';
-            else if (proxy.value === 'direct') draft.proxy = 'direct';
-            else draft.proxy = String(proxyURL?.value || '').trim() || 'http://';
+            if (proxy.value === 'system') d.proxy = 'system';
+            else if (proxy.value === 'direct') d.proxy = 'direct';
+            else d.proxy = String(proxyURL?.value || '').trim() || 'http://';
         }
         const headers = byId<HTMLTextAreaElement>('ai-opt-headers');
-        if (headers) draft.headersText = String(headers.value || '');
+        if (headers) d.headersText = String(headers.value || '');
         const extraBody = byId<HTMLTextAreaElement>('ai-opt-extrabody');
-        if (extraBody) draft.extraBodyText = String(extraBody.value || '');
-        const note = byId<HTMLInputElement>('ai-opt-note');
-        if (note) draft.note = String(note.value || '');
-        const entry = activeEntry();
+        if (extraBody) d.extraBodyText = String(extraBody.value || '');
+        const entry = activeEntry(d);
         if (entry) {
             const modelInput = byId<HTMLInputElement>('ai-opt-model');
             if (modelInput) entry.model = String(modelInput.value || '').trim();
+            const note = byId<HTMLInputElement>('ai-opt-note');
+            if (note) entry.note = String(note.value || '').trim();
             const rpm = byId<HTMLInputElement>('ai-opt-rpm');
-            if (rpm) entry.rpm = clampInt(String(rpm.value || '').replace(/[^\d]/g, '') || 0, 0, 6000, 0);
+            if (rpm) entry.rpm = clampEditorInt(String(rpm.value || '').replace(/[^\d]/g, '') || 0, 0, 6000, 0);
             const budget = byId<HTMLInputElement>('ai-opt-budget');
-            if (budget) entry.thinkingBudget = clampInt(budget.value, 1024, 393215, 8000);
+            if (budget) entry.thinkingBudget = clampEditorInt(budget.value, 1024, 393215, 8000);
             const thinking = byId<HTMLInputElement>('ai-opt-thinking');
             if (thinking) entry.thinking = thinking.checked === true;
             const custom = byId<HTMLTextAreaElement>('ai-opt-reasoning-custom');
@@ -397,11 +725,19 @@ export function createAIAccountEditor(deps: Deps) {
             if (mode) entry.reasoningMode = normalizeReasoningMode(mode.value);
             const effort = byId<HTMLSelectElement>('ai-opt-reasoning');
             if (effort) entry.reasoningEffort = effort.value;
+            for (const node of byId('ai-opt-modalities')?.querySelectorAll<HTMLInputElement>('input[data-modality]') || []) {
+                entry.modalities[node.dataset.modality || ''] = node.checked;
+            }
         }
-        return draft;
+        const after = JSON.stringify([
+            d.name, d.provider, d.catalogPlatform, d.baseURL, d.temperature, d.fullUrl, d.proxy, d.apiKey,
+            d.extraBodyText, d.headersText, entry?.id, entry?.model,
+        ]);
+        if (after !== before) d.dirty = true;
+        return d;
     }
 
-    function buildSaveInput(d: Draft): AIAccountSaveInput {
+    function buildSaveInput(d: Draft, forConnection = false): AIAccountSaveInput {
         const models = d.modelEditable
             ? d.models.filter(m => m.model.trim()).map(m => ({
                 id: m.id || undefined,
@@ -418,54 +754,175 @@ export function createAIAccountEditor(deps: Deps) {
                 note: m.note,
             }))
             : undefined;
+        const entryForConn = d.models.find(m => m.id === d.selectedModelId) || d.models[0];
         const input: AIAccountSaveInput = {
             id: d.id || undefined,
             name: d.name.trim(),
             provider: d.provider,
             baseURL: d.baseURL,
             apiKey: d.apiKey,
-            clearKey: d.clearKey,
+            clearKey: d.apiKey.trim() === '',
             temperature: d.temperature,
             fullUrl: d.fullUrl,
             proxy: d.proxy,
-            note: d.note,
+            note: d.accountNote,
             extraBodyText: d.extraBodyText,
             models,
-            activeModelId: d.activeModelId,
+            activeModelId: forConnection ? (entryForConn ? entryForConn.id : '') : (d.defaultModelId || d.selectedModelId),
+            headersText: d.headersText,
+            clearHeaders: d.headersText.trim() === '',
         };
         if (!d.id && d.groupId) input.groupId = d.groupId;
-        if (d.headersText.trim()) input.headersText = d.headersText;
+        // 模型目录 v2 平台键：配置页白名单支持后随保存一起落盘（applyAccountSave 未收录时忽略）
+        if (d.catalogPlatformEditable) (input as AIAccountSaveInput & {catalogPlatform?: string}).catalogPlatform = d.catalogPlatform;
         return input;
+    }
+
+    function validateDraft(d: Draft): string | null {
+        if (!d.name.trim()) return '账号名称不能为空';
+        if (d.name.trim().length > 80) return '账号名称过长（最多 80 字）';
+        if (d.modelEditable) {
+            const entries = d.models.filter(m => m.model.trim());
+            if (!entries.length) return '至少填写一个模型 ID';
+            if (entries.some(m => m.reasoningMode === 'custom' && parseReasoningCustom(m.reasoningCustom).error)) {
+                return '自定义推理映射格式错误';
+            }
+        }
+        const bodyText = d.extraBodyText.trim();
+        if (bodyText) {
+            try {
+                const parsed = JSON.parse(bodyText);
+                if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).length > 32) {
+                    return '请求体覆盖格式错误：需为合法 JSON 对象（最多 32 个键）';
+                }
+            } catch {
+                return '请求体覆盖格式错误：需为合法 JSON 对象';
+            }
+        }
+        const headerLines = d.headersText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+        if (headerLines.length > 8) return '自定义请求头最多 8 条';
+        for (const line of headerLines) {
+            const eq = line.indexOf('=');
+            const colon = line.indexOf(':');
+            const index = eq >= 0 ? eq : colon;
+            if (index <= 0) return '自定义请求头格式错误：每行一条 Name=value';
+        }
+        return null;
+    }
+
+    async function switchToAccount(keyOrId: string) {
+        if (!draft || !keyOrId) return;
+        if (keyOrId === currentKey && sessionDrafts.has(currentKey)) return;
+        readDraftFromForm();
+        renderSupplierRows();
+        const cached = sessionDrafts.get(keyOrId);
+        const token = ++switchToken;
+        if (cached) {
+            draft = cached;
+            currentKey = cached.key;
+            fillForm();
+            return;
+        }
+        const view = deps.store.accountForEdit(keyOrId);
+        if (!view) {
+            deps.flash('账号不存在或已被删除', true);
+            return;
+        }
+        const secret = await deps.store.accountSecretForEdit(keyOrId);
+        if (token !== switchToken || !shell || !draft) return;
+        const loaded = draftFromView(view, secret, view.grouped
+            ? (deps.store.accountList().accounts.find(a => a.id === view.id)?.groupId || '') : '');
+        sessionDrafts.set(loaded.key, loaded);
+        draft = loaded;
+        currentKey = loaded.key;
+        fillForm();
+    }
+
+    function addSessionDraft(opts?: {groupId?: string}) {
+        if (draft) readDraftFromForm();
+        const created = freshDraft(opts);
+        if (!created) return;
+        sessionDrafts.set(created.key, created);
+        switchToken++;
+        draft = created;
+        currentKey = created.key;
+        modelQuery = '';
+        const searchInput = byId('ai-model-search-host')?.querySelector('input');
+        if (searchInput) searchInput.value = '';
+        setViewTab('account');
+        fillForm();
+        window.setTimeout(() => {
+            const name = byId<HTMLInputElement>('ai-opt-name');
+            if (name) { name.focus(); name.select(); }
+        }, 30);
     }
 
     function close() {
         shell?.close();
-        draft = null;
+        resetSession();
     }
 
     async function save() {
         if (saving || !draft) return;
-        const d = readDraftFromForm();
-        if (!d) return;
-        const name = d.name.trim();
-        if (!name) { deps.flash('账号名称不能为空', true); return; }
-        const entries = d.modelEditable ? d.models.filter(m => m.model.trim()) : [];
-        if (d.modelEditable && !entries.length) { deps.flash('至少填写一个模型 ID', true); return; }
-        if (d.modelEditable && entries.some(m => m.reasoningMode === 'custom' && m.reasoningCustom.trim() && parseReasoningCustom(m.reasoningCustom).error)) {
-            deps.flash('自定义推理映射格式错误', true);
+        readDraftFromForm();
+        const all = [...sessionDrafts.values()];
+        const targets = all.filter(d => d.dirty || d.id === null);
+        if (!targets.length) {
+            close();
             return;
         }
-        saving = true;
-        try {
-            const ok = await deps.store.saveAccount(buildSaveInput(d));
-            if (!draft) return;
-            if (ok) {
-                deps.flash('模型账号已保存：' + name + (entries.length ? '（' + entries.length + ' 个模型）' : ''));
-                deps.onSaved?.(name);
-                close();
-            } else {
-                deps.onChanged?.();
+        for (const d of targets) {
+            const error = validateDraft(d);
+            if (error) {
+                draft = d;
+                currentKey = d.key;
+                switchToken++;
+                fillForm();
+                deps.flash(error, true);
+                return;
             }
+        }
+        saving = true;
+        let savedCount = 0;
+        try {
+            for (const d of targets) {
+                const knownIds = new Set(deps.store.accountList().accounts.map(a => a.id));
+                const ok = await deps.store.saveAccount(buildSaveInput(d));
+                if (!shell) return;
+                if (!ok) {
+                    draft = d;
+                    currentKey = d.key;
+                    switchToken++;
+                    fillForm();
+                    deps.onChanged?.();
+                    return;
+                }
+                savedCount++;
+                d.dirty = false;
+                if (d.id === null) {
+                    const created = deps.store.accountList().accounts.find(a => !knownIds.has(a.id));
+                    if (created) {
+                        const oldKey = d.key;
+                        sessionDrafts.delete(oldKey);
+                        d.id = created.id;
+                        d.key = created.id;
+                        sessionDrafts.set(created.id, d);
+                        if (currentKey === oldKey) {
+                            currentKey = created.id;
+                            draft = d;
+                        }
+                    }
+                }
+            }
+            const currentName = draft.name.trim();
+            const currentModels = draft.modelEditable
+                ? draft.models.filter(m => m.model.trim()).length
+                : draft.models.length;
+            deps.flash(savedCount > 1
+                ? '已保存 ' + savedCount + ' 个模型账号'
+                : '模型账号已保存：' + currentName + (currentModels ? '（' + currentModels + ' 个模型）' : ''));
+            deps.onSaved?.(currentName);
+            close();
         } finally {
             saving = false;
         }
@@ -476,48 +933,86 @@ export function createAIAccountEditor(deps: Deps) {
         const d = readDraftFromForm();
         if (!d) return;
         setStatus('测试中…');
-        const result = await deps.store.testAccount(buildSaveInput(d));
+        const result = await deps.store.testAccount(buildSaveInput(d, true));
         setStatus(result.ok ? (result.message || '连接成功') : '失败：' + result.message, result.ok ? 'ok' : 'error');
     }
 
     async function pickModels() {
-        if (!draft) return;
+        if (!draft || !draft.modelEditable) return;
         const d = readDraftFromForm();
-        if (!d) return;
+        if (!d || !d.modelEditable) return;
         setStatus('获取中…');
         try {
-            const list = await deps.store.listAccountModels(buildSaveInput(d));
+            const list = await deps.store.listAccountModels(buildSaveInput(d, true));
+            if (!draft) return;
             if (!list.length) { setStatus('未返回模型'); return; }
             setStatus('可用模型 ' + list.length + ' 个，勾选后添加', 'ok');
+            const existing = new Set(d.models.map(m => m.model.trim()).filter(Boolean));
             const body = document.createElement('div');
             body.className = 'ai-account-model-picker';
+            const searchWrap = createInput({placeholder: '搜索模型 ID…', className: 'dlg-input'});
+            const listWrap = document.createElement('div');
+            listWrap.style.maxHeight = '300px';
+            listWrap.style.overflow = 'auto';
+            body.appendChild(searchWrap.element);
+            body.appendChild(listWrap);
             const checks: Array<{id: string; control: HTMLInputElement}> = [];
-            for (const id of list) {
-                const cb = createCheckbox({id: 'ai-account-pick-' + id, label: id, checked: false});
-                checks.push({id, control: cb.control});
-                body.appendChild(cb.element);
-            }
+            const renderChecks = (query: string) => {
+                listWrap.replaceChildren();
+                checks.length = 0;
+                const q = query.trim().toLowerCase();
+                for (const id of list) {
+                    if (q && !id.toLowerCase().includes(q)) continue;
+                    const already = existing.has(id);
+                    const cb = createCheckbox({
+                        id: 'ai-account-pick-' + id,
+                        label: id + (already ? '（已添加）' : ''),
+                        checked: false,
+                        disabled: already,
+                    });
+                    checks.push({id, control: cb.control});
+                    listWrap.appendChild(cb.element);
+                }
+            };
+            renderChecks('');
+            searchWrap.control.addEventListener('input', () => renderChecks(searchWrap.control.value));
             let dialog: {close: () => void} | null = null;
             const cancel = createButton({label: '取消', onClick: () => dialog?.close()});
             const ok = createButton({
-                label: '添加', variant: 'primary',
+                label: '添加选中', variant: 'primary',
                 onClick: () => {
-                    if (!draft) return;
-                    const chosen = checks.filter(c => c.control.checked).map(c => c.id);
+                    const cur = draft;
+                    if (!cur || !cur.modelEditable) { dialog?.close(); return; }
+                    const chosen = checks.filter(c => c.control.checked && !existing.has(c.id)).map(c => c.id);
                     for (const id of chosen) {
-                        if (draft.models.some(m => m.model.trim() === id)) continue;
-                        const empty = draft.models.find(m => !m.model.trim());
-                        if (empty) empty.model = id;
-                        else {
-                            const entry = defaultModel();
-                            entry.id = 'new-' + (++newEntrySeq) + '-' + Date.now().toString(36);
+                        const empty = cur.models.find(m => !m.model.trim());
+                        if (empty) {
+                            empty.model = id;
+                            if (!empty.id) empty.id = nextModelId();
+                        } else {
+                            const entry = defaultModel(nextModelId());
                             entry.model = id;
-                            draft.models.push(entry);
+                            cur.models.push(entry);
                         }
                     }
+                    if (chosen.length) {
+                        const firstAdded = cur.models.find(m => m.model === chosen[0]);
+                        if (firstAdded) cur.selectedModelId = firstAdded.id;
+                        if (!cur.models.some(m => m.id === cur.defaultModelId && m.model.trim())) {
+                            const firstNonEmpty = cur.models.find(m => m.model.trim());
+                            if (firstNonEmpty) cur.defaultModelId = firstNonEmpty.id;
+                        }
+                        cur.dirty = true;
+                    }
                     dialog?.close();
-                    renderEntries();
+                    if (!chosen.length) return;
+                    modelQuery = '';
+                    const searchInput = byId('ai-model-search-host')?.querySelector('input');
+                    if (searchInput) searchInput.value = '';
+                    setViewTab('models');
                     syncModelFields();
+                    renderModelRows();
+                    renderSupplierRows();
                 },
             });
             ok.id = 'ai-account-pick-ok';
@@ -537,119 +1032,167 @@ export function createAIAccountEditor(deps: Deps) {
             const el = byId<T>(id);
             if (el) el.addEventListener(type, ev => fn(el, ev));
         };
-        on<HTMLInputElement>('ai-opt-name', 'input', (el) => { if (draft) draft.name = el.value; });
+        on<HTMLInputElement>('ai-opt-name', 'input', (el) => {
+            if (!draft) return;
+            draft.name = el.value;
+            draft.dirty = true;
+            renderSupplierRows();
+        });
         on<HTMLSelectElement>('ai-opt-provider', 'change', (el) => {
             if (!draft) return;
             draft.provider = el.value;
-            refreshReasoningOptions();
+            draft.dirty = true;
+            updateBaseUrlMeta();
             syncReasoningVisibility();
+            refreshTempAvailability();
+            renderSupplierRows();
+        });
+        on<HTMLSelectElement>('ai-opt-catalog-platform', 'change', (el) => {
+            if (!draft) return;
+            draft.catalogPlatform = String(el.value || '').trim();
+            draft.dirty = true;
+            syncCatalogPlatformField();
         });
         on<HTMLInputElement>('ai-opt-temp', 'input', (el) => {
             if (!draft) return;
             draft.temperature = Math.min(2, Math.max(0, Number(el.value) || 0));
-            const val = byId<HTMLElement>('ai-opt-temp-val');
+            draft.dirty = true;
+            const val = byId('ai-opt-temp-val');
             if (val) val.textContent = String(draft.temperature);
         });
-        on<HTMLInputElement>('ai-opt-baseurl', 'input', (el) => { if (draft) draft.baseURL = el.value; });
-        on<HTMLInputElement>('ai-opt-fullurl', 'change', (el) => { if (draft) draft.fullUrl = el.checked; });
-        on<HTMLInputElement>('ai-opt-apikey', 'input', (el) => { if (draft) draft.apiKey = el.value; });
-        on<HTMLInputElement>('ai-opt-clearkey', 'change', (el) => { if (draft) draft.clearKey = el.checked; });
+        on<HTMLInputElement>('ai-opt-baseurl', 'input', (el) => { if (draft) { draft.baseURL = el.value; draft.dirty = true; } });
+        on<HTMLInputElement>('ai-opt-fullurl', 'change', (el) => {
+            if (!draft) return;
+            draft.fullUrl = el.checked;
+            draft.dirty = true;
+            updateBaseUrlMeta();
+        });
+        on<HTMLInputElement>('ai-opt-apikey', 'input', (el) => {
+            if (!draft) return;
+            draft.apiKey = el.value;
+            draft.dirty = true;
+            keyCopy?.sync();
+            renderSupplierRows();
+        });
         on<HTMLElement>('ai-opt-key-toggle', 'click', () => {
             const key = byId<HTMLInputElement>('ai-opt-apikey');
-            const toggle = byId<HTMLElement>('ai-opt-key-toggle');
+            const toggle = byId('ai-opt-key-toggle');
             if (!key) return;
             const show = key.type === 'password';
             key.type = show ? 'text' : 'password';
             toggle?.setAttribute('aria-pressed', show ? 'true' : 'false');
             toggle?.setAttribute('aria-label', show ? '隐藏密钥' : '显示密钥');
+            if (toggle) toggle.dataset.tip = show ? '隐藏密钥' : '显示密钥';
         });
         on<HTMLSelectElement>('ai-opt-proxy', 'change', (el) => {
             const url = byId<HTMLInputElement>('ai-opt-proxy-url');
             if (url) url.disabled = el.value !== 'custom';
-            if (draft) draft.proxy = el.value === 'custom' ? (String(url?.value || '').trim() || 'http://') : el.value;
+            if (draft) {
+                draft.proxy = el.value === 'custom' ? (String(url?.value || '').trim() || 'http://') : el.value;
+                draft.dirty = true;
+            }
         });
         on<HTMLInputElement>('ai-opt-proxy-url', 'input', (el) => {
-            if (draft && byId<HTMLSelectElement>('ai-opt-proxy')?.value === 'custom') draft.proxy = el.value.trim();
+            if (draft && byId<HTMLSelectElement>('ai-opt-proxy')?.value === 'custom') {
+                draft.proxy = el.value.trim();
+                draft.dirty = true;
+            }
         });
-        on<HTMLTextAreaElement>('ai-opt-headers', 'input', (el) => { if (draft) draft.headersText = el.value; });
-        on<HTMLTextAreaElement>('ai-opt-extrabody', 'input', (el) => { if (draft) draft.extraBodyText = el.value; });
+        on<HTMLTextAreaElement>('ai-opt-headers', 'input', (el) => { if (draft) { draft.headersText = el.value; draft.dirty = true; } });
+        on<HTMLTextAreaElement>('ai-opt-extrabody', 'input', (el) => { if (draft) { draft.extraBodyText = el.value; draft.dirty = true; } });
         on<HTMLInputElement>('ai-opt-model', 'input', (el) => {
             const entry = activeEntry();
             if (!entry) return;
             entry.model = el.value.trim();
-            renderEntries();
+            markDirty();
+            renderModelRows();
+            syncEffortControl();
         });
         on<HTMLInputElement>('ai-opt-context', 'change', (el) => {
             const entry = activeEntry();
             if (!entry) return;
-            const parsed = parseTokenAmount(el.value);
-            entry.contextWindow = clampInt(parsed != null ? parsed : el.value, CONTEXT_MIN, CONTEXT_MAX, entry.contextWindow);
+            entry.contextWindow = editorWindowValue(el.value, EDITOR_CONTEXT_MIN, EDITOR_CONTEXT_MAX, entry.contextWindow);
             el.value = formatTokenAmount(entry.contextWindow);
+            markDirty();
+            refreshWindowHints();
+            renderModelRows();
         });
         on<HTMLInputElement>('ai-opt-maxtokens', 'change', (el) => {
             const entry = activeEntry();
             if (!entry) return;
-            const parsed = parseTokenAmount(el.value);
-            entry.outputWindow = clampInt(parsed != null ? parsed : el.value, OUTPUT_MIN, OUTPUT_MAX, entry.outputWindow);
+            entry.outputWindow = editorWindowValue(el.value, EDITOR_OUTPUT_MIN, EDITOR_OUTPUT_MAX, entry.outputWindow);
             el.value = formatTokenAmount(entry.outputWindow);
+            markDirty();
+            refreshWindowHints();
+            renderModelRows();
         });
         on<HTMLInputElement>('ai-opt-rpm', 'change', (el) => {
             const entry = activeEntry();
             if (!entry) return;
-            entry.rpm = clampInt(String(el.value || '').replace(/[^\d]/g, '') || 0, 0, 6000, 0);
+            entry.rpm = clampEditorInt(String(el.value || '').replace(/[^\d]/g, '') || 0, 0, 6000, 0);
             el.value = entry.rpm > 0 ? String(entry.rpm) : '';
+            markDirty();
         });
         on<HTMLInputElement>('ai-opt-note', 'input', (el) => {
             const entry = activeEntry();
-            if (entry) entry.note = el.value.trim();
+            if (entry) { entry.note = el.value; markDirty(); }
         });
         on<HTMLInputElement>('ai-opt-budget', 'change', (el) => {
             const entry = activeEntry();
             if (!entry) return;
-            entry.thinkingBudget = clampInt(el.value, 1024, 393215, 8000);
+            entry.thinkingBudget = clampEditorInt(el.value, 1024, 393215, 8000);
             el.value = String(entry.thinkingBudget);
+            markDirty();
         });
         on<HTMLInputElement>('ai-opt-thinking', 'change', (el) => {
             const entry = activeEntry();
-            if (entry) entry.thinking = el.checked;
+            if (entry) { entry.thinking = el.checked; markDirty(); refreshTempAvailability(); }
         });
         on<HTMLElement>('ai-opt-modalities', 'change', () => {
             const entry = activeEntry();
-            const host = byId<HTMLElement>('ai-opt-modalities');
+            const host = byId('ai-opt-modalities');
             if (!entry || !host) return;
             for (const node of host.querySelectorAll<HTMLInputElement>('input[data-modality]')) {
                 entry.modalities[node.dataset.modality || ''] = node.checked;
             }
+            markDirty();
+            renderModelRows();
         });
         on<HTMLSelectElement>('ai-opt-reasoning-mode', 'change', (el) => {
             const entry = activeEntry();
             if (!entry) return;
             entry.reasoningMode = normalizeReasoningMode(el.value);
             entry.reasoningEffort = '';
-            refreshReasoningOptions();
+            markDirty();
             syncReasoningVisibility();
         });
         on<HTMLTextAreaElement>('ai-opt-reasoning-custom', 'input', (el) => {
             const entry = activeEntry();
             if (!entry) return;
             entry.reasoningCustom = el.value;
-            refreshReasoningOptions();
+            markDirty();
+            syncReasoningVisibility();
         });
         on<HTMLSelectElement>('ai-opt-reasoning', 'change', (el) => {
             const entry = activeEntry();
-            if (entry) entry.reasoningEffort = el.value;
+            if (entry) { entry.reasoningEffort = el.value; markDirty(); }
         });
         on<HTMLElement>('ai-opt-entry-add', 'click', () => {
-            if (!draft) return;
+            if (!draft || !draft.modelEditable) return;
             let entry = draft.models.find(m => !m.model.trim());
             if (!entry) {
-                entry = defaultModel();
-                entry.id = 'new-' + (++newEntrySeq) + '-' + Date.now().toString(36);
+                entry = defaultModel(nextModelId());
                 draft.models.push(entry);
             }
-            draft.activeModelId = entry.id;
+            if (!entry.id) entry.id = nextModelId();
+            draft.selectedModelId = entry.id;
+            modelQuery = '';
+            const searchInput = byId('ai-model-search-host')?.querySelector('input');
+            if (searchInput) searchInput.value = '';
+            markDirty();
             syncModelFields();
-            renderEntries();
+            renderModelRows();
+            renderSupplierRows();
             const input = byId<HTMLInputElement>('ai-opt-model');
             input?.focus();
         });
@@ -660,67 +1203,52 @@ export function createAIAccountEditor(deps: Deps) {
         on<HTMLElement>('ai-model-editor-close', 'click', () => close());
     }
 
-    function open(accountId: string | null, opts?: {groupId?: string}) {
+    async function open(accountId: string | null, opts?: {groupId?: string}) {
         if (!deps.store.isLoaded()) {
             deps.flash('AI 配置尚未成功读取，无法编辑账号；请先重试读取。', true);
             return;
         }
-        const existing = accountId ? deps.store.accountForEdit(accountId) : null;
-        if (accountId && !existing) {
-            deps.flash('账号不存在或已被删除', true);
-            return;
-        }
-        const models = existing && existing.models.length
-            ? existing.models.map(m => ({...m, modalities: {...m.modalities}}))
-            : [defaultModel()];
-        const fresh = existing || null;
-        const newGroupId = !fresh && opts && opts.groupId ? String(opts.groupId) : '';
-        const newGroup = newGroupId
-            ? deps.store.accountList().groups.find(group => group.id === newGroupId) || null
-            : null;
-        if (newGroupId && !newGroup) {
-            deps.flash('账号分组不存在或已被删除', true);
-            return;
-        }
-        const defaultName = '账号 ' + (deps.store.getPageConfig().accountSummaries.length + 1);
-        draft = {
-            id: fresh ? fresh.id : null,
-            name: fresh ? fresh.name : defaultName,
-            provider: fresh ? fresh.provider : 'openai',
-            baseURL: fresh ? fresh.baseURL : '',
-            temperature: fresh ? fresh.temperature : 0.7,
-            fullUrl: fresh ? fresh.fullUrl : false,
-            proxy: fresh ? fresh.proxy : '',
-            proxyURL: fresh && fresh.proxy && fresh.proxy !== 'system' && fresh.proxy !== 'direct' ? fresh.proxy : '',
-            note: fresh ? fresh.note : '',
-            apiKey: '',
-            clearKey: false,
-            hasApiKey: fresh ? fresh.hasApiKey : false,
-            extraBodyText: fresh ? fresh.extraBodyText : '',
-            headersText: '',
-            headerCount: fresh ? fresh.headerCount : 0,
-            grouped: fresh ? fresh.grouped : !!newGroup,
-            groupId: fresh ? '' : newGroupId,
-            groupName: fresh ? fresh.groupName : (newGroup ? newGroup.name : ''),
-            modelEditable: fresh ? fresh.modelEditable : !newGroup,
-            models,
-            activeModelId: fresh && fresh.activeModelId ? fresh.activeModelId : models[0].id,
-        };
         ensureDynamicControls();
         bind();
+        ensureChrome();
+        resetSession();
+        let initial: Draft | null = null;
+        if (accountId) {
+            const existing = deps.store.accountForEdit(accountId);
+            if (!existing) {
+                deps.flash('账号不存在或已被删除', true);
+                return;
+            }
+            const secret = await deps.store.accountSecretForEdit(accountId);
+            const groupId = existing.grouped
+                ? (deps.store.accountList().accounts.find(a => a.id === existing.id)?.groupId || '') : '';
+            initial = draftFromView(existing, secret, groupId);
+        } else {
+            initial = freshDraft(opts);
+            if (!initial) return;
+        }
+        sessionDrafts.set(initial.key, initial);
+        draft = initial;
+        currentKey = initial.key;
+        viewTab = initial.id === null ? 'account' : 'models';
+        supplierQuery = '';
+        modelQuery = '';
         const editorShell = ensureShell();
         if (!editorShell) {
             deps.flash('找不到模型账号编辑器，请在来源窗口编辑。', true);
-            draft = null;
+            resetSession();
             return;
         }
         fillForm();
         deps.enhanceSelect?.();
         editorShell.open({body: []});
-        window.setTimeout(() => {
-            const name = byId<HTMLInputElement>('ai-opt-name');
-            if (name) { name.focus(); name.select(); }
-        }, 50);
+        tabsCtl?.segment.refreshThumb();
+        if (viewTab === 'account') {
+            window.setTimeout(() => {
+                const name = byId<HTMLInputElement>('ai-opt-name');
+                if (name) { name.focus(); name.select(); }
+            }, 50);
+        }
     }
 
     return {open, close};

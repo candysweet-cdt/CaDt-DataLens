@@ -108,6 +108,15 @@ func ValidateConfig(cfg Config) error {
 	if strings.TrimSpace(cfg.Model) == "" {
 		return errors.New("请先配置模型名")
 	}
+	if cfg.CatalogControl != nil {
+		// v2 能力投影：非法投影在这里就拒绝（构造阶段还会再验一次兜底），不回退 v1 猜测。
+		if err := validateCatalogControl(cfg.CatalogControl, cfg); err != nil {
+			return err
+		}
+		if cfg.CatalogOffRequested && cfg.Thinking {
+			return errors.New("不能同时显式关闭与开启思考")
+		}
+	}
 	if ProviderOf(cfg) == ProviderAnthropic && cfg.Thinking {
 		budget := cfg.ThinkingBudget
 		if budget < 1024 {

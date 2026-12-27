@@ -322,7 +322,7 @@ test('store：读缓存合并、过期才自动同步、静默失败不抛错', 
         },
     };
     const settings = {aiCatalogAutoSync: true};
-    const store = createModelCatalogStore({backend, getSettings: () => settings, now: () => nowMs});
+    const store = createModelCatalogStore({backend, getSettings: () => settings, now: () => nowMs, v2Read: false});
 
     await store.load();
     const merged = store.get();
@@ -345,7 +345,7 @@ test('store：读缓存合并、过期才自动同步、静默失败不抛错', 
     // 过期 + 自动同步开启 → 会再拉一次
     nowMs += 8 * 24 * 3600 * 1000;
     cachedAtSec = Math.floor(nowMs / 1000) - 8 * 24 * 3600;
-    const store2 = createModelCatalogStore({backend, getSettings: () => settings, now: () => nowMs});
+    const store2 = createModelCatalogStore({backend, getSettings: () => settings, now: () => nowMs, v2Read: false});
     result = await store2.autoSync();
     assert.equal(result.ok, true);
     assert.equal(calls.length, 2);
@@ -355,7 +355,7 @@ test('store：读缓存合并、过期才自动同步、静默失败不抛错', 
         async AIModelCatalogCached() { return {text: '', fetchedAt: 0}; },
         async AIModelCatalogSync() { throw new Error('网络断了'); },
     };
-    const store3 = createModelCatalogStore({backend: brokenBackend, getSettings: () => settings, now: () => nowMs});
+    const store3 = createModelCatalogStore({backend: brokenBackend, getSettings: () => settings, now: () => nowMs, v2Read: false});
     const failed = await store3.autoSync();
     assert.equal(failed.ok, false);
     assert.equal(failed.error, '网络断了');
@@ -370,7 +370,7 @@ test('store：远端内容损坏整份丢弃，退回内置表', async () => {
         async AIModelCatalogCached() { return {text: '{"oops":1}', fetchedAt: 1700000000}; },
         async AIModelCatalogSync() { return {text: '<html>', fetchedAt: 1700000000}; },
     };
-    const store = createModelCatalogStore({backend, getSettings: () => ({aiCatalogAutoSync: false}), now: () => 1700000000000});
+    const store = createModelCatalogStore({backend, getSettings: () => ({aiCatalogAutoSync: false}), now: () => 1700000000000, v2Read: false});
     await store.load();
     assert.equal(store.get(), BUILTIN_CATALOG);
     await assert.rejects(() => store.sync(undefined), /不是合法的模型配置表/);
@@ -387,7 +387,7 @@ test('store：自定义同步地址必须像 URL，否则回落到默认', async
         },
     };
     const settings = {aiCatalogAutoSync: false, aiCatalogURL: 'https://example.com/catalog.json'};
-    const store = createModelCatalogStore({backend, getSettings: () => settings, now: () => 1700000000000});
+    const store = createModelCatalogStore({backend, getSettings: () => settings, now: () => 1700000000000, v2Read: false});
     await store.sync(undefined);
     assert.equal(seen[0], 'https://example.com/catalog.json');
 
@@ -402,7 +402,7 @@ test('store：自动同步开关关闭时整段跳过', async () => {
         async AIModelCatalogCached() { return {text: '', fetchedAt: 0}; },
         async AIModelCatalogSync() { called += 1; return {text: '{}', fetchedAt: 1}; },
     };
-    const store = createModelCatalogStore({backend, getSettings: () => ({aiCatalogAutoSync: false}), now: () => 1});
+    const store = createModelCatalogStore({backend, getSettings: () => ({aiCatalogAutoSync: false}), now: () => 1, v2Read: false});
     const result = await store.autoSync();
     assert.equal(result.skipped, true);
     assert.equal(called, 0);
@@ -423,7 +423,7 @@ test('store：默认同步地址跟随数据源，自定义地址优先', async 
     };
     // 这个用例会改写 / 删除自定义地址，字面量类型没有 aiCatalogURL 字段，按 any 持有
     const settings: any = {aiCatalogAutoSync: false};
-    const store = createModelCatalogStore({backend, getSettings: () => settings, now: () => 1700000000000});
+    const store = createModelCatalogStore({backend, getSettings: () => settings, now: () => 1700000000000, v2Read: false});
 
     await store.sync(undefined);
     assert.equal(seen[0], CATALOG_URL_DEFAULT, '默认应走 Gitee 地址');

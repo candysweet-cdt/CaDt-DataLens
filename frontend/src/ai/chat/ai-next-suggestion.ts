@@ -17,6 +17,8 @@
 //     否则隐藏但**不丢**——打字时藏起来，清空输入区又回来；切到别的会话看到的是它自己的，
 //     切回来还是原来那条。后台会话也照常发请求：切过去就有，不必「正看着」才预测。
 import type {AIAppConfig} from '../core/ai-contract-types.ts';
+import {catalogProjectionConsistentWithConfig, catalogProtocolOfProvider} from '../core/ai-config-model.ts';
+import {trackAuxRequest} from '../usage/ai-aux-usage.ts';
 
 /** 覆盖层文本上限：一句祈使句，超过 80 字的输出直接丢弃（多半是模型答话而不是建议）。 */
 export const AI_SUGGEST_MAX_CHARS = 80;
@@ -56,24 +58,74 @@ export const AI_SUGGEST_PROMPT = '根据上面这条回复，直接写出用户�
     + '如果回复以提问结束（例如「需要我……吗？」），就写用户会怎么回答（例如「按这个方案实现」），不要重复或改写那个问题。'
     + '**只写那句话本身**：不要写「用户会说……」「这是在确认……」「意思是……」这类旁白或解释，不要提到「用户」，也不要用「建议」「答案」开头。'
     + '同样禁止英文旁白：不要写「The user wants…」「This means…」「The answer is…」这类第三人称描述句——只写那句话本身，不要解释它是什么。'
-    + '不要用「需要我」「要不要我」这类助手征询用户的口吻，不要复述回复里的句子。'
+    + '不要用「需要我」「要不要我」这类助手征询用户的口吻，不要复述或改写助手刚发的回复（包括它的问候语、自我介绍或结尾提问）——那句话必须是用户会发给助手的新内容；也不要替助手向用户打招呼或反问（例如把助手的「你好，有什么可以帮你的吗？」换个说法抄回来）。'
     + '**不要输出思考过程，也不要复述这条指令**：「用户问的是……」「我需要预测用户会说什么」「Based on the above reply…」这类分析文字一律不要——只给出最终那一句话。'
     + '**用对话的主要语言**写那句话：对话是中文就写中文，是英文就写英文，与用户一直在用的语言一致。'
     + '长度：中文不超过 32 字，其他语言不超过 16 个词；不要引号、编号、解释或任何前后缀。';
+
+export type PredictionCatalogControl = {
+    version: number;
+    revision: number;
+    protocol: string;
+    model: string;
+    effort: string;
+    levels?: string[];
+    off?: string;
+    thinking?: boolean;
+    budget?: boolean;
+};
+
+/** 预测来源/辅助目标的最小请求配置快照：只保留会被快照、校验或发送读取的普通 JSON 字段。 */
+export type PredictionProfileConfig = {
+    provider?: string;
+    model?: string;
+    baseURL?: string;
+    apiKey?: string;
+    temperature?: number;
+    maxTokens?: number;
+    predictNext?: boolean;
+    thinking?: boolean;
+    thinkingBudget?: number;
+    reasoningEffort?: string;
+    reasoningBody?: Record<string, unknown>;
+    reasoningLevels?: string[];
+    thinkingOff?: Record<string, unknown>;
+    catalogControl?: PredictionCatalogControl | null;
+    catalogOffRequested?: boolean;
+    rpmLimit?: number;
+    accountId?: string;
+    idleTimeoutSec?: number;
+    extraHeaders?: Record<string, unknown>;
+    extraBody?: Record<string, unknown>;
+    [key: string]: unknown;
+};
 
 export type AINextSuggestionSnapshot = {
     sessionId: string;
     roundId: string;
     messages: any[];
     tools: any[];
-    profileCfg: any;
+    profileCfg: PredictionProfileConfig;
 };
+
+/** 辅助任务模型目标三态：none = 未配置；ready = 已解析出账号+条目；unavailable = 已配置但失效。 */
+export type HelperModelTargetState =
+    | {state: 'none'}
+    | {state: 'ready'; account: any; entry: any}
+    | {state: 'unavailable'};
 
 /**
  * 来源身份签名：只用于「记住来源 → 轮末检查点」之间的一致性判定（期间换了账号 / 端点 /
- * 模型就不发起新预测，免得拿旧快照的 profileCfg 发错地方）。**不作废已生成的建议**。
+ * 模型 / 协议 / 平台就不发起新预测，免得拿旧快照的 profileCfg 发错地方）。**不作废已生成的建议**。
  */
-type SourceSignature = {accountId: string; entryId: string; entryModel: string; baseURL: string};
+type SourceSignature = {
+    accountId: string;
+    entryId: string;
+    entryModel: string;
+    baseURL: string;
+    protocol: string;
+    catalogPlatform: string;
+};
 
 export type AINextSuggestionDeps = {
     /** 实时读 AI 配置（只看 suggestNext；config 会被整体替换，必须活引用）。 */
@@ -82,8 +134,8 @@ export type AINextSuggestionDeps = {
     sendChat: (id: string, cfg: any, messages: any[], tools: any[], retryMax: number) => any;
     /** 按完整 ID 取消（AIStop）。 */
     cancelChat: (id: string) => any;
-    /** 辅助任务模型（设置 → AI → 辅助任务模型）；null = 回退来源模型。 */
-    helperModelTarget: () => {account: any; entry: any} | null;
+    /** 辅助任务模型（设置 → AI → 辅助任务模型）：三态目标；none = 跟随来源模型。 */
+    helperModelTarget: () => HelperModelTargetState;
     /** 按账号 + 条目组装请求配置（含插件每轮补丁）。 */
     configForProfile: (account: any, entry: any) => any;
     sessionById: (id: string) => any;
@@ -137,14 +189,17 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
      * 会话消失来作废（切模型 / 换账号 / 换端点不作废）。显示与否看 sync() 的那几条（面板、输入区）。
      */
     const records = new Map<string, {text: string; roundId: string; at: number}>();
-    /** 当前已经渲染到覆盖层上的那条（只是视图态，与 records 分开）。 */
-    let shown: {sessionId: string; text: string} | null = null;
     /** 已发起过的 sessionId+roundId：重复完成事件不再发请求。 */
     const sent = new Set<string>();
 
     function enabled() {
         const config = deps.getConfig() || ({} as AIAppConfig);
         return config.suggestNext !== false;
+    }
+
+    /** 计划模式不进行下一句预测：轮末不请求，已生成 / 在途的建议也不展示、不可采纳。 */
+    function planModeBlocked(session: any) {
+        return !!(session && session.planMode === true);
     }
 
     function currentId() {
@@ -161,15 +216,53 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             entryId: String(entry.id || ''),
             entryModel: String(entry.model || ''),
             baseURL: String(account.baseURL || ''),
+            protocol: catalogProtocolOfProvider(account.provider),
+            catalogPlatform: String(account.catalogPlatform || ''),
         };
     }
 
     function sameSignature(a: SourceSignature, b: SourceSignature) {
         return a.accountId === b.accountId && a.entryId === b.entryId &&
-            a.entryModel === b.entryModel && a.baseURL === b.baseURL;
+            a.entryModel === b.entryModel && a.baseURL === b.baseURL &&
+            a.protocol === b.protocol && a.catalogPlatform === b.catalogPlatform;
     }
 
 // ===== 候选生成与过滤（clone / blockReason / complete） =====
+    /** 复制普通 JSON 值（跳过函数/符号/原型包装与原型污染键）；非普通数据返回 undefined。 */
+    function clonePlainJsonValue(value: unknown, depth = 0): unknown {
+        if (value === null) return null;
+        const kind = typeof value;
+        if (kind === 'string' || kind === 'number' || kind === 'boolean') return value;
+        if (kind !== 'object' || depth > 8) return undefined;
+        if (Array.isArray(value)) {
+            const out: unknown[] = [];
+            for (const item of value) {
+                const cloned = clonePlainJsonValue(item, depth + 1);
+                if (cloned !== undefined) out.push(cloned);
+            }
+            return out;
+        }
+        const proto = Object.getPrototypeOf(value);
+        if (proto !== Object.prototype && proto !== null) return undefined;
+        const out: Record<string, unknown> = {};
+        for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+            if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+            const cloned = clonePlainJsonValue(item, depth + 1);
+            if (cloned !== undefined) out[key] = cloned;
+        }
+        return out;
+    }
+
+    /**
+     * 复制请求配置快照：catalogControl 与 levels 数组、请求头与补丁对象各成一份，
+     * 后续插件 prepare / 来源调用方改原对象不会影响已记住的候选；只复制普通 JSON 数据。
+     */
+    function copyPredictionProfileConfig(raw: unknown): PredictionProfileConfig {
+        const cloned = clonePlainJsonValue(raw, 0);
+        return cloned && typeof cloned === 'object' && !Array.isArray(cloned)
+            ? cloned as PredictionProfileConfig : {};
+    }
+
     function cloneMessages(list: any[]) {
         return (Array.isArray(list) ? list : []).map((message: any) => {
             if (!message || typeof message !== 'object') return message;
@@ -218,63 +311,90 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         }
     }
 
-    /** 清覆盖层。reason 只进诊断日志：建议「闪一下就没了」必须能查出是谁清的。 */
-    function clearShown(reason?: string) {
-        if (!shown) return;
-        shown = null;
-        // 忽略原因：覆盖层清理失败只影响展示，不能阻断建议生命周期。
-        try { deps.ui.clear(); } catch (e) {}
-        if (reason && reason !== 'composer-busy') warn('[AI 预测] 预览已清除（' + reason + '）');
-    }
+    type Projection = Pick<AINextSuggestionDeps,'currentSession'|'inputState'|'isOpen'|'ui'>;
+    function createProjection(view:Projection) {
+        /** 当前已经渲染到覆盖层上的那条（只是视图态，与 records 分开）。 */
+        let shown: {sessionId: string; text: string} | null = null;
+        /** 清覆盖层。reason 只进诊断日志：建议「闪一下就没了」必须能查出是谁清的。 */
+        function clearShown(reason?: string) {
+            if (!shown) return;
+            shown = null;
+            // 忽略原因：覆盖层清理失败只影响展示，不能阻断建议生命周期。
+            try { view.ui.clear(); } catch (e) {}
+            if (reason && reason !== 'composer-busy') warn('[AI 预测] 预览已清除（' + reason + '）');
+        }
 
-    /**
-     * **唯一**的显示入口：当前会话有常驻建议 + 面板打开 + 输入框空（无附件、未组字）
-     * 就渲染，否则隐藏（记录保留）。切会话 / 开面板 / 打字 / 清空输入 / 发布后都调它。
-     *
-     * 不比对来源模型 / 账号 / 端点：切换模型只是换了下一位回答者，建议文本本身仍有效，
-     * 记录保留到该会话开新一轮。
-     */
+        /**
+         * **唯一**的显示入口：当前会话有常驻建议 + 面板打开 + 输入框空（无附件、未组字）
+         * 就渲染，否则隐藏（记录保留）。切会话 / 开面板 / 打字 / 清空输入 / 发布后都调它。
+         *
+         * 不比对来源模型 / 账号 / 端点：切换模型只是换了下一位回答者，建议文本本身仍有效，
+         * 记录保留到该会话开新一轮。
+         */
+        function sync() {
+            const session = view.currentSession();
+            const id = session && session.id ? String(session.id) : '';
+            const record = id ? records.get(id) : null;
+            if (!record || !enabled()) {
+                clearShown(record ? 'disabled' : '');
+                return;
+            }
+            if (planModeBlocked(session)) {
+                clearShown('plan-mode');
+                return;
+            }
+            if (!view.isOpen()) {
+                clearShown('panel-closed');
+                return;
+            }
+            const input = view.inputState();
+            if (!input.empty || input.attachments > 0 || input.composing) {
+                clearShown('composer-busy');
+                return;
+            }
+            if (shown && shown.sessionId === id && shown.text === record.text) return;
+            shown = {sessionId: id, text: record.text};
+            try {
+                view.ui.show(record.text);
+            } catch (e) { /* 忽略原因：覆盖层写入失败不影响建议生命周期。 */ }
+        }
+
+        /**
+         * Tab 采纳：只有在覆盖层正显示着（= 当前会话 + 输入框空）时才成立，失败保留正常 Tab 导航。
+         * 采纳后这条记录就没了——写进 textarea 的已经是用户的草稿。
+         */
+        function adopt() {
+            const id = String(view.currentSession()?.id || '');
+            if (!id || !shown || shown.sessionId !== id) return null;
+            if (planModeBlocked(view.currentSession())) return null;
+            const record = records.get(id);
+            if (!record) { clearShown('adopt:no-record'); return null; }
+            if (!enabled()) { clearShown('disabled'); return null; }
+            const input = view.inputState();
+            if (!input.empty || input.attachments > 0 || input.composing) return null;
+            // **不消费记录**：Tab 只是把文字写进输入框（此后有字 → 覆盖层藏起来）。用户又删掉那段
+            // 文字时 sync() 会把这条建议重新显示出来；只有本会话真的发出下一条消息（new-round /
+            // send）才作废。这正是「建议常驻到开新轮」的口径。
+            clearShown('adopted');
+            return record.text;
+        }
+
+        return {sync,adopt,clearShown,get shown(){return shown;}};
+    }
+    const main = createProjection(deps);
+    const views = new Set([main]);
     function sync() {
-        const session = deps.currentSession();
-        const id = session && session.id ? String(session.id) : '';
-        const record = id ? records.get(id) : null;
-        if (!record || !enabled()) {
-            clearShown(record ? 'disabled' : '');
-            return;
-        }
-        if (!deps.isOpen()) {
-            clearShown('panel-closed');
-            return;
-        }
-        const input = deps.inputState();
-        if (!input.empty || input.attachments > 0 || input.composing) {
-            clearShown('composer-busy');
-            return;
-        }
-        if (shown && shown.sessionId === id && shown.text === record.text) return;
-        shown = {sessionId: id, text: record.text};
-        try {
-            deps.ui.show(record.text);
-        } catch (e) { /* 忽略原因：覆盖层写入失败不影响建议生命周期。 */ }
+        for (const view of views) view.sync();
     }
-
-    /**
-     * Tab 采纳：只有在覆盖层正显示着（= 当前会话 + 输入框空）时才成立，失败保留正常 Tab 导航。
-     * 采纳后这条记录就没了——写进 textarea 的已经是用户的草稿。
-     */
-    function adopt() {
-        const id = currentId();
-        if (!id || !shown || shown.sessionId !== id) return null;
-        const record = records.get(id);
-        if (!record) { clearShown('adopt:no-record'); return null; }
-        if (!enabled()) { clearShown('disabled'); return null; }
-        const input = deps.inputState();
-        if (!input.empty || input.attachments > 0 || input.composing) return null;
-        // **不消费记录**：Tab 只是把文字写进输入框（此后有字 → 覆盖层藏起来）。用户又删掉那段
-        // 文字时 sync() 会把这条建议重新显示出来；只有本会话真的发出下一条消息（new-round /
-        // send）才作废。这正是「建议常驻到开新轮」的口径。
-        clearShown('adopted');
-        return record.text;
+    function mountView(id:string,ports:Projection) {
+        const view=createProjection(ports);
+        views.add(view);
+        view.sync();
+        return {
+            adopt:view.adopt,
+            invalidate:(reason?:string)=>{ if (views.has(view)) invalidate(reason,id); },
+            dispose:()=>{views.delete(view);view.clearShown();},
+        };
     }
 
 // ===== 候选与请求（remember / complete / sendPrediction / publish） =====
@@ -282,7 +402,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
      * 主轮在 AISendChat 之前提交来源快照。只对设置开启且有实际请求的轮保留候选；
      * 同一会话的新一轮会覆盖自己上一轮的候选（别的会话的候选不动）。
      * 子代理会话（`parentSessionId`）不建候选：它们不会成为面板的当前会话，建了只是白克隆
-     * 一份消息历史、再挤掉主会话的槽位。
+     * 一份消息历史、再挤掉主会话的槽位。计划模式会话不建候选：该模式不进行下一句预测。
      */
     function remember(snapshot: AINextSuggestionSnapshot) {
         if (!snapshot || !snapshot.sessionId) return;
@@ -292,6 +412,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         if (!snapshot.roundId) return;
         const session = deps.sessionById(id);
         if (!session || session.parentSessionId) return;
+        if (planModeBlocked(session)) return;
         if (candidates.size >= CANDIDATE_LIMIT) {
             const oldest = candidates.keys().next().value;
             if (oldest !== undefined) candidates.delete(oldest);
@@ -301,7 +422,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             roundId: String(snapshot.roundId),
             messages: cloneMessages(snapshot.messages),
             tools: cloneTools(snapshot.tools),
-            profileCfg: {...(snapshot.profileCfg || {})},
+            profileCfg: copyPredictionProfileConfig(snapshot.profileCfg),
             source: sourceSignature(session),
         });
     }
@@ -316,7 +437,8 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         const sessionId = String(meta.sessionId || '');
         const snapshot = candidates.get(sessionId);
         if (!snapshot) {
-            if (enabled()) skip('没有来源快照', '本轮未建立候选（后台会话 / 工具续轮 / 子代理）');
+            if (enabled() && planModeBlocked(deps.sessionById(sessionId))) skip('计划模式下不预测');
+            else if (enabled()) skip('没有来源快照', '本轮未建立候选（后台会话 / 工具续轮 / 子代理）');
             return;
         }
         // 先比对再消费：complete 是延后一 tick 的，期间同一会话可能已经开始新一轮并 remember
@@ -330,6 +452,10 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         // 发下一句请求（此时还没有建议，只是不发起）。已有建议不受影响，见 sync()。
         const session = deps.sessionById(sessionId);
         if (!enabled() || !session || !sameSignature(snapshot.source, sourceSignature(session))) return;
+        if (planModeBlocked(session)) {
+            skip('计划模式下不预测');
+            return;
+        }
         if (meta.stopped || meta.status !== 'done' || meta.finishReason !== 'stop') {
             skip('本轮不是自然结束', 'status=' + String(meta.status) + ' finish=' + String(meta.finishReason) + ' stopped=' + String(!!meta.stopped));
             return;
@@ -351,32 +477,75 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         sendPrediction(snapshot, meta);
     }
 
+    /** 目标选择：三态辅助目标 → ready 用辅助；none 用来源快照；unavailable 明确跳过（不转发给别的账号）。 */
+    function predictionTarget(snapshot: any): {kind: 'source' | 'helper'; account: any; entry: any} | null {
+        const helper = deps.helperModelTarget();
+        if (helper && helper.state === 'unavailable') {
+            skip('辅助任务模型配置失效', '不回退到其它账号');
+            return null;
+        }
+        if (helper && helper.state === 'ready' && helper.account && helper.entry) {
+            return {kind: 'helper', account: helper.account, entry: helper.entry};
+        }
+        const session = deps.sessionById(snapshot.sessionId);
+        const ref = deps.sourceModelRef(session) || {};
+        const account = ref.account || ref.profile;
+        const entry = ref.entry;
+        if (!account || !entry) {
+            skip('没有可用的目标模型');
+            return null;
+        }
+        return {kind: 'source', account, entry};
+    }
+
+    /** 诊断日志用的策略简述（只含 revision 与投影策略，不含密钥 / 正文 / 自定义头）。 */
+    function predictionPolicyOf(cfg: PredictionProfileConfig): {revision: string; policy: string} {
+        const control = cfg.catalogControl;
+        if (!control || typeof control !== 'object') return {revision: 'v1', policy: 'v1'};
+        const parts = ['v2', String(control.effort || 'unknown')];
+        if (control.off) parts.push(String(control.off));
+        if (cfg.catalogOffRequested === true) parts.push('off');
+        return {revision: String(control.revision), policy: parts.join('/')};
+    }
+
     /** 组装并发出一次预测请求（判定已在 complete 里通过）。 */
     function sendPrediction(snapshot: any, meta: any) {
         const assistant = meta.assistant || {};
         const key = snapshot.sessionId + '|' + snapshot.roundId;
-        const session = deps.sessionById(snapshot.sessionId);
-        const ref = deps.sourceModelRef(session) || {};
-        const helper = deps.helperModelTarget();
-        const target = helper && helper.account && helper.entry ? helper : {account: ref.account || ref.profile, entry: ref.entry};
-        if (!target.account || !target.entry) {
-            skip('没有可用的目标模型');
-            return;
-        }
-        // 没有辅助模型时直接复用来源快照的 profileCfg：它就是要发的那份配置（含插件每轮
-        // 补丁与请求头）。重新 configForProfile 会再跑一次插件 prepare，预测的 ExtraBody
-        // 可能与来源实际发出的不是同一份，来源同源就只剩 Go 的最终约束兜底了。
-        // 有辅助模型时才按辅助账号/条目重新解析。
-        let cfg: any;
+        const target = predictionTarget(snapshot);
+        if (!target) return;
+        // 没有辅助模型时直接复用来源快照的 profileCfg（已按普通 JSON 深拷贝，插件补丁/请求头
+        // 与来源同源）：不再调用 configForProfile 或重新查表，避免再跑一次插件 prepare 或换掉来源。
+        // 有辅助模型（ready）时才按辅助账号/条目解析一次。
+        let cfg: PredictionProfileConfig;
         try {
-            cfg = helper && helper.account && helper.entry
-                ? deps.configForProfile(helper.account, helper.entry)
-                : {...snapshot.profileCfg};
-            cfg = Object.assign({}, cfg, {predictNext: true, maxTokens: AI_SUGGEST_MAX_TOKENS});
+            const built = target.kind === 'helper'
+                ? deps.configForProfile(target.account, target.entry)
+                : copyPredictionProfileConfig(snapshot.profileCfg);
+            cfg = Object.assign({}, built && typeof built === 'object' ? built : {}, {
+                predictNext: true,
+                maxTokens: AI_SUGGEST_MAX_TOKENS,
+            });
         } catch (e: any) {
             skip('请求配置组装失败', (e && e.message) || String(e));
             return;
         }
+        if (!String(cfg.model || '').trim()) {
+            skip('目标配置缺少模型');
+            return;
+        }
+        if (String(cfg.model || '') !== String(target.entry.model || '')) {
+            skip('目标配置与目标条目的模型不一致');
+            return;
+        }
+        if (!catalogProjectionConsistentWithConfig(cfg)) {
+            skip('目标配置与能力投影不一致', '协议或模型漂移');
+            return;
+        }
+        const policy = predictionPolicyOf(cfg);
+        // 诊断只写目标类型 / 协议 / revision / 策略；不写密钥、消息内容或自定义请求头。
+        warn('[AI 预测] 目标：' + target.kind + ' protocol=' + catalogProtocolOfProvider(cfg.provider)
+            + ' revision=' + policy.revision + ' policy=' + policy.policy);
         const messages = snapshot.messages
             .map((message: any) => ({...message}))
             .concat([
@@ -388,7 +557,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
                 },
                 {role: 'user', content: AI_SUGGEST_PROMPT},
             ]);
-        const windowSize = Number(deps.contextWindowOf(target));
+        const windowSize = Number(deps.contextWindowOf({account: target.account, entry: target.entry}));
         if (windowSize > 0) {
             const estimate = Number(deps.estimateTokens(messages, snapshot.tools)) + AI_SUGGEST_MAX_TOKENS;
             if (!Number.isFinite(estimate) || estimate > windowSize) {
@@ -420,6 +589,15 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             endJob(job, true);
         }, AI_SUGGEST_TIMEOUT_MS);
         jobs.set(job.sessionId, job);
+        trackAuxRequest({
+            id,
+            sessionId: job.sessionId,
+            kind: 'predict',
+            model: cfg.model || '',
+            modelAccount: (target.account && target.account.name) || '',
+            accountId: (target.account && target.account.id) || '',
+            provider: (target.account && target.account.provider) || '',
+        });
         try {
             const result = deps.sendChat(id, cfg, messages, snapshot.tools, 0);
             if (result && typeof result.then === 'function') {
@@ -476,20 +654,46 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
     }
 
     /**
+     * 最长公共子序列长度：只用于「建议是不是回复最后一句的改字复述」这一判定。
+     * 建议正文上限 80 字，回复最后一句通常更短；O(n·m) 的朴素 DP 足够。
+     */
+    function lcsLength(a: string, b: string) {
+        if (!a || !b) return 0;
+        let prev = new Array(b.length + 1).fill(0);
+        for (let i = 1; i <= a.length; i++) {
+            const cur = new Array(b.length + 1).fill(0);
+            for (let j = 1; j <= b.length; j++) {
+                cur[j] = a[i - 1] === b[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1]);
+            }
+            prev = cur;
+        }
+        return prev[b.length];
+    }
+
+    /** LCS 的 Dice 系数：2·LCS / (|a| + |b|)，相等为 1。 */
+    function lcsDice(a: string, b: string) {
+        return (2 * lcsLength(a, b)) / (a.length + b.length);
+    }
+
+    /**
      * 清洗模型输出：只留第一行，去包裹引号（成对才摘）/ 「建议」前缀，压空白；标签与 JSON 残片丢弃。
      *
      * 「用户口吻」的闸（都是实测踩过的）：
      *  ① 以助手征询口吻开头（需要我 / 要我 / 要不要我 / 我可以 / 我来…）→ 丢弃
      * （助手问「需要我按这个方案实现吗？」，模型抄成建议）；
      *  ② 与来源回复**最后一句**（忽略标点空白）完全相同 → 丢弃（那是助手自己的话）；
+     *  ②' 与最后一句**近似复述**（只改了几个字）→ 丢弃（聊天模式实测：助手回
+     *     「你好，橙天赪，有什么想聊的，或者需要我帮忙看的吗？」，建议是
+     *     「你好，橙天赪，有什么想聊的或需要帮忙看的？」——整句相同的闸拦不住改字复述）；
      * ③ 旁白 / 元描述 → 丢弃（「用户说「加吧」或「按这个方案实现」，
      *     这是在确认要添加联动功能」——模型在解释这条建议是什么，而不是给出那句话）；
      * ④ 思考链混进正文 → 丢弃（默认开思考的模型无视 reasoning_effort=none，
      *     把整段推理当正文吐出来，必然复述预测指令本身或自报「我在预测」）。
      *
      * **问号、以及「吗 / 呢」结尾一律放行**：用户经常接着追问「这个方案有什么风险？」
-     * 「能加个快捷键吗」，那是用户真会发出去的内容。也**不做「与回复相似就丢」**——
-     * 「按这个方案实现」正是「需要我按这个方案实现吗？」的子串，按相似度判会误杀正确答案。
+     * 「能加个快捷键吗」，那是用户真会发出去的内容。也**不做无条件的「相似就丢」**——
+     * 「按这个方案实现」正是「需要我按这个方案实现吗？」的子串，按相似度判会误杀正确答案；
+     * 近似复述只在 Dice ≥ 0.85 且建议不短于 8 字时才判（正例 0.78 / 0.84，改字复述 ≥ 0.89）。
      */
     function cleanSuggestion(raw: string, assistantText?: string) {
         let text = String(raw == null ? '' : raw).replace(/\r/g, '');
@@ -529,7 +733,14 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         // ② 复述：整体等于来源回复的最后一句（且那句是问句时才可能命中，普通句子不会）。
         const flat = (value: any) => String(value || '').replace(/[\s"'“”‘’「」『』。，、；：？！?!.,;:]/g, '');
         const tail = String(assistantText || '').split(/[。！？!?\n]+/).map((part) => part.trim()).filter(Boolean).pop() || '';
-        if (tail && flat(text) === flat(tail)) return '';
+        const flatText = flat(text);
+        const flatTail = flat(tail);
+        if (flatTail && flatText === flatTail) return '';
+        // ②' 近似复述：把助手回复的最后一句改几个字抄回来（实测聊天模式的问候语）。
+        // 阈值 0.85 与 8 字下限是为了不误杀「按这个方案实现」（7 字 / Dice 0.78）这类
+        // 用户对助手提问的正常回答；改字复述的 Dice ≥ 0.89。
+        if (flatTail && flatText.length >= 8 && flatText.length >= flatTail.length * 0.5
+            && lcsDice(flatText, flatTail) >= 0.85) return '';
         return text;
     }
 
@@ -555,6 +766,10 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         const session = deps.sessionById(job.sessionId);
         if (!session) {
             skip('会话已不存在');
+            return false;
+        }
+        if (planModeBlocked(session)) {
+            skip('计划模式下不预测', '在途结果已丢弃');
             return false;
         }
         // 在途期间切模型 / 换账号不丢弃：请求已经发出，结果只是一句与模型无关的用户口吻建议。
@@ -637,13 +852,13 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             sync();
             return;
         }
-        if (kind === 'new-round' || kind === 'send' || kind === 'capture' || kind === 'edit-queued' || kind === 'takeover') {
+        if (kind === 'new-round' || kind === 'send' || kind === 'capture' || kind === 'edit-queued' || kind === 'takeover' || kind === 'plan') {
             if (id) {
                 records.delete(id);
                 candidates.delete(id);
                 const job = jobs.get(id);
                 if (job) endJob(job, true);
-                if (shown && shown.sessionId === id) clearShown(kind);
+                for (const view of views) if (view.shown?.sessionId===id) view.clearShown(kind);
             }
             sync();
             return;
@@ -653,6 +868,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
 
     /** 只读快照（测试与诊断用）。 */
     function snapshot() {
+        const shown=main.shown;
         return {
             hasCandidate: candidates.size > 0,
             inflight: jobs.size,
@@ -663,5 +879,5 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         };
     }
 
-    return {remember, complete, invalidate, sync, handleStreamEvent, adopt, snapshot};
+    return {remember, complete, invalidate, sync, handleStreamEvent, adopt:main.adopt, mountView, snapshot};
 }

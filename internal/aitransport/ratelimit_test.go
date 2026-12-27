@@ -4,6 +4,7 @@ package aitransport
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
@@ -211,6 +212,49 @@ func TestAcquireSlotEmitsQueueEvent(t *testing.T) {
 	}
 	if got[0].Id != "id-q" || got[0].WaitMs <= 0 {
 		t.Fatalf("排队事件内容不对：%+v", got[0])
+	}
+}
+
+func TestAcquireSlotGivesUpAfterTotalQueueLimit(t *testing.T) {
+	resetRateLimiter()
+	oldLimit := rateQueueTotalLimit
+	rateQueueTotalLimit = 120 * time.Millisecond
+	defer func() { rateQueueTotalLimit = oldLimit }()
+	cfg := testCfg(1)
+	key := rateKey(cfg)
+	aiRateLimiter.freezeUntil(key, time.Now().Add(time.Hour))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	err := acquireSlot(ctx, cfg, "id-total", func(string, any) {}, func() {})
+	if err == nil || !strings.Contains(err.Error(), "排队等待限流超过") {
+		t.Fatalf("超过累计排队上限应返回明确错误，实际：%v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("排队上限响应过慢：%v", elapsed)
+	}
+}
+
+func TestAcquireSlotSharesQueueBudgetAcrossRetries(t *testing.T) {
+	resetRateLimiter()
+	oldLimit := rateQueueTotalLimit
+	rateQueueTotalLimit = 1200 * time.Millisecond
+	defer func() { rateQueueTotalLimit = oldLimit }()
+	cfg := testCfg(1)
+	aiRateLimiter.freezeUntil(rateKey(cfg), time.Now().Add(time.Hour))
+	budget := &queueBudget{waited: 900 * time.Millisecond}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	err := acquireSlot(ctx, cfg, "id-budget", func(string, any) {}, func() {}, budget)
+	if err == nil || !strings.Contains(err.Error(), "排队等待限流超过") {
+		t.Fatalf("跨重试累计预算超额应失败，实际：%v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
+		t.Fatalf("应复用已消耗预算而非重新等满一轮，实际 %v", elapsed)
+	}
+	if budget.waited < 1900*time.Millisecond {
+		t.Fatalf("预算应累计本次等待，实际 %v", budget.waited)
 	}
 }
 

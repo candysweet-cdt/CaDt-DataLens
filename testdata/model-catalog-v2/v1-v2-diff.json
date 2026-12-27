@@ -1,0 +1,1690 @@
+{
+  "v1Count": 193,
+  "v2Count": 193,
+  "added": [],
+  "removed": [],
+  "windowChanges": [],
+  "profileGroups": {
+    "openai(effort=low+high+max,off=thinking.disabled)__responses(effort=low+high+max,off=effort.none)__anthropic(off=thinking.disabled)": [
+      "deepseek-flash",
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash-free",
+      "deepseek-v4-flash",
+      "deepseek-v4-flash-vision-exp"
+    ],
+    "openai(effort=high+max,off=thinking.disabled)__responses(effort=high+max,off=effort.none)__anthropic(off=thinking.disabled)": [
+      "deepseek-v4-pro",
+      "deepseek-pro",
+      "deepseek-v4-pro-0813"
+    ],
+    "anthropic(thinking=true)": [
+      "claude-fable-5",
+      "claude-fable-5-1",
+      "claude-fable-5-2",
+      "claude-opus-5",
+      "claude-opus-5-5",
+      "claude-sonnet-5",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5",
+      "claude-opus-4-8",
+      "claude-opus-4-7",
+      "claude-opus-4-6",
+      "claude-sonnet-4-6",
+      "claude-sonnet-4-5",
+      "claude-opus-4-5",
+      "claude-haiku-4-5",
+      "glm-5.1",
+      "glm-5"
+    ],
+    "openai(effort=low+medium+high+xhigh+max)__responses(effort=low+medium+high+xhigh+max)": [
+      "gpt-6.3-astra",
+      "gpt-6.3-sol",
+      "gpt-6.2-sol",
+      "gpt-6.2-astra",
+      "gpt-6.1-sol",
+      "gpt-6-astra",
+      "minimax-m3.1-flash",
+      "amazon-ergo-1.0"
+    ],
+    "openai(effort=low+medium+high+xhigh+max,off=effort.none)__responses(effort=low+medium+high+xhigh+max,off=effort.none)": [
+      "gpt-6-sol",
+      "gpt-6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-5.6-luna",
+      "gpt-6.1-terra"
+    ],
+    "openai(effort=medium+high+xhigh)__responses(effort=medium+high+xhigh)": [
+      "gpt-5.5-pro",
+      "gpt-5.4-pro",
+      "gpt-5.2-pro"
+    ],
+    "openai(effort=low+medium+high+xhigh,off=effort.none)__responses(effort=low+medium+high+xhigh,off=effort.none)": [
+      "gpt-5.5",
+      "gpt-5.4",
+      "gpt-5.4-mini",
+      "gpt-5.4-nano",
+      "gpt-5.3-codex",
+      "gpt-5.2"
+    ],
+    "openai(effort=low+medium+high+xhigh)__responses(effort=low+medium+high+xhigh)": [
+      "gpt-5.3-codex-spark",
+      "gpt-5.2-codex",
+      "gpt-5.1-codex-max",
+      "grok-4.7",
+      "grok-4.6"
+    ],
+    "openai(effort=low+medium+high,off=effort.none)__responses(effort=low+medium+high,off=effort.none)": [
+      "gpt-5.1"
+    ],
+    "openai(effort=low+medium+high)__responses(effort=low+medium+high)": [
+      "gpt-5.1-codex",
+      "gpt-5.1-codex-mini",
+      "gpt-5-codex",
+      "grok-4.5",
+      "gpt-oss-120b",
+      "gpt-oss-20b"
+    ],
+    "openai(effort=minimal+low+medium+high)__responses(effort=minimal+low+medium+high)": [
+      "gpt-5"
+    ],
+    "openai(effort=true)__responses(effort=true)": [
+      "gpt-5-nano",
+      "gemini-omni-1.2-flash",
+      "beam-free",
+      "inkling-2-small-free",
+      "flint-40b-free",
+      "flint-v1.1-free",
+      "big-pickle",
+      "GLM-4-Flash-250414",
+      "GLM-4-FlashX-250414",
+      "GLM-4.1V-Thinking-Flash",
+      "GLM-4.1V-Thinking-FlashX",
+      "GLM-4.6V",
+      "GLM-4.6V-Flash",
+      "GLM-4.6V-FlashX",
+      "GLM-4.7-FlashX",
+      "GLM-4V-Flash",
+      "GLM-5-Turbo",
+      "GLM-5.1-Highspeed",
+      "GLM-5V-Turbo",
+      "gpt-5.6",
+      "gpt-6-cyber",
+      "gpt-5.6-cyber",
+      "grok-4.3",
+      "kimi-for-coding",
+      "kimi-for-coding-highspeed",
+      "MiniMax-M2.5-highspeed",
+      "MiniMax-M2.7-highspeed",
+      "MiniMax-M3.1-Flash-Preview",
+      "qwen/qwen3-vl-flash",
+      "qwen3-max",
+      "qwen3-vl-plus",
+      "hy3-free",
+      "codegeex-4"
+    ],
+    "openai(effort=false)__responses(effort=false)": [
+      "gpt-5.3-chat",
+      "gpt-5.2-chat-latest",
+      "qwen3-coder-flash",
+      "qwen-max"
+    ],
+    "openai(effort=low+medium+high,off=forbidden)__responses(effort=low+medium+high,off=forbidden)": [
+      "gemini-4-argon",
+      "gemini-4-carbon",
+      "gemini-3.8-flash",
+      "gemini-3.7-flash"
+    ],
+    "openai(effort=low+medium+high+xhigh,off=forbidden)__responses(effort=low+medium+high+xhigh,off=forbidden)": [
+      "gemini-4-hydrogen",
+      "gemini-4-neon"
+    ],
+    "openai(effort=minimal+low+medium+high,off=forbidden)__responses(effort=minimal+low+medium+high,off=forbidden)": [
+      "gemini-3.6-flash",
+      "gemini-3.5-flash",
+      "gemini-3.5-flash-lite"
+    ],
+    "openai(off=forbidden)__responses(off=forbidden)": [
+      "gemini-3.1-pro-preview",
+      "kimi-k2.7-code"
+    ],
+    "openai(effort=low+high+xhigh,off=effort.none)__responses(effort=low+high+xhigh,off=effort.none)": [
+      "qwen4-max",
+      "qwen4-35b-a3b"
+    ],
+    "openai(effort=low+medium+xhigh,off=effort.none)__responses(effort=low+medium+xhigh,off=effort.none)": [
+      "qwen4-flash",
+      "qwen3.8-flash",
+      "qwen3.8-27b",
+      "qwen3.8-max",
+      "qwen3.6-flash",
+      "qwen/qwen3.8-max-0902",
+      "qwen3.8-omni-flash"
+    ],
+    "openai(effort=false,off=enable_thinking.false)": [
+      "qwen3.7-plus",
+      "qwen3.7-max",
+      "qwen3.7-flash",
+      "qwen3.6-plus",
+      "qwen3.5-plus",
+      "qwen3.5-flash",
+      "qwen-plus",
+      "qwen-flash"
+    ],
+    "openai(effort=low+high+max,off=forbidden)__responses(effort=low+high+max,off=forbidden)": [
+      "glm-5.3",
+      "glm-5.3-flash",
+      "kimi-k3",
+      "kimi-k3.1-pro",
+      "glm-5.3-flashx",
+      "GLM-5.4"
+    ],
+    "openai(effort=high+max)__responses(effort=high+max)": [
+      "glm-5.2"
+    ],
+    "openai(effort=true,off=forbidden)__responses(effort=true,off=forbidden)": [
+      "glm-5.3-flash-free",
+      "kimi-k3.1-pro-highspeed",
+      "k3",
+      "k3-256k",
+      "k3.1-pro",
+      "k3.1-pro-highspeed",
+      "kimi-k2.7-code-highspeed"
+    ],
+    "openai(effort=high,off=effort.none)__responses(effort=high,off=effort.none)": [
+      "mistral-large-4",
+      "hy4-flash-free"
+    ],
+    "openai(effort=minimal+low+medium+high+xhigh)__responses(effort=minimal+low+medium+high+xhigh)": [
+      "muse-spark-1.3",
+      "muse-spark-1.2"
+    ],
+    "openai(effort=minimal+low+medium+high+xhigh+max)__responses(effort=minimal+low+medium+high+xhigh+max)": [
+      "muse-wonder-1.0",
+      "muse-ember-1.0",
+      "muse-ember-1.1-free"
+    ],
+    "openai(effort=low+high+max)__responses(effort=low+high+max)": [
+      "subq-savant-1.4-free"
+    ],
+    "openai(effort=minimal+low+medium+high+xhigh,off=effort.none)__responses(effort=minimal+low+medium+high+xhigh,off=effort.none)": [
+      "nemotron-3.5-super-vl-free"
+    ]
+  },
+  "effortChanges": [
+    {
+      "id": "gpt-6-sol",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "gpt-6-luna",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "gpt-5.5",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "gpt-5.4",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "gpt-5.4-mini",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "gpt-5.4-nano",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "gpt-5.3-codex",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "gpt-5.2",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "gpt-5.1",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "high"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "qwen4-max",
+      "oldLevels": [
+        "none",
+        "low",
+        "high",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "high",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "qwen4-flash",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "oldLevels": [
+        "none",
+        "low",
+        "high",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "high",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "qwen3.8-flash",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "qwen3.8-27b",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "qwen3.8-max",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "qwen3.6-flash",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "mistral-large-4",
+      "oldLevels": [
+        "none",
+        "high"
+      ],
+      "newLevels": [
+        "high"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "nemotron-3.5-super-vl-free",
+      "oldLevels": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "newLevels": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "hy4-flash-free",
+      "oldLevels": [
+        "none",
+        "high"
+      ],
+      "newLevels": [
+        "high"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "qwen/qwen3.8-max-0902",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    },
+    {
+      "id": "qwen3.8-omni-flash",
+      "oldLevels": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "newLevels": [
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "off": "effort.none"
+    }
+  ],
+  "requestFieldChanges": [
+    {
+      "id": "gpt-6-sol",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-6-sol",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-6-luna",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-6-luna",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.5",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.5",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.4",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.4",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.4-mini",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.4-mini",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.4-nano",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.4-nano",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.3-codex",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.3-codex",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.2",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.2",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.1",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-5.1",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gemini-4-argon",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-4-argon",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-4-carbon",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-4-carbon",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-3.7-flash",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-3.7-flash",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-3.6-flash",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-3.6-flash",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-3.5-flash",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-3.5-flash",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-4-neon",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-4-neon",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-3.1-pro-preview",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "gemini-3.1-pro-preview",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "qwen4-max",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen4-max",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen4-flash",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen4-flash",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen3.8-flash",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen3.8-flash",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen3.8-27b",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen3.8-27b",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen3.8-max",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen3.8-max",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen3.6-flash",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen3.6-flash",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "glm-5.3",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "glm-5.3",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "glm-5.2",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-5.1",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-5",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-5.3-flash",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "glm-5.3-flash",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "glm-5.3-flash-free",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "glm-5.3-flash-free",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "kimi-k3",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "kimi-k3",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "kimi-k2.7-code",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "kimi-k2.7-code",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "kimi-k2.6",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "kimi-k3.1-pro",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "kimi-k3.1-pro",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "kimi-k3.1-pro-highspeed",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "kimi-k3.1-pro-highspeed",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "mistral-large-4",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "mistral-large-4",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "nemotron-3.5-super-vl-free",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "nemotron-3.5-super-vl-free",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "mimo-v2.6-flash-free",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "hy4-flash-free",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "hy4-flash-free",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "doubao-seed-evolving",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "doubao-seed-2-1-pro-260915",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "doubao-seed-2-1-lite-260915",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "doubao-seed-2-1-turbo-260628",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "doubao-seed-2-0-lite-260428LTS",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "doubao-seed-2-0-mini-260428LTS",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "mimo-v2.6-pro-ultraspeed",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "mimo-v2.6-flash",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "mimo-v2.6-pro",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-4.6",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-4.5",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-4.5-air",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-4.5-flash",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-4.7",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-4.7-flash",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "GLM-4.6V",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "GLM-5-Turbo",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-5.3-flashx",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "glm-5.3-flashx",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "GLM-5.4",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "GLM-5.4",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "GLM-5V-Turbo",
+      "protocol": "openai",
+      "v1Off": "thinking.disabled",
+      "v2Off": null,
+      "reason": "v1 按 vendor 回退猜测关闭字段，v2 缺证据保留未知"
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "k3",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "k3",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "k3-256k",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "k3-256k",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "k3.1-pro",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "k3.1-pro",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "k3.1-pro-highspeed",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "k3.1-pro-highspeed",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "kimi-k2.7-code-highspeed",
+      "protocol": "openai",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "kimi-k2.7-code-highspeed",
+      "protocol": "responses",
+      "v1Off": null,
+      "v2Off": "forbidden",
+      "reason": "v1 无显式关闭声明，v2 按已核实协议声明 forbidden"
+    },
+    {
+      "id": "qwen/qwen3.8-max-0902",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen/qwen3.8-max-0902",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen3.8-omni-flash",
+      "protocol": "openai",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    },
+    {
+      "id": "qwen3.8-omni-flash",
+      "protocol": "responses",
+      "v1Off": "effort.none",
+      "v2Off": "effort.none",
+      "reason": "effort=none 从档位数组迁到 off=effort.none（请求字段等价）"
+    }
+  ],
+  "unknownCapabilities": [
+    {
+      "id": "gemini-2.5-pro",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 也没有关闭字段，v2 保留未知"
+    },
+    {
+      "id": "gemini-2.5-flash",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 也没有关闭字段，v2 保留未知"
+    },
+    {
+      "id": "glm-5.2",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-5.1",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-5",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "kimi-k2.6",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "mimo-v2.6-flash-free",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "doubao-seed-evolving",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "doubao-seed-2-1-pro-260915",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "doubao-seed-2-1-lite-260915",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "doubao-seed-2-1-turbo-260628",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "doubao-seed-2-0-lite-260428LTS",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "doubao-seed-2-0-mini-260428LTS",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "mimo-v2.6-pro-ultraspeed",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "mimo-v2.6-flash",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "mimo-v2.6-pro",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "senseNova-6.8-flash-lite",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 也没有关闭字段，v2 保留未知"
+    },
+    {
+      "id": "glm-4.6",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-4.5",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-4.5-air",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-4.5-flash",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-4.7",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "glm-4.7-flash",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "GLM-4.6V",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "GLM-5-Turbo",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    },
+    {
+      "id": "GLM-5V-Turbo",
+      "capability": "off",
+      "reason": "thinkingToggle=true 但无 thinkingOffParam，v1 按 vendor 回退为 thinking.disabled，v2 缺证据保留未知"
+    }
+  ],
+  "legacySpellings": [
+    {
+      "spelling": "deepseek-v4.1-flash-1017",
+      "v1Hit": "deepseek-v4.1-flash",
+      "v2Hit": null,
+      "windowSame": false,
+      "reason": "v2 仅 trim+小写精确匹配（不再剥离 vendor/日期/点号/路由后缀）"
+    },
+    {
+      "spelling": "deepseek-v41-flash",
+      "v1Hit": "deepseek-v4.1-flash",
+      "v2Hit": null,
+      "windowSame": false,
+      "reason": "v2 仅 trim+小写精确匹配（不再剥离 vendor/日期/点号/路由后缀）"
+    },
+    {
+      "spelling": "deepseek-v4.1-flash-1214",
+      "v1Hit": "deepseek-v4.1-flash",
+      "v2Hit": "deepseek-v4.1-flash",
+      "windowSame": true,
+      "reason": ""
+    },
+    {
+      "spelling": "deepseek-v4.1-flash-free-1214",
+      "v1Hit": "deepseek-v4.1-flash-free",
+      "v2Hit": null,
+      "windowSame": false,
+      "reason": "v2 仅 trim+小写精确匹配（不再剥离 vendor/日期/点号/路由后缀）"
+    },
+    {
+      "spelling": "deepseek-v41-flash-free",
+      "v1Hit": "deepseek-v4.1-flash-free",
+      "v2Hit": null,
+      "windowSame": false,
+      "reason": "v2 仅 trim+小写精确匹配（不再剥离 vendor/日期/点号/路由后缀）"
+    },
+    {
+      "spelling": "gpt-5.2-2025-12-11",
+      "v1Hit": "gpt-5.2",
+      "v2Hit": null,
+      "windowSame": false,
+      "reason": "v2 仅 trim+小写精确匹配（不再剥离 vendor/日期/点号/路由后缀）"
+    },
+    {
+      "spelling": "anthropic/claude-opus-5-5",
+      "v1Hit": "claude-opus-5-5",
+      "v2Hit": null,
+      "windowSame": false,
+      "reason": "v2 仅 trim+小写精确匹配（不再剥离 vendor/日期/点号/路由后缀）"
+    },
+    {
+      "spelling": "Doubao-Seed-2.1-Lite",
+      "v1Hit": "doubao-seed-2-1-lite-260915",
+      "v2Hit": "doubao-seed-2-1-lite-260915",
+      "windowSame": true,
+      "reason": ""
+    },
+    {
+      "spelling": "MiniMax-M3.1-Flash",
+      "v1Hit": "minimax-m3.1-flash",
+      "v2Hit": "minimax-m3.1-flash",
+      "windowSame": true,
+      "reason": ""
+    },
+    {
+      "spelling": "glm-latest",
+      "v1Hit": "glm-5.3",
+      "v2Hit": "glm-5.3",
+      "windowSame": true,
+      "reason": ""
+    },
+    {
+      "spelling": "deepseek-v4.1-flash:free",
+      "v1Hit": "deepseek-v4.1-flash",
+      "v2Hit": null,
+      "windowSame": false,
+      "reason": "v2 仅 trim+小写精确匹配（不再剥离 vendor/日期/点号/路由后缀）"
+    },
+    {
+      "spelling": "openai/gpt-4o-2024-08-06",
+      "v1Hit": null,
+      "v2Hit": null,
+      "windowSame": true,
+      "reason": ""
+    }
+  ]
+}

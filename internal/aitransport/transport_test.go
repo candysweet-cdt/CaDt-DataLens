@@ -184,6 +184,9 @@ func TestAIStreamOpenAI(t *testing.T) {
 		t.Fatalf("toolcall count = %d", len(calls))
 	}
 	first := calls[0].(ToolCallPayload)
+	if first.Contract == nil || first.Contract.Protocol != "openai" || first.Contract.Model != "test-model" || len(first.Contract.Fields) != 1 || first.Contract.Fields[0] != "path" {
+		t.Fatalf("missing outbound schema: %+v", first.Contract)
+	}
 	if first.Id != "sess#0" || first.CallId != "call_1" || first.Name != "read_file" || first.ArgsDelta != `{"path":` {
 		t.Fatalf("first call = %#v", first)
 	}
@@ -328,6 +331,9 @@ func TestAIStreamAnthropic(t *testing.T) {
 		t.Fatalf("toolcall count = %d", len(calls))
 	}
 	start := calls[0].(ToolCallPayload)
+	if start.Contract == nil || start.Contract.Protocol != "anthropic" {
+		t.Fatalf("missing outbound schema: %+v", start.Contract)
+	}
 	if start.CallId != "toolu_1" || start.Name != "read_file" || start.ArgsDelta != "" {
 		t.Fatalf("tool start = %#v", start)
 	}

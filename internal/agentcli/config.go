@@ -8,12 +8,14 @@ package agentcli
 //   - **一条配置坏了不影响其余来源照算**：坏来源只在自己那一行标 ParseError，且不认领键。
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,13 +39,15 @@ type ConfigSources struct {
 	AIPath           func() string
 	ReadAI           func() (string, error)
 	ModelCatalogPath func(root string) string
-	MCPServerNames   func(root string) ([]string, error)
-	MCPSampleNames   func() []string
-	ProjectRulesPath func(workspace string) (string, error)
-	EnvironmentPath  func() string
-	ReadEnvironment  func() (*ConfigEnvironment, error)
-	RepoRoot         func(workspace string) string
-	EmbeddedSkills   fs.FS
+	// ModelCatalogV2Path 模型目录 v2 单槽缓存路径（可选；nil = 本报告不列该来源）。
+	ModelCatalogV2Path func(root string) string
+	MCPServerNames     func(root string) ([]string, error)
+	MCPSampleNames     func() []string
+	ProjectRulesPath   func(workspace string) (string, error)
+	EnvironmentPath    func() string
+	ReadEnvironment    func() (*ConfigEnvironment, error)
+	RepoRoot           func(workspace string) string
+	EmbeddedSkills     fs.FS
 	// DataContainer 解析工作区数据容器（追加 .cadt 即工作区数据根）。
 	// A 类落点（工作区私有数据）按它投影；nil = 保持项目内 .cadt。
 	DataContainer func(workspace string) (string, error)
@@ -89,7 +93,8 @@ func collectConfig(src ConfigSources, opts configOptions) configdiag.Report {
 	root := opts.AppDataRoot
 	cwd := opts.Workspace
 	sources := src.appConfigSources()
-	sources = append(sources, src.gitGuardSource(root), src.aiConfigSource(), src.catalogSource(root))
+	sources = append(sources, src.gitGuardSource(root), src.aiConfigSource())
+	sources = append(sources, src.catalogSource(root)...)
 	sources = append(sources, src.mcpSources(root)...)
 	sources = append(sources, src.projectRulesSource(cwd), src.envVarsSource())
 	// A 类：工作区私有数据（技能 / 记忆索引）按宿主解析的数据容器投影；
@@ -227,10 +232,73 @@ func (src ConfigSources) aiConfigSource() configdiag.Source {
 	return out
 }
 
-func (src ConfigSources) catalogSource(root string) configdiag.Source {
+func (src ConfigSources) catalogSource(root string) []configdiag.Source {
 	model := probeJSONSource("model_catalog", "远程模型表缓存（设置 → AI → 模型表）", src.ModelCatalogPath(root), "model-catalog")
 	model.Rank(30)
-	return model
+	out := []configdiag.Source{model}
+	if src.ModelCatalogV2Path != nil {
+		v2 := probeCatalogV2Source(src.ModelCatalogV2Path(root))
+		v2.Rank(31)
+		out = append(out, v2)
+	}
+	return out
+}
+
+// probeCatalogV2Source 只报 v2 单槽缓存的可用性与版本（revision / 缓存时间），
+// 不打印目录原文、来源键或原 URL。
+func probeCatalogV2Source(path string) configdiag.Source {
+	src := configdiag.Source{
+		ID: "model_catalog_v2", Label: "模型目录 v2 缓存（设置 → AI → 模型表）",
+		Path: path, Namespace: "model-catalog", Exists: path != "", Readable: path != "",
+	}
+	if path == "" {
+		src.ParseError = "无法定位应用数据目录"
+		return src
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			src.Exists = false
+			src.Notes = "尚未同步模型目录 v2（沿用内置表）"
+			return src
+		}
+		src.Readable = false
+		src.ParseError = err.Error()
+		return src
+	}
+	src.Exists = true
+	src.Bytes = info.Size()
+	if info.IsDir() {
+		src.Readable = false
+		src.ParseError = "缓存路径是目录而不是文件"
+		return src
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		src.Readable = false
+		src.ParseError = err.Error()
+		return src
+	}
+	var envelope struct {
+		SourceKey string          `json:"sourceKey"`
+		Revision  json.Number     `json:"revision"`
+		FetchedAt int64           `json:"fetchedAt"`
+		Text      json.RawMessage `json:"text"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&envelope); err != nil {
+		src.ParseError = "封装不是合法 JSON：" + err.Error()
+		return src
+	}
+	revision, revErr := strconv.ParseInt(envelope.Revision.String(), 10, 64)
+	if envelope.SourceKey == "" || revErr != nil || revision <= 0 || envelope.FetchedAt <= 0 {
+		src.ParseError = "封装缺少来源键 / revision / 缓存时间"
+		return src
+	}
+	src.Contributes = []string{}
+	src.Notes = fmt.Sprintf("revision %d · 缓存时间 %s", revision, time.Unix(envelope.FetchedAt, 0).Format("2006-01-02 15:04:05"))
+	return src
 }
 
 func (src ConfigSources) mcpSources(root string) []configdiag.Source {

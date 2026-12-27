@@ -48,6 +48,8 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 	thinkingParamDropped := false
 	// 提示词缓存断点的兼容性降级：个别 Anthropic 兼容网关不认 cache_control，同样只摘一次。
 	cacheControlDropped := false
+	// 同一请求所有重试共享排队预算：避免 retryMax × 30 分钟叠加成数小时。
+	queueBudget := &queueBudget{}
 	for attempt := 0; ; attempt++ {
 		req, err := t.buildChatRequest(ctx, cfg, messages, tools)
 		if err != nil {
@@ -61,7 +63,7 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 		// 本地限流：RPM 超阈值、或正处在 429 回灌的冻结期，就在客户端排队。
 		// 每次重试都重新取名额（重试本身也是一次请求）。排队中持续喂看门狗并上报
 		// ai-queue 事件，详见 ratelimit.go。
-		if err := acquireSlot(ctx, cfg, id, emit, touch); err != nil {
+		if err := acquireSlot(ctx, cfg, id, emit, touch, queueBudget); err != nil {
 			client.CloseIdleConnections()
 			return fmt.Errorf("请求 AI 接口失败：%w", err)
 		}
@@ -159,12 +161,24 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 				continue
 			}
 			// 网关不接受关思考参数（同一模型在不同网关方言不同）：
-			// 摘掉该字段重发一次。只对确实发过参数的 OpenAI 兼容请求尝试；Anthropic 不猜测。
-			if !thinkingParamDropped && !cfg.Thinking && ProviderOf(cfg) == ProviderOpenAI {
+			// 摘掉该字段重发一次。只对确实发过参数的请求尝试；Anthropic v1 不猜测。
+			if !thinkingParamDropped && cfg.CatalogControl == nil && !cfg.Thinking && ProviderOf(cfg) == ProviderOpenAI {
 				if fields := thinkingOffFields(cfg); len(fields) > 0 && aiRejectsThinkingParam(resp.StatusCode, errBody) {
 					cfg.noThinkingParam = true
 					thinkingParamDropped = true
 					t.logf("warn", "网关不接受关思考参数 %s，已去掉该字段重试：%s", thinkingOffFieldNames(fields),
+						aiStatusErrorBodyText(resp.StatusCode, errBody))
+					touch()
+					continue
+				}
+			}
+			// v2 主请求：仅当本次确实下发了显式关闭编码、且 400/422 明确点名相应思考字段时，
+			// 置 noThinkingParam 重建一次为 omit（四键全缺）；普通请求不读预测的降级缓存。
+			if !thinkingParamDropped && cfg.CatalogControl != nil && !cfg.noThinkingParam && !cfg.Thinking {
+				if fields := mainThinkingSentFields(cfg); len(fields) > 0 && aiRejectsThinkingFields(resp.StatusCode, errBody, fields) {
+					cfg.noThinkingParam = true
+					thinkingParamDropped = true
+					t.logf("warn", "网关不接受 v2 关闭思考编码 %s，已去掉该字段重试：%s", thinkingOffFieldNames(fields),
 						aiStatusErrorBodyText(resp.StatusCode, errBody))
 					touch()
 					continue
@@ -204,8 +218,15 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 			return !cfg.PredictSourceFragile && !predictRedirected(req, resp.Request) &&
 				predictPatchIssue(cfg.ExtraBody) == ""
 		}
+		contracts, _ := req.Context().Value(wireToolKey{}).(map[string]*wireToolContract)
 		wrapped := func(event string, payload any) {
 			switch event {
+			case EventToolCall:
+				if p, ok := payload.(ToolCallPayload); ok && p.Name != "" {
+					p.Contract = contracts[p.Name]
+					payload = p
+				}
+				batcher.send(event, payload)
 			case EventThink, EventChunk:
 				if p, ok := payload.(ChunkPayload); ok {
 					batcher.add(event, p.Delta)
@@ -398,9 +419,17 @@ func (t *Transport) buildChatRequest(ctx context.Context, cfg Config, messages [
 	aiApplyReasoningBody(payload, cfg.ReasoningBody)
 	// 插件 provider 的每轮请求体补丁统一在这里合并；stream 恒为 true，SSE 解码依赖流式响应。
 	aiApplyBodyPatch(payload, cfg.ExtraBody)
+	// 只读能力投影与关闭意图位绝不透传到请求体（插件补丁也不能把它们塞进去）。
+	delete(payload, "catalogControl")
+	delete(payload, "catalogOffRequested")
 	// 预测请求在补丁之后落最终约束并回读校验：补丁不能覆盖工具开关、输出预算与缓存策略。
 	if cfg.PredictNext {
 		if err := predictFinalize(payload, provider, tools, cfg.ExtraBody, cfg); err != nil {
+			return nil, err
+		}
+	} else if cfg.CatalogControl != nil {
+		// v2 主请求按意图编码：验证投影、显式关闭走共享的协议编码纯函数、检查四键互斥。
+		if err := applyMainControl(payload, provider, cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -409,6 +438,9 @@ func (t *Transport) buildChatRequest(ctx context.Context, cfg Config, messages [
 		return nil, err
 	}
 
+	if len(tools) > 0 && !cfg.PredictNext {
+		ctx = context.WithValue(ctx, wireToolKey{}, newToolContracts(ProviderName(cfg), payload))
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("请求地址无效：%w", err)
@@ -760,7 +792,9 @@ func aiBuildOpenAIBody(cfg Config, messages []Message, tools []ToolDef) (map[str
 	}
 	// 思考关闭提示：Thinking=false 时给会「默认开思考」的兼容网下发关闭参数——不发的话思考模型（GLM-4.5+/5.x 等）会把 reasoning_content 烧掉 max_tokens、正文为空（小预算请求如命令分类器 120 tok 首当其冲，表现为「分类器输出为空」）。
 	// 方言优先取模型配置表下发的 ThinkingOff 片段（thinkingOffFields），缺省回退按模型名推断；猜错被网关 400 拒收时摘掉参数重试。未命中方言表的模型不发未知参数防 400。
-	if !cfg.Thinking && !cfg.noThinkingParam {
+	// v2（CatalogControl 非空）禁止这套猜测：显式关闭只由 applyMainControl 按能力投影编码，
+	// 预测由 predictFinalize 按动作写；这里一律不注入。
+	if cfg.CatalogControl == nil && !cfg.Thinking && !cfg.noThinkingParam {
 		for key, value := range thinkingOffFields(cfg) {
 			body[key] = value
 		}
@@ -938,8 +972,16 @@ func aiBuildAnthropicBody(cfg Config, messages []Message, tools []ToolDef) (map[
 		markAnthropicTailCacheControl(converted)
 	}
 	if cfg.Thinking {
+		if cfg.CatalogControl != nil && cfg.CatalogControl.Thinking != nil && !*cfg.CatalogControl.Thinking {
+			return nil, errors.New("模型能力投影声明不支持扩展思考")
+		}
 		// 扩展思考开启时 Anthropic 拒绝 temperature != 1，直接省略（默认 1）。
-		if claudeRejectsFixedThinkingBudget(cfg.Model) {
+		adaptive := claudeRejectsFixedThinkingBudget(cfg.Model)
+		if cfg.CatalogControl != nil && cfg.CatalogControl.Budget != nil {
+			// v2：budget 三态——false 用 adaptive，true 用校验过的固定预算，未知保留原有兼容判断。
+			adaptive = !*cfg.CatalogControl.Budget
+		}
+		if adaptive {
 			// 新家族的自适应思考：深度由 effort 控制，固定预算会 400
 			body["thinking"] = map[string]any{"type": "adaptive"}
 		} else {
@@ -951,8 +993,11 @@ func aiBuildAnthropicBody(cfg Config, messages []Message, tools []ToolDef) (map[
 		}
 	} else {
 		// 默认开启思考的厂商需要显式关闭片段（由模型配置表经 Config.ThinkingOff 下发，不按模型名写分支）。
-		for key, value := range cfg.ThinkingOff {
-			body[key] = value
+		// v1 降级（noThinkingParam）时不再下发；v2 不使用 ThinkingOff（显式关闭由 applyMainControl 按投影编码）。
+		if cfg.CatalogControl == nil && !cfg.noThinkingParam {
+			for key, value := range cfg.ThinkingOff {
+				body[key] = value
+			}
 		}
 		body["temperature"] = cfg.Temperature
 	}

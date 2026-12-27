@@ -9,6 +9,7 @@ import {
     resolveStoredDefaultScope, type ReviewPolicy,
 } from './permissions.ts';
 import {aiNowId, normalizePreferenceList, type AIPreferenceItem} from './shared.ts';
+import {normalizeHelperTaskModels, type HelperTaskModels} from './helper-models.ts';
 import {
     normalizeReasoningEffortForMode, normalizeReasoningMode, parseReasoningCustom,
 } from '../reasoning/levels.ts';
@@ -22,7 +23,7 @@ export const AI_PAGE_CONFIG_KEYS = [
     'toolExecEnabled', 'toolParallelLiteRead', 'toolParallelScan', 'toolParallelWeb', 'toolParallelWrite', 'toolParallelSpawn',
     'autoClassifier', 'autoClassifierModel', 'defaultScope', 'defaultScopeExplicit', 'defaultDesktopControl',
     'localClassifierLinear', 'localClassifierSemantic', 'localClassifierStrictness', 'localClassifierPersonalize',
-    'turnReview', 'approvedPaths', 'prompts', 'activePromptId', 'helperModel', 'subAgentModel',
+    'turnReview', 'approvedPaths', 'prompts', 'activePromptId', 'helperModel', 'helperPerTask', 'helperTaskModels', 'subAgentModel',
     'modelOptions', 'accountSummaries',
 ] as const;
 
@@ -175,6 +176,8 @@ export type PageConfigView = {
     prompts: AIPromptTemplate[];
     activePromptId: string;
     helperModel: string;
+    helperPerTask: boolean;
+    helperTaskModels: HelperTaskModels;
     subAgentModel: string;
     modelOptions: AIModelOption[];
     accountSummaries: AIAccountSummary[];
@@ -240,6 +243,8 @@ export function readPageField(view: PageConfigView, key: keyof PageConfigView, r
         case 'prompts': return normalizePromptCatalog(raw?.prompts, raw?.activePromptId).prompts;
         case 'activePromptId': return normalizePromptCatalog(raw?.prompts, raw?.activePromptId).activePromptId;
         case 'helperModel': return pageString(raw, 'helperModel');
+        case 'helperPerTask': return raw?.helperPerTask === true;
+        case 'helperTaskModels': return sanitizeHelperTaskModels(raw, raw?.helperTaskModels);
         case 'subAgentModel': return pageString(raw, 'subAgentModel');
         case 'modelOptions': return extractModelSurfaces(raw).modelOptions;
         case 'accountSummaries': return extractModelSurfaces(raw).accountSummaries;
@@ -309,6 +314,8 @@ export function writePageField(raw: Record<string, unknown>, key: keyof PageConf
             break;
         }
         case 'helperModel': temp.helperModel = sanitizeModelRef(raw, value); break;
+        case 'helperPerTask': temp.helperPerTask = !!value; break;
+        case 'helperTaskModels': temp.helperTaskModels = sanitizeHelperTaskModels(raw, value); break;
         case 'subAgentModel': temp.subAgentModel = sanitizeModelRef(raw, value); break;
         default: return; // 派生字段（modelOptions / accountSummaries）不可写
     }
@@ -321,6 +328,15 @@ function sanitizeModelRef(raw: Record<string, unknown>, value: unknown): string 
     if (!wanted) return '';
     const {modelOptions} = extractModelSurfaces(raw);
     return modelOptions.some((option) => option.ref === wanted) ? wanted : '';
+}
+
+function sanitizeHelperTaskModels(raw: Record<string, unknown>, value: unknown): HelperTaskModels {
+    const tasks = normalizeHelperTaskModels(value);
+    return {
+        title: sanitizeModelRef(raw, tasks.title),
+        summary: sanitizeModelRef(raw, tasks.summary),
+        suggest: sanitizeModelRef(raw, tasks.suggest),
+    };
 }
 
 // ---------- 模型账号编辑（脱敏读取 + 白名单写入；绝不把已有密钥暴露给页面） ----------
@@ -341,10 +357,14 @@ export type AIAccountEditModel = {
     thinkingBudget: number;
     note: string;
 };
+/** 模型目录 v2 平台键（可空串 = 通用）：不按 vendor / 显示名 / URL 猜。 */
+export const CATALOG_PLATFORM_MAX = 64;
 export type AIAccountEditView = {
     id: string;
     name: string;
     provider: string;
+    /** 模型目录 v2 平台键（空串 = 通用；旧配置无此字段按空串读出）。 */
+    catalogPlatform: string;
     baseURL: string;
     hasApiKey: boolean;
     grouped: boolean;
@@ -362,14 +382,18 @@ export type AIAccountEditView = {
     activeModelId: string;
 };
 export type AIAccountModelSaveInput = Partial<Omit<AIAccountEditModel, 'id'>> & {id?: string; model: string};
+/** 编辑器打开 / 切号时回填的密钥与请求头（独立于脱敏视图，不进 pageView）。 */
+export type AIAccountSecretFields = {apiKey: string; headersText: string};
 export type AIAccountSaveInput = {
     id?: string;
     name: string;
     provider: string;
+    /** 模型目录 v2 平台键（空串 = 通用）；缺省 = 保留原值（新建时为空串）。 */
+    catalogPlatform?: string;
     baseURL: string;
-    /** 新填的密钥：空串 / 缺省 = 保留已保存的密钥（不读取、不回显）。 */
+    /** 新填的密钥：非空写入；空串 / 缺省在未设 clearKey 时保留已保存的密钥。 */
     apiKey?: string;
-    /** 明确清除已保存密钥。 */
+    /** 明确清除已保存密钥（编辑器清空密钥框保存时置 true）。 */
     clearKey?: boolean;
     /** 模型 ID 清单；组内成员（模型归分组）忽略。 */
     modelIds?: string[];
@@ -465,6 +489,7 @@ export function accountEditView(raw: any, id: string): AIAccountEditView | null 
         id: String(profile.id || ''),
         name: String(profile.name || profile.id || ''),
         provider: typeof profile.provider === 'string' ? profile.provider : 'openai',
+        catalogPlatform: typeof profile.catalogPlatform === 'string' ? profile.catalogPlatform.trim() : '',
         baseURL: typeof profile.baseURL === 'string' ? profile.baseURL : '',
         hasApiKey: typeof profile.apiKey === 'string' && profile.apiKey.trim() !== '',
         grouped: !!group,
@@ -664,6 +689,15 @@ export function applyAccountSave(
     }
     const temperature = input.temperature !== undefined ? aiClampNumber(input.temperature, 0, 2, 0) : null;
     const note = input.note !== undefined ? String(input.note == null ? '' : input.note).trim().slice(0, 200) : null;
+    // 模型目录 v2 平台键（可空串 = 通用）：只允许短标识，不接受控制字符；缺省保留原值。
+    let catalogPlatform: string | null = null;
+    if (input.catalogPlatform !== undefined) {
+        const platform = String(input.catalogPlatform == null ? '' : input.catalogPlatform).trim();
+        if (platform.length > CATALOG_PLATFORM_MAX || /[\u0000-\u001f\u007f]/.test(platform)) {
+            return {ok: false, error: '模型平台键包含非法字符或过长'};
+        }
+        catalogPlatform = platform;
+    }
 
     const makeId = runtime.id || aiNowId;
     let modelIds: string[] | null = null;
@@ -705,6 +739,7 @@ export function applyAccountSave(
         if (input.fullUrl !== undefined) existing.fullUrl = input.fullUrl === true;
         if (proxy !== null) existing.proxy = proxy;
         if (note !== null) existing.note = note;
+        if (catalogPlatform !== null) existing.catalogPlatform = catalogPlatform;
         if (extraBody !== null) existing.extraBody = extraBody;
         if (headers !== null) existing.extraHeaders = headers;
         else if (input.clearHeaders === true) existing.extraHeaders = {};
@@ -726,6 +761,7 @@ export function applyAccountSave(
     while (profiles.some((p: any) => p && p.id === id)) id = makeId('profile-');
     const profile: any = {
         id, name, provider, baseURL,
+        catalogPlatform: catalogPlatform || '',
         apiKey: typeof input.apiKey === 'string' ? input.apiKey.trim() : '',
         ...ACCOUNT_DEFAULTS,
         extraHeaders: headers || {},

@@ -267,13 +267,18 @@ export function resolveReasoningLevel(value: unknown, model?: unknown, catalogLe
     return '';
 }
 
+// 单个档位的下发值（族覆盖优先，否则用档位表的 wire）：v2 决策与 v1 降级映射共用。
+export function reasoningWireForLevel(level: ReasoningLevelId, model?: unknown): string {
+    const family = reasoningFamilyOf(model);
+    const override = family && family.wire ? family.wire[level] : undefined;
+    return override || REASONING_LEVEL_TABLE[level].wire;
+}
+
 // 真正写进请求体（reasoning_effort / reasoning.effort）的值；空串 = 不发该字段。
 export function reasoningEffortWireFor(value: unknown, model?: unknown, catalogLevels?: readonly string[] | null): string {
     const level = resolveReasoningLevel(value, model, catalogLevels);
     if (!level) return '';
-    const family = reasoningFamilyOf(model);
-    const override = family && family.wire ? family.wire[level] : undefined;
-    return override || REASONING_LEVEL_TABLE[level].wire;
+    return reasoningWireForLevel(level, model);
 }
 
 export function reasoningLevelLabel(value: unknown): string {

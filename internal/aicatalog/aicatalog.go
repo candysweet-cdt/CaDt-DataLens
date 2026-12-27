@@ -41,14 +41,24 @@ type Deps struct {
 	AppDataDir func() string
 	// Version 应用版本，用于 User-Agent。
 	Version string
+	// Now 时间源（测试注入票据过期与时间戳；缺省 time.Now）。
+	Now func() time.Time
 }
 
-// PathAt 返回指定应用数据根下的模型表缓存路径。
+// PathAt 返回指定应用数据根下的模型表缓存路径（v1）。
 func PathAt(root string) string {
 	if root == "" {
 		return ""
 	}
 	return filepath.Join(root, "model-catalog.json")
+}
+
+// PathV2At 返回模型表 v2 单槽缓存路径（与 v1 缓存互不覆盖）。
+func PathV2At(root string) string {
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, modelCatalogV2FileName)
 }
 
 func (s *Service) path() string {
@@ -94,8 +104,21 @@ func writeFile(path, text string) (*Blob, error) {
 	return &Blob{Text: text, FetchedAt: info.ModTime().Unix()}, nil
 }
 
-// fetch 只接受 http/https（挡掉 file:// 之类把本地文件读成「配置表」的玩法）。
+// fetch 只接受 http/https（挡掉 file:// 之类把本地文件读成「配置表」的玩法），
+// 拉取并校验 v1 基本结构。
 func fetch(ctx context.Context, rawURL, version string) (string, error) {
+	text, err := fetchRaw(ctx, rawURL, version)
+	if err != nil {
+		return "", err
+	}
+	if err := validate(text); err != nil {
+		return "", err
+	}
+	return text, nil
+}
+
+// fetchRaw 只做地址限制与 HTTP 拉取（含 2 MiB 上限），不解释内容。
+func fetchRaw(ctx context.Context, rawURL, version string) (string, error) {
 	addr := strings.TrimSpace(rawURL)
 	if addr == "" {
 		return "", errors.New("同步地址为空")
@@ -132,23 +155,24 @@ func fetch(ctx context.Context, rawURL, version string) (string, error) {
 	if len(body) > modelCatalogFileMax {
 		return "", fmt.Errorf("配置表超过 %d KB", modelCatalogFileMax/1024)
 	}
-	text := string(body)
-	if err := validate(text); err != nil {
-		return "", err
-	}
-	return text, nil
+	return string(body), nil
 }
 
 // validate 只做「别把 HTML 错误页当配置表存下来」这一级校验：
 // 必须是 JSON 对象、models 为非空数组、至少一条带非空 id。
 // 字段级归一交给前端，那边有一套和运行时一致的 clamp。
+// 带 schemaVersion 的内容属于 v2（或未知版本），旧同步入口一律拒绝写入 v1 缓存。
 func validate(text string) error {
 	var probe struct {
-		Version string            `json:"version"`
-		Models  []json.RawMessage `json:"models"`
+		Version       string            `json:"version"`
+		SchemaVersion json.RawMessage   `json:"schemaVersion"`
+		Models        []json.RawMessage `json:"models"`
 	}
 	if err := json.Unmarshal([]byte(text), &probe); err != nil {
 		return errors.New("不是合法的 JSON（检查地址是否指向 raw 文件）")
+	}
+	if raw := strings.TrimSpace(string(probe.SchemaVersion)); raw != "" && raw != "null" {
+		return errors.New("旧版同步入口不接受带 schemaVersion 的模型目录（v2 请走 v2 同步）")
 	}
 	if len(probe.Models) == 0 {
 		return errors.New("配置表缺少 models 数组")

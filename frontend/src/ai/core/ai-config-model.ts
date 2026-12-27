@@ -5,11 +5,13 @@
 // 旧版本 exe 回滚后仍能读到一份可用配置；新逻辑一律以 models[] 为准。
 import {USAGE_OAUTH_PROVIDER_IDS, USAGE_PLAN_IDS, USAGE_TEMPLATE_KEYS} from '../usage/ai-usage-templates.ts';
 import {newId} from '../../core/id.ts';
+import {parseTokenAmount as parseEditorTokenAmount, formatTokenAmount as formatEditorTokenAmount} from '../../core/ai-settings/account-editor-model.ts';
 import {
     OPENAI_REASONING_LEVELS, isExplicitAutoReasoning, isOpenAIReasoningLevel,
     isReasoningLevel, normalizeReasoningEffortForMode, normalizeReasoningLevels, normalizeReasoningMode, openaiReasoningLabel,
     openaiReasoningTone, parseReasoningCustom, reasoningEffortWireFor, reasoningLevelLabel,
-    reasoningLevelsForModel, reasoningLevelTone, resolveReasoningLevel,
+    reasoningLevelsForModel, reasoningLevelTone, reasoningWireForLevel, resolveReasoningLevel,
+    type ReasoningLevelId, type ReasoningMode,
 } from '../../core/reasoning/levels.ts';
 
 import type {AIAppProfile, AIAppModelEntry} from './ai-contract-types.ts';
@@ -42,43 +44,12 @@ export function clampNumber(value: unknown, min: number, max: number, fallback: 
 // 窗口类输入支持 K / M 单位：'256K' → 262144、'1M' → 1048576、'131K' → 134144、
 // '1.5M' → 1572864、'4096' → 4096；非法输入（负数 / 非数字 / 空串）返回 null。
 export function parseTokenAmount(raw: unknown) {
-    if (typeof raw === 'number') {
-        if (!Number.isFinite(raw) || raw <= 0) return null;
-        return Math.round(raw);
-    }
-    const text = String(raw == null ? '' : raw).trim().replace(/[,\s_]/g, '');
-    if (!text) return null;
-    const match = text.match(/^(\d+(?:\.\d+)?)([kKmM])?$/);
-    if (!match) return null;
-    const base = Number(match[1]);
-    if (!Number.isFinite(base) || base <= 0) return null;
-    const unit = (match[2] || '').toLowerCase();
-    const scale = unit === 'k' ? 1024 : (unit === 'm' ? 1024 * 1024 : 1);
-    const value = Math.round(base * scale);
-    return value > 0 ? value : null;
+    return parseEditorTokenAmount(raw);
 }
 
-// 数字回显：统一显示成 K / M，不再回显裸大整数。
-// ① 二进制整数倍优先（档位与配置表口径）：262144 → 256K、1048576 → 1M、1572864 → 1536K；
-// ② 非 1024 整数倍（厂商常见十进制值，如 1000000、960000）按十进制显示：
-//    1000000 → 1M、960000 → 960K，避免出现 0.96M 或裸 1000000。
-// 这样「填 1M 还是填 1000000」回显都是 1M，小于 1M 的一律是 xxxK。
-function decimalCompact(n: number) {
-    if (n >= 1000000) {
-        const m = n / 1000000;
-        return (Number.isInteger(m) ? m : Number(m.toFixed(2))) + 'M';
-    }
-    const k = n / 1000;
-    return (Number.isInteger(k) ? k : Number(k.toFixed(1))) + 'K';
-}
-
+// 数字回显：统一显示成 K / M，不再回显裸大整数（唯一实现在 core/ai-settings/account-editor-model.ts）。
 export function formatTokenAmount(value: number | string | null | undefined) {
-    const n = Math.round(Number(value));
-    if (!Number.isFinite(n) || n <= 0) return '';
-    if (n >= 1048576 && n % 1048576 === 0) return (n / 1048576) + 'M';
-    if (n >= 1024 && n % 1024 === 0) return (n / 1024) + 'K';
-    if (n >= 1000) return decimalCompact(n);
-    return String(n);
+    return formatEditorTokenAmount(value);
 }
 
 // 窗口字段归一：先按 K/M 解析，再 clamp；解析失败退回数字 clamp（含回退值）。
@@ -168,6 +139,9 @@ export function normalizeModelEntry(raw: unknown, idGen?: (() => string) | null)
     return {
         id: String(source.id || '').trim() || (idGen ? idGen() : 'model-' + Date.now().toString(36)),
         model: String(source.model || '').trim(),
+        // 仅显式提供总窗的模型需要从输入预算中扣除输出。
+        ...(Number.isSafeInteger(source.sharedContextWindow) && Number(source.sharedContextWindow) > 0
+            ? {sharedContextWindow: Number(source.sharedContextWindow)} : {}),
         contextWindow: windowValue(source.contextWindow, CONTEXT_WINDOW_MIN, CONTEXT_WINDOW_MAX, 262144),
         outputWindow: windowValue(
             source.outputWindow != null ? source.outputWindow : source.maxTokens,
@@ -176,6 +150,10 @@ export function normalizeModelEntry(raw: unknown, idGen?: (() => string) | null)
         reasoningMode,
         reasoningEffort: normalizeReasoningEffortForMode(reasoningMode, source.reasoningEffort, reasoningCustom),
         reasoningCustom,
+        // 关思考「新选择」的显式意图（v2 默认模式）：auto / off / on；缺省 '' = 按旧字段推断。
+        // 只保留配置里显式写入的意图，不在归一化时从 reasoningEffort 派生（派生值落盘后
+        // 会让后续只改 reasoningEffort 的选择被旧意图盖住；旧 'none' 由决策层按旧字段解释）。
+        thinkingIntent: normalizeThinkingIntent(source.thinkingIntent),
         thinking: source.thinking === true,
         thinkingBudget: clampNumber(source.thinkingBudget, THINKING_BUDGET_MIN, THINKING_BUDGET_MAX, 8000),
         // 每分钟请求数上限（0 = 不限）：超出在 Go 侧排队，避免并发把接口打到 429。
@@ -339,9 +317,452 @@ export function separateThinkingSwitch(hit?: ReasoningCatalogHit): boolean {
         && String(hit.thinkingOffParam || '').trim() !== '');
 }
 
-export function reasoningLevelInfo(account: {provider?: string} | null | undefined, entry: {model?: string; reasoningMode?: string; reasoningEffort?: string; reasoningCustom?: string; thinking?: boolean; thinkingBudget?: number} | null | undefined, catalogHit?: ReasoningCatalogHit) {
+// ===== 模型目录 v2：能力投影与纯决策 =====
+// docs/unfinished-plans/model-catalog-v2.md §2.2 / §3.1 / §4.1：
+// 前端把「账号协议 + 该模型在该协议的 control 声明」投影成最小能力投影（catalogControl）随请求下发；
+// 菜单档位（reasoningLevelInfo）与 configForModel 共用同一份纯决策；v1 命中仍走原有分支。
+// 投影只带选中协议的数据；未命中 / 无 profile 也给出 effort=unknown 的对象，不让 Go 回退 v1 猜测。
+
+export type CatalogV2ControlBlock = {
+    effort?: boolean | readonly string[];
+    off?: string;
+    thinking?: boolean;
+    budget?: boolean;
+};
+
+export type CatalogV2Source = {
+    version: 2;
+    revision: number;
+    protocol: string;
+    control: CatalogV2ControlBlock | null;
+};
+
+export type CatalogLookup = ReasoningCatalogHit | CatalogV2Source;
+export type CatalogEffortState = 'supported' | 'unsupported' | 'unknown';
+
+export type CatalogControlProjection = {
+    version: 2;
+    revision: number;
+    protocol: 'openai' | 'responses' | 'anthropic';
+    model: string;
+    effort: CatalogEffortState;
+    levels?: string[];
+    off?: string;
+    thinking?: boolean;
+    budget?: boolean;
+};
+
+export type CatalogLookupSource = {
+    v2Enabled?: () => boolean;
+    resolveV2?: (query: {modelId: string; platform: string; protocol: string}) => {revision?: unknown; control?: unknown} | null | undefined;
+    matchV1?: (modelId: string) => ReasoningCatalogHit;
+};
+
+export type ThinkingControlIntent = '' | 'auto' | 'off' | 'on';
+
+export function normalizeThinkingIntent(raw: unknown): ThinkingControlIntent {
+    return raw === 'auto' || raw === 'off' || raw === 'on' ? raw : '';
+}
+
+export function isCatalogV2Source(hit: CatalogLookup | null | undefined): hit is CatalogV2Source {
+    return !!hit && typeof hit === 'object' && (hit as {version?: unknown}).version === 2;
+}
+
+export function catalogProtocolOfProvider(provider: unknown): 'openai' | 'responses' | 'anthropic' {
+    if (provider === 'anthropic') return 'anthropic';
+    if (provider === 'responses') return 'responses';
+    return 'openai';
+}
+
+export function catalogV2SourceFromResolution(
+    resolution: {revision?: unknown; control?: unknown} | null | undefined,
+    protocol?: unknown,
+): CatalogV2Source | null {
+    if (!resolution || typeof resolution !== 'object') return null;
+    const rawRevision = Math.trunc(Number(resolution.revision));
+    const revision = Number.isFinite(rawRevision) && rawRevision >= 1 ? rawRevision : 1;
+    const control = resolution.control && typeof resolution.control === 'object' && !Array.isArray(resolution.control)
+        ? resolution.control as CatalogV2ControlBlock : null;
+    return {version: 2, revision, protocol: String(protocol || '').trim().toLowerCase(), control};
+}
+
+export function catalogHitForRequest(
+    profile: {provider?: string; catalogPlatform?: string} | null | undefined,
+    entry: Partial<Pick<AIAppModelEntry, 'model'>> | null | undefined,
+    catalog: CatalogLookupSource | null | undefined,
+): CatalogLookup {
+    const model = entry && typeof entry.model === 'string' ? entry.model.trim() : '';
+    if (!model || !catalog) return null;
+    if (typeof catalog.v2Enabled === 'function' && catalog.v2Enabled() && typeof catalog.resolveV2 === 'function') {
+        const protocol = catalogProtocolOfProvider(profile && profile.provider);
+        const platform = profile && typeof profile.catalogPlatform === 'string' ? profile.catalogPlatform : '';
+        const resolution = catalog.resolveV2({modelId: model, platform, protocol});
+        return catalogV2SourceFromResolution(resolution, protocol);
+    }
+    return typeof catalog.matchV1 === 'function' ? catalog.matchV1(model) : null;
+}
+
+export type ProfileRequestConfigInput = {
+    profile?: Partial<AIAppProfile> | null;
+    entry?: Partial<AIAppModelEntry> | null;
+    fallbackEntry?: Partial<AIAppModelEntry> | null;
+    idleTimeoutSec?: number | string;
+    catalog?: CatalogLookupSource | null;
+};
+
+// configForProfile 的纯函数本体（查表 + 构造请求）：组合根只搬运账号/条目与注入依赖。
+export function configForProfileRequest(input: ProfileRequestConfigInput) {
+    const profile = input && input.profile ? input.profile : null;
+    const idle = input ? input.idleTimeoutSec : undefined;
+    if (!profile) return configForModel(null, null, idle);
+    const entry = input && input.entry ? input.entry : (input && input.fallbackEntry ? input.fallbackEntry : null);
+    const hit = catalogHitForRequest(profile, entry, input && input.catalog);
+    return configForModel(profile, entry, idle, hit);
+}
+
+type V2ControlResolution = {
+    control: CatalogV2ControlBlock | null;
+    effort: CatalogEffortState;
+    levels: string[] | null;
+    off: string;
+    offSupported: boolean;
+    projection: CatalogControlProjection;
+};
+
+function isEncodableOff(protocol: 'openai' | 'responses' | 'anthropic', off: string): boolean {
+    if (protocol === 'openai') return off === 'effort.none' || off === 'thinking.disabled' || off === 'enable_thinking.false';
+    if (protocol === 'responses') return off === 'effort.none';
+    return off === 'thinking.disabled';
+}
+
+function resolveCatalogV2Control(source: CatalogV2Source, protocol: 'openai' | 'responses' | 'anthropic', model: string): V2ControlResolution {
+    const control = source.control && typeof source.control === 'object' ? source.control : null;
+    let effort: CatalogEffortState = 'unknown';
+    let levels: string[] | null = null;
+    if (protocol !== 'anthropic' && control) {
+        const effortRaw = control.effort;
+        if (Array.isArray(effortRaw)) {
+            const picked = normalizeReasoningLevels(effortRaw).filter((id) => id !== 'none');
+            if (picked.length) {
+                effort = 'supported';
+                levels = picked;
+            }
+        } else if (effortRaw === true) {
+            effort = 'supported';
+        } else if (effortRaw === false) {
+            effort = 'unsupported';
+        }
+    }
+    const off = control && typeof control.off === 'string' ? control.off.trim() : '';
+    const rawRevision = Math.trunc(Number(source.revision));
+    const revision = Number.isFinite(rawRevision) && rawRevision >= 1 ? rawRevision : 1;
+    const projection: CatalogControlProjection = {version: 2, revision, protocol, model, effort};
+    if (levels) projection.levels = levels.slice();
+    if (off) projection.off = off;
+    if (protocol === 'anthropic' && control) {
+        if (typeof control.thinking === 'boolean') projection.thinking = control.thinking;
+        if (typeof control.budget === 'boolean') projection.budget = control.budget;
+    }
+    return {control, effort, levels, off, offSupported: !!off && isEncodableOff(protocol, off), projection};
+}
+
+function levelOfRawEffort(raw: unknown): ReasoningLevelId | null {
+    if (typeof raw !== 'string') return null;
+    const id = raw.trim().toLowerCase();
+    return isReasoningLevel(id) && id !== 'none' ? id : null;
+}
+
+function levelAllowedByV2(res: V2ControlResolution, level: string, familyLevels: readonly string[]): boolean {
+    if (res.effort === 'unsupported') return false;
+    if (res.levels) return res.levels.includes(level);
+    if (res.effort === 'supported') return familyLevels.includes(level);
+    return true; // 未知：保留原有手动配置入口，不自动指定档位
+}
+
+function openAiNativeMenu(rawEffort: unknown): ThinkingControlMenu {
+    const options: [string, string][] = [['auto', '不设'], ...OPENAI_REASONING_LEVELS.map((id): [string, string] => [id, openaiReasoningLabel(id)])];
+    const explicitAuto = isExplicitAutoReasoning(rawEffort);
+    const value = explicitAuto ? 'auto' : (isOpenAIReasoningLevel(rawEffort) ? String(rawEffort).trim().toLowerCase() : 'auto');
+    const label = value === 'auto' ? '不设' : openaiReasoningLabel(value);
+    return {options, value, label, tone: value === 'auto' ? 'auto' : openaiReasoningTone(value)};
+}
+
+function customReasoningMenu(entry: Partial<AIAppModelEntry> | null | undefined, rawEffort: unknown): ThinkingControlMenu {
+    const parsed = parseReasoningCustom(entry && entry.reasoningCustom);
+    const levels = parsed.error ? [] : parsed.levels;
+    const options: [string, string][] = [['auto', '自动'], ...levels.map((level): [string, string] => [level.id, level.label])];
+    const explicitAuto = isExplicitAutoReasoning(rawEffort);
+    const hit = explicitAuto ? null : (levels.find((level) => level.id === rawEffort) || null);
+    const value = hit ? hit.id : 'auto';
+    const label = hit ? hit.label : '自动';
+    let tone = 'auto';
+    if (hit) {
+        const builtinTone = reasoningLevelTone(hit.id);
+        if (builtinTone !== 'auto') {
+            tone = builtinTone;
+        } else if (levels.length === 1) {
+            tone = 'mid';
+        } else {
+            const index = levels.indexOf(hit);
+            const tones = ['low', 'mid', 'high', 'max'];
+            tone = tones[Math.min(tones.length - 1, Math.round(index * (tones.length - 1) / (levels.length - 1)))];
+        }
+    }
+    return {options, value, label, tone};
+}
+
+export type ThinkingControlMenu = {
+    options: string[][];
+    value: string;
+    label: string;
+    tone: string;
+    unavailable?: boolean;
+};
+
+export type ThinkingControlDecision = {
+    projection: CatalogControlProjection;
+    request: {
+        thinking: boolean;
+        reasoningEffort: string;
+        reasoningBody: Record<string, unknown>;
+        catalogOffRequested: boolean;
+    };
+    menu: ThinkingControlMenu;
+};
+
+export type ThinkingDecisionInput = {
+    provider: 'openai' | 'responses' | 'anthropic';
+    mode: ReasoningMode;
+    rawEffort?: unknown;
+    model?: string;
+    entry?: Partial<AIAppModelEntry> | null;
+    source: CatalogV2Source;
+};
+
+// 菜单档位与 configForModel 的同一个纯决策函数（v2）：能力投影 + 当前选择 → 请求字段与菜单呈现。
+export function decideCatalogV2Thinking(input: ThinkingDecisionInput): ThinkingControlDecision {
+    const {provider, mode, source, entry} = input;
+    const model = String(input.model || (entry && entry.model) || '');
+    const resolution = resolveCatalogV2Control(source, provider, model);
+    const rawEffort = input.rawEffort;
+    const intent = normalizeThinkingIntent(entry && entry.thinkingIntent);
+
+    if (provider === 'anthropic') {
+        const entryThinking = !!(entry && entry.thinking === true);
+        const unsupported = !!(resolution.control && resolution.control.thinking === false);
+        let on = entryThinking;
+        if (intent === 'on') on = true;
+        else if (intent === 'off' || intent === 'auto') on = false;
+        if (unsupported) on = false;
+        const wantedOn = intent === 'on' || (intent === '' && entryThinking);
+        const unavailable = unsupported && wantedOn;
+        const options: [string, string][] = unsupported
+            ? [['off', '关']]
+            : [['off', '关'], ['low', '低'], ['medium', '中'], ['high', '高']];
+        let value: 'off' | 'low' | 'medium' | 'high' = 'off';
+        if (on) {
+            const budget = Number(entry && entry.thinkingBudget) || 8000;
+            value = budget <= 2048 ? 'low' : (budget <= 10000 ? 'medium' : 'high');
+        }
+        const label = unavailable ? '当前不可用，本次自动' : (value === 'off' ? '关' : reasoningLevelLabel(value));
+        return {
+            projection: resolution.projection,
+            request: {
+                thinking: on,
+                reasoningEffort: '',
+                reasoningBody: {},
+                catalogOffRequested: !on && resolution.offSupported,
+            },
+            menu: {options, value, label, tone: reasoningLevelTone(value), ...(unavailable ? {unavailable: true} : {})},
+        };
+    }
+
+    if (mode === 'openai') {
+        const explicitAuto = isExplicitAutoReasoning(rawEffort);
+        const effort = explicitAuto ? '' : (isOpenAIReasoningLevel(rawEffort) ? String(rawEffort).trim().toLowerCase() : '');
+        const thinking = !!(entry && entry.thinking === true) || (!!effort && effort !== 'none');
+        return {
+            projection: resolution.projection,
+            request: {thinking, reasoningEffort: effort, reasoningBody: {}, catalogOffRequested: false},
+            menu: openAiNativeMenu(rawEffort),
+        };
+    }
+
+    if (mode === 'custom') {
+        const parsed = parseReasoningCustom(entry && entry.reasoningCustom);
+        let body: Record<string, unknown> = {};
+        const explicitAuto = isExplicitAutoReasoning(rawEffort);
+        if (!parsed.error && !explicitAuto) {
+            const target = String(rawEffort == null ? '' : rawEffort).trim();
+            const hit = target ? (parsed.levels.find((level) => level.id === target) || null) : null;
+            if (hit && hit.body) body = {...hit.body};
+        }
+        const thinking = !!(entry && entry.thinking === true) || Object.keys(body).length > 0;
+        return {
+            projection: resolution.projection,
+            request: {thinking, reasoningEffort: '', reasoningBody: body, catalogOffRequested: false},
+            menu: customReasoningMenu(entry, rawEffort),
+        };
+    }
+
+    // 默认模式：档位与「关」都由能力投影决定，自动不注入参数。
+    const familyLevels = reasoningLevelsForModel(model, null).filter((id) => id !== 'none');
+    const level = levelOfRawEffort(rawEffort);
+    const rawNone = typeof rawEffort === 'string' && rawEffort.trim().toLowerCase() === 'none';
+    // §3.1：读旧独立开关时按旧 UI 的实际开关语义映射（旧开关关 = thinking:false），
+    // 只有开关的模型（无档位声明）沿用旧字段；显式新选择（thinkingIntent / 档位 / auto 哨兵）
+    // 优先；字段缺失（非布尔）与原来无开关的模型都视为自动。
+    // 注意：生产路径的条目都经 normalizeModelEntry 归一化，thinking 恒为布尔（缺省 false），
+    // 「字段缺失」只出现在未归一化的手造条目里；纯开关模型归一化后默认即判为「关」，
+    // 有档位声明的模型（effort 数组 / effort=true）不读该字段，仍为自动。
+    const legacySwitchOff = intent === '' && !rawNone && !level && !isExplicitAutoReasoning(rawEffort)
+        && !!entry && entry.thinking === false
+        && !(resolution.control && (resolution.control.effort === true || Array.isArray(resolution.control.effort)))
+        && resolution.offSupported;
+
+    let value = 'auto';
+    let unavailable = false;
+    if (intent === 'off') {
+        if (resolution.offSupported) value = 'none';
+        else unavailable = true;
+    } else if (intent === 'auto') {
+        value = 'auto';
+    } else if (intent === 'on') {
+        if (level && levelAllowedByV2(resolution, level, familyLevels)) value = level;
+        else if (level) unavailable = true;
+    } else if (rawNone) {
+        if (resolution.offSupported) value = 'none';
+        else unavailable = true;
+    } else if (legacySwitchOff) {
+        value = 'none';
+    } else if (level) {
+        if (levelAllowedByV2(resolution, level, familyLevels)) value = level;
+        else unavailable = true;
+    }
+
+    const listedLevels: readonly string[] = resolution.effort === 'unsupported'
+        ? [] : (resolution.levels || familyLevels);
+    const options: [string, string][] = [['auto', '自动']];
+    if (resolution.offSupported) options.push(['none', '关']);
+    for (const id of listedLevels) {
+        if (id === 'none' || options.some(([option]) => option === id)) continue;
+        options.push([id, reasoningLevelLabel(id)]);
+    }
+    if (intent === '' && resolution.effort === 'unknown' && !resolution.levels && level
+        && !options.some(([option]) => option === level)) {
+        options.push([level, reasoningLevelLabel(level)]);
+    }
+    const label = unavailable ? '当前不可用，本次自动'
+        : value === 'auto' ? '自动'
+            : value === 'none' ? '关' : reasoningLevelLabel(value);
+    const menu: ThinkingControlMenu = {
+        options,
+        value,
+        label,
+        tone: reasoningLevelTone(value),
+        ...(unavailable ? {unavailable: true} : {}),
+    };
+
+    let reasoningEffort = '';
+    let thinking = false;
+    let catalogOffRequested = false;
+    if (intent === 'off') {
+        catalogOffRequested = resolution.offSupported;
+    } else if (intent === 'auto') {
+        // 自动：不注入任何思考参数
+    } else if (intent === 'on') {
+        if (level && levelAllowedByV2(resolution, level, familyLevels)) {
+            reasoningEffort = reasoningWireForLevel(level, model);
+            thinking = true;
+        }
+    } else if (rawNone || legacySwitchOff) {
+        catalogOffRequested = resolution.offSupported;
+    } else if (level && levelAllowedByV2(resolution, level, familyLevels)) {
+        reasoningEffort = reasoningWireForLevel(level, model);
+        thinking = true;
+    }
+
+    return {
+        projection: resolution.projection,
+        request: {thinking, reasoningEffort, reasoningBody: {}, catalogOffRequested},
+        menu,
+    };
+}
+
+// 目标配置的投影与请求本身一致（协议 / 模型 / 版本）：预测两路发送前共用校验。
+export function catalogProjectionConsistentWithConfig(cfg: {provider?: unknown; model?: unknown; catalogControl?: unknown} | null | undefined): boolean {
+    if (!cfg || typeof cfg !== 'object') return false;
+    const cc = cfg.catalogControl;
+    if (cc == null) return true; // v1 请求没有投影
+    if (typeof cc !== 'object' || Array.isArray(cc)) return false;
+    const control = cc as Record<string, unknown>;
+    if (Number(control.version) !== 2) return false;
+    const protocol = typeof control.protocol === 'string' ? control.protocol.trim().toLowerCase() : '';
+    if (protocol !== 'openai' && protocol !== 'responses' && protocol !== 'anthropic') return false;
+    if (protocol !== catalogProtocolOfProvider(cfg.provider)) return false;
+    const model = typeof cfg.model === 'string' ? cfg.model : '';
+    if (!model) return false;
+    return typeof control.model === 'string' && control.model === model;
+}
+
+/**
+ * 消费方要清空思考参数（如自动标题覆盖 thinking=false / reasoningEffort='none'）时，
+ * 同步清掉显式关闭意图位：否则 Go v2 主请求仍按 CatalogOffRequested 再写一次关闭编码，
+ * 与调用方自己指定的字段冲突。返回新对象，不改原配置。
+ */
+export function withoutCatalogOffRequested<T extends object>(cfg: T): T {
+    if (!cfg || (cfg as {catalogOffRequested?: boolean}).catalogOffRequested !== true) return cfg;
+    return {...cfg, catalogOffRequested: false};
+}
+
+export type AuxiliaryThinkingOverrides = {
+    thinking: boolean;
+    reasoningEffort: string;
+    /** 仅 v2 结果带：显式关闭意图位（主轮 Go 按 CatalogControl.off 编码关闭）。 */
+    catalogOffRequested?: boolean;
+};
+
+/**
+ * 辅助任务（自动标题 / 云分类器）强制压低思考的字段覆盖（纯函数，不改入参）：
+ *   - v1（无 catalogControl）：保持旧行为，只返回调用方约定的 `thinking:false` + v1Effort
+ *     （标题传 'none'、分类器传 ''）。
+ *   - v2：显式关闭只认 `catalogOffRequested + CatalogControl.off` 编码，不再由 Thinking=false 推断：
+ *       · 投影声明可关（off 非 forbidden/空且当前协议有编码）→ 只关（thinking:false / effort:'' /
+ *         catalogOffRequested:true），不带非法 reasoning_effort；
+ *       · 不可关但 levels 已知非空 → 取最低档（thinking:true / reasoningEffort=levels[0]）；
+ *       · unknown / 无 levels → 不发思考字段（thinking:false / reasoningEffort:''）。
+ */
+export function auxiliaryForcedOffRequest(
+    cfg: {provider?: unknown; model?: unknown; catalogControl?: CatalogControlProjection | null} | null | undefined,
+    v1Effort = '',
+): AuxiliaryThinkingOverrides {
+    const control = cfg && cfg.catalogControl;
+    if (!control) return {thinking: false, reasoningEffort: v1Effort};
+    const rawProtocol = typeof control.protocol === 'string' ? control.protocol.trim().toLowerCase() : '';
+    const protocol = rawProtocol === 'anthropic' || rawProtocol === 'responses' || rawProtocol === 'openai'
+        ? rawProtocol : catalogProtocolOfProvider(cfg && cfg.provider);
+    const off = typeof control.off === 'string' ? control.off.trim() : '';
+    const closable = !!off && off !== 'forbidden' && isEncodableOff(protocol, off);
+    if (closable) return {thinking: false, reasoningEffort: '', catalogOffRequested: true};
+    const levels = normalizeReasoningLevels(control.levels).filter((id) => id !== 'none');
+    if (levels.length) return {thinking: true, reasoningEffort: levels[0], catalogOffRequested: false};
+    return {thinking: false, reasoningEffort: '', catalogOffRequested: false};
+}
+
+export function reasoningLevelInfo(account: {provider?: string; catalogPlatform?: string} | null | undefined, entry: {model?: string; reasoningMode?: string; reasoningEffort?: string; reasoningCustom?: string; thinking?: boolean; thinkingBudget?: number; thinkingIntent?: ThinkingControlIntent} | null | undefined, catalogHit?: CatalogLookup): ThinkingControlMenu {
     const anthropic = !!(account && account.provider === 'anthropic');
     const model = entry && entry.model;
+    if (isCatalogV2Source(catalogHit)) {
+        const decision = decideCatalogV2Thinking({
+            provider: catalogProtocolOfProvider(account && account.provider),
+            mode: normalizeReasoningMode(entry && entry.reasoningMode),
+            rawEffort: entry && entry.reasoningEffort,
+            model: model ? String(model) : '',
+            entry,
+            source: catalogHit,
+        });
+        return decision.menu;
+    }
     if (anthropic) {
         const options = [['off', '关'], ['low', '低'], ['medium', '中'], ['high', '高']];
         let value: 'off' | 'low' | 'medium' | 'high';
@@ -418,10 +839,70 @@ export function reasoningLevelInfo(account: {provider?: string} | null | undefin
 
 // 组装发请求用的 AIConfig：连接类字段取账号，模型类字段取条目。
 // idleTimeoutSec 为全局「响应空闲超时」（秒），缺省 300；Go 侧会再钳到 [30, 3600]。
-export function configForModel(account: Partial<AIAppProfile> | null | undefined, entry: Partial<AIAppModelEntry> | null | undefined, idleTimeoutSec?: number | string, catalogHit?: ReasoningCatalogHit) {
+export type ModelRequestConfig = {
+    provider: string;
+    baseURL: string;
+    apiKey: string;
+    model: string;
+    temperature: number;
+    maxTokens: number | undefined;
+    proxy: string;
+    extraHeaders: Record<string, unknown>;
+    fullUrl: boolean;
+    extraBody: Record<string, unknown>;
+    thinking: boolean;
+    thinkingBudget: number | undefined;
+    reasoningEffort: string;
+    reasoningBody: Record<string, unknown>;
+    thinkingOff?: Record<string, unknown>;
+    reasoningLevels?: string[];
+    catalogControl?: CatalogControlProjection;
+    catalogOffRequested?: boolean;
+    rpmLimit: number;
+    accountId: string;
+    idleTimeoutSec: number;
+};
+
+export function configForModel(account: Partial<AIAppProfile> | null | undefined, entry: Partial<AIAppModelEntry> | null | undefined, idleTimeoutSec?: number | string, catalogHit?: CatalogLookup): ModelRequestConfig {
     const provider = account?.provider === 'anthropic' || account?.provider === 'responses' ? account.provider : 'openai';
     const mode = entry ? normalizeReasoningMode(entry.reasoningMode) : 'default';
     const rawEffort = entry ? entry.reasoningEffort : '';
+    if (isCatalogV2Source(catalogHit)) {
+        // v2 请求：能力投影随请求下发（未命中也要传 effort=unknown 的对象）；默认模式不再传
+        // v1 的 ThinkingOff / ReasoningLevels（none 不混进档位表），显式关走独立 catalogOffRequested。
+        const decision = decideCatalogV2Thinking({
+            provider: catalogProtocolOfProvider(provider),
+            mode,
+            rawEffort,
+            model: entry ? String(entry.model || '') : '',
+            entry,
+            source: catalogHit,
+        });
+        return {
+            provider,
+            baseURL: account ? String(account.baseURL || '') : '',
+            apiKey: account ? String(account.apiKey || '') : '',
+            model: entry ? String(entry.model || '') : '',
+            temperature: account ? Number(account.temperature) || 0 : 0,
+            maxTokens: entry ? entry.outputWindow : 4096,
+            proxy: account ? String(account.proxy || '') : '',
+            extraHeaders: (account && account.extraHeaders && typeof account.extraHeaders === 'object')
+                ? account.extraHeaders : {},
+            fullUrl: account ? account.fullUrl === true : false,
+            extraBody: (account && account.extraBody && typeof account.extraBody === 'object' && !Array.isArray(account.extraBody))
+                ? account.extraBody : {},
+            thinking: decision.request.thinking,
+            thinkingBudget: entry ? entry.thinkingBudget : 8000,
+            reasoningEffort: decision.request.reasoningEffort,
+            reasoningBody: decision.request.reasoningBody,
+            catalogControl: decision.projection,
+            catalogOffRequested: decision.request.catalogOffRequested,
+            rpmLimit: entry ? (Number(entry.rpm) || 0) : 0,
+            accountId: account && account.groupId ? String(account.id || '') : '',
+            idleTimeoutSec: Number.isFinite(Number(idleTimeoutSec)) && Number(idleTimeoutSec) > 0
+                ? Number(idleTimeoutSec) : IDLE_TIMEOUT_DEFAULT_SEC,
+        };
+    }
     const explicitAuto = isExplicitAutoReasoning(rawEffort);
     // 混合模型的「关」：OpenAI 格式不发 reasoning_effort（档位表不含 none），
     // 改由配置表声明的独立开关字段（thinkingOffParam）关闭；Responses 格式用 reasoning.effort=none。
@@ -452,29 +933,42 @@ export function configForModel(account: Partial<AIAppProfile> | null | undefined
     }
     // 思考开关：Anthropic 沿用条目里的扩展思考；OpenAI 兼容由配置表 thinkingToggle 决定是否发厂商方言关闭参数。
     // Thinking=true 表示「本轮要思考/不要注入关闭参数」，Go 侧只在 Thinking=false 时合并 thinkingOff。
-    const toggleMode = thinkingToggleMode(provider, catalogHit);
     const forcedThinking = provider === 'openai' && !!(catalogHit && catalogHit.thinkingToggle === false);
+    // 模型配置表的可用推理档位（由低到高；含 none = 允许关思考）：随请求下发，预测请求据此
+    // 决定关思考还是压到最低档（Go 侧 predictEffort）；未命中配置表 = 未知（不写字段）。
+    let catalogLevels = catalogHit && catalogHit.reasoningLevels ? normalizeReasoningLevels(catalogHit.reasoningLevels) : [];
+    // 配置表声明「可关思考」时给出关闭片段，**始终**随请求下发（不只本轮选「关」时）：
+    // 预测请求（Go predict.go）靠它判断该模型能不能关、按这个片段关；Go 主轮只在
+    // Thinking=false 时合并它（http.go aiBuildOpenAIBody / aiBuildAnthropicBody），
+    // 所以选了思考档位的主轮请求不受影响。
+    //  - OpenAI 兼容：thinkingToggle === true（明确可关）且档位表没有 effort=none 通道；
+    //    有 none 的模型走 reasoning_effort=none，不再叠方言片段；
+    //  - Responses：关闭只认 reasoning.effort=none，见下方给档位表补 none；
+    //  - Anthropic：只认配置表显式 thinkingOffParam（官方 Claude 省略即关，不发片段）。
+    const offBody = (() => {
+        if (!catalogHit || provider === 'responses') return null;
+        if (provider === 'anthropic') return catalogHit.thinkingOffParam ? thinkingOffBodyFor(catalogHit) : null;
+        if (catalogHit.thinkingToggle !== true) return null;
+        if (catalogLevels.includes('none')) return null;
+        return thinkingOffBodyFor(catalogHit);
+    })();
+    // Responses 协议没有 thinking 方言字段，关思考的唯一表达是 reasoning.effort=none：
+    // 配置表明确可关（thinkingToggle === true）而档位表不含 none 时补上 none，预测走关思考。
+    if (provider === 'responses' && catalogHit && catalogHit.thinkingToggle === true
+        && catalogLevels.length > 0 && !catalogLevels.includes('none')) {
+        catalogLevels = ['none', ...catalogLevels];
+    }
     let thinking = provider === 'anthropic' && !!entry && entry.thinking === true;
-    let thinkingOff: Record<string, unknown> | null = null;
+    const thinkingOff: Record<string, unknown> | null = offBody;
     if (provider !== 'anthropic') {
         if (separateSwitch) {
             thinking = !separateOff;
-            // Responses 的关闭由 reasoning.effort=none 表达，不需要方言片段。
-            if (separateOff && provider === 'openai') thinkingOff = thinkingOffBodyFor(catalogHit);
         } else {
             const effortOn = !!reasoningEffort && reasoningEffort !== 'none';
             const bodyOn = Object.keys(reasoningBody).length > 0;
             thinking = !!(entry && entry.thinking === true) || forcedThinking || (!!catalogHit && (effortOn || bodyOn));
-            if (!thinking && toggleMode === 'toggle') thinkingOff = thinkingOffBodyFor(catalogHit);
         }
-    } else if (!thinking && catalogHit && catalogHit.thinkingOffParam) {
-        // 默认开启思考的厂商（如 DeepSeek 的 Anthropic 兼容端点）必须显式下发关闭片段，
-        // 不能只靠省略 thinking 字段；是否下发由配置表 thinkingOffParam 决定。
-        thinkingOff = thinkingOffBodyFor(catalogHit);
     }
-    // 模型配置表的可用推理档位（由低到高；含 none = 允许关思考）：随请求下发，预测请求据此
-    // 决定关思考还是压到最低档（Go 侧 predictEffort）；未命中配置表 = 未知（不写字段）。
-    const catalogLevels = catalogHit && catalogHit.reasoningLevels ? normalizeReasoningLevels(catalogHit.reasoningLevels) : [];
     return {
         provider,
         baseURL: account ? String(account.baseURL || '') : '',
@@ -495,8 +989,10 @@ export function configForModel(account: Partial<AIAppProfile> | null | undefined
         reasoningEffort,
         // 自定义 JSON 选中档位的请求体补丁（Go 侧合并进请求体；空对象 = 不发）
         reasoningBody,
-        // 模型配置表给出的关闭思考方言片段（仅 Thinking=false 时由 Go 侧合并；空 = 不发）
+        // 模型配置表给出的关闭思考方言片段（主轮只在 Thinking=false 时由 Go 侧合并；
+        // 预测请求无论本轮思考与否都按它关思考——是否可关写在模型配置里，空 = 配置表未声明可关）
         ...(thinkingOff ? {thinkingOff} : {}),
+        // 档位表（Responses 可关时已补 none）：预测据此走 reasoning_effort=none / 最低档
         ...(catalogLevels.length ? {reasoningLevels: catalogLevels} : {}),
         // 限流阈值随请求下发到 Go 侧（Config.RPMLimit），0 = 不限
         rpmLimit: entry ? (Number(entry.rpm) || 0) : 0,

@@ -11,13 +11,20 @@ import {createAIPermissionSettings} from '../security/ai-permission-settings.ts'
 import type {PermissionSettingsSessionReader} from '../security/ai-permission-settings.ts';
 import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.ts';
 import {createAIPreferenceSettings} from '../../core/ai-settings/preference-pane.ts';
+import {inheritHelperTaskModels, normalizeHelperTaskModels} from '../../core/ai-settings/helper-models.ts';
+import {ensureHelperModelControls} from '../../core/ai-settings/helper-model-controls.ts';
 import {relativeTime} from '../../core/humanize.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {isComposingKey} from '../../core/keymap.ts';
-import {createButton, createMultiSelect, createNumber, createSwitch, refreshKeyPairRecorder, setSelectOptions} from '../../core/ui/public.ts';
+// 程序化改写原生 select 的值后同步自绘下拉触发器显示（refreshSelect 走批准入口 core/ui/public.ts）
+import {createButton, createMultiSelect, createNumber, createSelect, createSwitch, refreshKeyPairRecorder, refreshSelect, setSelectOptions} from '../../core/ui/public.ts';
+import {
+    createEffortControl, createPullModelsButton, mountKeyCopyButton,
+} from '../../core/ai-settings/account-editor-view.ts';
 import {createAISettingsIO} from './ai-settings-io.ts';
 import {normalizePasteMode} from '../chat/ai-paste.ts';
-import {installChatDisplayBindings} from './ai-chat-display-bindings.ts';
+import {CHAT_VISUAL_MODE_OPTIONS, installChatDisplayBindings} from './ai-chat-display-bindings.ts';
+import {normalizeChatVisualMode} from '../../core/ai-settings/chat-visual-mode.ts';
 import {clampBudgetKb} from '../core/ai-project-docs.ts';
 import {createAIPersonalizationSettings} from '../core/ai-personalization-ui.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
@@ -28,7 +35,7 @@ import {
 import {
     CONTEXT_WINDOW_MAX, CONTEXT_WINDOW_MIN, OUTPUT_WINDOW_MAX, OUTPUT_WINDOW_MIN,
     accountModelsOf, configForModel, formatTokenAmount, modelEntryOf, modelRefLabel, reasoningLevelInfo,
-    resolveModelRef, resolveModelRefTarget, subAgentModelChoicesFrom, thinkingToggleMode, windowValue,
+    resolveModelRef, resolveModelRefTarget, subAgentModelChoicesFrom, windowValue,
 } from '../core/ai-config-model.ts';
 import {fillModelSelect} from '../core/ai-model-options.ts';
 import {
@@ -44,6 +51,10 @@ import {
 } from '../tools/ai-tool-schedule.ts';
 import type {ToolParallelTier} from '../tools/ai-tool-schedule.ts';
 import {canAutoFill} from '../core/model-catalog.ts';
+import {
+    applyCatalogFill, autoFillEntryForAccount, catalogFillDiffs, catalogFillSummary, catalogHintFor,
+    catalogLookupFor, catalogPlatformChoices, planCatalogFill, thinkingControlView,
+} from './ai-catalog-context.ts';
 import {
     normalizeReasoningEffortForMode, normalizeReasoningMode, parseReasoningCustom,
 } from '../../core/reasoning/levels.ts';
@@ -299,6 +310,12 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const el = ctx.el;
     const panel = ctx.panel;
     const opt = ctx.opt;
+    // 逐个配置开关与三个任务下拉由公共工厂挂载（index.html 只留槽位），control 回填 opt 供回填/绑定复用
+    const helperControls = ensureHelperModelControls();
+    if (helperControls.perTask) opt.helperPerTask = helperControls.perTask;
+    if (helperControls.title) opt.helperModelTitle = helperControls.title;
+    if (helperControls.summary) opt.helperModelSummary = helperControls.summary;
+    if (helperControls.suggest) opt.helperModelSuggest = helperControls.suggest;
     const settings = ctx.settings;
     // 主开关决定是否渲染围栏。三个子开关独立决定是否允许主回答提供交互。
     const dynamicControls = [
@@ -324,6 +341,24 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         row.append(label,control);
         afterRow.after(row);
         afterRow = row;
+    }
+    // 新聊天默认配图（较多 / 适中 / 较少 / 禁用）：接在三个卡片开关之后。用下拉而不是开关——四档不是
+    // 开 / 关能表达的。只影响之后新建的聊天；已有聊天在权限菜单的「聊天配图」里单独调整。
+    let chatVisualSelect: ReturnType<typeof createSelect> | null = null;
+    if (afterRow && !opt.chatVisualMode) {
+        // 初值在创建时给足：下拉的触发器是在挂载时读一次选中值，之后再改要靠 enhanceSelect 同步（见下方回填处）
+        chatVisualSelect = createSelect({id: 'ai-opt-chat-visual-mode', options: CHAT_VISUAL_MODE_OPTIONS,
+            value: normalizeChatVisualMode(settings.aiChatVisualMode), attrs: {'aria-label': '新聊天默认配图'}});
+        const row = document.createElement('div'), label = document.createElement('div');
+        const heading = document.createElement('div'), help = document.createElement('div');
+        row.className = 'set-row';
+        label.className = 'set-main';
+        heading.className = 'set-title'; heading.textContent = '新聊天默认配图';
+        help.className = 'set-desc'; help.textContent = '新聊天里 AI 多主动配图；禁用后不画图，回答里的图按代码显示';
+        label.append(heading, help);
+        row.append(label, chatVisualSelect.element);
+        afterRow.after(row);
+        opt.chatVisualMode = chatVisualSelect.control;
     }
     // 面板显示方式（停靠/全屏/独立悬浮窗）：状态真源在 ai-panel 的 setMode，这里只接线
     const setMode = ctx.setMode;
@@ -517,10 +552,142 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         }
     }
 
+    let editorFormDisabled = false;
+    let editorExtrasBound = false;
+    let editorKeyCopy: {sync: () => void} | null = null;
+    let editorEffortCtl: ReturnType<typeof createEffortControl> | null = null;
+    let editorAcctModelsBtn: HTMLButtonElement | null = null;
+    let appDirCache = '';
+
+    function toggleEditorNode(node: HTMLElement | null, shown: boolean) {
+        if (!node) return;
+        node.hidden = !shown;
+        node.classList.toggle('hidden', !shown);
+    }
+
+    // 账号「模型平台」下拉（模型目录 v2 的 catalogPlatform，可空串 = 通用）。
+    // index.html 的静态模板不在本批改动面，这里在模型编辑器「接口协议」字段后动态挂一份
+    // （与独立设置窗共用同款 #dlg-model-editor 模板）。只列当前表提供的键 + 通用；
+    // 旧值不在表内时保留原值并提示，不静默清空。
+    let catalogPlatformSelect: ReturnType<typeof createSelect> | null = null;
+    let catalogPlatformHint: HTMLElement | null = null;
+
+    function ensureCatalogPlatformField(): boolean {
+        if (catalogPlatformSelect) return true;
+        const provider = (opt.provider || null) as HTMLSelectElement | null;
+        if (!provider || typeof document === 'undefined') return false;
+        const field = document.createElement('div');
+        field.className = 'me-field';
+        field.id = 'ai-opt-catalog-platform-field';
+        const labelRow = document.createElement('div');
+        labelRow.className = 'me-f-label';
+        const label = document.createElement('label');
+        label.className = 'mcfg-label';
+        label.setAttribute('for', 'ai-opt-catalog-platform');
+        label.textContent = '模型平台';
+        const hint = document.createElement('span');
+        hint.className = 'me-f-hint';
+        hint.id = 'ai-opt-catalog-platform-hint';
+        labelRow.append(label, hint);
+        const select = createSelect({
+            id: 'ai-opt-catalog-platform',
+            title: '模型平台',
+            className: 'mcfg-select',
+            options: [{value: '', label: '通用（按模型 ID 匹配）'}],
+        });
+        select.control.addEventListener('change', () => {
+            const profile = activeProfile();
+            if (!profile) return;
+            profile.catalogPlatform = String(select.control.value || '').trim();
+            saveAIConfig();
+            // 平台变化会改变 v2 解析结果：提示与控件一起刷新
+            refreshCatalogPlatformField(profile);
+            refreshThinkingVisibility();
+            refreshThinkingHint();
+            renderCatalogNote();
+            modelMod.renderModelEntries();
+            ctx.ui.renderModelChip();
+        });
+        field.append(labelRow, select.element);
+        const anchor = typeof provider.closest === 'function' ? provider.closest('.me-field') : null;
+        if (anchor && anchor.parentElement) anchor.after(field);
+        else if (provider.parentElement) provider.parentElement.insertBefore(field, provider);
+        catalogPlatformSelect = select;
+        catalogPlatformHint = hint;
+        if (typeof enhanceSelect === 'function') enhanceSelect(select.control);
+        return true;
+    }
+
+    function refreshCatalogPlatformField(profile: AISettingsProfile | null) {
+        if (!catalogPlatformSelect) return;
+        const choices = catalogPlatformChoices(modelCatalog, profile ? profile.catalogPlatform : '');
+        catalogPlatformSelect.setOptions(choices.options.map((item) => ({value: item.value, label: item.label})), choices.value);
+        // 程序化改写值后同步自绘下拉触发器显示（createSelect 的值真源是原生 select）
+        if (typeof enhanceSelect === 'function') enhanceSelect(catalogPlatformSelect.control);
+        if (catalogPlatformHint) {
+            catalogPlatformHint.textContent = choices.missing && profile ? '当前值不在配置表内，已保留原值' : '';
+        }
+    }
+
+    function ensureEditorExtras() {
+        ensureCatalogPlatformField();
+        editorEffortCtl = editorEffortCtl || createEffortControl({
+            select: opt.reasoning || null,
+            segHost: document.getElementById('ai-opt-effort-seg-host'),
+            selectWrap: document.getElementById('ai-opt-reasoning-select-wrap'),
+        });
+        if (editorExtrasBound) return;
+        editorExtrasBound = true;
+        editorKeyCopy = mountKeyCopyButton(
+            document.getElementById('ai-key-copy-host'),
+            opt.apiKey || null,
+            (message, isError) => setSettingsStatus(message, isError ? 'error' : 'ok'),
+            typeof backend.CopyText === 'function' ? async (text: string) => { await backend.CopyText(text); } : undefined,
+        );
+        const acctModelsHost = document.getElementById('ai-opt-models-acct-host');
+        if (acctModelsHost) {
+            editorAcctModelsBtn = createPullModelsButton('拉取模型列表', () => { void pullModelsForEditor(editorAcctModelsBtn); });
+            editorAcctModelsBtn.id = 'ai-opt-models-acct';
+            acctModelsHost.replaceChildren(editorAcctModelsBtn);
+        }
+        const dirHost = document.getElementById('ai-dir-open-host');
+        if (dirHost) {
+            const dirBtn = createButton({
+                label: '应用数据目录', icon: 'folder', iconSize: 14, className: 'dlg-btn me-dir-btn',
+                tip: '在文件资源管理器中打开应用数据目录',
+                onClick: () => {
+                    void (async () => {
+                        try {
+                            if (!appDirCache && typeof backend.AIAppDir === 'function') appDirCache = String(await backend.AIAppDir() || '');
+                            if (appDirCache && typeof backend.ShowInFolder === 'function') await backend.ShowInFolder(appDirCache);
+                            else setSettingsStatus('未获取到应用数据目录', 'error');
+                        } catch (e) {
+                            setSettingsStatus('打开目录失败：' + (((e as Error)?.message) || e), 'error');
+                        }
+                    })();
+                },
+            });
+            dirHost.replaceChildren(dirBtn);
+            if (typeof backend.AIAppDir === 'function') {
+                Promise.resolve(backend.AIAppDir()).then((dir: any) => {
+                    if (dir) {
+                        appDirCache = String(dir);
+                        dirBtn.dataset.tip = appDirCache;
+                        if (opt.dir) opt.dir.textContent = '应用数据目录：' + appDirCache;
+                    }
+                }).catch(() => {});
+            }
+        }
+    }
+
     function settingsFormDisabled(disabled: any) {
+        editorFormDisabled = !!disabled;
         for (const node of [opt.name, opt.provider, opt.baseURL, opt.fullUrl, opt.apiKey, opt.model, opt.temp, opt.maxTokens, opt.rpm, opt.reasoningMode, opt.reasoning, opt.reasoningCustom, opt.thinking, opt.budget, opt.contextWindow, opt.proxy, opt.proxyURL, opt.headers, opt.extraBody, opt.test, opt.models, opt.entryAdd]) {
             if (node) node.disabled = !!disabled;
         }
+        editorEffortCtl?.setDisabled(editorFormDisabled);
+        if (catalogPlatformSelect) catalogPlatformSelect.control.disabled = !!disabled;
+        if (editorAcctModelsBtn) editorAcctModelsBtn.disabled = editorFormDisabled;
         if (opt.modalities) {
             for (const node of opt.modalities.querySelectorAll('input[data-modality]')) {
                 node.disabled = !!disabled;
@@ -534,15 +701,21 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     // 避免 HTML 里的静态列表与映射表漂移；映射后的非法档位也在这里被归一显示。
     function syncReasoningOptions(profile: any, entry: any) {
         if (!opt.reasoning) return;
-        const info = reasoningLevelInfo(profile, entry, entry ? modelCatalog.match(entry.model) : null);
+        // 账号 + 条目一起查（v2 开启时带协议与 catalogPlatform）；与主请求共用同一个纯决策
+        const info = reasoningLevelInfo(profile, entry, catalogLookupFor(modelCatalog, profile, entry));
         // 未设置 / 空串 = 自动；只有用户主动选档位才存对应 id（选「自动 / 不设」存 'auto'）。
-        const items = info.options.map(([value, label]: any) => [value, label]);
-        const sig = items.map(([value, label]: any) => value + '\u0000' + label).join('\u0001');
-        if (opt.reasoning.dataset.optionsSig !== sig) {
-            setSelectOptions(opt.reasoning, items.map(([value, label]: any) => ({value, label})));
-            opt.reasoning.dataset.optionsSig = sig;
+        const items = info.options.map(([value, label]: any) => ({value: String(value), label: String(label)}));
+        // 选中不再支持的旧档位：展示决策给出的提示（如「当前不可用，本次自动」），不改持久值
+        const unavailable = info.unavailable === true && !!info.label;
+        if (unavailable) {
+            const index = items.findIndex((item: any) => item.value === String(info.value));
+            if (index >= 0) items[index] = {value: items[index].value, label: String(info.label)};
         }
-        opt.reasoning.value = info.value;
+        const useSeg = editorEffortCtl
+            ? editorEffortCtl.sync(items, String(info.value), editorFormDisabled)
+            : false;
+        const meta = document.getElementById('ai-opt-effort-meta');
+        if (meta) meta.textContent = unavailable ? String(info.label) : (useSeg ? items.length + ' 档' : items.length + ' 档可选');
     }
 
     // 自定义 JSON 的实时提示：合法显示解析出的档位数，非法标红原因。
@@ -569,24 +742,13 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         const profile = activeProfile();
         const entry = modelMod.editorEntryOf(profile);
         const anthropic = !!profile && profile.provider === 'anthropic';
-        const model = entry && entry.model;
-        // 配置表只做「收窄」：明确写了不支持才藏，没写就沿用按协议判断的旧规则。
-        // 反过来说，表里写支持也不会让 Anthropic 账号冒出 reasoning_effort。
-        const reasoningSupport = modelCatalog.support(model, 'reasoningEffort');
-        const thinkingSupport = modelCatalog.support(model, 'thinking');
-        const hit = entry && entry.model ? modelCatalog.match(entry.model) : null;
-        const toggleMode = thinkingToggleMode(profile && profile.provider, hit);
-        // 非 Anthropic 里用厂商方言开关思考的模型（配置表 thinkingToggle 有值且不走 reasoning_effort）
-        // 由下方思考开关行控制，推理模式/强度两行不再出现，避免两套控件并存。
-        const reasoningVisible = !!profile && !anthropic && reasoningSupport !== false && toggleMode === 'hidden';
-        const thinkingVisible = anthropic ? thinkingSupport !== false : toggleMode !== 'hidden';
         const mode = normalizeReasoningMode(entry && entry.reasoningMode);
-        if (opt.thinkingGroup) opt.thinkingGroup.classList.toggle('hidden', !profile || !thinkingVisible);
-        if (opt.reasoningModeGroup) opt.reasoningModeGroup.classList.toggle('hidden', !reasoningVisible);
-        if (opt.reasoningGroup) opt.reasoningGroup.classList.toggle('hidden', !reasoningVisible);
-        if (opt.reasoningCustomGroup) {
-            opt.reasoningCustomGroup.classList.toggle('hidden', !reasoningVisible || mode !== 'custom');
-        }
+        // 账号协议 + catalogPlatform + 条目 control 统一决定控件（v2：§2.2 控制语义；v1：旧收窄规则）
+        const view = thinkingControlView(modelCatalog, profile, entry);
+        toggleEditorNode(opt.thinkingGroup, !!profile && view.thinkingVisible);
+        toggleEditorNode(opt.reasoningModeGroup, view.reasoningVisible);
+        toggleEditorNode(opt.reasoningGroup, view.reasoningVisible);
+        toggleEditorNode(opt.reasoningCustomGroup, view.reasoningVisible && mode === 'custom');
         if (opt.reasoningMode && entry) opt.reasoningMode.value = mode;
         if (opt.reasoningCustom && entry && document.activeElement !== opt.reasoningCustom) {
             const text = String(entry.reasoningCustom || '');
@@ -758,17 +920,18 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
 
 
 
-    // 编辑器里的命中提示：这些窗口/能力是不是配置表给的，以及一个「按表重填」的出口
+    // 编辑器里的命中提示：这些窗口/能力是不是配置表给的，以及一个「按表重填」的出口。
+    // 账号 + 条目一起查：v2 开启时跨平台同 ID 命中各自的条目。
     function renderCatalogNote() {
         if (!opt.catalogNote) return;
         const profile = activeProfile();
         const entry = modelMod.editorEntryOf(profile);
-        const hit = entry && entry.model ? modelCatalog.match(entry.model) : null;
+        const hit = catalogHintFor(modelCatalog, profile, entry);
         if (!hit) {
             opt.catalogNote.classList.add('hidden');
             return;
         }
-        const label = hit.label || hit.id;
+        const label = hit.label;
         const preview = hit.preview === true ? '（预发布，按同族型号预置）' : '';
         const summary = [
             hit.contextWindow ? '上下文 ' + formatTokenAmount(hit.contextWindow) : '',
@@ -801,14 +964,15 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     // 新家族 Claude（Opus 4.6 起 / 5.x）只接受自适应思考，传固定预算会 400：
     // 预算输入留着只会误导，禁用并换一句说明。判定来源是模型配置表的 thinkingBudget 标记。
     // 非 Anthropic 走配置表 thinkingToggle 的方言开关时，同一行改作普通「思考」开关（隐藏预算）。
+    // v2：提示改读账号上下文的 control（off=forbidden 强制思考、可关在档位菜单选「关」）。
     function refreshThinkingHint() {
         const profile = activeProfile();
         const entry = modelMod.editorEntryOf(profile);
-        const model = entry && entry.model;
         const anthropic = !!profile && profile.provider === 'anthropic';
-        const hit = model ? modelCatalog.match(model) : null;
-        const toggleMode = thinkingToggleMode(profile && profile.provider, hit);
-        const adaptive = modelCatalog.support(model, 'thinkingBudget') === false;
+        const mode = normalizeReasoningMode(entry && entry.reasoningMode);
+        const view = thinkingControlView(modelCatalog, profile, entry);
+        const toggleMode = view.toggleMode;
+        const adaptive = view.adaptive;
         for (const node of [opt.budgetNote, opt.budgetUnit]) {
             if (node) node.classList.toggle('hidden', !anthropic);
         }
@@ -819,7 +983,23 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         }
         if (opt.thinkingLabel) opt.thinkingLabel.textContent = anthropic ? '扩展思考' : '思考';
         if (opt.thinkingHint) {
-            if (!anthropic && toggleMode === 'forced') {
+            if (view.v2 && anthropic) {
+                opt.thinkingHint.textContent = view.thinkingUnsupported
+                    ? '该模型不支持扩展思考。'
+                    : (adaptive
+                        ? '该模型使用自适应思考（深度由服务端决定），思考预算不生效；开启后请求省略 temperature。'
+                        : '开启后请求省略 temperature，预算须小于最大输出，调整时会自动修正。');
+            } else if (view.v2) {
+                if (toggleMode === 'forced') {
+                    opt.thinkingHint.textContent = '该模型始终开启思考，无法关闭。';
+                } else if (mode === 'default') {
+                    opt.thinkingHint.textContent = view.offDeclared
+                        ? '可在「推理强度」选「关」显式关闭思考；自动不注入参数。'
+                        : '模型未声明关闭方式：自动不注入参数，选档位才发强度。';
+                } else {
+                    opt.thinkingHint.textContent = '';
+                }
+            } else if (!anthropic && toggleMode === 'forced') {
                 opt.thinkingHint.textContent = '该模型始终开启思考，无法关闭。';
             } else if (!anthropic && toggleMode === 'toggle') {
                 opt.thinkingHint.textContent = '关闭后按厂商协议下发关闭字段（thinking.type / enable_thinking）；开启后按服务商默认思考。';
@@ -830,23 +1010,45 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             }
         }
         if (opt.thinking) {
-            if (toggleMode === 'forced') opt.thinking.disabled = true;
+            if (toggleMode === 'forced' || view.thinkingUnsupported) opt.thinking.disabled = true;
             else if (profile) opt.thinking.disabled = false;
         }
     }
 
 // ===== 面板刷新 =====
+    function refreshTempAvailability(profile: any, entry: any) {
+        const tempOff = !!profile && profile.provider === 'anthropic' && entry && entry.thinking === true;
+        if (opt.temp) opt.temp.disabled = !profile || !!tempOff;
+        toggleEditorNode(document.getElementById('ai-opt-temp-na'), !!tempOff);
+        const badge = document.getElementById('ai-opt-adv-badge');
+        if (badge) {
+            let count = 0;
+            if (profile) {
+                const proxy = String(profile.proxy || '');
+                if (proxy && proxy !== 'system' && proxy !== 'direct') count += 1;
+                if (profile.extraHeaders && Object.keys(profile.extraHeaders).length) count += 1;
+                if (profile.extraBody && Object.keys(profile.extraBody).length) count += 1;
+            }
+            badge.textContent = count > 0 ? count + ' 项已配' : '';
+            toggleEditorNode(badge, count > 0);
+        }
+    }
+
     function refreshSettingsPane() {
         if (refreshPersonaPane) refreshPersonaPane();
         // 智能体 pane 已迁为应用页面标签页（core/app-pages.js）：列表真源渲染由标签页 mount /
         // bridgeRefreshAgents 驱动；这里留着幂等兜底（pane 在停靠区时渲染不可见）
         if (agentsMod) agentsMod.renderAgentsPane();
+        ensureEditorExtras();
         const profile = activeProfile();
         const entry = modelMod.editorEntryOf(profile);
         ctx.ui.renderProfileSelect();
         refreshThinkingVisibility();
         settingsFormDisabled(!profile);
         refreshThinkingHint();
+        refreshTempAvailability(profile, entry);
+        editorKeyCopy?.sync();
+        if (modelMod.editorOpen && modelMod.editorOpen()) modelMod.renderSupplierRows?.();
         if (!profile || !entry) {
             if (opt.name) opt.name.value = '';
             if (opt.baseURL) opt.baseURL.value = '';
@@ -869,6 +1071,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             if (opt.proxyURL) { opt.proxyURL.value = ''; opt.proxyURL.disabled = true; }
             if (opt.headers) opt.headers.value = '';
             renderWindowHints(null);
+            refreshCatalogPlatformField(null);
             renderCatalogNote();
             refreshCatalogStatus();
             modelMod.renderModelEntries();
@@ -876,6 +1079,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         }
         if (opt.name) opt.name.value = profile.name;
         if (opt.provider) opt.provider.value = profile.provider;
+        refreshCatalogPlatformField(profile);
         if (opt.baseURL) opt.baseURL.value = profile.baseURL;
         if (opt.baseURLTip) {
             opt.baseURLTip.dataset.tip = profile.provider === 'anthropic'
@@ -902,9 +1106,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         }
         refreshReasoningCustomHint(entry);
         if (opt.thinking) {
-            const hit = entry && entry.model ? modelCatalog.match(entry.model) : null;
-            const toggleMode = thinkingToggleMode(profile && profile.provider, hit);
-            opt.thinking.checked = toggleMode === 'forced' || entry.thinking === true;
+            const view = thinkingControlView(modelCatalog, profile, entry);
+            opt.thinking.checked = view.toggleMode === 'forced' || entry.thinking === true;
         }
         if (opt.budget) opt.budget.value = String(entry.thinkingBudget);
         syncModelFieldsFromEntry(entry);
@@ -956,6 +1159,22 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             fill(opt.helperModel, '跟随当前会话模型（默认）');
             const wanted = resolveModelRef(getConfig().helperModel, profiles, getConfig().profileGroups);
             if (opt.helperModel.value !== wanted) opt.helperModel.value = wanted;
+        }
+        // 逐个配置开关：关时只露统一模型行；开时露出各辅助任务自己的下拉（值取自 helperTaskModels）
+        const perTask = getConfig().helperPerTask === true;
+        if (opt.helperPerTask) opt.helperPerTask.checked = perTask;
+        if (opt.helperUnifiedRow) opt.helperUnifiedRow.classList.toggle('hidden', perTask);
+        for (const [row, select, kind] of [
+            [opt.helperRowTitle, opt.helperModelTitle, 'title'],
+            [opt.helperRowSummary, opt.helperModelSummary, 'summary'],
+            [opt.helperRowSuggest, opt.helperModelSuggest, 'suggest'],
+        ] as const) {
+            if (row) row.classList.toggle('hidden', !perTask);
+            if (select) {
+                fill(select, '跟随当前会话模型（默认）');
+                const wanted = resolveModelRef(getConfig().helperTaskModels?.[kind] || '', profiles, getConfig().profileGroups);
+                if (select.value !== wanted) select.value = wanted;
+            }
         }
         // 自选模型多选：候选 = 全部账号条目（按账号分组），已勾选 = 配置里的白名单引用。
         // 控件只建一次（挂载点在 index.html），这里只同步候选与勾选——签名没变就跳过，
@@ -1033,6 +1252,11 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.assistantCard) opt.assistantCard.checked = settings.aiAssistantCard === true;
         if (opt.inlineWidgets) opt.inlineWidgets.checked = settings.aiInlineWidgets !== false;
         for (const [name, key] of dynamicControls) if (opt[name]) opt[name].checked = settings[key] !== false;
+        if (chatVisualSelect) {
+            // 程序化改 value 不触发 change，enhanceSelect 同步触发器文本（与目录平台下拉同一写法）
+            chatVisualSelect.setValue(normalizeChatVisualMode(settings.aiChatVisualMode));
+            if (typeof enhanceSelect === 'function') enhanceSelect(chatVisualSelect.control);
+        }
         if (opt.todosExpanded) opt.todosExpanded.checked = settings.aiTodosDefaultExpanded === true;
         if (opt.autoCollapseEditor) opt.autoCollapseEditor.checked = settings.aiAutoCollapseEditor === true;
         if (opt.expandEditorOnTab) opt.expandEditorOnTab.checked = settings.editorExpandOnNewTab !== false;
@@ -1122,6 +1346,46 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         });
     }
 
+    async function pullModelsForEditor(anchor: HTMLElement | null) {
+        const profile = activeProfile();
+        if (!profile) return;
+        setSettingsStatus('获取中…');
+        try {
+            const gid = String((profile as any).groupId || '');
+            const candidates = gid
+                ? [groupCurrentMember(getConfig(), gid),
+                    ...accountGroupMembers(getConfig(), gid)]
+                    .filter((m: any, i: number, arr: any[]) => m && arr.findIndex((x: any) => x.id === m.id) === i)
+                : [profile];
+            let list: string[] = [];
+            let lastError: any = null;
+            let usedProfile: any = null;
+            for (const member of candidates) {
+                try {
+                    const models = await backend.AIListModels(configForProfile(member));
+                    list = (Array.isArray(models) ? models : [])
+                        .map((item: any) => String(typeof item === 'string' ? item : (item && item.id) || '').trim())
+                        .filter(Boolean);
+                    if (list.length) { usedProfile = member; break; }
+                } catch (e) {
+                    lastError = e;
+                }
+            }
+            if (!list.length) {
+                setSettingsStatus(lastError ? '失败：' + (((lastError as Error)?.message) || lastError) : '未返回模型',
+                    lastError ? 'error' : undefined);
+                return;
+            }
+            setSettingsStatus('可用模型 ' + list.length + ' 个，勾选后添加', 'ok');
+            showModelListPicker(usedProfile || profile, list, {
+                anchor: anchor || opt.models,
+                onAdded: () => { modelMod.renderModelEntries(); refreshSettingsPane(); },
+            });
+        } catch (e) {
+            setSettingsStatus('失败：' + (((e as Error)?.message) || e), 'error');
+        }
+    }
+
     function updateProfileField<K extends keyof AISettingsProfile>(field: K, value: AISettingsProfile[K]) {
         const profile = activeProfile();
         if (!profile) return;
@@ -1129,6 +1393,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         saveAIConfig();
         if (field === 'name' || field === 'provider') ctx.ui.renderProfileSelect();
         if (field === 'provider') refreshThinkingVisibility();
+        if ((field === 'name' || field === 'apiKey') && modelMod.editorOpen && modelMod.editorOpen()) modelMod.renderSupplierRows?.();
         if (['name', 'provider', 'baseURL', 'apiKey'].includes(field) && opt.modelList) modelMod.renderModelList();
         ctx.ui.updateComposerState();
     }
@@ -1147,7 +1412,12 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 opt.name.value = profile.name;
                 return;
             }
-            updateProfileField('name', next.slice(0, 60));
+            const sliced = next.slice(0, 60);
+            if (sliced === profile.name) {
+                opt.name.value = sliced;
+                return;
+            }
+            updateProfileField('name', sliced);
             refreshSettingsPane();
         });
         if (opt.provider) opt.provider.addEventListener('change', () => {
@@ -1157,12 +1427,25 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             if (profile && entry && profile.provider === 'anthropic' && entry.thinking) {
                 clampThinkingBudget(profile, entry, 'thinking');
                 saveAIConfig();
-                refreshSettingsPane();
             }
+            refreshTempAvailability(profile, entry);
+            // 协议变化会改变 v2 解析结果：提示与档位控件一起刷新
+            refreshThinkingVisibility();
+            refreshThinkingHint();
+            renderCatalogNote();
+            modelMod.renderModelEntries();
+            if (profile) modelMod.renderSupplierRows?.();
         });
         for (const [node, field] of [[opt.baseURL, 'baseURL'], [opt.apiKey, 'apiKey']] as const) {
             if (!node) continue;
-            node.addEventListener('input', () => updateProfileField(field, String(node.value || '').trim()));
+            node.addEventListener('input', () => {
+                updateProfileField(field, String(node.value || '').trim());
+                editorKeyCopy?.sync();
+                if (opt.status && (opt.status.classList.contains('ok') || opt.status.classList.contains('error'))) {
+                    opt.status.textContent = '未测试';
+                    opt.status.classList.remove('ok', 'error');
+                }
+            });
         }
         // 完整 URL：打开后 baseURL 原样当端点，不再拼接协议路径（下一轮生效）
         if (opt.fullUrl) opt.fullUrl.addEventListener('change', () => {
@@ -1214,9 +1497,10 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             const entry = modelMod.editorEntryOf(profile);
             if (!profile || !entry) return;
             entry.model = String(opt.model.value || '').trim();
-            // 没被手改过的条目跟着配置表走：换 ID 就重新识别窗口与能力。
-            // 只回写这三个控件，不做整页刷新——整页刷新会把光标从 ID 输入框里踢出去。
-            if (canAutoFill(entry)) modelCatalog.fill(entry);
+            // 没被手改过的条目（autoFilled === true；存量无标记按手填）跟着配置表走：换 ID 就重新识别
+            // 窗口与能力。按账号上下文查（协议 + catalogPlatform），只填目录里明确的字段，未知不覆盖。
+            // 只回写这些控件，不做整页刷新——整页刷新会把光标从 ID 输入框里踢出去。
+            autoFillEntryForAccount(modelCatalog, profile, entry);
             saveAIConfig();
             syncModelFieldsFromEntry(entry);
             if (opt.modelEntries) modelMod.renderModelEntries();
@@ -1272,8 +1556,10 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             const entry = modelMod.editorEntryOf(profile);
             if (!profile || !entry) return;
             entry.reasoningMode = normalizeReasoningMode(opt.reasoningMode.value);
-            // 切模式后旧档位 id 在新模式里不保证存在，统一回到「自动/不设」避免跨模式残留。
+            // 切模式后旧档位 id 在新模式里不保证存在，统一回到「自动/不设」避免跨模式残留；
+            // 同步写意图 'auto'，防止旧意图（如 off）盖住「自动」。
             entry.reasoningEffort = '';
+            entry.thinkingIntent = 'auto';
             saveAIConfig();
             refreshThinkingVisibility();
             ctx.ui.renderModelChip();
@@ -1299,6 +1585,10 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 entry.reasoningEffort = normalizeReasoningEffortForMode(
                     entry.reasoningMode, opt.reasoning.value || '', entry.reasoningCustom);
             }
+            // 同步显式意图（关 → off，档位 → on，自动/不设 → auto），旧意图不再盖住本次选择。
+            const selected = String(opt.reasoning.value || '').trim().toLowerCase();
+            entry.thinkingIntent = selected === 'none' || selected === 'off' ? 'off'
+                : (!selected || selected === 'auto') ? 'auto' : 'on';
             saveAIConfig();
             ctx.ui.renderModelChip();
         });
@@ -1307,6 +1597,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             const entry = modelMod.editorEntryOf(profile);
             if (!profile || !entry) return;
             entry.thinking = !!opt.thinking.checked;
+            entry.thinkingIntent = entry.thinking ? 'on' : 'off';
             const anthropic = profile.provider === 'anthropic';
             if (anthropic) clampThinkingBudget(profile, entry, 'thinking');
             saveAIConfig();
@@ -1354,19 +1645,32 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             });
         }
         if (opt.entryAdd) opt.entryAdd.addEventListener('click', modelMod.addEditorEntry);
-        // 配置表命中时的手动回填（用户改过窗口后想拿回表里的口径）
+        // 配置表命中时的手动回填（用户改过窗口后想拿回表里的口径）：先展示差异，确认后才写入。
         if (opt.catalogFill) opt.catalogFill.addEventListener('click', () => {
             const profile = activeProfile();
             const entry = modelMod.editorEntryOf(profile);
             if (!entry) return;
-            entry.autoFilled = true;
-            const result = modelCatalog.fill(entry);
-            saveAIConfig();
-            syncModelFieldsFromEntry(entry);
-            renderCatalogNote();
-            ctx.ui.updateContextCount();
-            if (result.changed) setSettingsStatus('已按配置表回填：' + (entry.model || '当前模型'), 'ok');
-            else setSettingsStatus('配置表里没有这个模型的窗口数据', 'error');
+            const plan = planCatalogFill(modelCatalog, profile, entry);
+            if (!plan.hit) {
+                setSettingsStatus('配置表里没有这个模型的窗口数据', 'error');
+                return;
+            }
+            const diffs = catalogFillDiffs(entry, plan);
+            if (!diffs.length) {
+                setSettingsStatus('当前窗口与能力已与配置表一致，无需回填', 'ok');
+                return;
+            }
+            askConfirm('按配置表回填？将修改：\n' + catalogFillSummary(diffs), () => {
+                const changed = applyCatalogFill(entry, plan);
+                if (changed) entry.autoFilled = true;
+                saveAIConfig();
+                syncModelFieldsFromEntry(entry);
+                renderCatalogNote();
+                refreshThinkingVisibility();
+                refreshThinkingHint();
+                ctx.ui.updateContextCount();
+                setSettingsStatus(changed ? '已按配置表回填：' + (entry.model || '当前模型') : '当前窗口与能力已与配置表一致', changed ? 'ok' : undefined);
+            }, '按配置表填充', '回填');
         });
         if (opt.catalogSync) opt.catalogSync.addEventListener('click', async () => {
             opt.catalogSync.disabled = true;
@@ -1409,6 +1713,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             const label = show ? '隐藏密钥' : '显示密钥';
             opt.keyToggle.setAttribute('aria-pressed', show ? 'true' : 'false');
             opt.keyToggle.setAttribute('aria-label', label);
+            opt.keyToggle.dataset.tip = label;
         });
         if (opt.test) opt.test.addEventListener('click', async () => {
             const profile = activeProfile();
@@ -1422,44 +1727,9 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             }
         });
         // 获取列表：拉取可用模型，弹多选层勾选后批量添加为模型条目。
-        // 模型归分组：组内成员编辑器里拉取走分组清单——用组内当前成员的连接拉，
-        // 当前成员失败（401 等）按组内顺序试下一个可用成员，全失败才报错。
-        if (opt.models) opt.models.addEventListener('click', async () => {
-            const profile = activeProfile();
-            if (!profile) return;
-            setSettingsStatus('获取中…');
-            try {
-                const gid = String((profile as any).groupId || '');
-                const candidates = gid
-                    ? [groupCurrentMember(getConfig(), gid),
-                        ...accountGroupMembers(getConfig(), gid)]
-                        .filter((m: any, i: number, arr: any[]) => m && arr.findIndex((x: any) => x.id === m.id) === i)
-                    : [profile];
-                let list: string[] = [];
-                let lastError: any = null;
-                let usedProfile: any = null;
-                for (const member of candidates) {
-                    try {
-                        const models = await backend.AIListModels(configForProfile(member));
-                        list = (Array.isArray(models) ? models : [])
-                            .map((item: any) => String(typeof item === 'string' ? item : (item && item.id) || '').trim())
-                            .filter(Boolean);
-                        if (list.length) { usedProfile = member; break; }
-                    } catch (e) {
-                        lastError = e;
-                    }
-                }
-                if (!list.length) {
-                    setSettingsStatus(lastError ? '失败：' + (((lastError as Error)?.message) || lastError) : '未返回模型',
-                        lastError ? 'error' : undefined);
-                    return;
-                }
-                setSettingsStatus('可用模型 ' + list.length + ' 个，勾选后添加', 'ok');
-                showModelListPicker(usedProfile || profile, list);
-            } catch (e) {
-                setSettingsStatus('失败：' + (((e as Error)?.message) || e), 'error');
-            }
-        });
+        // 账号页与模型页共用 pullModelsForEditor；模型归分组：组内成员编辑器里拉取走分组清单——
+        // 用组内当前成员的连接拉，当前成员失败（401 等）按组内顺序试下一个可用成员，全失败才报错。
+        if (opt.models) opt.models.addEventListener('click', () => { void pullModelsForEditor(opt.models); });
         if (opt.memoryMode) opt.memoryMode.addEventListener('change', () => {
             getConfig().memoryMode = opt.memoryMode.value === 'app' ? 'app' : 'workspace';
             setMemoryFallbackNotified(false);
@@ -1708,6 +1978,32 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             const label = target ? (modelRefLabel(target.account, target.entry) || wanted) : '跟随当前会话模型';
             setSettingsStatus('辅助任务模型：' + label, 'ok');
         });
+        if (opt.helperPerTask) opt.helperPerTask.addEventListener('change', () => {
+            const cfg = getConfig();
+            const nextOn = !!opt.helperPerTask.checked;
+            if (nextOn && cfg.helperPerTask !== true) cfg.helperTaskModels = inheritHelperTaskModels(cfg.helperModel);
+            cfg.helperPerTask = nextOn;
+            saveAIConfig();
+            renderSubAgentModelOptions();
+            setSettingsStatus('辅助任务逐个配置：' + (nextOn ? '已开启' : '已关闭（统一模型）'), 'ok');
+        });
+        for (const [select, kind, name] of [
+            [opt.helperModelTitle, 'title', '生成标题'],
+            [opt.helperModelSummary, 'summary', '会话摘要'],
+            [opt.helperModelSuggest, 'suggest', '输入建议'],
+        ] as const) {
+            if (!select) continue;
+            select.addEventListener('change', () => {
+                const cfg = getConfig();
+                const wanted = resolveModelRef(select.value, cfg.profiles, cfg.profileGroups);
+                select.value = wanted;
+                cfg.helperTaskModels = {...normalizeHelperTaskModels(cfg.helperTaskModels), [kind]: wanted};
+                saveAIConfig();
+                const target = resolveModelRefTarget(wanted, cfg.profiles, cfg.profileGroups);
+                const label = target ? (modelRefLabel(target.account, target.entry) || wanted) : '跟随当前会话模型';
+                setSettingsStatus(name + '模型：' + label, 'ok');
+            });
+        }
         // 自选模型候选的勾选变化在控件 onChange 里落盘（见 renderSubAgentModelOptions 建控件处）：
         // 勾了就允许主代理在 spawn_agent 里点名，一个不勾 = 关闭。个数不限。
         if (opt.skillIndexMax) opt.skillIndexMax.addEventListener('change', () => {
@@ -1953,6 +2249,12 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.headers) opt.headers.addEventListener('change', () => {
             const profile = activeProfile();
             if (!profile) return;
+            const currentText = Object.entries(profile.extraHeaders || {})
+                .map(([name, value]) => name + '=' + value).join('\n');
+            if (String(opt.headers.value || '').trim() === currentText.trim()) {
+                opt.headers.value = currentText;
+                return;
+            }
             const lines = String(opt.headers.value || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
             if (lines.length > 8) {
                 setSettingsStatus('自定义请求头最多 8 条', 'error');
@@ -2060,6 +2362,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.modelImportBtn) opt.modelImportBtn.addEventListener('click', ioMod.importAccountModels);
         if (backend.AIAppDir) {
             Promise.resolve(backend.AIAppDir()).then((dir: any) => {
+                if (dir) appDirCache = String(dir);
                 if (opt.dir && dir) opt.dir.textContent = '应用数据目录：' + dir;
             }).catch(() => {});
         }

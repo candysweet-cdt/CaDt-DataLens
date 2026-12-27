@@ -8,6 +8,32 @@ import (
 	"testing"
 )
 
+func TestToolContractTrace(t *testing.T) {
+	tools := []ToolDef{{Name: "spawn_agent", Description: "private description", Parameters: json.RawMessage(`{"type":"object","properties":{"task":{"description":"hidden"},"name":{},"provider":{}},"required":["name","task"]}`)}}
+	for _, p := range []string{"openai", "responses", "anthropic"} {
+		t.Run(p, func(t *testing.T) {
+			cfg := Config{Provider: p, BaseURL: "https://contract.invalid/v1", APIKey: "dummy", Model: "example"}
+			req, e := testTransport().buildChatRequest(context.Background(), cfg, []Message{{Role: "user", Content: "secret"}}, tools)
+			if e != nil {
+				t.Fatal(e)
+			}
+			traces := req.Context().Value(wireToolKey{}).(map[string]*wireToolContract)
+			trace := traces["spawn_agent"]
+			if trace == nil || trace.Protocol != p || trace.Model != "example" || trace.Strict != nil || string(mustJSON(t, trace.Fields)) != `["name","provider","task"]` || len(trace.Required) != 2 {
+				t.Fatal(trace)
+			}
+		})
+	}
+	patched := map[string]any{}
+	if err := json.Unmarshal([]byte(`{"tools":[{"function":{"name":"x","strict":false,"parameters":{"properties":{"flag":{}}}}}]}`), &patched); err != nil {
+		t.Fatal(err)
+	}
+	trace := newToolContracts("openai", patched)["x"]
+	if trace == nil || trace.Strict == nil || *trace.Strict || len(trace.Fields) != 1 || trace.Fields[0] != "flag" {
+		t.Fatal(trace)
+	}
+}
+
 type toolContractSample struct {
 	Name       string   `json:"name"`
 	Required   []string `json:"required"`

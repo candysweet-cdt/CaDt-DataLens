@@ -1,0 +1,2969 @@
+{
+  "schemaVersion": 2,
+  "revision": 1,
+  "source": "CaDt-DataLens BUILTIN_CATALOG 2026.12.18",
+  "profiles": {
+    "anthropic(thinking=true)": {
+      "anthropic": {
+        "thinking": true
+      }
+    },
+    "openai(effort=false,off=enable_thinking.false)": {
+      "openai": {
+        "effort": false,
+        "off": "enable_thinking.false"
+      }
+    },
+    "openai(effort=false)__responses(effort=false)": {
+      "openai": {
+        "effort": false
+      },
+      "responses": {
+        "effort": false
+      }
+    },
+    "openai(effort=high,off=effort.none)__responses(effort=high,off=effort.none)": {
+      "openai": {
+        "effort": [
+          "high"
+        ],
+        "off": "effort.none"
+      },
+      "responses": {
+        "effort": [
+          "high"
+        ],
+        "off": "effort.none"
+      }
+    },
+    "openai(effort=high+max,off=thinking.disabled)__responses(effort=high+max,off=effort.none)__anthropic(off=thinking.disabled)": {
+      "openai": {
+        "effort": [
+          "high",
+          "max"
+        ],
+        "off": "thinking.disabled"
+      },
+      "responses": {
+        "effort": [
+          "high",
+          "max"
+        ],
+        "off": "effort.none"
+      },
+      "anthropic": {
+        "off": "thinking.disabled"
+      }
+    },
+    "openai(effort=high+max)__responses(effort=high+max)": {
+      "openai": {
+        "effort": [
+          "high",
+          "max"
+        ]
+      },
+      "responses": {
+        "effort": [
+          "high",
+          "max"
+        ]
+      }
+    },
+    "openai(effort=low+high+max,off=forbidden)__responses(effort=low+high+max,off=forbidden)": {
+      "openai": {
+        "effort": [
+          "low",
+          "high",
+          "max"
+        ],
+        "off": "forbidden"
+      },
+      "responses": {
+        "effort": [
+          "low",
+          "high",
+          "max"
+        ],
+        "off": "forbidden"
+      }
+    },
+    "openai(effort=low+high+max,off=thinking.disabled)__responses(effort=low+high+max,off=effort.none)__anthropic(off=thinking.disabled)": {
+      "openai": {
+        "effort": [
+          "low",
+          "high",
+          "max"
+        ],
+        "off": "thinking.disabled"
+      },
+      "responses": {
+        "effort": [
+          "low",
+          "high",
+          "max"
+        ],
+        "off": "effort.none"
+      },
+      "anthropic": {
+        "off": "thinking.disabled"
+      }
+    },
+    "openai(effort=low+high+max)__responses(effort=low+high+max)": {
+      "openai": {
+        "effort": [
+          "low",
+          "high",
+          "max"
+        ]
+      },
+      "responses": {
+        "effort": [
+          "low",
+          "high",
+          "max"
+        ]
+      }
+    },
+    "openai(effort=low+high+xhigh,off=effort.none)__responses(effort=low+high+xhigh,off=effort.none)": {
+      "openai": {
+        "effort": [
+          "low",
+          "high",
+          "xhigh"
+        ],
+        "off": "effort.none"
+      },
+      "responses": {
+        "effort": [
+          "low",
+          "high",
+          "xhigh"
+        ],
+        "off": "effort.none"
+      }
+    },
+    "openai(effort=low+medium+high,off=effort.none)__responses(effort=low+medium+high,off=effort.none)": {
+      "openai": {
+        "effort": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "off": "effort.none"
+      },
+      "responses": {
+        "effort": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "off": "effort.none"
+      }
+    },
+    "openai(effort=low+medium+high,off=forbidden)__responses(effort=low+medium+high,off=forbidden)": {
+      "openai": {
+        "effort": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "off": "forbidden"
+      },
+      "responses": {
+        "effort": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "off": "forbidden"
+      }
+    },
+    "openai(effort=low+medium+high)__responses(effort=low+medium+high)": {
+      "openai": {
+        "effort": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      "responses": {
+        "effort": [
+          "low",
+          "medium",
+          "high"
+        ]
+      }
+    },
+    "openai(effort=low+medium+high+xhigh,off=effort.none)__responses(effort=low+medium+high+xhigh,off=effort.none)": {
+      "openai": {
+        "effort": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "off": "effort.none"
+      },
+      "responses": {
+        "effort": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "off": "effort.none"
+      }
+    },
+    "openai(effort=low+medium+high+xhigh,off=forbidden)__responses(effort=low+medium+high+xhigh,off=forbidden)": {
+      "openai": {
+        "effort": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "off": "forbidden"
+      },
+      "responses": {
+        "effort": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "off": "forbidden"
+      }
+    },
+    "openai(effort=low+medium+high+xhigh)__responses(effort=low+medium+high+xhigh)": {
+      "openai": {
+        "effort": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
+      },
+      "responses": {
+        "effort": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
+      }
+    },
+    "openai(effort=low+medium+high+xhigh+max,off=effort.none)__responses(effort=low+medium+high+xhigh+max,off=effort.none)": {
+      "openai": {
+        "effort": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "off": "effort.none"
+      },
+      "responses": {
+        "effort": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "off": "effort.none"
+      }
+    },
+    "openai(effort=low+medium+high+xhigh+max)__responses(effort=low+medium+high+xhigh+max)": {
+      "openai": {
+        "effort": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "responses": {
+        "effort": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      }
+    },
+    "openai(effort=low+medium+xhigh,off=effort.none)__responses(effort=low+medium+xhigh,off=effort.none)": {
+      "openai": {
+        "effort": [
+          "low",
+          "medium",
+          "xhigh"
+        ],
+        "off": "effort.none"
+      },
+      "responses": {
+        "effort": [
+          "low",
+          "medium",
+          "xhigh"
+        ],
+        "off": "effort.none"
+      }
+    },
+    "openai(effort=medium+high+xhigh)__responses(effort=medium+high+xhigh)": {
+      "openai": {
+        "effort": [
+          "medium",
+          "high",
+          "xhigh"
+        ]
+      },
+      "responses": {
+        "effort": [
+          "medium",
+          "high",
+          "xhigh"
+        ]
+      }
+    },
+    "openai(effort=minimal+low+medium+high,off=forbidden)__responses(effort=minimal+low+medium+high,off=forbidden)": {
+      "openai": {
+        "effort": [
+          "minimal",
+          "low",
+          "medium",
+          "high"
+        ],
+        "off": "forbidden"
+      },
+      "responses": {
+        "effort": [
+          "minimal",
+          "low",
+          "medium",
+          "high"
+        ],
+        "off": "forbidden"
+      }
+    },
+    "openai(effort=minimal+low+medium+high)__responses(effort=minimal+low+medium+high)": {
+      "openai": {
+        "effort": [
+          "minimal",
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      "responses": {
+        "effort": [
+          "minimal",
+          "low",
+          "medium",
+          "high"
+        ]
+      }
+    },
+    "openai(effort=minimal+low+medium+high+xhigh,off=effort.none)__responses(effort=minimal+low+medium+high+xhigh,off=effort.none)": {
+      "openai": {
+        "effort": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "off": "effort.none"
+      },
+      "responses": {
+        "effort": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "off": "effort.none"
+      }
+    },
+    "openai(effort=minimal+low+medium+high+xhigh)__responses(effort=minimal+low+medium+high+xhigh)": {
+      "openai": {
+        "effort": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
+      },
+      "responses": {
+        "effort": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
+      }
+    },
+    "openai(effort=minimal+low+medium+high+xhigh+max)__responses(effort=minimal+low+medium+high+xhigh+max)": {
+      "openai": {
+        "effort": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "responses": {
+        "effort": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      }
+    },
+    "openai(effort=true,off=forbidden)__responses(effort=true,off=forbidden)": {
+      "openai": {
+        "effort": true,
+        "off": "forbidden"
+      },
+      "responses": {
+        "effort": true,
+        "off": "forbidden"
+      }
+    },
+    "openai(effort=true)__responses(effort=true)": {
+      "openai": {
+        "effort": true
+      },
+      "responses": {
+        "effort": true
+      }
+    },
+    "openai(off=forbidden)__responses(off=forbidden)": {
+      "openai": {
+        "off": "forbidden"
+      },
+      "responses": {
+        "off": "forbidden"
+      }
+    }
+  },
+  "models": [
+    {
+      "id": "deepseek-flash",
+      "vendor": "deepseek",
+      "limits": {
+        "context": 1048576,
+        "output": 393216
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+high+max,off=thinking.disabled)__responses(effort=low+high+max,off=effort.none)__anthropic(off=thinking.disabled)"
+    },
+    {
+      "id": "deepseek-v4.1-flash",
+      "vendor": "deepseek",
+      "aliases": [
+        "deepseek-v4.1-flash-1214",
+        "deepseek-v4.1-flash-fast",
+        "deepseek-v4.1-flash-ultra-fast"
+      ],
+      "limits": {
+        "context": 1000000,
+        "output": 384000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+high+max,off=thinking.disabled)__responses(effort=low+high+max,off=effort.none)__anthropic(off=thinking.disabled)"
+    },
+    {
+      "id": "deepseek-v4.1-flash-free",
+      "vendor": "deepseek",
+      "limits": {
+        "context": 200000,
+        "output": 32000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+high+max,off=thinking.disabled)__responses(effort=low+high+max,off=effort.none)__anthropic(off=thinking.disabled)"
+    },
+    {
+      "id": "deepseek-v4-pro",
+      "vendor": "deepseek",
+      "limits": {
+        "context": 1000000,
+        "output": 384000
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=high+max,off=thinking.disabled)__responses(effort=high+max,off=effort.none)__anthropic(off=thinking.disabled)"
+    },
+    {
+      "id": "deepseek-pro",
+      "vendor": "deepseek",
+      "limits": {
+        "context": 1000000,
+        "output": 384000
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=high+max,off=thinking.disabled)__responses(effort=high+max,off=effort.none)__anthropic(off=thinking.disabled)"
+    },
+    {
+      "id": "deepseek-v4-pro-0813",
+      "vendor": "deepseek",
+      "limits": {
+        "context": 1000000,
+        "output": 384000
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=high+max,off=thinking.disabled)__responses(effort=high+max,off=effort.none)__anthropic(off=thinking.disabled)"
+    },
+    {
+      "id": "claude-fable-5",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "claude-fable-5-1",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "claude-fable-5-2",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "claude-opus-5",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "claude-opus-5-5",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "claude-sonnet-5",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "claude-haiku-5-5",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "claude-opus-4-8",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "claude-opus-4-7",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "claude-opus-4-6",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "claude-sonnet-4-6",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "claude-sonnet-4-5",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 1000000,
+        "output": 64000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "claude-opus-4-5",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 200000,
+        "output": 64000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "claude-haiku-4-5",
+      "vendor": "anthropic",
+      "limits": {
+        "context": 200000,
+        "output": 64000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "gpt-6.3-astra",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "audio": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh+max)__responses(effort=low+medium+high+xhigh+max)"
+    },
+    {
+      "id": "gpt-6.3-sol",
+      "vendor": "openai",
+      "preview": true,
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh+max)__responses(effort=low+medium+high+xhigh+max)"
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh+max)__responses(effort=low+medium+high+xhigh+max)"
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh+max)__responses(effort=low+medium+high+xhigh+max)"
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh+max)__responses(effort=low+medium+high+xhigh+max)"
+    },
+    {
+      "id": "gpt-6-astra",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh+max)__responses(effort=low+medium+high+xhigh+max)"
+    },
+    {
+      "id": "gpt-6-sol",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh+max,off=effort.none)__responses(effort=low+medium+high+xhigh+max,off=effort.none)"
+    },
+    {
+      "id": "gpt-6-luna",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh+max,off=effort.none)__responses(effort=low+medium+high+xhigh+max,off=effort.none)"
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh+max,off=effort.none)__responses(effort=low+medium+high+xhigh+max,off=effort.none)"
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh+max,off=effort.none)__responses(effort=low+medium+high+xhigh+max,off=effort.none)"
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh+max,off=effort.none)__responses(effort=low+medium+high+xhigh+max,off=effort.none)"
+    },
+    {
+      "id": "gpt-5.5-pro",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=medium+high+xhigh)__responses(effort=medium+high+xhigh)"
+    },
+    {
+      "id": "gpt-5.5",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh,off=effort.none)__responses(effort=low+medium+high+xhigh,off=effort.none)"
+    },
+    {
+      "id": "gpt-5.4-pro",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=medium+high+xhigh)__responses(effort=medium+high+xhigh)"
+    },
+    {
+      "id": "gpt-5.4",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh,off=effort.none)__responses(effort=low+medium+high+xhigh,off=effort.none)"
+    },
+    {
+      "id": "gpt-5.4-mini",
+      "vendor": "openai",
+      "limits": {
+        "context": 400000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh,off=effort.none)__responses(effort=low+medium+high+xhigh,off=effort.none)"
+    },
+    {
+      "id": "gpt-5.4-nano",
+      "vendor": "openai",
+      "limits": {
+        "context": 400000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh,off=effort.none)__responses(effort=low+medium+high+xhigh,off=effort.none)"
+    },
+    {
+      "id": "gpt-5.3-codex",
+      "vendor": "openai",
+      "limits": {
+        "context": 400000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh,off=effort.none)__responses(effort=low+medium+high+xhigh,off=effort.none)"
+    },
+    {
+      "id": "gpt-5.3-codex-spark",
+      "vendor": "openai",
+      "limits": {
+        "context": 128000,
+        "output": 128000
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh)__responses(effort=low+medium+high+xhigh)"
+    },
+    {
+      "id": "gpt-5.2",
+      "vendor": "openai",
+      "limits": {
+        "context": 400000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh,off=effort.none)__responses(effort=low+medium+high+xhigh,off=effort.none)"
+    },
+    {
+      "id": "gpt-5.2-pro",
+      "vendor": "openai",
+      "limits": {
+        "context": 400000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=medium+high+xhigh)__responses(effort=medium+high+xhigh)"
+    },
+    {
+      "id": "gpt-5.2-codex",
+      "vendor": "openai",
+      "limits": {
+        "context": 400000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh)__responses(effort=low+medium+high+xhigh)"
+    },
+    {
+      "id": "gpt-5.1",
+      "vendor": "openai",
+      "limits": {
+        "context": 400000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high,off=effort.none)__responses(effort=low+medium+high,off=effort.none)"
+    },
+    {
+      "id": "gpt-5.1-codex",
+      "vendor": "openai",
+      "limits": {
+        "context": 400000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high)__responses(effort=low+medium+high)"
+    },
+    {
+      "id": "gpt-5.1-codex-max",
+      "vendor": "openai",
+      "limits": {
+        "context": 400000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh)__responses(effort=low+medium+high+xhigh)"
+    },
+    {
+      "id": "gpt-5.1-codex-mini",
+      "vendor": "openai",
+      "limits": {
+        "context": 400000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high)__responses(effort=low+medium+high)"
+    },
+    {
+      "id": "gpt-5-codex",
+      "vendor": "openai",
+      "limits": {
+        "context": 400000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high)__responses(effort=low+medium+high)"
+    },
+    {
+      "id": "gpt-5",
+      "vendor": "openai",
+      "limits": {
+        "context": 400000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=minimal+low+medium+high)__responses(effort=minimal+low+medium+high)"
+    },
+    {
+      "id": "gpt-5-nano",
+      "vendor": "openai",
+      "limits": {
+        "context": 400000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "gpt-5.3-chat",
+      "vendor": "openai",
+      "limits": {
+        "context": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=false)__responses(effort=false)"
+    },
+    {
+      "id": "gpt-5.2-chat-latest",
+      "vendor": "openai",
+      "limits": {
+        "context": 128000,
+        "output": 16384
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=false)__responses(effort=false)"
+    },
+    {
+      "id": "gemini-4-argon",
+      "vendor": "google",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "profile": "openai(effort=low+medium+high,off=forbidden)__responses(effort=low+medium+high,off=forbidden)"
+    },
+    {
+      "id": "gemini-4-carbon",
+      "vendor": "google",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "profile": "openai(effort=low+medium+high,off=forbidden)__responses(effort=low+medium+high,off=forbidden)"
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "vendor": "google",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh,off=forbidden)__responses(effort=low+medium+high+xhigh,off=forbidden)"
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "vendor": "google",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "profile": "openai(effort=low+medium+high,off=forbidden)__responses(effort=low+medium+high,off=forbidden)"
+    },
+    {
+      "id": "gemini-3.7-flash",
+      "vendor": "google",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "profile": "openai(effort=low+medium+high,off=forbidden)__responses(effort=low+medium+high,off=forbidden)"
+    },
+    {
+      "id": "gemini-3.6-flash",
+      "vendor": "google",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "profile": "openai(effort=minimal+low+medium+high,off=forbidden)__responses(effort=minimal+low+medium+high,off=forbidden)"
+    },
+    {
+      "id": "gemini-3.5-flash",
+      "vendor": "google",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "profile": "openai(effort=minimal+low+medium+high,off=forbidden)__responses(effort=minimal+low+medium+high,off=forbidden)"
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "vendor": "google",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "profile": "openai(effort=minimal+low+medium+high,off=forbidden)__responses(effort=minimal+low+medium+high,off=forbidden)"
+    },
+    {
+      "id": "gemini-4-neon",
+      "vendor": "google",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh,off=forbidden)__responses(effort=low+medium+high+xhigh,off=forbidden)"
+    },
+    {
+      "id": "gemini-omni-1.2-flash",
+      "vendor": "google",
+      "limits": {
+        "context": 131072,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "gemini-3.1-pro-preview",
+      "vendor": "google",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "profile": "openai(off=forbidden)__responses(off=forbidden)"
+    },
+    {
+      "id": "gemini-2.5-pro",
+      "vendor": "google",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      }
+    },
+    {
+      "id": "gemini-2.5-flash",
+      "vendor": "google",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      }
+    },
+    {
+      "id": "qwen4-max",
+      "vendor": "qwen",
+      "aliases": [
+        "qwen4-max-preview"
+      ],
+      "limits": {
+        "context": 1048576,
+        "output": 262144
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=low+high+xhigh,off=effort.none)__responses(effort=low+high+xhigh,off=effort.none)"
+    },
+    {
+      "id": "qwen4-flash",
+      "vendor": "qwen",
+      "preview": true,
+      "limits": {
+        "context": 1000000,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=low+medium+xhigh,off=effort.none)__responses(effort=low+medium+xhigh,off=effort.none)"
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1048576
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=low+high+xhigh,off=effort.none)__responses(effort=low+high+xhigh,off=effort.none)"
+    },
+    {
+      "id": "qwen3.8-flash",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1000000,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=low+medium+xhigh,off=effort.none)__responses(effort=low+medium+xhigh,off=effort.none)"
+    },
+    {
+      "id": "qwen3.8-27b",
+      "vendor": "qwen",
+      "limits": {
+        "context": 262144,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=low+medium+xhigh,off=effort.none)__responses(effort=low+medium+xhigh,off=effort.none)"
+    },
+    {
+      "id": "qwen3.8-max",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+xhigh,off=effort.none)__responses(effort=low+medium+xhigh,off=effort.none)"
+    },
+    {
+      "id": "qwen3.7-plus",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=false,off=enable_thinking.false)"
+    },
+    {
+      "id": "qwen3.7-max",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=false,off=enable_thinking.false)"
+    },
+    {
+      "id": "qwen3.7-flash",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=false,off=enable_thinking.false)"
+    },
+    {
+      "id": "qwen3.6-plus",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=false,off=enable_thinking.false)"
+    },
+    {
+      "id": "qwen3.6-flash",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=low+medium+xhigh,off=effort.none)__responses(effort=low+medium+xhigh,off=effort.none)"
+    },
+    {
+      "id": "qwen3.5-plus",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=false,off=enable_thinking.false)"
+    },
+    {
+      "id": "qwen3.5-flash",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=false,off=enable_thinking.false)"
+    },
+    {
+      "id": "qwen3-coder-flash",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1048576
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=false)__responses(effort=false)"
+    },
+    {
+      "id": "qwen-plus",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1048576,
+        "output": 32768
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=false,off=enable_thinking.false)"
+    },
+    {
+      "id": "qwen-flash",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1048576,
+        "output": 32768
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=false,off=enable_thinking.false)"
+    },
+    {
+      "id": "qwen-max",
+      "vendor": "qwen",
+      "limits": {
+        "context": 32768
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=false)__responses(effort=false)"
+    },
+    {
+      "id": "glm-5.3",
+      "vendor": "glm",
+      "aliases": [
+        "glm-latest",
+        "glm5.3"
+      ],
+      "limits": {
+        "context": 1000000,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=low+high+max,off=forbidden)__responses(effort=low+high+max,off=forbidden)"
+    },
+    {
+      "id": "glm-5.2",
+      "vendor": "glm",
+      "limits": {
+        "context": 1000000,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=high+max)__responses(effort=high+max)"
+    },
+    {
+      "id": "glm-5.1",
+      "vendor": "glm",
+      "limits": {
+        "context": 204800,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "glm-5",
+      "vendor": "glm",
+      "limits": {
+        "context": 204800,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "anthropic(thinking=true)"
+    },
+    {
+      "id": "glm-5.3-flash",
+      "vendor": "glm",
+      "aliases": [
+        "glm5.3-flash"
+      ],
+      "limits": {
+        "context": 1000000,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=low+high+max,off=forbidden)__responses(effort=low+high+max,off=forbidden)"
+    },
+    {
+      "id": "glm-5.3-flash-free",
+      "vendor": "glm",
+      "limits": {
+        "context": 200000,
+        "output": 32000
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=true,off=forbidden)__responses(effort=true,off=forbidden)"
+    },
+    {
+      "id": "kimi-k3",
+      "vendor": "kimi",
+      "limits": {
+        "context": 1048576,
+        "output": 1048576
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=low+high+max,off=forbidden)__responses(effort=low+high+max,off=forbidden)"
+    },
+    {
+      "id": "kimi-k2.7-code",
+      "vendor": "kimi",
+      "limits": {
+        "context": 262144,
+        "output": 262144
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(off=forbidden)__responses(off=forbidden)"
+    },
+    {
+      "id": "kimi-k2.6",
+      "vendor": "kimi",
+      "limits": {
+        "context": 262144,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      }
+    },
+    {
+      "id": "kimi-k2.5",
+      "vendor": "kimi",
+      "limits": {
+        "context": 262144,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      }
+    },
+    {
+      "id": "kimi-k3.1-pro",
+      "vendor": "kimi",
+      "limits": {
+        "context": 1048576,
+        "output": 1048576
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+high+max,off=forbidden)__responses(effort=low+high+max,off=forbidden)"
+    },
+    {
+      "id": "kimi-k3.1-pro-highspeed",
+      "vendor": "kimi",
+      "limits": {
+        "context": 1048576
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true,off=forbidden)__responses(effort=true,off=forbidden)"
+    },
+    {
+      "id": "kimi-k2.8-preview",
+      "vendor": "kimi",
+      "limits": {
+        "context": 1048576,
+        "output": 1048576
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "minimax-m3",
+      "vendor": "minimax",
+      "limits": {
+        "context": 1048576,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      }
+    },
+    {
+      "id": "minimax-m2.7",
+      "vendor": "minimax",
+      "limits": {
+        "context": 204800,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "minimax-m2.5",
+      "vendor": "minimax",
+      "limits": {
+        "context": 204800,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "minimax-m3.1-flash",
+      "vendor": "minimax",
+      "limits": {
+        "context": 1048576
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh+max)__responses(effort=low+medium+high+xhigh+max)"
+    },
+    {
+      "id": "grok-4.7",
+      "vendor": "xai",
+      "limits": {
+        "context": 500000,
+        "output": 500000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh)__responses(effort=low+medium+high+xhigh)"
+    },
+    {
+      "id": "grok-4.6",
+      "vendor": "xai",
+      "limits": {
+        "context": 500000,
+        "output": 500000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh)__responses(effort=low+medium+high+xhigh)"
+    },
+    {
+      "id": "grok-4.5",
+      "vendor": "xai",
+      "limits": {
+        "context": 500000,
+        "output": 500000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high)__responses(effort=low+medium+high)"
+    },
+    {
+      "id": "grok-build-0.1",
+      "vendor": "xai",
+      "limits": {
+        "context": 256000,
+        "output": 256000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "mistral-large-4",
+      "vendor": "mistral",
+      "limits": {
+        "context": 524288,
+        "output": 262144
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=high,off=effort.none)__responses(effort=high,off=effort.none)"
+    },
+    {
+      "id": "muse-spark-1.3",
+      "vendor": "meta",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "profile": "openai(effort=minimal+low+medium+high+xhigh)__responses(effort=minimal+low+medium+high+xhigh)"
+    },
+    {
+      "id": "muse-spark-1.2",
+      "vendor": "meta",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "profile": "openai(effort=minimal+low+medium+high+xhigh)__responses(effort=minimal+low+medium+high+xhigh)"
+    },
+    {
+      "id": "muse-wonder-1.0",
+      "vendor": "meta",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "profile": "openai(effort=minimal+low+medium+high+xhigh+max)__responses(effort=minimal+low+medium+high+xhigh+max)"
+    },
+    {
+      "id": "muse-ember-1.0",
+      "vendor": "meta",
+      "limits": {
+        "context": 1048576,
+        "output": 270000
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=minimal+low+medium+high+xhigh+max)__responses(effort=minimal+low+medium+high+xhigh+max)"
+    },
+    {
+      "id": "muse-ember-1.1-free",
+      "vendor": "meta",
+      "limits": {
+        "context": 1048576,
+        "output": 270000
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "profile": "openai(effort=minimal+low+medium+high+xhigh+max)__responses(effort=minimal+low+medium+high+xhigh+max)"
+    },
+    {
+      "id": "amazon-ergo-1.0",
+      "vendor": "amazon",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh+max)__responses(effort=low+medium+high+xhigh+max)"
+    },
+    {
+      "id": "subq-savant-1.4-free",
+      "vendor": "subquadratic",
+      "limits": {
+        "context": 4194304,
+        "output": 2097152
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+high+max)__responses(effort=low+high+max)"
+    },
+    {
+      "id": "nemotron-3.5-super-vl-free",
+      "vendor": "nvidia",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=minimal+low+medium+high+xhigh,off=effort.none)__responses(effort=minimal+low+medium+high+xhigh,off=effort.none)"
+    },
+    {
+      "id": "nemotron-3.5-lightning-free",
+      "vendor": "nvidia",
+      "limits": {
+        "context": 262144,
+        "output": 262144
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "beam-free",
+      "vendor": "reflection",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "longcat-2.5-free",
+      "vendor": "meituan",
+      "limits": {
+        "context": 1000000,
+        "output": 262144
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "longcat-2.0",
+      "vendor": "meituan",
+      "limits": {
+        "context": 1048576
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "inkling-2-small-free",
+      "vendor": "thinkingmachines",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "mimo-v2.6-flash-free",
+      "vendor": "xiaomi",
+      "limits": {
+        "context": 200000,
+        "output": 32000
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      }
+    },
+    {
+      "id": "hy4-flash-free",
+      "vendor": "hunyuan",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=high,off=effort.none)__responses(effort=high,off=effort.none)"
+    },
+    {
+      "id": "iceman-free",
+      "vendor": "opencode",
+      "limits": {
+        "context": 262144,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "flint-40b-free",
+      "vendor": "recursive",
+      "limits": {
+        "context": 262144,
+        "output": 65536
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "flint-v1.1-free",
+      "vendor": "recursive",
+      "limits": {
+        "context": 262144,
+        "output": 262144
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "big-pickle",
+      "vendor": "opencode",
+      "limits": {
+        "context": 200000,
+        "output": 32000
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "doubao-seed-evolving",
+      "vendor": "doubao",
+      "aliases": [
+        "doubao-seed-evolving-latest"
+      ],
+      "limits": {
+        "context": 1048576,
+        "output": 262144
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "doubao-seed-2-1-pro-260915",
+      "vendor": "doubao",
+      "aliases": [
+        "doubao-seed-2.1-pro"
+      ],
+      "limits": {
+        "context": 1048576,
+        "output": 262144
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "doubao-seed-2-1-lite-260915",
+      "vendor": "doubao",
+      "aliases": [
+        "doubao-seed-2.1-lite"
+      ],
+      "limits": {
+        "context": 1048576,
+        "output": 262144
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "doubao-seed-2-1-turbo-260628",
+      "vendor": "doubao",
+      "aliases": [
+        "doubao-seed-2.1-turbo"
+      ],
+      "limits": {
+        "context": 262144,
+        "output": 262144
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "doubao-seed-2-0-lite-260428LTS",
+      "vendor": "doubao",
+      "aliases": [
+        "doubao-seed-2.0-lite"
+      ],
+      "limits": {
+        "context": 262144,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "doubao-seed-2-0-mini-260428LTS",
+      "vendor": "doubao",
+      "aliases": [
+        "doubao-seed-2.0-mini"
+      ],
+      "limits": {
+        "context": 262144,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "hy4",
+      "vendor": "hunyuan",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "hy4-preview",
+      "vendor": "hunyuan",
+      "limits": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "hy3",
+      "vendor": "hunyuan",
+      "limits": {
+        "context": 262144,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "step-5-preview",
+      "vendor": "step",
+      "limits": {
+        "context": 1048576
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "step-3.7-flash",
+      "vendor": "step",
+      "limits": {
+        "context": 256000,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "mimo-v2.6-pro-ultraspeed",
+      "vendor": "xiaomi",
+      "limits": {
+        "context": 1048576
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "mimo-v2.6-flash",
+      "vendor": "xiaomi",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      }
+    },
+    {
+      "id": "mimo-v2.6-pro",
+      "vendor": "xiaomi",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      }
+    },
+    {
+      "id": "ernie-4.5-turbo-128k",
+      "vendor": "ernie",
+      "limits": {
+        "context": 131072
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "senseNova-6.8-flash",
+      "vendor": "sensenova",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "senseNova-6.8-flash-lite",
+      "vendor": "sensenova",
+      "limits": {
+        "context": 262144,
+        "output": 65536
+      },
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "senseNova-6.5",
+      "vendor": "sensenova",
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "senseNova-6.0",
+      "vendor": "sensenova",
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "senseNova-5.5",
+      "vendor": "sensenova",
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "senseNova-5",
+      "vendor": "sensenova",
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "glm-4.6",
+      "vendor": "glm",
+      "limits": {
+        "context": 200000,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "glm-4.5",
+      "vendor": "glm",
+      "limits": {
+        "context": 128000,
+        "output": 98304
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "glm-4.5-air",
+      "vendor": "glm",
+      "limits": {
+        "context": 128000,
+        "output": 98304
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "glm-4.5-flash",
+      "vendor": "glm",
+      "limits": {
+        "context": 128000,
+        "output": 98304
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "glm-4.7",
+      "vendor": "glm",
+      "limits": {
+        "context": 200000,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "glm-4.7-flash",
+      "vendor": "glm",
+      "limits": {
+        "context": 200000,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "glm-4-long",
+      "vendor": "glm",
+      "limits": {
+        "context": 1000000,
+        "output": 4096
+      },
+      "input": {
+        "text": true
+      }
+    },
+    {
+      "id": "mimo-v2.5",
+      "vendor": "xiaomi",
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "mimo-v2.5-pro",
+      "vendor": "xiaomi",
+      "input": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "GLM-4-Flash-250414",
+      "vendor": "glm",
+      "limits": {
+        "context": 131072,
+        "output": 16384
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "GLM-4-FlashX-250414",
+      "vendor": "glm",
+      "limits": {
+        "context": 131072,
+        "output": 16384
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "GLM-4.1V-Thinking-Flash",
+      "vendor": "glm",
+      "limits": {
+        "context": 65536,
+        "output": 32768
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "GLM-4.1V-Thinking-FlashX",
+      "vendor": "glm",
+      "limits": {
+        "context": 65536,
+        "output": 32768
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "GLM-4.6V",
+      "vendor": "glm",
+      "aliases": [
+        "z-ai/glm-4.6v"
+      ],
+      "limits": {
+        "context": 131072,
+        "output": 32768
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "GLM-4.6V-Flash",
+      "vendor": "glm",
+      "limits": {
+        "context": 131072,
+        "output": 32768
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "GLM-4.6V-FlashX",
+      "vendor": "glm",
+      "limits": {
+        "context": 131072,
+        "output": 32768
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "GLM-4.7-FlashX",
+      "vendor": "glm",
+      "limits": {
+        "context": 200000,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "GLM-4V-Flash",
+      "vendor": "glm",
+      "limits": {
+        "context": 16384,
+        "output": 1024
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "GLM-5-Turbo",
+      "vendor": "glm",
+      "aliases": [
+        "z-ai/glm-5-turbo"
+      ],
+      "limits": {
+        "context": 204800,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "GLM-5.1-Highspeed",
+      "vendor": "glm",
+      "limits": {
+        "context": 200000,
+        "output": 64000
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "glm-5.3-flashx",
+      "vendor": "glm",
+      "aliases": [
+        "z-ai/glm-5.3-flashx"
+      ],
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+high+max,off=forbidden)__responses(effort=low+high+max,off=forbidden)"
+    },
+    {
+      "id": "GLM-5.4",
+      "vendor": "glm",
+      "aliases": [
+        "glm5.4"
+      ],
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+high+max,off=forbidden)__responses(effort=low+high+max,off=forbidden)"
+    },
+    {
+      "id": "GLM-5V-Turbo",
+      "vendor": "glm",
+      "aliases": [
+        "z-ai/glm-5v-turbo"
+      ],
+      "limits": {
+        "context": 200000,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "deepseek-v4-flash",
+      "vendor": "deepseek",
+      "aliases": [
+        "deepseek-ai/DeepSeek-V4-Flash",
+        "deepseek/deepseek-v4-flash"
+      ],
+      "limits": {
+        "context": 1000000,
+        "output": 384000
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=low+high+max,off=thinking.disabled)__responses(effort=low+high+max,off=effort.none)__anthropic(off=thinking.disabled)"
+    },
+    {
+      "id": "deepseek-v4-flash-vision-exp",
+      "vendor": "deepseek",
+      "limits": {
+        "context": 1000000,
+        "output": 384000
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=low+high+max,off=thinking.disabled)__responses(effort=low+high+max,off=effort.none)__anthropic(off=thinking.disabled)"
+    },
+    {
+      "id": "gpt-5.6",
+      "vendor": "openai",
+      "aliases": [
+        "openai/gpt-5.6"
+      ],
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+high+xhigh+max,off=effort.none)__responses(effort=low+medium+high+xhigh+max,off=effort.none)"
+    },
+    {
+      "id": "gpt-6-cyber",
+      "vendor": "openai",
+      "limits": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "gpt-5.6-cyber",
+      "vendor": "openai",
+      "limits": {
+        "context": 400000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "gpt-oss-120b",
+      "vendor": "openai",
+      "limits": {
+        "context": 131072,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=low+medium+high)__responses(effort=low+medium+high)"
+    },
+    {
+      "id": "gpt-oss-20b",
+      "vendor": "openai",
+      "limits": {
+        "context": 131072,
+        "output": 131072
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=low+medium+high)__responses(effort=low+medium+high)"
+    },
+    {
+      "id": "grok-4.3",
+      "vendor": "xai",
+      "aliases": [
+        "x-ai/grok-4.3"
+      ],
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "k3",
+      "vendor": "kimi",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true,off=forbidden)__responses(effort=true,off=forbidden)"
+    },
+    {
+      "id": "k3-256k",
+      "vendor": "kimi",
+      "limits": {
+        "context": 262144,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true,off=forbidden)__responses(effort=true,off=forbidden)"
+    },
+    {
+      "id": "k3.1-pro",
+      "vendor": "kimi",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true,off=forbidden)__responses(effort=true,off=forbidden)"
+    },
+    {
+      "id": "k3.1-pro-highspeed",
+      "vendor": "kimi",
+      "limits": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true,off=forbidden)__responses(effort=true,off=forbidden)"
+    },
+    {
+      "id": "kimi-for-coding",
+      "vendor": "kimi",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "kimi-for-coding-highspeed",
+      "vendor": "kimi",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "kimi-k2.7-code-highspeed",
+      "vendor": "kimi",
+      "limits": {
+        "context": 262144,
+        "output": 98304
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true,off=forbidden)__responses(effort=true,off=forbidden)"
+    },
+    {
+      "id": "MiniMax-M2.5-highspeed",
+      "vendor": "minimax",
+      "limits": {
+        "context": 204800,
+        "output": 32000
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "MiniMax-M2.7-highspeed",
+      "vendor": "minimax",
+      "limits": {
+        "context": 204800,
+        "output": 32000
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "MiniMax-M3.1-Flash-Preview",
+      "vendor": "minimax",
+      "limits": {
+        "context": 1000000,
+        "output": 32000
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "qwen/qwen3-vl-flash",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "qwen/qwen3.8-max-0902",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1000000,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=low+medium+xhigh,off=effort.none)__responses(effort=low+medium+xhigh,off=effort.none)"
+    },
+    {
+      "id": "qwen3-max",
+      "vendor": "qwen",
+      "limits": {
+        "context": 262144,
+        "output": 65536
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "qwen3-vl-plus",
+      "vendor": "qwen",
+      "aliases": [
+        "qwen/qwen3-vl-plus"
+      ],
+      "limits": {
+        "context": 262144,
+        "output": 32768
+      },
+      "input": {
+        "text": true,
+        "image": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "qwen3.8-omni-flash",
+      "vendor": "qwen",
+      "limits": {
+        "context": 1000000,
+        "output": 131072
+      },
+      "input": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "profile": "openai(effort=low+medium+xhigh,off=effort.none)__responses(effort=low+medium+xhigh,off=effort.none)"
+    },
+    {
+      "id": "hy3-free",
+      "vendor": "hunyuan",
+      "limits": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    },
+    {
+      "id": "codegeex-4",
+      "limits": {
+        "context": 131072,
+        "output": 32768
+      },
+      "input": {
+        "text": true
+      },
+      "profile": "openai(effort=true)__responses(effort=true)"
+    }
+  ]
+}

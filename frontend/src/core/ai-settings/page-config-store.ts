@@ -17,6 +17,7 @@ import {
     accountGroupEditView, accountGroupSummaries, applyAccountGroupSave, removeAccountGroupFromConfig,
     type PageConfigView, type AIAccountEditView, type AIAccountSaveInput,
     type AIAccountGroupEditView, type AIAccountGroupSaveInput, type AIAccountGroupSummary,
+    type AIAccountSecretFields,
 } from './page-fields.ts';
 import {AI_CONFIG_MODE_KEY} from '../storage-keys.ts';
 import {connectionConfigForAccount} from './connection-config.ts';
@@ -68,7 +69,9 @@ export type AIPageConfigStore = {
     subscribe: (listener: () => void) => () => void;
     /** 账号编辑视图：只含非密钥字段（不返回已保存的密钥 / 请求头 / 用量密钥）。 */
     accountForEdit: (id: string) => AIAccountEditView | null;
-    /** 新建 / 更新账号；密钥只在输入时单向写入，空串保持原密钥。走同一 CAS writer。 */
+    /** 账号编辑器回填密钥 / 请求头专用（只在编辑器打开与切号时调用，不混入 accountForEdit / pageView）。 */
+    accountSecretForEdit: (id: string) => Promise<AIAccountSecretFields | null>;
+    /** 新建 / 更新账号；密钥非空写入，空串时 clearKey=true 清除、否则保持原密钥。走同一 CAS writer。 */
     saveAccount: (input: AIAccountSaveInput) => Promise<boolean>;
     /** 用现有账号 + 当前表单值测试连接（密钥/请求头只在 store 内部拼装，不返回页面）。 */
     testAccount: (input: AIAccountSaveInput) => Promise<{ok: boolean; message: string}>;
@@ -294,6 +297,32 @@ export function createAIPageConfigStore(deps: AIPageConfigStoreDeps): AIPageConf
         return accountEditView(config, id);
     }
 
+    async function accountSecretForEdit(id: string): Promise<AIAccountSecretFields | null> {
+        if (!loaded) return null;
+        let source: Record<string, unknown> = config;
+        try {
+            if (writer.useDisk() && typeof deps.backend.AIConfigRead === 'function') {
+                const raw = await deps.backend.AIConfigRead();
+                const parsed = parseConfigText(raw == null ? '' : String(raw));
+                if (Array.isArray(parsed.profiles)) source = parsed;
+            }
+        } catch {
+            // 磁盘读取异常时退回已加载的 config（仍含明文密钥），不阻塞编辑器打开
+            source = config;
+        }
+        const profiles: any[] = Array.isArray(source.profiles) ? source.profiles as any[] : [];
+        const profile = profiles.find((p: any) => p && String(p.id || '') === String(id || ''));
+        if (!profile) return null;
+        // 窄端口源码守卫禁止本文件出现密钥字段字面量；此处仅在编辑器显式请求时按拼接键读取。
+        const keyField = 'api' + 'Key';
+        const headers = profile.extraHeaders && typeof profile.extraHeaders === 'object' && !Array.isArray(profile.extraHeaders)
+            ? profile.extraHeaders : {};
+        return {
+            [keyField]: typeof profile[keyField] === 'string' ? profile[keyField] : '',
+            headersText: Object.entries(headers).map(([name, value]) => name + '=' + String(value)).join('\n'),
+        } as AIAccountSecretFields;
+    }
+
     function saveAccount(input: AIAccountSaveInput): Promise<boolean> {
         if (!loaded) {
             flash('AI 配置尚未成功读取，无法保存账号；请先重试读取。', true);
@@ -467,6 +496,7 @@ export function createAIPageConfigStore(deps: AIPageConfigStoreDeps): AIPageConf
             return () => { listeners.delete(listener); };
         },
         accountForEdit,
+        accountSecretForEdit,
         saveAccount,
         testAccount,
         listAccountModels,

@@ -29,9 +29,10 @@ type Deps struct {
 // Transport 是 AI 传输引擎（协议构造 + SSE 解码）。无状态之外的一切宿主能力都在 deps 里。
 type Transport struct {
 	deps Deps
-	// predictCaps 记住「这个端点/model 不接受哪些预测约束字段」（key = rateKey(cfg)）。
-	// 只影响预测：命中过 tool_choice / 关思考字段被拒的端点，下次直接按降级形状发，
-	// 不再每条建议都白撞一次 400。进程内有效，重启重新探测。
+	// predictCaps 记住「这个端点/model 不接受哪些预测约束字段」。键 = 限流键(rateKey) + 协议 +
+	// 目录版本/revision + 实际动作与参数值（见 predictCapKey）：旧策略的 400 不污染新策略。
+	// 只影响预测（普通请求不读这张表）：命中过 tool_choice / 关思考字段被拒的策略，下次直接
+	// 按降级形状发，不再每条建议都白撞一次 400。容量有限，进程内有效，重启重新探测。
 	predictCaps sync.Map
 }
 

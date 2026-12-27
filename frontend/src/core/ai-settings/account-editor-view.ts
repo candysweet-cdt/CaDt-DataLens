@@ -1,0 +1,357 @@
+// account-editor-view.ts：模型账号编辑器共享 DOM 组件（主窗口与独立设置窗共用）。
+// 全部原生按钮 / 输入框经 core/ui/public.ts 工厂创建（UI 原生控件门禁）；
+// 图标统一走 core/icons.ts 的 iconSvg，不内联 SVG 字符串（icon-guard）。
+import {
+    createButton, createIconButton, createInput, createSegmentedControl,
+    setSelectOptions, type SegmentedControl,
+} from '../ui/public.ts';
+import {copyTextToClipboard} from '../clipboard.ts';
+import {
+    accountAvatarText, accountAvatarTone, canUseEffortSegment, modelMetaLine, protocolShortLabel,
+    type EditorEffortOption,
+} from './account-editor-model.ts';
+
+export type EditorViewTab = 'account' | 'models';
+
+export function mountEditorViewSegment(
+    host: HTMLElement | null,
+    onChange: (tab: EditorViewTab) => void,
+) {
+    let current: EditorViewTab = 'models';
+    const seg = createSegmentedControl([
+        {value: 'account', label: '账号'},
+        {value: 'models', label: '模型列表', badge: '0'},
+    ], {
+        value: current,
+        semantics: 'tabs',
+        size: 'sm',
+        ariaLabel: '编辑范围切换',
+        className: 'me-view-seg',
+        onChange: (value) => {
+            current = value === 'account' ? 'account' : 'models';
+            onChange(current);
+        },
+    });
+    if (host) host.appendChild(seg.element);
+    return {
+        setTab(tab: EditorViewTab, silent = true) {
+            current = tab;
+            if (seg.getValue() !== tab) seg.setValue(tab, !silent);
+        },
+        setModelCount(count: number) {
+            seg.updateItem('models', {badge: String(count)});
+        },
+        segment: seg as SegmentedControl,
+    };
+}
+
+export type SupplierRowItem = {
+    id: string;
+    name: string;
+    provider: string;
+    modelCount: number;
+    hasKey: boolean;
+    isNew?: boolean;
+};
+
+function makeSpan(cls: string, text?: string): HTMLSpanElement {
+    const span = document.createElement('span');
+    span.className = cls;
+    if (text !== undefined) span.textContent = text;
+    return span;
+}
+
+function makeDiv(cls: string, text?: string): HTMLDivElement {
+    const div = document.createElement('div');
+    div.className = cls;
+    if (text !== undefined) div.textContent = text;
+    return div;
+}
+
+export function mountSupplierSearch(host: HTMLElement | null, onInput: (query: string) => void) {
+    const field = createInput({placeholder: '搜索供应商 / 账号…', className: 'dlg-input me-search-input'});
+    field.control.setAttribute('aria-label', '搜索供应商');
+    if (host) {
+        host.replaceChildren();
+        host.appendChild(field.element);
+    }
+    field.control.addEventListener('input', () => onInput(field.control.value));
+    return field.control;
+}
+
+export function renderSupplierList(
+    host: HTMLElement | null,
+    items: readonly SupplierRowItem[],
+    activeId: string,
+    query: string,
+    onSelect: (id: string) => void,
+) {
+    if (!host) return;
+    const q = String(query || '').trim().toLowerCase();
+    const matched = items.filter(item =>
+        !q || item.name.toLowerCase().includes(q) || protocolShortLabel(item.provider).toLowerCase().includes(q));
+    host.replaceChildren();
+    if (!matched.length) {
+        host.appendChild(makeDiv('me-list-empty'));
+        host.lastElementChild!.textContent = q ? '没有匹配的供应商' : '暂无供应商，点击下方「新建账号」';
+        return;
+    }
+    for (const item of matched) {
+        const isActive = item.id === activeId;
+        const row = makeDiv('me-al-row' + (isActive ? ' active' : ''));
+        row.dataset.accountId = item.id;
+        const nameText = item.name.trim() || '未命名供应商';
+        const btn = createButton({
+            label: nameText,
+            appearance: 'plain',
+            className: 'me-al-main',
+            onClick: () => onSelect(item.id),
+        });
+        const avatar = makeDiv('me-al-avatar ' + accountAvatarTone(item.id || nameText));
+        avatar.textContent = accountAvatarText(nameText);
+        const info = makeDiv('me-al-info');
+        const nameLine = makeDiv('me-al-name');
+        nameLine.textContent = nameText;
+        const subLine = makeDiv('me-al-sub');
+        const count = item.modelCount || 0;
+        subLine.textContent = protocolShortLabel(item.provider) + ' · ' + count + ' 个模型'
+            + (item.isNew ? ' · 未保存' : '');
+        info.append(nameLine, subLine);
+        const dot = makeSpan('me-al-dot' + (item.hasKey ? ' has-key' : ''));
+        dot.dataset.tip = item.hasKey ? '已配置 API Key' : '未配置 API Key';
+        dot.title = item.hasKey ? '已配置 API Key' : '未配置 API Key';
+        btn.replaceChildren(avatar, info, dot);
+        row.appendChild(btn);
+        host.appendChild(row);
+    }
+}
+
+export function mountModelSearch(host: HTMLElement | null, onInput: (query: string) => void) {
+    const field = createInput({placeholder: '搜索模型 ID…', className: 'dlg-input me-search-input'});
+    field.control.setAttribute('aria-label', '搜索模型 ID');
+    if (host) {
+        host.replaceChildren();
+        host.appendChild(field.element);
+    }
+    field.control.addEventListener('input', () => onInput(field.control.value));
+    return field.control;
+}
+
+export type ModelRowItem = {
+    id: string;
+    model: string;
+    contextWindow: number;
+    outputWindow: number;
+    modalities: Record<string, boolean>;
+};
+
+export function renderModelListRows(
+    host: HTMLElement | null,
+    models: readonly ModelRowItem[],
+    selectedId: string,
+    defaultId: string,
+    query: string,
+    readOnly: boolean,
+    callbacks: {onSelect: (id: string) => void; onSetDefault: (id: string) => void; onDelete: (id: string) => void},
+) {
+    if (!host) return;
+    const q = String(query || '').trim().toLowerCase();
+    const matched = models.filter(item => !q || String(item.model || '').toLowerCase().includes(q));
+    host.replaceChildren();
+    if (!matched.length) {
+        const empty = makeDiv('me-list-empty');
+        empty.textContent = q ? '没有匹配的模型' : '暂无模型，点击上方「新增模型」或「拉取模型列表」';
+        host.appendChild(empty);
+        return;
+    }
+    for (const entry of matched) {
+        const isSelected = entry.id === selectedId || (!selectedId && entry === models[0]);
+        const isDef = !!defaultId && entry.id === defaultId;
+        const hasId = !!String(entry.model || '').trim();
+        const row = makeDiv('me-ml-row' + (isSelected ? ' active' : ''));
+        row.dataset.modelId = entry.id;
+
+        const main = createButton({
+            label: hasId ? entry.model : '待填写模型 ID',
+            appearance: 'plain',
+            className: 'me-ml-main',
+            onClick: () => callbacks.onSelect(entry.id),
+        });
+        main.title = hasId ? entry.model : '待填写模型 ID';
+        const top = makeDiv('me-ml-top');
+        const idEl = makeSpan('me-ml-id' + (hasId ? '' : ' is-empty'), hasId ? entry.model : '待填写模型 ID');
+        top.appendChild(idEl);
+        if (isDef) top.appendChild(makeSpan('me-ml-def', '默认'));
+        const sub = makeDiv('me-ml-sub', modelMetaLine(entry));
+        main.replaceChildren(top, sub);
+        row.appendChild(main);
+
+        if (!readOnly) {
+            const acts = makeDiv('me-ml-acts');
+            const star = createIconButton({
+                icon: isDef ? 'star' : 'star-o',
+                iconSize: 13,
+                appearance: 'plain',
+                className: 'me-ml-act me-ml-star' + (isDef ? ' on' : ''),
+                accessibleName: isDef ? '当前默认模型' : '设为默认模型 ' + (entry.model || ''),
+                tip: isDef ? '当前默认模型' : '设为默认模型',
+                onClick: (event) => {
+                    event.stopPropagation();
+                    callbacks.onSetDefault(entry.id);
+                },
+            });
+            const canDelete = models.length > 1;
+            const del = createIconButton({
+                icon: 'close',
+                iconSize: 12,
+                appearance: 'plain',
+                className: 'me-ml-act me-ml-del',
+                accessibleName: '删除模型 ' + (entry.model || ''),
+                tip: canDelete ? '删除此模型' : '至少保留一个模型',
+                disabled: !canDelete,
+                onClick: (event) => {
+                    event.stopPropagation();
+                    callbacks.onDelete(entry.id);
+                },
+            });
+            acts.append(star, del);
+            row.appendChild(acts);
+        }
+        host.appendChild(row);
+    }
+}
+
+export function createInlineActionButton(label: string, onClick: () => void, tip?: string) {
+    const btn = createButton({label, appearance: 'plain', className: 'me-link-btn', tip, onClick});
+    return btn;
+}
+
+export function createPullModelsButton(label: string, onClick: () => void) {
+    const btn = createButton({
+        label,
+        appearance: 'plain',
+        icon: 'refresh',
+        iconSize: 13,
+        className: 'me-btn me-btn-sm',
+        onClick: () => onClick(),
+    });
+    return btn;
+}
+
+export function createNewAccountButton(onClick: () => void) {
+    return createButton({
+        label: '新建账号',
+        icon: 'plus',
+        iconSize: 13,
+        className: 'me-btn me-btn-sm me-block-btn',
+        onClick: () => onClick(),
+    });
+}
+
+export function mountKeyCopyButton(
+    host: HTMLElement | null,
+    keyInput: HTMLInputElement | null,
+    flash: (message: string, isError?: boolean) => void,
+    goCopy?: (text: string) => Promise<void> | void,
+) {
+    const btn = createIconButton({
+        icon: 'copy',
+        iconSize: 14,
+        appearance: 'plain',
+        className: 'me-key-copy',
+        accessibleName: '复制密钥',
+        tip: '复制密钥',
+        onClick: () => {
+            void (async () => {
+                const value = keyInput ? String(keyInput.value || '') : '';
+                if (!value) {
+                    flash('密钥框为空，没有可复制的密钥', true);
+                    return;
+                }
+                const ok = await copyTextToClipboard(value, goCopy ? {goCopy} : {});
+                flash(ok ? '密钥已复制到剪贴板' : '复制失败，请手动选中复制', !ok);
+            })();
+        },
+    });
+    if (host) {
+        host.replaceChildren();
+        host.appendChild(btn);
+    }
+    return {
+        sync() {
+            btn.disabled = !keyInput || !keyInput.value;
+        },
+    };
+}
+
+// 推理强度控件：档位少且短 → 分段器（隐藏下拉 wrap）；档位多 / 标签长 → 回退原生增强下拉（隐藏分段器）。
+export function createEffortControl(options: {
+    select: HTMLSelectElement | null;
+    segHost: HTMLElement | null;
+    selectWrap: HTMLElement | null;
+}) {
+    const seg = createSegmentedControl([], {
+        value: '',
+        semantics: 'radio',
+        size: 'sm',
+        block: true,
+        ariaLabel: '推理强度',
+        className: 'me-effort-seg',
+        onChange: (value) => {
+            const select = options.select;
+            if (!select) return;
+            select.value = value;
+            select.dispatchEvent(new Event('change', {bubbles: true}));
+        },
+    });
+    if (options.segHost) {
+        options.segHost.replaceChildren();
+        options.segHost.appendChild(seg.element);
+    }
+    let lastItemsSig = '';
+    let lastDisabled: boolean | null = null;
+    let lastUseSeg: boolean | null = null;
+    return {
+        sync(items: readonly EditorEffortOption[], value: string, disabled = false): boolean {
+            const select = options.select;
+            const actual = items.some(item => item.value === value) ? value : (items[0] ? items[0].value : '');
+            const itemsSig = items.map(item => item.value + '\u0000' + item.label).join('\u0001');
+            const useSeg = canUseEffortSegment(items);
+            if (select) {
+                if (select.dataset.optionsSig !== itemsSig) {
+                    setSelectOptions(select, items.map(item => ({...item})));
+                    select.dataset.optionsSig = itemsSig;
+                }
+                if (select.value !== actual) select.value = actual;
+                select.disabled = !!disabled;
+            }
+            if (options.segHost && (lastUseSeg !== useSeg)) {
+                options.segHost.classList.toggle('hidden', !useSeg);
+                options.segHost.hidden = !useSeg;
+            }
+            if (options.selectWrap && (lastUseSeg !== useSeg)) {
+                options.selectWrap.classList.toggle('hidden', useSeg);
+                options.selectWrap.hidden = useSeg;
+            }
+            if (useSeg) {
+                if (itemsSig !== lastItemsSig || select?.dataset.segValue !== actual) {
+                    seg.setItems(items.map(item => ({value: item.value, label: item.label})), actual);
+                    if (select) select.dataset.segValue = actual;
+                }
+                if (lastDisabled !== !!disabled) seg.setDisabled(!!disabled);
+            } else if (select) {
+                delete select.dataset.segValue;
+            }
+            lastItemsSig = itemsSig;
+            lastDisabled = !!disabled;
+            lastUseSeg = useSeg;
+            return useSeg;
+        },
+        setDisabled(disabled: boolean) {
+            const d = !!disabled;
+            lastDisabled = d;
+            seg.setDisabled(d);
+            if (options.select) options.select.disabled = d;
+        },
+    };
+}

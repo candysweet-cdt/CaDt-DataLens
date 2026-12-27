@@ -28,10 +28,17 @@ export interface AISettingsModelCatalogPort {
     defaultUrl: AIModelCatalogStore['defaultUrl'];
     support: AIModelCatalogStore['support'];
     match: AIModelCatalogStore['match'];
-    /** 按配置表回填条目（modelId 省略 = 用 entry.model）。 */
+    /** 按配置表回填条目（modelId 省略 = 用 entry.model）。v1 兼容路径；v2 开启时走 ai-catalog-context。 */
     fill: (entry: unknown, modelId?: unknown) => {changed: boolean};
     /** 同步远端表；`{silent: true}` 时失败不抛、返回 `{ok: false, error}`。 */
     sync: (options?: {silent?: boolean}) => Promise<{ok: boolean; version?: string; count?: number; error?: string; skipped?: boolean}>;
+    // ---- 模型目录 v2（可选：旧宿主 / 测试桩可能不提供；调用方一律经 ai-catalog-context）----
+    /** v2 读取开关是否已打开。 */
+    v2Enabled?: AIModelCatalogStore['v2Enabled'];
+    /** 当前生效的 v2 目录快照（内置或经校验的远端）。 */
+    v2?: AIModelCatalogStore['v2'];
+    /** v2 解析入口：{modelId, platform, protocol} → 解析结果。 */
+    resolve?: AIModelCatalogStore['resolve'];
 }
 
 /**

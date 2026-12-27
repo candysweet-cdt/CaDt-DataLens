@@ -1,14 +1,58 @@
+import {makeReasoningOverride, scopedReasoning, reasoningMenuKeys} from '../../../src/ai/core/ai-session-reasoning.ts';
 import test from 'node:test';
+
+test('派单思考：同模型并行关与高档走不同请求，旧配置不变，恢复后重验', async () => {
+    const account = {id: 'a', provider: 'openai'};
+    const entry = Object.freeze({id: 'm', model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'low', thinkingIntent: 'on' as const});
+    const catalog: any = {v2Enabled: () => true, resolveV2: () => ({revision: 1, control: {effort: ['low', 'high'], off: 'thinking.disabled'}})};
+    const hit = catalogHitForRequest(account, entry, catalog);
+    const configs = await Promise.all(['none', 'high'].map(async level => {
+        const session = {reasoningOverride: makeReasoningOverride(level, account, entry, catalog)};
+        const effective = scopedReasoning(session, account, entry, hit, true);
+        return configForModel(account, effective, undefined, hit);
+    }));
+    assert.equal(configs[0].catalogOffRequested, true);
+    assert.equal(configs[1].reasoningEffort, 'high');
+    assert.equal(configs[1].catalogOffRequested, false);
+    assert.equal(scopedReasoning({}, account, entry, hit), entry);
+    assert.equal(entry.reasoningEffort, 'low');
+    for (const invalid of ['on', 'max', '', null, false]) assert.throws(() => makeReasoningOverride(invalid, account, entry, catalog), /可选.*high/);
+    const session = {reasoningOverride: makeReasoningOverride('high', account, entry, catalog)};
+    assert.throws(() => scopedReasoning(session, account, entry, v2Source('openai', {effort: ['low']}), true), /不再支持/);
+});
+
+test('派单思考：独立开关、自动、Anthropic 预算及自定义键', () => {
+    const account = {id: 'a', provider: 'openai'};
+    const entry = {id: 'm', model: 'm', outputWindow: 4096};
+    const toggle: any = {matchV1: () => ({thinkingToggle: true})};
+    assert.deepEqual(reasoningMenuKeys({account, entry}, toggle), ['none', 'on']);
+    assert.throws(() => makeReasoningOverride('high', account, entry, toggle));
+    const custom = {...entry, reasoningMode: 'custom', reasoningCustom: CUSTOM_REASONING_JSON};
+    const deep = makeReasoningOverride('deep', account, custom);
+    assert.equal(scopedReasoning({reasoningOverride: deep}, account, custom, null).reasoningEffort, 'deep');
+    const claude = {...account, provider: 'anthropic'};
+    const high = makeReasoningOverride('high', claude, entry);
+    const effective = scopedReasoning({reasoningOverride: high}, claude, entry, null);
+    assert.equal(effective.thinkingBudget, 16000);
+    assert.ok(effective.outputWindow > effective.thinkingBudget);
+    assert.equal(makeReasoningOverride(undefined, claude, entry), undefined);
+});
 import {readImpls} from '../../_helpers/src-read.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {stripTypes} from '../../_helpers/source-normalize.ts';
 import {
     applyOutputWindowLimit,
+    auxiliaryForcedOffRequest,
+    catalogHitForRequest,
+    catalogProjectionConsistentWithConfig,
+    catalogV2SourceFromResolution,
     clampNumber,
     configForModel,
+    configForProfileRequest,
     CTX_LIMIT_TIERS,
     ctxLimitTiersFor,
+    decideCatalogV2Thinking,
     defaultModalities,
     effectiveContextWindow,
     findModelEntry,
@@ -21,6 +65,7 @@ import {
     normalizeCtxLimit,
     normalizeModalities,
     normalizeModelEntry,
+    normalizeThinkingIntent,
     parseTokenAmount,
     reasoningLevelInfo,
     redactAIConfigMirror,
@@ -33,7 +78,9 @@ import {
     thinkingToggleMode,
     toolHeartbeatIntervalMs,
     withOpencodeSessionHeader,
+    withoutCatalogOffRequested,
 } from '../../../src/ai/core/ai-config-model.ts';
+import {cloneProfileForGroup, normalizeProfile} from '../../../src/ai/config/ai-config-normalize.ts';
 import {AI_PRESETS} from '../../../src/ai/core/ai-constants.ts';
 import {PROVIDER_ICONS} from '../../../src/core/ai-settings/provider-icons.ts';
 
@@ -632,14 +679,19 @@ test('新会话模型继承接线：继承当前会话在用的模型，切会�
     assert.doesNotMatch(cfgNorm, /if \(!modelEntryOf\([^)]*\)\)/, '不得再用恒假的 modelEntryOf 做校验');
 });
 
-test('设置页模型选择接线：chip 点击同步生效清单记住值，兜底用严格查找', () => {
+test('设置页模型选择接线：点模型行只切选中，星标 / 设为默认才写记住值，兜底用严格查找', () => {
     const src = readFileSync(new URL('../../../src/ai/settings/ai-model-settings.ts', import.meta.url), 'utf8');
-    // 编辑器条目 strip 的 chip（分组弹窗的条目 chip 在更前面，只切选中不写记住值，别误配）
-    const chipBlock = /chip\.addEventListener\('click', \(\) => \{\s*\n\s*if \(modelEditorState\)[\s\S]*?\}\);/.exec(src);
-    assert.ok(chipBlock, '条目 chip 点击处理应存在');
-    // 模型归分组：记住值经 rememberEffectiveModelId 写（组内写分组 lastModelId，散账号写自己的）
-    assert.match(chipBlock[0], /rememberEffectiveModelId\(getConfig\(\), profile, entry\.id\)/, '选条目必须同时写生效清单记住值');
-    assert.match(chipBlock[0], /activeModelId = entry\.id/, '选条目必须写窗口选择');
+    const rowsAt = src.indexOf('    function renderModelEntries(');
+    const rowsEnd = src.indexOf('\n// ===== 条目增删改', rowsAt);
+    assert.ok(rowsAt >= 0 && rowsEnd > rowsAt, 'renderModelEntries 区块可定位');
+    const rowsBlock = src.slice(rowsAt, rowsEnd);
+    const onSelect = rowsBlock.slice(rowsBlock.indexOf('onSelect: (id: string) => {'), rowsBlock.indexOf('onSetDefault:'));
+    assert.ok(onSelect.includes('modelEditorState.entryId = id'), '点行切右侧选中条目');
+    assert.doesNotMatch(onSelect, /rememberEffectiveModelId|activeModelId =|saveAIConfig\(\)/, '点行不写默认模型记忆也不落盘');
+    const defAt = src.indexOf('    function setDefaultEditorEntry(');
+    const defBlock = src.slice(defAt, src.indexOf('    function addEditorEntry(', defAt));
+    assert.ok(defBlock.includes('rememberEffectiveModelId(getConfig(), profile, id)'), '设为默认写生效清单记住值');
+    assert.ok(defBlock.includes('getConfig().activeModelId = id'), '当前账号设为默认同步窗口 activeModelId');
     assert.doesNotMatch(src, /if \(!modelEntryOf\([^)]*\)\)/, '设置页不得再用恒假校验');
 });
 
@@ -772,8 +824,8 @@ test('configForModel：thinkingToggle 驱动非 Anthropic 思考开关与 thinki
     assert.equal(offCfg.thinking, false);
     assert.deepEqual(offCfg.thinkingOff, {thinking: {type: 'disabled'}}, '开关关着 → 下发厂商方言关闭字段');
     const onCfg = configForModel(account, {model: 'glm-4.6', outputWindow: 4096, thinking: true}, undefined, glmHit);
-    assert.equal(onCfg.thinking, true, '开关开启 → 不再注入关闭字段');
-    assert.equal(onCfg.thinkingOff, undefined);
+    assert.equal(onCfg.thinking, true, '开关开启 → 主轮不注入关闭字段（Go 只在 Thinking=false 时合并）');
+    assert.deepEqual(onCfg.thinkingOff, {thinking: {type: 'disabled'}}, '可关模型始终带关闭片段，供预测请求按配置关思考');
     const qwenCfg = configForModel(account, {model: 'qwen3.7-plus', outputWindow: 4096}, undefined, {vendor: 'qwen', reasoningEffort: false, thinkingToggle: true});
     assert.deepEqual(qwenCfg.thinkingOff, {enable_thinking: false});
     const forcedCfg = configForModel(account, {model: 'glm-5.3', outputWindow: 4096, reasoningEffort: 'high'}, undefined, {vendor: 'glm', reasoningEffort: true, thinkingToggle: false, reasoningLevels: ['low', 'high', 'max']});
@@ -782,7 +834,7 @@ test('configForModel：thinkingToggle 驱动非 Anthropic 思考开关与 thinki
     const effortCfg = configForModel(account, {model: 'qwen3.8-flash', outputWindow: 4096, reasoningEffort: 'xhigh'}, undefined, {vendor: 'qwen', reasoningEffort: true, thinkingToggle: true, reasoningLevels: ['none', 'low', 'medium', 'xhigh']});
     assert.equal(effortCfg.reasoningEffort, 'xhigh');
     assert.equal(effortCfg.thinking, true, '选了推理档位就不再同时注入厂商关闭字段');
-    assert.equal(effortCfg.thinkingOff, undefined);
+    assert.equal(effortCfg.thinkingOff, undefined, '档位表含 none 的模型走 effort=none，不叠方言片段');
     const autoCfg = configForModel(account, {model: 'qwen3.8-flash', outputWindow: 4096, reasoningEffort: 'auto'}, undefined, {vendor: 'qwen', reasoningEffort: true, thinkingToggle: true, reasoningLevels: ['none', 'low', 'medium', 'xhigh']});
     assert.equal(autoCfg.thinking, false);
     assert.equal(autoCfg.thinkingOff, undefined, '走 reasoning_effort 档位的模型由档位表控制，不额外发方言关闭字段');
@@ -838,16 +890,18 @@ test('configForModel：DeepSeek 关思考按协议下发（OpenAI 格式 thinkin
     assert.deepEqual(offCfg.thinkingOff, {thinking: {type: 'disabled'}});
     const lowCfg = configForModel(openai, {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'low'}, undefined, hit);
     assert.equal(lowCfg.reasoningEffort, 'low');
-    assert.equal(lowCfg.thinking, true, '选了强度档位就不再注入关闭字段');
-    assert.equal(lowCfg.thinkingOff, undefined);
+    assert.equal(lowCfg.thinking, true, '主轮选了强度档位 → 不合并关闭参数');
+    assert.deepEqual(lowCfg.thinkingOff, {thinking: {type: 'disabled'}}, '可关模型始终带关闭片段：预测请求据此关思考');
     const autoCfg = configForModel(openai, {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: ''}, undefined, hit);
     assert.equal(autoCfg.reasoningEffort, '');
     assert.equal(autoCfg.thinking, true, '自动 = 不发送思考参数，不额外关闭');
-    assert.equal(autoCfg.thinkingOff, undefined);
+    assert.deepEqual(autoCfg.thinkingOff, {thinking: {type: 'disabled'}});
     const responsesCfg = configForModel({provider: 'responses', baseURL: '', apiKey: ''}, {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'none'}, undefined, hit);
     assert.equal(responsesCfg.reasoningEffort, 'none');
     assert.equal(responsesCfg.thinking, false);
     assert.equal(responsesCfg.thinkingOff, undefined, 'Responses 的关闭由 reasoning.effort=none 表达');
+    const responsesAuto = configForModel({provider: 'responses', baseURL: '', apiKey: ''}, {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'low'}, undefined, hit);
+    assert.deepEqual(responsesAuto.reasoningLevels, ['none', 'low', 'high', 'max'], 'Responses 可关（thinkingToggle）→ 档位表补 none，预测才能走 effort=none');
     const anthropicCfg = configForModel({provider: 'anthropic', baseURL: '', apiKey: ''}, {model: 'deepseek-v4.1-flash', outputWindow: 4096, thinking: false}, undefined, hit);
     assert.equal(anthropicCfg.thinking, false);
     assert.deepEqual(anthropicCfg.thinkingOff, {thinking: {type: 'disabled'}}, 'Anthropic 兼容端点也要显式关闭片段');
@@ -867,4 +921,438 @@ test('AI_PRESETS：id 唯一、协议合法、品牌图标均已注册、端点�
         endpoints.add(preset.provider + '|' + preset.baseURL);
         assert.ok(PROVIDER_ICONS[preset.brandIcon], '品牌图标未注册：' + preset.id + ' → ' + preset.brandIcon);
     }
+});
+
+// ===== 模型目录 v2：能力投影、菜单与纯决策（批次 C）=====
+const v2Source = (protocol: 'openai' | 'responses' | 'anthropic', control: any, revision = 7) =>
+    ({version: 2 as const, revision, protocol, control});
+const v2Account = (provider = 'openai') => ({provider, baseURL: 'https://api.test/v1', apiKey: 'k', catalogPlatform: 'dashscope'});
+
+test('configForModel v2：未命中也要给 effort=unknown 的最小投影，不混入 v1 字段', () => {
+    const cfg = configForModel(v2Account(), {model: 'unknown-model', outputWindow: 4096}, undefined, v2Source('openai', null, 3));
+    assert.deepEqual(cfg.catalogControl, {
+        version: 2, revision: 3, protocol: 'openai', model: 'unknown-model', effort: 'unknown',
+    });
+    assert.equal(cfg.catalogOffRequested, false);
+    assert.equal(cfg.thinkingOff, undefined, 'v2 不再下发 v1 关闭片段');
+    assert.equal(cfg.reasoningLevels, undefined, 'v2 不把 none 混进档位表');
+    assert.equal(cfg.reasoningEffort, '');
+    assert.equal(cfg.thinking, false);
+});
+
+test('configForModel v2：默认模式投影（levels/off）、显式关用独立布尔、旧档位不支持时不换值', () => {
+    const account = v2Account();
+    const control = {effort: ['low', 'high', 'max'], off: 'thinking.disabled'};
+    const hit = configForModel(account, {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'max'}, undefined, v2Source('openai', control));
+    assert.deepEqual(hit.catalogControl, {
+        version: 2, revision: 7, protocol: 'openai', model: 'deepseek-v4.1-flash',
+        effort: 'supported', levels: ['low', 'high', 'max'], off: 'thinking.disabled',
+    });
+    assert.equal(hit.reasoningEffort, 'max');
+    assert.equal(hit.thinking, true);
+    assert.equal(hit.catalogOffRequested, false);
+    assert.equal(hit.thinkingOff, undefined);
+
+    const off = configForModel(account, {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'none'}, undefined, v2Source('openai', control));
+    assert.equal(off.catalogOffRequested, true, '默认模式用户选关 → 独立布尔');
+    assert.equal(off.reasoningEffort, '');
+    assert.equal(off.thinking, false);
+    assert.equal(off.catalogControl.off, 'thinking.disabled');
+
+    // 选中不再支持的旧档位：本次自动（不发别的值），投影不变
+    const stale = configForModel(account, {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'xhigh'}, undefined, v2Source('openai', control));
+    assert.equal(stale.reasoningEffort, '', '不静默发送别的值');
+    assert.equal(stale.catalogOffRequested, false);
+    assert.equal(stale.thinking, false);
+
+    // Responses：off=effort.none 显式关；档位表只传选中协议
+    const resp = configForModel({provider: 'responses', baseURL: '', apiKey: ''},
+        {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'none'}, undefined,
+        v2Source('responses', {effort: ['low', 'high', 'max'], off: 'effort.none'}));
+    assert.equal(resp.catalogControl.protocol, 'responses');
+    assert.equal(resp.catalogControl.off, 'effort.none');
+    assert.equal(resp.catalogOffRequested, true);
+    assert.equal(resp.reasoningEffort, '');
+});
+
+test('configForModel v2：Anthropic 只带 thinking/budget 三态与协议自身字段', () => {
+    const account = {provider: 'anthropic', baseURL: '', apiKey: ''};
+    const control = {thinking: true, budget: false, off: 'thinking.disabled'};
+    const on = configForModel(account, {model: 'claude-opus-4-6', outputWindow: 4096, thinking: true, thinkingBudget: 8000}, undefined, v2Source('anthropic', control));
+    assert.deepEqual(on.catalogControl, {
+        version: 2, revision: 7, protocol: 'anthropic', model: 'claude-opus-4-6',
+        effort: 'unknown', off: 'thinking.disabled', thinking: true, budget: false,
+    });
+    assert.equal(on.thinking, true);
+    assert.equal(on.catalogOffRequested, false);
+    assert.equal(on.reasoningEffort, '');
+    assert.deepEqual(on.reasoningBody, {});
+
+    const off = configForModel(account, {model: 'claude-opus-4-6', outputWindow: 4096, thinking: false}, undefined, v2Source('anthropic', control));
+    assert.equal(off.thinking, false);
+    assert.equal(off.catalogOffRequested, true, '默认模式选关且投影声明显式关闭编码');
+
+    const unsupported = configForModel(account, {model: 'claude-opus-4-6', outputWindow: 4096, thinking: true}, undefined, v2Source('anthropic', {thinking: false}));
+    assert.equal(unsupported.catalogControl.thinking, false);
+    assert.equal(unsupported.thinking, false, '投影声明不支持扩展思考时不得下发 thinking');
+    assert.equal(unsupported.catalogOffRequested, false, '未声明 off 不合成关闭');
+
+    // 非 Anthropic 协议不携带 thinking/budget（Go validateCatalogControl 会拒绝）
+    const chat = configForModel(v2Account(), {model: 'm', outputWindow: 4096}, undefined,
+        v2Source('openai', {thinking: true, budget: true, effort: true, off: 'forbidden'} as any));
+    assert.deepEqual(chat.catalogControl, {
+        version: 2, revision: 7, protocol: 'openai', model: 'm', effort: 'supported', off: 'forbidden',
+    });
+});
+
+test('configForModel v2：保留 openai 原生与 custom 映射优先级，不叠加目录参数', () => {
+    const account = v2Account();
+    const source = v2Source('openai', {effort: ['low', 'high'], off: 'thinking.disabled'});
+    const nativeCfg = configForModel(account, {
+        model: 'gpt-6.3-astra', outputWindow: 4096, reasoningMode: 'openai', reasoningEffort: 'minimal',
+    }, undefined, source);
+    assert.equal(nativeCfg.reasoningEffort, 'minimal', '原生模式值原样下发');
+    assert.equal(nativeCfg.catalogOffRequested, false);
+    assert.equal(nativeCfg.thinkingOff, undefined);
+    assert.deepEqual(nativeCfg.catalogControl.levels, ['low', 'high'], '投影照实描述当前协议能力');
+
+    const customCfg = configForModel(account, {
+        model: 'm', outputWindow: 4096, reasoningMode: 'custom', reasoningCustom: CUSTOM_REASONING_JSON, reasoningEffort: 'deep',
+    }, undefined, source);
+    assert.equal(customCfg.reasoningEffort, '');
+    assert.deepEqual(customCfg.reasoningBody, {thinking: {type: 'enabled', budget_tokens: 16000}});
+    assert.equal(customCfg.thinking, true);
+    assert.equal(customCfg.catalogOffRequested, false);
+});
+
+test('configForModel v2：thinkingIntent（auto/off/on）新选择优先于旧字段', () => {
+    const account = v2Account();
+    const source = v2Source('openai', {effort: ['low', 'high'], off: 'thinking.disabled'});
+    const offIntent = configForModel(account, {
+        model: 'm', outputWindow: 4096, reasoningEffort: 'high', thinkingIntent: 'off',
+    }, undefined, source);
+    assert.equal(offIntent.catalogOffRequested, true);
+    assert.equal(offIntent.reasoningEffort, '');
+
+    const autoIntent = configForModel(account, {
+        model: 'm', outputWindow: 4096, reasoningEffort: 'high', thinkingIntent: 'auto',
+    }, undefined, source);
+    assert.equal(autoIntent.catalogOffRequested, false, '自动不注入参数');
+    assert.equal(autoIntent.reasoningEffort, '');
+
+    const onIntent = configForModel(account, {
+        model: 'm', outputWindow: 4096, reasoningEffort: 'high', thinkingIntent: 'on',
+    }, undefined, source);
+    assert.equal(onIntent.catalogOffRequested, false);
+    assert.equal(onIntent.reasoningEffort, 'high');
+});
+
+test('reasoningLevelInfo v2：菜单档位按能力投影呈现（数组 / true / false / 缺省 / forbidden）', () => {
+    const account = {provider: 'openai'};
+    const control = {effort: ['low', 'high', 'max'], off: 'thinking.disabled'};
+    const hit = reasoningLevelInfo(account, {model: 'deepseek-v4.1-flash', reasoningEffort: 'high'}, v2Source('openai', control));
+    assert.deepEqual(hit.options, [['auto', '自动'], ['none', '关'], ['low', '低'], ['high', '高'], ['max', '最大']]);
+    assert.equal(hit.value, 'high');
+    assert.equal(hit.label, '高');
+
+    const off = reasoningLevelInfo(account, {model: 'deepseek-v4.1-flash', reasoningEffort: 'none'}, v2Source('openai', control));
+    assert.equal(off.value, 'none');
+    assert.equal(off.label, '关');
+
+    const stale = reasoningLevelInfo(account, {model: 'deepseek-v4.1-flash', reasoningEffort: 'xhigh'}, v2Source('openai', control));
+    assert.equal(stale.value, 'auto');
+    assert.equal(stale.unavailable, true, '选中不再支持的旧档位');
+    assert.equal(stale.label, '当前不可用，本次自动');
+
+    const forbidden = reasoningLevelInfo(account, {model: 'glm-5.3', reasoningEffort: ''}, v2Source('openai', {effort: ['low', 'high', 'max'], off: 'forbidden'}));
+    assert.deepEqual(forbidden.options, [['auto', '自动'], ['low', '低'], ['high', '高'], ['max', '最大']], 'forbidden 不合成「关」');
+    const forbiddenNone = reasoningLevelInfo(account, {model: 'glm-5.3', reasoningEffort: 'none'}, v2Source('openai', {effort: ['low', 'high', 'max'], off: 'forbidden'}));
+    assert.equal(forbiddenNone.value, 'auto');
+    assert.equal(forbiddenNone.unavailable, true);
+
+    const switchOnly = reasoningLevelInfo(account, {model: 'qwen3.7-plus', reasoningEffort: 'none'}, v2Source('openai', {effort: false, off: 'enable_thinking.false'}));
+    assert.deepEqual(switchOnly.options, [['auto', '自动'], ['none', '关']], '只有开关时提供 自动 / 关');
+    assert.equal(switchOnly.value, 'none');
+
+    const effortFalse = reasoningLevelInfo(account, {model: 'qwen3.7-plus', reasoningEffort: 'low'}, v2Source('openai', {effort: false, off: 'enable_thinking.false'}));
+    assert.equal(effortFalse.unavailable, true, '不支持调档时旧档位不可用');
+    assert.deepEqual(effortFalse.options, [['auto', '自动'], ['none', '关']]);
+
+    const effortTrue = reasoningLevelInfo(account, {model: 'gpt-6.3-astra', reasoningEffort: ''}, v2Source('openai', {effort: true, off: 'effort.none'}));
+    assert.deepEqual(effortTrue.options, [['auto', '自动'], ['none', '关'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '极高']], 'effort=true 沿用族映射开启档并剔除 none');
+
+    const unknown = reasoningLevelInfo(account, {model: 'some-private-model', reasoningEffort: ''}, v2Source('openai', {off: 'forbidden'}));
+    assert.equal(unknown.value, 'auto', 'effort 缺省不自动指定档位');
+    assert.deepEqual(unknown.options, [['auto', '自动'], ['low', '低'], ['medium', '中'], ['high', '高']], '保留手动入口，不合成关');
+});
+
+test('reasoningLevelInfo v2：Anthropic 开启入口按 thinking 支持显示', () => {
+    const account = {provider: 'anthropic'};
+    const supported = reasoningLevelInfo(account, {model: 'claude-opus-4-6', thinking: true, thinkingBudget: 8000}, v2Source('anthropic', {thinking: true, budget: true}));
+    assert.deepEqual(supported.options, [['off', '关'], ['low', '低'], ['medium', '中'], ['high', '高']]);
+    assert.equal(supported.value, 'medium');
+    const unsupported = reasoningLevelInfo(account, {model: 'claude-opus-4-6', thinking: true, thinkingBudget: 8000}, v2Source('anthropic', {thinking: false}));
+    assert.deepEqual(unsupported.options, [['off', '关']], 'thinking 不支持时不显示开启入口');
+    assert.equal(unsupported.unavailable, true);
+    assert.equal(unsupported.label, '当前不可用，本次自动');
+});
+
+test('decideCatalogV2Thinking：菜单与请求共用同一个纯决策结果', () => {
+    const source = v2Source('openai', {effort: ['low', 'high', 'max'], off: 'thinking.disabled'});
+    const decision = decideCatalogV2Thinking({
+        provider: 'openai', mode: 'default', rawEffort: 'max', model: 'deepseek-v4.1-flash',
+        entry: {model: 'deepseek-v4.1-flash', reasoningEffort: 'max'},
+        source,
+    });
+    assert.deepEqual(decision.projection, {
+        version: 2, revision: 7, protocol: 'openai', model: 'deepseek-v4.1-flash',
+        effort: 'supported', levels: ['low', 'high', 'max'], off: 'thinking.disabled',
+    });
+    assert.equal(decision.request.reasoningEffort, 'max');
+    assert.equal(decision.request.thinking, true);
+    assert.equal(decision.request.catalogOffRequested, false);
+    assert.equal(decision.menu.value, 'max');
+    assert.equal(decision.menu.label, '最大');
+});
+
+test('normalizeModelEntry / normalizeThinkingIntent：只保留显式意图，旧关字段由决策层解释', () => {
+    assert.equal(normalizeThinkingIntent('off'), 'off');
+    assert.equal(normalizeThinkingIntent('on'), 'on');
+    assert.equal(normalizeThinkingIntent('auto'), 'auto');
+    assert.equal(normalizeThinkingIntent('bogus'), '');
+    assert.equal(normalizeModelEntry({model: 'm'}, undefined).thinkingIntent, '');
+    assert.equal(normalizeModelEntry({model: 'm', thinkingIntent: 'auto'}, undefined).thinkingIntent, 'auto');
+    assert.equal(normalizeModelEntry({model: 'm', thinkingIntent: 'off'}, undefined).thinkingIntent, 'off');
+    // 不从 reasoningEffort='none' 派生落盘意图：否则后续只改 reasoningEffort 的选择会被旧意图盖住
+    assert.equal(normalizeModelEntry({model: 'm', reasoningEffort: 'none'}, undefined).thinkingIntent, '', '旧关字段不落成显式意图');
+    assert.equal(normalizeModelEntry({model: 'm', reasoningEffort: 'high'}, undefined).thinkingIntent, '');
+});
+
+test('catalogPlatform：账号归一化 / 克隆保留，只做 trim 不按 vendor / URL 猜平台', () => {
+    const profile = normalizeProfile({
+        id: 'p1', provider: 'openai', baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        catalogPlatform: ' dashscope ', models: [{id: 'm1', model: 'qwen3.7-plus'}],
+    }, 0);
+    assert.equal(profile.catalogPlatform, 'dashscope');
+    const guessed = normalizeProfile({id: 'p2', provider: 'qwen', baseURL: 'https://dashscope.aliyuncs.com/v1', models: [{id: 'm', model: 'x'}]}, 1);
+    assert.equal(guessed.catalogPlatform, '', '不得按 vendor / 显示名 / URL 猜平台');
+    const cloned = cloneProfileForGroup(profile, 'g1');
+    assert.equal(cloned.catalogPlatform, 'dashscope', '克隆保留 catalogPlatform');
+    assert.equal(normalizeProfile({id: 'p3', models: []}, 2).catalogPlatform, '');
+});
+
+test('catalogHitForRequest / configForProfileRequest：v2 查表带协议与平台，v1 回退保留', () => {
+    const queries: any[] = [];
+    const source = catalogHitForRequest(
+        {provider: 'responses', catalogPlatform: 'dashscope'},
+        {model: ' deepseek-v4.1-flash '},
+        {
+            v2Enabled: () => true,
+            resolveV2: (query) => {
+                queries.push(query);
+                return {revision: 11, control: {effort: ['low', 'high'], off: 'effort.none'}};
+            },
+        },
+    );
+    assert.deepEqual(queries, [{modelId: 'deepseek-v4.1-flash', platform: 'dashscope', protocol: 'responses'}]);
+    assert.deepEqual(source, {version: 2, revision: 11, protocol: 'responses', control: {effort: ['low', 'high'], off: 'effort.none'}});
+
+    const v1 = catalogHitForRequest({provider: 'openai'}, {model: 'm1'}, {v2Enabled: () => false, matchV1: () => ({vendor: 'glm'})}) as any;
+    assert.equal(v1?.vendor, 'glm');
+    assert.equal(catalogHitForRequest(null, {model: 'm1'}, {v2Enabled: () => true, resolveV2: () => null}), null);
+
+    const built = configForProfileRequest({
+        profile: {id: 'p1', provider: 'openai', baseURL: 'https://x/v1', apiKey: 'k'},
+        entry: null,
+        fallbackEntry: {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'low'},
+        idleTimeoutSec: 120,
+        catalog: {v2Enabled: () => true, resolveV2: () => ({revision: 5, control: {effort: ['low', 'high'], off: 'forbidden'}})},
+    });
+    assert.equal(built.model, 'deepseek-v4.1-flash');
+    assert.equal(built.reasoningEffort, 'low');
+    assert.equal(built.idleTimeoutSec, 120);
+    assert.deepEqual(built.catalogControl, {
+        version: 2, revision: 5, protocol: 'openai', model: 'deepseek-v4.1-flash',
+        effort: 'supported', levels: ['low', 'high'], off: 'forbidden',
+    });
+    const noProfile = configForProfileRequest({profile: null, entry: null, catalog: {v2Enabled: () => true}});
+    assert.equal(noProfile.catalogControl, undefined);
+});
+
+test('catalogV2SourceFromResolution / catalogProjectionConsistentWithConfig：漂移拒绝', () => {
+    const source = catalogV2SourceFromResolution({revision: 4, control: {effort: ['low']}}, 'RESPONSES');
+    assert.deepEqual(source, {version: 2, revision: 4, protocol: 'responses', control: {effort: ['low']}});
+    assert.equal(catalogV2SourceFromResolution(null, 'openai'), null);
+
+    const cfg = configForModel(v2Account('responses'), {model: 'm1', outputWindow: 4096}, undefined,
+        v2Source('responses', {effort: ['low', 'high'], off: 'effort.none'}));
+    assert.equal(catalogProjectionConsistentWithConfig(cfg), true);
+    assert.equal(catalogProjectionConsistentWithConfig({provider: 'openai', model: 'm1'}), true, 'v1 无投影视为一致');
+    assert.equal(catalogProjectionConsistentWithConfig({...cfg, provider: 'openai'}), false, '协议漂移');
+    assert.equal(catalogProjectionConsistentWithConfig({...cfg, model: 'other'}), false, '模型漂移');
+    assert.equal(catalogProjectionConsistentWithConfig({...cfg, catalogControl: {...cfg.catalogControl, version: 1}}), false);
+    assert.equal(catalogProjectionConsistentWithConfig(null), false);
+});
+
+test('withoutCatalogOffRequested：消费方清思考参数时清掉显式关闭意图，不改原配置', () => {
+    const cfg = configForModel(v2Account(), {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'none'}, undefined,
+        v2Source('openai', {effort: ['low', 'high'], off: 'thinking.disabled'}));
+    assert.equal(cfg.catalogOffRequested, true);
+    const cleared = withoutCatalogOffRequested(cfg);
+    assert.equal(cleared.catalogOffRequested, false);
+    assert.equal(cfg.catalogOffRequested, true, '原配置不被原地修改');
+    assert.equal(cleared.catalogControl?.off, 'thinking.disabled', '能力投影仍随请求保留');
+    const plain = {model: 'm'};
+    assert.equal(withoutCatalogOffRequested(plain), plain, '没有关闭意图时原样返回（不白拷贝）');
+});
+
+test('auxiliaryForcedOffRequest：v1 保持旧字段，v2 按投影可关 / 最低档 / 不发三态', () => {
+    // v1（无 catalogControl）：标题传 'none'、分类器传 ''，行为与改前一致
+    assert.deepEqual(auxiliaryForcedOffRequest({model: 'x'}, 'none'), {thinking: false, reasoningEffort: 'none'});
+    assert.deepEqual(auxiliaryForcedOffRequest(null, ''), {thinking: false, reasoningEffort: ''});
+
+    // v2 可关（协议有编码）：只置 catalogOffRequested，不发非法 reasoning_effort
+    const closable = auxiliaryForcedOffRequest({
+        provider: 'openai',
+        catalogControl: {version: 2, revision: 3, protocol: 'openai', model: 'm', effort: 'supported', levels: ['low', 'high'], off: 'thinking.disabled'},
+    }, 'none');
+    assert.deepEqual(closable, {thinking: false, reasoningEffort: '', catalogOffRequested: true});
+    const responsesClosable = auxiliaryForcedOffRequest({
+        provider: 'responses',
+        catalogControl: {version: 2, revision: 3, protocol: 'responses', model: 'm', effort: 'supported', levels: ['low', 'high'], off: 'effort.none'},
+    }, 'none');
+    assert.deepEqual(responsesClosable, {thinking: false, reasoningEffort: '', catalogOffRequested: true});
+    const anthropicClosable = auxiliaryForcedOffRequest({
+        provider: 'anthropic',
+        catalogControl: {version: 2, revision: 3, protocol: 'anthropic', model: 'm', effort: 'unknown', off: 'thinking.disabled', thinking: true},
+    }, 'none');
+    assert.deepEqual(anthropicClosable, {thinking: false, reasoningEffort: '', catalogOffRequested: true});
+
+    // v2 不可关但 levels 已知：取最低档（不是 none）
+    const lowest = auxiliaryForcedOffRequest({
+        provider: 'openai',
+        catalogControl: {version: 2, revision: 3, protocol: 'openai', model: 'm', effort: 'supported', levels: ['low', 'high', 'max'], off: 'forbidden'},
+    }, 'none');
+    assert.deepEqual(lowest, {thinking: true, reasoningEffort: 'low', catalogOffRequested: false});
+
+    // v2 unknown / 无 levels：不发思考字段
+    const unknown = auxiliaryForcedOffRequest({
+        provider: 'openai',
+        catalogControl: {version: 2, revision: 3, protocol: 'openai', model: 'm', effort: 'unknown'},
+    }, 'none');
+    assert.deepEqual(unknown, {thinking: false, reasoningEffort: '', catalogOffRequested: false});
+    const forbiddenNoLevels = auxiliaryForcedOffRequest({
+        provider: 'openai',
+        catalogControl: {version: 2, revision: 3, protocol: 'openai', model: 'm', effort: 'supported', off: 'forbidden'},
+    }, 'none');
+    assert.deepEqual(forbiddenNoLevels, {thinking: false, reasoningEffort: '', catalogOffRequested: false});
+    // effort=false 且可关：仍走显式关闭（开关模型）
+    const switchOnly = auxiliaryForcedOffRequest({
+        provider: 'openai',
+        catalogControl: {version: 2, revision: 3, protocol: 'openai', model: 'qwen3.7-plus', effort: 'unsupported', off: 'enable_thinking.false'},
+    }, 'none');
+    assert.deepEqual(switchOnly, {thinking: false, reasoningEffort: '', catalogOffRequested: true});
+});
+
+test('v2 开关模型（effort=false + enable_thinking.false）：chip 标签与档位写回的请求语义一致', () => {
+    const profile = {provider: 'openai', catalogPlatform: ''};
+    const control = {effort: false, off: 'enable_thinking.false'};
+    const lookup = () => catalogHitForRequest(profile, {model: 'qwen3.7-plus'}, {
+        v2Enabled: () => true,
+        resolveV2: () => ({revision: 7, control}),
+    });
+    const entryModel = 'qwen3.7-plus';
+
+    // 未设置 = 自动；菜单只有 自动 / 关（只开关模型）
+    const infoAuto = reasoningLevelInfo(profile, {model: entryModel, reasoningEffort: ''}, lookup());
+    assert.equal(infoAuto.value, 'auto');
+    assert.equal(infoAuto.label, '自动');
+    assert.deepEqual(infoAuto.options, [['auto', '自动'], ['none', '关']]);
+    const cfgAuto = configForModel(profile, {model: entryModel, outputWindow: 4096, reasoningEffort: ''}, undefined, lookup());
+    assert.equal(cfgAuto.catalogOffRequested, false);
+    assert.equal(cfgAuto.reasoningEffort, '');
+
+    // 写回（ai-model-actions 非 toggle 分支）写 reasoningEffort='none' → chip 显示关，请求走投影关闭编码
+    const offEntry = {model: entryModel, outputWindow: 4096, reasoningEffort: 'none'};
+    const infoOff = reasoningLevelInfo(profile, offEntry, lookup());
+    assert.equal(infoOff.value, 'none');
+    assert.equal(infoOff.label, '关');
+    const cfgOff = configForModel(profile, offEntry, undefined, lookup());
+    assert.equal(cfgOff.catalogOffRequested, true);
+    assert.equal(cfgOff.catalogControl?.off, 'enable_thinking.false');
+    assert.equal(cfgOff.reasoningEffort, '', '关闭走编码，不把 none 混进 reasoningEffort');
+
+    // 自动（写回 'auto'）不注入任何思考参数
+    const autoEntry = {model: entryModel, outputWindow: 4096, reasoningEffort: 'auto'};
+    const cfgAutoEntry = configForModel(profile, autoEntry, undefined, lookup());
+    assert.equal(cfgAutoEntry.catalogOffRequested, false);
+    assert.equal(cfgAutoEntry.reasoningEffort, '');
+
+    // 档位模型：关写 none → catalogOffRequested；档位写值 → reasoningEffort 原样；旧档位不可用 → 自动
+    const levelControl = {effort: ['low', 'high'], off: 'thinking.disabled'};
+    const levelLookup = () => catalogHitForRequest(profile, {model: 'deepseek-v4.1-flash'}, {
+        v2Enabled: () => true,
+        resolveV2: () => ({revision: 8, control: levelControl}),
+    });
+    const levelEntry = {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'high'};
+    assert.equal(reasoningLevelInfo(profile, levelEntry, levelLookup()).label, '高');
+    const cfgHigh = configForModel(profile, levelEntry, undefined, levelLookup());
+    assert.equal(cfgHigh.reasoningEffort, 'high');
+    assert.equal(cfgHigh.catalogOffRequested, false);
+    const offLevel = {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'none'};
+    assert.equal(reasoningLevelInfo(profile, offLevel, levelLookup()).label, '关');
+    const cfgOffLevel = configForModel(profile, offLevel, undefined, levelLookup());
+    assert.equal(cfgOffLevel.catalogOffRequested, true);
+    assert.equal(cfgOffLevel.catalogControl?.off, 'thinking.disabled');
+    const staleEntry = {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'max'};
+    assert.equal(reasoningLevelInfo(profile, staleEntry, levelLookup()).label, '当前不可用，本次自动');
+    const cfgStale = configForModel(profile, staleEntry, undefined, levelLookup());
+    assert.equal(cfgStale.reasoningEffort, '');
+    assert.equal(cfgStale.catalogOffRequested, false);
+});
+
+test('configForModel v2：旧独立开关（thinking:false）在只有开关的模型上按旧语义映射为关', () => {
+    const profile = {provider: 'openai', catalogPlatform: ''};
+    const source = v2Source('openai', {effort: false, off: 'enable_thinking.false'});
+    const legacy = configForModel(profile, {model: 'qwen3.7-plus', outputWindow: 4096, thinking: false}, undefined, source);
+    assert.equal(legacy.catalogOffRequested, true, '旧开关关 = 关');
+    assert.equal(legacy.thinking, false);
+    assert.equal(legacy.catalogControl?.off, 'enable_thinking.false');
+    assert.equal(configForModel(profile, {model: 'qwen3.7-plus', outputWindow: 4096, thinking: true}, undefined, source).catalogOffRequested, false, '旧开关开不注入关闭');
+    assert.equal(configForModel(profile, {model: 'qwen3.7-plus', outputWindow: 4096}, undefined, source).catalogOffRequested, false, '字段缺失视为自动');
+    assert.equal(configForModel(profile, {model: 'qwen3.7-plus', outputWindow: 4096, thinking: false, thinkingIntent: 'auto'}, undefined, source).catalogOffRequested, false, '新意图 auto 优先');
+    const levelSource = v2Source('openai', {effort: ['low', 'high'], off: 'thinking.disabled'});
+    assert.equal(configForModel(profile, {model: 'm', outputWindow: 4096, thinking: false}, undefined, levelSource).catalogOffRequested, false, '有档位声明的模型不读旧独立开关');
+    assert.equal(reasoningLevelInfo(profile, {model: 'qwen3.7-plus', thinking: false, reasoningEffort: ''}, source).value, 'none', '菜单同步显示关');
+});
+
+test('configForModel v2：normalizeModelEntry 归一化后的真实形态——纯开关模型默认关，有档位模型默认自动', () => {
+    const profile = {provider: 'openai', catalogPlatform: ''};
+    // 纯开关模型：归一化把缺省 thinking 落成布尔 false → 旧独立开关语义 = 关
+    const switchEntry = normalizeModelEntry({model: 'qwen3.7-plus', outputWindow: 4096}, undefined);
+    assert.equal(switchEntry.thinking, false);
+    const switchCfg = configForModel(profile, switchEntry, undefined, v2Source('openai', {effort: false, off: 'enable_thinking.false'}));
+    assert.equal(switchCfg.catalogOffRequested, true, '纯开关模型归一化默认关');
+    assert.equal(switchCfg.catalogControl?.off, 'enable_thinking.false');
+    // 新选择「自动」（写回 auto 哨兵）后归一化不丢值，且优先于旧开关字段
+    const autoEntry = normalizeModelEntry({model: 'qwen3.7-plus', outputWindow: 4096, reasoningEffort: 'auto'}, undefined);
+    assert.equal(autoEntry.reasoningEffort, 'auto');
+    assert.equal(configForModel(profile, autoEntry, undefined, v2Source('openai', {effort: false, off: 'enable_thinking.false'})).catalogOffRequested, false);
+    // 有档位声明的模型：归一化后 thinking 同样 false，但不读旧开关字段 → 自动
+    const levelEntry = normalizeModelEntry({model: 'deepseek-v4.1-flash', outputWindow: 4096}, undefined);
+    assert.equal(levelEntry.thinking, false);
+    const levelCfg = configForModel(profile, levelEntry, undefined, v2Source('openai', {effort: ['low', 'high'], off: 'thinking.disabled'}));
+    assert.equal(levelCfg.catalogOffRequested, false, '有档位声明默认自动');
+    assert.equal(levelCfg.reasoningEffort, '');
+});
+
+test('接线护栏：ai-panel 的 catalogMatch（chip/留痕/写回）与 configForProfile 共用同一个 v2 感知目录源', () => {
+    const panel = readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8');
+    assert.match(panel, /const catalogLookupSource = \{[\s\S]*?v2Enabled: \(\) => modelCatalog\.v2Enabled\(\)[\s\S]*?resolveV2:[\s\S]*?modelCatalog\.resolve\(query\)[\s\S]*?matchV1: \(modelId: string\) => modelCatalog\.match\(modelId\)[\s\S]*?\};/,
+        '目录查询源必须同一份（v2Enabled + resolve + v1 match）');
+    assert.match(panel, /configForProfileRequest\(\{[\s\S]*?catalog: catalogLookupSource[\s\S]*?\}\)/, 'configForProfile 用共享目录源');
+    assert.match(panel, /catalogMatch: \(modelId: string, profile\?: any, entry\?: any\) => catalogHitForRequest\(\s*profile \|\| null,\s*entry \|\| \{model: modelId\},\s*catalogLookupSource,?\s*\)/,
+        'composer chip / 留痕 / 档位写回必须传三参并走 v2 感知查询');
+    assert.doesNotMatch(panel, /catalogMatch:\s*\(modelId: string\) => modelCatalog\.match\(modelId\)/, '不得只传 modelId 退回 v1');
+    assert.doesNotMatch(panel, /withoutCatalogOffRequested/, '自动标题改由辅助任务思考覆盖函数决定意图位，不再包清空');
 });

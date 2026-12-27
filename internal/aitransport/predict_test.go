@@ -626,8 +626,10 @@ func TestPredictResponsesEffortFollowsCatalog(t *testing.T) {
 	}
 }
 
-// PredictConfig 清空思考配置（含自定义推理映射）：来源/辅助模型开了思考档位也照样能预测，
-// 主请求的思考配置保持原样（值传递、不改调用方）。
+// PredictConfig 清空思考偏好字段（含自定义推理映射）：来源/辅助模型开了思考档位也照样能预测，
+// 主请求的思考配置保持原样（值传递、不改调用方）。模型配置表的能力信息保留：ReasoningLevels
+// （档位表）与 ThinkingOff（显式关闭片段，预测据此按配置关思考）；走 effort=none 通道或
+// Responses 协议时清掉 ThinkingOff，免得构建期与 effort 通道打架。
 func TestPredictConfigClearsThinking(t *testing.T) {
 	cfg := Config{Provider: "openai", BaseURL: "https://gateway.example.com/v1", Model: "glm-5.3",
 		MaxTokens: 4096, Thinking: true, ThinkingBudget: 8000, ReasoningEffort: "high",
@@ -635,13 +637,15 @@ func TestPredictConfigClearsThinking(t *testing.T) {
 		ThinkingOff:     map[string]any{"thinking": map[string]any{"type": "disabled"}},
 		ReasoningLevels: []string{"low", "high", "max"}}
 	got := PredictConfig(cfg)
-	if got.Thinking || got.ThinkingBudget != 0 || got.ReasoningEffort != "" || got.ReasoningBody != nil ||
-		got.ThinkingOff != nil || got.noThinkingParam {
-		t.Fatalf("PredictConfig 未清空思考配置：thinking=%v budget=%d effort=%q body=%v off=%v noThinking=%v",
-			got.Thinking, got.ThinkingBudget, got.ReasoningEffort, got.ReasoningBody, got.ThinkingOff, got.noThinkingParam)
+	if got.Thinking || got.ThinkingBudget != 0 || got.ReasoningEffort != "" || got.ReasoningBody != nil || got.noThinkingParam {
+		t.Fatalf("PredictConfig 未清空思考偏好：thinking=%v budget=%d effort=%q body=%v noThinking=%v",
+			got.Thinking, got.ThinkingBudget, got.ReasoningEffort, got.ReasoningBody, got.noThinkingParam)
 	}
 	if len(got.ReasoningLevels) != len(cfg.ReasoningLevels) {
 		t.Fatalf("PredictConfig 应保留 ReasoningLevels（决定预测档位）：%v", got.ReasoningLevels)
+	}
+	if len(got.ThinkingOff) != 1 {
+		t.Fatalf("档位表不含 none 时应保留 ThinkingOff（配置表显式关闭片段）：%v", got.ThinkingOff)
 	}
 	if got.Model != cfg.Model || got.MaxTokens != cfg.MaxTokens || got.Provider != cfg.Provider || got.BaseURL != cfg.BaseURL {
 		t.Fatalf("PredictConfig 改坏了非思考字段：%+v", got)
@@ -649,12 +653,112 @@ func TestPredictConfigClearsThinking(t *testing.T) {
 	if !cfg.Thinking || len(cfg.ReasoningBody) == 0 {
 		t.Fatal("PredictConfig 不应就地改写调用方的 cfg")
 	}
+	// 档位表明确含 none → 走 effort=none 通道，清掉并存的方言片段；Responses 同理。
+	noneLevels := PredictConfig(Config{Provider: "openai", Model: "m", ThinkingOff: cfg.ThinkingOff, ReasoningLevels: []string{"none", "low"}})
+	if noneLevels.ThinkingOff != nil {
+		t.Fatalf("档位表含 none 时应清掉 ThinkingOff：%v", noneLevels.ThinkingOff)
+	}
+	responses := PredictConfig(Config{Provider: "responses", Model: "m", ThinkingOff: cfg.ThinkingOff})
+	if responses.ThinkingOff != nil {
+		t.Fatalf("Responses 不应保留 ThinkingOff：%v", responses.ThinkingOff)
+	}
 	// Anthropic 启用思考时预算必须大于 max_tokens；预测上限只有 512——清掉思考后校验才通过。
 	anthropic := Config{Provider: "anthropic", BaseURL: "https://example.com/v1", Model: "claude-sonnet-4-5",
 		MaxTokens: PredictMaxTokens, Thinking: true, ThinkingBudget: 8000}
 	if err := ValidateConfig(PredictConfig(anthropic)); err != nil {
 		t.Fatalf("清掉思考后 Anthropic 预测配置应通过校验：%v", err)
 	}
+}
+
+// 模型配置声明可关（Config.ThinkingOff，如 DeepSeek OpenAI 格式 thinking.type=disabled、
+// Anthropic 兼容端点、Qwen enable_thinking=false）：预测按关闭片段关思考，不能忽略配置去强开最低档。
+func TestPredictExplicitOffFollowsCatalog(t *testing.T) {
+	t.Run("OpenAI 格式：thinking.type=disabled，不叠加强度", func(t *testing.T) {
+		resetRateLimiter()
+		var captured map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewDecoder(r.Body).Decode(&captured)
+			w.Header().Set("Content-Type", "text/event-stream")
+			writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+				"delta": map[string]any{"content": "补上返回值"}, "finish_reason": "stop",
+			}}})
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		}))
+		defer server.Close()
+		cfg := Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "deepseek-v4.1-flash", MaxTokens: 4096, Proxy: "direct",
+			ReasoningLevels: []string{"low", "high", "max"},
+			ThinkingOff:     map[string]any{"thinking": map[string]any{"type": "disabled"}}}
+		if _, err := runPredictForTest(cfg, predictMessages(), nil); err != nil {
+			t.Fatalf("预测失败：%v", err)
+		}
+		if got := fmt.Sprint(captured["thinking"]); got != fmt.Sprint(map[string]any{"type": "disabled"}) {
+			t.Fatalf("thinking = %s，期望显式关闭片段", got)
+		}
+		if _, has := captured["reasoning_effort"]; has {
+			t.Fatalf("显式关闭时不得叠加强度：%v", captured["reasoning_effort"])
+		}
+	})
+
+	t.Run("Anthropic 兼容端点：thinking.type=disabled", func(t *testing.T) {
+		resetRateLimiter()
+		var captured map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewDecoder(r.Body).Decode(&captured)
+			w.Header().Set("Content-Type", "text/event-stream")
+			writeAnthropicSSE(w, "content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": "补上返回值"}})
+			writeAnthropicSSE(w, "message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": "end_turn"}})
+			writeAnthropicSSE(w, "message_stop", map[string]any{"type": "message_stop"})
+		}))
+		defer server.Close()
+		cfg := Config{Provider: "anthropic", BaseURL: server.URL + "/v1", Model: "deepseek-v4.1-flash", MaxTokens: 4096, Proxy: "direct",
+			ThinkingOff: map[string]any{"thinking": map[string]any{"type": "disabled"}}}
+		if _, err := runPredictForTest(cfg, predictMessages(), nil); err != nil {
+			t.Fatalf("Anthropic 预测失败：%v", err)
+		}
+		if got := fmt.Sprint(captured["thinking"]); got != fmt.Sprint(map[string]any{"type": "disabled"}) {
+			t.Fatalf("thinking = %s，期望显式关闭片段", got)
+		}
+	})
+
+	t.Run("网关拒收关闭字段 → 降级重发不带思考字段", func(t *testing.T) {
+		resetRateLimiter()
+		var bodies []map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			bodies = append(bodies, body)
+			if _, has := body["thinking"]; has {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = fmt.Fprint(w, `{"error":{"message":"thinking is not supported"}}`)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+				"delta": map[string]any{"content": "补上返回值"}, "finish_reason": "stop",
+			}}})
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		}))
+		defer server.Close()
+		cfg := Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "deepseek-v4.1-flash", Proxy: "direct",
+			ReasoningLevels: []string{"low", "high", "max"},
+			ThinkingOff:     map[string]any{"thinking": map[string]any{"type": "disabled"}}}
+		events, err := runPredictForTest(cfg, predictMessages(), nil)
+		if err != nil {
+			t.Fatalf("降级后应成功：%v", err)
+		}
+		if len(bodies) != 2 {
+			t.Fatalf("请求次数 = %d，期望 2（一次被拒 + 一次降级重发）", len(bodies))
+		}
+		if _, has := bodies[1]["thinking"]; has {
+			t.Fatalf("降级后的请求不该再带关闭字段：%v", bodies[1]["thinking"])
+		}
+		if _, has := bodies[1]["reasoning_effort"]; has {
+			t.Fatalf("降级后的请求不该带 reasoning_effort：%v", bodies[1]["reasoning_effort"])
+		}
+		if got := aiJoinedDelta(events, EventChunk); got != "补上返回值" {
+			t.Fatalf("正文 = %q", got)
+		}
+	})
 }
 
 // 来源启用了思考不再跳过：预测请求照发，且请求体按关思考形状（自定义推理映射不进入预测，

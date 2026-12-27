@@ -70,9 +70,11 @@ export function connectionConfigForAccount(
             if (hit && hit.body) reasoningBody = {...hit.body};
         }
     }
-    const headers = input.headersText !== undefined && String(input.headersText).trim()
-        ? parseHeaderLines(String(input.headersText))
-        : (profile.extraHeaders && typeof profile.extraHeaders === 'object' ? profile.extraHeaders : {});
+    const headers = input.clearHeaders === true
+        ? parseHeaderLines(String(input.headersText || ''))
+        : (input.headersText !== undefined && String(input.headersText).trim()
+            ? parseHeaderLines(String(input.headersText))
+            : (profile.extraHeaders && typeof profile.extraHeaders === 'object' ? profile.extraHeaders : {}));
     const extraBody = input.extraBodyText !== undefined
         ? parseBodyObject(String(input.extraBodyText))
         : (profile.extraBody && typeof profile.extraBody === 'object' && !Array.isArray(profile.extraBody)

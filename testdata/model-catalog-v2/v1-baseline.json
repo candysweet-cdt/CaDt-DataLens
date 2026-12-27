@@ -1,0 +1,2714 @@
+{
+  "version": "2026.12.18",
+  "source": "cadt-datalens-data/model-catalog",
+  "models": [
+    {
+      "id": "deepseek-flash",
+      "vendor": "deepseek",
+      "contextWindow": 1048576,
+      "outputWindow": 393216,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "thinkingToggle": true,
+      "thinkingOffParam": "thinking"
+    },
+    {
+      "id": "deepseek-v4.1-flash",
+      "aliases": [
+        "deepseek-v4.1-flash-1214",
+        "deepseek-v4.1-flash-fast",
+        "deepseek-v4.1-flash-ultra-fast"
+      ],
+      "vendor": "deepseek",
+      "contextWindow": 1000000,
+      "outputWindow": 384000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "thinkingToggle": true,
+      "thinkingOffParam": "thinking"
+    },
+    {
+      "id": "deepseek-v4.1-flash-free",
+      "vendor": "deepseek",
+      "contextWindow": 200000,
+      "outputWindow": 32000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "thinkingToggle": true,
+      "thinkingOffParam": "thinking"
+    },
+    {
+      "id": "deepseek-v4-pro",
+      "vendor": "deepseek",
+      "contextWindow": 1000000,
+      "outputWindow": 384000,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "high",
+        "max"
+      ],
+      "thinkingToggle": true,
+      "thinkingOffParam": "thinking"
+    },
+    {
+      "id": "deepseek-pro",
+      "vendor": "deepseek",
+      "contextWindow": 1000000,
+      "outputWindow": 384000,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "high",
+        "max"
+      ],
+      "thinkingToggle": true,
+      "thinkingOffParam": "thinking"
+    },
+    {
+      "id": "deepseek-v4-pro-0813",
+      "vendor": "deepseek",
+      "contextWindow": 1000000,
+      "outputWindow": 384000,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "high",
+        "max"
+      ],
+      "thinkingToggle": true,
+      "thinkingOffParam": "thinking"
+    },
+    {
+      "id": "claude-fable-5",
+      "vendor": "anthropic",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "claude-fable-5-1",
+      "vendor": "anthropic",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "claude-fable-5-2",
+      "vendor": "anthropic",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "claude-opus-5",
+      "vendor": "anthropic",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "claude-opus-5-5",
+      "vendor": "anthropic",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "claude-sonnet-5",
+      "vendor": "anthropic",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "vendor": "anthropic",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "claude-haiku-5-5",
+      "vendor": "anthropic",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "claude-opus-4-8",
+      "vendor": "anthropic",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "claude-opus-4-7",
+      "vendor": "anthropic",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "claude-opus-4-6",
+      "vendor": "anthropic",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "claude-sonnet-4-6",
+      "vendor": "anthropic",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "claude-sonnet-4-5",
+      "vendor": "anthropic",
+      "contextWindow": 1000000,
+      "outputWindow": 64000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "claude-opus-4-5",
+      "vendor": "anthropic",
+      "contextWindow": 200000,
+      "outputWindow": 64000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "claude-haiku-4-5",
+      "vendor": "anthropic",
+      "contextWindow": 200000,
+      "outputWindow": 64000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinking": true
+    },
+    {
+      "id": "gpt-6.3-astra",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "audio": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "gpt-6.3-sol",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "preview": true
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "gpt-6-astra",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "gpt-6-sol",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "gpt-6-luna",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "gpt-5.5-pro",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "gpt-5.5",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "gpt-5.4-pro",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "gpt-5.4",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "gpt-5.4-mini",
+      "vendor": "openai",
+      "contextWindow": 400000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "gpt-5.4-nano",
+      "vendor": "openai",
+      "contextWindow": 400000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "gpt-5.3-codex",
+      "vendor": "openai",
+      "contextWindow": 400000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "gpt-5.3-codex-spark",
+      "vendor": "openai",
+      "contextWindow": 128000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "gpt-5.2",
+      "vendor": "openai",
+      "contextWindow": 400000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "gpt-5.2-pro",
+      "vendor": "openai",
+      "contextWindow": 400000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "gpt-5.2-codex",
+      "vendor": "openai",
+      "contextWindow": 400000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "gpt-5.1",
+      "vendor": "openai",
+      "contextWindow": 400000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "id": "gpt-5.1-codex",
+      "vendor": "openai",
+      "contextWindow": 400000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "id": "gpt-5.1-codex-max",
+      "vendor": "openai",
+      "contextWindow": 400000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "gpt-5.1-codex-mini",
+      "vendor": "openai",
+      "contextWindow": 400000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "id": "gpt-5-codex",
+      "vendor": "openai",
+      "contextWindow": 400000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "id": "gpt-5",
+      "vendor": "openai",
+      "contextWindow": 400000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "id": "gpt-5-nano",
+      "vendor": "openai",
+      "contextWindow": 400000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "gpt-5.3-chat",
+      "vendor": "openai",
+      "contextWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": false
+    },
+    {
+      "id": "gpt-5.2-chat-latest",
+      "vendor": "openai",
+      "contextWindow": 128000,
+      "outputWindow": 16384,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": false
+    },
+    {
+      "id": "gemini-4-argon",
+      "vendor": "google",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "gemini-4-carbon",
+      "vendor": "google",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "vendor": "google",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "vendor": "google",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "gemini-3.7-flash",
+      "vendor": "google",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "gemini-3.6-flash",
+      "vendor": "google",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "gemini-3.5-flash",
+      "vendor": "google",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "vendor": "google",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "gemini-4-neon",
+      "vendor": "google",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "gemini-omni-1.2-flash",
+      "vendor": "google",
+      "contextWindow": 131072,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "gemini-3.1-pro-preview",
+      "vendor": "google",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "thinkingToggle": false
+    },
+    {
+      "id": "gemini-2.5-pro",
+      "vendor": "google",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "gemini-2.5-flash",
+      "vendor": "google",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen4-max",
+      "aliases": [
+        "qwen4-max-preview"
+      ],
+      "vendor": "qwen",
+      "contextWindow": 1048576,
+      "outputWindow": 262144,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "high",
+        "xhigh"
+      ],
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen4-flash",
+      "vendor": "qwen",
+      "contextWindow": 1000000,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "preview": true,
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "vendor": "qwen",
+      "contextWindow": 1048576,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "high",
+        "xhigh"
+      ],
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen3.8-flash",
+      "vendor": "qwen",
+      "contextWindow": 1000000,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen3.8-27b",
+      "vendor": "qwen",
+      "contextWindow": 262144,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen3.8-max",
+      "vendor": "qwen",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen3.7-plus",
+      "vendor": "qwen",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": false,
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen3.7-max",
+      "vendor": "qwen",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": false,
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen3.7-flash",
+      "vendor": "qwen",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": false,
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen3.6-plus",
+      "vendor": "qwen",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": false,
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen3.6-flash",
+      "vendor": "qwen",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen3.5-plus",
+      "vendor": "qwen",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": false,
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen3.5-flash",
+      "vendor": "qwen",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": false,
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen3-coder-flash",
+      "vendor": "qwen",
+      "contextWindow": 1048576,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": false
+    },
+    {
+      "id": "qwen-plus",
+      "vendor": "qwen",
+      "contextWindow": 1048576,
+      "outputWindow": 32768,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": false,
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen-flash",
+      "vendor": "qwen",
+      "contextWindow": 1048576,
+      "outputWindow": 32768,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": false,
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen-max",
+      "vendor": "qwen",
+      "contextWindow": 32768,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": false
+    },
+    {
+      "id": "glm-5.3",
+      "aliases": [
+        "glm-latest",
+        "glm5.3"
+      ],
+      "vendor": "glm",
+      "contextWindow": 1000000,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "glm-5.2",
+      "vendor": "glm",
+      "contextWindow": 1000000,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "high",
+        "max"
+      ],
+      "thinkingToggle": true
+    },
+    {
+      "id": "glm-5.1",
+      "vendor": "glm",
+      "contextWindow": 204800,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      },
+      "thinking": true,
+      "thinkingToggle": true
+    },
+    {
+      "id": "glm-5",
+      "vendor": "glm",
+      "contextWindow": 204800,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      },
+      "thinking": true,
+      "thinkingToggle": true
+    },
+    {
+      "id": "glm-5.3-flash",
+      "aliases": [
+        "glm5.3-flash"
+      ],
+      "vendor": "glm",
+      "contextWindow": 1000000,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "glm-5.3-flash-free",
+      "vendor": "glm",
+      "contextWindow": 200000,
+      "outputWindow": 32000,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": true,
+      "thinkingToggle": false
+    },
+    {
+      "id": "kimi-k3",
+      "vendor": "kimi",
+      "contextWindow": 1048576,
+      "outputWindow": 1048576,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "kimi-k2.7-code",
+      "vendor": "kimi",
+      "contextWindow": 262144,
+      "outputWindow": 262144,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "thinkingToggle": false
+    },
+    {
+      "id": "kimi-k2.6",
+      "vendor": "kimi",
+      "contextWindow": 262144,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "kimi-k2.5",
+      "vendor": "kimi",
+      "contextWindow": 262144,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      }
+    },
+    {
+      "id": "kimi-k3.1-pro",
+      "vendor": "kimi",
+      "contextWindow": 1048576,
+      "outputWindow": 1048576,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "kimi-k3.1-pro-highspeed",
+      "vendor": "kimi",
+      "contextWindow": 1048576,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "thinkingToggle": false
+    },
+    {
+      "id": "kimi-k2.8-preview",
+      "vendor": "kimi",
+      "contextWindow": 1048576,
+      "outputWindow": 1048576,
+      "modalities": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "minimax-m3",
+      "aliases": [
+        "MiniMax-M3"
+      ],
+      "vendor": "minimax",
+      "contextWindow": 1048576,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      }
+    },
+    {
+      "id": "minimax-m2.7",
+      "vendor": "minimax",
+      "contextWindow": 204800,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      }
+    },
+    {
+      "id": "minimax-m2.5",
+      "vendor": "minimax",
+      "contextWindow": 204800,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      }
+    },
+    {
+      "id": "minimax-m3.1-flash",
+      "vendor": "minimax",
+      "contextWindow": 1048576,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "grok-4.7",
+      "vendor": "xai",
+      "contextWindow": 500000,
+      "outputWindow": 500000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "grok-4.6",
+      "vendor": "xai",
+      "contextWindow": 500000,
+      "outputWindow": 500000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "grok-4.5",
+      "vendor": "xai",
+      "contextWindow": 500000,
+      "outputWindow": 500000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "id": "grok-build-0.1",
+      "vendor": "xai",
+      "contextWindow": 256000,
+      "outputWindow": 256000,
+      "modalities": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "mistral-large-4",
+      "vendor": "mistral",
+      "contextWindow": 524288,
+      "outputWindow": 262144,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "high"
+      ]
+    },
+    {
+      "id": "muse-spark-1.3",
+      "vendor": "meta",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "muse-spark-1.2",
+      "vendor": "meta",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "muse-wonder-1.0",
+      "vendor": "meta",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "muse-ember-1.0",
+      "vendor": "meta",
+      "contextWindow": 1048576,
+      "outputWindow": 270000,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "muse-ember-1.1-free",
+      "vendor": "meta",
+      "contextWindow": 1048576,
+      "outputWindow": 270000,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "amazon-ergo-1.0",
+      "vendor": "amazon",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "subq-savant-1.4-free",
+      "vendor": "subquadratic",
+      "contextWindow": 4194304,
+      "outputWindow": 2097152,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "id": "nemotron-3.5-super-vl-free",
+      "vendor": "nvidia",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "id": "nemotron-3.5-lightning-free",
+      "vendor": "nvidia",
+      "contextWindow": 262144,
+      "outputWindow": 262144,
+      "modalities": {
+        "text": true
+      }
+    },
+    {
+      "id": "beam-free",
+      "vendor": "reflection",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "longcat-2.5-free",
+      "vendor": "meituan",
+      "contextWindow": 1000000,
+      "outputWindow": 262144,
+      "modalities": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "longcat-2.0",
+      "vendor": "meituan",
+      "contextWindow": 1048576,
+      "modalities": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "inkling-2-small-free",
+      "vendor": "thinkingmachines",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "mimo-v2.6-flash-free",
+      "vendor": "xiaomi",
+      "contextWindow": 200000,
+      "outputWindow": 32000,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "hy4-flash-free",
+      "vendor": "hunyuan",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "high"
+      ]
+    },
+    {
+      "id": "iceman-free",
+      "vendor": "opencode",
+      "contextWindow": 262144,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      }
+    },
+    {
+      "id": "flint-40b-free",
+      "vendor": "recursive",
+      "contextWindow": 262144,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "flint-v1.1-free",
+      "vendor": "recursive",
+      "contextWindow": 262144,
+      "outputWindow": 262144,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "big-pickle",
+      "vendor": "opencode",
+      "contextWindow": 200000,
+      "outputWindow": 32000,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "doubao-seed-evolving",
+      "aliases": [
+        "doubao-seed-evolving-latest"
+      ],
+      "vendor": "doubao",
+      "contextWindow": 1048576,
+      "outputWindow": 262144,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "doubao-seed-2-1-pro-260915",
+      "aliases": [
+        "doubao-seed-2.1-pro"
+      ],
+      "vendor": "doubao",
+      "contextWindow": 1048576,
+      "outputWindow": 262144,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "doubao-seed-2-1-lite-260915",
+      "aliases": [
+        "doubao-seed-2.1-lite"
+      ],
+      "vendor": "doubao",
+      "contextWindow": 1048576,
+      "outputWindow": 262144,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "doubao-seed-2-1-turbo-260628",
+      "aliases": [
+        "doubao-seed-2.1-turbo"
+      ],
+      "vendor": "doubao",
+      "contextWindow": 262144,
+      "outputWindow": 262144,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "doubao-seed-2-0-lite-260428LTS",
+      "aliases": [
+        "doubao-seed-2.0-lite"
+      ],
+      "vendor": "doubao",
+      "contextWindow": 262144,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "doubao-seed-2-0-mini-260428LTS",
+      "aliases": [
+        "doubao-seed-2.0-mini"
+      ],
+      "vendor": "doubao",
+      "contextWindow": 262144,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "hy4",
+      "vendor": "hunyuan",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "hy4-preview",
+      "vendor": "hunyuan",
+      "contextWindow": 1048576,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "hy3",
+      "vendor": "hunyuan",
+      "contextWindow": 262144,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      }
+    },
+    {
+      "id": "step-5-preview",
+      "vendor": "step",
+      "contextWindow": 1048576,
+      "modalities": {
+        "text": true
+      }
+    },
+    {
+      "id": "step-3.7-flash",
+      "vendor": "step",
+      "contextWindow": 256000,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "mimo-v2.6-pro-ultraspeed",
+      "vendor": "xiaomi",
+      "contextWindow": 1048576,
+      "modalities": {
+        "text": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "mimo-v2.6-flash",
+      "vendor": "xiaomi",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "mimo-v2.6-pro",
+      "vendor": "xiaomi",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "ernie-4.5-turbo-128k",
+      "vendor": "ernie",
+      "contextWindow": 131072,
+      "modalities": {
+        "text": true
+      }
+    },
+    {
+      "id": "senseNova-6.8-flash",
+      "aliases": [
+        "sensenova-6.8-flash",
+        "SenseNova-6.8-Flash"
+      ],
+      "vendor": "sensenova",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "senseNova-6.8-flash-lite",
+      "aliases": [
+        "sensenova-6.8-flash-lite",
+        "SenseNova-6.8-Flash-Lite"
+      ],
+      "vendor": "sensenova",
+      "contextWindow": 262144,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "senseNova-6.5",
+      "aliases": [
+        "sensenova-6.5",
+        "SenseNova-6.5"
+      ],
+      "vendor": "sensenova",
+      "modalities": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "senseNova-6.0",
+      "aliases": [
+        "sensenova-6.0",
+        "SenseNova-6.0"
+      ],
+      "vendor": "sensenova",
+      "modalities": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "senseNova-5.5",
+      "aliases": [
+        "sensenova-5.5",
+        "SenseNova-5.5"
+      ],
+      "vendor": "sensenova",
+      "modalities": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "senseNova-5",
+      "aliases": [
+        "sensenova-5",
+        "SenseNova-5"
+      ],
+      "vendor": "sensenova",
+      "modalities": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "glm-4.6",
+      "vendor": "glm",
+      "contextWindow": 200000,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "glm-4.5",
+      "vendor": "glm",
+      "contextWindow": 128000,
+      "outputWindow": 98304,
+      "modalities": {
+        "text": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "glm-4.5-air",
+      "vendor": "glm",
+      "contextWindow": 128000,
+      "outputWindow": 98304,
+      "modalities": {
+        "text": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "glm-4.5-flash",
+      "vendor": "glm",
+      "contextWindow": 128000,
+      "outputWindow": 98304,
+      "modalities": {
+        "text": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "glm-4.7",
+      "vendor": "glm",
+      "contextWindow": 200000,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "glm-4.7-flash",
+      "vendor": "glm",
+      "contextWindow": 200000,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      },
+      "thinkingToggle": true
+    },
+    {
+      "id": "glm-4-long",
+      "vendor": "glm",
+      "contextWindow": 1000000,
+      "outputWindow": 4096,
+      "modalities": {
+        "text": true
+      }
+    },
+    {
+      "id": "mimo-v2.5",
+      "vendor": "xiaomi",
+      "modalities": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "mimo-v2.5-pro",
+      "vendor": "xiaomi",
+      "modalities": {
+        "text": true,
+        "image": true
+      }
+    },
+    {
+      "id": "GLM-4-Flash-250414",
+      "vendor": "glm",
+      "contextWindow": 131072,
+      "outputWindow": 16384,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "GLM-4-FlashX-250414",
+      "vendor": "glm",
+      "contextWindow": 131072,
+      "outputWindow": 16384,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "GLM-4.1V-Thinking-Flash",
+      "vendor": "glm",
+      "contextWindow": 65536,
+      "outputWindow": 32768,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "GLM-4.1V-Thinking-FlashX",
+      "vendor": "glm",
+      "contextWindow": 65536,
+      "outputWindow": 32768,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "GLM-4.6V",
+      "aliases": [
+        "z-ai/glm-4.6v"
+      ],
+      "vendor": "glm",
+      "contextWindow": 131072,
+      "outputWindow": 32768,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "thinkingToggle": true
+    },
+    {
+      "id": "GLM-4.6V-Flash",
+      "vendor": "glm",
+      "contextWindow": 131072,
+      "outputWindow": 32768,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "GLM-4.6V-FlashX",
+      "vendor": "glm",
+      "contextWindow": 131072,
+      "outputWindow": 32768,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "GLM-4.7-FlashX",
+      "vendor": "glm",
+      "contextWindow": 200000,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "GLM-4V-Flash",
+      "vendor": "glm",
+      "contextWindow": 16384,
+      "outputWindow": 1024,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "GLM-5-Turbo",
+      "aliases": [
+        "z-ai/glm-5-turbo"
+      ],
+      "vendor": "glm",
+      "contextWindow": 204800,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true,
+      "thinkingToggle": true
+    },
+    {
+      "id": "GLM-5.1-Highspeed",
+      "vendor": "glm",
+      "contextWindow": 200000,
+      "outputWindow": 64000,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "glm-5.3-flashx",
+      "aliases": [
+        "z-ai/glm-5.3-flashx"
+      ],
+      "vendor": "glm",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "GLM-5.4",
+      "aliases": [
+        "glm5.4"
+      ],
+      "vendor": "glm",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "thinkingToggle": false
+    },
+    {
+      "id": "GLM-5V-Turbo",
+      "aliases": [
+        "z-ai/glm-5v-turbo"
+      ],
+      "vendor": "glm",
+      "contextWindow": 200000,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "thinkingToggle": true
+    },
+    {
+      "id": "deepseek-v4-flash",
+      "aliases": [
+        "deepseek-ai/DeepSeek-V4-Flash",
+        "deepseek/deepseek-v4-flash"
+      ],
+      "vendor": "deepseek",
+      "contextWindow": 1000000,
+      "outputWindow": 384000,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "thinkingToggle": true,
+      "thinkingOffParam": "thinking"
+    },
+    {
+      "id": "deepseek-v4-flash-vision-exp",
+      "vendor": "deepseek",
+      "contextWindow": 1000000,
+      "outputWindow": 384000,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "thinkingToggle": true,
+      "thinkingOffParam": "thinking"
+    },
+    {
+      "id": "gpt-5.6",
+      "aliases": [
+        "openai/gpt-5.6"
+      ],
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "gpt-6-cyber",
+      "vendor": "openai",
+      "contextWindow": 1050000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "gpt-5.6-cyber",
+      "vendor": "openai",
+      "contextWindow": 400000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "gpt-oss-120b",
+      "vendor": "openai",
+      "contextWindow": 131072,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "id": "gpt-oss-20b",
+      "vendor": "openai",
+      "contextWindow": 131072,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "id": "grok-4.3",
+      "aliases": [
+        "x-ai/grok-4.3"
+      ],
+      "vendor": "xai",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "k3",
+      "vendor": "kimi",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "thinkingToggle": false
+    },
+    {
+      "id": "k3-256k",
+      "vendor": "kimi",
+      "contextWindow": 262144,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "thinkingToggle": false
+    },
+    {
+      "id": "k3.1-pro",
+      "vendor": "kimi",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "thinkingToggle": false
+    },
+    {
+      "id": "k3.1-pro-highspeed",
+      "vendor": "kimi",
+      "contextWindow": 1048576,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "thinkingToggle": false
+    },
+    {
+      "id": "kimi-for-coding",
+      "vendor": "kimi",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "kimi-for-coding-highspeed",
+      "vendor": "kimi",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "kimi-k2.7-code-highspeed",
+      "vendor": "kimi",
+      "contextWindow": 262144,
+      "outputWindow": 98304,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "thinkingToggle": false
+    },
+    {
+      "id": "MiniMax-M2.5-highspeed",
+      "vendor": "minimax",
+      "contextWindow": 204800,
+      "outputWindow": 32000,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "MiniMax-M2.7-highspeed",
+      "vendor": "minimax",
+      "contextWindow": 204800,
+      "outputWindow": 32000,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "MiniMax-M3.1-Flash-Preview",
+      "vendor": "minimax",
+      "contextWindow": 1000000,
+      "outputWindow": 32000,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "qwen/qwen3-vl-flash",
+      "vendor": "qwen",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "qwen/qwen3.8-max-0902",
+      "vendor": "qwen",
+      "contextWindow": 1000000,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "thinkingToggle": true
+    },
+    {
+      "id": "qwen3-max",
+      "vendor": "qwen",
+      "contextWindow": 262144,
+      "outputWindow": 65536,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "qwen3-vl-plus",
+      "aliases": [
+        "qwen/qwen3-vl-plus"
+      ],
+      "vendor": "qwen",
+      "contextWindow": 262144,
+      "outputWindow": 32768,
+      "modalities": {
+        "text": true,
+        "image": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "qwen3.8-omni-flash",
+      "vendor": "qwen",
+      "contextWindow": 1000000,
+      "outputWindow": 131072,
+      "modalities": {
+        "text": true,
+        "image": true,
+        "video": true,
+        "audio": true
+      },
+      "reasoningEffort": true,
+      "reasoningLevels": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "thinkingToggle": true
+    },
+    {
+      "id": "hy3-free",
+      "vendor": "hunyuan",
+      "contextWindow": 1000000,
+      "outputWindow": 128000,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    },
+    {
+      "id": "codegeex-4",
+      "contextWindow": 131072,
+      "outputWindow": 32768,
+      "modalities": {
+        "text": true
+      },
+      "reasoningEffort": true
+    }
+  ]
+}

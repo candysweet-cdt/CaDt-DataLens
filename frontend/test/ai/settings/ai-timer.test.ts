@@ -140,6 +140,9 @@ test('createAITimer.start：缺省归属回落到面板当前会话（手动创�
     const created = await api.start('countup', 0, '手动正计时');
     assert.deepEqual(api.snapshot(['sess-visible']).map((t) => t.id), [created.id]);
     assert.equal(api.snapshot(['sess-background']).length, 0);
+    assert.equal(api.onStopped(created), '', '手动正计时仅在界面显示');
+    const tracked = await api.start('countup', 0, '任务耗时', 'sess-background');
+    assert.equal(api.onStopped(tracked), 'sess-background', '工具发起时保留耗时通知');
     drainTimers(api, backend);
 });
 

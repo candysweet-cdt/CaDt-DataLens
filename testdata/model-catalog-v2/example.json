@@ -1,0 +1,78 @@
+{
+  "$schema": "./model-catalog-v2.schema.json",
+  "schemaVersion": 2,
+  "revision": 1,
+  "source": "CaDt-DataLens BUILTIN_CATALOG 2026.12.18 (design sample)",
+  "profiles": {
+    "deepseek-flash": {
+      "openai":    { "effort": ["low", "high", "max"], "off": "thinking.disabled" },
+      "responses": { "effort": ["low", "high", "max"], "off": "effort.none" },
+      "anthropic": { "off": "thinking.disabled" }
+    },
+    "gpt-5.5": {
+      "openai":    { "effort": ["low", "medium", "high", "xhigh"], "off": "effort.none" },
+      "responses": { "effort": ["low", "medium", "high", "xhigh"], "off": "effort.none" }
+    },
+    "qwen-switch": {
+      "openai": { "effort": false, "off": "enable_thinking.false" }
+    },
+    "glm-forced": {
+      "openai": { "effort": ["low", "high", "max"], "off": "forbidden" }
+    },
+    "claude-extended": {
+      "anthropic": { "thinking": true }
+    }
+  },
+  "models": [
+    {
+      "id": "deepseek-v4.1-flash",
+      "vendor": "deepseek",
+      "aliases": ["deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-fast", "deepseek-v4.1-flash-ultra-fast"],
+      "limits": { "context": 1000000, "output": 384000 },
+      "input": { "text": true, "image": true },
+      "profile": "deepseek-flash"
+    },
+    {
+      "id": "deepseek-v4.1-flash-free",
+      "vendor": "deepseek",
+      "limits": { "context": 200000, "output": 32000 },
+      "input": { "text": true, "image": true },
+      "profile": "deepseek-flash"
+    },
+    {
+      "id": "gpt-5.5",
+      "vendor": "openai",
+      "limits": { "context": 1050000, "output": 128000 },
+      "input": { "text": true, "image": true },
+      "profile": "gpt-5.5"
+    },
+    {
+      "id": "qwen3.7-plus",
+      "vendor": "qwen",
+      "limits": { "context": 1048576, "output": 131072 },
+      "input": { "text": true, "image": true, "video": true },
+      "profile": "qwen-switch"
+    },
+    {
+      "id": "glm-5.3",
+      "vendor": "glm",
+      "aliases": ["glm-latest", "glm5.3"],
+      "limits": { "context": 1000000, "output": 131072 },
+      "input": { "text": true },
+      "profile": "glm-forced"
+    },
+    {
+      "id": "claude-opus-4-6",
+      "vendor": "anthropic",
+      "limits": { "context": 1000000, "output": 128000 },
+      "input": { "text": true, "image": true },
+      "profile": "claude-extended"
+    },
+    {
+      "id": "kimi-k2.5",
+      "vendor": "kimi",
+      "limits": { "context": 262144, "output": 65536 },
+      "input": { "text": true, "image": true, "video": true }
+    }
+  ]
+}

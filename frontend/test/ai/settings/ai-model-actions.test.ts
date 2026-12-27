@@ -8,7 +8,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {createAIModelActions, createAIModelSwitchNotes} from '../../../src/ai/settings/ai-model-actions.ts';
+import {configForModel} from '../../../src/ai/core/ai-config-model.ts';
 import {stripTypes} from '../../_helpers/source-normalize.ts';
 
 // document 桩只实现 createElement / append / dataset：被测代码只用这几处，
@@ -346,7 +348,7 @@ test('切账号：窗口默认与当前会话一起写，其他会话保持自�
     assert.equal(other.profileId, 'a1', '其他会话不动');
     assert.equal(other.modelId, 'm2');
     assert.equal(calls.save, 1);
-    assert.deepEqual(calls.messages, [true], '打开时重绘对话');
+    assert.deepEqual(calls.messages, []);
     assert.equal(calls.record.length, 1, '留痕一次');
     assert.equal(calls.closePicker, 1);
 });
@@ -409,6 +411,8 @@ test('切模型：写窗口默认 + 账号记忆，并给用户一句确认', ()
     assert.deepEqual(calls.remember, [{accountId: 'a1', entryId: 'm2'}]);
     assert.equal(config.profiles[0].lastModelId, 'm2', '账号记住这个条目');
     assert.equal(session.modelId, 'm2');
+    assert.deepEqual(calls.messages, []);
+    assert.equal(calls.composer, 1);
     assert.equal(calls.modelList, 1, '选择器列表同步刷新');
     assert.match(calls.flash[0].message, /已切换模型：deepseek-reasoner/);
 });
@@ -455,6 +459,54 @@ test('推理档：openai 预设与自定义 JSON 模式按各自档位校验', (
     assert.equal(entry.reasoningEffort, 'deep');
     mod.setReasoningLevelFor(profile, entry, 'high');
     assert.equal(entry.reasoningEffort, '', '自定义模式只接受 JSON 声明的档位');
+});
+
+test('推理档：写回同步 thinkingIntent，导入条目残留的旧意图不再盖住新选择', () => {
+    globalThis.document = makeDoc();
+    const {mod} = makeActions();
+    const profile = makeConfig().profiles[0];
+    const entry = profile.models[0];
+    const source = {version: 2 as const, revision: 1, protocol: 'openai', control: {effort: ['low', 'high'], off: 'thinking.disabled'}};
+    const account = {provider: 'openai', baseURL: '', apiKey: ''};
+    // 复现：导入/手改配置留着 thinkingIntent:'off'，即使选了 high 也会被旧意图盖成关
+    entry.reasoningEffort = 'high';
+    entry.thinkingIntent = 'off';
+    assert.equal(configForModel(account, entry, undefined, source).catalogOffRequested, true, '旧意图优先（问题复现）');
+
+    mod.setReasoningLevelFor(profile, entry, 'high');
+    assert.equal(entry.thinkingIntent, 'on', '具体档位 → on');
+    const cfgHigh = configForModel(account, entry, undefined, source);
+    assert.equal(cfgHigh.reasoningEffort, 'high');
+    assert.equal(cfgHigh.catalogOffRequested, false, '新档位不再被旧意图覆盖');
+
+    mod.setReasoningLevelFor(profile, entry, 'none');
+    assert.equal(entry.reasoningEffort, 'none');
+    assert.equal(entry.thinkingIntent, 'off', '关 → off');
+    assert.equal(configForModel(account, entry, undefined, source).catalogOffRequested, true);
+
+    mod.setReasoningLevelFor(profile, entry, 'auto');
+    assert.equal(entry.thinkingIntent, 'auto', '自动 → auto');
+    const cfgAuto = configForModel(account, entry, undefined, source);
+    assert.equal(cfgAuto.catalogOffRequested, false);
+    assert.equal(cfgAuto.reasoningEffort, '');
+
+    // Anthropic：off → off；具体档位 → on（预算照旧换算）
+    const anth = makeConfig().profiles[1];
+    const anthEntry = anth.models[0];
+    anthEntry.thinkingIntent = 'off';
+    mod.setReasoningLevelFor(anth, anthEntry, 'high');
+    assert.equal(anthEntry.thinking, true);
+    assert.equal(anthEntry.thinkingIntent, 'on');
+    mod.setReasoningLevelFor(anth, anthEntry, 'off');
+    assert.equal(anthEntry.thinking, false);
+    assert.equal(anthEntry.thinkingIntent, 'off');
+});
+
+test('设置对话框写回同样同步 thinkingIntent（reasoning / thinking / mode 三处）', () => {
+    const dialogSrc = readFileSync(new URL('../../../src/ai/settings/ai-settings-dialog.ts', import.meta.url), 'utf8');
+    assert.match(dialogSrc, /entry\.thinkingIntent = selected === 'none' \|\| selected === 'off' \? 'off'/, '档位下拉写回 sync thinkingIntent');
+    assert.match(dialogSrc, /entry\.thinkingIntent = entry\.thinking \? 'on' : 'off'/, '思考开关写回 sync thinkingIntent');
+    assert.match(dialogSrc, /entry\.reasoningEffort = '';\s*\n\s*entry\.thinkingIntent = 'auto';/, '切模式回到自动时清旧意图');
 });
 
 test('推理档：Anthropic off 关思考，low / high 换算预算并过夹取', () => {
@@ -540,4 +592,13 @@ test('B29 接线：面板不再持留痕表，五个入口全是薄转发', asyn
             fn + ' 必须保留 hoisted 薄转发（更早的端口字面量按名取值）');
     }
     assert.match(panel, /modelSwitchNote: \(x, p, e, auto\) => flushModelSwitchNote\(x, p, e, auto\)/, '起轮侧端口仍在，并传唤醒标记');
+});
+
+test('切换小窗口模型触发目标会话预算复核，切回大窗口不触发', () => {
+    const session = makeSession('s1');
+    const {mod, calls} = makeActions({session});
+    mod.switchModel('a1', 'm2');
+    assert.deepEqual(calls.compact, [session]);
+    mod.switchModel('a1', 'm1');
+    assert.equal(calls.compact.length, 1);
 });

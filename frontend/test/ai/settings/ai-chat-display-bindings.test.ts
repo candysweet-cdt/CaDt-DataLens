@@ -1,7 +1,7 @@
 // ai-chat-display-bindings.test.ts：真实 EventTarget 触发输入/滚轮，验证保存与刷新顺序。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {installChatDisplayBindings, type ChatDisplayBindingsDeps} from '../../../src/ai/settings/ai-chat-display-bindings.ts';
+import {CHAT_VISUAL_MODE_OPTIONS, installChatDisplayBindings, type ChatDisplayBindingsDeps} from '../../../src/ai/settings/ai-chat-display-bindings.ts';
 
 function input(value = '', checked = false) {
     return Object.assign(new EventTarget(), {value, checked}) as HTMLInputElement;
@@ -11,6 +11,7 @@ function fixture() {
     const controls = {
         sendKey: input(), longPaste: input(), displayMode: input(), chatFont: input('17'), chatFontVal: input('24'),
         chatFontEn: input(), chatFontCjk: input('宋体'), chatFontCode: input('mono'), toolChainStyle: input('quote'),
+        chatVisualMode: input('rich'),
         alwaysCollapse: input('', true), turnMetaAll: input(), showUsage: input(), sessionRail: input(),
         showThinking: input(), showQuotaPill: input(), contextSlim: input(), cognition: input(), assistantCard: input(),
         inlineWidgets: input(), widgetHtml: input(), widgetModel: input(), widgetChart: input(), todosExpanded: input(), autoCollapseEditor: input(), expandEditorOnTab: input(),
@@ -106,4 +107,25 @@ test('显示开关：保留各自的刷新作用域，步骤样式不重绘整�
         'aiSessionRail=false','apply','aiInlineWidgets=false','apply','aiAssistantCard=false','apply','aiShowQuotaPill=false','apply',
         'aiShowThinking=false','apply']);
     off();
+});
+
+test('新聊天默认配图：下拉改档即保存并提示；脏值回落较多；不重绘消息区（只影响之后新建的聊天）', () => {
+    const {controls: c, install, log} = fixture();
+    const off = install();
+    c.chatVisualMode.value = 'sparse';
+    emit(c.chatVisualMode);
+    assert.equal(log[0], 'aiChatVisualMode=sparse');
+    assert.equal(log[1], 'status', '给一句状态反馈');
+    c.chatVisualMode.value = 'lots';
+    emit(c.chatVisualMode);
+    assert.equal(log[2], 'aiChatVisualMode=rich', '脏值不进设置');
+    assert.ok(!log.includes('redraw') && !log.includes('apply'), '已有会话不受影响，不重绘');
+    off();
+});
+
+test('CHAT_VISUAL_MODE_OPTIONS：四个档位、顺序固定、只有档位名', () => {
+    assert.deepEqual(CHAT_VISUAL_MODE_OPTIONS, [
+        {value: 'rich', label: '较多'}, {value: 'normal', label: '适中'},
+        {value: 'sparse', label: '较少'}, {value: 'off', label: '禁用'},
+    ]);
 });

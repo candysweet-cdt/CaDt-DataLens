@@ -1,5 +1,5 @@
 // ai-model-picker.ts：模型选择器（搜索 + 全部/收藏/最近使用筛选 + 供应商紧凑吸顶折叠分组
-// + 原始模型 ID 行（默认自动不外显）+ 会话上下文上限 + 底部「自动开关 + 递增档位滑块」）。
+// + 原始模型 ID 行（默认自动不外显）+ 会话上下文上限 + 底部「自动/手动分段 + 松手吸附滑杆」）。
 // 方案 M1 从 ai-panel.js 逐字搬入（docs/finished-plans/side-chat-tab.md §7.4）。
 // 状态自持（弹层节点与文档监听器）；配置 / 会话 / 动作经 ctx 注入，档位与窗口计算
 // 直接复用 ai-config-model.ts 与 ai-model-picker-state.ts 的纯函数（单一来源）。
@@ -12,15 +12,17 @@ import {
 } from '../../core/ui/public.ts';
 import type {AIAppConfig, AIProfileGroup, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
-import type {AISettingsModelEntry, AISettingsProfile, AIUsageSnapshotPort} from './ai-settings-shapes.ts';
+import type {AISettingsModelCatalogPort, AISettingsModelEntry, AISettingsProfile, AIUsageSnapshotPort} from './ai-settings-shapes.ts';
+import {catalogLookupFor} from './ai-catalog-context.ts';
+import {scopedReasoning} from '../core/ai-session-reasoning.ts';
 import {
     ctxLimitTiersFor, effectiveContextWindow, formatTokenAmount, normalizeCtxLimit, reasoningLevelInfo,
 } from '../core/ai-config-model.ts';
 import {groupCurrentMemberId, effectiveModelsOf} from '../config/ai-account-groups.ts';
 import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
 import {
-    effortBarModel, loadFavoriteKeys, loadRecentKeys, modelRefKey, quotaMeterModel,
-    recordRecentKey, rowEffortBadge, saveFavoriteKeys, toggleFavoriteKey,
+    effortBarModel, effortPositionRatio, loadFavoriteKeys, loadRecentKeys, modelRefKey,
+    nearestEffortIndex, quotaMeterModel, recordRecentKey, rowEffortBadge, saveFavoriteKeys, toggleFavoriteKey,
 } from './ai-model-picker-state.ts';
 
 /**
@@ -58,8 +60,8 @@ export type AIModelPickerDeps = {
     };
     /** 额度补查完成后的宿主回调（刷新 composer 胶囊等）。 */
     onUsageQuotaUpdated?: () => void;
-    /** 模型配置表（读 match().reasoningLevels）：命中时按表里的档位，未命中走模型族默认。 */
-    modelCatalog: {match: (modelId: string) => {reasoningLevels?: readonly string[]} | null};
+    /** 模型配置表：账号 + 条目一起查（v2 开启时带协议与 catalogPlatform），未命中走模型族默认。 */
+    modelCatalog: AISettingsModelCatalogPort;
 };
 
 // ===== 模型选择器工厂与开关（createAIModelPicker / closeModelPicker / showModelPicker） =====
@@ -83,9 +85,10 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
     let modelPickerEl: HTMLElement | null = null;
     let quickBarControl: ReturnType<typeof createSegmentedControl> | null = null;
     let filterBarControl: ReturnType<typeof createSegmentedControl> | null = null;
+    let effortModeControl: ReturnType<typeof createSegmentedControl> | null = null;
     // 供应商分组折叠态在面板生命周期内保持（重开选择器不丢，搜索时强制展开命中项）
     const collapsedAccounts = new Set<string>();
-    // 「自动」态下滑块停住的位置（退出自动时落回这一档）
+    // 「自动」态下滑块参考位置停住的位置（切回手动时落回这一档）
     let lastEffortIdx = -1;
     // 浮层的弹层栈条目（页面级 body 浮层，popover 档）：Esc 与外点关闭都由栈处理
     let modelPickerStackHandle: { dispose: Function } | null = null;
@@ -95,6 +98,8 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         quickBarControl = null;
         filterBarControl?.destroy();
         filterBarControl = null;
+        effortModeControl?.destroy();
+        effortModeControl = null;
         if (modelPickerStackHandle) {
             modelPickerStackHandle.dispose();
             modelPickerStackHandle = null;
@@ -287,7 +292,8 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 const side = document.createElement('span');
                 side.className = 'ai-model-picker-side';
                 // 默认「自动 / 不设」不占列表空间，只有非自动档位才出徽标
-                const info = reasoningLevelInfo(account, entry, modelCatalog.match(entry.model));
+                const hit = catalogLookupFor(modelCatalog, account, entry);
+                const info = reasoningLevelInfo(account, isActive ? scopedReasoning(currentSession(), account, entry, hit) : entry, hit);
                 const badge = rowEffortBadge(info);
                 if (badge) {
                     const effort = document.createElement('span');
@@ -641,9 +647,11 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             if (target && target.scrollIntoView) target.scrollIntoView({block: 'nearest'});
         }
 
-        // 底部思考强度：滑块只排递增档位（关 → 低 → …），「自动」是独立开关胶囊。
+        // 底部思考强度：「自动 / 手动」分段控件切模式；滑杆按像素连续跟手，松手才吸附并写回。
         // 默认自动（不发送推理参数），由 reasoningLevelInfo 归一；写回仍走 setReasoningLevelFor。
         function renderLimits() {
+            effortModeControl?.destroy();
+            effortModeControl = null;
             limitRow.innerHTML = '';
             const session = currentSession();
             const ref = sessionModelRef(session);
@@ -653,107 +661,274 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 limitRow.style.display = 'none';
                 return;
             }
-            const model = effortBarModel(
-                reasoningLevelInfo(profile, entry, modelCatalog.match(entry.model)),
-                lastEffortIdx,
-            );
+            const activeProfile = profile;
+            const activeEntry = entry;
+            const readInfo = () => {
+                const hit = catalogLookupFor(modelCatalog, activeProfile, activeEntry);
+                return reasoningLevelInfo(activeProfile, scopedReasoning(session, activeProfile, activeEntry, hit), hit);
+            };
+            const info = readInfo();
+            if (session.reasoningOverride) limitRow.appendChild(createButton({
+                appearance: 'plain', label: '跟随模型设置', onClick: () => {
+                    setReasoningLevelFor(activeProfile, activeEntry, '');
+                    renderList();
+                    renderLimits();
+                },
+            }));
+            const model = effortBarModel(info, lastEffortIdx);
             if (!model.stops.length) {
                 limitRow.style.display = 'none';
                 return;
             }
             limitRow.style.display = '';
-            if (model.index !== lastEffortIdx && !model.isAuto) lastEffortIdx = model.index;
+            if (!model.isAuto) lastEffortIdx = model.index;
 
-            const applyLevel = (level: string) => {
-                const stopIdx = model.stops.findIndex((s) => s.value === level);
-                if (stopIdx >= 0) lastEffortIdx = stopIdx;
-                setReasoningLevelFor(profile, entry, level);
-                flash('已更新 ' + (entry.model || '未命名模型') + ' 思考强度：' + reasoningLevelInfo(profile, entry, modelCatalog.match(entry.model)).label);
-                renderList();
-                renderLimits();
-            };
+            const len = model.stops.length;
+            let currentIndex = model.index;
+            let currentIsAuto = model.isAuto;
+            let dragging = false;
+            let skipNextChange = false;
 
             const head = document.createElement('div');
             head.className = 'ai-model-picker-effort-head';
-            const headLeft = document.createElement('div');
-            headLeft.className = 'ai-model-picker-effort-headleft';
             const label = document.createElement('span');
             label.className = 'ai-model-picker-limits-label';
             label.textContent = '思考强度';
-            headLeft.appendChild(label);
-            if (model.canAuto) {
-                const autoBtn = createMarkerButton({
-                    appearance: 'plain',
-                    className: 'ai-model-picker-auto' + (model.isAuto ? ' on' : ''),
-                    accessibleName: '自动思考强度',
-                    tip: model.isAuto ? '点击关闭自动，使用滑块档位' : '点击开启自动思考强度',
-                    onClick: () => {
-                        if (model.isAuto) {
-                            const target = model.stops[model.index] || model.stops[0];
-                            applyLevel(target.value);
-                        } else {
-                            applyLevel('auto');
-                        }
-                    },
-                });
-                autoBtn.setAttribute('aria-pressed', model.isAuto ? 'true' : 'false');
-                const checkIco = document.createElement('span');
-                checkIco.className = 'ai-model-picker-auto-check';
-                checkIco.innerHTML = model.isAuto ? iconSvg('check', 12) : '';
-                const autoText = document.createElement('span');
-                autoText.textContent = '自动';
-                autoBtn.append(checkIco, autoText);
-                headLeft.appendChild(autoBtn);
-            }
-            const currentEl = document.createElement('span');
-            currentEl.className = 'ai-model-picker-effort-current';
-            currentEl.textContent = model.currentLabel;
-            head.append(headLeft, currentEl);
 
-            const span = Math.max(1, model.stops.length - 1);
-            const applyStopIndex = (idx: number) => {
-                const clamped = Math.min(model.stops.length - 1, Math.max(0, Math.round(idx)));
-                const stop = model.stops[clamped];
-                if (stop) applyLevel(stop.value);
-            };
-            const paintPreview = (idx: number) => {
-                const clamped = Math.min(model.stops.length - 1, Math.max(0, Math.round(idx)));
-                slider.control.style.setProperty('--slider-fill', (clamped / span * 100).toFixed(2) + '%');
-                currentEl.textContent = model.stops[clamped].label;
-                ticks.querySelectorAll('.ai-model-picker-effort-tick').forEach((node, i) => {
-                    node.classList.toggle('active', i === clamped);
+            const body = document.createElement('div');
+            body.className = 'ai-model-picker-effort-body' + (model.isAuto ? ' is-auto' : '');
+            const hero = document.createElement('div');
+            hero.className = 'ai-model-picker-effort-hero';
+            const valueEl = document.createElement('div');
+            valueEl.className = 'ai-model-picker-effort-value';
+            valueEl.textContent = model.currentLabel;
+            const subEl = document.createElement('div');
+            subEl.className = 'ai-model-picker-effort-sub';
+            const defaultStop = model.stops[model.defaultIndex] || model.stops[0];
+            const resetBtn = createIconButton({
+                icon: 'refresh',
+                iconSize: 14,
+                appearance: 'plain',
+                accessibleName: '恢复默认思考强度',
+                tip: '恢复默认档位「' + defaultStop.label + '」',
+                className: 'ai-model-picker-effort-reset',
+                onClick: () => commitStopIndex(model.defaultIndex),
+            });
+            hero.append(valueEl, subEl, resetBtn);
+
+            const sliderWrap = document.createElement('div');
+            sliderWrap.className = 'ai-model-picker-slider-wrap' + (model.stops.length <= 1 ? ' is-disabled' : '');
+            const trackEl = document.createElement('div');
+            trackEl.className = 'ai-model-picker-effort-track';
+            trackEl.setAttribute('aria-hidden', 'true');
+            const capEl = document.createElement('span');
+            capEl.className = 'ai-model-picker-effort-cap';
+            trackEl.appendChild(capEl);
+            const railEl = document.createElement('div');
+            railEl.className = 'ai-model-picker-effort-rail';
+            const fillEl = document.createElement('span');
+            fillEl.className = 'ai-model-picker-effort-fill';
+
+            const dotsEl = document.createElement('div');
+            dotsEl.className = 'ai-model-picker-effort-dots';
+            dotsEl.setAttribute('aria-hidden', 'true');
+            const dotNodes: HTMLSpanElement[] = [];
+            model.stops.forEach((_, i) => {
+                const dot = document.createElement('span');
+                dot.style.left = (effortPositionRatio(i, len) * 100).toFixed(4) + '%';
+                dotsEl.appendChild(dot);
+                dotNodes.push(dot);
+            });
+
+            const thumbEl = document.createElement('div');
+            thumbEl.className = 'ai-model-picker-effort-thumb';
+            thumbEl.setAttribute('aria-hidden', 'true');
+
+            let modeControl: ReturnType<typeof createSegmentedControl> | null = null;
+            const paintPreview = (position: number) => {
+                const maxPos = model.stops.length - 1;
+                const pos = Math.min(maxPos, Math.max(0, Number.isFinite(position) ? position : currentIndex));
+                const idx = nearestEffortIndex(pos, len);
+                const pct = (effortPositionRatio(pos, len) * 100).toFixed(3) + '%';
+                sliderWrap.classList.remove('is-snapping');
+                body.classList.remove('is-auto');
+                fillEl.style.width = pct;
+                thumbEl.style.left = pct;
+                valueEl.textContent = model.stops[idx].label;
+                subEl.textContent = '松手吸附到「' + model.stops[idx].label + '」';
+                resetBtn.hidden = false;
+                modeControl?.setValue('manual');
+                dotNodes.forEach((dot, i) => dot.classList.toggle('passed', i <= idx));
+                tickNodes.forEach((tick, i) => {
+                    tick.classList.toggle('active', i === idx);
+                    tick.setAttribute('aria-pressed', i === idx ? 'true' : 'false');
                 });
+                slider.control.setAttribute('aria-valuetext', model.stops[idx].label);
             };
+
+            // step 用 0.001 避开原生整数 step=1 的逐段跳动；拖动只改视觉，onChange / pointerup 才落档。
             const slider = createSlider({
                 min: 0,
-                max: model.stops.length - 1,
-                step: 1,
+                max: len - 1,
+                step: 0.001,
                 value: model.index,
                 showValue: false,
-                className: 'ai-model-picker-slider' + (model.isAuto ? ' is-auto' : ''),
+                className: 'ai-model-picker-slider',
                 rangeClassName: 'opt-range ai-model-picker-range',
-                onInput: (v: number) => paintPreview(Math.round(v)),
-                onChange: (v: number) => applyStopIndex(Math.round(v)),
+                onInput: (v: number) => {
+                    dragging = true;
+                    paintPreview(v);
+                },
+                onChange: (v: number) => {
+                    if (skipNextChange) {
+                        skipNextChange = false;
+                        return;
+                    }
+                    commitPosition(v);
+                },
             });
             slider.control.setAttribute('aria-label', '思考强度');
-            slider.control.style.setProperty('--slider-fill', (model.index / span * 100).toFixed(2) + '%');
-            if (model.stops.length <= 1) slider.control.disabled = true;
+            if (len <= 1) slider.control.disabled = true;
+
+            railEl.append(fillEl, dotsEl, thumbEl);
+            sliderWrap.append(trackEl, railEl, slider.element);
 
             const ticks = document.createElement('div');
             ticks.className = 'ai-model-picker-effort-ticks';
+            const tickNodes: HTMLButtonElement[] = [];
             model.stops.forEach((stop, i) => {
-                const active = !model.isAuto && i === model.index;
                 const tick = createButton({
                     label: stop.label,
                     appearance: 'plain',
-                    className: 'ai-model-picker-effort-tick' + (active ? ' active' : ''),
-                    onClick: () => applyStopIndex(i),
+                    className: 'ai-model-picker-effort-tick',
+                    disabled: len <= 1,
+                    onClick: () => commitStopIndex(i),
                 });
+                tick.style.left = (effortPositionRatio(i, len) * 100).toFixed(4) + '%';
                 tick.setAttribute('aria-label', '思考强度 ' + stop.label);
                 ticks.appendChild(tick);
+                tickNodes.push(tick);
+            });
+            body.append(hero, sliderWrap, ticks);
+
+            function applyLevel(level: string) {
+                const current = readInfo();
+                if (current.value === level) return;
+                setReasoningLevelFor(activeProfile, activeEntry, level);
+                const nextLabel = readInfo().label;
+                flash('已更新 ' + (activeEntry.model || '未命名模型') + ' 思考强度：' + nextLabel);
+                renderList();
+            }
+
+            function paintStop(rawIndex: number, autoMode: boolean, animate: boolean) {
+                const idx = nearestEffortIndex(rawIndex, len);
+                if (animate) {
+                    sliderWrap.classList.remove('is-snapping');
+                    void sliderWrap.offsetWidth;
+                    sliderWrap.classList.add('is-snapping');
+                } else {
+                    sliderWrap.classList.remove('is-snapping');
+                }
+                slider.setValue(idx);
+                body.classList.toggle('is-auto', autoMode);
+                const pct = (effortPositionRatio(idx, len) * 100).toFixed(3) + '%';
+                fillEl.style.width = pct;
+                thumbEl.style.left = pct;
+                valueEl.textContent = autoMode ? model.autoLabel : model.stops[idx].label;
+                subEl.textContent = autoMode
+                    ? '按任务自动匹配，不固定档位'
+                    : ('档位 ' + (idx + 1) + ' / ' + len);
+                resetBtn.hidden = autoMode;
+                modeControl?.setValue(autoMode ? 'auto' : 'manual');
+                dotNodes.forEach((dot, i) => dot.classList.toggle('passed', !autoMode && i <= idx));
+                tickNodes.forEach((tick, i) => {
+                    const active = !autoMode && i === idx;
+                    tick.classList.toggle('active', active);
+                    tick.setAttribute('aria-pressed', active ? 'true' : 'false');
+                });
+                slider.control.setAttribute('aria-valuetext', autoMode
+                    ? (model.autoLabel + '（参考 ' + model.stops[idx].label + '）')
+                    : model.stops[idx].label);
+            }
+
+            function commitStopIndex(rawIndex: number) {
+                const idx = nearestEffortIndex(rawIndex, len);
+                dragging = false;
+                currentIndex = idx;
+                currentIsAuto = false;
+                lastEffortIdx = idx;
+                paintStop(idx, false, true);
+                applyLevel(model.stops[idx].value);
+            }
+
+            function commitPosition(position: number) {
+                commitStopIndex(nearestEffortIndex(position, len));
+            }
+
+            function applyAuto() {
+                dragging = false;
+                currentIsAuto = true;
+                lastEffortIdx = currentIndex;
+                paintStop(currentIndex, true, true);
+                applyLevel('auto');
+            }
+
+            if (model.canAuto) {
+                modeControl = createSegmentedControl([
+                    {value: 'auto', label: model.autoLabel},
+                    {value: 'manual', label: '手动'},
+                ], {
+                    value: model.isAuto ? 'auto' : 'manual',
+                    size: 'sm',
+                    semantics: 'radio',
+                    ariaLabel: '思考模式',
+                    className: 'ai-model-picker-effort-mode',
+                    onChange: (value: string) => {
+                        if (value === 'auto') applyAuto();
+                        else commitStopIndex(currentIndex);
+                    },
+                });
+                head.append(label, modeControl.element);
+                effortModeControl = modeControl;
+            } else {
+                head.appendChild(label);
+            }
+
+            slider.control.addEventListener('pointerdown', (e) => {
+                if (slider.control.disabled || e.button !== 0) return;
+                dragging = true;
+                skipNextChange = false;
+                const current = Number.parseFloat(slider.control.value);
+                paintPreview(Number.isFinite(current) ? current : currentIndex);
+            });
+            slider.control.addEventListener('pointerup', () => {
+                if (!dragging) return;
+                skipNextChange = true;
+                commitPosition(Number.parseFloat(slider.control.value));
+                setTimeout(() => { skipNextChange = false; }, 0);
+            });
+            slider.control.addEventListener('pointercancel', () => {
+                if (!dragging) return;
+                dragging = false;
+                skipNextChange = true;
+                paintStop(currentIndex, currentIsAuto, true);
+            });
+            slider.control.addEventListener('keydown', (e) => {
+                const base = nearestEffortIndex(Number.parseFloat(slider.control.value), len);
+                let next: number | null = null;
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = Math.max(0, base - 1);
+                if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = Math.min(len - 1, base + 1);
+                if (e.key === 'Home') next = 0;
+                if (e.key === 'End') next = len - 1;
+                if (next !== null) {
+                    e.preventDefault();
+                    skipNextChange = false;
+                    commitStopIndex(next);
+                }
             });
 
-            limitRow.append(head, slider.element, ticks);
+            paintStop(model.index, model.isAuto, false);
+            limitRow.append(head, body);
         }
 
         search.addEventListener('input', () => {
@@ -820,5 +995,11 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         });
     }
 
-    return {showModelPicker, closeModelPicker};
+    // 子视图只复用目录、配额和弹层，不使用主会话的配置写入口。
+    function forSession(button:HTMLButtonElement, ports:Pick<AIModelPickerDeps, 'currentSession'|
+        'switchModel'|'switchGroupMember'|'applyCtxLimit'|'setReasoningLevelFor'>):
+        {showModelPicker:()=>void;closeModelPicker:()=>void} {
+        return createAIModelPicker({...ctx,...ports,el:{modelChip:button} as AIDomRefs});
+    }
+    return {showModelPicker, closeModelPicker, forSession};
 }

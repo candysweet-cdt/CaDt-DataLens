@@ -1,0 +1,215 @@
+{
+  "source": "docs/unfinished-plans/model-catalog-v2.example.json + model-catalog-v2.prediction-cases.json（16 组向量的 control 投影与人工写定的 expect；禁止用待测函数生成）",
+  "cases": [
+    {
+      "case": "主轮即使选 max，预测也只发独立关闭参数",
+      "protocol": "openai",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "openai",
+        "model": "deepseek-v4.1-flash",
+        "effort": "supported",
+        "levels": ["low", "high", "max"],
+        "off": "thinking.disabled"
+      },
+      "expect": { "thinking": { "type": "disabled" } }
+    },
+    {
+      "case": "免费版共用策略",
+      "protocol": "openai",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "openai",
+        "model": "deepseek-v4.1-flash-free",
+        "effort": "supported",
+        "levels": ["low", "high", "max"],
+        "off": "thinking.disabled"
+      },
+      "expect": { "thinking": { "type": "disabled" } }
+    },
+    {
+      "case": "同一模型切 Responses",
+      "protocol": "responses",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "responses",
+        "model": "deepseek-v4.1-flash",
+        "effort": "supported",
+        "levels": ["low", "high", "max"],
+        "off": "effort.none"
+      },
+      "expect": { "reasoning": { "effort": "none" } }
+    },
+    {
+      "case": "兼容 Messages 显式关",
+      "protocol": "anthropic",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "anthropic",
+        "model": "deepseek-v4.1-flash",
+        "effort": "unknown",
+        "off": "thinking.disabled"
+      },
+      "expect": { "thinking": { "type": "disabled" } }
+    },
+    {
+      "case": "原生 Messages 不继承预算",
+      "protocol": "anthropic",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "anthropic",
+        "model": "claude-opus-4-6",
+        "effort": "unknown",
+        "thinking": true
+      },
+      "expect": {}
+    },
+    {
+      "case": "只支持开关",
+      "protocol": "openai",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "openai",
+        "model": "qwen3.7-plus",
+        "effort": "unsupported",
+        "off": "enable_thinking.false"
+      },
+      "expect": { "enable_thinking": false }
+    },
+    {
+      "case": "别名命中且强制思考",
+      "protocol": "openai",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "openai",
+        "model": "glm-latest",
+        "effort": "supported",
+        "levels": ["low", "high", "max"],
+        "off": "forbidden"
+      },
+      "expect": { "reasoning_effort": "low" }
+    },
+    {
+      "case": "原生 effort 关闭",
+      "protocol": "openai",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "openai",
+        "model": "gpt-5.5",
+        "effort": "supported",
+        "levels": ["low", "medium", "high", "xhigh"],
+        "off": "effort.none"
+      },
+      "expect": { "reasoning_effort": "none" }
+    },
+    {
+      "case": "有模型但无协议声明",
+      "protocol": "responses",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "responses",
+        "model": "qwen3.7-plus",
+        "effort": "unknown"
+      },
+      "expect": {}
+    },
+    {
+      "case": "无 profile",
+      "protocol": "openai",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "openai",
+        "model": "kimi-k2.5",
+        "effort": "unknown"
+      },
+      "expect": {}
+    },
+    {
+      "case": "未登记免费路由",
+      "protocol": "openai",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "openai",
+        "model": "deepseek-v4.1-flash:free",
+        "effort": "unknown"
+      },
+      "expect": {}
+    },
+    {
+      "case": "未知型号不得按名称猜",
+      "protocol": "openai",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "openai",
+        "model": "glm-unknown",
+        "effort": "unknown"
+      },
+      "expect": {}
+    },
+    {
+      "case": "无关闭方式但有档位",
+      "protocol": "responses",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "responses",
+        "model": "fixture",
+        "effort": "supported",
+        "levels": ["high", "max"]
+      },
+      "expect": { "reasoning": { "effort": "high" } }
+    },
+    {
+      "case": "只有强制思考声明",
+      "protocol": "openai",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "openai",
+        "model": "fixture",
+        "effort": "unknown",
+        "off": "forbidden"
+      },
+      "expect": {}
+    },
+    {
+      "case": "支持调档但档位未知",
+      "protocol": "openai",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "openai",
+        "model": "fixture",
+        "effort": "supported"
+      },
+      "expect": {}
+    },
+    {
+      "case": "已被网关拒绝",
+      "protocol": "openai",
+      "catalogControl": {
+        "version": 2,
+        "revision": 1,
+        "protocol": "openai",
+        "model": "deepseek-v4.1-flash",
+        "effort": "supported",
+        "levels": ["low", "high", "max"],
+        "off": "thinking.disabled"
+      },
+      "noThinkingParam": true,
+      "expect": {}
+    }
+  ]
+}

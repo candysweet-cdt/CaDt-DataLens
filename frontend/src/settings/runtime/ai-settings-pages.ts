@@ -14,11 +14,19 @@ import {AI_DEFAULT_SYSTEM_PROMPT} from '../../core/ai-settings/prompts.ts';
 import {aiNowId, type AIPreferenceItem} from '../../core/ai-settings/shared.ts';
 import type {AIPageConfigStore} from '../../core/ai-settings/page-config-store.ts';
 import {AI_ACCOUNT_PROVIDERS} from '../../core/ai-settings/page-fields.ts';
-import {CATALOG_URL_DEFAULT, CATALOG_URL_GITHUB, catalogSummaryFromText} from '../../core/ai-settings/model-catalog-summary.ts';
+import {inheritHelperTaskModels, normalizeHelperTaskModels} from '../../core/ai-settings/helper-models.ts';
+import {ensureHelperModelControls} from '../../core/ai-settings/helper-model-controls.ts';
+import {
+    MODEL_CATALOG_V2_READ_ENABLED,
+    catalogSummaryFromText,
+    catalogV2SummaryFromText,
+    formatCatalogV2Status,
+} from '../../core/ai-settings/model-catalog-summary.ts';
+import {planCatalogSync, syncCatalogV2WithValidation, toCatalogMs} from '../../core/ai-settings/model-catalog-sync.ts';
 import {createStandaloneAIPageStore} from './ai-settings-standalone.ts';
 import {createAIAccountEditor} from './ai-account-editor.ts';
 import {createAIModelListView} from './ai-model-list.ts';
-import {mountKeyPairRecorder, refreshKeyPairRecorder} from '../../core/ui/public.ts';
+import {mountKeyPairRecorder, refreshKeyPairRecorder, refreshSelect, configureSelectSearch} from '../../core/ui/public.ts';
 
 type BackendLike = {
     AIConfigRead?: () => Promise<unknown> | unknown;
@@ -27,12 +35,18 @@ type BackendLike = {
     AIConfigBackupSealed?: () => Promise<unknown> | unknown;
     AIModelCatalogSync?: (url: string) => Promise<unknown> | unknown;
     AIModelCatalogCached?: () => Promise<unknown> | unknown;
+    AIModelCatalogCachedV2?: (url: string) => Promise<unknown> | unknown;
+    AIModelCatalogFetchV2?: (url: string) => Promise<unknown> | unknown;
+    AIModelCatalogCommitV2?: (ticket: string) => Promise<unknown> | unknown;
     GetDataSource?: () => Promise<unknown> | unknown;
     AIProjectRulesRead?: (generation: string) => Promise<unknown> | unknown;
     AISettingsClassifierStatus?: (generation: string) => Promise<unknown> | unknown;
     AIMemoryList?: (generation: string) => Promise<unknown> | unknown;
     AIMemoryRead?: (generation: string, id: string) => Promise<unknown> | unknown;
     SettingsOwnerAction?: (action: string, generation: string, requestId: string) => Promise<unknown> | unknown;
+    AIAppDir?: () => Promise<unknown> | unknown;
+    ShowInFolder?: (path: string) => Promise<unknown> | unknown;
+    CopyText?: (text: string) => Promise<unknown> | unknown;
 };
 
 export type StandaloneAIPagesDeps = {
@@ -53,6 +67,33 @@ export type StandaloneAIPagesHost = {
     dispose: () => void;
     store: () => AIPageConfigStore;
 };
+
+/**
+ * 从模型目录 v2 原文抽出平台键（models[].platform，trim + 小写，排序去重）：
+ * 独立设置窗账号编辑的「模型平台」下拉只列当前表提供的键 + 通用。
+ * 不是合法 JSON / 无平台字段时返回空数组（下拉退化为只有「通用」+ 旧值保留提示）。
+ */
+export function platformKeysFromCatalogText(text: unknown): string[] {
+    if (typeof text !== 'string' || !text.trim()) return [];
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(text);
+    } catch {
+        return [];
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+    const models = (parsed as {models?: unknown}).models;
+    if (!Array.isArray(models)) return [];
+    const keys = new Set<string>();
+    for (const model of models) {
+        if (!model || typeof model !== 'object' || Array.isArray(model)) continue;
+        const platform = (model as {platform?: unknown}).platform;
+        if (typeof platform !== 'string') continue;
+        const key = platform.trim().toLowerCase();
+        if (key) keys.add(key);
+    }
+    return [...keys].sort();
+}
 
 type El = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement | null;
 
@@ -516,6 +557,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             };
             setSettingCheck('ai-opt-session-rail', 'aiSessionRail', true);
             setSettingCheck('ai-opt-show-usage', 'aiShowUsage', true);
+            setSettingCheck('ai-opt-show-quota-pill', 'aiShowQuotaPill', false);
             setSettingCheck('ai-opt-show-thinking', 'aiShowThinking', true);
             setSettingCheck('ai-opt-always-collapse', 'aiAlwaysCollapse', false);
             setSettingCheck('ai-opt-turn-meta-all', 'aiShowEveryTurnMeta', false);
@@ -799,11 +841,64 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
     let catalogText = '';
     let catalogLoaded = false;
     let catalogSeq = 0;
+    let catalogFormatSelect: {control: HTMLSelectElement} | null = null;
+    // 当前 v2 表提供的平台键（账号编辑「模型平台」下拉的来源；来自缓存 / 同步到的 v2 原文）
+    let catalogPlatformKeys: string[] = [];
 
-    function catalogURL(s: Record<string, any> | undefined, source: string): string {
-        const custom = String(s?.aiCatalogURL || '').trim();
-        if (/^https?:\/\//i.test(custom)) return custom;
-        return source === 'github' ? CATALOG_URL_GITHUB : CATALOG_URL_DEFAULT;
+    async function catalogSource(): Promise<string> {
+        if (typeof deps.backend.GetDataSource !== 'function') return 'gitee';
+        try {
+            return (await deps.backend.GetDataSource()) === 'github' ? 'github' : 'gitee';
+        } catch {
+            // 忽略原因：数据源读取失败时沿用默认地址，同步结果仍会在下方可见报告
+            return 'gitee';
+        }
+    }
+
+    function catalogPlan(source: string) {
+        // 与主 store 同源：planCatalogSync 额外给出 official / custom / sourceKey（v2 候选校验要用）。
+        return planCatalogSync(settings() || {}, source, MODEL_CATALOG_V2_READ_ENABLED);
+    }
+
+    // 为自定义同步地址追加「格式」选择行（动态建行，不改静态页面骨架）。
+    function ensureCatalogFormatRow(): {control: HTMLSelectElement} | null {
+        if (catalogFormatSelect) return catalogFormatSelect;
+        const existing = document.getElementById('ai-catalog-format') as HTMLSelectElement | null;
+        if (existing) {
+            catalogFormatSelect = {control: existing};
+            return catalogFormatSelect;
+        }
+        const urlInput = document.getElementById('ai-catalog-url');
+        const row = urlInput ? urlInput.closest('.set-row') : null;
+        if (!row || !row.parentElement) return null;
+        const created = createSelect({
+            id: 'ai-catalog-format',
+            className: 'ai-settings-input',
+            options: [
+                {value: 'v1', label: 'v1（catalog.json，默认）'},
+                {value: 'v2', label: 'v2（catalog.v2.json）'},
+            ],
+            attrs: {'aria-label': '自定义同步地址格式'},
+        });
+        const wrapper = document.createElement('div');
+        wrapper.className = 'set-row';
+        wrapper.id = 'ai-catalog-format-row';
+        const main = document.createElement('div');
+        main.className = 'set-main';
+        const title = document.createElement('div');
+        title.className = 'set-title';
+        title.textContent = '自定义地址格式';
+        const desc = document.createElement('div');
+        desc.className = 'set-desc';
+        desc.textContent = '仅自定义同步地址时生效；默认地址跟随应用约定。切换会清空当前内存状态并重新读取。';
+        main.append(title, desc);
+        const control = document.createElement('div');
+        control.className = 'set-control';
+        control.appendChild(created.element);
+        wrapper.append(main, control);
+        row.insertAdjacentElement('afterend', wrapper);
+        catalogFormatSelect = created;
+        return created;
     }
 
     function setCatalogText(text: string) {
@@ -820,16 +915,42 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         }
         catalogLoaded = true;
         const seq = ++catalogSeq;
+        const source = await catalogSource();
+        if (disposed || seq !== catalogSeq) return;
+        const plan = catalogPlan(source);
+        if (plan.format === 'v2') {
+            if (typeof deps.backend.AIModelCatalogCachedV2 !== 'function') {
+                setCatalogText('当前版本不支持读取模型配置表 v2 缓存。');
+                return;
+            }
+            try {
+                const cached: any = await deps.backend.AIModelCatalogCachedV2(plan.url);
+                if (disposed || seq !== catalogSeq) return;
+                catalogPlatformKeys = platformKeysFromCatalogText(cached?.text);
+                const summary = catalogV2SummaryFromText(cached?.text);
+                if (summary.ok) {
+                    const rev = Number(cached?.revision) || summary.revision;
+                    const at = Number(cached?.fetchedAt) || 0;
+                    setCatalogText(formatCatalogV2Status({revision: rev, count: summary.count}, at > 0 ? (at < 1e12 ? at * 1000 : at) : 0, '来自本地缓存'));
+                } else {
+                    setCatalogText('尚未同步模型配置表 v2（主窗口沿用内置表）。');
+                }
+            } catch (error) {
+                if (disposed || seq !== catalogSeq) return;
+                setCatalogText('读取模型配置表 v2 缓存失败：' + errorText(error));
+            }
+            return;
+        }
         if (typeof deps.backend.AIModelCatalogCached !== 'function') {
             setCatalogText('当前版本不支持读取模型配置表缓存。');
             return;
         }
         try {
-            const cached = await deps.backend.AIModelCatalogCached();
+            const cached: any = await deps.backend.AIModelCatalogCached();
             if (disposed || seq !== catalogSeq) return;
-            const summary = catalogSummaryFromText((cached as any)?.text);
+            const summary = catalogSummaryFromText(cached?.text);
             if (summary.ok) {
-                const at = Number((cached as any)?.fetchedAt) || 0;
+                const at = Number(cached?.fetchedAt) || 0;
                 const when = at > 0 ? ' · 缓存时间 ' + new Date(at < 1e12 ? at * 1000 : at).toLocaleString() : '';
                 setCatalogText('模型配置表：' + (summary.version ? 'v' + summary.version + ' · ' : '') + summary.count + ' 个模型 · 来自本地缓存' + when);
             } else {
@@ -841,6 +962,27 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         }
     }
 
+    function resetCatalogState() {
+        catalogSeq += 1; // 让在飞请求结果过期
+        catalogBusy = false;
+        catalogLoaded = false;
+        catalogText = '';
+        catalogPlatformKeys = [];
+        const syncBtn = byId<HTMLButtonElement>('ai-catalog-sync');
+        if (syncBtn) syncBtn.disabled = false;
+        setCatalogText('正在读取模型配置表…');
+        void loadCachedCatalog();
+    }
+
+    async function syncCatalogV2(plan: {url: string; official: boolean; sourceKey: string}) {
+        // 与主 store 同一套候选校验（全量校验 / 2MiB / 官方最低 revision + 导出字节摘要 / 当前快照比对）：
+        // 不通过直接抛错、不 commit，避免设置窗把浅校验过的候选写进 model-catalog.v2.json 缓存。
+        const outcome = await syncCatalogV2WithValidation(deps.backend, plan);
+        catalogPlatformKeys = platformKeysFromCatalogText(outcome.text);
+        const text = formatCatalogV2Status({revision: outcome.revision, count: outcome.count}, toCatalogMs(outcome.fetchedAt, 0), '已同步');
+        return {text, count: outcome.count};
+    }
+
     async function syncCatalog() {
         if (catalogBusy) return;
         const seq = ++catalogSeq;
@@ -849,23 +991,22 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         if (button) button.disabled = true;
         setCatalogText('正在同步模型配置表…');
         try {
-            if (typeof deps.backend.AIModelCatalogSync !== 'function') throw new Error('当前版本不支持同步模型配置表');
-            let source = 'gitee';
-            if (typeof deps.backend.GetDataSource === 'function') {
-                try {
-                    source = (await deps.backend.GetDataSource()) === 'github' ? 'github' : 'gitee';
-                } catch {
-                    // 忽略原因：数据源读取失败时沿用默认地址，同步结果仍会在下方可见报告
-                    source = 'gitee';
-                }
+            const source = await catalogSource();
+            if (disposed || seq !== catalogSeq) return;
+            const plan = catalogPlan(source);
+            if (plan.format === 'v2') {
+                const result = await syncCatalogV2(plan);
+                if (disposed || seq !== catalogSeq) return;
+                setCatalogText(result.text);
+                flash('模型配置表 v2 已同步：' + result.count + ' 个模型');
+                return;
             }
+            if (typeof deps.backend.AIModelCatalogSync !== 'function') throw new Error('当前版本不支持同步模型配置表');
+            const result: any = await deps.backend.AIModelCatalogSync(plan.url);
             if (disposed || seq !== catalogSeq) return;
-            const url = catalogURL(settings(), source);
-            const result = await deps.backend.AIModelCatalogSync(url);
-            if (disposed || seq !== catalogSeq) return;
-            const summary = catalogSummaryFromText((result as any)?.text);
+            const summary = catalogSummaryFromText(result?.text);
             if (!summary.ok) throw new Error('返回内容不是合法的模型配置表');
-            const at = Number((result as any)?.fetchedAt) || 0;
+            const at = Number(result?.fetchedAt) || 0;
             const when = at > 0 ? ' · ' + new Date(at < 1e12 ? at * 1000 : at).toLocaleString() : '';
             setCatalogText('模型配置表：' + (summary.version ? 'v' + summary.version + ' · ' : '') + summary.count + ' 个模型 · 已同步' + when);
             flash('模型配置表已同步：' + summary.count + ' 个模型');
@@ -902,8 +1043,19 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         store,
         flash,
         enhanceSelect: deps.enhanceSelect,
+        // 账号「模型平台」下拉：只列当前 v2 表提供的键 + 通用（旧值由编辑器保留并提示）
+        catalogPlatforms: () => catalogPlatformKeys.slice(),
         onSaved: () => { if (!disposed) { updateStatus(); renderPane(activePane); } },
         onChanged: () => { if (!disposed) { updateStatus(); renderPane(activePane); } },
+        goCopy: typeof deps.backend.CopyText === 'function'
+            ? async (text: string) => { await deps.backend.CopyText?.(text); }
+            : undefined,
+        openDir: typeof deps.backend.AIAppDir === 'function' && typeof deps.backend.ShowInFolder === 'function'
+            ? async () => {
+                const dir = String(await deps.backend.AIAppDir?.() || '');
+                if (dir) await deps.backend.ShowInFolder?.(dir);
+            }
+            : undefined,
     });
 
     const modelListView = createAIModelListView({
@@ -1027,9 +1179,41 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             {title: existing ? '编辑账号分组' : '新建账号分组', body, footer: [cancel, save]});
     }
 
-    function renderModelsPane() {
+    function renderHelperSelect(el: HTMLSelectElement | null, selected: string) {
+        if (!el) return;
+        const options = view().modelOptions;
+        const wanted = selected || '';
+        setSelectOptions(el, [
+            {value: '', label: '跟随当前会话模型（默认）'},
+            ...options.map(opt => ({value: opt.ref, label: opt.label})),
+        ]);
+        el.value = options.some(opt => opt.ref === wanted) ? wanted : '';
+        refreshSelect(el);
+    }
+
+    function renderHelperModelSection() {
+        ensureHelperModelControls();
         const v = view();
-        renderModelSelect(byId<HTMLSelectElement>('ai-opt-helper-model'), v.helperModel);
+        const perTask = v.helperPerTask === true;
+        const toggle = byId<HTMLInputElement>('ai-opt-helper-per-task');
+        if (toggle) toggle.checked = perTask;
+        const unifiedRow = document.getElementById('ai-helper-unified-row');
+        if (unifiedRow) unifiedRow.classList.toggle('hidden', perTask);
+        renderHelperSelect(byId<HTMLSelectElement>('ai-opt-helper-model'), v.helperModel);
+        const tasks = normalizeHelperTaskModels(v.helperTaskModels);
+        for (const [rowId, selectId, ref] of [
+            ['ai-helper-row-title', 'ai-opt-helper-model-title', tasks.title],
+            ['ai-helper-row-summary', 'ai-opt-helper-model-summary', tasks.summary],
+            ['ai-helper-row-suggest', 'ai-opt-helper-model-suggest', tasks.suggest],
+        ] as const) {
+            const row = document.getElementById(rowId);
+            if (row) row.classList.toggle('hidden', !perTask);
+            renderHelperSelect(byId<HTMLSelectElement>(selectId), ref);
+        }
+    }
+
+    function renderModelsPane() {
+        renderHelperModelSection();
         const host = document.getElementById('ai-model-list');
         if (host) {
             const groupsHost = document.getElementById('ai-model-groups-list');
@@ -1058,13 +1242,16 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             syncBtn.removeAttribute('title');
         }
         const s = settings();
+        const format = ensureCatalogFormatRow();
         if (s) {
-            const quota = byId<HTMLInputElement>('ai-opt-show-quota-pill');
-            if (quota) quota.checked = s.aiShowQuotaPill === true;
             const auto = byId<HTMLInputElement>('ai-catalog-auto');
             if (auto) auto.checked = s.aiCatalogAutoSync === true;
             const url = byId<HTMLInputElement>('ai-catalog-url');
             if (url && document.activeElement !== url) url.value = String(s.aiCatalogURL || '');
+            if (format) {
+                const value = s.aiCatalogFormat === 'v2' ? 'v2' : 'v1';
+                if (format.control.value !== value) format.control.value = value;
+            }
         }
         const status = document.getElementById('ai-catalog-status');
         if (status && catalogText) status.textContent = catalogText;
@@ -1346,6 +1533,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         bindConfigInput('ai-opt-subagent-depth', 'subAgentMaxDepth');
         bindConfigInput('ai-opt-subagent-rounds', 'subAgentRounds');
         bindConfigSelect('ai-opt-subagent-model', 'subAgentModel');
+        configureSelectSearch(byId<HTMLSelectElement>('ai-opt-subagent-model'), {placeholder: '搜索模型'});
         bindConfigInput('ai-opt-skill-index-max', 'skillIndexMaxUser');
         bindConfigSelect('ai-opt-idle-timeout', 'idleTimeoutSec');
         bindConfigSelect('ai-opt-ask-timeout', 'askTimeout');
@@ -1362,6 +1550,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         // AI 通用配置（settings 快照字段；复用 settings-ui applySettings 持久化与广播）
         bindSettingCheck('ai-opt-session-rail', 'aiSessionRail');
         bindSettingCheck('ai-opt-show-usage', 'aiShowUsage');
+        bindSettingCheck('ai-opt-show-quota-pill', 'aiShowQuotaPill');
         bindSettingCheck('ai-opt-show-thinking', 'aiShowThinking');
         bindSettingCheck('ai-opt-always-collapse', 'aiAlwaysCollapse');
         bindSettingSelect('ai-opt-tool-chain-style', 'aiToolChainStyle');
@@ -1534,22 +1723,53 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             writeSetting('aiAgentsBudgetKb', value);
         });
 
-        // 模型页
+        // 模型页：辅助任务模型（统一 / 逐个配置）
+        ensureHelperModelControls();
         const helper = byId<HTMLSelectElement>('ai-opt-helper-model');
         if (helper) helper.addEventListener('change', () => {
             if (!store.isLoaded()) return;
             view().helperModel = helper.value;
             saveConfig();
         });
+        const helperPerTask = byId<HTMLInputElement>('ai-opt-helper-per-task');
+        if (helperPerTask) helperPerTask.addEventListener('change', () => {
+            if (!store.isLoaded()) return;
+            const nextOn = !!helperPerTask.checked;
+            if (nextOn && view().helperPerTask !== true) view().helperTaskModels = inheritHelperTaskModels(view().helperModel);
+            view().helperPerTask = nextOn;
+            saveConfig();
+        });
+        for (const [id, kind] of [
+            ['ai-opt-helper-model-title', 'title'],
+            ['ai-opt-helper-model-summary', 'summary'],
+            ['ai-opt-helper-model-suggest', 'suggest'],
+        ] as const) {
+            const sel = byId<HTMLSelectElement>(id);
+            if (sel) sel.addEventListener('change', () => {
+                if (!store.isLoaded()) return;
+                view().helperTaskModels = {...normalizeHelperTaskModels(view().helperTaskModels), [kind]: sel.value};
+                saveConfig();
+            });
+        }
         const modelCreate = byId<HTMLButtonElement>('ai-model-create');
         if (modelCreate) modelCreate.addEventListener('click', () => openAccountEditor(null));
         const groupCreate = byId<HTMLButtonElement>('ai-model-create-group');
         if (groupCreate) groupCreate.addEventListener('click', () => openGroupEditor(null));
         const catalogSync = byId<HTMLButtonElement>('ai-catalog-sync');
         if (catalogSync) catalogSync.addEventListener('click', () => { void syncCatalog(); });
-        bindSettingCheck('ai-opt-show-quota-pill', 'aiShowQuotaPill');
         bindSettingCheck('ai-catalog-auto', 'aiCatalogAutoSync');
-        bindSettingInput('ai-catalog-url', 'aiCatalogURL', raw => String(raw || '').trim());
+        const catalogUrlInput = byId<HTMLInputElement>('ai-catalog-url');
+        if (catalogUrlInput) catalogUrlInput.addEventListener('change', () => {
+            if (!settings()) return;
+            writeSetting('aiCatalogURL', String(catalogUrlInput.value || '').trim());
+            resetCatalogState();
+        });
+        const catalogFormat = ensureCatalogFormatRow();
+        if (catalogFormat) catalogFormat.control.addEventListener('change', () => {
+            if (!settings()) return;
+            writeSetting('aiCatalogFormat', catalogFormat.control.value === 'v2' ? 'v2' : 'v1');
+            resetCatalogState();
+        });
 
         // 权限页
         bindConfigCheck('ai-opt-auto-classifier', 'autoClassifier');
@@ -1599,6 +1819,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         open,
         dispose: () => {
             disposed = true;
+            accountEditor.close();
             clearTimeout(personaTimer);
             if (disposeHistoryKeyControls) {
                 disposeHistoryKeyControls();

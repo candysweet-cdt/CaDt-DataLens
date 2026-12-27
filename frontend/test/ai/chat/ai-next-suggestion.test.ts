@@ -27,6 +27,8 @@ function makeHarness(over: any = {}) {
     const cancelled: string[] = [];
     const shown: string[] = [];
     const warns: string[] = [];
+    const profileCalls: any[] = [];
+    const contextTargets: any[] = [];
     const deps: any = {
         getConfig: () => config,
         sendChat: (id: string, cfg: any, messages: any[], tools: any[], retryMax: number) => {
@@ -34,19 +36,29 @@ function makeHarness(over: any = {}) {
             return Promise.resolve();
         },
         cancelChat: (id: string) => cancelled.push(id),
-        helperModelTarget: () => over.helper || null,
-        configForProfile: (account: any, entry: any) => ({
-            model: (entry && entry.model) || 'm1',
-            baseURL: (account && account.baseURL) || 'https://api.openai.com/v1',
-            temperature: 0.2,
-        }),
+        helperModelTarget: () => over.helperState
+            || (over.helper ? {state: 'ready', account: over.helper.account, entry: over.helper.entry}
+                : (over.helperUnavailable ? {state: 'unavailable'} : {state: 'none'})),
+        configForProfile: (account: any, entry: any) => {
+            profileCalls.push({account, entry});
+            return {
+                provider: account && account.provider ? account.provider : 'openai',
+                model: (entry && entry.model) || 'm1',
+                baseURL: (account && account.baseURL) || 'https://api.openai.com/v1',
+                temperature: 0.2,
+                ...(over.helperCfgOverride ? over.helperCfgOverride(account, entry) : {}),
+            };
+        },
         sessionById: (id: string) => (id === session.id ? session : null),
         currentSession: () => state.current,
         isOpen: () => state.open,
         sourceModelRef: () => state.source,
         inputState: () => state.input,
         canSuggest: () => state.idle,
-        contextWindowOf: () => state.window,
+        contextWindowOf: (target: any) => {
+            contextTargets.push(target);
+            return over.windowFn ? over.windowFn(target) : state.window;
+        },
         estimateTokens: () => 500,
         ui: {show: (text: string) => shown.push(text), clear: () => shown.push('')},
         warn: (text: string) => warns.push(text),
@@ -85,7 +97,7 @@ function makeHarness(over: any = {}) {
         assistant: {content: '函数少了一个返回值'},
         ...patch,
     });
-    return {suggestion, deps, config, state, sent, cancelled, shown, warns, snapshot, meta, fireTimers};
+    return {suggestion, deps, config, state, sent, cancelled, shown, warns, profileCalls, contextTargets, snapshot, meta, fireTimers};
 }
 
 function sendOnce(h: Harness) {
@@ -101,6 +113,22 @@ function publishOnce(h: Harness, text = '补上测试') {
     h.suggestion.handleStreamEvent('ai-done', {id: req.id, naturalEnd: true});
     return req.id;
 }
+
+test('预测共用一份记录，Tab 只采纳本输入框对应的会话，卸载清除覆盖层',()=>{
+    const h=makeHarness(), session=h.state.current;
+    h.state.current={...session,id:'other'};
+    const seen:string[]=[];
+    const side=h.suggestion.mountView('s1',{currentSession:()=>session,isOpen:()=>true,
+        inputState:h.deps.inputState,ui:{show:text=>seen.push(text),clear:()=>seen.push('')}});
+    publishOnce(h);
+    assert.equal(h.sent.length,1);
+    assert.equal(h.suggestion.adopt(),null);
+    assert.equal(side.adopt(),'补上测试');
+    h.suggestion.sync();
+    side.dispose();
+    assert.equal(seen.at(-1),'');
+    assert.equal(side.adopt(),null);
+});
 
 // ===== 发起条件 =====
 test('自然完成 + 来源可复用：发一次预测，参数受约束', () => {
@@ -152,6 +180,62 @@ test('会话忙 / 有子代理在跑（canSuggest=false）：不发', () => {
     h.suggestion.complete(h.meta());
     assert.equal(h.sent.length, 0);
     assert.ok(h.warns.some((line) => line.includes('会话忙或有子代理在跑')), h.warns.join('\n'));
+});
+
+test('计划模式会话：不建候选、不发起预测', () => {
+    const h = makeHarness({session: {id: 's1', messages: [], planMode: true}});
+    h.suggestion.remember(h.snapshot());
+    assert.equal(h.suggestion.snapshot().hasCandidate, false);
+    h.suggestion.complete(h.meta());
+    assert.equal(h.sent.length, 0);
+    assert.ok(h.warns.some((line) => line.includes('计划模式下不预测')), h.warns.join('\n'));
+});
+
+test('排队期间切进计划模式：不发预测并写诊断', () => {
+    const h = makeHarness();
+    h.suggestion.remember(h.snapshot());
+    h.deps.sessionById('s1').planMode = true;
+    h.suggestion.complete(h.meta());
+    assert.equal(h.sent.length, 0);
+    assert.ok(h.warns.some((line) => line.includes('计划模式下不预测')), h.warns.join('\n'));
+});
+
+test('进入计划模式（invalidate plan）：已有建议与在途请求作废', () => {
+    const h = makeHarness();
+    publishOnce(h);
+    h.deps.sessionById('s1').planMode = true;
+    h.suggestion.invalidate('plan', 's1');
+    assert.equal(h.suggestion.snapshot().suggestions, 0);
+    assert.equal(h.suggestion.snapshot().showing, '');
+    assert.equal(h.suggestion.adopt(), null);
+
+    const h2 = makeHarness();
+    const req = sendOnce(h2);
+    h2.deps.sessionById('s1').planMode = true;
+    h2.suggestion.invalidate('plan', 's1');
+    assert.equal(h2.cancelled.includes(req.id), true);
+    assert.equal(h2.suggestion.snapshot().inflight, 0);
+});
+
+test('计划模式下在途结果丢弃；呈现态隐藏且不可采纳', () => {
+    const h = makeHarness();
+    const req = sendOnce(h);
+    h.deps.sessionById('s1').planMode = true;
+    h.suggestion.handleStreamEvent('ai-chunk', {id: req.id, delta: '补上测试'});
+    h.suggestion.handleStreamEvent('ai-done', {id: req.id, naturalEnd: true});
+    assert.equal(h.suggestion.snapshot().showing, '');
+    assert.equal(h.suggestion.snapshot().suggestions, 0);
+
+    const h2 = makeHarness();
+    publishOnce(h2);
+    h2.deps.sessionById('s1').planMode = true;
+    h2.suggestion.sync();
+    assert.equal(h2.suggestion.snapshot().showing, '');
+
+    const h3 = makeHarness();
+    publishOnce(h3);
+    h3.deps.sessionById('s1').planMode = true;
+    assert.equal(h3.suggestion.adopt(), null, '未 sync 也不能采纳');
 });
 
 test('同轮只发一次：重复完成事件不去重失败', () => {
@@ -442,6 +526,32 @@ test('原样复述回复的最后一句：丢弃（但只认整句相同）', ()
     assert.equal(h2.suggestion.snapshot().showing, '按这个方案实现', '对提问的回答是整句不同的子串，必须保留');
 });
 
+test('近似复述助手回复（聊天模式问候）：改字抄回来也丢弃，正常回答不误杀', () => {
+    // 实测（2026-12-27 截图，聊天模式第一轮）：助手回「你好，橙天赪，有什么想聊的，
+    // 或者需要我帮忙看的吗？」，预测出来的是「你好，橙天赪，有什么想聊的或需要帮忙看的？」
+    // （删了「者」「我」「吗」）——整句相同的闸拦不住改字复述。
+    const h = makeHarness();
+    h.suggestion.remember(h.snapshot());
+    h.suggestion.complete(h.meta({assistant: {content: '你好，橙天赪，有什么想聊的，或者需要我帮忙看的吗？'}}));
+    const id = h.sent[0].id;
+    h.suggestion.handleStreamEvent('ai-chunk', {id, delta: '你好，橙天赪，有什么想聊的或需要帮忙看的？'});
+    h.suggestion.handleStreamEvent('ai-done', {id, naturalEnd: true});
+    assert.equal(h.suggestion.snapshot().showing, '');
+    assert.equal(h.suggestion.snapshot().suggestions, 0);
+    assert.ok(h.warns.some((line) => line.includes('模型输出无法作为建议')), h.warns.join('\n'));
+
+    // 对助手提问的简短回答（Dice 0.78 / 0.84）不能误杀
+    for (const answer of ['按这个方案实现', '按这个方案实现吧']) {
+        const h2 = makeHarness();
+        h2.suggestion.remember(h2.snapshot());
+        h2.suggestion.complete(h2.meta({assistant: {content: '需要我按这个方案实现吗？'}}));
+        const id2 = h2.sent[0].id;
+        h2.suggestion.handleStreamEvent('ai-chunk', {id: id2, delta: answer});
+        h2.suggestion.handleStreamEvent('ai-done', {id: id2, naturalEnd: true});
+        assert.equal(h2.suggestion.snapshot().showing, answer, '正常回答应保留：' + answer);
+    }
+});
+
 test('预测请求被 length 截断：完整一句采用，半句丢弃并说清是「预测请求自己的终态」', () => {
     // 实测：sensenova-6.8-flash 默认走思考链，96 token 预算全被吃掉，finish_reason=length。
     // 这里说的是**预测请求**的终态，主轮此时已经自然结束。
@@ -616,4 +726,156 @@ test('来源或开关在排队期间变化，不向旧账号发下一句请求',
         h.suggestion.complete(h.meta());
         assert.equal(h.sent.length, 0);
     }
+});
+
+// ===== v2 能力投影与目标选择（批次 C）=====
+test('快照隔离：remember 后改原 profileCfg 的 catalogControl / levels / 请求头 / 补丁对象不影响已记住候选', () => {
+    const h = makeHarness();
+    const snap = h.snapshot();
+    snap.profileCfg = {
+        provider: 'openai', model: 'm1', baseURL: 'https://api.openai.com/v1',
+        catalogControl: {version: 2, revision: 7, protocol: 'openai', model: 'm1', effort: 'supported', levels: ['low', 'high'], off: 'thinking.disabled'},
+        catalogOffRequested: true,
+        extraHeaders: {Authorization: 'Bearer secret', 'X-Test': 'orig'},
+        extraBody: {reasoning_effort: 'high', nested: {a: [1, 2]}},
+        reasoningLevels: ['low', 'high'],
+    };
+    h.suggestion.remember(snap);
+    // 记住之后改原对象（调用方 / 插件继续用原配置）：已记住候选不受影响
+    snap.profileCfg.catalogControl.levels.push('max');
+    snap.profileCfg.catalogControl.off = 'forbidden';
+    snap.profileCfg.extraHeaders['X-Test'] = 'changed';
+    snap.profileCfg.extraHeaders.Injected = '1';
+    snap.profileCfg.extraBody.nested.a.push(3);
+    snap.profileCfg.reasoningLevels.push('max');
+    snap.profileCfg.catalogOffRequested = false;
+    h.suggestion.complete(h.meta());
+    assert.equal(h.sent.length, 1);
+    const cfg = h.sent[0].cfg;
+    assert.deepEqual(cfg.catalogControl.levels, ['low', 'high']);
+    assert.equal(cfg.catalogControl.off, 'thinking.disabled');
+    assert.equal(cfg.catalogOffRequested, true);
+    assert.deepEqual(cfg.extraHeaders, {Authorization: 'Bearer secret', 'X-Test': 'orig'});
+    assert.deepEqual(cfg.extraBody, {reasoning_effort: 'high', nested: {a: [1, 2]}});
+    assert.deepEqual(cfg.reasoningLevels, ['low', 'high']);
+    assert.equal(cfg.predictNext, true);
+    assert.equal(cfg.maxTokens, AI_SUGGEST_MAX_TOKENS);
+});
+
+test('辅助目标三态：none 不重解析并复用来源快照；ready 只解析一次；unavailable 跳过且不转发', () => {
+    const none = makeHarness();
+    none.suggestion.remember(none.snapshot());
+    none.suggestion.complete(none.meta());
+    assert.equal(none.sent.length, 1);
+    assert.equal(none.profileCalls.length, 0, '无辅助模型不得调用 configForProfile（不重复 prepare）');
+    assert.equal(none.contextTargets[0].account.id, 'a1', '窗口检查用来源目标');
+
+    const ready = makeHarness({
+        helper: {account: {id: 'h1', provider: 'responses', baseURL: 'https://helper.test/v1'}, entry: {id: 'he1', model: 'helper-m'}},
+    });
+    ready.suggestion.remember(ready.snapshot());
+    ready.suggestion.complete(ready.meta());
+    assert.equal(ready.sent.length, 1);
+    assert.equal(ready.profileCalls.length, 1, '辅助目标只解析一次');
+    assert.equal(ready.profileCalls[0].account.id, 'h1');
+    assert.equal(ready.sent[0].cfg.model, 'helper-m');
+    assert.equal(ready.sent[0].cfg.provider, 'responses');
+    assert.equal(ready.contextTargets[0].account.id, 'h1', '窗口检查用辅助目标');
+
+    const bad = makeHarness({helperUnavailable: true});
+    bad.suggestion.remember(bad.snapshot());
+    bad.suggestion.complete(bad.meta());
+    assert.equal(bad.sent.length, 0, '配置失效的辅助目标不得转发到其它账号');
+    assert.equal(bad.profileCalls.length, 0);
+    assert.ok(bad.warns.some((line) => line.includes('辅助任务模型配置失效')), bad.warns.join('\n'));
+});
+
+test('来源签名含协议与 catalogPlatform：排队期间换协议或平台不发预测', () => {
+    for (const mutate of [
+        (source: any) => { source.account.provider = 'responses'; },
+        (source: any) => { source.account.catalogPlatform = 'dashscope'; },
+    ]) {
+        const h = makeHarness();
+        h.suggestion.remember(h.snapshot());
+        mutate(h.state.source);
+        h.suggestion.complete(h.meta());
+        assert.equal(h.sent.length, 0);
+    }
+});
+
+test('能力投影与请求不一致（协议 / 模型漂移）拒绝发送（来源与辅助两路）', () => {
+    const h = makeHarness();
+    const snap = h.snapshot();
+    snap.profileCfg.provider = 'openai';
+    snap.profileCfg.catalogControl = {version: 2, revision: 3, protocol: 'responses', model: 'm1', effort: 'supported'};
+    h.suggestion.remember(snap);
+    h.suggestion.complete(h.meta());
+    assert.equal(h.sent.length, 0);
+    assert.ok(h.warns.some((line) => line.includes('目标配置与能力投影不一致')), h.warns.join('\n'));
+
+    const mismatchModel = makeHarness();
+    const snap2 = mismatchModel.snapshot();
+    snap2.profileCfg.catalogControl = {version: 2, revision: 3, protocol: 'openai', model: 'other', effort: 'unknown'};
+    mismatchModel.suggestion.remember(snap2);
+    mismatchModel.suggestion.complete(mismatchModel.meta());
+    assert.equal(mismatchModel.sent.length, 0);
+
+    const helperBad = makeHarness({
+        helper: {account: {id: 'h1', baseURL: 'https://x'}, entry: {id: 'he', model: 'm9'}},
+        helperCfgOverride: () => ({catalogControl: {version: 2, revision: 1, protocol: 'anthropic', model: 'm9', effort: 'unknown'}}),
+    });
+    helperBad.suggestion.remember(helperBad.snapshot());
+    helperBad.suggestion.complete(helperBad.meta());
+    assert.equal(helperBad.sent.length, 0, '辅助目标投影不一致也拒绝');
+});
+
+test('窗口检查按实际目标：辅助目标超窗跳过且不发送', () => {
+    const h = makeHarness({
+        helper: {account: {id: 'h1', baseURL: 'https://h'}, entry: {id: 'he', model: 'helper-m'}},
+        windowFn: (target: any) => target.account.id === 'h1' ? 100 : 100000,
+    });
+    h.suggestion.remember(h.snapshot());
+    h.suggestion.complete(h.meta());
+    assert.equal(h.sent.length, 0);
+    assert.equal(h.contextTargets[0].account.id, 'h1');
+    assert.ok(h.warns.some((line) => line.includes('上下文窗口不足')), h.warns.join('\n'));
+});
+
+test('诊断日志只含目标类型 / 协议 / revision / 策略，不泄露密钥、正文或自定义头', () => {
+    const h = makeHarness();
+    const snap = h.snapshot();
+    snap.messages = [{role: 'user', content: '用户机密正文'}];
+    snap.profileCfg = {
+        provider: 'responses', model: 'm1', baseURL: 'https://api.openai.com/v1',
+        apiKey: 'sk-secret-key', extraHeaders: {Authorization: 'Bearer hdr-secret'},
+        catalogControl: {version: 2, revision: 9, protocol: 'responses', model: 'm1', effort: 'supported', off: 'effort.none'},
+    };
+    h.suggestion.remember(snap);
+    h.suggestion.complete(h.meta());
+    assert.equal(h.sent.length, 1);
+    const joined = h.warns.join('\n');
+    assert.ok(joined.includes('目标：source'), joined);
+    assert.ok(joined.includes('protocol=responses'), joined);
+    assert.ok(joined.includes('revision=9'), joined);
+    assert.ok(joined.includes('policy=v2/supported/effort.none'), joined);
+    assert.ok(!joined.includes('sk-secret-key'));
+    assert.ok(!joined.includes('hdr-secret'));
+    assert.ok(!joined.includes('用户机密正文'));
+});
+
+test('迟到完成事件不消费新候选：换轮次后旧 meta 被忽略，新候选按新 profileCfg 发送', () => {
+    const h = makeHarness();
+    h.suggestion.remember(h.snapshot({
+        roundId: 's1#1-1',
+        profileCfg: {model: 'm1', provider: 'openai', baseURL: 'https://api.openai.com/v1', temperature: 0.1},
+    }));
+    h.suggestion.remember(h.snapshot({
+        roundId: 's1#1-2',
+        profileCfg: {model: 'm1', provider: 'openai', baseURL: 'https://api.openai.com/v1', temperature: 0.9},
+    }));
+    h.suggestion.complete(h.meta({roundId: 's1#1-1'}));
+    assert.equal(h.sent.length, 0, '迟到完成事件不能消费新候选');
+    h.suggestion.complete(h.meta({roundId: 's1#1-2'}));
+    assert.equal(h.sent.length, 1);
+    assert.equal(h.sent[0].cfg.temperature, 0.9, '使用新候选的 profileCfg');
 });

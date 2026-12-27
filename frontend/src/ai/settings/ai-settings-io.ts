@@ -18,6 +18,7 @@ import {
 // 纯函数改 import（依赖倒置 R1）。
 import {normalizeProfile} from '../config/ai-config-normalize.ts';
 import {alignActiveGroupSelection, effectiveLastModelIdOf, effectiveModelsOf} from '../config/ai-account-groups.ts';
+import {AUX_TASK_KINDS, normalizeHelperTaskModels} from '../../core/ai-settings/helper-models.ts';
 
 // 宿主注入的宽对象与导入文件的动态字段，统一用 Dict 承载，逐字段收窄。
 type Dict = Record<string, any>;
@@ -114,6 +115,8 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             autoTitleRefresh: getConfig().autoTitleRefresh === true,
             suggestNext: getConfig().suggestNext !== false,
             helperModel: getConfig().helperModel || '',
+            helperPerTask: getConfig().helperPerTask === true,
+            helperTaskModels: normalizeHelperTaskModels(getConfig().helperTaskModels),
             autoClassifier: getConfig().autoClassifier === true,
             autoClassifierModel: getConfig().autoClassifierModel || '',
             outputLanguage: getConfig().outputLanguage || 'zh',
@@ -245,6 +248,12 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             if (typeof data.autoTitleRefresh === 'boolean') getConfig().autoTitleRefresh = data.autoTitleRefresh;
             if (typeof data.suggestNext === 'boolean') getConfig().suggestNext = data.suggestNext;
             getConfig().helperModel = resolveModelRef(aiTextOf(data.helperModel), getConfig().profiles, getConfig().profileGroups);
+            getConfig().helperPerTask = data.helperPerTask === true;
+            const importedHelperTasks = normalizeHelperTaskModels(data.helperTaskModels);
+            for (const kind of AUX_TASK_KINDS) {
+                importedHelperTasks[kind] = resolveModelRef(importedHelperTasks[kind], getConfig().profiles, getConfig().profileGroups);
+            }
+            getConfig().helperTaskModels = importedHelperTasks;
             if (typeof data.autoClassifier === 'boolean') getConfig().autoClassifier = data.autoClassifier;
             getConfig().autoClassifierModel = resolveModelRef(
                 aiTextOf(data.autoClassifierModel), getConfig().profiles);

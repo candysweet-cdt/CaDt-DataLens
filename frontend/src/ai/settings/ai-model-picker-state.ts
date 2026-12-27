@@ -16,12 +16,18 @@ export type EffortBarModel = {
     stops: EffortStop[];
     /** 该模型是否存在「自动 / 不设」哨兵档。 */
     canAuto: boolean;
+    /** 自动选项文案（通常为「自动」，OpenAI 预设为「不设」）。 */
+    autoLabel: string;
     /** 当前是否处于自动档。 */
     isAuto: boolean;
     /** 滑块当前停住的档位下标（自动态落在记住的上次档位或中间档）。 */
     index: number;
-    /** 右上角展示的当前文案（自动 / 不设 / 档位中文名）。 */
+    /** 重置按钮与缺省记忆使用的手动默认档（中间档）。 */
+    defaultIndex: number;
+    /** 当前展示的档位文案（自动 / 不设 / 档位中文名 / 不可用提示）。 */
     currentLabel: string;
+    /** 选中不再支持的旧档位（本次自动，但不改持久值）。 */
+    unavailable?: boolean;
 };
 
 export type QuotaMeterModel =
@@ -80,43 +86,80 @@ export function recordRecentKey(key: string): void {
 
 /**
  * 底部思考强度控件模型：
- * - 滑块只排真实存在的强度档位（info.options 去掉 'auto' 后天然由低到高），「自动」单独开关；
- * - 方言开关（关/开）或 Anthropic 等本身无 auto 的模型不出「自动」胶囊；
- * - 自动态下停在 lastIndex（非法或缺省时取中间档，如「关/低/高/最大」默认停在「低」）。
+ * - 滑块只排真实存在的强度档位（info.options 去掉 'auto' 后天然由低到高），模式由「自动 / 手动」分段控件切换；
+ * - 方言开关（关/开）或 Anthropic 等本身无 auto 的模型不出模式分段控件；
+ * - 自动态下参考位置停在 lastIndex（非法或缺省时取中间档）。
  */
 export function effortBarModel(
-    info: {value: string; label: string; options?: ReadonlyArray<readonly [string, string] | string[]>},
+    info: {value: string; label: string; unavailable?: boolean; options?: ReadonlyArray<readonly [string, string] | string[]>},
     lastIndex?: number,
 ): EffortBarModel {
     const rawOptions = info ? info.options : undefined;
     const options: ReadonlyArray<readonly [string, string] | string[]> = Array.isArray(rawOptions) ? rawOptions : [];
     const stops: EffortStop[] = [];
     let canAuto = false;
+    let autoLabel = '自动';
     for (const pair of options) {
         if (!Array.isArray(pair)) continue;
         const value = String(pair[0] == null ? '' : pair[0]);
         const label = String(pair[1] == null ? value : pair[1]);
         if (value === 'auto') {
             canAuto = true;
+            autoLabel = label || '自动';
             continue;
         }
         if (!value || stops.some((s) => s.value === value)) continue;
         stops.push({value, label});
     }
+    const unavailable = info.unavailable === true && !!info.label;
     const isAuto = canAuto && info.value === 'auto';
     const matched = stops.findIndex((s) => s.value === info.value);
     const span = Math.max(0, stops.length - 1);
+    const defaultIndex = Math.floor(span / 2);
     const remembered = Number(lastIndex);
     const fallback = Number.isFinite(remembered) && remembered >= 0
         ? Math.min(span, Math.round(remembered))
-        : Math.floor(span / 2);
+        : defaultIndex;
     const index = stops.length ? (matched >= 0 ? matched : fallback) : 0;
-    return {stops, canAuto, isAuto, index, currentLabel: info.label || '自动'};
+    const currentLabel = unavailable
+        ? info.label
+        : (isAuto ? autoLabel : (info.label || autoLabel));
+    return {
+        stops,
+        canAuto,
+        autoLabel,
+        isAuto,
+        index,
+        defaultIndex,
+        currentLabel,
+        ...(unavailable ? {unavailable: true} : {}),
+    };
 }
 
-/** 模型行右侧思考徽标：默认「自动 / 不设」（value === 'auto'）一律不外显，只留非自动覆盖项。 */
-export function rowEffortBadge(info: {value: string; label: string; tone?: string} | null | undefined): {label: string; tone: string} | null {
-    if (!info || !info.value || info.value === 'auto' || !info.label) return null;
+/** 连续滑杆位置 → 松手后吸附的最近档位下标（越界与非数值安全钳制）。 */
+export function nearestEffortIndex(position: number, stopCount: number): number {
+    const count = Math.max(0, Math.floor(Number(stopCount) || 0));
+    if (!count) return 0;
+    const n = Number(position);
+    if (!Number.isFinite(n)) return 0;
+    return Math.min(count - 1, Math.max(0, Math.round(n)));
+}
+
+/** 档位值（允许小数表示拖动中的连续位置）→ 轨道上的 0..1 比例；单档居中。 */
+export function effortPositionRatio(position: number, stopCount: number): number {
+    const count = Math.max(0, Math.floor(Number(stopCount) || 0));
+    if (count <= 1) return count === 1 ? 0.5 : 0;
+    const n = Number(position);
+    if (!Number.isFinite(n)) return 0;
+    return Math.min(1, Math.max(0, n / (count - 1)));
+}
+
+/** 模型行右侧思考徽标：默认「自动 / 不设」（value === 'auto'）一律不外显，只留非自动覆盖项；
+ *  选中不再支持的旧档位（unavailable）例外——展示「当前不可用，本次自动」提示（不改持久值）。 */
+export function rowEffortBadge(info: {value: string; label: string; tone?: string; unavailable?: boolean} | null | undefined): {label: string; tone: string} | null {
+    if (!info || !info.value || !info.label) return null;
+    if (info.unavailable === true) return {label: info.label, tone: info.tone || 'auto'};
+    if (info.value === 'auto') return null;
     return {label: info.label, tone: info.tone || 'auto'};
 }
 

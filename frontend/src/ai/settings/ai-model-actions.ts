@@ -14,18 +14,20 @@ import type {AISettingsModelEntry, AISettingsProfile} from './ai-settings-shapes
 // 选择器（列表 / 搜索 / 档位条）仍在 settings/ai-model-picker.ts，这里只做动作与写入。
 
 import {
-    effectiveContextWindow, formatTokenAmount, modelEntryOf, normalizeCtxLimit, reasoningLevelInfo, thinkingToggleMode,
+    effectiveContextWindow, formatTokenAmount, modelEntryOf, normalizeCtxLimit, reasoningLevelInfo,
 } from '../core/ai-config-model.ts';
+import type {CatalogLookup} from '../core/ai-config-model.ts';
+import {reasoningFieldsFor, scopedReasoning} from '../core/ai-session-reasoning.ts';
 import {appendModelSwitchNote, pinSessionModel} from '../panel/pure-misc.ts';
 import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';
 import {effectiveLastModelIdOf, effectiveModelsOf} from '../config/ai-account-groups.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {normalizeReasoningEffortForMode, normalizeReasoningMode} from '../../core/reasoning/levels.ts';
+
 
 const CHEVRON_SVG = iconSvg('chevron-down');
 
 /** 档位标签（数据层单一来源：档位表 / 中文标签 / 徽标 tone）。 */
-function effortLabel(profile: AISettingsProfile | null, entry: AISettingsModelEntry | null | undefined, catalogHit?: {reasoningLevels?: readonly string[]} | null): string {
+function effortLabel(profile: AISettingsProfile | null, entry: AISettingsModelEntry | null | undefined, catalogHit?: CatalogLookup): string {
     if (!profile) return '';
     return reasoningLevelInfo(profile, entry, catalogHit).label;
 }
@@ -42,8 +44,11 @@ export type AIModelSwitchNotesDeps = {
     current: () => (SessionLike & {_loadError?: string}) | null;
     /** 把分隔记录写进对话（在本次用户消息之前）：note 形状由本模块自己产出。 */
     appendNote: (session: SessionLike, note: ModelSwitchNote) => void;
-    /** 模型配置表命中（读 reasoningLevels）：决定留痕里的档位标签。 */
-    catalogMatch: (modelId: string) => {reasoningLevels?: readonly string[]} | null;
+    /**
+     * 模型配置表命中：决定留痕里的档位标签。模型 ID 后带账号与条目上下文
+     * （v2 开启时按账号协议 + catalogPlatform 解析；旧宿主实现可只读第一个参数）。
+     */
+    catalogMatch: (modelId: string, profile?: AISettingsProfile | null, entry?: AISettingsModelEntry | null) => CatalogLookup;
 };
 
 export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
@@ -66,7 +71,7 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
             from: pending ? pending.from : from,
             to,
             account: (toProfile && toProfile.name) || '',
-            effort: toProfile ? effortLabel(toProfile, toEntry, deps.catalogMatch(toEntry?.model ?? '')) : '',
+            effort: toProfile ? effortLabel(toProfile, toEntry, deps.catalogMatch(toEntry?.model ?? '', toProfile, toEntry)) : '',
         };
         // 切回起点则不留记录（起点 → 起点没有信息量）。
         if (note.from === note.to) pendingModelSwitches.delete(String(session.id));
@@ -115,7 +120,7 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
                     from,
                     to,
                     account: (wake.profile && wake.profile.name) || '',
-                    effort: wake.profile ? effortLabel(wake.profile, wake.entry, deps.catalogMatch(wake.entry?.model ?? '')) : '',
+                    effort: wake.profile ? effortLabel(wake.profile, wake.entry, deps.catalogMatch(wake.entry?.model ?? '', wake.profile, wake.entry)) : '',
                 });
                 return true;
             }
@@ -157,8 +162,8 @@ export type AIModelActionsDeps = {
     clampThinkingBudget: (profile: AISettingsProfile, entry: AISettingsModelEntry, editedField: string) => void;
     /** 换模型后按阈值决定是否自动压缩上下文。 */
     maybeAutoCompact: (session: SessionLike) => void;
-    /** 模型配置表命中（读 reasoningLevels）：决定 chip 上的档位标签。 */
-    catalogMatch: (modelId: string) => {reasoningLevels?: readonly string[]} | null;
+    /** 模型配置表命中：决定 chip 上的档位标签（模型 ID 后带账号与条目上下文，同菜单/留痕）。 */
+    catalogMatch: (modelId: string, profile?: AISettingsProfile | null, entry?: AISettingsModelEntry | null) => CatalogLookup;
     ui: {
         profileSelect: () => void;
         settingsPane: () => void;
@@ -187,7 +192,8 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         }
         const entry = ref.entry;
         const model = (entry && entry.model) || profile.name || '未命名模型';
-        const effort = effortLabel(profile, entry, deps.catalogMatch(entry?.model ?? ''));
+        const hit = deps.catalogMatch(entry?.model ?? '', profile, entry);
+        const effort = effortLabel(profile, scopedReasoning(session, profile, entry, hit), hit);
         // 本次会话上下文上限生效中（低于模型窗口）时在等级旁挂一枚档位徽标。
         const baseWindow = (entry && entry.contextWindow) || 128000;
         const capActive = session && session.ctxLimit > 0 && session.ctxLimit < baseWindow ? session.ctxLimit : 0;
@@ -281,13 +287,11 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         if (session) session.accountGroupId = gid;
         deps.saveConfig();
         if (session) deps.session.persist();
-        deps.ui.profileSelect();
         deps.ui.settingsPane();
         deps.ui.composer();
-        renderModelChip();
         deps.ui.closePicker();
         deps.notes.record(prev.profile, prev.entry, profile, entry);
-        if (deps.session.isOpen()) deps.ui.messages(true);
+        if (session && entry && Number(entry.contextWindow) < Number(prev.entry?.contextWindow)) deps.maybeAutoCompact(session);
     }
 
     /** 切换当前生效清单下的具体模型条目（模型菜单 / 设置页）。 */
@@ -307,38 +311,35 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         if (session) session.accountGroupId = gid;
         deps.saveConfig();
         if (session) deps.session.persist();
-        deps.ui.profileSelect();
         deps.ui.settingsPane();
         deps.ui.composer();
-        renderModelChip();
         deps.ui.modelList();
         deps.ui.closePicker();
         deps.notes.record(prev.profile, prev.entry, profile, entry);
-        if (deps.session.isOpen()) deps.ui.messages(true);
+        if (session && Number(entry.contextWindow) < Number(prev.entry?.contextWindow)) deps.maybeAutoCompact(session);
         deps.ui.flash('已切换模型：' + (entry.model || profile.name || '未命名'));
     }
 
     /**
      * 写入指定模型条目的思考等级（选择器行内档位条）：非 Anthropic 写 reasoningEffort；
      * Anthropic 把档位换算成思考预算。弹层内改档不关闭选择器，提示由调用方带模型名给出。
+     * 同步写 thinkingIntent（新选择优先于旧字段）：关 → 'off'，具体档位 → 'on'，自动/不设 → 'auto'，
+     * 避免导入/手改配置里残留的旧意图把用户新选的档位盖掉（decideCatalogV2Thinking intent 优先）。
      */
     function setReasoningLevelFor(profile: AISettingsProfile, entry: AISettingsModelEntry, level: string): void {
         if (!profile || !entry) return;
-        if (profile.provider !== 'anthropic') {
-            const hit = deps.catalogMatch(entry.model || '');
-            if (thinkingToggleMode(profile.provider, hit) !== 'hidden' && normalizeReasoningMode(entry.reasoningMode) === 'default') {
-                entry.thinking = level === 'on';
-            } else {
-                const mode = normalizeReasoningMode(entry.reasoningMode);
-                entry.reasoningEffort = normalizeReasoningEffortForMode(mode, level, entry.reasoningCustom);
-            }
-        } else if (level === 'off') {
-            entry.thinking = false;
-        } else {
-            entry.thinking = true;
-            entry.thinkingBudget = level === 'low' ? 1024 : (level === 'high' ? 16000 : 8000);
-            deps.clampThinkingBudget(profile, entry, 'thinking');
+        const session = deps.session.current();
+        const override = session?.reasoningOverride;
+        if (override && override.profileId === profile.id && override.modelId === entry.id) {
+            if (level === '') delete session.reasoningOverride;
+            else session.reasoningOverride = {...override, level: level === 'off' ? 'none' : level};
+            deps.session.persist();
+            renderModelChip();
+            return;
         }
+        if (!level) return;
+        Object.assign(entry, reasoningFieldsFor(profile, entry, level, deps.catalogMatch(entry.model || '', profile, entry)));
+        if (profile.provider === 'anthropic' && entry.thinking) deps.clampThinkingBudget(profile, entry, 'thinking');
         deps.saveConfig();
         deps.ui.settingsPane();
         renderModelChip();

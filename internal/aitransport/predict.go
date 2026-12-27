@@ -48,33 +48,51 @@ var predictProtectedPatchKeys = map[string]bool{
 	"temperature":           true,
 	"top_p":                 true,
 	"thinking":              true,
+	"enable_thinking":       true,
 	"reasoning":             true,
 	"reasoning_effort":      true,
 	"store":                 true,
 	"cache_control":         true,
 }
 
-// PredictConfig 把来源（或辅助任务模型）的配置收敛成预测请求的形状：思考相关字段一律清空。
+// PredictConfig 把来源（或辅助任务模型）的配置收敛成预测请求的形状：思考的「偏好」一律清空，
+// 但保留模型配置表下发的两项**能力**信息——ReasoningLevels（档位表，含 none = 允许关思考）
+// 与 ThinkingOff（配置表声明的显式关闭片段，如 DeepSeek 的 thinking.type=disabled）。
 // 预测只回一句正文（PredictMaxTokens），思考链会把预算烧光；来源是否显式启用了思考不改变
-// 这一点——主请求沿用来源的思考配置，预测请求则按模型配置表压到最低思考：
+// 这一点——主请求沿用来源的思考配置，预测请求按模型配置表尽快关掉思考：
 //   - 清字段：Anthropic 的 thinking 预算大于 512 token 会直接 400；自定义推理映射
 //     （ReasoningBody，选中档位的请求体补丁）会把思考重新开启，不能让插件/档位覆盖掉；
-//     模型配置表下发的关闭思考方言片段（ThinkingOff）同样清空，预测只按下面的档位规则落字段；
-//   - 之后 predictFinalize 按协议下发思考档位并回读校验：模型配置表的档位含 none 或未知
-//     → reasoning_effort=none / reasoning.effort=none（+ GLM/Qwen 方言关思考字段）；
-//     不含 none（如 deepseek-v4.1-flash = low/high/max）→ 最低档，不发不支持的 none；
+//   - 之后 predictFinalize 按配置表能力决定最终字段：有显式关闭片段（ThinkingOff，可关写在
+//     模型配置里）→ 只发关闭片段；档位表含 none 或未知 → reasoning_effort=none /
+//     reasoning.effort=none（+ 方言字段）；有档位但不含 none 且不可关 → 最低档；
 //     网关 4xx 点名 thinking/reasoning 时由 streamPredict 的兼容降级摘掉重发一次。
 //
-// 只改思考配置；ReasoningLevels 保留（决定用关思考还是最低档），ThinkingOff 清空（预测的关思考
-// 方言字段由 predictFinalize 按档位与模型名决定），模型、端点、工具与历史保持来源原样。
+// 只改思考偏好字段；ReasoningLevels / ThinkingOff 保留（决定用哪个关闭通道或最低档），
+// 模型、端点、工具与历史保持来源原样。v2 请求（CatalogControl 非空）保留能力投影，
+// 清掉 v1 专用的 ThinkingOff 与主轮显式关闭意图位 CatalogOffRequested（预测独立决策）。
+// 幂等；不重置已经生效的降级状态（noThinkingParam / noToolChoice），也不原地改配置或切片。
 // 调用方必须在 ValidateConfig 之前调用（否则 Anthropic 的 Thinking 预算会拿 512 的预测上限去校验）。
 func PredictConfig(cfg Config) Config {
 	cfg.Thinking = false
 	cfg.ThinkingBudget = 0
 	cfg.ReasoningEffort = ""
 	cfg.ReasoningBody = nil
-	cfg.ThinkingOff = nil
-	cfg.noThinkingParam = false
+	cfg.CatalogOffRequested = false
+	if cfg.CatalogControl != nil {
+		// v2 不再使用 v1 的关闭片段（能力由 CatalogControl 决定）。
+		cfg.ThinkingOff = nil
+		return cfg
+	}
+	// v1：走通用 effort=none 通道（档位表明确含 none）或 Responses 协议时清掉方言关闭片段：
+	// 构建阶段（aiBuildOpenAIBody 的 Thinking=false 分支）会直接合并 ThinkingOff，和 effort 通道
+	// 同时出现会打架。其余（配置表显式声明可关）保留片段，构建与 predictFinalize 都用它。
+	if ProviderOf(cfg) == ProviderResponses {
+		cfg.ThinkingOff = nil
+	} else if ProviderOf(cfg) != ProviderAnthropic {
+		if levels := normalizePredictLevels(cfg.ReasoningLevels); len(levels) > 0 && levels[0] == "none" {
+			cfg.ThinkingOff = nil
+		}
+	}
 	return cfg
 }
 
@@ -116,6 +134,33 @@ func predictEffort(cfg Config) string {
 		return "none"
 	}
 	return levels[0]
+}
+
+// predictOffFragment 返回模型配置表声明的「显式关闭思考」请求体片段（Config.ThinkingOff，
+// 由前端按目录条目的 thinkingToggle / thinkingOffParam 算出——是否允许关思考写在模型配置里）。
+// 返回 nil 表示该模型在配置表里没有显式关闭通道，交给 predictEffort 的档位规则：
+//   - Responses 协议不走这里：它关思考只有 reasoning.effort=none 一种表达（档位表由前端补 none）；
+//   - 档位表明确含 none（非 Anthropic）→ 走通用 effort=none 通道，不再叠方言片段；
+//   - 其余有片段 → 返回副本，预测优先用它（如 DeepSeek OpenAI 格式 thinking.type=disabled、
+//     Qwen enable_thinking=false）。
+func predictOffFragment(cfg Config) map[string]any {
+	if len(cfg.ThinkingOff) == 0 {
+		return nil
+	}
+	provider := ProviderOf(cfg)
+	if provider == ProviderResponses {
+		return nil
+	}
+	if provider != ProviderAnthropic {
+		if levels := normalizePredictLevels(cfg.ReasoningLevels); len(levels) > 0 && levels[0] == "none" {
+			return nil
+		}
+	}
+	out := make(map[string]any, len(cfg.ThinkingOff))
+	for key, value := range cfg.ThinkingOff {
+		out[key] = value
+	}
+	return out
 }
 
 // predictPatchIssue 返回第一个不该出现在预测请求里的插件补丁键；空串表示通过。
@@ -194,7 +239,7 @@ func predictCacheControlCount(payload map[string]any) int {
 // predictThinkingOffKeys 是预测请求用来「别思考」的字段名。字段名不是 OpenAI 规范的一部分，
 // 各家网关各认一套（见 aiThinkingDisableParam 的方言表），所以这里同时给出通用字段：
 // `reasoning_effort` 是 OpenAI 官方字段，Responses 用 `reasoning.effort`。网关不认时
-// 一起摘掉重发一次（predictRejectsThinkingOff 判定）。
+// 一起摘掉重发一次（predictRejectsThinkingAction 判定）。
 //
 // 为什么：建议只要一句正文，思考链会把小预算烧光。实测 sensenova-6.8-flash 默认思考，
 // 96/512 token 预算先被 reasoning 吃满，finish_reason=length、正文为空——5–10 秒只换来「没有建议」。
@@ -216,16 +261,8 @@ func predictThinkingOffFields(provider ProviderKind, model string) map[string]an
 	return fields
 }
 
-// predictRejectsThinkingOff：4xx 错误体点名 thinking / reasoning，说明网关不认识我们下发的
-// 关思考字段。命中后由调用方置位 cfg.noThinkingParam 摘掉这些字段重发一次（兼容降级，
-// 不消耗 429/5xx 的重试预算）。
-func predictRejectsThinkingOff(code int, body []byte) bool {
-	if code != http.StatusBadRequest && code != http.StatusUnprocessableEntity {
-		return false
-	}
-	text := strings.ToLower(aiStatusErrorBodyText(code, body))
-	return strings.Contains(text, "thinking") || strings.Contains(text, "reasoning")
-}
+// 预测请求的关思考字段拒绝判定见 predict_control.go 的 predictRejectsThinkingAction：
+// 只在本次确实发了动作（非 omit）且 4xx 明确点名相应字段时触发兼容降级。
 
 // predictRejectsToolChoice：4xx 错误体点名 tool_choice，说明网关不接受我们强行下发的
 // `tool_choice: none`。实测某 OpenAI 兼容网关只支持 `"auto"`：
@@ -241,7 +278,13 @@ func predictRejectsToolChoice(code int, body []byte) bool {
 
 // predictFinalize 在 ExtraBody 补丁之后、序列化之前落下预测约束，并回读校验。
 // 顺序不能反：先打补丁再落约束，补丁就无法覆盖工具开关、输出预算与缓存策略。
+// 思考动作在这里只算一次（v1 走 predictOffFragment / predictEffort，v2 走能力投影决策表），
+// 落字段与回读校验共用同一个动作；非法投影直接拒绝构造，不回退 v1 猜测。
 func predictFinalize(payload map[string]any, provider ProviderKind, tools []ToolDef, patch map[string]any, cfg Config) error {
+	action, err := predictThinkingAction(cfg, provider)
+	if err != nil {
+		return err
+	}
 	if issue := predictPatchIssue(patch); issue != "" {
 		return fmt.Errorf("插件补丁改写了预测不可变字段：%s", issue)
 	}
@@ -272,37 +315,12 @@ func predictFinalize(payload map[string]any, provider ProviderKind, tools []Tool
 		payload["max_tokens"] = PredictMaxTokens
 	}
 	payload["stream"] = true
-	// 思考档位放在最后落定：插件补丁若试图改写它们，predictPatchIssue 已直接拒绝整次预测。
-	// 模型配置表（Config.ReasoningLevels）含 none 或未知 → 关思考（predictThinkingOffFields）；
-	// 有档位但不含 none → 最低档（predictEffort）。不能一律发 none：不支持的档位会被 400，
-	// 降级摘字段后模型回到服务端默认思考，512 预算会被思考链吃光。
-	if !cfg.noThinkingParam {
-		switch provider {
-		case ProviderAnthropic:
-			// Anthropic 不显式下发 thinking 即关思考；PredictConfig 已清 Thinking/ThinkingBudget，
-			// 这里再兜底删一次，防止任何前置来源重新带入。
-			delete(payload, "thinking")
-		default:
-			effort := predictEffort(cfg)
-			if effort == "none" {
-				for key, value := range predictThinkingOffFields(provider, cfg.Model) {
-					payload[key] = value
-				}
-			} else {
-				// 按最低档开思考：构建时（Thinking=false）按模型名下发的关思考方言参数必须摘掉，
-				// 否则两者打架（如 GLM-5.3 配置表档位 low/high/max，但名字命中了 thinking.type）。
-				if key, _ := aiThinkingDisableParam(cfg.Model); key != "" {
-					delete(payload, key)
-				}
-				if provider == ProviderResponses {
-					payload["reasoning"] = map[string]any{"effort": effort}
-				} else {
-					payload["reasoning_effort"] = effort
-				}
-			}
-		}
-	}
-	return validatePredictPayload(payload, provider, tools, cfg)
+	// 思考参数放在最后落定：先在顶层清掉 thinking / enable_thinking / reasoning_effort / reasoning
+	// 四键（构建期下发的方言猜测、补丁残留一并清掉），再仅按选定动作写一次。
+	// omit 四键全缺；disable / effort 四键投影精确等于动作预期（validatePredictPayload 回读比对）。
+	// v1 优先级不变（ThinkingOff 显式关闭片段优先于档位规则）；v2 由能力投影决策表决定。
+	writeThinkingAction(payload, action)
+	return validatePredictPayload(payload, provider, tools, cfg, action)
 }
 
 // predictBudget 取输出预算：直接构造的 map 里是 int，JSON 往返后是 float64。
@@ -319,23 +337,22 @@ func predictBudget(value any) (int, bool) {
 }
 
 // validatePredictPayload 回读最终请求体：任何一项不符就不发（宁可没有建议）。
-func validatePredictPayload(payload map[string]any, provider ProviderKind, tools []ToolDef, cfg Config) error {
+// action 是构造阶段算出的思考动作（与落字段共用），这里独立比对实际四键投影。
+// 不递归改历史消息或工具 Schema：只检查顶层字段与协议位置的缓存断点。
+func validatePredictPayload(payload map[string]any, provider ProviderKind, tools []ToolDef, cfg Config, action thinkingAction) error {
 	if stream, ok := payload["stream"].(bool); !ok || !stream {
 		return errors.New("预测请求必须流式")
 	}
-	// 思考档位必须真的在请求体里（补丁或后续步骤把它覆盖/删掉就会命中这里）。
+	if err := validateThinkingProjection(payload, action); err != nil {
+		return err
+	}
 	if provider == ProviderAnthropic {
-		if _, has := payload["thinking"]; has {
-			return errors.New("预测请求不得开启思考（Anthropic thinking）")
-		}
-	} else if !cfg.noThinkingParam {
-		effort := predictEffort(cfg)
-		if provider == ProviderResponses {
-			if reasoning, ok := payload["reasoning"].(map[string]any); !ok || reasoning["effort"] != effort {
-				return fmt.Errorf("预测请求思考档位必须为 %s（reasoning.effort）", effort)
+		// Messages 只允许明确声明的 disabled：禁止 enabled / adaptive / 预算字段。
+		if raw, has := payload["thinking"]; has {
+			block, ok := raw.(map[string]any)
+			if !ok || len(block) != 1 || block["type"] != "disabled" {
+				return errors.New("预测请求的 Anthropic thinking 只允许明确的 disabled")
 			}
-		} else if payload["reasoning_effort"] != effort {
-			return fmt.Errorf("预测请求思考档位必须为 %s（reasoning_effort）", effort)
 		}
 	}
 	limitKey := "max_tokens"
@@ -393,6 +410,9 @@ type predictCapabilities struct {
 	noToolChoice bool
 }
 
+// predictCapsLimit 是兼容记忆的容量上限：键里带策略签名后会有多份，避免无限增长。
+const predictCapsLimit = 256
+
 func (t *Transport) predictCapsOf(key string) predictCapabilities {
 	if value, ok := t.predictCaps.Load(key); ok {
 		if caps, ok := value.(predictCapabilities); ok {
@@ -402,8 +422,49 @@ func (t *Transport) predictCapsOf(key string) predictCapabilities {
 	return predictCapabilities{}
 }
 
+// rememberPredictCaps 写入/合并兼容记忆：降级标记只从 false 变 true，合并写入保证
+// 在途旧请求回写不会把已学到的降级标记清掉；容量超限时淘汰一个已有键。
 func (t *Transport) rememberPredictCaps(key string, caps predictCapabilities) {
+	if existing, ok := t.predictCaps.Load(key); ok {
+		if old, ok := existing.(predictCapabilities); ok {
+			caps.noThinking = caps.noThinking || old.noThinking
+			caps.noToolChoice = caps.noToolChoice || old.noToolChoice
+		}
+	} else {
+		count := 0
+		victim := ""
+		t.predictCaps.Range(func(rawKey, _ any) bool {
+			count++
+			if victim == "" {
+				if ks, ok := rawKey.(string); ok && ks != key {
+					victim = ks
+				}
+			}
+			return count <= predictCapsLimit
+		})
+		if count > predictCapsLimit && victim != "" {
+			t.predictCaps.Delete(victim)
+		}
+	}
 	t.predictCaps.Store(key, caps)
+}
+
+// predictCapKey 是预测兼容缓存的键：在限流键（rateKey，保持不变）之外再加协议、目录版本、
+// revision、实际动作与参数值，避免旧策略的 400 污染新策略；降级状态本身不参与键，
+// 保证同一策略下一条请求能命中上次学到的降级形状。
+func predictCapKey(cfg Config) string {
+	fresh := cfg
+	fresh.noThinkingParam = false
+	fresh.noToolChoice = false
+	policy := "v1"
+	if fresh.CatalogControl != nil {
+		policy = fmt.Sprintf("v%d/r%d/%s", fresh.CatalogControl.Version, fresh.CatalogControl.Revision, ProviderName(fresh))
+	}
+	actionSig := "invalid"
+	if action, err := predictThinkingAction(fresh, ProviderOf(fresh)); err == nil {
+		actionSig = action.signature()
+	}
+	return rateKey(cfg) + "|" + ProviderName(cfg) + "|" + policy + "|" + actionSig
 }
 
 // streamPredict 执行一次预测发送。调用方负责总期限（PredictTimeout）与事件落点。
@@ -414,14 +475,19 @@ func (t *Transport) streamPredict(ctx context.Context, cancel context.CancelCaus
 	// 思考链会把小预算烧光（实测 sensenova-6.8-flash 默认思考 → finish_reason=length、
 	// 正文为空）。方言由 predictThinkingOffFields 给出；网关不认时下面摘掉重发一次。
 	cfg.noStreamUsage = true
-	// 同一端点/model 已经撞过 400 的约束直接按降级形状发（省掉每条建议一次白撞）。
-	capKey := rateKey(cfg)
+	// 同一端点/model + 同一策略已经撞过 400 的约束直接按降级形状发（省掉每条建议一次白撞）。
+	// 键含协议、目录版本/revision、动作与参数值：旧策略的降级不污染新策略；普通请求不读这张表。
+	capKey := predictCapKey(cfg)
 	caps := t.predictCapsOf(capKey)
 	if caps.noThinking {
 		cfg.noThinkingParam = true
 	}
 	if caps.noToolChoice {
 		cfg.noToolChoice = true
+	}
+	action, err := predictThinkingAction(cfg, ProviderOf(cfg))
+	if err != nil {
+		return err
 	}
 	req, err := t.buildChatRequest(ctx, cfg, messages, tools)
 	if err != nil {
@@ -441,12 +507,15 @@ func (t *Transport) streamPredict(ctx context.Context, cancel context.CancelCaus
 	defer aiRateLimiter.releasePredict(rateKey(cfg))
 
 	// 兼容降级（不是重试）：网关不认某个约束字段时摘掉它重发，各最多一次——
-	//  ① 关思考字段（reasoning_effort / reasoning / thinking …）
+	//  ① 思考动作（仅本次确实发了动作且 4xx 明确点名相应字段；omit 不再触发）
 	//  ② tool_choice（实测某网关只接受 "auto"，`none` 直接 400）
-	// 用的是「兼容降级」而不是 429/5xx 的重试预算；两条都试过仍失败才如实报错
-	// （预测失败只影响这条建议，主对话与用户输入都不受影响）。
+	// 用的是「兼容降级」而不是 429/5xx 的重试预算；任意顺序总计最多 3 次 HTTP，
+	// 两条都试过仍失败才如实报错（预测失败只影响这条建议，主对话与用户输入都不受影响）。
 	var resp *http.Response
-	for {
+	for attempt := 0; ; attempt++ {
+		if attempt >= 3 {
+			return errors.New("预测请求兼容降级次数超限")
+		}
 		resp, err = client.Do(req)
 		if err != nil {
 			return err
@@ -458,7 +527,7 @@ func (t *Transport) streamPredict(ctx context.Context, cancel context.CancelCaus
 		resp.Body.Close()
 		detail := aiStatusErrorBodyText(resp.StatusCode, body)
 		switch {
-		case !cfg.noThinkingParam && predictRejectsThinkingOff(resp.StatusCode, body):
+		case !cfg.noThinkingParam && predictRejectsThinkingAction(resp.StatusCode, body, action):
 			cfg.noThinkingParam = true
 			caps.noThinking = true
 			t.rememberPredictCaps(capKey, caps)
@@ -470,6 +539,9 @@ func (t *Transport) streamPredict(ctx context.Context, cancel context.CancelCaus
 			t.logf("warn", "预测请求：网关不接受 tool_choice=none，已去掉该字段后重发一次：%s", detail)
 		default:
 			return errors.New(detail)
+		}
+		if action, err = predictThinkingAction(cfg, ProviderOf(cfg)); err != nil {
+			return err
 		}
 		req, err = t.buildChatRequest(ctx, cfg, messages, tools)
 		if err != nil {
