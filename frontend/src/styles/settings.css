@@ -786,6 +786,7 @@
 .ai-agent-done { background: color-mix(in srgb, var(--green) 16%, transparent); color: var(--green); }
 .ai-agent-error { background: color-mix(in srgb, var(--red) 16%, transparent); color: var(--red); }
 .ai-agent-stopped { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
+.ai-agent-interrupted { background: color-mix(in srgb, var(--orange) 16%, transparent); color: var(--orange); }
 /* 收件箱有待处理消息 / 等待主代理回答：橙色提醒，与 running 的蓝并列出现 */
 .ai-agent-waiting { background: color-mix(in srgb, var(--orange) 18%, transparent); color: var(--orange); }
 /* 命令沙箱档位胶囊（只读 / 可写 / 完全）：描边形态（inset 阴影不占布局高度），
@@ -811,6 +812,8 @@
 /* 后台浏览器行（kind=terms 的第一行）：行本身是 div（「打开」主按钮 + 行尾「停止」按钮
    不能互相嵌套），布局沿用 .ai-chips-row。读取中图标用强调色，空闲回到中性色。 */
 .ai-chips-browser-row { cursor: default; }
+/* 待处理提问行：主按钮回到底部提问卡 / 跳回原消息，行尾按钮关掉问题 */
+.ai-pending-ask-row { cursor: default; }
 .ai-chips-stop {
     flex: none;
     display: grid;
@@ -984,48 +987,41 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 8px;
-    border-bottom: 1px solid var(--border);
-    background: var(--panel);
+    gap: var(--sp-2);
+    padding: var(--sp-4) var(--sp-5);
+    border-bottom: 1px solid var(--ai-card-line);
 }
-.ai-agent-view-name {
-    min-width: 0;
-    flex: 0 1 auto;
-    font-size: var(--fs-12);
-    font-weight: 600;
-    color: var(--text);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+.ai-agent-view-info { flex: 1; min-width: 0; }
+.ai-agent-view-title, .ai-agent-view-context {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    line-height: 1.5;
 }
-.ai-agent-view-meta { margin-left: auto; color: var(--muted); font-size: var(--fs-11); font-variant-numeric: tabular-nums; flex: none; }
-/* 详情头部标题组：名字 + 父级面包屑 + 嵌套层级徽标 */
-.ai-agent-view-title { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; }
-.ai-agent-view-parent {
-    flex: none;
-    max-width: 180px;
-    padding: 1px 6px;
-    border-radius: var(--r-xs);
-    background: var(--hover);
+.ai-agent-view-context {
+    margin-top: var(--sp-1);
     color: var(--muted);
-    font-size: var(--fs-11);
+    font-size: var(--fs-12);
+    white-space: nowrap;
+}
+.ai-agent-view-context:empty { display: none; }
+.ai-agent-view-name, .ai-agent-view-parent, .ai-agent-view-meta {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.ai-agent-view-parent::before { content: '↳ '; opacity: .7; }
-.ai-agent-view-depth {
-    flex: none;
-    padding: 0 5px;
-    height: 15px;
-    line-height: 15px;
-    border-radius: var(--r-sm);
-    background: color-mix(in srgb, var(--accent) 18%, transparent);
-    color: var(--accent);
-    font-size: var(--fs-11);
-    font-weight: 600;
+.ai-agent-view-name { font-size: var(--fs-14); font-weight: 600; color: var(--text-heading); }
+.ai-agent-view-parent { max-width: 45%; }
+.ai-agent-view-depth { flex: none; }
+.ai-agent-view-meta { flex-shrink: .25; max-width: 72%; font-variant-numeric: tabular-nums; }
+.ai-agent-view-context > :not(:first-child) {
+    padding-left: var(--sp-4);
+    border-left: 1px solid var(--border);
 }
+.ai-agent-view-head .ai-icon-btn { width: var(--ctl-h-md); height: var(--ctl-h-md); }
+.ai-agent-view-head .ai-agv-stop { color: var(--red); background: color-mix(in srgb, currentColor 9%, transparent); }
+.ai-agent-view-head .ai-agv-stop:hover { background: color-mix(in srgb, currentColor 17%, transparent); }
 .ai-agent-view-body {
     flex: 1;
     min-height: 0;
@@ -1039,6 +1035,8 @@
        scrollTop，绕过判定——用户正在读历史时滚动条被顶走（新消息一来就回顶部）。 */
     overflow-anchor: none;
 }
+/* 视图只在正文容器滚动，带 overflow 的思考卡也不能被 flex 压扁。 */
+.ai-agent-view-body > * { flex: none; min-width: 0; }
 .ai-agv-user {
     padding: 7px 9px;
     border: 1px solid var(--border);
@@ -1170,16 +1168,17 @@
 .ai-agv-resume.hidden { display: none; }
 .ai-agv-composer.disabled { background: var(--panel); }
 
-/* 子代理详情标签页（内容区）：外壳只负责铺满，正文沿用上面 .ai-agv-* 的排版。
-   内容区比面板宽得多，正文字号略微上调，避免一屏小字。 */
+/* 子代理标签页随编辑分组的宽度收放。头部、消息和输入区共用一条阅读列。 */
 .agentview-pane { padding: 0; }
 .jsoneditor-pane.active.agentview-pane { display: flex; flex-direction: column; }
 .agentview-root {
+    container-type: inline-size;
+    --agv-gutter: max(clamp(var(--sp-5), 3%, var(--sp-8)), (100% - 820px) / 2);
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
-    background: var(--bg);
+    background: var(--chat-bg);
 }
 .agentview-root.empty {
     padding: 18px;
@@ -1187,17 +1186,81 @@
     font-size: var(--fs-12);
     line-height: 1.7;
 }
-.agentview-root .ai-agent-view-body { padding: 12px 16px; gap: 12px; }
-.agentview-root .ai-agv-msg { font-size: var(--fs-13); line-height: 1.7; }
-.agentview-root .ai-agv-user { font-size: var(--fs-13); line-height: 1.7; }
-.agentview-root .ai-agv-tool-head { gap: 7px; }
-.agentview-root .ai-agv-tool-verb,
-.agentview-root .ai-agv-tool-name { font-size: var(--fs-11); }
-/* 展开后限高，配合默认折叠避免长转录把一屏占满（完整输出在父会话工具卡里） */
-.agentview-root .ai-agv-tool pre { max-height: 200px; }
-/* 思考链折叠卡：复用全局 .ai-think，标签页里字号与正文对齐 */
-.agentview-root .ai-agv-think { margin: 0; }
-.agentview-root .ai-agv-think .ai-think-body.ai-md { font-size: var(--fs-12); }
+.agentview-root .ai-agent-view-head { padding: var(--sp-5) var(--agv-gutter); }
+.agentview-root .ai-agent-view-name { font-size: var(--fs-15); }
+.agentview-root .ai-agent-view-body { padding: var(--sp-7) var(--agv-gutter); }
+.agentview-root :is(.ai-agv-msg, .ai-agv-user) { font-size: var(--fs-14); line-height: 1.72; }
+.agentview-root .ai-agv-user {
+    align-self: flex-end;
+    max-width: 90%;
+    padding: var(--sp-4) var(--sp-5);
+    border-radius: var(--r-lg);
+    border-color: var(--ai-bubble-line);
+    background: var(--ai-bubble-bg);
+    color: var(--ai-bubble-fg);
+}
+.agentview-root .ai-agent-view-body > .ai-agv-user { margin-block: var(--sp-1) var(--sp-5); }
+.agentview-root .ai-agent-view-body > .ai-agv-msg { margin-block: var(--sp-4); }
+.agentview-root :is(.ai-agv-tool, .ai-agv-think) {
+    margin: 0;
+    padding: 0;
+    gap: 0;
+    border-radius: var(--r-md);
+    background: var(--ai-card-bg);
+}
+.agentview-root .ai-agv-tool:not(.error) { border-color: var(--ai-card-line); }
+.agentview-root :is(.ai-agv-tool-head, .ai-think-head) {
+    min-height: var(--ctl-h-lg);
+    gap: var(--sp-4);
+    padding: var(--sp-3) var(--sp-5);
+    font-size: var(--fs-12);
+    border-radius: inherit;
+}
+.agentview-root .ai-agv-tool-head:hover { background: var(--hover); }
+.agentview-root :is(.ai-agv-tool-verb, .ai-agv-tool-name) { font-size: var(--fs-12); }
+.agentview-root .ai-agv-tool.error :is(.ai-agv-tool-icon, .ai-agv-tool-verb) { color: var(--red); }
+.agentview-root .ai-agv-tool pre {
+    max-height: 200px;
+    padding: var(--sp-4) var(--sp-5);
+    background: var(--bg);
+    border-radius: var(--r-sm);
+    font: var(--fs-12)/1.6 var(--editor-font-family, var(--font-mono));
+}
+.agentview-root .ai-agv-composer {
+    margin: var(--sp-4) var(--agv-gutter) var(--sp-6);
+    padding: var(--sp-4);
+    background: var(--ai-composer-bg);
+    border: 1px solid var(--ai-composer-line);
+    border-radius: var(--r-lg);
+    box-shadow: var(--ai-composer-shadow);
+}
+.agentview-root .ai-agv-composer:focus-within { border-color: var(--ai-composer-focus-line); }
+.agentview-root .ai-agv-input {
+    min-height: var(--ctl-h-lg);
+    field-sizing: content;
+    padding: var(--sp-3) var(--sp-2);
+    font-size: var(--fs-13);
+    line-height: var(--ctl-h-xs);
+    border: 0;
+    outline: none;
+    background: transparent;
+}
+.agentview-root :is(.ai-agv-send, .ai-agv-resume) {
+    min-height: var(--ctl-h-lg);
+    padding-inline: var(--sp-5);
+    font-size: var(--fs-13);
+    border-radius: var(--r-md);
+}
+.agentview-root .ai-agv-send:enabled:hover { filter: brightness(1.08); }
+.agentview-root .ai-agv-composer.disabled { box-shadow: none; background: var(--panel); }
+.agentview-root .ai-agv-input:disabled { opacity: 1; }
+@container (max-width: 480px) {
+    .agentview-root .ai-agent-view-head { padding-block: var(--sp-4); }
+    .agentview-root .ai-agent-view-context { font-size: var(--fs-11); gap: var(--sp-2); }
+    .agentview-root .ai-agent-view-context > :not(:first-child) { padding-left: var(--sp-2); }
+    .agentview-root .ai-agv-user { max-width: 100%; }
+    .agentview-root .ai-agv-composer { margin-bottom: var(--sp-4); }
+}
 
 /* 命名标签会话管理对话框：标准 .dialog 外壳 + 可拖动头部 + 会话列表。
    外壳继承 .dialog；头部 .dialog-head 命中 createDialogDrag；这里只写尺寸与列表增量。 */
@@ -1465,6 +1528,8 @@ button.agentteam-card:hover { border-color: var(--accent-weak); background: var(
 
 /* 支线对话标签页（内容区）：标题条 + 消息区。消息排版沿用 .ai-messages / .ai-msg
    全局类，这里只补外壳、滚动与标题条；内容区比面板宽，左右留白略放大。 */
+.ai-side-group { display:flex; gap:4px; align-items:center; padding-block:2px; color:var(--muted); font-size:var(--fs-12); }
+.ai-side-group button:last-child:not(:first-child) { margin-left:auto; }
 .sidechat-pane { padding: 0; }
 .jsoneditor-pane.active.sidechat-pane { display: flex; flex-direction: column; }
 .sidechat-root {
@@ -1491,6 +1556,20 @@ button.agentteam-card:hover { border-color: var(--accent-weak); background: var(
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+.sidechat-source-box { display:none; }
+.sidechat-source-open .sidechat-source-box:not(:empty) {
+    display:block;
+    flex:none;
+    max-height:28%;
+    overflow:auto;
+    padding:10px 16px;
+    border-bottom:1px solid var(--border);
+    white-space:pre-wrap;
+    overflow-wrap:anywhere;
+    user-select:text;
+    color:var(--muted);
+    font-size:var(--fs-12);
 }
 .sidechat-body { padding: 0 16px; }
 .sidechat-body.empty {
@@ -1564,6 +1643,7 @@ button.agentteam-card:hover { border-color: var(--accent-weak); background: var(
 .sidechat-banner-btn:hover { background: var(--hover); }
 
 /* 输入行：Enter 发送 / Shift+Enter 换行；流式中换成「停止」 */
+.sidechat-root .ai-composer-bottom { flex-wrap: wrap; }
 .sidechat-composer {
     flex: none;
     display: flex;
@@ -1603,6 +1683,7 @@ button.agentteam-card:hover { border-color: var(--accent-weak); background: var(
 .sidechat-hint { flex: none; font-size: var(--fs-11); color: var(--faint); }
 /* slash 弹层锚定在输入行上方：root 是唯一有 relative 的祖先 */
 .sidechat-root { position: relative; }
+.sidechat-toolbar select { font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--border); border-radius:var(--r-sm); padding:3px 6px; max-width:min(240px, 100%); }
 .sidechat-toolbar { display:flex; flex-wrap:wrap; gap:6px; padding:4px 16px 8px; }
 .sidechat-toolbar[hidden], .sidechat-toolbar button[hidden] { display:none; }
 .sidechat-has-source:not(.sidechat-source-open) .sidechat-source-message { display:none; }
@@ -2578,7 +2659,6 @@ body.settings-window .settings-local-hint { display:block; color:var(--muted); m
 .td-detail-value { flex: 1 1 auto; min-width: 0; margin: 0; font-size: var(--fs-12); color: var(--text); white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
 .td-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 
-/* 设置 → 截图：热键与文字识别两行是「回显 + 跳转」，回显的组合键与「来源/工具」是原样字符串，用等宽字体。 */
-.capture-hotkey-accel,
-.capture-ocr-name { margin-right: var(--sp-2); font-family: var(--font-mono); font-size: var(--fs-12); color: var(--text); white-space: nowrap; }
+/* 设置 → 截图：热键行是「回显 + 跳转」，回显的组合键是原样字符串，用等宽字体（文字识别行走下拉，外观归公共控件底子）。 */
+.capture-hotkey-accel { margin-right: var(--sp-2); font-family: var(--font-mono); font-size: var(--fs-12); color: var(--text); white-space: nowrap; }
 #capture-save-dir-host .fc-path { width: min(420px, 56vw); }

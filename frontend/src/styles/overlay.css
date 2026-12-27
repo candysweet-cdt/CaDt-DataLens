@@ -1079,12 +1079,12 @@
 .us-title { font-size: var(--fs-14); font-weight: 600; color: var(--text); }
 .us-sub { font-size: var(--fs-11); color: var(--muted); margin-top: 3px; line-height: 1.5; }
 .us-refresh { flex: none; }
-/* 指标卡固定 5 个：窄了 3 个一行（末行 2 个各撑一半），宽了 5 个一行。
-   不用 auto-fill——它会在中间宽度产出 4+1 的参差；容器查询实测会破坏 .us-root 的宽度，改按视口。 */
+/* 指标卡固定 6 个：窄了 3 个一行（两行各 3 个），宽了 6 个一行。
+   不用 auto-fill——它会在中间宽度产出 4+2 / 5+1 的参差；容器查询实测会破坏 .us-root 的宽度，改按视口。 */
 .us-metrics { display: flex; flex-wrap: wrap; gap: 10px; }
 .us-metric { flex: 1 1 calc(33.333% - 7px); background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 12px; min-width: 0; }
 @media (min-width: 1400px) {
-    .us-metric { flex-basis: calc(16.666% - 7px); }
+    .us-metric { flex-basis: calc(16.666% - 8.34px); }
 }
 .us-metric-label { display: flex; align-items: center; gap: 5px; font-size: var(--fs-11); color: var(--muted); }
 .us-metric-value { font-size: var(--fs-20); font-weight: 600; color: var(--text); margin-top: 4px; font-variant-numeric: tabular-nums; }
