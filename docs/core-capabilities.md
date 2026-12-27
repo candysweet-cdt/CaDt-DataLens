@@ -38,6 +38,7 @@
 | 拾取载荷归一化 | `ai/chat/ai-element-attachment.ts` `normalizeElementPayload` / `elementAttachmentOf` | 页面 → 模型边界的白名单重建（字段截断、picks ≤8、本地/外部站点提示） | 把页面的 `postMessage` 对象直接塞进附件或 `<element_reference>` |
 | 活 HTML 卡片（沙箱 iframe） | `core/render/widget-live.ts` `buildLiveSrcdoc` / `stripLinkHints` / `mountLiveHtml`（CSP 与 CDN 白名单在 `core/render/visual-spec.ts` 的 `liveHtmlCsp` / `LIVE_HTML_CDN`） | 让 AI 输出的 HTML 跑脚本：源码原样进 `sandbox="allow-scripts"` 的 srcdoc iframe，CSP meta 是文档第一个元素；只在可见时挂载。`stripLinkHints` 剥掉 CSP 管不到的资源提示（`prerender` / `preconnect` / `dns-prefetch`）与 `<meta http-equiv>`，用 DOMParser 而不是正则 | 自己拼 `iframe.srcdoc`、自写 CSP meta、自挂 `message` 监听收卡片消息、用正则剥 `<link>`（会被 `<link/href=…>` 绕过）；`html` 围栏必须经 `enhanceWidgets` 进这条管线（Go 侧 `internal/runtimeguard` 是 `/wails/runtime` 的版本无关边界，2026-12-20） |
 | 卡片内主题样式 | `core/render/visual-spec.ts` `liveThemeCss` | 给不透明源的 iframe 文档注入主题：把 SHADOW_STYLE 引用到的变量按计算样式读出来（`var()` 已展开，带 `color-scheme`），`:host` 改写为 `:root` | 另抄一份色板、在 iframe 里读宿主 CSS 变量（继承不过去） |
+| 可视化卡片取图 / 滚动拼接截图 | `core/render/widget-image.ts` `widgetImageBlob` / `svgImageBlob` · `core/render/widget.ts` `widgetSvgSource` · `core/render/scroll-capture.ts` `captureScrolled` | 右键「复制为图像」的取图口径：拿得到 SVG 的卡片（静态 svg / 引擎产物 / 动态卡快照）经 `svgToDataUrl` 矢量光栅化（2 倍、长边与总像素封顶、垫当前背景色）；活 HTML 卡 / 图集 / 静态 html 卡走窗口区域截图（后端 `CaptureAppScreenshotRegion`），比可截带高的由 `captureScrolled` 滚动拼接成整图（物理像素对齐、落位留 2 行余量防吸附缺行、结束还原滚动位置；`suspend` / `resume` 用来暂停宿主里会跟滚动对着干的逻辑） | 自己 `drawImage` 拼 SVG、引入 `html2canvas` 一类的库、只截可见部分了事；跨源 iframe 的像素页面拿不到，只有后端窗口截图能截 |
 
 ## 语义相近但**不算**重复（别误合并）
 
