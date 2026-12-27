@@ -21,6 +21,7 @@ import {
 } from './decide-result.ts';
 import {hasVerdictDisagreement} from '../security/ai-local-classifier.ts';
 import {writeRuleSubject} from '../security/ai-permissions.ts';
+import {createWaitLifecycle} from './wait-lifecycle.ts';
 
 type SessionLike = any;
 type ToolMessageLike = any;
@@ -33,6 +34,9 @@ export type AIPendingApprovalEntry = {
     approval: ApprovalLike;
     /** 只存在于本机等待表，不序列化到审批记录中。 */
     evidenceCurrent?: () => boolean;
+    /** 运行期等待票据 id / 是否计入会话等待计数（不序列化）。 */
+    waitTicketId?: string;
+    waitCounted?: boolean;
 };
 
 export type AIPendingRegistryDeps = {
@@ -84,11 +88,54 @@ export type AIPendingRegistry = {
     table: () => Map<string, AIPendingApprovalEntry>;
     size: () => number;
     values: () => IterableIterator<AIPendingApprovalEntry>;
+    /** 外部等待（如环境变量填写）登记进同一票据生命周期并计入编排等待。 */
+    openExternalWait: (session: SessionLike, toolMessage: ToolMessageLike, kind: 'approval' | 'question' | 'resource' | 'input' | 'plan', reason: string) => string;
+    settleExternalWait: (ticketId: string, cancelled?: boolean) => void;
 };
 
 // ===== 待决注册表（createAIPendingRegistry：hold 挂起 / decide 裁决 / cancel 取消） =====
 export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingRegistry {
     const table = new Map<string, AIPendingApprovalEntry>();
+    const waits = createWaitLifecycle();
+    // 每会话待决审批计数：多卡重叠时只在首卡冻结编排、末卡结算后恢复。
+    const waitingBySession = new Map<string, number>();
+    const externalWaitSessions = new Map<string, SessionLike>();
+
+    function sessionKey(session: SessionLike): string {
+        return String((session && session.id) || '');
+    }
+
+    function waitKeyOf(entry: AIPendingApprovalEntry): string {
+        const withTicket = entry as AIPendingApprovalEntry & {waitTicketId?: string};
+        return withTicket.waitTicketId || '';
+    }
+
+    /** 按工具消息身份找表项：toolCallId 在不同会话可能重复，不能只按字符串键。 */
+    function findEntry(toolMessage: ToolMessageLike): {key: string; entry: AIPendingApprovalEntry} | null {
+        if (!toolMessage) return null;
+        const directKey = toolMessage.toolCallId;
+        const direct = directKey ? table.get(directKey) : undefined;
+        if (direct && direct.toolMessage === toolMessage) {
+            return {key: directKey, entry: direct};
+        }
+        for (const [key, entry] of table) {
+            if (entry.toolMessage === toolMessage) return {key, entry};
+        }
+        return null;
+    }
+
+    function notifyTurnWaiting(session: SessionLike, delta: number = 1, notify: boolean = true): void {
+        const sid = sessionKey(session);
+        if (!sid) return;
+        const prev = waitingBySession.get(sid) || 0;
+        const next = Math.max(0, prev + delta);
+        if (next === prev) return;
+        if (next === 0) waitingBySession.delete(sid);
+        else waitingBySession.set(sid, next);
+        if (notify && deps.onTurnWaiting) {
+            try { deps.onTurnWaiting(session, next > 0); } catch (e) { /* 编排未接线时忽略 */ }
+        }
+    }
 
 // ===== 记忆动作应用（applyRememberActions：总是允许授权落账） =====
     function applyRememberActions(session: SessionLike, actions: any[]): void {
@@ -113,8 +160,16 @@ export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingR
         await notifyPermissionLifecycle(
             (approval && (approval.tool || approval.actionName || (approval.action ? 'worktree:' + approval.action : ''))) || '',
             session);
+        // 钩子期间用户可能已经停止本轮：停止后的迟到审批不再登记，避免悬空卡/二次启动。
+        if (deps.toolHalted(toolMessage)) {
+            toolMessage.status = 'error';
+            toolMessage.content = '用户已停止生成，审批未登记。';
+            try { deps.persistSessions(); } catch (e) { /* 尽力落盘 */ }
+            deps.refreshToolWrap(session, toolMessage);
+            return {approved: false, cancelled: true};
+        }
         const app = desktopAppCard(approval);
-        if (app && (!app.current() || !toolMessage.toolCallId || table.has(toolMessage.toolCallId))) {
+        if (app && (!app.current() || !toolMessage.toolCallId)) {
             return {approved: false, cancelled: true};
         }
         toolMessage.approval = approval;
@@ -122,8 +177,16 @@ export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingR
         toolMessage.content = '等待用户审批…';
         deps.persistSessions();
         deps.refreshToolWrap(session, toolMessage);
-        const key = toolMessage.toolCallId || deps.newKey('approval-');
+        // 表键保持 toolCallId 兼容读取方；冲突时（跨会话同 id）改用票据唯一键，绝不覆盖旧等待。
+        const baseKey = toolMessage.toolCallId || deps.newKey('approval-');
+        const ticket = waits.open(sessionKey(session), String(toolMessage.toolCallId || ''), {
+            kind: 'approval', reason: String((approval && (approval.kind || approval.tool || approval.actionName)) || ''),
+            needsUser: true, deadline: null,
+        });
+        const key = table.has(baseKey) ? baseKey + ':' + ticket.id : baseKey;
         const entry: AIPendingApprovalEntry = {session, toolMessage, resolve: null, approval};
+        (entry as any).waitTicketId = ticket.id;
+        (entry as any).waitCounted = true;
         table.set(key, entry);
         // 先登记再刷新接管区：查找逻辑依赖表里已有条目。
         deps.updateComposerTakeover(true);
@@ -134,9 +197,8 @@ export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingR
         // 只做「可见 + 可跳转」：桌面通知带 sessionId（消息中心点击即跳），条目打未读。
         deps.markWaitingOnUser(session, approval, 'AI 待审批', notifyBody);
         // 编排 Worker 的截止时限要冻结在审批上：审批是正常等待，不是 stalled。
-        if (deps.onTurnWaiting) {
-            try { deps.onTurnWaiting(session, true); } catch (e) { /* 编排未接线时忽略 */ }
-        }
+        // 按会话计数：并发的第二张卡不重复冻结，只有最后一张结算才恢复。
+        notifyTurnWaiting(session, 1);
         return new Promise((resolve) => {
             entry.resolve = resolve as AIPendingApprovalEntry['resolve'];
         });
@@ -144,16 +206,20 @@ export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingR
 
     function decide(toolMessage: ToolMessageLike, approved: boolean, remember?: string, extra?: any): void {
         if (!toolMessage) return;
-        const key = toolMessage.toolCallId;
-        const entry = table.get(key);
-        if (!entry) return;
+        const found = findEntry(toolMessage);
+        if (!found) return;
+        const key = found.key;
+        const entry = found.entry;
         const app = desktopAppCard(entry.approval);
         if (app) {
             if (entry.toolMessage !== toolMessage || toolMessage.approval !== entry.approval) return;
             approved = !!approved && app.current() && !deps.toolHalted(toolMessage);
             remember = approved && app.canAdd && remember === 'desktop-app' ? 'desktop-app' : '';
         }
+        // 唯一结算：先摘表，重复/迟到回调自然找不到条目。
         table.delete(key);
+        const ticketId = waitKeyOf(entry);
+        if (ticketId) waits.settle(ticketId, approved ? 'settled' : 'cancelled', {approved: !!approved});
         if (entry.approval && entry.approval.kind === 'orchestration' && deps.dropOrchestrationEditor) {
             deps.dropOrchestrationEditor(key);
         }
@@ -276,8 +342,9 @@ export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingR
         }
         deps.persistApprovalMutation(entry.session, toolMessage);
         deps.refreshToolWrap(entry.session, toolMessage);
-        if (deps.onTurnWaiting && !deps.toolHalted(toolMessage)) {
-            try { deps.onTurnWaiting(entry.session, false); } catch (e) { /* 同上 */ }
+        if (ticketId && (entry as any).waitCounted) {
+            // 计数必须归还；已停止的轮次不再向编排发恢复事件（finishStream 会发 turn_failed）。
+            notifyTurnWaiting(entry.session, -1, !deps.toolHalted(toolMessage));
         }
         if (entry.resolve) {
             entry.resolve({
@@ -296,6 +363,16 @@ export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingR
     function cancel(reason?: string, sessionId?: string): void {
         for (const [key, entry] of table) {
             if (sessionId && !(entry.session && entry.session.id === sessionId)) continue;
+            const tid = waitKeyOf(entry);
+            if (tid) waits.settle(tid, 'cancelled', {approved: false, cancelled: true});
+            // 停止路径不在这里发回合恢复（随后 finishStream 发 turn_failed）；
+            // 但计数必须归还，否则同会话后续审批会被旧卡占着。
+            if ((entry as any).waitCounted) {
+                const sid = sessionKey(entry.session);
+                const cur = waitingBySession.get(sid) || 0;
+                if (cur <= 1) waitingBySession.delete(sid);
+                else waitingBySession.set(sid, cur - 1);
+            }
             entry.approval.state = 'cancelled';
             entry.toolMessage.status = 'done';
             entry.toolMessage.content = reason || '审批已取消';
@@ -323,7 +400,42 @@ export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingR
         hold,
         decide,
         cancel,
-        register: (key, entry) => { table.set(key, entry); },
+        register: (key, entry) => {
+            const existing = table.get(key);
+            let finalKey = key;
+            if (!waitKeyOf(entry)) {
+                const ticket = waits.open(sessionKey(entry.session), String((entry.toolMessage && entry.toolMessage.toolCallId) || key), {
+                    kind: 'approval', reason: String((entry.approval && entry.approval.kind) || 'approval'), needsUser: true, deadline: null,
+                });
+                (entry as any).waitTicketId = ticket.id;
+                (entry as any).waitCounted = true;
+                // 跨会话同 toolCallId：不覆盖旧等待，改用票据唯一键；decide/cancel 按对象身份查找。
+                if (existing && existing !== entry && existing.toolMessage !== entry.toolMessage) finalKey = key + ':' + ticket.id;
+                table.set(finalKey, entry);
+                notifyTurnWaiting(entry.session, 1);
+                return;
+            }
+            if (existing && existing !== entry && existing.toolMessage !== entry.toolMessage) {
+                finalKey = key + ':' + waitKeyOf(entry);
+            }
+            table.set(finalKey, entry);
+        },
+        openExternalWait: (session, toolMessage, kind, reason) => {
+            const ticket = waits.open(sessionKey(session), String(toolMessage && toolMessage.toolCallId || ''), {
+                kind, reason, needsUser: true, deadline: null,
+            });
+            externalWaitSessions.set(ticket.id, session);
+            notifyTurnWaiting(session, 1);
+            return ticket.id;
+        },
+        settleExternalWait: (ticketId, cancelled = false) => {
+            const ticket = waits.get(ticketId);
+            if (!ticket || ticket.state !== 'pending') return;
+            waits.settle(ticketId, cancelled ? 'cancelled' : 'settled', {approved: !cancelled, cancelled});
+            const session = externalWaitSessions.get(ticketId);
+            externalWaitSessions.delete(ticketId);
+            if (session) notifyTurnWaiting(session, -1);
+        },
         get: (key) => table.get(key),
         table: () => table,
         size: () => table.size,

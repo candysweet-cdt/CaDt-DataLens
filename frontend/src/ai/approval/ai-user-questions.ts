@@ -13,7 +13,7 @@
 // 谁渲染卡片、谁持有在途请求、卡片在哪个视图。
 //
 // 非阻塞提问（ask_user_async）也在这里落 AI 域语义：登记问题卡后立即返回、回答 / 拒答 / 撤回时写消息，
-// 回答经 chat/ai-ask-steer.ts 投递成一条新的 user 消息（回合进行中插话，空闲开新一轮）。
+// 回答经 chat/ai-ask-steer.ts 以应用消息插队投递（会话信箱 urgent：忙则在下一个轮边界注入，空闲开新一轮）。
 
 import {aiClampInt, aiNowId} from '../core/ai-constants.ts';
 import {parseAskQuestions} from '../chat/ai-message-normalize.ts';
@@ -42,7 +42,7 @@ function asyncRecordId(sessionId: any, key: any): string {
 /** 非阻塞提问登记即返回给模型的文案：它拿到的是「已送达」，不是答案。 */
 function asyncAcceptedText(ask: any): string {
     return '已把 ' + ask.questions.length + ' 个问题发给用户，本轮不等待：继续手头的工作。' +
-        '回答会作为新的用户消息到达（你还在工作时是插话，否则开新一轮）；用户也可能选择不回答。' +
+        '回答会作为应用消息插队送达（你还在工作时在下一个工具边界注入，否则开新一轮）；用户也可能选择不回答。' +
         (ask.askId
             ? '不需要回答了就用 ask_user_async({action:"cancel", id:"' + ask.askId + '"}) 撤回。'
             : '不需要回答了就用 ask_user_async({action:"cancel"}) 撤回。');
@@ -51,7 +51,7 @@ function asyncAcceptedText(ask: any): string {
 /** 回答投递后的状态条文案（与 composer 插话的几句同口径）。 */
 function asyncDeliveredText(lane: any): string {
     return ({
-        steer: '回答已插话：将在下一个工具边界生效',
+        steer: '回答已插队：将在下一个工具边界生效',
         'queue-now': '回答已发送',
         'queue-on-finish': '当前轮正在收尾，回答将在收尾后发送',
         'queue-later': '正在压缩上下文，回答已排队',
@@ -88,8 +88,8 @@ export type AIUserQuestionsDeps = {
     stopStream: (stream: any) => any;
     /** 每秒倒计时刷新（DOM 归宿主，服务只发 tick）。 */
     updateCountdown: (entry: AIAskEntryView) => any;
-    /** 非阻塞提问的回答投递口（chat/ai-ask-steer.ts）：回合进行中插话，空闲即开新一轮。 */
-    deliverAsyncAnswer: (session: any, text: string, opts?: {liveOnly?: boolean}) => any;
+    /** 非阻塞提问的回答投递口（chat/ai-ask-steer.ts）：应用消息 · 插队首，回合进行中在下一轮边界注入，空闲即开新一轮。 */
+    deliverAsyncAnswer: (session: any, text: string, opts?: {liveOnly?: boolean; declined?: boolean}) => any;
     /** 支线标签页宿主刷新：异步卡在支线里开合后要重画那边的接管区。 */
     refreshSide: (sessionId: any) => any;
     flash: (text: string, error?: boolean) => any;
@@ -119,6 +119,13 @@ export type AIUserQuestions = {
     cancelAsync: (input: any, ctx: any) => Promise<string>;
     /** 对话区卡片点「回答」：让这条待答提问回到接管区（记录不在时按消息重建）。 */
     openAsyncAsk: (toolMessage: any, session: any) => void;
+    /**
+     * 进入会话时调用：把最新一批待答的非阻塞提问弹回接管区，点过 × 收起的也算。
+     * 返回是否真的弹了一张（没有待答提问时什么都不做）。
+     */
+    openLatestAsyncAsk: (session: any) => boolean;
+    /** 头部「待处理」弹层：关掉问题（不再待处理，落为已关闭；回合进行中顺带告知模型不回答）。 */
+    dismissAsync: (toolMessage: any, session: any) => void;
     /** 异步卡右上角「×」：让出接管区，问题仍待答。 */
     closeAsync: (entry: any) => void;
 };
@@ -135,7 +142,7 @@ function resolveTimeout(
     input: any,
 ): {timeoutSec: number; timeoutAction: string; custom: boolean} {
     const rawSec = input ? input.timeoutSec : undefined;
-    const hasOwnSec = rawSec !== undefined && rawSec !== null && String(rawSec).trim() !== '';
+    const hasOwnSec = rawSec !== -1 && rawSec !== undefined && rawSec !== null && String(rawSec).trim() !== '';
     const timeoutSec = hasOwnSec
         ? aiClampInt(rawSec, 0, 3600, settings.timeoutSec)
         : aiClampInt(settings.timeoutSec, 0, 3600, 300);
@@ -143,7 +150,7 @@ function resolveTimeout(
     const timeoutAction = ASK_TIMEOUT_ACTIONS.includes(rawAction)
         ? rawAction
         : (ASK_TIMEOUT_ACTIONS.includes(settings.timeoutAction) ? settings.timeoutAction : 'recommended');
-    return {timeoutSec, timeoutAction, custom: hasOwnSec || !!rawAction};
+    return {timeoutSec, timeoutAction, custom: hasOwnSec || (!!rawAction && rawAction !== 'default')};
 }
 
 /** 结算 → 交还工具的结果字符串（唯一来源；旧的 settleAsk 分支文案原样搬来）。 */
@@ -288,7 +295,7 @@ export function createAIUserQuestions(deps: AIUserQuestionsDeps): AIUserQuestion
 
     // ── 非阻塞提问（ask_user_async）──
     // 状态真源是 toolMessage.ask（持久化）；窗口服务只留「哪张卡开着 + 草稿」。
-    // 与阻塞提问的三点差别：不定时、不随停止回合结算、回答不走工具结果而是一条新的 user 消息。
+    // 与阻塞提问的三点差别：不定时、不随停止回合结算、回答不走工具结果而是一条插队的应用消息。
 
     /** 这条视图 / 记录是不是异步提问：看持久化载荷上的 async 标记（重载后仍在）。 */
     function isAsyncEntry(entry: any, record: any): boolean {
@@ -415,7 +422,7 @@ export function createAIUserQuestions(deps: AIUserQuestionsDeps): AIUserQuestion
         ask.state = 'skipped';
         ask.source = 'skip';
         ask.answeredAt = Date.now();
-        deps.deliverAsyncAnswer(session, formatAsyncDeclineText(questions), {liveOnly: true});
+        deps.deliverAsyncAnswer(session, formatAsyncDeclineText(questions), {liveOnly: true, declined: true});
         refreshAsync(session, toolMessage);
     }
 
@@ -449,6 +456,44 @@ export function createAIUserQuestions(deps: AIUserQuestionsDeps): AIUserQuestion
         if (deps.refreshSide) deps.refreshSide(session.id);
     }
 
+    /**
+     * 进入会话（从别的会话切过来 / 重启恢复）：把最新一批待答的非阻塞提问弹回接管区。
+     * 记录只在内存里，重启后必然丢——不按现行消息重建的话，第二天打开就等于没问过，
+     * 而模型早已按假设在往下做。点过 × 收起的也重开：「稍后再答」要等用户回到这个会话时
+     * 再提醒一次才算兑现。拒答 / 已答 / 已撤回的不在此列。
+     */
+    function openLatestAsyncAsk(session: any): boolean {
+        const messages: any[] = (session && Array.isArray(session.messages)) ? session.messages : [];
+        for (let i = messages.length - 1; i >= 0; i--) {
+            const ask = messages[i] && messages[i].ask;
+            if (ask && ask.async === true && ask.state === 'pending') {
+                openAsyncAsk(messages[i], session);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 关掉问题（头部「待处理」弹层）：用户把一条待答的非阻塞提问关掉，不再等回答。
+     * 与「不回答」的区别只在终态文案：这里落为已关闭（cancelled / source=user），
+     * 卡片收起行显示「已关闭」；回合进行中同样顺带告知模型不回答，空闲不为它单独起一轮。
+     */
+    function dismissAsync(toolMessage: any, session: any): void {
+        const ask = toolMessage && toolMessage.ask;
+        if (!ask || ask.async !== true || ask.state !== 'pending' || !session) return;
+        const key = String(toolMessage.toolCallId || ask.key || '');
+        const record = (key ? service.getAsync(asyncRecordId(session.id, key)) : undefined)
+            || service.asyncRecords().find((item) =>
+                item.sessionId === session.id && item.subject && item.subject.toolMessage === toolMessage);
+        if (record) service.forgetAsync(record.id);
+        ask.state = 'cancelled';
+        ask.source = 'user';
+        ask.answeredAt = Date.now();
+        deps.deliverAsyncAnswer(session, formatAsyncDeclineText(parseAskQuestions(ask)), {liveOnly: true, declined: true});
+        refreshAsync(session, toolMessage);
+    }
+
     return {
         ask,
         records: () => service.records(),
@@ -472,6 +517,8 @@ export function createAIUserQuestions(deps: AIUserQuestionsDeps): AIUserQuestion
         askAsync,
         cancelAsync,
         openAsyncAsk,
+        openLatestAsyncAsk,
+        dismissAsync,
         closeAsync: (entry: any) => {
             service.closeAsync(recordOf(entry));
             deps.updateComposerTakeover(true);

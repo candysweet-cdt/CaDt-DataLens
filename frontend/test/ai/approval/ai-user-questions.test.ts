@@ -94,6 +94,12 @@ test('ask：默认超时来自设置；工具可逐次覆盖；wait 记下被忽
     assert.equal(a.log.notify, 1, '新请求发一次桌面通知');
     assert.equal(a.log.refreshOpen, 1);
 
+    const inherited = harness({timeoutSec: 84, timeoutAction: 'abort'});
+    const ctxDefault = inherited.ctx();
+    inherited.facade.ask({...oneQuestion, timeoutSec: -1, timeoutAction: 'default'}, ctxDefault);
+    assert.equal(ctxDefault.toolMessage.ask.timeoutSec, 84);
+    assert.equal(ctxDefault.toolMessage.ask.timeoutAction, 'abort');
+
     // 逐次覆盖：0 秒 = 不限时
     const b = harness();
     const ctxB = b.ctx();

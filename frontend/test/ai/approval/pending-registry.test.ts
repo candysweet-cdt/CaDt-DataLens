@@ -40,7 +40,7 @@ function makeEnv(options: any = {}) {
         renderSessionList: () => calls.push('renderSessionList'),
         updateComposerTakeover: () => calls.push('updateComposerTakeover'),
         renderApprovedSettings: () => calls.push('renderApprovedSettings'),
-        toolHalted: () => !!options.halted,
+        toolHalted: (tm: any) => !!(options.halted || (options.haltedTool && options.haltedTool === tm)),
         logPermission: (...args) => calls.push('log:' + args.slice(0, 4).join('|')),
         flash: (message, isError) => calls.push('flash:' + message + (isError ? '!' : '')),
         clearSessionUnread: () => calls.push('clearUnread'),
@@ -315,6 +315,38 @@ test('register / get / table / values：补丁卡与状态条的窄门面一致'
     assert.deepEqual([...env.registry.values()], [entry]);
 });
 
+test('跨会话相同 toolCallId：互不覆盖，首卡开始等待、末卡结算才恢复编排', async () => {
+    const env = makeEnv();
+    const a = makeSession({id: 'a'});
+    const b = makeSession({id: 'b'});
+    const ta = makeTool({toolCallId: 'dup'});
+    const tb = makeTool({toolCallId: 'dup'});
+    const pa = env.registry.hold(a, ta, {kind: 'write', path: 'a.js'});
+    await Promise.resolve();
+    const pb = env.registry.hold(b, tb, {kind: 'write', path: 'b.js'});
+    await Promise.resolve();
+    assert.equal(env.registry.size(), 2, '第二个同 id 审批不能覆盖第一个');
+    assert.equal(env.calls.filter((c) => c === 'turnWaiting:true').length, 2, '各会话首次进入等待各通知一次');
+    env.registry.decide(tb, true, '');
+    assert.deepEqual(await pb, {approved: true, remember: '', permanent: false});
+    assert.equal(env.registry.size(), 1);
+    assert.equal(env.calls.filter((c) => c === 'turnWaiting:false').length, 1, '会话 b 结算后只恢复 b');
+    env.registry.decide(ta, false, '');
+    assert.equal((await pa).approved, false);
+    assert.equal(env.calls.filter((c) => c === 'turnWaiting:false').length, 2);
+});
+
+test('hold 的异步钩子期间已停止：不登记悬空审批', async () => {
+    const options: any = {halted: false};
+    const env = makeEnv(options);
+    const tool = makeTool({toolCallId: 'late'});
+    options.haltedTool = tool;
+    const out = await env.registry.hold(makeSession(), tool, {kind: 'write', path: 'x'});
+    assert.deepEqual(out, {approved: false, cancelled: true});
+    assert.equal(env.registry.size(), 0);
+    assert.equal(tool.status, 'error');
+});
+
 test('代号失效：原人工卡仍可明确批准或拒绝，不回流、不保存授权', async () => {
     for (const approved of [true, false]) {
         const {registry, calls} = makeEnv({config: {localClassifierPersonalize: true},
@@ -334,4 +366,60 @@ test('代号失效：原人工卡仍可明确批准或拒绝，不回流、不�
         assert.equal(approval.classifyScore, null);
         assert.ok(!calls.some(c => /^(commandRule|projectRule):/.test(c)));
     }
+});
+
+test('register（命令/补丁直登记）共享等待计数：首卡开始、结算恢复一次', async () => {
+    const env = makeEnv();
+    const session = makeSession();
+    const tool = makeTool({toolCallId: 'direct'});
+    const approval: any = {kind: 'command', state: 'pending', command: 'echo ok', cwd: 'D:/w', remember: ''};
+    tool.approval = approval;
+    const settled = new Promise<any>((resolve) => {
+        env.registry.register('direct', {session, toolMessage: tool, resolve, approval} as any);
+    });
+    assert.equal(env.calls.filter((c) => c === 'turnWaiting:true').length, 1);
+    env.registry.decide(tool, true, '');
+    assert.equal((await settled).approved, true);
+    assert.equal(env.calls.filter((c) => c === 'turnWaiting:false').length, 1);
+});
+
+test('decide：停止竞态仍归还等待计数，只是不向编排发恢复事件', async () => {
+    const options: any = {halted: false};
+    const env = makeEnv(options);
+    const tool = makeTool({toolCallId: 'halt-decide'});
+    const pending = env.registry.hold(makeSession(), tool, {kind: 'write', path: 'a.js'});
+    await Promise.resolve();
+    options.halted = true;
+    env.registry.decide(tool, true, '');
+    assert.equal((await pending).approved, true);
+    assert.equal(env.calls.filter((c) => c === 'turnWaiting:true').length, 1);
+    assert.equal(env.calls.filter((c) => c === 'turnWaiting:false').length, 0, '停止路径不发恢复事件');
+    // 计数已归还：下一张正常卡的首卡通知仍从 true 开始
+    options.halted = false;
+    const t2 = makeTool({toolCallId: 'after-halt'});
+    const p2 = env.registry.hold(makeSession(), t2, {kind: 'write', path: 'b.js'});
+    await Promise.resolve();
+    assert.equal(env.calls.filter((c) => c === 'turnWaiting:true').length, 2);
+    env.registry.decide(t2, true, '');
+    await p2;
+    assert.equal(env.calls.filter((c) => c === 'turnWaiting:false').length, 1);
+});
+
+test('register：跨会话同 toolCallId 不覆盖旧等待，两条各自结算一次', async () => {
+    const env = makeEnv();
+    const s1 = makeSession({id: 's1'});
+    const s2 = makeSession({id: 's2'});
+    const t1 = makeTool({toolCallId: 'dup-direct'});
+    const t2 = makeTool({toolCallId: 'dup-direct'});
+    const a1: any = {kind: 'command', state: 'pending', command: 'echo 1', cwd: 'D:/w', remember: ''};
+    const a2: any = {kind: 'command', state: 'pending', command: 'echo 2', cwd: 'D:/w', remember: ''};
+    t1.approval = a1; t2.approval = a2;
+    const p1 = new Promise<any>((resolve) => env.registry.register('dup-direct', {session: s1, toolMessage: t1, resolve, approval: a1} as any));
+    const p2 = new Promise<any>((resolve) => env.registry.register('dup-direct', {session: s2, toolMessage: t2, resolve, approval: a2} as any));
+    assert.equal(env.registry.size(), 2);
+    env.registry.decide(t1, false, '');
+    assert.equal((await p1).approved, false);
+    env.registry.decide(t2, false, '');
+    assert.equal((await p2).approved, false);
+    assert.equal(env.registry.size(), 0);
 });

@@ -222,9 +222,31 @@ test('「不回答」：落为已拒答，并只在回合进行中才通知模�
     assert.equal(toolMessage.ask.source, 'skip');
     assert.equal(service.asyncRecords().length, 0);
     assert.equal(log.delivered.length, 1);
-    assert.deepEqual(log.delivered[0].opts, {liveOnly: true});
+    assert.deepEqual(log.delivered[0].opts, {liveOnly: true, declined: true});
     assert.match(log.delivered[0].text, /用户对你之前发出的提问选择不回答：\n1\. 用哪个数据库？/);
     assert.equal(log.flashed.length, 0, '「不回答」没有投递状态可提示');
+});
+
+test('关掉问题（待处理弹层）：落为已关闭（source=user）、出表并刷新，回合进行中同样告知模型不回答', async () => {
+    const {facade, service, log, ctx} = harness();
+    const a = ctx('c1');
+    await facade.askAsync(twoQuestions, {session: a.session, toolMessage: a.toolMessage});
+    facade.closeAsync(facade.viewOf(service.asyncRecords()[0]));
+    const before = log.takeover.length;
+    facade.dismissAsync(a.toolMessage, a.session);
+    assert.equal(a.toolMessage.ask.state, 'cancelled');
+    assert.equal(a.toolMessage.ask.source, 'user');
+    assert.ok(a.toolMessage.ask.answeredAt > 0);
+    assert.equal(service.asyncRecords().length, 0, '记录人出表，不再待处理');
+    assert.equal(log.delivered.length, 1);
+    assert.deepEqual(log.delivered[0].opts, {liveOnly: true, declined: true});
+    assert.match(log.delivered[0].text, /用户对你之前发出的提问选择不回答/);
+    assert.ok(log.takeover.length > before, '接管区刷新一次（卡被关掉后不占位）');
+    // 已结算 / 非异步 / 无会话：无动作
+    facade.dismissAsync(a.toolMessage, a.session);
+    assert.equal(log.delivered.length, 1);
+    facade.dismissAsync({role: 'tool', ask: {async: true, state: 'pending', questions: []}}, null);
+    assert.equal(log.delivered.length, 1);
 });
 
 test('「×」收起与对话区「回答」重开；重载后对象换了就按现行消息重建记录', async () => {
@@ -326,4 +348,65 @@ test('阻塞提问的提交 / 跳过仍走原服务（分流只认载荷上的 a
     assert.equal(toolMessage.ask.async, undefined, '阻塞提问不带 async 标记');
     assert.equal(log.delivered.length, 0, '阻塞提问的答案走工具结果，不投递');
     assert.equal(service.asyncRecords().length, 0);
+});
+
+test('进入会话：最新一批待答的非阻塞提问弹回接管区——点过 × 的重开，重启后按现行消息重建', async () => {
+    const {facade, service, log, ctx, session} = harness();
+    // 没有待答提问：不弹，也不重跑接管区
+    const takeovers = log.takeover.length;
+    assert.equal(facade.openLatestAsyncAsk(null), false);
+    assert.equal(facade.openLatestAsyncAsk({id: 's9'}), false, '没有正文（懒加载占位）');
+    assert.equal(facade.openLatestAsyncAsk({id: 's9', messages: [
+        {role: 'tool', ask: {async: true, state: 'answered'}},
+        {role: 'tool', ask: {async: true, state: 'cancelled'}},
+        {role: 'tool', ask: {async: true, state: 'skipped'}},
+        // 阻塞提问由在途表管，不归它
+        {role: 'tool', ask: {state: 'pending'}},
+    ]}), false);
+    assert.equal(service.asyncRecords().length, 0);
+    assert.equal(log.takeover.length, takeovers);
+
+    // 两批待答，第二批后来居上；用户把第二批点 × 收起
+    const first = ctx('c1');
+    const second = ctx('c2');
+    await facade.askAsync({id: 'a', questions: [{question: '第一批'}]}, first);
+    await facade.askAsync({id: 'b', questions: twoQuestions.questions}, second);
+    facade.closeAsync(facade.viewOf(service.getAsync('s1:c2')));
+    assert.deepEqual(service.asyncRecords().map((r) => [r.id, r.open]), [['s1:c1', false], ['s1:c2', false]]);
+    const sideBefore = log.side.length;
+    const before = log.takeover.length;
+    assert.equal(facade.openLatestAsyncAsk(session), true);
+    assert.deepEqual(service.asyncRecords().map((r) => [r.id, r.open]),
+        [['s1:c1', false], ['s1:c2', true]], '只弹最新一批，让过位的旧批次不跟着回来');
+    assert.equal(log.takeover.length, before + 1, '接管区重跑一次');
+    assert.deepEqual(log.side.slice(sideBefore), ['s1'], '支线标签页的宿主跟着重画');
+    // 卡本来就在：再进一次仍是它，不重复登记
+    assert.equal(facade.openLatestAsyncAsk(session), true);
+    assert.equal(service.asyncRecords().length, 2);
+    // 最新一批被「不回答」后，仍待答的更早一批顶上
+    facade.skip(facade.viewOf(service.getAsync('s1:c2')));
+    assert.equal(facade.openLatestAsyncAsk(session), true);
+    assert.equal(service.getAsync('s1:c1').open, true);
+    // 都结算了就没什么可弹的
+    facade.skip(facade.viewOf(service.getAsync('s1:c1')));
+    const settled = log.takeover.length;
+    assert.equal(facade.openLatestAsyncAsk(session), false);
+    assert.equal(log.takeover.length, settled);
+
+    // 重启：内存记录全丢，按现行消息重建（落在现行消息对象上，回答才写得到）。
+    // 消息按时间顺序排列：第一批在前、第二批在后。
+    const fresh = harness();
+    const live = {id: 's1', title: '会话', messages: [
+        JSON.parse(JSON.stringify(first.toolMessage)),
+        JSON.parse(JSON.stringify(second.toolMessage)),
+    ]};
+    live.messages.forEach((message: any) => { message.ask.state = 'pending'; delete message.ask.source; });
+    assert.equal(fresh.facade.openLatestAsyncAsk(live), true);
+    const [record] = fresh.service.asyncRecords();
+    assert.equal(record.id, 's1:c2', '只重建最新一批（末尾那条待答的）');
+    assert.equal(record.open, true);
+    assert.equal(record.subject.toolMessage, live.messages[1]);
+    assert.equal(fresh.facade.submit(fresh.facade.viewOf(record), [{id: 'db', selected: ['SQLite']}]), true);
+    assert.equal(live.messages[1].ask.state, 'answered');
+    assert.equal(live.messages[0].ask.state, 'pending', '更早那批仍待答，下次进会话时顶上');
 });

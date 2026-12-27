@@ -66,7 +66,7 @@ export function createApprovalWorkflow(deps: ApprovalWorkflowDeps) {
     });
 
     // 隔离工作区动作审批（AI 主动 create / discard）：接管 composer 的审批卡，而不是居中二次确认弹窗。与写/命令审批共用
-    // pendingApprovals 通道；**全档必弹**（含完全权限）——创建/丢弃是会话级状态变更 + 磁盘级增删，不随逐写档位静默执行。
+    // pendingApprovals 通道；非 Full 档必须弹卡（Full 档由 worktree 工具按自动策略执行，不经过本函数）。
     async function requestWorktreeApproval(session: any, toolMessage: any, info: any) {
         // 停止竞态：弹卡前若本工具已被停止（如 discard 前等 GitWorktreeStat 的窗口），
         // 绝不能再注册一张「已死轮次」的 pending 卡——它会永久待审批并顶掉下一轮的审批。
@@ -137,6 +137,13 @@ export function createApprovalWorkflow(deps: ApprovalWorkflowDeps) {
     // ---- env_create：AI 提供名称与描述，值由用户在卡片里亲自填写（值不进对话） ----
 
     function requestEnvCreation(session: any, toolMessage: any, info: any) {
+        // 停止竞态：停止完成后迟到的 env_create 不再登记悬空填写卡/等待计数。
+        if (toolHalted(toolMessage)) {
+            toolMessage.status = 'error';
+            toolMessage.content = '用户已停止生成，变量创建未登记。';
+            refreshToolWrap(session, toolMessage);
+            return Promise.resolve({approved: false, cancelled: true});
+        }
         const envAsk = {
             state: 'pending',
             name: info.name,
@@ -147,8 +154,12 @@ export function createApprovalWorkflow(deps: ApprovalWorkflowDeps) {
         toolMessage.content = '等待用户填写变量值…';
         persistSessions();
         refreshToolWrap(session, toolMessage);
-        const key = toolMessage.toolCallId || aiNowId('env-ask-');
-        const entry: any = {session, toolMessage, resolve: null};
+        const waitTicketId = pendingRegistry.openExternalWait(session, toolMessage, 'input', 'env:' + (info.name || ''));
+        // 跨会话同 toolCallId 不覆盖旧条目；缺省/冲突时用票据唯一键，并回写 toolMessage 供 decide 取回。
+        const baseKey = toolMessage.toolCallId || aiNowId('env-ask-');
+        const key = pendingRequests.envCreationTable().has(baseKey) ? waitTicketId : baseKey;
+        (toolMessage as any)._envWaitKey = key;
+        const entry: any = {session, toolMessage, resolve: null, waitTicketId};
         pendingRequests.registerEnvCreation(key, entry);
         // 先登记再刷新接管区：查找逻辑依赖表里已有条目。
         updateComposerTakeover(true);
@@ -162,8 +173,14 @@ export function createApprovalWorkflow(deps: ApprovalWorkflowDeps) {
 
     function decideEnvCreation(toolMessage: any, approved: any, value: any) {
         if (!toolMessage) return;
-        const entry = pendingRequests.takeEnvCreation(toolMessage.toolCallId);
+        let entry = toolMessage._envWaitKey ? pendingRequests.takeEnvCreation(toolMessage._envWaitKey) : undefined;
+        if (!entry) {
+            for (const [key, e] of pendingRequests.envCreationEntries()) {
+                if (e.toolMessage === toolMessage) { entry = pendingRequests.takeEnvCreation(key); break; }
+            }
+        }
         if (!entry) return;
+        if (entry.waitTicketId && pendingRegistry.settleExternalWait) pendingRegistry.settleExternalWait(entry.waitTicketId, !approved);
         const envAsk = toolMessage.envAsk;
         if (envAsk) envAsk.state = approved ? 'approved' : 'cancelled';
         toolMessage.status = 'running';
@@ -183,6 +200,7 @@ export function createApprovalWorkflow(deps: ApprovalWorkflowDeps) {
             entry.toolMessage.status = 'done';
             entry.toolMessage.content = reason || '变量创建已取消';
             pendingRequests.takeEnvCreation(key);
+            if (entry.waitTicketId && pendingRegistry.settleExternalWait) pendingRegistry.settleExternalWait(entry.waitTicketId, true);
             entry.resolve({approved: false, cancelled: true});
             refreshToolWrap(entry.session, entry.toolMessage);
         }
