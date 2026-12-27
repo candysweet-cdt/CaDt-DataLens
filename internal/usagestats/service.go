@@ -8,9 +8,9 @@ import (
 // service.go：Wails 绑定承载类型（App 匿名嵌入后方法自动进 *App 方法集）。
 // 方法名与迁移前根壳（原 usage_stats_app.go）逐字一致，前端零改动。
 //
-// 事实库是派生 SQLite（ai-usage.db）。主会话 / 群聊事实可从会话 JSONL 回填，但子代理用量
-// 只存在这个库里（不可重建，也不进「一键清缓存」）；前端流结束静默上报，
-// 后台带游标增量回填会话 JSONL，查询只读库——打开面板不扫文件。
+// 事实库是派生 SQLite（ai-usage.db）。主会话 / 群聊真实 usage 可从会话 JSONL 手动刷新补扫，子代理用量
+// 与当场估算直写库的事实只存在这个库里（不可重建，也不进「一键清缓存」）；前端流结束实时上报，
+// 面板查询只读日汇总表——启动与打开面板都不扫 JSONL，仅手动刷新按钮触发带游标增量扫描。
 
 // Deps 是宿主注入的引擎依赖。
 type Deps struct {
@@ -68,7 +68,7 @@ func (s *Service) AIUsageStatsRequests(offset, limit int, filterJSON string) Req
 	return page
 }
 
-// AIUsageStatsSync 手动触发增量同步（刷新按钮），返回错误文本（空 = 成功）。
+// AIUsageStatsSync 手动触发增量同步（仅手动刷新按钮调用），返回错误文本（空 = 成功）。
 func (s *Service) AIUsageStatsSync() string {
 	if err := SyncAll(); err != nil {
 		s.logf("warn", "AI 使用统计同步失败：%v", err)

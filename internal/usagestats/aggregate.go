@@ -46,7 +46,99 @@ func requestRangeStartMs(rangeKey string, now time.Time) int64 {
 	return today.AddDate(0, 0, -(days - 1)).UnixMilli()
 }
 
-// buildSnapshot 把全部事实聚合成一次面板查询的结果（纯函数，供测试）。
+// 辅助/常规用途的 call_kind 值（请求日志 Kind=other 表示这四个以外的全部行）。
+const (
+	kindPredict    = "predict"
+	kindTitle      = "title"
+	kindClassifier = "classifier"
+	kindCompact    = "compact"
+)
+
+// callKindPurpose 把库里的 call_kind 映射为「按用途」聚合的键与展示名。
+// 空 call_kind 为普通对话/子代理/群聊等常规轮次。
+func callKindPurpose(callKind string) (string, string) {
+	switch strings.TrimSpace(callKind) {
+	case kindPredict:
+		return "purpose:predict", "预测下一句"
+	case kindTitle:
+		return "purpose:title", "标题生成"
+	case kindClassifier:
+		return "purpose:classifier", "自动分类器"
+	case kindCompact:
+		return "purpose:compact", "上下文压缩"
+	default:
+		return "purpose:other", "对话与其他"
+	}
+}
+
+// snapshotAccum 汇总中间态：纯事件路径（buildSnapshot）与日汇总表路径（buildSnapshotFromDaily）共用。
+type snapshotAccum struct {
+	dayTokens      map[string]int64
+	dayRequests    map[string]int
+	dayModels      map[string]map[string]int64
+	modelAgg       map[string]*ModelUsage
+	accountAgg     map[string]*DimensionUsage
+	purposeAgg     map[string]*DimensionUsage
+	allModelTotals map[string]int64
+	sessionSpan    map[string][2]int64
+	total          int64
+	requests       int
+	longestTurn    int64
+}
+
+func newSnapshotAccum() *snapshotAccum {
+	return &snapshotAccum{
+		dayTokens:      make(map[string]int64),
+		dayRequests:    make(map[string]int),
+		dayModels:      make(map[string]map[string]int64),
+		modelAgg:       make(map[string]*ModelUsage),
+		accountAgg:     make(map[string]*DimensionUsage),
+		purposeAgg:     make(map[string]*DimensionUsage),
+		allModelTotals: make(map[string]int64),
+		sessionSpan:    make(map[string][2]int64),
+	}
+}
+
+func normModel(model string) string {
+	if model == "" {
+		return unknownModelName
+	}
+	return model
+}
+
+// addBucket 累加一个「日 × 模型 × 账号 × 用途」桶（单事件时 requests=1，日汇总行时 requests=桶内条数）。
+func (a *snapshotAccum) addBucket(day, model, accountID, accountName, callKind string, tokens, input, output int64, requests int, rangeStartKey string) {
+	model = normModel(model)
+	a.total += tokens
+	a.requests += requests
+	a.dayTokens[day] += tokens
+	a.dayRequests[day] += requests
+	if a.dayModels[day] == nil {
+		a.dayModels[day] = make(map[string]int64, 2)
+	}
+	a.dayModels[day][model] += tokens
+	a.allModelTotals[model] += tokens
+	if day < rangeStartKey {
+		return
+	}
+	mAgg := a.modelAgg[model]
+	if mAgg == nil {
+		mAgg = &ModelUsage{Model: model}
+		a.modelAgg[model] = mAgg
+	}
+	mAgg.Tokens += tokens
+	mAgg.InputTokens += input
+	mAgg.OutputTokens += output
+	mAgg.Requests += requests
+
+	e := Event{ModelAccount: accountName, AccountID: accountID}
+	addDimensionCount(a.accountAgg, accountKeyOf(e), accountLabelOf(e), tokens, input, output, requests)
+
+	pKey, pLabel := callKindPurpose(callKind)
+	addDimensionCount(a.purposeAgg, pKey, pLabel, tokens, input, output, requests)
+}
+
+// buildSnapshot 把全部事实聚合成一次面板查询的结果（纯函数，供测试与口径对拍）。
 func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 	loc := now.Location()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
@@ -54,84 +146,45 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 	rangeStart := today.AddDate(0, 0, -(days - 1))
 	rangeStartKey := rangeStart.Format(dayLayout)
 
-	dayTokens := make(map[string]int64)
-	dayRequests := make(map[string]int)
-	dayModels := make(map[string]map[string]int64)
-	modelAgg := make(map[string]*ModelUsage)
-	accountAgg := make(map[string]*DimensionUsage)
-	allModelTotals := make(map[string]int64)
-	sessionSpan := make(map[string][2]int64)
-	var total int64
-	var todayEstTokens int64
-	var longestTurn int64
-	todayKey := today.Format(dayLayout)
-
+	acc := newSnapshotAccum()
 	nowMs := now.UnixMilli()
 	for _, e := range events {
-		if e.TurnMs > longestTurn {
-			longestTurn = e.TurnMs
-		}
-		tokens := effectiveTotal(e)
 		ts := e.Ts
 		if ts > nowMs {
 			ts = nowMs // 时钟回拨/异常时间戳：归到当前时刻，保证汇总与热力图口径一致
 		}
-		day := dayKey(ts, loc)
-		model := e.Model
-		if model == "" {
-			model = unknownModelName
-		}
-		total += tokens
-		dayTokens[day] += tokens
-		dayRequests[day]++
-		if dayModels[day] == nil {
-			dayModels[day] = make(map[string]int64, 2)
-		}
-		dayModels[day][model] += tokens
-		allModelTotals[model] += tokens
-		if e.UsageEstimated && day == todayKey {
-			todayEstTokens += tokens
-		}
-		if day >= rangeStartKey {
-			agg := modelAgg[model]
-			if agg == nil {
-				agg = &ModelUsage{Model: model}
-				modelAgg[model] = agg
-			}
-			agg.Tokens += tokens
-			agg.InputTokens += e.PromptTokens
-			agg.OutputTokens += e.CompletionTokens
-			agg.Requests++
-			if e.UsageEstimated {
-				agg.EstimatedTokens += tokens
-			}
-			// 账号维度：优先用唯一 id（同名的两个账号不会并成一条），
-			// 历史行没有 id 时退回名字；分组不参与统计（库里没有组 id）。
-			addDimension(accountAgg, accountKeyOf(e), accountLabelOf(e), tokens, e)
+		tokens := effectiveTotal(e)
+		acc.addBucket(dayKey(ts, loc), e.Model, e.AccountID, e.ModelAccount, e.CallKind, tokens, e.PromptTokens, e.CompletionTokens, 1, rangeStartKey)
+		if e.TurnMs > acc.longestTurn {
+			acc.longestTurn = e.TurnMs
 		}
 		if e.SessionID != "" {
-			span := sessionSpan[e.SessionID]
+			span := acc.sessionSpan[e.SessionID]
 			if span[0] == 0 || ts < span[0] {
 				span[0] = ts
 			}
 			if ts > span[1] {
 				span[1] = ts
 			}
-			sessionSpan[e.SessionID] = span
+			acc.sessionSpan[e.SessionID] = span
 		}
 	}
+	return assembleSnapshot(acc, rangeKey, now, today, days, normalizedRange, rangeStart)
+}
 
-	summary := buildSummary(dayTokens, dayRequests, sessionSpan, total, len(events), longestTurn, today, loc)
-	summary.TodayEstimatedTokens = todayEstTokens
+func assembleSnapshot(acc *snapshotAccum, rangeKey string, now, today time.Time, days int, normalizedRange string, rangeStart time.Time) Snapshot {
+	loc := now.Location()
+	summary := buildSummary(acc.dayTokens, acc.dayRequests, acc.sessionSpan, acc.total, acc.requests, acc.longestTurn, today, loc)
 	return Snapshot{
 		GeneratedAt:     now.UnixMilli(),
 		Range:           normalizedRange,
 		Summary:         summary,
-		Heatmap:         buildHeatmap(dayTokens, dayRequests, summary.FirstDay, today, loc),
-		DailyModelUsage: buildDailyModelUsage(dayModels, rangeStart, days),
-		Models:          buildModelList(modelAgg),
-		Accounts:        buildDimensionList(accountAgg),
-		AllModels:       buildAllModels(allModelTotals),
+		Heatmap:         buildHeatmap(acc.dayTokens, acc.dayRequests, summary.FirstDay, today, loc),
+		DailyModelUsage: buildDailyModelUsage(acc.dayModels, rangeStart, days),
+		Models:          buildModelList(acc.modelAgg),
+		Accounts:        buildDimensionList(acc.accountAgg),
+		Purposes:        buildDimensionList(acc.purposeAgg),
+		AllModels:       buildAllModels(acc.allModelTotals),
 	}
 }
 
@@ -173,7 +226,7 @@ func accountLabelOf(e Event) string {
 	return unknownDimensionLabel
 }
 
-func addDimension(agg map[string]*DimensionUsage, key, label string, tokens int64, e Event) {
+func addDimensionCount(agg map[string]*DimensionUsage, key, label string, tokens, input, output int64, requests int) {
 	if key == "" {
 		key = "unknown:" + label
 	}
@@ -183,9 +236,9 @@ func addDimension(agg map[string]*DimensionUsage, key, label string, tokens int6
 		agg[key] = row
 	}
 	row.Tokens += tokens
-	row.InputTokens += e.PromptTokens
-	row.OutputTokens += e.CompletionTokens
-	row.Requests++
+	row.InputTokens += input
+	row.OutputTokens += output
+	row.Requests += requests
 }
 
 // buildDimensionList 与模型排行同口径：按 token 降序、同名按 label 稳定排序，并算占比。

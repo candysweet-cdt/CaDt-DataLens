@@ -156,7 +156,7 @@ test('单模型趋势下拉开启搜索并展示范围内全部模型', () => {
 
 test('请求日志带模型/关键字/时间范围筛选且传后端', () => {
     const skeleton = sliceFunction(paneSrc, 'function mountSkeleton(host?: any)');
-    for (const id of ['us-log-range-filter', 'us-log-model-filter', 'us-log-query-filter', 'us-log-reset']) {
+    for (const id of ['us-log-range-filter', 'us-log-kind-filter', 'us-log-model-filter', 'us-log-query-filter', 'us-log-reset']) {
         assert.ok(skeleton.includes(`id="${id}"`), '骨架缺筛选控件容器 ' + id);
     }
     const bindBody = sliceFunction(paneSrc, 'function bindLogFilters()');
@@ -166,3 +166,18 @@ test('请求日志带模型/关键字/时间范围筛选且传后端', () => {
     assert.ok(/JSON\.stringify\(filter\)/.test(loadBody), '请求日志查询须把筛选条件传给后端');
 });
 
+
+test('打开面板只读库不自动扫 JSONL，JSONL 同步仅由手动刷新按钮触发', () => {
+    const openBody = sliceFunction(paneSrc, 'async function renderUsageStatsPane()');
+    assert.ok(!openBody.includes('runSync(') && !openBody.includes('AIUsageStatsSync'),
+        '打开面板不得自动触发 JSONL 增量同步');
+    assert.ok(paneSrc.includes("addEventListener('click', () => void reload(true))"),
+        '手动刷新按钮必须走 reload(true) 触发同步');
+});
+
+test('请求日志对本地估算行给出轻量 [估] 标记与口径提示（汇总卡片不加 ~）', () => {
+    const rowBody = sliceFunction(paneSrc, 'function buildLogRow(item?: any)');
+    assert.ok(rowBody.includes('item.usageEstimated'), 'buildLogRow 须读取后端 usageEstimated 标记');
+    assert.ok(rowBody.includes("' [估]'"), '估算行模型列须带 [估] 轻量标记');
+    assert.ok(rowBody.includes('LOG_TIPS.usageEstimated'), '估算行悬停须说明本地估算口径');
+});

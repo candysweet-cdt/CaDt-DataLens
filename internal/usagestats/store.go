@@ -83,7 +83,8 @@ ON CONFLICT(id) DO UPDATE SET
 	call_kind = excluded.call_kind,
 	request_state = excluded.request_state,
 	usage_estimated = excluded.usage_estimated
-WHERE NOT (usage_events.usage_estimated = 1 AND excluded.usage_estimated = 0 AND excluded.total_tokens = 0)
+WHERE NOT (usage_events.usage_estimated = 1 AND excluded.usage_estimated = 0
+	AND excluded.total_tokens = 0 AND excluded.prompt_tokens = 0 AND excluded.completion_tokens = 0)
 `
 
 func ensureDB() error {
@@ -142,7 +143,8 @@ func ensureDBLocked() error {
 				_ = conn.Close()
 				return err
 			}
-		} else if strings.Contains(stmt, "usage_events") {
+		} else if strings.Contains(stmt, "usage_events") && !strings.Contains(stmt, "usage_estimated") {
+			// usage_estimated 只是新写入时多带一个标记列，历史事实不缺字段，刻意不触发游标清空。
 			addedColumn = true
 		}
 	}
@@ -151,6 +153,11 @@ func ensureDBLocked() error {
 		// 缺这些字段。清一次游标让下次打开面板全量重读（upsert 幂等，代价只在这一次）。
 		// 清失败不回滚建表：下次打开面板仍会重读（upsert 幂等），只是可能重复解析一遍。
 		_, _ = conn.Exec(`DELETE FROM usage_sync_state`)
+	}
+	// 日汇总表 usage_daily 与触发器就位（首次创建在单事务内回填一次）。
+	if err := ensureUsageDailyLocked(conn); err != nil {
+		_ = conn.Close()
+		return err
 	}
 	dbHandle = conn
 	return nil
@@ -188,8 +195,7 @@ func upsertEvent(ev Event) error {
 	})
 }
 
-// loadEvents 读取全部用量事实。个人使用量级（万级）一次读入并在内存聚合，
-// 与 ZCode「查询时全量重算、不建 rollup」同口径；将来变慢再加日汇总表。
+// loadEvents 全量读取用量事实，仅供测试与包内诊断核对；面板快照走 usage_daily 日汇总（loadSnapshotDaily）。
 func loadEvents() ([]Event, error) {
 	events := make([]Event, 0, 256)
 	err := withDB(func(conn *sql.DB) error {
@@ -235,6 +241,12 @@ func loadRequestRows(offset, limit int, filter RequestFilter) ([]RequestRow, int
 			OR instr(lower(model_account), lower(?)) > 0
 			OR instr(lower(provider), lower(?)) > 0)`)
 		args = append(args, filter.Query, filter.Query, filter.Query)
+	}
+	if filter.Kind == "other" {
+		where = append(where, `(call_kind = '' OR call_kind NOT IN ('predict', 'title', 'classifier', 'compact'))`)
+	} else if filter.Kind != "" {
+		where = append(where, `call_kind = ?`)
+		args = append(args, filter.Kind)
 	}
 	if startMs := requestRangeStartMs(filter.Range, time.Now()); startMs > 0 {
 		where = append(where, `ts >= ?`)

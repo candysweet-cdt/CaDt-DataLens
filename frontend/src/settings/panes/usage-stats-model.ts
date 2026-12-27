@@ -302,8 +302,18 @@ export function snapshotRangeLabel(range: unknown): string {
     return '近 30 日';
 }
 
-// isUsageMissing 上游未回 usage 时记下来的事实行：四个 token 口径全为 0。
-// 这类行请求数/耗时/状态码仍真实有效，token 列展示「—」比误导性的 0 更清楚。
+// callKindLabel 辅助模型请求的用途名（空串表示常规对话等未分类行，不显示标签）。
+export function callKindLabel(callKind: unknown): string {
+    switch (String(callKind || '')) {
+        case 'predict': return '预测下一句';
+        case 'title': return '标题生成';
+        case 'classifier': return '自动分类器';
+        case 'compact': return '上下文压缩';
+        default: return '';
+    }
+}
+
+// isUsageMissing 早期无 usage 占位行：四个 token 口径全为 0，token 列展示「—」比误导性的 0 更清楚。
 export function isUsageMissing(row: UsageRow | null | undefined): boolean {
     if (!row) return false;
     return (Number(row.promptTokens) || 0) <= 0
@@ -398,7 +408,6 @@ export interface SingleModelTotals {
     found: boolean;
     model: string;
     tokens: number;
-    estimatedTokens: number;
     inputTokens: number;
     outputTokens: number;
     requests: number;
@@ -414,7 +423,6 @@ export function emptySingleModelTotals(model: string = ''): SingleModelTotals {
         found: false,
         model,
         tokens: 0,
-        estimatedTokens: 0,
         inputTokens: 0,
         outputTokens: 0,
         requests: 0,
@@ -435,7 +443,7 @@ export function buildSingleModelTotals(
     days: number,
 ): SingleModelTotals {
     const list = (Array.isArray(models) ? models : []) as Array<{
-        model?: unknown, tokens?: unknown, estimatedTokens?: unknown, inputTokens?: unknown,
+        model?: unknown, tokens?: unknown, inputTokens?: unknown,
         outputTokens?: unknown, requests?: unknown, share?: unknown,
     }>;
     const agg = list.find((item) => item && item.model === model);
@@ -456,7 +464,6 @@ export function buildSingleModelTotals(
         found: true,
         model,
         tokens,
-        estimatedTokens: Number(agg.estimatedTokens) || 0,
         inputTokens: Number(agg.inputTokens) || 0,
         outputTokens: Number(agg.outputTokens) || 0,
         requests: Number(agg.requests) || 0,
@@ -476,12 +483,13 @@ export function emptySnapshot(range: string = '30d') {
             totalTokens: 0, peakDayTokens: 0, peakDay: '', longestSessionMs: 0,
             currentStreakDays: 0, longestStreakDays: 0, activeDays: 0,
             totalSessions: 0, totalRequests: 0, firstDay: '', lastDay: '',
-            todayTokens: 0, todayRequests: 0, todayEstimatedTokens: 0,
+            todayTokens: 0, todayRequests: 0,
         },
         heatmap: {startDate: '', endDate: '', maxTokens: 0, days: []},
         dailyModelUsage: [],
         models: [],
         accounts: [],
+        purposes: [],
         allModels: [],
     };
 }

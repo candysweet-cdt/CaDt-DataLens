@@ -9,6 +9,7 @@ import {
     buildSingleModelTotals,
     buildSingleModelTrend,
     buildTrendModel,
+    callKindLabel,
     dayKeyOf,
     emptySingleModelTotals,
     emptySnapshot,
@@ -49,10 +50,20 @@ const LOG_RANGE_MODES = [
     {key: '30d', label: '近 30 日'},
 ];
 
-// 用量分布维度：模型 / 账号。账号按唯一 id 归并（分组不参与统计）。
+const LOG_KIND_MODES = [
+    {key: '', label: '全部用途'},
+    {key: 'predict', label: '预测下一句'},
+    {key: 'title', label: '标题生成'},
+    {key: 'classifier', label: '自动分类器'},
+    {key: 'compact', label: '上下文压缩'},
+    {key: 'other', label: '对话与其他'},
+];
+
+// 用量分布维度：模型 / 账号 / 用途。账号按唯一 id 归并（分组不参与统计）。
 const DIMENSION_MODES = [
     {key: 'model', label: '按模型'},
     {key: 'account', label: '按账号'},
+    {key: 'purpose', label: '按用途'},
 ];
 
 // 图表系列色：与主题无关的中饱和色板，深浅主题下都可读。
@@ -68,7 +79,7 @@ const LOG_TIPS = {
     hitRate: '缓存命中 ÷（新增输入 + 缓存写入 + 缓存命中）。',
     speed: '每秒输出多少 token，从首字算到结束。只统计输出不少于 100 token 的请求；思考过程不外露的模型是近似值。',
     ttft: '从请求发出到上游返回第一个 token 的时间（含排队、预填充与网络往返）。',
-    usageEstimated: '本地估算（上游未返回 usage，非计费精确值）：输入按本轮实际请求上下文与工具定义估算，输出按正文、思考与工具参数估算；缓存命中量无从得知故显示 —，带 ~ 的指标含估算部分。',
+    usageEstimated: '本地估算（上游未返回 token 用量时按上下文与输出长度当场估算直写入库，非计费精确值；只进统计库、不改聊天消息）。',
 };
 
 export function createSettingsPaneUsageStats(deps?: any) {
@@ -94,10 +105,12 @@ export function createSettingsPaneUsageStats(deps?: any) {
         logLoading: false,
         logSeq: 0,
         logRange: 'all',
+        logKind: '',
         logModel: '',
         logQuery: '',
     };
     let logRangePicker: any = null;
+    let logKindPicker: any = null;
     let logModelPicker: any = null;
     let logQueryInput: any = null;
     let logResetBtn: HTMLButtonElement | null = null;
@@ -196,6 +209,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
   </div>
   <div class="us-log-filters">
     <span id="us-log-range-filter"></span>
+    <span id="us-log-kind-filter"></span>
     <span id="us-log-model-filter"></span>
     <span id="us-log-query-filter"></span>
     <span id="us-log-reset"></span>
@@ -287,11 +301,15 @@ export function createSettingsPaneUsageStats(deps?: any) {
         });
     }
 
-    // 维度行归一：账号行没有 model 字段，统一映射成 {model: label, ...}，
+    // 维度行归一：账号 / 用途行没有 model 字段，统一映射成 {model: label, ...}，
     // 让 splitModelSlices / 环形图 / 列表三处共用同一形状。
     function dimensionRows(snap?: any) {
         if (state.dimension === 'account') {
             return (Array.isArray(snap && snap.accounts) ? snap.accounts : [])
+                .map((item?: any) => ({...item, model: item.label}));
+        }
+        if (state.dimension === 'purpose') {
+            return (Array.isArray(snap && snap.purposes) ? snap.purposes : [])
                 .map((item?: any) => ({...item, model: item.label}));
         }
         return Array.isArray(snap && snap.models) ? snap.models : [];
@@ -344,6 +362,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
                     model: String(state.logModel || ''),
                     query: String(state.logQuery || '').trim(),
                     range: state.logRange === 'all' ? '' : String(state.logRange || ''),
+                    kind: String(state.logKind || ''),
                 };
                 raw = await deps.backend.AIUsageStatsRequests(
                     (state.logPage - 1) * state.logPageSize,
@@ -370,30 +389,37 @@ export function createSettingsPaneUsageStats(deps?: any) {
         };
     }
 
-    // reload 只在用户动作（打开面板 / 刷新按钮 / 切范围）里调用：
-    // withSync=true 时先跑一次增量扫描，再做库内查询——没有后台轮询。
-    async function reload(withSync?: any) {
-        const refreshBtn = node('us-refresh');
-        if (refreshBtn) refreshBtn.disabled = true;
-        if (withSync && !state.syncing) {
-            state.syncing = true;
-            const sub = node('us-sub');
-            if (sub) sub.textContent = '正在同步用量数据…';
+    // 并发调用共享同一次增量同步 Promise（手动刷新与首屏后台同步不会并发重扫）。
+    let syncPromise: Promise<void> | null = null;
+    function runSync(): Promise<void> {
+        if (syncPromise) return syncPromise;
+        syncPromise = (async () => {
             try {
                 if (deps.backend && typeof deps.backend.AIUsageStatsSync === 'function') {
                     const syncError = await deps.backend.AIUsageStatsSync();
-                    if (syncError) state.syncError = String(syncError);
-                    else state.syncError = '';
+                    state.syncError = syncError ? String(syncError) : '';
                 }
             } catch (e: any) {
                 // 增量扫描失败不阻塞展示：已有事实仍然可读
                 state.syncError = String((e && e.message) || e);
-            } finally {
-                state.syncing = false;
             }
+        })().finally(() => {
+            syncPromise = null;
+        });
+        return syncPromise;
+    }
+
+    // reload 只在用户动作里调用：withSync=true（仅手动点「刷新」按钮）时先扫 JSONL 增量同步再重读；切范围只读库。
+    async function reload(withSync?: any) {
+        const refreshBtn = node('us-refresh');
+        if (refreshBtn) refreshBtn.disabled = true;
+        if (withSync) {
+            const syncing = runSync();
+            renderSubtitle();
+            await syncing;
         }
-        await load(state.range);
-        if (withSync) await loadRequests();
+        if (withSync) await Promise.all([load(state.range), loadRequests()]);
+        else await load(state.range);
         if (refreshBtn) refreshBtn.disabled = false;
         const host = root();
         if (!host || host.getClientRects().length === 0) return;
@@ -401,6 +427,20 @@ export function createSettingsPaneUsageStats(deps?: any) {
     }
 
     // ---------- 渲染 ----------
+
+    function renderSubtitle() {
+        const snap = state.snapshot || emptySnapshot(state.range);
+        const sub = node('us-sub');
+        if (!sub) return;
+        sub.textContent = snap.error
+            ? snap.error
+            : (syncPromise
+                ? '正在同步用量数据…（手动刷新中，已有数据与图表可直接查看）'
+                : (state.syncError
+                    ? '同步失败：' + state.syncError
+                    : '「今日 Token」为今日实时消耗，其余指标卡覆盖全历史；趋势与模型分布按所选范围统计（含辅助模型调用）'
+                        + (snap.generatedAt ? ' · 更新于 ' + timeText(snap.generatedAt) : '')));
+    }
 
     function renderAll() {
         const snap = state.snapshot || emptySnapshot(state.range);
@@ -411,15 +451,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
         renderModelTrendSection(snap);
         refreshLogModelFilter(snap);
         renderLog();
-        const sub = node('us-sub');
-        if (sub) {
-            sub.textContent = snap.error
-                ? snap.error
-                : (state.syncError
-                    ? '同步失败：' + state.syncError
-                    : '「今日 Token」为今日实时消耗，其余指标卡覆盖全历史；趋势与模型分布按所选范围统计；带 ~ 的数字含本地估算'
-                        + (snap.generatedAt ? ' · 更新于 ' + timeText(snap.generatedAt) : ''));
-        }
+        renderSubtitle();
         void renderCharts(snap);
     }
 
@@ -496,7 +528,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
         const cards = [
             {
                 label: '总 Token',
-                value: (totals.estimatedTokens > 0 ? '~' : '') + formatTokenCount(totals.tokens),
+                value: formatTokenCount(totals.tokens),
                 sub: formatTokenExact(totals.tokens) + ' tokens',
             },
             {label: '输入', value: formatTokenCount(totals.inputTokens), sub: formatTokenExact(totals.inputTokens) + ' tokens'},
@@ -523,12 +555,8 @@ export function createSettingsPaneUsageStats(deps?: any) {
             sub.className = 'us-mtotal-sub';
             sub.textContent = card.sub;
             box.append(label, value, sub);
-            if (card.label === '总 Token' && totals.estimatedTokens > 0) {
-                box.dataset.tip = '含本地估算部分（上游未返回 usage）：约 ' + formatTokenExact(totals.estimatedTokens)
-                    + ' tokens 为估算值，非计费精确数字。';
-                box.dataset.tipDelay = '0';
-            } else if (card.label === '总 Token' && totals.tokens === 0 && totals.requests > 0) {
-                box.dataset.tip = '上游未返回 token 用量且未产出可估算内容，token 按 0 计。';
+            if (card.label === '总 Token' && totals.tokens === 0 && totals.requests > 0) {
+                box.dataset.tip = '早期版本为上游未返回 token 用量的请求记过 0 token 行，token 按 0 计。';
                 box.dataset.tipDelay = '0';
             }
             host.appendChild(box);
@@ -542,12 +570,9 @@ export function createSettingsPaneUsageStats(deps?: any) {
         const cards = [
             {
                 label: '今日 Token',
-                value: (Number(summary.todayEstimatedTokens) > 0 ? '~' : '') + formatTokenCount(summary.todayTokens),
+                value: formatTokenCount(summary.todayTokens),
                 sub: formatTokenExact(summary.todayTokens) + ' tokens · ' + formatTokenExact(summary.todayRequests) + ' 次请求',
-                tip: '今天 0 点至今的 token 消耗与请求数（本地时区）'
-                    + (Number(summary.todayEstimatedTokens) > 0
-                        ? '；带 ~ 是因为其中约 ' + formatTokenExact(summary.todayEstimatedTokens) + ' tokens 为上游未回 usage 时的本地估算，非计费精确值。'
-                        : '；下方「累计 Token 数」等卡片仍是全历史口径。'),
+                tip: '今天 0 点至今的 token 消耗与请求数（本地时区）；下方「累计 Token 数」等卡片仍是全历史口径。',
             },
             {
                 label: '累计 Token 数',
@@ -751,8 +776,8 @@ export function createSettingsPaneUsageStats(deps?: any) {
         if (next) next.addEventListener('click', () => goLogPage(state.logPage + 1));
     }
 
-    // bindLogFilters 请求日志筛选工具栏：时间范围 + 可搜索模型下拉 + 关键字（防抖）。
-    // 三个控件只在骨架挂载时创建一次，模型候选随快照经 setOptions 静默刷新。
+    // bindLogFilters 请求日志筛选工具栏：时间范围 + 用途 + 可搜索模型下拉 + 关键字（防抖）。
+    // 控件只在骨架挂载时创建一次，模型候选随快照经 setOptions 静默刷新。
     function bindLogFilters() {
         const rangeHost = node('us-log-range-filter');
         if (rangeHost) {
@@ -770,6 +795,23 @@ export function createSettingsPaneUsageStats(deps?: any) {
                 },
             });
             rangeHost.appendChild(logRangePicker.element);
+        }
+        const kindHost = node('us-log-kind-filter');
+        if (kindHost) {
+            kindHost.replaceChildren();
+            logKindPicker = createSelect({
+                options: LOG_KIND_MODES.map((item) => ({value: item.key, label: item.label})),
+                value: state.logKind,
+                className: 'us-log-filter-select',
+                attrs: {'aria-label': '日志用途筛选'},
+                onChange: (event?: any) => {
+                    const next = String(event.target.value || '');
+                    if (next === state.logKind) return;
+                    state.logKind = next;
+                    reloadLogWithFilter();
+                },
+            });
+            kindHost.appendChild(logKindPicker.element);
         }
         const modelHost = node('us-log-model-filter');
         if (modelHost) {
@@ -817,9 +859,11 @@ export function createSettingsPaneUsageStats(deps?: any) {
                 onClick: () => {
                     clearTimeout(logQueryTimer);
                     state.logRange = 'all';
+                    state.logKind = '';
                     state.logModel = '';
                     state.logQuery = '';
                     if (logRangePicker) logRangePicker.setValue('all');
+                    if (logKindPicker) logKindPicker.setValue('');
                     if (logModelPicker) logModelPicker.setValue('');
                     if (logQueryInput) logQueryInput.control.value = '';
                     reloadLogWithFilter();
@@ -880,7 +924,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
         if (prev) prev.disabled = state.logLoading || state.logPage <= 1;
         const next = node('us-log-next');
         if (next) next.disabled = state.logLoading || state.logPage >= pages;
-        const hasFilter = Boolean(state.logModel || String(state.logQuery || '').trim() || state.logRange !== 'all');
+        const hasFilter = Boolean(state.logKind || state.logModel || String(state.logQuery || '').trim() || state.logRange !== 'all');
         if (logResetBtn) logResetBtn.classList.toggle('hidden', !hasFilter);
         const sub = node('us-log-sub');
         if (sub) {
@@ -939,26 +983,25 @@ export function createSettingsPaneUsageStats(deps?: any) {
         if (provider !== '—') providerCell.dataset.tip = provider;
         const estimated = Boolean(item && item.usageEstimated);
         const missingUsage = !estimated && isUsageMissing(item);
-        const modelCell = cell(model, 'us-log-ellipsis');
-        modelCell.dataset.tip = estimated
-            ? model + ' · ' + LOG_TIPS.usageEstimated
-            : (missingUsage ? model + ' · 上游未返回 token 用量' : model);
+        const kindLabel = callKindLabel(item && item.callKind);
+        const modelCell = cell(estimated ? model + ' [估]' : model, 'us-log-ellipsis');
+        modelCell.dataset.tip = [model, kindLabel ? '用途：' + kindLabel : '', estimated ? LOG_TIPS.usageEstimated : '',
+            missingUsage ? '早期未返回 token 用量的占位记录' : ''].filter(Boolean).join(' · ');
         modelCell.dataset.tipDelay = '0';
-        const tokenText = (value: unknown) => estimated
-            ? '~' + formatTokenCount(value)
-            : (missingUsage ? '—' : formatTokenCount(value));
+        const tokenText = (value: unknown) => missingUsage ? '—' : formatTokenCount(value);
+        const cacheText = (value: unknown) => (estimated || missingUsage) ? '—' : formatTokenCount(value);
         const speed = formatRequestSpeed(item);
-        const speedCell = cell(estimated && speed !== '—' ? '~' + speed : speed, 'us-log-num us-log-speed');
+        const speedCell = cell(speed, 'us-log-num us-log-speed');
         row.append(
             timeCell,
             accountCell,
             providerCell,
             modelCell,
-            cell(missingUsage ? '—' : tokenText(requestNewInputTokens(item)), 'us-log-num'),
+            cell(tokenText(requestNewInputTokens(item)), 'us-log-num'),
             cell(tokenText(item && item.completionTokens), 'us-log-num'),
-            cell(estimated ? '—' : tokenText(item && item.cachedTokens), 'us-log-num'),
-            cell(estimated ? '—' : tokenText(item && item.cacheWriteTokens), 'us-log-num'),
-            cell(estimated ? '—' : formatHitRate(item), 'us-log-num'),
+            cell(cacheText(item && item.cachedTokens), 'us-log-num'),
+            cell(cacheText(item && item.cacheWriteTokens), 'us-log-num'),
+            cell((estimated || missingUsage) ? '—' : formatHitRate(item), 'us-log-num'),
             speedCell,
             cell(formatTtft(item && item.ttftMs), 'us-log-num'),
             cell(formatChatDuration(item && item.modelMs), 'us-log-num'),
@@ -969,6 +1012,24 @@ export function createSettingsPaneUsageStats(deps?: any) {
 
     // ---------- ECharts ----------
 
+    // 图表库懒加载 Promise 缓存：打开面板即并行预热（与库内快照查询同时跑），
+    // 后续切维度/切范围/二次 renderAll 复用同一已解析实例，不重复走脚本加载。
+    let chartLibPromise: Promise<any> | null = null;
+    function loadChartLib(): Promise<any> {
+        if (chartLibPromise) return chartLibPromise;
+        chartLibPromise = Promise.all([
+            import('../../core/render/chart-render.ts'),
+            import('../../core/render/visual-spec.ts'),
+        ]).then(async ([chartMod, visualMod]) => ({
+            echarts: await chartMod.ensureEcharts(),
+            resolveColors: () => visualMod.resolveThemeColors(),
+        })).catch((e) => {
+            chartLibPromise = null;
+            throw e;
+        });
+        return chartLibPromise;
+    }
+
     async function renderCharts(snap?: any) {
         const trendEl = node('us-trend');
         const donutEl = node('us-donut');
@@ -977,13 +1038,9 @@ export function createSettingsPaneUsageStats(deps?: any) {
         let echarts: any = null;
         let colors = {};
         try {
-            // 动态加载：ECharts 加载器与主题色工具都不进主 bundle（图表只在进本页时才需要）
-            const [chartMod, visualMod] = await Promise.all([
-                import('../../core/render/chart-render.ts'),
-                import('../../core/render/visual-spec.ts'),
-            ]);
-            colors = visualMod.resolveThemeColors();
-            echarts = await chartMod.ensureEcharts();
+            const lib = await loadChartLib();
+            echarts = lib.echarts;
+            colors = lib.resolveColors();
         } catch (e: any) {
             showChartFallback(trendEl, '图表库加载失败');
             showChartFallback(donutEl, '');
@@ -1203,12 +1260,14 @@ export function createSettingsPaneUsageStats(deps?: any) {
         const host = root();
         if (!host) return;
         mountSkeleton(host);
-        // 先用库里的现有事实渲染（毫秒级），再按这次打开做一次增量同步并刷新。
-        // 首次打开会顺带回填历史会话；不做启动回填、不做定时轮询。
+        // 打开面板只查日汇总库、绝不自动扫 JSONL（SyncAll 仅在手动点「刷新」按钮时触发）。
+        // ECharts 脚本与库内快照查询并行加载，数据一到连趋势图一起立即画出。
+        void loadChartLib().catch(() => {
+            // 忽略原因：预热失败不提示，随后 renderCharts 正式加载时会重试并显示兜底文案
+        });
         await Promise.all([load(state.range), loadRequests()]);
-        if (!root() || root().getClientRects().length === 0) return;
-        renderAll();
-        await reload(true);
+        if (!root()) return;
+        if (root().getClientRects().length > 0) renderAll();
     }
 
     // 挂到宿主容器（应用页面标签页调用）：登记宿主 → 建骨架并加载 → 返回卸载函数
@@ -1222,6 +1281,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
             disposeCharts();
             clearTimeout(logQueryTimer);
             logModelPicker = null;
+            logKindPicker = null;
             logRangePicker = null;
             logQueryInput = null;
             logResetBtn = null;
@@ -1257,6 +1317,8 @@ function normalizeSnapshot(raw?: any, range?: any) {
         },
         dailyModelUsage: Array.isArray(snap.dailyModelUsage) ? snap.dailyModelUsage : [],
         models: Array.isArray(snap.models) ? snap.models : [],
+        accounts: Array.isArray(snap.accounts) ? snap.accounts : [],
+        purposes: Array.isArray(snap.purposes) ? snap.purposes : [],
         allModels: Array.isArray(snap.allModels) ? snap.allModels : [],
         error: typeof snap.error === 'string' ? snap.error : '',
     };

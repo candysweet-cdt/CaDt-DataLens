@@ -150,10 +150,8 @@ type logEvent struct {
 		ModelMs        int64       `json:"modelMs"`
 		FirstTokenMs   int64       `json:"firstTokenMs"`
 		StatusCode     int         `json:"statusCode"`
-		Status         string      `json:"status"`
-		Error          string      `json:"error"`
 		Reasoning      string      `json:"reasoning"`
-		UsageEstimated bool        `json:"usageEstimated"`
+		UsageEstimated bool        `json:"usageEstimated"` // 旧版本地估算写入的标记：重扫跳过，不把估算值当事实
 		Usage          *UsageField `json:"usage"`
 	} `json:"m"`
 }
@@ -230,7 +228,7 @@ type groupLogEvent struct {
 	Provider       string      `json:"modelProvider"`
 	AgentName      string      `json:"agentName"`
 	StatusCode     int         `json:"statusCode"`
-	UsageEstimated bool        `json:"usageEstimated"`
+	UsageEstimated bool        `json:"usageEstimated"` // 旧版本地估算标记：重扫跳过
 	Usage          *UsageField `json:"usage"`
 	Timing         *struct {
 		TotalMs int64 `json:"totalMs"`
@@ -240,6 +238,11 @@ type groupLogEvent struct {
 
 // parseGroupLogLine 从群聊消息行里取一条 assistant usage 事实（纯函数，供测试）。
 // 幂等键用持久化的消息 gid（与前端上报同 key），不依赖 ts 精度。
+// hasRealUsageTokens 上游真实 usage 至少有正的非缓存/缓存 token；全 0 的 usage 块视同未返回（不覆盖库内估算行）。
+func hasRealUsageTokens(u *UsageField) bool {
+	return u != nil && (u.PromptTokens > 0 || u.CompletionTokens > 0 || u.TotalTokens > 0 || u.CachedTokens > 0 || u.CacheWriteTokens > 0)
+}
+
 func parseGroupLogLine(sessionID string, line []byte) (Event, bool) {
 	if len(line) == 0 {
 		return Event{}, false
@@ -248,19 +251,12 @@ func parseGroupLogLine(sessionID string, line []byte) (Event, bool) {
 	if err := json.Unmarshal(line, &raw); err != nil {
 		return Event{}, false
 	}
-	if raw.Kind != "msg" || raw.Role != "assistant" {
-		return Event{}, false
-	}
-	if raw.Usage == nil && strings.TrimSpace(raw.Model) == "" {
+	if raw.Kind != "msg" || raw.Role != "assistant" || !hasRealUsageTokens(raw.Usage) || raw.UsageEstimated {
 		return Event{}, false
 	}
 	ts := raw.Ts
 	if ts <= 0 {
 		return Event{}, false
-	}
-	usage := UsageField{}
-	if raw.Usage != nil {
-		usage = *raw.Usage
 	}
 	if ts < 1e12 {
 		ts *= 1000
@@ -286,14 +282,13 @@ func parseGroupLogLine(sessionID string, line []byte) (Event, bool) {
 		ModelAccount:     clampText(account, maxModelNameLen),
 		AccountID:        clampText(strings.TrimSpace(raw.AccountID), maxModelNameLen),
 		Provider:         clampText(strings.TrimSpace(raw.Provider), maxProviderLen),
-		PromptTokens:     clampTokens(usage.PromptTokens),
-		CompletionTokens: clampTokens(usage.CompletionTokens),
-		TotalTokens:      clampTokens(usage.TotalTokens),
-		CachedTokens:     clampTokens(usage.CachedTokens),
-		CacheWriteTokens: clampTokens(usage.CacheWriteTokens),
-		ReasoningTokens:  clampTokens(usage.ReasoningTokens),
+		PromptTokens:     clampTokens(raw.Usage.PromptTokens),
+		CompletionTokens: clampTokens(raw.Usage.CompletionTokens),
+		TotalTokens:      clampTokens(raw.Usage.TotalTokens),
+		CachedTokens:     clampTokens(raw.Usage.CachedTokens),
+		CacheWriteTokens: clampTokens(raw.Usage.CacheWriteTokens),
+		ReasoningTokens:  clampTokens(raw.Usage.ReasoningTokens),
 		StatusCode:       clampStatusCode(raw.StatusCode),
-		UsageEstimated:   raw.UsageEstimated,
 	}
 	if raw.Timing != nil {
 		ev.TurnMs = clampTokens(raw.Timing.TotalMs)
@@ -306,9 +301,9 @@ func parseGroupLogLine(sessionID string, line []byte) (Event, bool) {
 	return ev, true
 }
 
-// parseSessionLogLine 从一行 JSONL 里取一条 assistant usage 事实（纯函数，供测试）。
-// 历史 usage 为 null 的行兜底 token 记 0；新行由前端在流结束时本地估算后写进 m.usage + m.usageEstimated，
-// 这里直接读同一组数字，扫描器自身不做上下文估算。
+// parseSessionLogLine 从一行 JSONL 里取一条 assistant 真实 usage 事实（纯函数，供测试）。
+// 只收上游真实返回的非 0 usage：空/全 0 usage 或带 usageEstimated 标记的行一律跳过——
+// 当场估算直写库的行在 JSONL 里 usage 为空，手动刷新扫描不会重复插入或用 0 覆盖估算值。
 func parseSessionLogLine(sessionID string, line []byte) (Event, bool) {
 	if len(line) == 0 {
 		return Event{}, false
@@ -317,22 +312,12 @@ func parseSessionLogLine(sessionID string, line []byte) (Event, bool) {
 	if err := json.Unmarshal(line, &raw); err != nil {
 		return Event{}, false
 	}
-	if raw.T != "msg" || raw.M.Role != "assistant" {
+	if raw.T != "msg" || raw.M.Role != "assistant" || !hasRealUsageTokens(raw.M.Usage) || raw.M.UsageEstimated {
 		return Event{}, false
 	}
 	ts := raw.M.Ts
 	if ts <= 0 {
 		return Event{}, false // 没有时间戳归不了日，宁缺勿错
-	}
-	// 无 usage 的兜底只收「模型名非空且正常完成」的真实模型请求：本地合成卡片（model 为空）、
-	// 用户取消（stopped）与报错占位都不算模型消耗。新行的估算 usage 非 nil 不受此限。
-	if raw.M.Usage == nil && (raw.M.Status != "done" || strings.TrimSpace(raw.M.Model) == "" ||
-		strings.TrimSpace(raw.M.Error) != "") {
-		return Event{}, false
-	}
-	usage := UsageField{}
-	if raw.M.Usage != nil {
-		usage = *raw.M.Usage
 	}
 	if ts < 1e12 {
 		ts *= 1000
@@ -341,6 +326,7 @@ func parseSessionLogLine(sessionID string, line []byte) (Event, bool) {
 	if model == "" {
 		model = unknownModelName
 	}
+	usage := *raw.M.Usage
 	// 库里只存「隐藏推理」量：消息带可见思考文本时推理耗时在生成窗口内、速度不扣（与前端上报同口径）。
 	hiddenReasoning := clampTokens(usage.ReasoningTokens)
 	if strings.TrimSpace(raw.M.Reasoning) != "" {
@@ -364,7 +350,6 @@ func parseSessionLogLine(sessionID string, line []byte) (Event, bool) {
 		ModelMs:          clampTokens(raw.M.ModelMs),
 		TtftMs:           clampTokens(raw.M.FirstTokenMs),
 		StatusCode:       clampStatusCode(raw.M.StatusCode),
-		UsageEstimated:   raw.M.UsageEstimated,
 	}
 	if ev.TotalTokens <= 0 {
 		ev.TotalTokens = ev.PromptTokens + ev.CompletionTokens

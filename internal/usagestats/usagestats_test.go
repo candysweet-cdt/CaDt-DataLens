@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -92,13 +93,9 @@ func TestEventFromInput(t *testing.T) {
 	if _, err := eventFromInput(RecordInput{SessionID: "", Usage: &UsageField{}}); err == nil {
 		t.Fatal("空 sessionId 应报错")
 	}
-	// 上游未回 usage（nil）不再整条丢弃：保留事实行，token 全 0
-	ev, err = eventFromInput(RecordInput{SessionID: "s1", Ts: now, Model: "gpt-6.3-astra", StatusCode: 200, Usage: nil})
-	if err != nil {
-		t.Fatalf("空 usage 也应保留请求事实：%v", err)
-	}
-	if ev.TotalTokens != 0 || ev.PromptTokens != 0 || ev.Model != "gpt-6.3-astra" || ev.StatusCode != 200 {
-		t.Fatalf("空 usage 归一字段不对：%+v", ev)
+	// 上游未回 usage（nil）不做本地估算、也不写 0 token 占位，直接报错跳过
+	if _, err := eventFromInput(RecordInput{SessionID: "s1", Ts: now, Model: "gpt-6.3-astra", StatusCode: 200, Usage: nil}); err == nil {
+		t.Fatal("空 usage 应报错，不写入事实库")
 	}
 }
 
@@ -123,25 +120,23 @@ func TestParseSessionLogLine(t *testing.T) {
 	if !ok || ev.ReasoningTokens != 0 {
 		t.Fatalf("可见思考应清零隐藏推理：ok=%v %+v", ok, ev)
 	}
-	// 用户消息 / 无 ts / 纯报错且无 usage 都跳过
+	// 用户消息 / 无 ts / 无 usage（含 status=done 但上游没回 usage）/ 本地估算行 都跳过
 	for _, raw := range []string{
 		`{"v":1,"t":"msg","mid":"m2","m":{"role":"user","ts":1700000000000}}`,
 		`{"v":1,"t":"msg","mid":"m4","m":{"role":"assistant","usage":{"totalTokens":1}}}`,
 		`{"v":1,"t":"msg","mid":"m5","m":{"role":"assistant","ts":1700000000000,"status":"error","error":"401"}}`,
 		`{"v":1,"t":"msg","mid":"m6","m":{"role":"assistant","ts":1700000000000,"usage":null,"error":"网关错误"}}`,
+		`{"v":1,"t":"msg","mid":"m7","m":{"role":"assistant","ts":1700000003000,"model":"gpt-6.3-astra","status":"done","statusCode":200,"usage":null,"modelMs":6000}}`,
 		`{"v":1,"t":"msg","mid":"m8","m":{"role":"assistant","ts":1700000000000,"usage":null,"model":""}}`,
 		`{"v":1,"t":"msg","mid":"m9","m":{"role":"assistant","ts":1700000000000,"usage":null,"model":"m","status":"stopped"}}`,
+		`{"v":1,"t":"msg","mid":"m10","m":{"role":"assistant","ts":1700000000000,"model":"m","status":"done","usageEstimated":true,"usage":{"totalTokens":50500}}}`,
+		`{"v":1,"t":"msg","mid":"m11","m":{"role":"assistant","ts":1700000000000,"model":"m","status":"done","usage":{"promptTokens":0,"completionTokens":0,"totalTokens":0}}}`,
 		`{"v":1,"t":"header","id":"sess"}`,
 		`not json`,
 	} {
 		if _, ok := parseSessionLogLine("sess", []byte(raw)); ok {
 			t.Fatalf("不该解析：%s", raw)
 		}
-	}
-	// 上游未回 usage 的正常完成（status=done，200）助手行要保留，token 为 0、时序保留
-	noUsage := []byte(`{"v":1,"t":"msg","mid":"m7","m":{"role":"assistant","ts":1700000003000,"model":"gpt-6.3-astra","status":"done","statusCode":200,"usage":null,"modelMs":6000,"firstTokenMs":900}}` + "\n")
-	if ev, ok := parseSessionLogLine("sess", noUsage); !ok || ev.Model != "gpt-6.3-astra" || ev.TotalTokens != 0 || ev.ModelMs != 6000 || ev.StatusCode != 200 {
-		t.Fatalf("无 usage 的正常助手行应保留：ok=%v %+v", ok, ev)
 	}
 	// total 缺失回退
 	ev, ok = parseSessionLogLine("sess", []byte(`{"v":1,"t":"msg","m":{"role":"assistant","ts":1700000001000,"usage":{"promptTokens":3,"completionTokens":4}}}`))
@@ -175,8 +170,11 @@ func TestParseGroupLogLine(t *testing.T) {
 			t.Fatalf("不该解析：%s", raw)
 		}
 	}
-	if ev, ok := parseGroupLogLine("group:g1", []byte(`{"kind":"msg","role":"assistant","model":"gpt-x","ts":1700000000000,"usage":null}`)); !ok || ev.TotalTokens != 0 {
-		t.Fatalf("群聊无 usage 行也应保留：ok=%v %+v", ok, ev)
+	if _, ok := parseGroupLogLine("group:g1", []byte(`{"kind":"msg","role":"assistant","model":"gpt-x","ts":1700000000000,"usage":null}`)); ok {
+		t.Fatal("群聊无 usage 行不应计入")
+	}
+	if _, ok := parseGroupLogLine("group:g1", []byte(`{"kind":"msg","role":"assistant","model":"gpt-x","ts":1700000000000,"usageEstimated":true,"usage":{"totalTokens":999}}`)); ok {
+		t.Fatal("群聊本地估算行不应计入")
 	}
 	// 没有 gid 时回退到 ts
 	ev, ok = parseGroupLogLine("group:g1", []byte(`{"kind":"msg","role":"assistant","ts":1700000001000,"usage":{"totalTokens":2}}`))
@@ -285,7 +283,7 @@ func TestLoadRequestsFilter(t *testing.T) {
 	// 今日凌晨 0:30 可能晚于 now（跨日边界测试不稳定）：用 now 与 now-30m，二者都在今天则 today 计数为 2，
 	// 若跨午夜（now-30m 落在昨天）下面用动态期望对齐。
 	recs := []string{
-		fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"gpt-6.3-astra","modelAccount":"ChatGPT","statusCode":200,"modelMs":5000}`, todayMs-60*1000),
+		fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"gpt-6.3-astra","modelAccount":"ChatGPT","statusCode":200,"modelMs":5000,"usage":{"promptTokens":80,"completionTokens":20}}`, todayMs-60*1000),
 		fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"deepseek-v4.1-flash","modelAccount":"OpenCode Go","statusCode":200,"usage":{"promptTokens":100,"completionTokens":20}}`, todayMs-120*1000),
 		fmt.Sprintf(`{"sessionId":"s2","ts":%d,"model":"gpt-6.3-astra","modelAccount":"ChatGPT","usage":{"totalTokens":200}}`, todayMs-10*dayMs),
 		fmt.Sprintf(`{"sessionId":"s3","ts":%d,"model":"sensenova-6.9-flash","modelAccount":"SenseNova","usage":{"totalTokens":50}}`, todayMs-2*dayMs),
@@ -728,47 +726,139 @@ func appendFile(path, text string) error {
 	return err
 }
 
-func TestEstimatedUsagePriorityAndBackfill(t *testing.T) {
+// 日汇总表与触发器：LoadSnapshot（读 usage_daily）必须与逐事件纯聚合 buildSnapshot 口径完全一致，
+// 且 upsert 覆盖旧值时汇总同步增减、不重复累加。
+func TestLoadSnapshotDailyMatchesEventAggregation(t *testing.T) {
 	root := t.TempDir()
 	dataRoot = func() string { return root }
 	t.Cleanup(func() {
 		Close()
 		dataRoot = appdata.Root
 	})
+	now := time.Now()
+	ts := func(hoursAgo int) int64 { return now.Add(-time.Duration(hoursAgo) * time.Hour).UnixMilli() }
+	payloads := []string{
+		fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"m1","modelAccount":"甲","accountId":"a1","provider":"openai","turnMs":5000,"usage":{"promptTokens":100,"completionTokens":20,"totalTokens":120}}`, ts(1)),
+		// 预测下一句（辅助用途）
+		fmt.Sprintf(`{"sessionId":"s1","messageId":"aux-p1","callKind":"predict","ts":%d,"model":"aux-m","modelAccount":"乙","accountId":"a2","turnMs":0,"usage":{"promptTokens":500,"completionTokens":10,"totalTokens":510}}`, ts(1)+1),
+		// 标题生成
+		fmt.Sprintf(`{"sessionId":"s1","messageId":"aux-t1","callKind":"title","ts":%d,"model":"aux-m","modelAccount":"乙","accountId":"a2","usage":{"promptTokens":200,"completionTokens":8,"totalTokens":208}}`, ts(1)+2),
+		// 自动分类器
+		fmt.Sprintf(`{"sessionId":"s2","messageId":"aux-c1","callKind":"classifier","ts":%d,"model":"m1","modelAccount":"甲","accountId":"a1","usage":{"promptTokens":300,"completionTokens":5,"totalTokens":305}}`, ts(2)),
+		// 上下文压缩（40 小时前，落在 30d 内、今日外）
+		fmt.Sprintf(`{"sessionId":"s2","messageId":"aux-cp1","callKind":"compact","ts":%d,"model":"aux-m","modelAccount":"乙","accountId":"a2","usage":{"promptTokens":2000,"completionTokens":300,"totalTokens":2300}}`, ts(40)),
+		// 同名不同 id 账号 + 昨天窗口外模型
+		fmt.Sprintf(`{"sessionId":"s3","ts":%d,"model":"old-m","modelAccount":"甲","accountId":"a3","usage":{"promptTokens":900,"completionTokens":100,"totalTokens":1000}}`, ts(24*40)),
+	}
+	for _, p := range payloads {
+		if err := Record(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertMatch := func(stage string) {
+		t.Helper()
+		events, err := loadEvents()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rk := range []string{"today", "7d", "30d"} {
+			got, err := LoadSnapshot(rk)
+			if err != nil {
+				t.Fatalf("%s LoadSnapshot(%s): %v", stage, rk, err)
+			}
+			want := buildSnapshot(events, rk, time.Now())
+			got.GeneratedAt = 0
+			want.GeneratedAt = 0
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s range=%s 快照与日汇总不一致：\n got=%+v\nwant=%+v", stage, rk, got.Summary, want.Summary)
+			}
+		}
+	}
+	assertMatch("首次写入后")
+	// 幂等覆盖：同一会话+时间戳重放但 token 变大（模拟 upsert 更新旧行），触发器应扣旧加新
+	if err := Record(fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"m1","modelAccount":"甲","accountId":"a1","provider":"openai","turnMs":5000,"usage":{"promptTokens":400,"completionTokens":50,"totalTokens":450}}`, ts(1))); err != nil {
+		t.Fatal(err)
+	}
+	assertMatch("upsert 覆盖后")
+
+	snap, err := LoadSnapshot("30d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	purposeTokens := map[string]int64{}
+	for _, row := range snap.Purposes {
+		purposeTokens[row.Label] = row.Tokens
+	}
+	if purposeTokens["预测下一句"] != 510 || purposeTokens["标题生成"] != 208 || purposeTokens["自动分类器"] != 305 ||
+		purposeTokens["上下文压缩"] != 2300 || purposeTokens["对话与其他"] != 450 {
+		t.Fatalf("按用途聚合不对：%+v", snap.Purposes)
+	}
+	// 请求日志按用途筛选
+	if p, err := LoadRequests(0, 10, RequestFilter{Kind: kindPredict}); err != nil || p.Total != 1 {
+		t.Fatalf("按 predict 筛选日志：%+v %v", p, err)
+	}
+	if p, err := LoadRequests(0, 20, RequestFilter{Kind: "other"}); err != nil || p.Total != 2 {
+		t.Fatalf("按 other 筛选日志：%+v %v", p, err)
+	}
+}
+
+// 补估算标记列绝不清游标；估算行可入库带标记，0 占位不覆盖估算、实测可覆盖估算。
+func TestEnsureEstimatedColumnKeepsCursorsAndPriority(t *testing.T) {
+	Close()
+	root := t.TempDir()
+	dataRoot = func() string { return root }
+	t.Cleanup(func() {
+		Close()
+		dataRoot = appdata.Root
+	})
+	raw, err := sql.Open("sqlite", filepath.Join(root, usageDBFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 建一个缺 usage_estimated 列的老库（且其他列齐全，模拟上轮迁移前的状态）
+	schemaWithoutEst := strings.Replace(schemaSQL, ",\n\tusage_estimated INTEGER NOT NULL DEFAULT 0\n", "\n", 1)
+	if strings.Contains(schemaWithoutEst, "usage_estimated") {
+		t.Fatal("测试前提：老库表定义不应含 usage_estimated")
+	}
+	if _, err := raw.Exec(schemaWithoutEst + `
+INSERT INTO usage_sync_state (session_id, byte_offset, file_size, file_mtime, prefix_hash, updated_at) VALUES ('s1', 123, 456, 789, 'abcd', 1);
+`); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	_ = raw.Close()
+
+	if err := ensureDB(); err != nil {
+		t.Fatal(err)
+	}
+	var colCount int
+	if err := db().QueryRow(`SELECT COUNT(*) FROM pragma_table_info('usage_events') WHERE name = 'usage_estimated'`).Scan(&colCount); err != nil || colCount != 1 {
+		t.Fatalf("老库应补出 usage_estimated 列：colCount=%d err=%v", colCount, err)
+	}
+	var cursorCount int
+	if err := db().QueryRow(`SELECT COUNT(*) FROM usage_sync_state`).Scan(&cursorCount); err != nil || cursorCount != 1 {
+		t.Fatalf("补估算标记列绝不能清同步游标：count=%d err=%v", cursorCount, err)
+	}
+
 	base := time.Now().UnixMilli()
-	// 1) 手动补库的估算行（usageEstimated=true + 估算 token 值）
-	if err := Record(fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"gpt-6.3-astra","modelAccount":"ChatGPT","statusCode":200,"usageEstimated":true,"usage":{"promptTokens":90000,"completionTokens":800,"totalTokens":90800}}`, base)); err != nil {
+	estPayload := fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"m1","usageEstimated":true,"usage":{"promptTokens":50000,"completionTokens":800,"totalTokens":50800}}`, base)
+	if err := Record(estPayload); err != nil {
 		t.Fatal(err)
 	}
-	// 2) 模拟后台重扫同一 JSONL 行的 0 token 非估算占位：不得覆盖估算值
-	if err := Record(fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"gpt-6.3-astra","modelAccount":"ChatGPT","statusCode":200}`, base)); err != nil {
+	// 同幂等键 0 token 非估算行不能覆盖估算
+	if err := Record(fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"m1","usage":{"totalTokens":0}}`, base)); err != nil {
 		t.Fatal(err)
 	}
-	events, err := loadEvents()
-	if err != nil || len(events) != 1 || events[0].TotalTokens != 90800 || !events[0].UsageEstimated {
-		t.Fatalf("估算行被 0 占位覆盖：%v %+v", err, events)
+	page, err := LoadRequests(0, 10, RequestFilter{})
+	if err != nil || page.Total != 1 || !page.Items[0].UsageEstimated || page.Items[0].PromptTokens != 50000 {
+		t.Fatalf("0 占位覆盖了估算行或标记丢失：err=%v page=%+v", err, page)
 	}
-	// 3) 请求日志带 usageEstimated；快照聚合出 estimatedTokens / todayEstimatedTokens
-	page, err := LoadRequests(0, 10, RequestFilter{Model: "gpt-6.3-astra"})
-	if err != nil || page.Total != 1 || !page.Items[0].UsageEstimated {
-		t.Fatalf("请求日志 UsageEstimated 丢失：%+v %v", page, err)
-	}
-	snap := buildSnapshot(events, "today", time.Now())
-	if len(snap.Models) != 1 || snap.Models[0].EstimatedTokens != 90800 || snap.Summary.TodayEstimatedTokens != 90800 {
-		t.Fatalf("estimatedTokens 聚合不对：%+v / %+v", snap.Models, snap.Summary)
-	}
-	// 4) 后续拿到真实 usage（totalTokens > 0）则允许覆盖估算值
-	if err := Record(fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"gpt-6.3-astra","usage":{"promptTokens":100000,"completionTokens":900,"totalTokens":100900}}`, base)); err != nil {
+	// 后续真实 usage > 0 允许覆盖估算并去掉估算标记
+	if err := Record(fmt.Sprintf(`{"sessionId":"s1","ts":%d,"model":"m1","usage":{"promptTokens":60000,"completionTokens":900,"totalTokens":60900}}`, base)); err != nil {
 		t.Fatal(err)
 	}
-	events, _ = loadEvents()
-	if len(events) != 1 || events[0].TotalTokens != 100900 || events[0].UsageEstimated {
-		t.Fatalf("真实 usage 未覆盖估算值：%+v", events)
-	}
-	// 5) JSONL 里带估算 usage 的行解析后保留 usageEstimated 与数值
-	line := []byte(`{"v":1,"t":"msg","m":{"role":"assistant","model":"gpt-6.3-astra","ts":1700000000000,"status":"done","usageEstimated":true,"usage":{"promptTokens":50000,"completionTokens":500,"totalTokens":50500}}}` + "\n")
-	ev, ok := parseSessionLogLine("s9", line)
-	if !ok || !ev.UsageEstimated || ev.TotalTokens != 50500 {
-		t.Fatalf("JSONL 估算行解析不对：ok=%v %+v", ok, ev)
+	page, err = LoadRequests(0, 10, RequestFilter{})
+	if err != nil || page.Total != 1 || page.Items[0].UsageEstimated || page.Items[0].PromptTokens != 60000 {
+		t.Fatalf("实测行未覆盖估算：err=%v page=%+v", err, page)
 	}
 }
