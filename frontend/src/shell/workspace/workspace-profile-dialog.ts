@@ -160,7 +160,7 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
     let pendingPick = false;
     const multiple = deps.allowMultiple === true;
 
-    function open(existing?: WorkspaceProfile): void {
+    function open(existing?: WorkspaceProfile, seedFolder?: string): void {
         if (active) {
             active.focus();
             return;
@@ -168,6 +168,12 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
         if (pendingSave || pendingPick) return;
 
         const draft = draftFrom(existing);
+        // 从侧边栏「转为工作区」进入：把该文件夹预填为唯一源文件夹（主目录），名称沿用目录名。
+        if (!existing && seedFolder) {
+            draft.roots = [{id: '', alias: suggestWorkspaceAlias(basename(seedFolder), []), path: seedFolder}];
+            draft.majorIndex = 0;
+            draft.name = basename(seedFolder);
+        }
         const policy = deps.dataLocation;
         const storedLocation = existing?.workspaceDataLocation;
         const invalidLocation = storedLocation !== undefined && storedLocation !== 'project' && storedLocation !== 'app';
@@ -270,7 +276,7 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
         const hint = el('span', 'workspace-profile-hint', 'AI 访问仍按会话权限确认。');
         const modal = createModal({
             id: 'workspace-profile-editor', mask: 'auto', ariaLabel: title,
-            cardClass: ['workspace-editor-dialog'], initialFocus: existing ? name : add, restoreFocus: true,
+            cardClass: ['workspace-editor-dialog'], initialFocus: existing || seedFolder ? name : add, restoreFocus: true,
             onClose: () => { cleanupReorder(); if (active === state) active = undefined; },
         });
         const state = {
@@ -325,7 +331,7 @@ export function createWorkspaceProfileDialog(deps: WorkspaceProfileDialogDeps) {
                 if (isMajor && existing) actions.append(renderLockedMajor());
                 if (!existing && !isMajor && multiple) {
                     const mark = createButton({
-                        label: '设为主要', size: 'sm', tip: '设为工作区主目录（不带短名的裸路径落到这里）',
+                        label: '主要', size: 'sm', tip: '设为工作区主目录（不带短名的裸路径落到这里）',
                         onClick: () => selectMajor(i),
                     });
                     mark.setAttribute('aria-label', '设为主要 ' + title);

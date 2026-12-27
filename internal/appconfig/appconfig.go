@@ -60,9 +60,12 @@ type Capture struct {
 	CopyOnSave bool   `json:"copyOnSave,omitempty"`
 	// IncludeCursor：抓帧时把鼠标指针画进画面（做教程用）。缺省关。
 	IncludeCursor bool `json:"includeCursor,omitempty"`
-	// RememberSelection：下一轮截图自动框出上次的选区（反复截同一块时省事）。同样用指针区分
-	// 「没写」与「写了 false」：没写 = 开。
+	// RememberSelection：下一轮截图自动框出上次的选区（反复截同一块时省事）。用指针区分
+	// 「没写」与「写了 false」：没写 = 关（缺省值归 screencap.DefaultSettings；2026-12-27 起由开改关）。
 	RememberSelection *bool `json:"rememberSelection,omitempty"`
+	// OCRChoice：截图工具条的「文字识别」用外部工具 ocr 能力槽里的哪个后端（槽内的后端名）；
+	// 留空 = 槽里的第一个。槽里配了哪几家归 tools.json 管，这里只记「选了哪一家」。
+	OCRChoice string `json:"ocrChoice,omitempty"`
 	// LastSelection：上一次截走的选区（哪块屏 + 该屏本地的物理像素矩形），只留最后一块，给
 	// 「记住上次选区」恢复用。这是运行期记下的状态而不是用户偏好，跟着开关住在同一段里。
 	LastSelection *CaptureSelection `json:"lastSelection,omitempty"`

@@ -221,6 +221,29 @@ test('create: picks once, prefills a name, preserves a failed draft, then saves 
     assert.equal(fakeDocument.body.children.length, 0);
 });
 
+test('promote: opens prefilled with the folder as the only source and saves it as a workspace', async () => {
+    const drafts: WorkspaceProfileDraft[] = [];
+    const dialog = createWorkspaceProfileDialog({
+        pickFolder: () => assert.fail('promotion never prompts for a folder'),
+        save: async draft => {
+            drafts.push(draft);
+            return {...profile, name: draft.name, major: 'r1', roots: [{id: 'r1', path: draft.roots[0].path, alias: draft.roots[0].alias}]};
+        },
+        onSaved() {},
+    });
+    dialog.open(undefined, 'D:\\repos\\demo');
+    await wait();
+    assert.equal(name().value, 'demo');
+    assert.equal(fakeDocument.activeElement, name());
+    assert.equal(btn('创建').disabled, false);
+    btn('创建').click();
+    await wait();
+    assert.deepEqual(drafts, [{
+        id: '', expectedRevision: 0, name: 'demo', icon: 'folder', color: 'blue', majorIndex: 0,
+        roots: [{id: '', alias: 'demo', path: 'D:\\repos\\demo'}],
+    }]);
+});
+
 test('edit: preserves previous members and revision; closing an active write does not navigate', async () => {
     const results: {foreground: boolean; created: boolean}[] = [];
     let request: WorkspaceProfileDraft | undefined;
@@ -295,7 +318,7 @@ test('multi-root draft: deduplicates paths, offers aliases and switches major wi
     inputValue(second, '  api  ');
     assert.equal(btn('创建').disabled, false);
     assert.equal(drafts.length, 0);
-    // 「设为主要」只出现在非主要行，并挂悬停/聚焦显现专用类（label 取目录末级名 src，不是短名 api）。
+    // 「主要」按钮只出现在非主要行（label 取目录末级名 src，不是短名 api）。
     const markButtons = fakeDocument.body.querySelectorAll('.workspace-profile-mark-major');
     assert.equal(markButtons.length, 1);
     assert.equal(markButtons[0].attributes.get('aria-label'), '设为主要 src');

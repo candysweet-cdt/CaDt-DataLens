@@ -158,26 +158,27 @@ func TestStoreLoadDropsLegacySettingsGeometry(t *testing.T) {
 	for _, legacy := range []string{
 		`{"version":1,"windows":{"main":{"x":1,"y":2,"width":1200,"height":800},"settings":{"x":481,"y":138,"width":980,"height":680}}}`,
 		`{"version":2,"windows":{"main":{"x":1,"y":2,"width":1200,"height":800},"settings":{"x":294,"y":66,"width":1120,"height":780}}}`,
+		`{"version":3,"windows":{"main":{"x":1,"y":2,"width":1200,"height":800},"settings":{"x":167,"y":8,"width":1380,"height":880}}}`,
 	} {
 		if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		s := Load(path)
 		if _, ok := s.Get("settings"); ok {
-			t.Fatalf("旧版本（%s）的 settings 记录（旧默认尺寸）应被丢弃，让新默认尺寸生效", legacy[:12])
+			t.Fatalf("旧版本（%s）的 settings 记录（误放大落盘的尺寸）应被丢弃一次，让默认尺寸生效", legacy[:12])
 		}
 		if _, ok := s.Get("main"); !ok {
 			t.Fatal("其它窗口的几何必须保留")
 		}
 	}
 
-	current := `{"version":3,"windows":{"settings":{"x":100,"y":80,"width":1380,"height":880}}}`
+	current := `{"version":4,"windows":{"settings":{"x":100,"y":80,"width":1040,"height":760}}}`
 	if err := os.WriteFile(path, []byte(current), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	got, ok := Load(path).Get("settings")
-	if !ok || got.Width != 1380 || got.Height != 880 {
-		t.Fatalf("当前版本（v3）的 settings 记录应照常恢复，got=%+v ok=%v", got, ok)
+	if !ok || got.Width != 1040 || got.Height != 760 {
+		t.Fatalf("当前版本（v4）的 settings 记录（用户自调尺寸）应照常恢复，got=%+v ok=%v", got, ok)
 	}
 }
 

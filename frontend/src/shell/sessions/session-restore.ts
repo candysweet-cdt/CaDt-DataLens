@@ -348,7 +348,12 @@ async function handleReuseSessionRequest(req?: any) {
         try { panel.open(true); } catch (e: any) { /* 展开失败不阻断切换 */ }
     }
     try {
-        const res = await panel.bridgeSwitchSession(String(req.sessionId));
+        const id = String(req.sessionId);
+        const detailed = typeof panel.bridgeSwitchSessionDetailed === 'function';
+        const res = detailed ? await panel.bridgeSwitchSessionDetailed(id) : await panel.bridgeSwitchSession(id);
+        // 旧桥把 window / stale 等结果也映射成 ID。只有本窗实际打开的目标才可回执。
+        if (detailed && res?.outcome !== 'local' &&
+            !(res?.outcome==='side-tab' && id.startsWith('side-v1-'))) return 'mismatch';
         // switchSession 对「会话已删 / 软切换短路 / 支线重定向到母会话」不报错——
         // 用返回值校验是否真的落到了请求的那个会话上，没落地按 mismatch 让投递方兜底
         if (!res || res.id !== String(req.sessionId)) return 'mismatch';

@@ -42,6 +42,24 @@ func TestMarkOpenedEmpty(t *testing.T) {
 	}
 }
 
+func TestMarkAppStartFirstThenFalse(t *testing.T) {
+	Reset()
+	if !MarkAppStart() {
+		t.Fatal("本进程首次调用应返回 true")
+	}
+	if MarkAppStart() {
+		t.Fatal("同一进程重复调用应返回 false（多窗口只跑一次）")
+	}
+	// 与工作区账本互不影响
+	if MarkOpened(`D:\ws`) == false {
+		t.Fatal("工作区账本不应被 app-start 影响")
+	}
+	Reset()
+	if !MarkAppStart() {
+		t.Fatal("Reset 后应重新算首次")
+	}
+}
+
 func TestReset(t *testing.T) {
 	Reset()
 	MarkOpened(`D:\ws`)

@@ -25,10 +25,7 @@ func PolicyFor(mode Mode) ModePolicy {
 	case ModeFloat:
 		return ModePolicy{Title: "AI 助手 · CaDt-DataLens", Width: 560, Height: 760, MinWidth: 360, MinHeight: 480, AlwaysOnTop: true}
 	case ModeSettings:
-		// 设置窗承载完整的设置页与模型账号编辑弹层（表单两栏 + 子卡片），默认给足尺寸：
-		// 1120×780 在 1.5× 缩放的 2K 屏上仍显局促，弹层要一路滚动。Normalize 会按工作区收敛，
-		// 小屏不会溢出。
-		return ModePolicy{Title: "设置 · CaDt-DataLens", Width: 1380, Height: 880, MinWidth: 900, MinHeight: 600}
+		return ModePolicy{Title: "设置 · CaDt-DataLens", Width: 980, Height: 720, MinWidth: 620, MinHeight: 460}
 	case ModeDebug:
 		return ModePolicy{Title: "调试控制台 · CaDt-DataLens", Width: 780, Height: 460, MinWidth: 400, MinHeight: 300, HiddenOnTaskbar: true}
 	case ModeTerminal:

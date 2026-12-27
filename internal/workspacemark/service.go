@@ -10,3 +10,9 @@ type Service struct{}
 func (s *Service) WorkspaceMarkOpened(dir string) bool {
 	return MarkOpened(dir)
 }
+
+// AppStartMarked 登记并返回「软件启动钩子是否该跑」：true = 本进程首次调用
+// （app-start 全局事件只跑一次，多窗口 / 页面刷新不重跑）。
+func (s *Service) AppStartMarked() bool {
+	return MarkAppStart()
+}

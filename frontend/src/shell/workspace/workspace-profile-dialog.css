@@ -187,10 +187,13 @@
 }
 
 /* Additional members only. A single source keeps the original compact form. */
-/* 五列：拖拽手柄 / 文件夹图标 / 目录名与路径 / 短名输入 / 主目录与移除操作 */
+/* 五列：拖拽手柄 / 文件夹图标 / 目录名与路径 / 短名输入 / 主目录与移除操作。
+   短名列与操作列都定宽：操作列内容逐行不同（「主要」徽章 / 「主要」按钮 / 仅移除），
+   列宽跟着内容走会让各行短名输入框左右错位，所以统一按「主要」按钮 + 移除按钮留槽。 */
 .workspace-profile-root-multiple {
+    --workspace-profile-actions-w: calc(48px + var(--sp-3) + var(--ctl-h-sm) + 4px);
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) minmax(120px, 160px) auto;
+    grid-template-columns: auto auto minmax(0, 1fr) 150px var(--workspace-profile-actions-w);
     align-items: center;
     column-gap: var(--sp-3);
 }
@@ -212,40 +215,46 @@
     gap: var(--sp-3);
     flex: none;
 }
+.workspace-profile-root-multiple .workspace-profile-root-actions {
+    inline-size: var(--workspace-profile-actions-w);
+}
 .workspace-profile-root-actions .dlg-btn { min-width: 0; white-space: nowrap; }
-/* 「设为主要」平时收起但保留占位（避免悬停时右侧宽度变化挤压路径列），
-   悬停该行或键盘焦点进入该行时显现。 */
+/* 非主要行常显一枚「主要」按钮（点一下切主目录），与「主要」徽章同宽同槽位，文字居中；
+   操作列定宽后各行短名输入框与这枚按钮都纵向对齐。 */
 .workspace-profile-mark-major.dlg-btn {
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--dur-1) var(--ease-out);
+    box-sizing: border-box;
+    inline-size: 48px;
+    padding-inline: 0;
+    justify-content: center;
 }
-.workspace-profile-root:hover .workspace-profile-mark-major.dlg-btn,
-.workspace-profile-root:focus-within .workspace-profile-mark-major.dlg-btn {
-    opacity: 1;
-    pointer-events: auto;
-}
-.workspace-profile-root:hover .workspace-profile-mark-major.dlg-btn:disabled,
-.workspace-profile-root:focus-within .workspace-profile-mark-major.dlg-btn:disabled {
-    opacity: 0.4;
-}
-/* 「主要」徽章、「设为主要」sm 按钮、移除图标按钮统一 24px 控件高（--ctl-h-sm）。 */
+/* 「主要」徽章、「主要」sm 按钮、移除图标按钮统一 24px 控件高（--ctl-h-sm）。 */
 .workspace-profile-root-actions .mi-badge {
     box-sizing: border-box;
+    justify-content: center;
+    min-inline-size: 48px;
     min-height: var(--ctl-h-sm);
     padding: 0 8px;
 }
 .workspace-profile-root-actions > .workspace-profile-svg { color: var(--muted); }
+/* 短名标签与输入框同行，输入框与目录名/操作按钮在同一水平中线上；
+   错误提示与「使用建议」落在下一行、占满整列。 */
 .workspace-profile-root-alias {
     display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
     min-width: 0;
-    gap: var(--sp-1);
+    column-gap: var(--sp-2);
+    row-gap: var(--sp-1);
 }
+.workspace-profile-root-alias > label { white-space: nowrap; }
 .workspace-profile-root-alias .dlg-input {
+    grid-column: 2;
     width: 100%;
     min-width: 0;
     font-family: var(--font-mono);
 }
+.workspace-profile-root-alias > p,
+.workspace-profile-root-alias .dlg-btn { grid-column: 1 / -1; }
 .workspace-profile-root-alias .dlg-btn { justify-self: start; min-width: 0; }
 .workspace-profile-root-alias .dlg-btn[hidden] { display: none; }
 .workspace-profile-add-compact {

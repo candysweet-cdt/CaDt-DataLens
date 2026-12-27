@@ -204,3 +204,32 @@ test('编排层不直接 splice docs / 不 remove pane', () => {
     assert.ok(/closeDocNow/.test(src), '关闭走 closeDocNow');
     assert.ok(/scheduleSessionSave/.test(src), '恢复后同步自动槽');
 });
+
+test('侧聊专属组支持索引零，跳过草稿和不匹配的主会话', async () => {
+    const {deps,docs,calls}:any=makeDeps();
+    const g=deps.editorGroups[0];
+    docs.length=0;
+    for(const id of ['one','draft']) docs.push({id,sideChat:id,sideChatMeta:{ownerId:'a'}} as any);
+    g.docIds=['one','draft'];
+    g.activeId='one';
+    deps.splitRoot='g1';
+    let active=true;
+    deps.aiPanel={bridgeLoadSide:async()=>true,bridgeSideChatState:(id:string)=>({
+        work:true,ownerId:'a',inPlace:active,draft:id==='draft',
+    })};
+    const ns=createNamedSessions(deps);
+    const snap=ns.saveNamedSession('侧聊');
+    assert.equal(snap.split,0);
+    assert.equal(snap.virtuals.length,1);
+    assert.equal(snap.virtuals[0].slot,0);
+    assert.equal(snap.virtuals[0].selected,true);
+    deps.store.get=()=>snap;
+    let split='';
+    deps.setSplitRoot=(id:string)=>{split=id;};
+    await ns.openNamedSession(snap.id);
+    assert.equal(split,'g-new');
+    assert.equal(calls.virtual[0][1].ownerId,'a');
+    active=false;
+    await ns.openNamedSession(snap.id);
+    assert.equal(calls.virtual.length,1);
+});

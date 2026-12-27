@@ -119,6 +119,8 @@ export function buildWorkspaceProfileMenu({backend, pickFolder, open, flash, cur
     let profiles: WorkspaceProfile[] = [];
     let generation = 0;
     const freshConfirmed = new Set<string>();
+    // 「转为工作区」入口：保存后不重新打开/切换视图（根本来就是它）。
+    let promotePending = false;
     let onChange: (() => void) | undefined;
     let channel: BroadcastChannel | undefined;
     // Mirror the backend's explicit bound root and preserve path case.
@@ -341,9 +343,17 @@ export function buildWorkspaceProfileMenu({backend, pickFolder, open, flash, cur
         }),
         onSaved(profile, context) {
             notify();
-            if (!context.foreground || !context.created) return;
+            if (!context.foreground) return;
+            const promoted = promotePending;
+            promotePending = false;
+            if (!context.created) return;
             const major = profile.roots.find(r => r.id === profile.major);
             if (!major) return;
+            // 「转为工作区」只是补一份配置：根没变，不重新打开也不切视图。
+            if (promoted) return;
+            // 新建的工作区主目录恰好已是当前窗口打开的目录时，也不必再走一次打开。
+            const current = currentRoot?.();
+            if (current && pathKey(current) === pathKey(major.path)) return;
             try {
                 Promise.resolve(open(major.path)).catch(e => flash('已保存，打开失败。可从工作区重试：' + String(e), true));
             } catch (e) {
@@ -353,14 +363,16 @@ export function buildWorkspaceProfileMenu({backend, pickFolder, open, flash, cur
     });
     registerDrop?.(paths => dialog.acceptDroppedPaths(paths));
     return {
-        createWorkspace: () => dialog.open(),
+        createWorkspace: () => { promotePending = false; dialog.open(); },
+        // 侧边栏工作区菜单：把尚未配置的普通文件夹升级为工作区（预填为唯一源文件夹）。
+        promoteWorkspaceFolder: (path: string) => { promotePending = true; dialog.open(undefined, path); },
         canInspectWorkspaceRepoOwnership: canInspect,
         inspectWorkspaceRepoOwnership: (profile: WorkspaceProfile, anchor?: HTMLElement) => {
             if (!backend.WorkspaceRepoOwnership || !canInspect(profile)) return;
             const request = backend.WorkspaceRepoOwnership.bind(backend);
             openWorkspaceRepoOwnership(profile, request, () => canInspect(profile), anchor);
         },
-        editWorkspaceProfile: (profile: WorkspaceProfile) => dialog.open(profile),
+        editWorkspaceProfile: (profile: WorkspaceProfile) => { promotePending = false; dialog.open(profile); },
         removeWorkspaceProfile: (profile: WorkspaceProfile) => {
             const title = '移除工作区';
             const major = profile.roots.find(root => root.id === profile.major);

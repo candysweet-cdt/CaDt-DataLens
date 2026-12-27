@@ -37,6 +37,7 @@ export function createNamedSessions(depsInput: any) {
     // （分屏节点存 group 索引，恢复时映射回 gid）。这里再带一份纯函数，避免跨模块耦合工厂私有函数。
     function serializeSplit(node: any, gidToIdx: any): any {
         if (typeof node === 'string') return gidToIdx.has(node) ? gidToIdx.get(node) : null;
+        if (!node) return null;
         const a: any = serializeSplit(node && node.a, gidToIdx);
         const b: any = serializeSplit(node && node.b, gidToIdx);
         if (a == null) return b;
@@ -48,7 +49,7 @@ export function createNamedSessions(depsInput: any) {
         if (!node || typeof node !== 'object') return null;
         const a: any = deserializeSplit(node.a, idxToGid);
         const b: any = deserializeSplit(node.b, idxToGid);
-        if (a == null || b == null) return null;
+        if (a == null || b == null) return a ?? b;
         return {dir: node.dir === 'h' ? 'h' : 'v', ratio: Math.min(0.8, Math.max(0.2, Number(node.ratio) || 0.5)), a, b};
     }
 
@@ -59,13 +60,15 @@ export function createNamedSessions(depsInput: any) {
         const groups: any[] = [];
         const gidToIdx = new Map();
         for (const g of (deps.editorGroups || [])) {
-            const entries = (deps.groupDocs(g) || []).filter((d: any) => d.path);
-            if (!entries.length) continue;
+            const tabs = (deps.groupDocs(g) || []).filter((d:any) => !d.sideChatMeta?.ownerId ||
+                !deps.aiPanel?.bridgeSideChatState(d.sideChat)?.draft);
+            const entries = tabs.filter((d: any) => d.path);
+            if (!entries.length && !tabs.some((d:any)=>d.sideChatMeta?.ownerId)) continue;
             gidToIdx.set(g.id, groups.length);
             groups.push({
                 paths: entries.map((d: any) => d.path),
-                virtuals: (deps.groupDocs(g) || []).filter((d: any) => !d.path).map((d: any) => d.id),
-                active: (docs.find((d: any) => d.id === g.activeId && d.path) || entries[0]).path,
+                virtuals: tabs.filter((d: any) => !d.path).map((d: any) => d.id),
+                active: (docs.find((d: any) => d.id === g.activeId && d.path) || entries[0])?.path || '',
             });
         }
         const modes: Record<string, any> = {};
@@ -85,6 +88,11 @@ export function createNamedSessions(depsInput: any) {
             const textSpec = serializeTextVirtual(d);
             if (textSpec) { virtuals.push(textSpec); continue; }
             const spec = serializeVirtual(d, warn);
+            if (spec?.kind === 'sidechat' && spec.ownerId) {
+                const g = deps.groupOfDoc(d.id);
+                if (!g || !gidToIdx.has(g.id) || deps.aiPanel?.bridgeSideChatState(d.sideChat)?.draft) continue;
+                Object.assign(spec,{groupIndex:gidToIdx.get(g.id),slot:g.docIds.indexOf(d.id),selected:g.activeId===d.id});
+            }
             if (spec) virtuals.push(spec);
         }
         const now = Date.now();
@@ -117,6 +125,23 @@ export function createNamedSessions(depsInput: any) {
         if (ok) flash('已删除命名会话');
         else flash('删除命名会话失败', true);
         return ok;
+    }
+
+    async function readySides(snap:any) {
+        const groups = new Map<number,any[]>();
+        for (const spec of snap.virtuals || []) {
+            if (spec.kind !== 'sidechat' || !spec.ownerId) continue;
+            try {
+                await deps.aiPanel?.bridgeLoadSide(spec.sessionId);
+                const state = deps.aiPanel?.bridgeSideChatState(spec.sessionId);
+                if (!state?.work || state.stub || state.draft || !state.inPlace || state.ownerId !== spec.ownerId) continue;
+                const index = Number.isInteger(spec.groupIndex) ? spec.groupIndex : 0;
+                const rows = groups.get(index) || [];
+                rows.push(spec);
+                groups.set(index,rows);
+            } catch (e) { warn('侧聊恢复失败 ' + String(e)); }
+        }
+        return groups;
     }
 
     // rebuildVirtual：按 spec.kind 分派到各域创建点。单个失败只记日志，不阻断其余恢复。
@@ -165,8 +190,12 @@ export function createNamedSessions(depsInput: any) {
                     if (typeof t.openAgentTeamTab === 'function') t.openAgentTeamTab({sessionId: spec.sessionId, title: spec.title});
                     break;
                 case 'sidechat':
-                    if (typeof t.openSideChatTab === 'function') t.openSideChatTab({sessionId: spec.sessionId, title: spec.title,
-                        ownerTitle: spec.ownerTitle, snapAt: spec.snapAt});
+                    if (typeof t.openSideChatTab === 'function') {
+                        const doc = t.openSideChatTab({sessionId: spec.sessionId, title: spec.title,
+                            ownerId:spec.ownerId, ownerTitle: spec.ownerTitle, snapAt: spec.snapAt});
+                        await doc?.activation;
+                        return doc;
+                    }
                     break;
                 case 'composerExpand':
                     if (typeof t.openComposerExpandTab === 'function') t.openComposerExpandTab({sessionId: spec.sessionId, title: spec.title});
@@ -254,17 +283,31 @@ export function createNamedSessions(depsInput: any) {
             }
             // 重建文件标签 + 分组：与 restoreSession 同款 createGroup + openPathsHere + activateDoc。
             const idxToGid = new Map();
-            for (const gspec of (snap.groups || [])) {
+            const sides = await readySides(snap);
+            const layout = snap.groups?.length ? snap.groups : (sides.has(0) ? [{paths:[]}] : []);
+            for (const [index,gspec] of layout.entries()) {
+                const rows = sides.get(index) || [];
+                if (!gspec.paths?.length && !rows.length) continue;
                 const g = deps.createGroup();
                 deps.setFocusedGroupId(g.id);
-                idxToGid.set(idxToGid.size, g.id);
-                await deps.openPathsHere(gspec.paths || []);
-                const activeDoc = deps.findDocByPath(gspec.active);
+                idxToGid.set(index, g.id);
+                if (gspec.paths?.length) await deps.openPathsHere(gspec.paths);
+                let activeDoc = gspec.active && deps.findDocByPath(gspec.active);
+                for (const spec of rows.sort((a,b)=>a.slot-b.slot)) {
+                    const doc = await rebuildVirtual(spec);
+                    const from = doc && g.docIds.indexOf(doc.id);
+                    if (!doc || from < 0) continue;
+                    if (Number.isInteger(spec.slot) && spec.slot >= 0) {
+                        g.docIds.splice(from,1);
+                        g.docIds.splice(spec.slot,0,doc.id);
+                    }
+                    if (spec.selected) activeDoc = doc;
+                }
                 if (activeDoc && deps.groupOfDoc(activeDoc.id) === g && g.activeId !== activeDoc.id) {
                     await deps.activateDoc(activeDoc);
                 }
             }
-            if (snap.split && typeof deps.setSplitRoot === 'function') {
+            if (snap.split != null && typeof deps.setSplitRoot === 'function') {
                 deps.setSplitRoot(deserializeSplit(snap.split, idxToGid));
             }
             // 模式：用原始 path 查 modes（附录 A1）。
@@ -274,7 +317,9 @@ export function createNamedSessions(depsInput: any) {
                 if (mode && mode !== deps.currentMode && typeof deps.switchMode === 'function') deps.switchMode(mode);
             }
             // 重建虚拟标签（单个失败只记日志）。
-            for (const spec of (snap.virtuals || [])) await rebuildVirtual(spec);
+            for (const spec of (snap.virtuals || [])) {
+                if (spec.kind !== 'sidechat' || !spec.ownerId) await rebuildVirtual(spec);
+            }
 
             if (typeof deps.renderEditorLayout === 'function') deps.renderEditorLayout();
             // 过程同步：只让自动槽跟上新现场，不写命名快照。
@@ -310,7 +355,7 @@ export function createNamedSessions(depsInput: any) {
             }
             deps.openConfirmDialog(
                 '打开命名会话「' + snap.name + '」将关闭当前所有标签页，未保存的修改将丢弃。',
-                () => { doOpen(snap).catch((e: any) => warn('命名会话打开回调失败：' + e)); },
+                () => doOpen(snap).catch((e: any) => warn('命名会话打开回调失败：' + e)),
                 '丢弃并打开', '打开命名会话', 'danger');
             return true; // 已弹出确认，结果在回调里
         }

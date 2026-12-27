@@ -88,7 +88,8 @@ export function createAiSessionFocus(deps: AiSessionFocusDeps) {
         const wanted = String(hit.sessionId || '');
         // 只有本次操作确实在本窗口打开了命中的会话才定位。被抢占、交给外窗、支线重定向到
         // 母会话或补水失败时，当前会话是另一条：既不跨会话高亮，也不报「已打开」。
-        if (!detail || detail.outcome !== 'local' || detail.id !== wanted) return;
+        if (!detail || detail.id !== wanted || (detail.outcome !== 'local' &&
+            !(detail.outcome === 'side-tab' && wanted.startsWith('side-v1-')))) return;
         if (hit.mid && typeof panel.bridgeLocateMessage === 'function') {
             const located = panel.bridgeLocateMessage(hit.mid, hit.liveIndex as number, wanted);
             if (!located) deps.flash('已打开会话「' + (hit.title || '') + '」，未能定位到该消息（会话可能在此期间有变更）');

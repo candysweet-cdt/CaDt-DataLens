@@ -307,6 +307,12 @@ test('跨窗口复用会话：面板缺失 / 切换落空 / 会话抛错都判 m
         groupDocs: () => [], rememberDocView() {}, logFrontend() {},
         activityLog: {log() {}, flush() {}},
     });
+    const id='side-v1-session-a';
+    for (const outcome of ['window','stale','missing','side-tab','local']) {
+        const panel={bridgeSwitchSession:()=>assert.fail(),bridgeSwitchSessionDetailed:async()=>({id,outcome})};
+        const result=await mk(panel,null).handleReuseSessionRequest({workspace:WS,sessionId:id});
+        assert.equal(result,['side-tab','local'].includes(outcome)?'ok':'mismatch',outcome);
+    }
     assert.equal(
         await mk(null, null).handleReuseSessionRequest({workspace: WS, sessionId: 's1'}),
         'mismatch', '面板未初始化');

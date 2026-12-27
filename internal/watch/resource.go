@@ -170,6 +170,19 @@ func (w *ResourceWatcher) watch(owner, kind, key, dir string, live func() bool, 
 	}
 }
 
+// CurrentRegistration 固定一次登记的身份。同键卸载后再挂也使旧回调失效。
+func (w *ResourceWatcher) CurrentRegistration(owner, kind, key string) func() bool {
+	id := resourceID(owner, kind, key)
+	w.mu.Lock()
+	slot := w.watches[id]
+	w.mu.Unlock()
+	return func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return slot != nil && slot == w.watches[id]
+	}
+}
+
 // Unwatch 停止指定归属者的一条监听；不存在时静默。
 func (w *ResourceWatcher) Unwatch(owner, kind, key string) {
 	w.mu.Lock()

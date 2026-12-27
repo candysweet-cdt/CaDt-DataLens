@@ -79,6 +79,8 @@ func (e *testEnv) newService(withRecycleBin bool) *Service {
 				return filepath.Join(e.appRoot, "ai-usage.db")
 			case LocModelCatalog:
 				return filepath.Join(e.appRoot, "model-catalog.json")
+			case LocModelCatalogV2:
+				return filepath.Join(e.appRoot, "model-catalog.v2.json")
 			case LocActivity:
 				return filepath.Join(e.appRoot, "activity")
 			case LocAISessions:
@@ -200,7 +202,7 @@ func TestSpecTable(t *testing.T) {
 func TestCacheIDs(t *testing.T) {
 	want := []string{
 		"run-temp", "browser-profiles", "webview-cache", "session-index", "app-logs",
-		"debug-console", "ai-logs", "model-catalog", "builtin-skills", "builtin-mcp-samples", "temp-scratch", "ws-worklog", "ws-tmp",
+		"debug-console", "ai-logs", "model-catalog", "model-catalog-v2", "builtin-skills", "builtin-mcp-samples", "temp-scratch", "ws-worklog", "ws-tmp",
 		// 工具结果落盘区：删了不丢正式内容（会话正文仍在 ai-sessions），只是上下文里的
 		// 「全文在 xxx」指针失效、需要时由 AI 重新调工具取。
 		"ai-artifacts",
@@ -706,10 +708,10 @@ func TestClearCacheNeverTouchesWorkspaceDataOrBackups(t *testing.T) {
 	unknownRoot := filepath.Join(env.appRoot, "workspaces", "ws-"+strings.Repeat("c", 32), ".cadt")
 	projectCadt := filepath.Join(t.TempDir(), "project", ".cadt")
 	files := map[string]string{
-		filepath.Join(retiredRoot, "memory", "MEMORY.md"): "retired-memory",
-		filepath.Join(backupRoot, "permissions.json"):     "backup-permissions",
-		filepath.Join(unknownRoot, "plan", "p.md"):        "unknown-plan",
-		filepath.Join(projectCadt, "memory", "M.md"):      "active-memory",
+		filepath.Join(retiredRoot, "memory", "MEMORY.md"):    "retired-memory",
+		filepath.Join(backupRoot, "permissions.json"):        "backup-permissions",
+		filepath.Join(unknownRoot, "plan", "p.md"):           "unknown-plan",
+		filepath.Join(projectCadt, "memory", "M.md"):         "active-memory",
 		filepath.Join(projectCadt, "patches", "index.jsonl"): "patches",
 	}
 	for file, body := range files {

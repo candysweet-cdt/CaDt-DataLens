@@ -17,6 +17,8 @@ const (
 	// 本应用写进系统临时目录的前缀。%TEMP% 里别人的同名前缀文件不归我们管。
 	tempPrefixSQL    = "cadt-sql-"
 	tempPrefixPlugin = "cadt-plugin-"
+	// LocModelCatalogV2 是模型目录 v2 单槽缓存的存储位置名（与 v1 的 LocModelCatalog 互不覆盖）。
+	LocModelCatalogV2 = "model-catalog-v2"
 )
 
 // cacheDirNames：WebView2 用户数据里的纯缓存目录名——删掉浏览器自己会长回来，
@@ -159,6 +161,11 @@ func (s *Service) specs() []spec {
 			id: "model-catalog", label: "模型配置表缓存", scope: ScopeApp, kind: KindCache, inCache: true,
 			note:    "从远端数据源同步下来的模型目录（model-catalog.json）。删后要重新同步一次才拉得回来，自定义模型条目不受影响。",
 			targets: []target{locTarget(LocModelCatalog)},
+		},
+		{
+			id: "model-catalog-v2", label: "模型配置表缓存 v2", scope: ScopeApp, kind: KindCache, inCache: true,
+			note:    "模型目录 v2 的单槽缓存（model-catalog.v2.json，仅保留当前来源）；与旧缓存互不覆盖，可单独清除。删后要重新同步一次才拉得回来，自定义模型条目不受影响。",
+			targets: []target{locTarget(LocModelCatalogV2)},
 		},
 		{
 			id: "builtin-skills", label: "内置技能释放副本", scope: ScopeApp, kind: KindCache, inCache: true,
