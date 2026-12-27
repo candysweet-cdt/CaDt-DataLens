@@ -1,5 +1,6 @@
 // 输入栏、展开编辑器和已发送消息的附件使用同一个只读预览入口。
 import {aiTextOf} from '../core/ai-constants.ts';
+import {isChatSession} from '../session/ai-session-scope.ts';
 import type {AIComposerDeps, createAIComposer} from './ai-composer.ts';
 
 export function createAttachmentPreview({openVirtualDoc, readTextFile, flash}: Pick<AIComposerDeps,
@@ -60,11 +61,13 @@ type Actions = {
 export function createAttachmentMenu(el: AIComposerDeps['el'],
         showContextMenu: (items: unknown[], x: number | null, y: number | null, options: {anchor: HTMLElement; anchorAbove: boolean}) => void,
         composerMod: Pick<ReturnType<typeof createAIComposer>, 'attachCurrentFile' | 'attachSelection' |
-            'attachFilesDialog' | 'showSkillPicker' | 'openExpandEditor'>, actions: Actions) {
+            'attachFilesDialog' | 'showSkillPicker' | 'openExpandEditor'>, actions: Actions, currentSession: AIComposerDeps['currentSession']) {
     const {attachCurrentFile, attachSelection, attachFilesDialog, showSkillPicker} = composerMod;
     const {canExpand, createTimer, createReminder, openDeliverComposer, openSideChat,
         requestCompact, runInitAgentsMd, showPromptDialog, showMemoryDialog, showSkillsDialog} = actions;
     function showAttachMenu() {
+        const chat = isChatSession(currentSession());
+        const side = (currentSession() as {sideChatMode?:string}|null)?.sideChatMode === 'work';
         if (!el.attachBtn || !showContextMenu) return;
         showContextMenu([
             {label: '附加…', icon: 'file', submenu: [
@@ -76,16 +79,18 @@ export function createAttachmentMenu(el: AIComposerDeps['el'],
             // 展开编辑：长文在大标签页里写，与输入区双向同步（浮窗无内容区，不显示）
             (canExpand() ? {label: '展开编辑', icon: 'expand-diagonal', action: () => composerMod.openExpandEditor()} : null),
             // 手动创建计时器：统一弹层（顶部分段切换倒计时/正计时），与 start_timer 同一条 Go 侧链路
-            {label: '计时器…', icon: 'clock', action: () => createTimer()},
-            {label: '任务提醒…', icon: 'bell', action: () => createReminder()},
+            ...(side ? [] : [{label: '计时器…', icon: 'clock', action: () => createTimer()},
+            {label: '任务提醒…', icon: 'bell', action: () => createReminder()}]),
             {sep: true},
             // 协作：投递 / 支线都在这里——不进输入框、不改当前会话，先选人再写内容
-            {label: '投递到会话…', icon: 'forward', action: () => openDeliverComposer()},
-            {label: '新建支线对话', icon: 'bookmark', action: () => openSideChat()},
-            {sep: true},
+            ...(chat || side ? [] : [
+                {label: '投递到会话…', icon: 'forward', action: () => openDeliverComposer()},
+                {label: '新建侧边会话', icon: 'bookmark', action: () => openSideChat()},
+                {sep: true},
+            ]),
             {label: '指令', icon: 'terminal', submenu: [
                 {label: '压缩上下文', action: () => requestCompact()},
-                {label: '初始化 AGENTS.md', action: () => runInitAgentsMd()},
+                ...(chat || side ? [] : [{label: '初始化 AGENTS.md', action: () => runInitAgentsMd()}]),
                 {label: '提示词…', action: () => showPromptDialog()},
                 {label: '记忆管理…', action: () => showMemoryDialog()},
                 {label: '技能管理…', action: () => showSkillsDialog()},

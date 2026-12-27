@@ -20,9 +20,10 @@ import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 import {loopGuardStatsText, loopGuardRecord} from '../panel/pure-metrics.ts';
 import {aiTextOf, isBridgeSendCommand} from '../core/ai-constants.ts';
 import {normalizeAppMessage} from '../security/ai-app-message.ts';
+import {createComposerSubmission} from '../chat/ai-composer.ts';
 import {quoteMarkupFromAttachments, groupAttachmentsForTurn} from '../chat/ai-quote.ts';
 import type {TakeoverSpec} from '../core/ai-system-takeover.ts';
-import {compactRun, compactRunOf} from '../session/ai-compact-run.ts';
+import {compactRunOf} from '../session/ai-compact-run.ts';
 import {sessionList} from '../session/ai-session-list-state.ts';
 import {sessionsPending} from '../panel/pure-imports.ts';
 import {stickBottomOn} from '../chat/ai-scroll-runtime.ts';
@@ -147,7 +148,7 @@ export type TurnPorts = {
     /** 宿主镜像流 let：syncStreamView() 刷新后指向「当前查看会话」的流。 */
     mirror: {stream: () => TurnStreamRef | null};
     /** 会话级流注册表（宿主 Map，引用稳定）。 */
-    streams: {get: (sessionId: string) => TurnStreamRef | null; size: () => number};
+    streams: {get: (sessionId: string) => TurnStreamRef | null; syncContext: (showOthers: boolean) => void};
     session: {
         current: () => SessionLike | null;
         isOpen: () => boolean;
@@ -207,8 +208,8 @@ export type TurnPorts = {
         queue: (session: SessionLike, options?: unknown) => {ok?: boolean; merged?: boolean; message?: string};
         /** 取消排队（insight 域 cancelQueuedCompact）。 */
         cancelQueue: (session: SessionLike) => {ok?: boolean; message?: string};
-        /** 立即执行一次压缩（compactFlow.startCompact，宿主薄转发）。 */
-        start: (options?: unknown) => unknown;
+        /** 登记后尝试消费。正在生成或槽忙时保留意图。 */
+        runPending: (session: SessionLike) => boolean;
     };
     /** 发送门禁（宿主 const 对象，引用稳定，内容实时变化）。 */
     gate: TurnCtxGateRef;
@@ -372,7 +373,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     const queuedCompactOf = ports.compact.queuedOf;
     const queueCompact = ports.compact.queue;
     const cancelQueuedCompact = ports.compact.cancelQueue;
-    const startCompact = ports.compact.start;
+    const runPendingCompact = ports.compact.runPending;
     const ctxGate = ports.gate;
     const {startingTurns, beginStartingTurn, endStartingTurn, cancelStartingTurn, startSessionTurn} = ports.turnStart;
     const systemTakeoverHost = ports.stop.takeover;
@@ -430,33 +431,27 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             : '发送';
     }
 
-    // 上下文弹层的「压缩上下文」按钮：只在「已有压缩任务在跑」时禁用（oneShot 全局单例，
-    // 第二个压缩排不进去）。生成中不再禁用：改显示排队态，点一下登记 / 再点取消，
-    // 由轮末统一执行（docs/finished-plans/compact-queue.md）。
-    // 别的会话在生成不拦当前会话压缩——每会话一条独立流、租约按 sessionId 隔离。
-    // 弹层是常驻 DOM，流开始/结束（setStreamingUI）与弹层打开（paintCtxPop）都要同步。
+    // 只显示当前会话的执行态，其他会话占用摘要槽时允许排队。
     function syncCtxCompactButton(): void {
         if (!el.ctxPopCompact) return;
         const viewing = currentSession();
-        const oneShot = !!compactRun();
-        // oneShot 期间不显示排队态（按钮已禁用 + 「进行中」）：已知取舍——oneShot 单例，
-        // 残留的 pendingCompact 会在它结束后的下一次轮末被消费，不会丢，也不该在这时引导取消。
+        const oneShot = compactOf(viewing?.id);
         const queued = !oneShot && queuedCompactOf(viewing);
-        el.ctxPopCompact.disabled = oneShot;
+        el.ctxPopCompact.disabled = !!oneShot?.committing;
         el.ctxPopCompact.classList.toggle('is-queued', !!queued);
         if (oneShot) {
-            el.ctxPopCompact.textContent = '压缩上下文';
-            el.ctxPopCompact.dataset.tip = '已有压缩任务在进行中';
+            el.ctxPopCompact.textContent = oneShot.committing ? '正在保存压缩结果' : '取消本次压缩';
+            el.ctxPopCompact.dataset.tip = '只取消摘要，不停止主任务';
         } else if (queued) {
             el.ctxPopCompact.textContent = '已排队 · 点击取消';
-            el.ctxPopCompact.dataset.tip = '本轮结束后自动压缩，点击取消';
+            el.ctxPopCompact.dataset.tip = '当前回复或工具组结束后尝试压缩，点击取消';
         } else {
             el.ctxPopCompact.textContent = '压缩上下文';
             delete el.ctxPopCompact.dataset.tip;
         }
     }
 
-    // ---------- 手动压缩：生成中排队、轮末执行 ----------
+    // ---------- 手动压缩：生成中排队、安全点执行 ----------
     // 单个待办、重复请求覆盖合并；按钮 / 附件菜单 → 指令 / /compact / 支线走同一套入口。
     // 提示走面板底部提示条；支线标签页（面板当前会话不是它）走全局 toast。
 
@@ -468,12 +463,14 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         else showNote(text, !!isError);
     }
 
-    function queueManualCompact(options: unknown = {}, sessionOverride?: SessionLike | null): void {
+    function queueManualCompact(options: unknown = {}, sessionOverride?: SessionLike | null): boolean {
         const session = sessionOverride || currentSession();
-        if (!session) return;
+        if (!session) return false;
         const result = queueCompact(session, {...((options as any) || {}), trigger: 'manual'}) || {};
+        const started = result.ok && runPendingCompact(session);
         syncCtxCompactButton();
-        compactNotice(session, result.message || '已登记压缩：本轮结束后自动执行。', result.ok === false);
+        if (!started) compactNotice(session, result.message || '已登记压缩。', result.ok === false);
+        return !!started || (!!result.ok && !!queuedCompactOf(session));
     }
 
     function cancelManualCompact(sessionOverride?: SessionLike | null): void {
@@ -485,31 +482,29 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     }
 
     /**
-     * 手动压缩的统一入口：oneShot 在跑只提示；已排队按 toggle 取消或覆盖合并；
+     * 手动压缩的统一入口：本会话摘要执行时按钮可取消；已排队按 toggle 取消或覆盖合并；
      * 生成中登记排队；空闲立即执行。返回是否已受理。
      */
     function requestCompactSmart(options: unknown = {}, opts?: {session?: SessionLike | null; toggle?: boolean}): boolean {
         const session = (opts && opts.session) || currentSession();
         if (!session) return false;
-        if (compactRun()) {
-            compactNotice(session, '已有压缩任务在进行中，等它结束再请求。', true);
-            return false;
-        }
-        if (queuedCompactOf(session)) {
-            // 按钮语义：再点 = 取消；/compact 传 toggle:false，只覆盖刷新不取消。
-            if (!opts || opts.toggle !== false) cancelManualCompact(session);
-            else queueManualCompact(options, session);
+        const job = compactOf(session.id);
+        if (job) {
+            if (opts?.toggle !== false) {
+                cancelOneShot();
+                return true;
+            }
+            const focus = String((options as any)?.instruction || '').slice(0, 500);
+            if (job.trigger?.kind === 'manual' && job.trigger.instruction === focus) return true;
+            if (!queueManualCompact(options, session)) return false;
+            if (!job.committing) cancelOneShot();
             return true;
         }
-        if (streamOf(session.id)) {
-            queueManualCompact(options, session);
+        if (queuedCompactOf(session) && opts?.toggle !== false) {
+            cancelManualCompact(session);
             return true;
         }
-        const startOptions: any = (options && typeof options === 'object') ? {...(options as any)} : {};
-        if (opts && opts.session) startOptions.session = opts.session;
-        startCompact(startOptions);
-        syncCtxCompactButton();
-        return true;
+        return queueManualCompact(options, session);
     }
 
     // 会话运行中禁用「计划」「隔离」两个用户入口（纯 UI 防误触）：
@@ -594,6 +589,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             el.send.disabled = true;
             syncSendStopButtons(false);
             el.send.dataset.tip = '正在读取会话…';
+            ports.streams.syncContext(false);
             if (el.hint) el.hint.textContent = '正在读取会话…';
             return;
         }
@@ -629,7 +625,6 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         syncSendStopButtons(busy);
         if (!busy && el.hint) {
             // 归档态由上面的横幅统一说明（含取消归档出口），这里不再重复那行小灰字
-            const others = ports.streams.size();
             el.hint.textContent = archived
                 ? ''
                 : (loadFailed
@@ -639,8 +634,9 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                             : (ctxOverLimit ? (ctxGate.compactBlocked
                                     ? '上下文超过模型上限：可压缩（/compact，摘要略粗）或切换更大上下文的模型'
                                     : '上下文超过发送上限：请先压缩上下文（/compact）')
-                                : (hasProfile ? (others ? '其他会话正在生成（' + others + ' 个）' : '') : '未配置 AI')))));
+                                : (hasProfile ? '' : '未配置 AI')))));
         }
+        ports.streams.syncContext(!busy && !archived && !el.hint?.textContent);
     }
 
     function scheduleStreamRender(target?: any): void {
@@ -648,13 +644,20 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         if (!s || s.renderTimer) return;
         s.renderTimer = setTimeout(() => {
             s.renderTimer = 0;
-            if (!ports.turnStart.owns(s) || !isOpen()) return;
-            const session = currentSession();
+            if (!ports.turnStart.owns(s)) return;
+            // 在帧执行时再查宿主，切页或卸载后不能写入另一页的同下标消息。
+            const host = hostContainer(s.sessionId);
+            if (!host) return;
+            const forPanel = host === el.messages;
+            const session = forPanel ? currentSession() : sessionById(s.sessionId);
             if (!session || session.id !== s.sessionId) return;
             const index = session.messages.indexOf(s.assistant);
             if (index < 0) return;
-            let wrap = el.messages.querySelector('.ai-msg.assistant[data-ai-idx="' + index + '"]');
-            if (!wrap) return;
+            const wrap = host.querySelector('.ai-msg.assistant[data-ai-idx="' + index + '"]');
+            if (!wrap) {
+                if (!forPanel) renderSideChatInto(host,session.id,true);
+                return;
+            }
             // 流式中的工具调用占位（name 已到、参数还在增量接收）随帧一起更新；
             // key = toolCalls 的序号，供占位行缓存 ± 统计与旧文件基线
             const liveTools: any[] = [];
@@ -662,6 +665,10 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                 if (call.name) liveTools.push({key, name: call.name, arguments: call.arguments});
             }
             updateAssistantElement(wrap, s.assistant, true, liveTools.length ? {liveTools, session} : {session});
+            if (!forPanel) {
+                stickHostScroll(host);
+                return;
+            }
             positionOverlays();
             if (stickBottomOn()) scrollToBottom(false);
             else updateScrollButton();
@@ -815,38 +822,9 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
 
     // ---------- 起轮编排的 UI 路径（TE4） ----------
 
-    // 提交瞬间清空输入区正文与本次要发的那批附件（Enter 即消失）。
-    // 附件按 id 摘除而不是整表清空：起轮是异步的，这段窗口里用户新加的附件不能被吞。
-    function clearComposerOnSubmit(sessionId: any, snapshot: any[]): void {
-        if (el.input) {
-            el.input.value = '';
-            resizeInput();
-        }
-        hideSlash();
-        // 草稿立刻作废：否则起轮窗口里切走再切回，会把已发出的原文从草稿复活回输入区。
-        if (sessionId) dropComposerDraft(sessionId);
-        if (snapshot.length) {
-            const sentIds = new Set(snapshot.map((item: any) => item && item.id).filter(Boolean));
-            setAttachments((getAttachments() || []).filter((item: any) => !item || !sentIds.has(item.id)));
-        }
-        // 无条件重画：没有附件时也要刷新发送按钮 / 上下文占用（输入区已空）。
-        renderAttachments();
-    }
-
-    // 起轮没成：把提交时摘走的正文与附件还回输入区（旧实现是「成功才清」，失败本来就不动输入区）。
-    // 只在用户没动过输入区时还原——仍空、没有新附件、还在同一会话；绝不覆盖新写的内容。
-    function restoreComposerAfterFailure(sessionId: any, text: string, snapshot: any[]): void {
-        if (!sessionId || String((currentSession() || {}).id || '') !== String(sessionId)) return;
-        if (el.input && String(el.input.value || '') !== '') return;
-        if ((getAttachments() || []).length) return;
-        if (el.input && text) {
-            el.input.value = text;
-            resizeInput();
-            try { el.input.setSelectionRange(text.length, text.length); } catch (e) { /* 尽力而为：光标定位失败不影响回填 */ }
-        }
-        if (snapshot.length) setAttachments(snapshot.slice());
-        renderAttachments();
-    }
+    const {clearComposerOnSubmit,restoreComposerAfterFailure}=createComposerSubmission({
+        el,currentSession,getAttachments,setAttachments,renderAttachments,resizeInput,hideSlash,dropComposerDraft,
+    });
 
     // UI 路径：读输入区（正文 + 附件）→ 交内核起轮 → 清空输入区并刷新当前视图。
     // 会话 / 预算 / 后端校验全在内核里，这里只把失败原因翻成用户提示。
@@ -952,10 +930,11 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
 
     // 按 assistant 消息在当前会话里的下标找卡片并刷新：DOM 细节不进回合模块（TE1）。
     function patchAssistantCard(session: any, assistant: any, streaming: any): void {
-        if (!isOpen() || currentSession() !== session) return;
+        const host = hostContainer(session.id);
+        if (!host || sessionById(session.id) !== session) return;
         const index = session.messages.indexOf(assistant);
         if (index < 0) return;
-        const wrap = el.messages.querySelector('.ai-msg.assistant[data-ai-idx="' + index + '"]');
+        const wrap = host.querySelector('.ai-msg.assistant[data-ai-idx="' + index + '"]');
         if (wrap) updateAssistantElement(wrap, assistant, streaming, {session});
     }
 
@@ -1156,6 +1135,8 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         }
         if (!ports.turnStart.beginStop(current)) return;
         const sessionId = current.sessionId;
+        if (byUser && options?.compactAfterStop && !compactOf(sessionId)) current.compactAfterStop = true;
+        if (compactOf(sessionId)?.boundary) cancelOneShot();
         // 用户主动停止：标记 pauseOnce，finishStream 收尾时据此暂停队列（排队消息不再自动
         // 冲刷，等用户点【继续】）。内部停止（守卫 / 计划 / 后台）不算用户停止，不暂停。
         // 立即置暂停（横幅即时出现，不等 1.2s 收尾）；finishStream 据 pauseOnce 幂等重置。

@@ -3,8 +3,10 @@
 // 方案见 docs/finished-plans/ai-turn-steering.md。
 import {iconSvg} from '../../core/icons.ts';
 import {kvGetJson, kvRemove, kvSet} from '../../core/kv-store.ts';
+import {createButton} from '../../core/ui/public.ts';
 import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {AI_MSG_QUEUE_KEY} from '../../core/storage-keys.ts';
+import {workSideAllowed} from '../session/side-work.ts';
 import {createSessionBusyProbe, canStartTurn} from '../session/ai-session-scope.ts';
 import {AI_QUOTE_KIND, quoteMarkupFromAttachments, groupAttachmentsForTurn} from './ai-quote.ts';
 import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from './ai-layout-motion.ts';
@@ -465,70 +467,72 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     // 当前查看会话的流是否还能接受 steer：已停止 / 已收尾的流不再收——stopGeneration 后
     // 最多 1.2s 内 streams 仍登记着它，此时入队 steer 会被 finishStream 的 clearSteer 丢掉。
     function liveSteerableStream(sessionId: any) {
-        const live = getStream();
+        const live = (streams?.get?.(sessionId) as any) || getStream?.();
         if (!live || live.sessionId !== sessionId) return null;
         if (live.stopped || live.finished) return null;
         return live;
     }
 
-    // 拖动排序：内核在起拖时快照行几何，让位用 transform（见 core/ui/drag-reorder.ts）。
-    // 队列行分「排队 / 插话」两条车道：插话由 drainSteer 一次性先取，跨车道拖动不会改变
-    // 实际发送时机，所以 canDrop 直接禁掉——避免「拖了但没反应」的错觉。
-    function sameQueueLane(draggedId: any, targetId: any): boolean {
-        const list = currentQueueItems();
-        const a = list.find((item: any) => item.id === draggedId);
-        const b = list.find((item: any) => item.id === targetId);
-        return !!(a && b && a.delivery === b.delivery);
-    }
+    function queueSorter(el:{queue:HTMLElement},currentSession:()=>any,currentQueueItems:()=>QueueItem[],
+            renderMessageQueue:()=>void,finish:()=>void) {
+        // 拖动排序：内核在起拖时快照行几何，让位用 transform（见 core/ui/drag-reorder.ts）。
+        // 队列行分「排队 / 插话」两条车道：插话由 drainSteer 一次性先取，跨车道拖动不会改变
+        // 实际发送时机，所以 canDrop 直接禁掉——避免「拖了但没反应」的错觉。
+        function sameQueueLane(draggedId: any, targetId: any): boolean {
+            const list = currentQueueItems();
+            const a = list.find((item: any) => item.id === draggedId);
+            const b = list.find((item: any) => item.id === targetId);
+            return !!(a && b && a.delivery === b.delivery);
+        }
 
-    function mountQueueReorder() {
-        if (queueReorder || !el.queue) return;
-        queueReorder = createDragReorder({
-            container: el.queue,
-            itemSelector: '.ai-queue-row[data-queue-id]',
-            handleSelector: '.ai-queue-drag',
-            axis: 'y',
-            // 插入位占位框：拖动行原位收起，落点显示同尺寸空框
-            mode: 'slot',
-            // 键盘排序：聚焦手柄 Space 拾起、方向键移动、Esc 取消；播报用消息摘要
-            keyboard: {
-                labelOf: (id: string) => {
-                    const item = currentQueueItems().find((entry: any) => entry && entry.id === id);
-                    const text = String((item && item.text) || '').replace(/\s+/g, ' ').trim();
-                    if (!text) return '排队消息';
-                    return text.length > 24 ? text.slice(0, 24) + '…' : text;
+        function mountQueueReorder() {
+            return createDragReorder({
+                container: el.queue,
+                itemSelector: '.ai-queue-row[data-queue-id]',
+                handleSelector: '.ai-queue-drag',
+                axis: 'y',
+                // 插入位占位框：拖动行原位收起，落点显示同尺寸空框
+                mode: 'slot',
+                // 键盘排序：聚焦手柄 Space 拾起、方向键移动、Esc 取消；播报用消息摘要
+                keyboard: {
+                    labelOf: (id: string) => {
+                        const item = currentQueueItems().find((entry: any) => entry && entry.id === id);
+                        const text = String((item && item.text) || '').replace(/\s+/g, ' ').trim();
+                        if (!text) return '排队消息';
+                        return text.length > 24 ? text.slice(0, 24) + '…' : text;
+                    },
                 },
-            },
-            canDrop: (draggedId: string, targetId: string) => sameQueueLane(draggedId, targetId),
-            onDrop: (draggedId: string, targetId: string, before: boolean) => {
-                if (!sameQueueLane(draggedId, targetId)) {
-                    flash('排队与插话是两条车道：跨车道拖动不会改变发送顺序', true);
-                    return;
-                }
-                reorderQueueItem(draggedId, targetId, !before);
-            },
-            onDragEnd: () => {
-                if (!queueRenderPending) return;
-                queueRenderPending = false;
-                renderMessageQueue();
-            },
-        });
-    }
+                canDrop: (draggedId: string, targetId: string) => sameQueueLane(draggedId, targetId),
+                onDrop: (draggedId: string, targetId: string, before: boolean) => {
+                    if (!sameQueueLane(draggedId, targetId)) {
+                        flash('排队与插话是两条车道：跨车道拖动不会改变发送顺序', true);
+                        return;
+                    }
+                    reorderQueueItem(draggedId, targetId, !before);
+                },
+                onDragEnd: () => {
+                    finish();
+                },
+            });
+        }
 
-    // 把拖动项放到目标项之前 / 之后（只重排当前会话，其它会话槽位不动）。
-    function reorderQueueItem(draggedId: any, targetId: any, after: any) {
-        if (!draggedId || !targetId || draggedId === targetId) return;
-        const session = currentSession();
-        if (!session) return;
-        const ids = model.forSession(session.id).map((item: any) => item.id);
-        const from = ids.indexOf(draggedId);
-        if (from < 0) return;
-        ids.splice(from, 1);
-        let to = ids.indexOf(targetId);
-        if (to < 0) return;
-        if (after) to += 1;
-        ids.splice(to, 0, draggedId);
-        if (model.reorderSession(session.id, ids)) renderMessageQueue();
+        // 把拖动项放到目标项之前 / 之后（只重排当前会话，其它会话槽位不动）。
+        function reorderQueueItem(draggedId: any, targetId: any, after: any) {
+            if (!draggedId || !targetId || draggedId === targetId) return;
+            const session = currentSession();
+            if (!session) return;
+            const ids = model.forSession(session.id).map((item: any) => item.id);
+            const from = ids.indexOf(draggedId);
+            if (from < 0) return;
+            ids.splice(from, 1);
+            let to = ids.indexOf(targetId);
+            if (to < 0) return;
+            if (after) to += 1;
+            ids.splice(to, 0, draggedId);
+            if (model.reorderSession(session.id, ids)) renderMessageQueue();
+        }
+
+        return mountQueueReorder();
     }
 
     // 队列快照写盘：渲染后全量覆盖（清空 / 移除等不一定走渲染的变更点在 API 层单独挂）。
@@ -561,8 +565,13 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     }
 
     function renderMessageQueue() {
+        for (const refresh of queueViews) refresh();
         if (!el.queue) return;
-        mountQueueReorder();
+        queueReorder ??= queueSorter({queue:el.queue},currentSession,currentQueueItems,renderMessageQueue,()=>{
+            if (!queueRenderPending) return;
+            queueRenderPending=false;
+            renderMessageQueue();
+        });
         // 重绘会换掉行 DOM：拖动中把渲染推迟到 dragend，否则拖到一半行节点被销毁、排序作废。
         if (queueReorder && queueReorder.isDragging()) {
             queueRenderPending = true;
@@ -607,118 +616,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         // 停止后暂停横幅：队列里有排队项且该会话处于「停止后暂停」态时，在队列顶部
         // 出现【继续】按钮——不点它队列就停着不发（用户对停止后「排队消息秒发」的
         // 预期错位修正）。点击 = 解除暂停并立即冲刷队首。
-        const paused = !!(session && queuePaused.has(session.id) && items.length);
-        if (paused) {
-            const row = document.createElement('div');
-            row.className = 'ai-queue-row ai-queue-paused';
-            const badge = document.createElement('span');
-            badge.className = 'ai-queue-badge';
-            badge.textContent = '已停止';
-            const text = document.createElement('span');
-            text.className = 'ai-queue-text';
-            text.textContent = '队列已暂停：排队消息不会自动发送';
-            const resume = document.createElement('button');
-            resume.type = 'button';
-            resume.className = 'ai-queue-action';
-            resume.textContent = '继续';
-            resume.dataset.tip = '继续发送排队消息';
-            resume.setAttribute('aria-label', '继续发送排队消息');
-            resume.addEventListener('click', () => {
-                queuePaused.delete(session.id);
-                renderMessageQueue();
-                flushMessageQueue(session.id);
-            });
-            row.append(badge, text, resume);
-            el.queue.appendChild(row);
-        }
-        for (const item of items) {
-            const row = document.createElement('div');
-            row.className = 'ai-queue-row';
-            // 拖动排序手柄（3×3 点阵）：只让手柄可拖，行内按钮仍可正常点击。
-            const handle = document.createElement('span');
-            handle.className = 'ai-queue-drag';
-            handle.dataset.tip = '拖动排序：调整排队消息的发送顺序';
-            handle.setAttribute('aria-label', '拖动排序');
-            handle.innerHTML = iconSvg('grip', 12);
-            // draggable 由 core/ui/drag-reorder 统一设置：只认这个手柄，行内按钮不会误拖。
-            row.dataset.queueId = item.id;
-            const steering = item.delivery === 'steer';
-            const badge = document.createElement('span');
-            badge.className = 'ai-queue-badge';
-            // 两条车道用不同颜色：排队=蓝（accent），插话=琥珀（warn）
-            badge.classList.toggle('is-steer', steering);
-            badge.textContent = steering ? '插话' : '排队';
-            const text = document.createElement('span');
-            text.className = 'ai-queue-text';
-            const imageCount = (item.attachments || []).filter((att: any) => att.kind === 'image').length;
-            const attachCount = (item.attachments || []).filter((att: any) => att.kind !== 'image').length;
-            const meta: any[] = [];
-            if (imageCount) meta.push(imageCount + ' 张图片');
-            if (attachCount) meta.push(attachCount + ' 个附件');
-            text.textContent = (item.text || '（无文字）') + (meta.length ? ' · ' + meta.join(' · ') : '');
-            const edit = document.createElement('button');
-            edit.type = 'button';
-            edit.className = 'ai-queue-action ai-queue-icon';
-            edit.innerHTML = iconSvg('rename', 12);
-            edit.dataset.tip = '编辑：取回输入区重新编辑，附件一并带回';
-            edit.setAttribute('aria-label', '编辑排队消息');
-            edit.addEventListener('click', () => editQueuedMessage(item));
-            const interject = document.createElement('button');
-            interject.type = 'button';
-            interject.className = 'ai-queue-action';
-            interject.textContent = steering ? '排队' : '插话';
-            interject.dataset.tip = steering
-                ? '撤回插话，改回当前轮结束后发送'
-                : '在当前轮的下一个工具边界注入，不打断当前工作';
-            interject.addEventListener('click', () => {
-                if (steering) {
-                    if (model.setDelivery(item, 'queue')) {
-                        renderMessageQueue();
-                        flash('已改回排队：本轮结束后发送');
-                    }
-                    return;
-                }
-                // 不可 steer 的状态（压缩中）静默保持排队；轮已结束则按普通发送冲刷。
-                if (compactOf(item.sessionId)) {
-                    flash('正在压缩上下文，消息保持排队');
-                    return;
-                }
-                if (!streams.has(item.sessionId)) {
-                    flushMessageQueue(item.sessionId);
-                    return;
-                }
-                if (!liveSteerableStream(item.sessionId)) {
-                    // 停止 / 收尾窗口：改投 steer 必被清掉，保持排队并登记待冲刷。
-                    interjectPending.add(item.sessionId);
-                    flash('当前轮正在停止，消息将随后发送');
-                    return;
-                }
-                if (model.setDelivery(item, 'steer')) {
-                    renderMessageQueue();
-                    flash('已改为插话：将在下一个工具边界生效');
-                }
-            });
-            const preempt = document.createElement('button');
-            preempt.type = 'button';
-            preempt.className = 'ai-queue-action ai-queue-icon';
-            preempt.innerHTML = iconSvg('zap', 12);
-            preempt.dataset.tip = '抢占：停止当前回复并立即发送这条消息';
-            preempt.setAttribute('aria-label', '抢占发送');
-            // 只有当前轮还活着（含停止收尾窗口）时才有抢占语义；空闲时队列会自行冲刷。
-            if (streams.has(item.sessionId)) preempt.addEventListener('click', () => preemptQueuedItem(item));
-            else preempt.classList.add('hidden');
-            const remove = document.createElement('button');
-            remove.type = 'button';
-            remove.className = 'ai-queue-action';
-            remove.textContent = '×';
-            remove.dataset.tip = '移除这条排队消息';
-            remove.addEventListener('click', () => {
-                model.remove(item);
-                renderMessageQueue();
-            });
-            row.append(handle, badge, text, edit, interject, preempt, remove);
-            el.queue.appendChild(row);
-        }
+        renderQueueRows({queue:el.queue},session,items,editQueuedMessage,()=>session?.id===currentSession()?.id);
         if (el.hint) {
             if (getStream()) {
                 const steerCount = items.filter((item: any) => item.delivery === 'steer').length;
@@ -775,6 +673,147 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         persistQueueSnapshot();
     }
 
+    function renderQueueRows(el:{queue:HTMLElement},session:any,items:QueueItem[],
+        editQueuedMessage:(item:QueueItem)=>void,allowed:()=>boolean) {
+        const paused = !!(session && queuePaused.has(session.id) && items.length);
+        if (paused) {
+            const row = document.createElement('div');
+            row.className = 'ai-queue-row ai-queue-paused';
+            const badge = document.createElement('span');
+            badge.className = 'ai-queue-badge';
+            badge.textContent = '已停止';
+            const text = document.createElement('span');
+            text.className = 'ai-queue-text';
+            text.textContent = '队列已暂停：排队消息不会自动发送';
+            const resume = createButton({label:'继续',appearance:'plain'});
+            resume.type = 'button';
+            resume.className = 'ai-queue-action';
+            resume.textContent = '继续';
+            resume.dataset.tip = '继续发送排队消息';
+            resume.setAttribute('aria-label', '继续发送排队消息');
+            resume.addEventListener('click', () => {
+                if (!allowed()) return;
+                queuePaused.delete(session.id);
+                renderMessageQueue();
+                flushMessageQueue(session.id);
+            });
+            row.append(badge, text, resume);
+            el.queue.appendChild(row);
+        }
+        for (const item of items) {
+            const row = document.createElement('div');
+            row.className = 'ai-queue-row';
+            // 拖动排序手柄（3×3 点阵）：只让手柄可拖，行内按钮仍可正常点击。
+            const handle = document.createElement('span');
+            handle.className = 'ai-queue-drag';
+            handle.dataset.tip = '拖动排序：调整排队消息的发送顺序';
+            handle.setAttribute('aria-label', '拖动排序');
+            handle.innerHTML = iconSvg('grip', 12);
+            // draggable 由 core/ui/drag-reorder 统一设置：只认这个手柄，行内按钮不会误拖。
+            row.dataset.queueId = item.id;
+            const steering = item.delivery === 'steer';
+            const badge = document.createElement('span');
+            badge.className = 'ai-queue-badge';
+            // 两条车道用不同颜色：排队=蓝（accent），插话=琥珀（warn）
+            badge.classList.toggle('is-steer', steering);
+            badge.textContent = steering ? '插话' : '排队';
+            const text = document.createElement('span');
+            text.className = 'ai-queue-text';
+            const imageCount = (item.attachments || []).filter((att: any) => att.kind === 'image').length;
+            const attachCount = (item.attachments || []).filter((att: any) => att.kind !== 'image').length;
+            const meta: any[] = [];
+            if (imageCount) meta.push(imageCount + ' 张图片');
+            if (attachCount) meta.push(attachCount + ' 个附件');
+            text.textContent = (item.text || '（无文字）') + (meta.length ? ' · ' + meta.join(' · ') : '');
+            const edit = createButton({label:'编辑',appearance:'plain'});
+            edit.type = 'button';
+            edit.className = 'ai-queue-action ai-queue-icon';
+            edit.innerHTML = iconSvg('rename', 12);
+            edit.dataset.tip = '编辑：取回输入区重新编辑，附件一并带回';
+            edit.setAttribute('aria-label', '编辑排队消息');
+            edit.addEventListener('click', () => { if (allowed()) editQueuedMessage(item); });
+            const interject = createButton({label:'插话',appearance:'plain'});
+            interject.type = 'button';
+            interject.className = 'ai-queue-action';
+            interject.textContent = steering ? '排队' : '插话';
+            interject.dataset.tip = steering
+                ? '撤回插话，改回当前轮结束后发送'
+                : '在当前轮的下一个工具边界注入，不打断当前工作';
+            interject.addEventListener('click', () => {
+                if (!allowed()) return;
+                if (steering) {
+                    if (model.setDelivery(item, 'queue')) {
+                        renderMessageQueue();
+                        flash('已改回排队：本轮结束后发送');
+                    }
+                    return;
+                }
+                // 不可 steer 的状态（压缩中）静默保持排队；轮已结束则按普通发送冲刷。
+                if (compactOf(item.sessionId)) {
+                    flash('正在压缩上下文，消息保持排队');
+                    return;
+                }
+                if (!streams.has(item.sessionId)) {
+                    flushMessageQueue(item.sessionId);
+                    return;
+                }
+                if (!liveSteerableStream(item.sessionId)) {
+                    // 停止 / 收尾窗口：改投 steer 必被清掉，保持排队并登记待冲刷。
+                    interjectPending.add(item.sessionId);
+                    flash('当前轮正在停止，消息将随后发送');
+                    return;
+                }
+                if (model.setDelivery(item, 'steer')) {
+                    renderMessageQueue();
+                    flash('已改为插话：将在下一个工具边界生效');
+                }
+            });
+            const preempt = createButton({label:'抢占',appearance:'plain'});
+            preempt.type = 'button';
+            preempt.className = 'ai-queue-action ai-queue-icon';
+            preempt.innerHTML = iconSvg('zap', 12);
+            preempt.dataset.tip = '抢占：停止当前回复并立即发送这条消息';
+            preempt.setAttribute('aria-label', '抢占发送');
+            // 只有当前轮还活着（含停止收尾窗口）时才有抢占语义；空闲时队列会自行冲刷。
+            if (streams.has(item.sessionId)) preempt.addEventListener('click', () => { if (allowed()) preemptQueuedItem(item); });
+            else preempt.classList.add('hidden');
+            const remove = createButton({label:'移除',appearance:'plain'});
+            remove.type = 'button';
+            remove.className = 'ai-queue-action';
+            remove.textContent = '×';
+            remove.dataset.tip = '移除这条排队消息';
+            remove.addEventListener('click', () => {
+                if (!allowed()) return;
+                model.remove(item);
+                renderMessageQueue();
+            });
+            row.append(handle, badge, text, edit, interject, preempt, remove);
+            el.queue.appendChild(row);
+        }
+    }
+
+    const queueViews = new Set<()=>void>();
+    function mountSessionQueue(queue:HTMLElement,sessionOf:()=>any,edit:(item:QueueItem)=>void) {
+        const currentQueueItems = () => model.forSession(sessionOf()?.id || '');
+        let mounted=true, previous='';
+        const refresh = () => {
+            if (!mounted || sorter.isDragging()) return;
+            const session=sessionOf();
+            const items=currentQueueItems();
+            const key=JSON.stringify([!!session,queuePaused.has(session?.id),streams.has(session?.id),
+                items.map((item:any)=>[item.id,item.delivery])]);
+            if (key===previous) return;
+            previous=key;
+            queue.replaceChildren();
+            queue.classList.toggle('hidden',!items.length);
+            if (session) renderQueueRows({queue},session,items,edit,()=>mounted && sessionOf()===session);
+            sorter.refresh();
+        };
+        const sorter=queueSorter({queue},sessionOf,currentQueueItems,renderMessageQueue,refresh);
+        queueViews.add(refresh);
+        return {refresh,dispose:()=>{mounted=false;queueViews.delete(refresh);sorter.destroy();}};
+    }
+
     // opts.plain：跳过「/ 开头转斜杠命令」检查——斜杠技能调用（sendComposerMessage）的
     // 文本本身以 / 开头但已是待发消息，再转 handleSlashText 会死循环。
     function enqueueComposerMessage(opts: any) {
@@ -809,6 +848,10 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         }
         const payload = captureComposerMessage();
         if (!payload) return;
+        steerPayload(session,payload);
+    }
+
+    function steerPayload(session:any,payload:any) {
         // 用户主动插话 = 明确「继续」：遗留的停止后暂停态一并解除，否则降级入队的条目不会冲刷。
         releasePauseForSubmit(session.id);
         if (compactOf(session.id)) {
@@ -887,6 +930,10 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         }
         const payload = captureComposerMessage();
         if (!payload) return;
+        preemptPayload(session,payload);
+    }
+
+    function preemptPayload(session:any,payload:any) {
         // 轮已空闲且计划卡正显示时先收起让路；流式 / 收尾窗口交给 finishStream 兜底
         dismissPendingPlanCard(session);
         if (compactOf(session.id)) {
@@ -918,7 +965,30 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         renderMessageQueue();
         flash('已抢占：正在停止当前回复…');
         interjectPending.add(session.id);
-        stopGeneration();
+        stopGeneration(streams.get(session.id));
+    }
+
+    // 侧聊只从自己的宿主取输入。显式匹配父、子和运行轮，禁止回落到面板的当前轮。
+    function queueSide(id:string,text:string,attachments:any[],intent:string) {
+        const session:any = sessionOf(id);
+        if (session?.sideChatMode !== 'work' || session.sideOf !== currentSession()?.id ||
+            !workSideAllowed(session,sessionOf) || (intent !== 'resume' && !text.trim() && !attachments.length)) return {ok:false};
+        if (intent === 'resume') {
+            resumeQueue(id);
+            return {ok:true};
+        }
+        const live:any = streams.get(id);
+        if ((!live && !compactOf(id)) || (live && live.sessionId !== id)) return {ok:false};
+        const payload = {sessionId:id,text,attachments};
+        releasePauseForSubmit(id);
+        if (intent === 'steer') steerPayload(session,payload);
+        else if (intent === 'preempt') preemptPayload(session,payload);
+        else {
+            if (!liveSteerableStream(id)) interjectPending.add(id);
+            model.enqueue(payload);
+            renderMessageQueue();
+        }
+        return {ok:true};
     }
 
     // 队列行「抢占」：停掉当前轮，把这条消息作为普通用户消息立即发送（原「插话」语义）。
@@ -947,7 +1017,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         renderMessageQueue();
         if (liveSteerableStream(sessionId)) {
             flash('已抢占：正在停止当前回复…');
-            stopGeneration();
+            stopGeneration(streams.get(sessionId));
             return;
         }
         if (streams.has(sessionId)) {
@@ -970,7 +1040,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         // 归档 / 正文读取失败与起轮内核同一判定（canStartTurn）：改造前这里只判归档，_loadError 的会话会把条目取走再被内核拒收，
         // 然后每 2.5s 自愈重试一次（永远发不出去）。_stub 刻意不算拦截理由：正文还没读上来时内核会先 ensureSessionLoaded，
         // 「投递到没点开过的会话」正是靠这条路径工作的。
-        if (!canStartTurn(session, {busy: false}).ok) return null;
+        if (!workSideAllowed(session,sessionOf) || !canStartTurn(session, {busy: false}).ok) return null;
         // 待回答：输入区被接管卡占着，队列不动（与手动发送同一口径）
         if (typeof hasPendingAsk === 'function' && hasPendingAsk(sessionId)) return null;
         // 计划待批准只在审批卡「正显示」时拦队列：被「继续规划」或抢占收起后输入区已空闲、
@@ -1200,7 +1270,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     return {
         renderMessageQueue,
         restorePersistedQueue,
-        enqueueComposerMessage,
+        queueSide, mountSessionQueue, enqueueComposerMessage,
         interjectComposerMessage,
         preemptComposerMessage,
         preemptQueuedItem,

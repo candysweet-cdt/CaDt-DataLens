@@ -21,6 +21,7 @@ import {createTranscriptIncremental} from '../chat/ai-transcript-incremental.ts'
 import {createAIStreamTicker} from '../chat/ai-stream-ticker.ts';
 import {createAITranscriptBlocks} from '../chat/ai-transcript-blocks.ts';
 import {createAIMessageActions, isTurnEndAssistant} from '../chat/ai-message-actions.ts';
+import {createAIWidgetMenu} from '../chat/ai-widget-menu.ts';
 // B12 上下文/状态栏函数迁入：下面这些是纯函数，与 ai-panel.js 同源直接 import，不占端口键。
 import {aiTextOf, aiIsCJK, aiEstimateTokens, aiEstimateImageTokens, aiEstimateVideoTokens, aiImageStats} from '../core/ai-constants.ts';
 import {formatTokenAmount} from '../core/ai-config-model.ts';
@@ -40,7 +41,6 @@ import {aiThinkScrollState} from '../chat/ai-think-scroll.ts';
 import {parkImagesForRerender, restoreParkedImages} from '../chat/ai-image-view.ts';
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 import {nextCtxPopGeneration, isCurrentCtxPopGeneration} from '../core/ai-seq.ts';
-import {AI_RENDER_INITIAL_TOKENS, AI_RENDER_STEP_TOKENS} from '../panel/pure-misc.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {classifyMarkdownLink, resolveMarkdownLocalPath} from '../../core/render/markdown.ts';
 
@@ -314,6 +314,20 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         // 会话根（批次 B）：汇总卡「撤销」的 Git 状态查询与回滚都按会话根算
         scopeRootOf: ports.files.scopeRootOf,
         backend: ports.files.backend,
+        flash: ports.host.flash,
+    });
+
+    // 消息区右键菜单里的可视化卡片两项（复制代码 / 复制为图像）。区域截图的绑定有就用、没有就降级——桩测试的
+    // backend 可能整个不给；拿得到 SVG 的卡片不依赖它，照常能复制。
+    const captureRegion = typeof ports.files.backend?.CaptureAppScreenshotRegion === 'function'
+        ? (rect: {x: number; y: number; w: number; h: number}) => ports.files.backend.CaptureAppScreenshotRegion(rect.x, rect.y, rect.w, rect.h)
+        : null;
+    const widgetMenu = createAIWidgetMenu({
+        messages: () => el.messages as HTMLElement | null,
+        bottomStack: () => (el.bottomStack as HTMLElement | null) || null,
+        panel: () => ports.panel as HTMLElement | null,
+        captureRegion,
+        copyText: ports.host.copyText,
         flash: ports.host.flash,
     });
 
@@ -650,8 +664,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         // 消息变少（/compact、编辑重发、清空）时旧窗口索引失效，重新计算。
         if (state && len < state.len) state = null;
         if (!state) {
-            const need = Math.max(AI_RENDER_INITIAL_TOKENS, ports.ui.context.contextWindowOf(session));
-            state = {start: windowStartFrom(session, len, need), len};
+            state = {start: windowStartFrom(session, len), len};
             ports.session.renderWindows.set(session.id, state);
         }
         state.len = len;
@@ -680,7 +693,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         ports.session.loadingEarlier.set(true);
         try {
             const oldStart = state.start;
-            const newStart = windowStartFrom(session, oldStart, AI_RENDER_STEP_TOKENS);
+            const newStart = windowStartFrom(session, oldStart);
             const row = el.messages.querySelector('.ai-load-earlier');
             if (newStart >= oldStart) {
                 if (row) row.remove();
@@ -815,6 +828,13 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         }
         if (codeText.trim()) {
             items.push({label: '复制代码', icon: 'copy', action: () => ports.host.copyText(codeText, '代码')});
+        }
+        // 右键落在可视化卡片上：复制代码取围栏源码（源码面板开着时上一条已经是同一份，不重复摆），
+        // 复制为图像按卡片的来路取图（见 ai-widget-menu.ts）。活卡的右键经 iframe 上的合成事件走到这里。
+        const widget = widgetMenu.forTarget(event.target);
+        if (widget) {
+            if (!codeText.trim()) items.push(widget.copyCode);
+            if (widget.copyImage) items.push(widget.copyImage);
         }
         // 文件定位：右键落在文件引用芯片（绝对路径已由 enhanceAIFileRefs 校验并存进
         // dataset.aiRefPath）或本地文件链接（按会话工作区根解析相对引用）时，

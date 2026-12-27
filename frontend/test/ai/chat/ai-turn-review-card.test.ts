@@ -64,10 +64,16 @@ test('legacy card labels current Git diff; tracked card never falls back to Git 
         assert.equal(docs[2].fixed,true);
         assert.match(docs[2].content,/不应用/);
         assert.deepEqual(readCalls,['fixture','fixture']);
+        const other = api.renderChangesSummaryCard({kind:'turn-review-summary', changes:{files,reviewTurn:turn}}, session) as unknown as TestNode;
+        other.all.find(n=>n.textContent==='审阅本轮差异')?.click();
+        await wait();
+        modern.all.find(n=>n.textContent==='反向预览')?.click();
+        await wait();
+        assert.equal(docs.length,5,'打开另一张卡片不会使第一张卡片失效');
         status='expired';
         modern.all.find(n=>n.textContent==='反向预览')?.click();
         await wait();
-        assert.equal(docs.length,3);
+        assert.equal(docs.length,5);
         assert.deepEqual(repoCalls,['a.txt']);
         assert(modern.all.some(n=>n.textContent.includes('不可用')));
     } finally {

@@ -3,9 +3,9 @@
 
 import {isSessionListLoaded} from '../session/ai-session-list-state.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
-import {alignWindowToTurn, messageWindowTokens, turnStartMs} from '../panel/pure-metrics.ts';
+import {turnStartMs} from '../panel/pure-metrics.ts';
 import {turnClockLabel} from '../panel/pure-format.ts';
-import {isTurnBoundaryMessage} from '../session/ai-session-store.ts';
+import {isTurnBoundaryMessage, normalizeSessionTags} from '../session/ai-session-store.ts';
 import {normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey} from '../session/ai-session-scope.ts';
 import {normalizeReadRoot} from '../security/ai-read-roots.ts';
 import {askTimeoutActionOf, sessionMessageCount} from '../panel/pure-misc.ts';
@@ -32,7 +32,25 @@ export function generatedTitle(text: any) {
     value = value.replace(/^#+\s*/, '');
     value = value.replace(/^(标题|会话标题|title)\s*[:：]\s*/i, '');
     value = value.replace(/^[*_]+|[*_]+$/g, '');
-    value = value.replace(/^["'“”‘’「」『』《》]+|["'“”‘’「」『』《》]+$/g, '');
+    // 只剥「整条标题被同一对引号 / 书名号包裹」的外层，不再逐个剥首尾字符：
+    // 实测《项脊轩志》赏析与可视化被旧的首尾 strip 剥掉开头《，留下孤立的》
+    //（session-my4xh3zizxkvh，2026-12-27）。成对剥离既保留「《篇名》+ 后缀」里的
+    // 专名书名号，也能逐层去掉 "《标题》" 这类多层包裹。
+    const TITLE_QUOTE_PAIRS: [string, string][] = [
+        ['"', '"'], ['“', '”'], ['"', '”'], ['“', '"'],
+        ["'", "'"], ['‘', '’'], ["'", '’'], ['‘', "'"],
+        ['「', '」'], ['『', '』'], ['《', '》'],
+    ];
+    for (let peeled = true; peeled;) {
+        peeled = false;
+        for (const [open, close] of TITLE_QUOTE_PAIRS) {
+            if (value.length >= open.length + close.length && value.startsWith(open) && value.endsWith(close)) {
+                value = value.slice(open.length, value.length - close.length).trim();
+                peeled = true;
+                break;
+            }
+        }
+    }
     value = value.replace(/[。．.!！?？,，;；:：]+$/g, '');
     value = value.replace(/\s+/g, ' ').trim();
     if (value.length < 2) return '';
@@ -45,15 +63,12 @@ export function generatedTitle(text: any) {
     return value.slice(0, 24);
 }
 
-export function windowStartFrom(session: any, fromIndex: any, needTokens: any) {
-    let tokens = 0;
-    let start = 0;
+export function windowStartFrom(session: any, fromIndex: number, turns = 16) {
+    // 仅决定 DOM 起点，整轮前插，不截断模型请求使用的 messages。
     for (let i = fromIndex - 1; i >= 0; i--) {
-        tokens += messageWindowTokens(session.messages[i]);
-        start = i;
-        if (tokens >= needTokens) break;
+        if (isTurnBoundaryMessage(session.messages[i]) && --turns === 0) return i;
     }
-    return alignWindowToTurn(session, start);
+    return 0;
 }
 
 export function turnDurationMs(group: any, finalItem: any, live: any) {
@@ -174,6 +189,10 @@ export function paintQueueNote(bar: any, note: any) {
 
 export function sessionMetaMatches(meta: any, session: any) {
     if (!meta || !session) return false;
+    for (const key of ['profileId', 'modelId', 'level']) {
+        if (meta.reasoningOverride?.[key] !== session.reasoningOverride?.[key]) return false;
+    }
+    if (aiTextOf(meta.sideOf) !== aiTextOf(session.sideOf)) return false;
     if (aiTextOf(meta.title) !== aiTextOf(session.title)) return false;
     if ((Number(meta.updatedAt) || 0) !== (Number(session.updatedAt) || 0)) return false;
     if ((Number(meta.archivedAt) || 0) !== (Number(session.archivedAt) || 0)) return false;
@@ -182,5 +201,8 @@ export function sessionMetaMatches(meta: any, session: any) {
     if (unread !== (session.unread || '')) return false;
     if (aiTextOf(meta.workspace) !== aiTextOf(session.workspace)) return false;
     if ((Number(meta.messageCount) || 0) !== sessionMessageCount(session)) return false;
+    // 标签差异也触发重读合并（磁盘空标签缺键时 normalize 为 [] 对比）
+    const a = normalizeSessionTags(meta.tags), b = normalizeSessionTags(session.tags);
+    if (a.length !== b.length || a.some((tag, i) => tag !== b[i])) return false;
     return true;
 }

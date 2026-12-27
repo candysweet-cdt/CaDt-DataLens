@@ -89,6 +89,8 @@ export interface AIAppProfile {
     extraHeaders: Record<string, unknown>;
     /** 完整 URL：true 时把 baseURL 当完整端点原样使用，不再拼接协议路径 */
     fullUrl?: boolean;
+    /** 平台键（模型目录 v2 的 catalogPlatform，可空串 = 通用）：不按 vendor / 显示名 / URL 猜 */
+    catalogPlatform?: string;
     /** 请求体覆盖：用户手填的 JSON 对象，每轮合并进请求体（缺省 {} = 不覆盖） */
     extraBody?: Record<string, unknown>;
     models: AIAppModelEntry[];
@@ -197,8 +199,12 @@ export interface AIAppConfig {
     autoTitleRefresh: boolean;
     /** 预测下一句：空闲输入框给出可编辑建议（符合条件时会多发一次模型请求）；默认开 */
     suggestNext: boolean;
-    /** 辅助任务模型：'账号id|模型id'；空串 = 跟随当前会话模型（标题 / 摘要等后台小任务用） */
+    /** 辅助任务模型（统一模型）：'账号id|模型id'；空串 = 跟随当前会话模型 */
     helperModel: string;
+    /** 辅助任务模型是否逐个配置（关 = 全部辅助任务用 helperModel） */
+    helperPerTask: boolean;
+    /** 逐个配置下各辅助任务的模型引用（'' = 跟随当前会话模型） */
+    helperTaskModels: {title: string; summary: string; suggest: string};
     outputLanguage: 'zh' | 'en' | 'auto';
     logEnabled: boolean;
     worklogEnabled: boolean;

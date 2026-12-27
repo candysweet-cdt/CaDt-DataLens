@@ -17,6 +17,8 @@ let stickBottom = true;
 let lastScrollbarGutter = -1;
 /** 平滑滚动宽限期的截止时刻（performance.now() 口径）。0 = 不在平滑期。 */
 let smoothScrollUntil = 0;
+/** 拼接截图期间为 true：消息区正被程序滚动着逐片截图，这时滚到顶不代表用户在翻历史。 */
+let scrollHold = false;
 
 /** 当前是否应保持贴底。 */
 export function stickBottomOn(): boolean {
@@ -46,4 +48,13 @@ export function noteSmoothScroll(until: number): void {
 /** 当前是否仍在平滑滚动宽限期内（动画中间帧不该被当成「被挤离底部」）。 */
 export function smoothScrollActive(now: number): boolean {
     return now < smoothScrollUntil;
+}
+
+/** 拼接截图是否正在进行（转录滚动监听据此不触发「滚到顶加载更早消息」）。 */
+export function scrollHeld(): boolean {
+    return scrollHold;
+}
+
+export function setScrollHeld(value: boolean): void {
+    scrollHold = value;
 }

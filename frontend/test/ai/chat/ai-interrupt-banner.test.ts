@@ -130,3 +130,40 @@ test('横幅文案说清「发生了什么」，续跑话术要求不重复已�
     assert.match(AI_INTERRUPT_RESUME_PROMPT, /中断/);
     assert.match(AI_INTERRUPT_RESUME_PROMPT, /不要重复已完成的工作/);
 });
+
+import {storeCompactPause, readCompactPause} from '../../../src/ai/chat/ai-compact-pause.ts';
+
+test('上下文暂停只在本人确认且归档释放写权后续跑，重复点击不能重发', async () => {
+    const dom = makeDom();
+    const goal = {role:'user',content:'保留目标'};
+    const session: any = {id:'a',round:1,messages:[goal,{role:'tool', status:'done'}]};
+    storeCompactPause(session);
+    let job: any;
+    let calls = 0;
+    const banner = createAIInterruptBanner({
+        persistSessions() {}, resumeInterruptedTurn() { assert.fail(); },
+        compact: {
+            active: () => true, model() {}, failure() { assert.fail(); },
+            compact(options) { job = options; return true; },
+            async start(s, text, opts) {
+                calls++;
+                assert.equal(s, session);
+                assert.equal(text.includes(goal.content), false);
+                assert.deepEqual(opts.compactProof.pins,[goal]);
+                return {ok:true};
+            },
+            resumeQueue() {},
+        },
+    });
+    banner.appendInterruptedTurnNotice(dom.host,session);
+    dom.created.find(el => el.textContent === '压缩后继续').click();
+    assert.equal(calls,0);
+    session.messages.shift();
+    job.onPublish([goal]);
+    assert.equal(calls,0);
+    job.onReleased();
+    job.onReleased();
+    assert.equal(calls,1);
+    session.messages.push({role:'user',content:'新消息'});
+    assert.equal(readCompactPause(session),null);
+});

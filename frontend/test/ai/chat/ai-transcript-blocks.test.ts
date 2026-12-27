@@ -104,6 +104,27 @@ function withDom(fn) {
 
 // ---------- ① 折叠头只出一个 ----------
 
+test('单聊只精简成功的文字轮，工具、失败与普通会话保持可见', withDom(async () => {
+    function render(mode, extra = {}, tools = false) {
+        const host = fakeEl();
+        const env = makeEnv({host, settings: {aiToolChainStyle: 'quote'}});
+        const items = [
+            ...(tools ? [{message: toolMsg(), index: 1}] : []),
+            {message: assistantMsg({status:'done', turnMs:5000, ...extra}), index:2},
+        ];
+        createAITranscriptBlocks(env.deps).renderTurn(group(items, userMsg()), {id:'s', mode, messages:[]}, true, host);
+        assert.ok(env.calls.includes('msg:2:assistant'));
+        return host.children.find(c => c.className === 'ai-process');
+    }
+    assert.equal(render('chat'), undefined);
+    assert.ok(render('work'));
+    assert.ok(render('chat', {status:'error'}));
+    assert.ok(render('chat', {}, true));
+    const fold = render('chat', {reasoning:'思考'});
+    assert.ok(fold.classList.contains('collapsed'));
+    assert.equal(fold.children[0].children[1].textContent, '思考过程');
+}));
+
 test('折叠头一轮只出一个：多段时续段是无头 body 容器', withDom(async () => {
     const host = fakeEl();
     const env = makeEnv({host});

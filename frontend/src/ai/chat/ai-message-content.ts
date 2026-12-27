@@ -61,6 +61,7 @@ export function createAIMessageContent(deps: AIMessageContentDeps) {
 
     const appMessageRenderMod = createAIAppMessageRender({
         appendUserVideos, buildImageStrip, renderMarkdown: deps.markdown,
+        openSession: deps.cards.openSession, sessionInfo: deps.cards.sessionInfo,
     });
     const renderAppMessage = (...args: Parameters<typeof appMessageRenderMod.renderAppMessage>) => appMessageRenderMod.renderAppMessage(...args);
 

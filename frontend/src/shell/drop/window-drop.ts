@@ -15,7 +15,7 @@ type WindowDropDeps = {
     copyIntoDir: (paths: string[], dir: string) => unknown;
     currentRoot: () => string;
     dbDrop: (paths: string[]) => unknown;
-    aiAttach: (paths: string[]) => unknown;
+    aiAttach: (paths: string[], view?:string) => unknown;
     workspaceRootsDrop?: (paths: string[]) => unknown;
 };
 
@@ -46,8 +46,8 @@ export function installWindowDrop(deps: WindowDropDeps) {
     });
     lifetime.add(installDropHighlightFallback(window, document));
     lifetime.add(installInternalDrop(window, document, {
-        onDrop: (paths: string[], route: string) => {
-            if (route) void dropRouter.handle({filenames: paths, target: route});
+        onDrop: (paths: string[], route: string, view?:string) => {
+            if (route) void dropRouter.handle({filenames: paths, target: route, attrs:view ? {'data-drop-composer':view} : {}});
         },
     }));
     appEvents.onWindow('app-file-drop', (data) => {

@@ -321,7 +321,7 @@ export type AIComposerDeps = {
     dropComposerDraft: (sessionId: string) => void;
     el: AIDomRefs;
     /** 排队（生成中按 Enter）：把输入区内容排到队列尾。 */
-    enqueueComposerMessage: (opts?: {plain?: boolean}) => unknown;
+    enqueueComposerMessage: (opts?: {plain?: boolean; text?:string}) => unknown;
     /** 会话 → 模型条目（读 modalities 判能不能附加图片 / 视频）。 */
     entryOf: (session: SessionLike | null) => ComposerModelEntryRef | null;
     flash: AIFlash;
@@ -338,7 +338,7 @@ export type AIComposerDeps = {
     /** 图片三层限制的当前投影（未注入时回落内置快照，dev mock 也能跑）。 */
     imageLimits: () => ComposerImageLimits;
     /** 插话（生成中 Ctrl+Enter）：不打断当前轮，把这段并进去。 */
-    interjectComposerMessage: (opts?: {plain?: boolean}) => unknown;
+    interjectComposerMessage: (opts?: {plain?: boolean; text?:string}) => unknown;
     /** 技能扫描（force = 强扫，跳过 TTL 缓存）。 */
     listSkills: (force?: boolean) => Promise<ComposerSkillRef[]>;
     /** 补全列表里移动高亮（不重建列表，避免 scrollTop 归零）；返回是否真的动了。 */
@@ -354,7 +354,7 @@ export type AIComposerDeps = {
     /** 弹系统文件对话框，返回选中的路径（取消时 null / 空）。 */
     pickFiles: () => Promise<string[] | null | undefined>;
     /** 抢占（生成中 Ctrl+Shift+Enter）：停掉当前轮重来。 */
-    preemptComposerMessage: (opts?: {plain?: boolean}) => unknown;
+    preemptComposerMessage: (opts?: {plain?: boolean; text?:string}) => unknown;
     /** 排队消息读写（所有权在 ai-message-queue，宿主只转发四个口）。 */
     queue: ComposerQueuePort;
     /** 读文本文件（maxChars 截断；返回 text + 后端 OpenFile 的元数据）。 */
@@ -373,7 +373,7 @@ export type AIComposerDeps = {
     /** 斜杠补全的共享状态（与 ai-slash 域同一只对象）。 */
     slashState: ComposerSlashStateRef;
     /** 停当前流的生成（byUser = 用户手动停，压缩中则取消一次性压缩）。 */
-    stopGeneration: (stream?: unknown, byUser?: boolean) => unknown;
+    stopGeneration: (stream?: unknown, byUser?: boolean, options?:{keepBackground?:boolean;compactAfterStop?:boolean}) => unknown;
     /** 把输入区正文提交成一轮（拼 quote / 附件后走 host 的发送链）；extra.composerSubmit 标记输入区来源。 */
     submitText: (text: string, truncateAt?: number | null, extra?: unknown) => Promise<unknown>;
     /**
@@ -406,6 +406,48 @@ export type AIComposerDeps = {
      */
     notifyComposerExpandPage?: (sessionId: string) => void;
 };
+
+export function createComposerSubmission(ports:{
+    el:{input?:HTMLTextAreaElement|null}; currentSession:()=>{id?:string}|null;
+    getAttachments:()=>unknown[];setAttachments:(items:unknown[])=>void;
+    renderAttachments:()=>void;resizeInput:()=>void;hideSlash:()=>void;dropComposerDraft:(id:string)=>void;
+}) {
+    const {el,currentSession,getAttachments,setAttachments,renderAttachments,resizeInput,hideSlash,dropComposerDraft}=ports;
+    // 提交瞬间清空输入区正文与本次要发的那批附件（Enter 即消失）。
+    // 附件按 id 摘除而不是整表清空：起轮是异步的，这段窗口里用户新加的附件不能被吞。
+    function clearComposerOnSubmit(sessionId: any, snapshot: any[]): void {
+        if (el.input) {
+            el.input.value = '';
+            resizeInput();
+        }
+        hideSlash();
+        // 草稿立刻作废：否则起轮窗口里切走再切回，会把已发出的原文从草稿复活回输入区。
+        if (sessionId) dropComposerDraft(sessionId);
+        if (snapshot.length) {
+            const sentIds = new Set(snapshot.map((item: any) => item && item.id).filter(Boolean));
+            setAttachments((getAttachments() || []).filter((item: any) => !item || !sentIds.has(item.id)));
+        }
+        // 无条件重画：没有附件时也要刷新发送按钮 / 上下文占用（输入区已空）。
+        renderAttachments();
+    }
+
+    // 起轮没成：把提交时摘走的正文与附件还回输入区（旧实现是「成功才清」，失败本来就不动输入区）。
+    // 只在用户没动过输入区时还原——仍空、没有新附件、还在同一会话；绝不覆盖新写的内容。
+    function restoreComposerAfterFailure(sessionId: any, text: string, snapshot: any[]): void {
+        if (!sessionId || String((currentSession() || {}).id || '') !== String(sessionId)) return;
+        if (el.input && String(el.input.value || '') !== '') return;
+        if ((getAttachments() || []).length) return;
+        if (el.input && text) {
+            el.input.value = text;
+            resizeInput();
+            try { el.input.setSelectionRange(text.length, text.length); } catch (e) { /* 尽力而为：光标定位失败不影响回填 */ }
+        }
+        if (snapshot.length) setAttachments(snapshot.slice());
+        renderAttachments();
+    }
+
+    return {clearComposerOnSubmit,restoreComposerAfterFailure};
+}
 
 export function createAIComposer(ctx: AIComposerDeps) {
     const el = ctx.el;
@@ -1031,19 +1073,23 @@ export function createAIComposer(ctx: AIComposerDeps) {
     }
 
     // 元素截图：后端/注入通道给的是 dataURL（mock 与新路径）或纯 base64（旧路径），
-    // 统一成 dataURL 后走与粘贴图片同一条降采样 + 预算链。截图并入元素卡（item.shot），
-    // 不再单独占一张图片 chip——发送时由 groupAttachmentsForTurn 拆进 images 组。
+    // 统一成 dataURL 后走与粘贴图片同一条降采样 + 预算链。opts.elementShot（内置浏览器的元素拾取）时
+    // 截图并入元素卡（item.shot），不再单独占一张图片 chip——发送时由 groupAttachmentsForTurn 拆进 images 组。
     // 目标绑定：调用瞬间捕获最近一张无截图的元素卡对象引用，解码完成后按引用认领——
     // 连续拾取不会错挂（后截图先到也挂回自己的卡），目标已被删/已发送则丢弃并提示，
     // 不换宿主、不变成凭空出现的独立图片。
-    // 找不到元素卡时退化为独立图片附件（旧调用方 / 宿主单独发截图的兜底）。
-    async function attachImageDataUrl(name: any, dataUrl: any) {
+    // 不带 elementShot 的调用（宿主单独发来的截图，如屏幕截图「发给 AI」）一律是独立图片附件、不去认领元素卡：
+    // 否则输入区里恰好留着一张没截图的旧元素卡时，无关的屏幕截图会被并进去。
+    async function attachImageDataUrl(name: any, dataUrl: any, opts?: any) {
         const sessionId = composerSessionId();
+        const elementShot = !!(opts && opts.elementShot);
         // 目标在解码前捕获（对象引用）：解码期间的元素增删不影响认领归属
         let target: any = null;
-        for (let i = attachments.length - 1; i >= 0; i--) {
-            const host = attachments[i];
-            if (host && host.kind === 'element' && !host.shot) { target = host; break; }
+        if (elementShot) {
+            for (let i = attachments.length - 1; i >= 0; i--) {
+                const host = attachments[i];
+                if (host && host.kind === 'element' && !host.shot) { target = host; break; }
+            }
         }
         try {
             let text = String(dataUrl == null ? '' : dataUrl);
@@ -1088,7 +1134,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             }
             return addAttachment(prepared);
         } catch (e: any) {
-            flash('附加元素截图失败：' + ((e && e.message) || e), true);
+            flash((elementShot ? '附加元素截图失败：' : '附加截图失败：') + ((e && e.message) || e), true);
             return false;
         }
     }
@@ -1434,11 +1480,11 @@ export function createAIComposer(ctx: AIComposerDeps) {
         if (isTurnBlocked(String((busySession || {}).id))) {
             const ctrl = !!(ev && (ev.ctrlKey || ev.metaKey));
             if (ctrl && ev.shiftKey) {
-                preemptComposerMessage({plain: true});
+                preemptComposerMessage({plain: true, text});
             } else if (ctrl) {
-                interjectComposerMessage({plain: true});
+                interjectComposerMessage({plain: true, text});
             } else {
-                enqueueComposerMessage({plain: true});
+                enqueueComposerMessage({plain: true, text});
             }
             return true;
         }
@@ -1570,6 +1616,10 @@ export function createAIComposer(ctx: AIComposerDeps) {
         if (e.repeat) return;
         const ctrlEnter = settings.aiSendKey === 'ctrl-enter';
         const shouldSend = ctrlEnter ? (e.ctrlKey || e.metaKey) : (!e.shiftKey && !e.altKey);
+        if (/^\/side(?:\s|$)/.test(String(el.input?.value || '').trim())) {
+            if (shouldSend) { e.preventDefault(); submitFromComposer(); }
+            return;
+        }
         if (shouldSend && isBridgeSendCommand(el.input?.value || '')) {
             e.preventDefault();
             submitFromComposer();

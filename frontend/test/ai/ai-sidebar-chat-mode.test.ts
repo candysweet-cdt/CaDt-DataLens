@@ -22,6 +22,8 @@ test('侧栏分段：会话 | 聊天（群聊并进聊天段，不再独立成�
     assert.doesNotMatch(html, /data-list="groups"/);
     const chatListsAt = html.indexOf('id="ai-chat-lists"');
     assert.notEqual(chatListsAt, -1);
+    assert.ok(html.indexOf('id="ai-chat-actions"') > html.indexOf('id="ai-session-list"'), '聊天段快捷入口紧跟会话列表');
+    assert.ok(html.indexOf('id="ai-chat-actions"') < chatListsAt, '聊天段快捷入口在列表容器上方（滚动时固定）');
     assert.ok(html.indexOf('id="ai-chat-section-host"') > chatListsAt, '聊天分区容器在 #ai-chat-lists 内');
     assert.ok(html.indexOf('id="ai-group-section-host"') > chatListsAt, '群聊分区容器在 #ai-chat-lists 内');
     assert.ok(html.indexOf('id="ai-group-list"') > chatListsAt, '群聊列表移进聊天段');
@@ -37,6 +39,7 @@ test('分段切换与群聊分区：applyListMode 认 chats，renderGroupSection
     assert.match(sidebar, /const chats = mode === 'chats';/);
     assert.match(sidebar, /els\.panel\.dataset\.listMode = chats \? 'chats' : 'sessions';/);
     assert.match(sidebar, /els\.chatLists\.classList\.toggle\('hidden', !chats\)/);
+    assert.match(sidebar, /els\.chatActions\.classList\.toggle\('hidden', !chats\)/);
     assert.match(sidebar, /function renderGroupSection\(\)/);
     assert.match(sidebar, /renderGroupSection\(\);/);
     assert.match(sidebar, /label: '群聊'/);
@@ -49,6 +52,8 @@ test('聊天分区：会话段排除聊天；聊天段独立渲染并复用会�
     assert.match(list, /function renderChatSection\(\)/);
     assert.match(list, /dataset\.aiSessionSection = 'chats'/);
     assert.match(list, /accessibleName: '新建聊天'/);
+    assert.match(list, /function bindChatActions\(\)/);
+    assert.match(list, /create\.addEventListener\('click', \(\) => \{ ensureOpen\(\); newChatSession\(\); \}\)/);
     assert.match(list, /if \(chatSectionHost\) bindListEvents\(chatSectionHost\)/);
     assert.match(list, /dataset\.aiListSection = 'chat'/);
 });

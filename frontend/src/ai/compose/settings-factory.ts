@@ -362,6 +362,7 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         // 定时任务的模型字段是 id 字符串（非 profile/entry 对象），直接写会话字段即可。
         pinSessionModel: (session: any, profileId: string, modelId: string) => {
             if (!session) return;
+            if ((profileId && profileId !== session.profileId) || (modelId && modelId !== session.modelId)) delete session.reasoningOverride;
             if (profileId) session.profileId = profileId;
             if (modelId) session.modelId = modelId;
         },

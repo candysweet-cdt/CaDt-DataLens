@@ -270,6 +270,22 @@ test('request_desktop_control：三条警告 + 申请理由分支', () => {
     assert.equal(buildActionApprovalSpec('request_desktop_control', {}).source, 'AI 主动申请（未说明理由）');
 });
 
+test('enable_work_tools：聊天会话开启工作工具的确认卡（不可记住，写明完全权限档的后果）', () => {
+    const spec: any = buildActionApprovalSpec('enable_work_tools', {sessionTitle: '闲聊', reason: '批量重命名附件'});
+    assert.equal(spec.action, 'enable_work_tools');
+    assert.equal(spec.risk, 'high');
+    assert.equal(spec.title, 'AI 请求在本会话开启工作工具');
+    assert.equal(spec.target, '闲聊（仅本会话生效，随时可收回）');
+    assert.equal(spec.oldValue, '聊天工具：读材料、联网、生图、保存回答');
+    assert.equal(spec.newValue, '工作工具：修改与删除文件、运行命令、子代理、MCP 与插件工具');
+    assert.equal(spec.warnings.length, 2);
+    assert.ok(spec.warnings[0].includes('完全权限档'), '第一句要说清开启后不再逐次确认');
+    assert.equal(spec.source, 'AI 申请理由：批量重命名附件');
+    assert.equal(spec.remember, 'none', '一次性确认，不提供「总是允许」');
+    assert.equal(buildActionApprovalSpec('enable_work_tools', {}).target, '本会话（仅本会话生效，随时可收回）');
+    assert.equal(buildActionApprovalSpec('enable_work_tools', {}).source, 'AI 主动申请（未说明理由）');
+});
+
 test('browser_evaluate：脚本全文与指纹原样透传，target 只给摘要', () => {
     const code = 'document.body.innerText.length';
     const spec: any = buildActionApprovalSpec('browser_evaluate', {

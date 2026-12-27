@@ -6,6 +6,7 @@ import {createStandaloneAIPagesHost} from '../../src/settings/runtime/ai-setting
 import {createSettingsPaneWipeguard} from '../../src/settings/panes/settings-pane-wipeguard.ts';
 import {createSettingsPanePlanCleanup} from '../../src/settings/panes/settings-pane-plan-cleanup.ts';
 import * as planCleanupCore from '../../src/core/settings/plan-cleanup.ts';
+import {catalogSourceKey} from '../../src/core/ai-settings/model-catalog-sync.ts';
 
 type Check = (value: unknown, label: string) => void;
 
@@ -24,6 +25,8 @@ function makeBackend(initialText: string) {
     let failNext = false;
     let gate: ReturnType<typeof deferred<void>> | null = null;
     let catalogText = '';
+    let catalogV2Text = '';
+    let pendingV2Text = '';
     let catalogFetchedAt = 0;
     let catalogFail = false;
     let catalogSyncGate: ReturnType<typeof deferred<void>> | null = null;
@@ -41,6 +44,7 @@ function makeBackend(initialText: string) {
         },
         AIConfigBackupSealed: async () => 'synthetic-sealed-backup',
         AIModelCatalogCached: async () => ({text: catalogText, fetchedAt: catalogFetchedAt}),
+        AIModelCatalogCachedV2: async () => ({text: catalogV2Text, fetchedAt: catalogFetchedAt, revision: 0}),
         AIModelCatalogSync: async (url: string) => {
             syncCalls.push(url);
             if (catalogSyncGate) await catalogSyncGate.promise;
@@ -48,6 +52,29 @@ function makeBackend(initialText: string) {
             catalogText = JSON.stringify({version: 'probe-9', models: [{id: 'm-sync-1'}, {id: 'm-sync-2'}]});
             catalogFetchedAt = 1700000100;
             return {text: catalogText, fetchedAt: catalogFetchedAt};
+        },
+        // 默认源现在走 v2 同步：FetchV2 返回一次性票据 + 合法 v2 原文，CommitV2 只接受该票据。
+        AIModelCatalogFetchV2: async (url: string) => {
+            syncCalls.push(url);
+            if (catalogSyncGate) await catalogSyncGate.promise;
+            if (catalogFail) throw Error('synthetic catalog sync denied');
+            pendingV2Text = JSON.stringify({
+                schemaVersion: 2,
+                revision: 9,
+                source: 'probe-9',
+                profiles: {p: {openai: {effort: ['low', 'high'], off: 'thinking.disabled'}}},
+                models: [
+                    {id: 'm-sync-1', profile: 'p', limits: {context: 8192, output: 1024}},
+                    {id: 'm-sync-2', profile: 'p', limits: {context: 8192, output: 1024}},
+                ],
+            });
+            return {ticket: 'ticket-probe-9', text: pendingV2Text, sourceKey: catalogSourceKey(url), revision: 9};
+        },
+        AIModelCatalogCommitV2: async (ticket: string) => {
+            if (ticket !== 'ticket-probe-9' || !pendingV2Text) throw Error('invalid catalog ticket');
+            catalogV2Text = pendingV2Text;
+            catalogFetchedAt = 1700000100;
+            return {text: catalogV2Text, fetchedAt: catalogFetchedAt, revision: 9};
         },
         GetDataSource: async () => 'gitee',
     };
@@ -76,7 +103,7 @@ function fillPagesFixture() {
         + '<div id="settings-toast" class="hidden"></div>'
         + '<div class="settings-pane" data-pane="ai">'
         + select('ai-opt-display-mode', ['dock', 'fullscreen', 'float'])
-        + checkbox('ai-opt-session-rail') + checkbox('ai-opt-show-usage')
+        + checkbox('ai-opt-session-rail') + checkbox('ai-opt-show-usage') + checkbox('ai-opt-show-quota-pill')
         + '<input type="range" id="ai-opt-chatfont" min="10" max="32" step="1">' + numberInput('ai-opt-chatfont-val')
         + select('ai-opt-chatfont-en', ['follow']) + select('ai-opt-chatfont-cjk', ['follow']) + select('ai-opt-chatfont-code', ['follow'])
         + checkbox('ai-opt-show-thinking') + checkbox('ai-opt-always-collapse')
@@ -124,7 +151,11 @@ function fillPagesFixture() {
         + '</div>'
         + '<div class="settings-pane" data-pane="models">'
         + button('ai-model-create-group') + button('ai-model-create') + select('ai-opt-preset', ['']) + button('ai-opt-preset-add')
-        + '<div id="ai-model-list"></div>' + select('ai-opt-helper-model', ['']) + checkbox('ai-opt-show-quota-pill')
+        + '<div id="ai-model-list"></div>'
+        + '<div id="ai-opt-helper-per-task-host"></div>' + '<div id="ai-helper-unified-row">' + select('ai-opt-helper-model', ['']) + '</div>'
+        + '<div id="ai-helper-row-title"><div id="ai-opt-helper-model-title-host"></div></div>'
+        + '<div id="ai-helper-row-summary"><div id="ai-opt-helper-model-summary-host"></div></div>'
+        + '<div id="ai-helper-row-suggest"><div id="ai-opt-helper-model-suggest-host"></div></div>'
         + '<div id="ai-catalog-status"></div>' + button('ai-catalog-sync') + checkbox('ai-catalog-auto') + '<input id="ai-catalog-url">'
         + button('ai-model-export') + button('ai-model-import')
         + '</div>'
@@ -153,40 +184,53 @@ function modalEditorFixture(): string {
     return ''
         + '<div id="dlg-model-editor-mask" class="ai-model-editor-mask hidden"></div>'
         + '<div id="dlg-model-editor" class="dialog ai-model-editor hidden" role="dialog" aria-label="模型账号配置">'
-        + '<div class="dialog-head"><span class="dialog-title" id="dlg-model-title">新建模型账号</span>'
+        + '<div class="dialog-head"><div class="me-head-left"><span class="dialog-title" id="dlg-model-title">新建模型账号</span>'
+        + '<div id="ai-model-view-seg-host"></div></div>'
         + '<button type="button" id="ai-model-editor-close">x</button></div>'
         + '<div class="dialog-body ai-model-editor-body">'
+        + '<div id="me-account-view" hidden>'
+        + '<span id="ai-opt-account-count">0</span><div id="ai-account-search-host"></div>'
+        + '<div id="ai-opt-supplier-list"></div><div id="ai-account-new-host"></div><div id="ai-goto-models-host"></div>'
+        + '<div id="ai-opt-account-fields">'
         + '<input id="ai-opt-name" class="mcfg-input">'
         + '<select id="ai-opt-provider" class="mcfg-select"><option value="openai">openai</option><option value="anthropic">anthropic</option><option value="responses">responses</option></select>'
         + '<input type="range" id="ai-opt-temp" min="0" max="2" step="0.1" value="0.7"><span id="ai-opt-temp-val"></span>'
-        + '<input id="ai-opt-baseurl" class="mcfg-input">'
+        + '<span id="ai-opt-temp-na" hidden></span>'
+        + '<input id="ai-opt-baseurl" class="mcfg-input"><button type="button" id="ai-opt-baseurl-tip"></button>'
         + '<input type="checkbox" id="ai-opt-fullurl">'
-        + '<div class="mcfg-row"><span class="mcfg-label">API Key</span><div class="mcfg-control">'
-        + '<input id="ai-opt-apikey" type="password" class="mcfg-input"><button type="button" id="ai-opt-key-toggle">显示</button></div></div>'
-        + '<div class="mcfg-row"><div class="mcfg-control"><button type="button" id="ai-opt-test">测试连接</button><span id="ai-opt-status">未测试</span></div></div>'
+        + '<input id="ai-opt-apikey" type="password" class="mcfg-input"><div id="ai-key-copy-host"></div>'
+        + '<button type="button" id="ai-opt-key-toggle">显示</button>'
+        + '<button type="button" id="ai-opt-test">测试连接</button><div id="ai-opt-models-acct-host"></div><span id="ai-opt-status">未测试</span>'
         + '<select id="ai-opt-proxy" class="mcfg-select"><option value="system">system</option><option value="direct">direct</option><option value="custom">custom</option></select>'
         + '<input id="ai-opt-proxy-url" class="mcfg-input">'
         + '<textarea id="ai-opt-headers" class="mcfg-input mcfg-textarea"></textarea>'
         + '<textarea id="ai-opt-extrabody" class="mcfg-input mcfg-textarea"></textarea>'
-        + '<section id="ai-opt-model-card" class="mcfg-card">'
+        + '</div></div>'
+        + '<div id="me-models-view">'
         + '<span id="ai-opt-model-count">1</span>'
-        + '<div id="ai-opt-entries" class="ai-entries-strip"></div>'
-        + '<button type="button" id="ai-opt-entry-add">新增模型</button>'
-        + '<div id="ai-opt-catalog-note" class="mcfg-catalog-note hidden"></div>'
-        + '<button type="button" id="ai-opt-models">拉取模型列表</button>'
+        + '<div id="ai-opt-models-toolbar"><button type="button" id="ai-opt-models">拉取模型列表</button>'
+        + '<button type="button" id="ai-opt-entry-add">新增模型</button></div>'
+        + '<div id="ai-opt-group-toolbar-note" hidden>只读</div>'
+        + '<div id="ai-model-search-host"></div><div id="ai-opt-entries" class="me-list"></div>'
+        + '<div id="ai-opt-group-note" hidden>模型清单由账号分组 <strong id="ai-opt-group-name"></strong> 维护</div>'
+        + '<span id="ai-opt-detail-default-tag" hidden>默认</span><span id="ai-opt-detail-sub"></span><div id="ai-opt-detail-actions-host"></div>'
+        + '<fieldset id="ai-opt-model-fields-fs"><section id="ai-opt-model-card" class="mcfg-card">'
         + '<input id="ai-opt-model" class="mcfg-input">'
-        + '<input id="ai-opt-context" class="mcfg-input mcfg-input-sm">'
-        + '<input id="ai-opt-maxtokens" class="mcfg-input mcfg-input-sm">'
+        + '<div id="ai-opt-catalog-note" class="hidden"><span id="ai-opt-catalog-text"></span><button type="button" id="ai-opt-catalog-fill"></button></div>'
+        + '<input id="ai-opt-context" class="mcfg-input mcfg-input-sm"><span id="ai-opt-context-human"></span>'
+        + '<input id="ai-opt-maxtokens" class="mcfg-input mcfg-input-sm"><span id="ai-opt-maxtokens-human"></span>'
         + '<input id="ai-opt-rpm" class="mcfg-input mcfg-input-sm">'
         + '<div id="ai-opt-modalities">' + modalities + '</div>'
-        + '<div id="ai-opt-reasoning-mode-group"><div id="ai-opt-reasoning-mode-host"></div></div>'
-        + '<div id="ai-opt-reasoning-group"><select id="ai-opt-reasoning" class="mcfg-select"></select></div>'
-        + '<div id="ai-opt-reasoning-custom-group" class="hidden"><div id="ai-opt-reasoning-custom-host"></div></div>'
-        + '<div id="ai-opt-thinking-group"><span id="ai-opt-thinking-label"></span><input type="checkbox" id="ai-opt-thinking"><input type="number" id="ai-opt-budget"></div>'
-        + '<input id="ai-opt-note" class="mcfg-input">'
-        + '</section>'
+        + '<div id="ai-opt-reasoning-group" hidden><span id="ai-opt-effort-meta"></span><div id="ai-opt-effort-seg-host"></div>'
+        + '<div id="ai-opt-reasoning-select-wrap"><select id="ai-opt-reasoning" class="mcfg-select"><option value="">自动</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></div></div>'
+        + '<div id="ai-opt-mode-note-grid"><div id="ai-opt-reasoning-mode-group" hidden><div id="ai-opt-reasoning-mode-host"></div></div>'
+        + '<div id="ai-opt-note-cell"><input id="ai-opt-note" class="mcfg-input"></div></div>'
+        + '<div id="ai-opt-reasoning-custom-group" class="hidden"><div id="ai-opt-reasoning-custom-host"></div><span id="ai-opt-reasoning-custom-hint"></span></div>'
+        + '<div id="ai-opt-thinking-group" hidden><span id="ai-opt-thinking-label"></span><input type="checkbox" id="ai-opt-thinking"><span id="ai-opt-budget-note"></span><input type="number" id="ai-opt-budget"><span id="ai-opt-budget-unit"></span><span id="ai-opt-thinking-hint"></span></div>'
+        + '</section></fieldset></div>'
+        + '<div id="ai-opt-dir" hidden></div>'
         + '</div>'
-        + '<div class="dialog-footer"><button type="button" id="ai-model-editor-cancel">取消</button>'
+        + '<div class="dialog-footer"><div id="ai-dir-open-host"></div><button type="button" id="ai-model-editor-cancel">取消</button>'
         + '<button type="button" id="ai-model-editor-save">保存</button></div>'
         + '</div>';
 }
@@ -402,6 +446,35 @@ export async function verifyAIPagesModelsPermissionsAndGuards(check: Check) {
     change(helper);
     await tick(30);
     check(JSON.parse(made.disk()).helperModel === 'acct1|m1', '辅助任务模型应落盘');
+    const perTaskBox = el<HTMLInputElement>('ai-opt-helper-per-task');
+    perTaskBox.checked = true;
+    change(perTaskBox);
+    await tick(30);
+    const perTaskSaved = JSON.parse(made.disk());
+    check(perTaskSaved.helperPerTask === true, '逐个配置开关应落盘');
+    check(perTaskSaved.helperTaskModels?.title === 'acct1|m1' && perTaskSaved.helperTaskModels?.summary === 'acct1|m1',
+        '打开逐个配置时各任务应继承统一模型');
+    check(el('ai-helper-unified-row').classList.contains('hidden') && !el('ai-helper-row-title').classList.contains('hidden'),
+        '逐个配置开启后隐藏统一模型行、展示任务行');
+    const titleSel = el<HTMLSelectElement>('ai-opt-helper-model-title');
+    titleSel.value = '';
+    change(titleSel);
+    await tick(30);
+    const perTaskEdited = JSON.parse(made.disk());
+    check(perTaskEdited.helperTaskModels?.title === '' && perTaskEdited.helperTaskModels?.summary === 'acct1|m1',
+        '单项辅助模型可单独改为跟随会话模型且不影响其它项');
+    perTaskBox.checked = false;
+    change(perTaskBox);
+    await tick(30);
+    const unifiedBack = JSON.parse(made.disk());
+    check(unifiedBack.helperPerTask === false && unifiedBack.helperModel === 'acct1|m1' && !el('ai-helper-unified-row').classList.contains('hidden'),
+        '关闭逐个配置后回到统一模型且原统一模型不丢');
+    await host.open('ai');
+    await tick(5);
+    const quotaInAi = el<HTMLInputElement>('ai-opt-show-quota-pill');
+    check(quotaInAi.checked === (settings.aiShowQuotaPill === true), 'AI 页渲染应同步额度胶囊开关状态');
+    await host.open('models');
+    await tick(5);
     host.store().getPageConfig().helperModel = 'acct1|nope';
     await host.store().save();
     await tick(20);
@@ -444,9 +517,9 @@ export async function verifyAIPagesModelsPermissionsAndGuards(check: Check) {
     syncBtn.click();
     await tick(30);
     check(made.syncCalls().length === 1 && made.syncCalls()[0].includes('gitee.com'), '同步应使用默认远端地址');
-    check((document.getElementById('ai-catalog-status')?.textContent || '').includes('probe-9') &&
+    check((document.getElementById('ai-catalog-status')?.textContent || '').includes('revision 9') &&
         (document.getElementById('ai-catalog-status')?.textContent || '').includes('2 个模型'), '同步成功应显示版本与模型数');
-    check(flashes.some(([m, error]) => !error && m.includes('模型配置表已同步')), '同步成功应有可见提示');
+    check(flashes.some(([m, error]) => !error && m.includes('模型配置表 v2 已同步')), '同步成功应有可见提示');
     settings.aiCatalogURL = 'https://custom.example/catalog.json';
     made.failCatalog(true);
     syncBtn.click();
@@ -511,35 +584,64 @@ export async function verifyAIPagesModelsPermissionsAndGuards(check: Check) {
         listAfterCreate.includes('Key 已配置'), '列表应显示新建账号摘要');
     check(!listAfterCreate.includes(newKey), '账号摘要不得包含密钥');
 
-    // 编辑（留空密钥保持原值）：打开时密钥框为空且不预填；条目 strip 回填并可切换。
+    // 编辑：密钥回填到密码框（可复制，眼睛切换明文）；模型行点选只切右侧条目，星标才改默认。
     el<HTMLButtonElement>('ai-model-edit-' + createdAcct.id).click();
-    await tick(5);
-    check(el<HTMLInputElement>('ai-opt-apikey').value === '', '编辑时密钥框必须为空（不回显）');
-    const chips = [...document.querySelectorAll<HTMLElement>('#ai-opt-entries .ai-entry-chip')];
-    check(chips.length === 2, '编辑时应回填模型条目 strip');
-    chips[1].click();
-    check(el<HTMLInputElement>('ai-opt-model').value === 'model-y', '点击条目应切换当前模型');
+    await tick(10);
+    check(el<HTMLInputElement>('ai-opt-apikey').value === newKey, '编辑时密钥框应回填已保存密钥');
+    check(el<HTMLInputElement>('ai-opt-apikey').type === 'password', '密钥框默认密码掩码');
+    check(!document.getElementById('ai-opt-clearkey') && !document.getElementById('ai-opt-clearkey-row'), '不应再出现清除密钥勾选框');
+    el<HTMLElement>('ai-opt-key-toggle').click();
+    check(el<HTMLInputElement>('ai-opt-apikey').type === 'text' && el<HTMLInputElement>('ai-opt-apikey').value === newKey, '眼睛按钮应切换明文');
+    el<HTMLElement>('ai-opt-key-toggle').click();
+    const rows = [...document.querySelectorAll<HTMLElement>('#ai-opt-entries .me-ml-row')];
+    check(rows.length === 2, '编辑时应回填左侧模型行列表');
+    const firstRowId = rows[0].dataset.modelId || '';
+    rows[1].querySelector<HTMLButtonElement>('.me-ml-main')!.click();
+    check(el<HTMLInputElement>('ai-opt-model').value === 'model-y', '点击模型行应切换右侧正在编辑的模型');
+    check(el<HTMLElement>('ai-opt-detail-default-tag').hidden === true, '点选第二行不改变默认模型标记');
+    rows[1].querySelector<HTMLButtonElement>('.me-ml-star')!.click();
+    check(el<HTMLElement>('ai-opt-detail-default-tag').hidden === false, '点星标后当前选中行成为默认模型');
+    check(JSON.parse(made.disk()).profiles.find((p: any) => p.id === createdAcct.id).lastModelId === firstRowId, '草稿阶段星标改动不直接写盘');
     setInput('ai-opt-name', '新合成账号改');
     setInput('ai-opt-model', 'model-z');
     el<HTMLButtonElement>('ai-model-editor-save').click();
     await tick(40);
     diskProfiles = JSON.parse(made.disk()).profiles as any[];
     let editedAcct = diskProfiles.find(p => p.id === createdAcct.id);
-    check(editedAcct.name === '新合成账号改' && editedAcct.apiKey === newKey, '留空密钥应保留已保存密钥');
+    check(editedAcct.name === '新合成账号改' && editedAcct.apiKey === newKey, '密钥回填未改时保存仍保留原密钥');
     check(editedAcct.models.length === 2 && editedAcct.models[1].model === 'model-z', '编辑应更新模型条目');
+    check(editedAcct.lastModelId === editedAcct.models[1].id, '保存应把星标默认模型写入 lastModelId');
 
-    // 清除密钥：勾选清除后保存，密钥清空、摘要显示未配置。
+    // 多草稿切换：改 A 名称不落盘，切到 B 再切回 A 草稿仍在；取消全部丢弃。
+    const writesBeforeSession = made.writes();
     el<HTMLButtonElement>('ai-model-edit-' + createdAcct.id).click();
-    await tick(5);
-    const clearCheck = el<HTMLInputElement>('ai-opt-clearkey');
-    check(!!clearCheck, '已配置密钥时应提供清除密钥勾选');
-    check(el<HTMLElement>('ai-opt-clearkey-row').style.display !== 'none', '已配置密钥时清除勾选应可见');
-    clearCheck.checked = true;
-    change(clearCheck);
+    await tick(10);
+    setInput('ai-opt-name', '会话内未保存草稿名');
+    const supplierBtn = [...document.querySelectorAll<HTMLElement>('#ai-opt-supplier-list .me-al-row')]
+        .find(r => r.dataset.accountId === 'acct1')?.querySelector<HTMLButtonElement>('.me-al-main');
+    check(!!supplierBtn, '账号页供应商列表应包含其它账号（打开模型列表页时可经 Segment 切账号）');
+    supplierBtn!.click();
+    await tick(10);
+    check(el<HTMLInputElement>('ai-opt-name').value === '合成账号', '点击供应商行切换到对应账号');
+    const backBtn = [...document.querySelectorAll<HTMLElement>('#ai-opt-supplier-list .me-al-row')]
+        .find(r => r.dataset.accountId === createdAcct.id)?.querySelector<HTMLButtonElement>('.me-al-main');
+    check(!!backBtn, '供应商列表应保留新建回来的账号');
+    backBtn!.click();
+    await tick(10);
+    check(el<HTMLInputElement>('ai-opt-name').value === '会话内未保存草稿名', '切回后未保存草稿内容仍在');
+    el<HTMLButtonElement>('ai-model-editor-cancel').click();
+    await tick(10);
+    check(made.writes() === writesBeforeSession && JSON.parse(made.disk()).profiles.find((p: any) => p.id === createdAcct.id).name === '新合成账号改', '取消丢弃会话内全部草稿且不写盘');
+
+    // 清除密钥：不再用勾选框，直接清空输入框保存即删除密钥。
+    el<HTMLButtonElement>('ai-model-edit-' + createdAcct.id).click();
+    await tick(10);
+    check(el<HTMLInputElement>('ai-opt-apikey').value === newKey, '再次打开仍回填密钥');
+    setInput('ai-opt-apikey', '');
     el<HTMLButtonElement>('ai-model-editor-save').click();
     await tick(40);
     editedAcct = JSON.parse(made.disk()).profiles.find((p: any) => p.id === createdAcct.id);
-    check(editedAcct.apiKey === '', '勾选清除密钥后应写入空串');
+    check(editedAcct.apiKey === '', '清空密钥输入框保存后应写入空串');
     await tick(10);
     check((document.getElementById('ai-model-list')?.textContent || '').includes('未配置'), '清空密钥后摘要应显示未配置');
 
@@ -611,9 +713,11 @@ export async function verifyAIPagesModelsPermissionsAndGuards(check: Check) {
     const groupedCard = [...document.querySelectorAll('.ai-model-card')].find(n => (n.textContent || '').includes('组内账号'));
     check(!!groupedCard, '应展示组内成员账号');
     el<HTMLButtonElement>('ai-model-edit-acct2').click();
-    await tick(5);
-    check(el<HTMLElement>('ai-opt-model-card').style.display === 'none', '组内成员模型清单应只读（模型卡片隐藏）');
-    check((document.getElementById('ai-opt-group-note')?.textContent || '').includes('分组甲'), '组内成员模型只读应说明所属分组');
+    await tick(10);
+    check(el<HTMLFieldSetElement>('ai-opt-model-fields-fs').disabled === true, '组内成员模型字段集应禁用（只读预览）');
+    check(el<HTMLElement>('ai-opt-model-card').style.display !== 'none', '组内成员模型卡片仍展示供只读预览');
+    check(el<HTMLElement>('ai-opt-group-note').hidden === false && (document.getElementById('ai-opt-group-note')?.textContent || '').includes('分组甲'), '组内成员模型只读应显示分组横幅');
+    check(el<HTMLInputElement>('ai-opt-model').value === '分组模型乙', '组内成员模型详情展示分组模型');
     setInput('ai-opt-name', '组内账号改');
     el<HTMLButtonElement>('ai-model-editor-save').click();
     await tick(40);

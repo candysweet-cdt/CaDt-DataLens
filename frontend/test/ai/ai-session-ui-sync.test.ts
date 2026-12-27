@@ -60,7 +60,7 @@ test('syncActiveSessionUI：包含全部会话级 chrome 刷新', () => {
     const calls = [
         'syncStreamView()',
         'renderMessages(',
-        'updateComposerState()',
+        'updateComposerState({contextUpdated: true})',
         'setStreamingUI()',
         'syncRemindersUI(',
         'chrome.timers()',

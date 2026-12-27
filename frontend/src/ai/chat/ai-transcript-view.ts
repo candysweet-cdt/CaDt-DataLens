@@ -15,6 +15,7 @@
 //   ③ 面板外壳单例只在 `forPanel` 时刷新；外部宿主自己管滚动与状态条。
 import {observeCodeHighlights} from '../../core/render/markdown.ts';
 import {aiFormatLiveDuration} from '../core/ai-constants.ts';
+import {isChatSession} from '../session/ai-session-scope.ts';
 import {phrasesForPhase, mascotPhraseIndex, randomMascotSalt} from '../core/ai-mascot-phrases.ts';
 import {restoreThinkScrolls, snapshotThinkScrolls} from './ai-think-scroll.ts';
 
@@ -208,6 +209,11 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         const forPanel = !renderTarget;
         if (forPanel) deps.syncStreamView();
         const session = renderSessionOf();
+        // 样式跟随实际渲染的会话，不依赖侧栏当前显示的列表。
+        if (forPanel) {
+            if (isChatSession(session)) host.classList.add('ai-chat-mode');
+            else host.classList.remove('ai-chat-mode');
+        }
         // 会话是否真的换了（相对上次画进面板的）。keepScroll 只对「同一会话的重绘」有意义：程序化改指路径（工作区对齐 /
         // 磁盘重读兜底 / 后台会话事件的兜底重绘）传 keepScroll=true 时若会话已变，旧会话的 scrollTop 会被原样写到新会话的 DOM 上
         // ——视口停在工具卡 / 助手消息中部，「滑轨没变、看不到用户消息」（跳会话 bug 的第二个症状）。会话变了就与 switchSession
@@ -244,7 +250,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         if (!sessionChanged && !deps.sessionsPending() && session && !session._stub &&
             !(session._loadError && (session._tidyFailed || session._liveDominant)) &&
             Array.isArray(session.messages) && session.messages.length > 0) {
-            const windowState = deps.renderWindowState(session);
+            const windowState = forPanel ? deps.renderWindowState(session) : {start: 0};
             const groups = deps.groupTurns(session, windowState.start);
             if (deps.transcriptIncremental.tryApply(host, session, groups, {start: windowState.start})) {
                 const shellSig = deps.transcriptIncremental.shellSignature(session, windowState.start);
@@ -331,7 +337,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
             finishPanelRender(forPanel);
             return;
         }
-        const state = deps.renderWindowState(session);
+        const state = forPanel ? deps.renderWindowState(session) : {start: 0};
         const shellSig = deps.transcriptIncremental.shellSignature(session, state.start);
         const shellNodes: HostLike[] = [];
         let earlier: HostLike | null = null;

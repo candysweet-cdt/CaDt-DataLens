@@ -18,6 +18,7 @@ const MAILBOX_KIND_LABEL: Record<string, string> = {
     subagent: '子代理', 'subagent-ask': '待拍板', sidechat: '支线结论',
     session: '会话消息', 'session-user': '用户消息', schedule: '定时任务',
     wipeguard: '工作区防护', error: '错误',
+    'ask-answer': '提问回答',
 };
 
 /** 停泊原因 → 短文案（未知原因原样显示）。 */

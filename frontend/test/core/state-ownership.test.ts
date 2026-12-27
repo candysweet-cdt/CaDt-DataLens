@@ -177,7 +177,7 @@ test('R5 统计口径有效：ai-panel 的闭包状态必须被数到', () => {
     const budget = stateIn('ai/chat/ai-context-budget.ts');
     const compact = stateIn('ai/session/ai-compact-policy.ts');
     assert.equal(budget, 1, '组装 usage 锚点归属预算域');
-    assert.equal(compact, 2, '自动压缩、实际溢出分别计数，只归属压缩策略');
+    assert.equal(compact, 1, '自动压缩连击计数只归属压缩策略（实际溢出恢复由轮内原请求持有者负责）');
     assert.ok(actual <= 27, '不得把迁出的审批、消息、输入、设置和预算状态重新堆回面板');
     // 只计原有状态，不用新增的生命周期标志冲抵。
     assert.ok(actual + extracted + (hostState - 1) + viewportState + display + (controls - 1) + (input - 3) + budget + compact >= 40,

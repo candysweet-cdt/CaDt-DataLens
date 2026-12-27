@@ -22,10 +22,20 @@ export type AIInputBindingsDeps = {
     invalidateSuggestion: (reason: 'input' | 'composing') => void;
 };
 
+// 同一组按钮绑定支持主输入和编辑区。调用方提供已绑定目标的停止动作。
+export function bindTurnButtons(el: {send?:HTMLElement|null;stop?:HTMLElement|null}, send:(e:MouseEvent)=>void, stop:()=>void) {
+    el.send?.addEventListener('click', send);
+    el.stop?.addEventListener('click', stop);
+    return () => {
+        el.send?.removeEventListener('click', send);
+        el.stop?.removeEventListener('click', stop);
+    };
+}
+
 export function createAIInputBindings(deps: AIInputBindingsDeps) {
     const {el, composer, layout, stop} = deps;
     let inputComposing = false;
-    let mounted = false;
+    let releaseButtons: (()=>void) | undefined;
     let stopOptions: ReturnType<typeof createStopOptions> | undefined;
     const timers = new Set<ReturnType<typeof setTimeout>>();
     function later(fn: () => void, ms: number) {
@@ -58,8 +68,7 @@ export function createAIInputBindings(deps: AIInputBindingsDeps) {
     const {handleComposerKey, handleComposerKeyUp, handleInputPaste} = composer;
 
     function mount() {
-        if (mounted) return;
-        mounted = true;
+        if (releaseButtons) return;
         if (el.input) {
             el.input.addEventListener('input', onInput);
             el.input.addEventListener('compositionstart', onCompositionStart);
@@ -69,9 +78,8 @@ export function createAIInputBindings(deps: AIInputBindingsDeps) {
             el.input.addEventListener('paste', handleInputPaste);
             el.input.addEventListener('blur', onBlur);
         }
-        el.send?.addEventListener('click', send);
+        releaseButtons = bindTurnButtons(el,send,stopAll);
         if (el.stop) {
-            el.stop.addEventListener('click', stopAll);
             stopOptions = createStopOptions({stopBtn: el.stop, ...stop});
         }
         if (el.chipQueue) {
@@ -81,8 +89,8 @@ export function createAIInputBindings(deps: AIInputBindingsDeps) {
         }
     }
     function dispose() {
-        if (!mounted) return;
-        mounted = inputComposing = false;
+        if (!releaseButtons) return;
+        inputComposing = false;
         for (const timer of timers) clearTimeout(timer);
         timers.clear();
         stopOptions?.dispose();
@@ -96,8 +104,8 @@ export function createAIInputBindings(deps: AIInputBindingsDeps) {
             el.input.removeEventListener('paste', handleInputPaste);
             el.input.removeEventListener('blur', onBlur);
         }
-        el.send?.removeEventListener('click', send);
-        el.stop?.removeEventListener('click', stopAll);
+        releaseButtons?.();
+        releaseButtons = undefined;
         el.chipQueue?.removeEventListener('click', layout.toggleMailbox);
     }
     return {mount, dispose, composing: () => inputComposing};

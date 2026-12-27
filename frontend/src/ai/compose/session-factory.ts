@@ -29,7 +29,10 @@ import {createAISessionHistory} from '../session/ai-session-history.ts';
 import {sessionList} from '../session/ai-session-list-state.ts';
 import {workspaceKey as aiWorkspaceKey} from '../session/ai-session-scope.ts';
 import type {createAISessionSelection} from '../session/ai-session-selection.ts';
-import {compactPreparationSessionId} from '../session/ai-compact-flow.ts';
+import {compactRunOf} from '../session/ai-compact-run.ts';
+import {sessionStopAction} from '../session/session-list-model.ts';
+import {createComposerSessionContext} from '../session/composer-session-context.ts';
+import {compactStartingOf, compactPreparationSessionId} from '../session/ai-compact-flow.ts';
 import {aiWorkspaceName, sessionsPending} from '../panel/pure-imports.ts';
 import {sessionMessageCount} from '../panel/pure-misc.ts';
 import {inlineEditOf, setInlineEdit} from '../chat/ai-inline-edit-state.ts';
@@ -81,6 +84,8 @@ export type SessionPorts = {
         chrome: Omit<AISessionPresentationDeps['chrome'], 'isOpen'>;
         hideChipsPop: () => void;
         setStickBottom: (value: boolean) => void;
+        /** 进入会话时把待答的非阻塞提问弹回接管区：切换收尾与启动恢复（onBootLoaded）两处都调，内存里的卡片记录靠它重建。 */
+        reopenPendingAsk: (session: any) => void;
     };
     /** 会话生命周期：补水、最近使用、淘汰、活动会话写口、模型与未读同步。 */
     lifecycle: {
@@ -98,6 +103,7 @@ export type SessionPorts = {
     /** 流与压缩运行时：后台轮次的停止入口要靠这一组按会话判定。 */
     runtime: {
         streams: ReadonlyMap<string, unknown>;
+        starting: (id: string) => boolean;
         /** 渲染窗口表（{start, len}）：与宿主 re-render 共管，只给一个写口与一个删口。 */
         renderWindows: Map<any, any>;
         stopGeneration: (...args: any[]) => any;
@@ -172,7 +178,7 @@ export type SessionPorts = {
     /** 持久化出口：会话落盘 / 配置落盘 / 日志排队。 */
     persist: {
         /** B28：淘汰 / 补水定时器 / 列表重绘都归 ai-session-hydration-controller，这里只剩落盘出口。 */
-        sessions: () => void;
+        sessions: (target?: any) => void;
         config: () => void;
         queueLogSave: (session: any) => void;
     };
@@ -193,6 +199,7 @@ export type SessionDomain = {
     defaultProfile: () => any;
     pushArchivedMessages: (session: any, moved: any[]) => number;
     flashTurnStartFailure: (result: any, opts?: any) => void;
+    syncComposerContext: (showOthers?: boolean) => void;
     sessionList: any;
     sessionNavigation: any;
     activation: ReturnType<typeof createAISessionActivation>;
@@ -222,31 +229,39 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         streams: ports.runtime.streams,
         backend: ports.backend,
         // 支线对话（阶段 F）与会话信箱（阶段 H）：构造在本模块之后，惰性转发
-        openSideChat: (...args: any[]) => ports.sidechat.mod().openSideChat(...args),
+        side: {
+            open: opts => ports.sidechat.mod().openSideChat(opts),
+            drafts: () => ports.sidechat.mod().sideDraftRows(),
+            reopen: id => ports.sidechat.mod().reopenDraft(id),
+            promote: session => ports.sidechat.mod().promoteSideChat(session),
+        },
         openOrchestrationTab: ports.actions.openOrchestrationTab,
-        promoteSideChat: (...args: any[]) => ports.sidechat.mod().promoteSideChat(...args),
         clearMailbox: (...args: any[]) => ports.notices().clearMailbox(...args),
         pendingNoticeCount: (...args: any[]) => ports.notices().outstandingCount(...args),
         // 后台轮次的停止入口（§4.14.2）：streams 按会话隔离，停谁都不用切视图
         flash: ports.host.flash,
         copyText: ports.host.copyText,
-        stopSessionTurn: (sessionId: string) => {
-            const target = sessionId ? (ports.runtime.streams.get(sessionId) || null) : null;
-            if (target) {
-                ports.runtime.stopGeneration(target);
-                return;
-            }
-            if (ports.runtime.cancelStartingTurn(sessionId)) {
-                const waiters = ports.runtime.inboxWaiters();
-                if (waiters && typeof waiters.cancel === 'function') waiters.cancel(sessionId);
-                ports.host.flash('已取消准备中的发送');
-                return;
-            }
-            if (ports.runtime.compactOf(sessionId)) {
-                ports.runtime.cancelOneShot();
-                return;
-            }
-            if (ports.runtime.cancelCompactPreparation(sessionId)) ports.host.flash('已取消准备中的压缩');
+        stop: {
+            action: id => sessionStopAction(ports.runtime.streams.get(id), ports.runtime.starting(id),
+                !!compactRunOf(id), compactStartingOf(id)),
+            request: (id, action) => {
+                const runtime = ports.runtime;
+                if (action === 'generate') {
+                    const stream = runtime.streams.get(id) as {stopped?: boolean; finished?: boolean} | undefined;
+                    if (!stream || stream.finished || stream.stopped) return '';
+                    runtime.stopGeneration(stream, true);
+                    return stream.stopped ? '已请求停止生成' : '';
+                }
+                if (action === 'starting' && runtime.cancelStartingTurn(id)) {
+                    runtime.inboxWaiters()?.cancel?.(id);
+                    return '已取消准备中的发送';
+                }
+                if (action === 'compact' && runtime.compactOf(id)) {
+                    runtime.cancelOneShot();
+                    return runtime.compactOf(id) ? '已请求取消压缩' : '已取消压缩';
+                }
+                return action === 'preparing' && runtime.cancelCompactPreparation(id) ? '已取消准备中的压缩' : '';
+            },
         },
         aiWorkspaceKey,
         aiWorkspaceName,
@@ -279,7 +294,7 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         },
         isOpen: ports.view.isOpen,
         ensureOpen: ports.view.ensureOpen,
-        persistSessions: ports.persist.sessions,
+        persistSessions: (target) => ports.persist.sessions(target),
         sessionById: ports.sessions.byId,
         // 惰性转发：sessionHasLiveBgJob 别名随子代理域构造于本模块之后
         sessionHasLiveBgJob: (...args: any[]) => ports.sessions.hasLiveBgJob(...args),
@@ -307,6 +322,13 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         setStickBottom: (value: boolean) => { ports.view.setStickBottom(value); },
         onBadgeChange: (...args: any[]) => ports.notify.badge(...args),
         getScheduleMod: () => ports.schedule(),
+    });
+    // 会话自定义标签：审计留痕与宿主确认框在列表挂载后注入（不往 AISessionListDeps 增键、不碰 ai-panel）
+    sessionListMod.tagsView.attachHost({
+        logEvent: (channel: string, id: string, detail: Record<string, unknown>, meta: Record<string, unknown>) =>
+            ports.host.logActivity(channel, id, detail, meta),
+        confirm: (message: string, onOk: () => void, okLabel?: string, opts?: unknown, tone?: string) =>
+            ports.host.askConfirm(message, onOk, okLabel, opts, tone),
     });
 
     // ---------- 输入框草稿（ai-composer-drafts）----------
@@ -386,7 +408,7 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         drafts: composerDrafts,
         creation: ports.lifecycle.creation,
         effects: {
-            persist: ports.persist.sessions, saveConfig: ports.persist.config,
+            persist: () => ports.persist.sessions(), saveConfig: ports.persist.config,
             clearEdit: () => ports.pending.edit.set(null),
             switchTo: (id, origin) => sessionNav.switchTo(id, origin),
             logCreation: session => ports.host.logActivity('ai.session', session.id,
@@ -412,7 +434,15 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
             syncWatch: ports.lifecycle.syncWatch, evict: ports.lifecycle.evict,
         },
         chrome: {...ports.view.chrome, isOpen: ports.view.isOpen},
-        boot: {...ports.lifecycle.boot, adopt: activation.adoptWorkspaceSession},
+        boot: {
+            ...ports.lifecycle.boot,
+            adopt: activation.adoptWorkspaceSession,
+            // 启动恢复的活动会话不经过切换，待答的非阻塞提问在这里补一次弹回
+            reopenPendingAsk: () => {
+                const current = ports.sessions.current();
+                if (current) ports.view.reopenPendingAsk(current);
+            },
+        },
     });
 
     // ---------- 前台会话切换（ai-session-navigation）----------
@@ -452,6 +482,7 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
             setPanelView: (view: string) => ports.view.group().setPanelView(view),
             inlineEditOf: () => inlineEditOf(),
             setInlineEdit: (edit: any) => setInlineEdit(edit),
+            reopenPendingAsk: (session: any) => ports.view.reopenPendingAsk(session),
         },
         // 每次切会话才判定「有没有标签页出口」（约定②：做成 getter，构造期判定会永远是空）
         sideChat: {
@@ -533,7 +564,8 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         if (text) ports.host.flash(text, true);
     }
 
-    return {sessionList: sessionListMod, sessionNavigation: sessionNav, activation, presentation, sessionRewind, composerDrafts, sessionHistory,
+    const syncComposerContext = createComposerSessionContext(ports);
+    return {syncComposerContext, sessionList: sessionListMod, sessionNavigation: sessionNav, activation, presentation, sessionRewind, composerDrafts, sessionHistory,
         defaultModelEntry, defaultProfile, pushArchivedMessages,
         flashTurnStartFailure};
 }

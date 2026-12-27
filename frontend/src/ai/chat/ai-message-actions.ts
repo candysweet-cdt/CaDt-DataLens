@@ -23,6 +23,7 @@
 //   ③ 正文里的 http(s) 链接必须 preventDefault 后交 openLink（markdown 渲染给了
 //      target="_blank"，不拦就会弹一个裸 WebView2 窗口）。
 import {iconSvg} from '../../core/icons.ts';
+import {isChatSession} from '../session/ai-session-scope.ts';
 import {aiFormatDateTime} from '../core/ai-constants.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {placePopover} from '../../core/ui/popover-position.ts';
@@ -86,7 +87,7 @@ export type AIMessageActionsDeps = {
         retry: (sessionOverride: SessionLike | null) => void;
         rewind: (session: SessionLike, index: number) => void;
         branch: (session: SessionLike, index: number) => void;
-        openSideChat: (opts: {session: SessionLike; index: number; quote: string}) => void;
+        openSideChat: (opts: {session: SessionLike; index: number; quote: string; selected?:boolean}) => void;
         bringBack: (session: SessionLike, content: string) => void;
         deliver: (session: SessionLike, message: MessageLike, button: unknown) => void;
     };
@@ -196,9 +197,9 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
             } else if (isLast && !sessionBusy && !archived) {
                 add('regenerate', '重新生成');
             }
-            if (isLast && !sessionBusy && !archived) add('branch', '在新对话中分支');
+            if (isLast && !sessionBusy && !archived && !isChatSession(sessionNow)) add('branch', '在新对话中分支');
             // 更多：把低频动作（回退 / 支线 / 带回 / 投递 / 用量）收进一个菜单
-            if (!sessionBusy && !archived) add('more', '更多操作');
+            if (!archived && (!sessionBusy || (!sessionNow?.sideOf && !isChatSession(sessionNow)))) add('more', '更多操作');
             // 结束时刻画在所有按钮右边（badge 用 margin-left:auto 推到最右）
             addTime();
             // 浅色小字「由 AI 生成」：与按钮行同一 opacity 通道，只在 hover 时出现
@@ -219,7 +220,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         const selection = wrap?.ownerDocument?.getSelection?.();
         const bubble = wrap?.querySelector?.('.ai-bubble');
         const passage = selection && bubble && !selection.isCollapsed && bubble.contains(selection.anchorNode) &&
-            bubble.contains(selection.focusNode) ? selection.toString().trim().slice(0, 2000) : '';
+            bubble.contains(selection.focusNode) ? selection.toString().trim() : '';
         const menu = document.createElement('div');
         menu.className = 'ai-msg-more-menu';
         const icons: Record<string, string> = {
@@ -235,12 +236,14 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
             && index < session.messages.length - 1;
         const items: Array<{act: string; label: string; icon: string; disabled?: boolean}> = [
             {act: 'rewind', label: '回退到此轮（丢弃之后的消息）', icon: 'rewind', disabled: !canRewind},
-            {act: 'sidechat', label: passage ? '在支线追问所选文字' : '新建支线对话（带这条引用追问）', icon: 'sidechat', disabled: !!sessionBusy},
         ];
+        if (!isChatSession(session) && !session?.sideOf) {
+            items.push({act:'sidechat',label:passage ? '用选中文字新建侧聊' : '引用这条消息新建侧聊',icon:'sidechat'});
+        }
         if (session && session.sideOf) {
             items.push({act: 'bringback', label: '追加到主对话草稿（不发送）', icon: 'bringback', disabled: !!sessionBusy});
         }
-        items.push({act: 'deliver', label: '投递到会话…', icon: 'deliver'});
+        if (!isChatSession(session)) items.push({act: 'deliver', label: '投递到会话…', icon: 'deliver'});
         if (deps.settings().aiShowUsage !== false && deps.turnUsageTotal(message) > 0) {
             items.push({act: 'usage', label: '本轮用量', icon: 'database'});
         }
@@ -379,7 +382,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         else if (action === 'retry') deps.actions.retry(sessionOverride);
         else if (action === 'rewind') deps.actions.rewind(session, index);
         else if (action === 'branch') deps.actions.branch(session, index);
-        else if (action === 'sidechat') deps.actions.openSideChat({session, index, quote: passage || message.content});
+        else if (action === 'sidechat') deps.actions.openSideChat({session, index, quote: passage || message.content, selected:!!passage});
         else if (action === 'bringback') deps.actions.bringBack(session, message.content);
         else if (action === 'deliver') deps.actions.deliver(session, message, button);
     }

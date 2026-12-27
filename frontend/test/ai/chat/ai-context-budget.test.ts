@@ -4,7 +4,10 @@ import {createAIContextBudget} from '../../../src/ai/chat/ai-context-budget.ts';
 import {estimateApiMessagesContext} from '../../../src/ai/chat/ai-token-estimate.ts';
 import {aiEstimateToolsTokens} from '../../../src/ai/core/ai-constants.ts';
 
-function make() {
+import {compactTranscriptOf} from '../../../src/ai/chat/ai-compact.ts';
+import {normalizeAppMessage} from '../../../src/ai/security/ai-app-message.ts';
+
+function make(slim = true) {
     const a = {id: 'A'}, b = {id: 'B'};
     const state = {current: a, active: a, busy: false, open: true, disposed: false, attachments: ['a'], fail: false};
     const calls: unknown[] = [];
@@ -12,7 +15,7 @@ function make() {
     const times = new Map<string, number>();
     const cache = new Map<string, string>();
     const budget = createAIContextBudget({
-        getSettings: () => ({aiContextSlim: true}),
+        getSettings: () => ({aiContextSlim: slim}),
         contextWindowOf: () => 128000,
         tools: session => [{name: session?.planMode ? 'plan' : 'read'}],
         sessions: {current: () => state.current, busy: () => state.busy, byId: id => id === 'A' ? state.active : b},
@@ -38,6 +41,59 @@ function make() {
     });
     return {a, b, budget, state, jobs, times, calls, cache};
 }
+
+test('请求和两种摘要共用通知策略，重载后混合批次的安全事件、用户输入不丢失', () => {
+    const sep = '\n\n———\n\n';
+    const parts = [['desktop-credential', '临时引用'], ['wipeguard', '停止写入'], ['session-user', '真实补充']];
+    const app = normalizeAppMessage(JSON.parse(JSON.stringify({kind: 'subagent',
+        parts: parts.map(([kind, value]) => ({kind, length: value.length}))})));
+    const session = {messages: [
+        {role: 'user', app: {kind: 'scope-warning'}, content: '过期权限告警'},
+        {role: 'user', app: {kind: 'tool-failure'}, content: '过期探测'},
+        {role: 'user', app: {kind: 'subagent-round'}, content: '过期催促'},
+        {role: 'user', content: '【工具熔断】请解释这段文字'},
+        {role: 'user', app: {kind: 'session'}, content: '协作内容'},
+        {role: 'user', app, content: parts.map(p => p[1]).join(sep)},
+        {role: 'assistant', content: '收到'},
+    ]};
+    for (const slim of [true, false]) {
+        const {budget} = make(slim);
+        const view = (end: number) => budget.buildApiMessages(session, end, 'system').map(m => m.content).join('\n');
+        assert.match(view(6), /临时引用/);
+        for (const text of [view(7), compactTranscriptOf(session), compactTranscriptOf(session, 10000, 7)]) {
+            assert.doesNotMatch(text, /过期|临时引用/);
+            assert.match(text, /停止写入/);
+            assert.match(text, /真实补充/);
+            assert.match(text, /请解释这段文字/);
+            assert.match(text, /不代表用户授权/);
+        }
+    }
+    assert.match(session.messages[5].content, /临时引用/);
+});
+
+test('TODO 催促仅最新且仍未完成时有效，临时注记不因失败请求而丢失', () => {
+test('定向等待只消耗已报告的同批作业，保留其他退出结果', () => {
+    const {budget} = make();
+    const session = {messages: [
+        {role: 'assistant', content: '', toolCalls: [{id: 'wait', name: 'wait_agent', arguments: '{}'}]},
+        {role: 'tool', name: 'wait_agent', status: 'done', toolCallId: 'wait', content: '作业「bg-1」已结束（退出码 0）'},
+        {role: 'user', app: {kind: 'bgjob'}, content: '［后台命令 · bg-1］重复完成回执'},
+        {role: 'user', app: {kind: 'bgjob'}, content: '［后台命令 · bg-2］独立完成回执'},
+    ]};
+    const view = JSON.stringify(budget.buildApiMessages(session, null, 'system'));
+    assert.doesNotMatch(view, /重复完成回执/);
+    assert.match(view, /退出码 0.*独立完成回执/);
+});
+
+    const {budget} = make(false);
+    const note = (content: string) => ({role: 'user', dedupeKey: 'task_todos_check', systemNote: true, content});
+    const messages = [note('过期任务'), note('当前任务'), {role: 'user', systemNote: true, content: '临时提醒'},
+        {role: 'assistant', status: 'error', content: '请求失败'}];
+    const render = (status: string) => JSON.stringify(budget.buildApiMessages({messages, todos: [{status}]}, null, 'system'));
+    assert.doesNotMatch(render('pending'), /过期任务/);
+    assert.match(render('pending'), /当前任务.*临时提醒/);
+    assert.doesNotMatch(render('completed'), /当前任务/);
+});
 
 test('预算：每会话合并在途请求，A→B 在同个微任务前换附件也不会串用；只刷新前台', async () => {
     const {b, budget, state, jobs, calls, cache} = make();

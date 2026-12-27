@@ -3,9 +3,12 @@
 // 纯函数直接 import；settings/contextWindowOf 与 4 个输出状态经 deps 注入（getter/setter 活引用）。
 
 import {aiTextOf, aiEstimateTokens, AI_DEFAULT_SYSTEM_PROMPT} from '../core/ai-constants.ts';
+import {sideReferenceText} from '../session/side-work.ts';
 import {planReferenceBlock} from '../core/ai-plan-file.ts';
 import {todosReferenceBlock} from './ai-todos.ts';
+import {projectModelHistory} from './ai-notice-history.ts';
 import {formatSteerMessage} from './ai-message-queue.ts';
+import {formatCrossSessionSourceHeader} from './ai-cross-session-source.ts';
 import {safeToolArguments} from '../tools/ai-tool-args.ts';
 import {desktopHistoryPlan} from './desktop-history.ts';
 import {summaryBlock} from './ai-compact-checkpoint.ts';
@@ -45,6 +48,9 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
             const todosReference = todosReferenceBlock(session);
             if (todosReference) messages.push({role: 'system', content: todosReference});
         }
+        // 两条请求路径都经此处，使用普通用户级参考资料，不能成为系统指令。
+        const reference = sideReferenceText(session);
+        if (reference) messages.push({role:'user',content:reference});
         const limit = endIndex == null ? session.messages.length : endIndex;
         // 瞬态注入块去重（实时压缩式剔除）：同类 dedupeKey 的注入只保留**最新一条**发
         // 给模型——旧条目已过时（如清单状态早变了），重发既浪费上下文又可能用旧状态
@@ -74,7 +80,7 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
         if (slim) {
             const windowSize = deps.contextWindowOf(session);
             if (windowSize > 0) {
-                let used = 0;
+                let used = reference ? aiEstimateTokens(reference) : 0;
                 for (let i = 0; i < limit; i++) {
                     const m = session.messages[i];
                     if (!m) continue;
@@ -94,30 +100,18 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
         // 只算一份集合，循环里按 toolCallId 命中即折叠。
         const foldedCallIds = slim ? foldSupersededToolCalls(session.messages, limit) : new Set();
         const desktop = slim ? desktopHistoryPlan(session.messages, limit) : null;
+        const project = projectModelHistory(session, limit);
         for (let i = 0; i < limit; i++) {
-            const message = session.messages[i];
-            if (!message) continue;
+            const message = project(session.messages[i], i);
+            if (!message) {
+                savedTokens.notes += aiEstimateTokens(aiTextOf(session.messages[i]?.content));
+                continue;
+            }
             if (desktop?.images.has(i)) continue;
-            // —— 注入消息的三种寿命（docs/unfinished-plans/message-priority.md R3）——
-            // trace     ：纯对话区留痕，永不发给模型（changes-summary / model-switch / slim-note）
-            // ephemeral ：只在产生时随下一请求有效，历史不再发（systemNote 且无 dedupeKey）
-            // transient ：同类只发最新一条，历史留全（有 dedupeKey）
-            // 三者都没有 = 永久。新增注入点必须落进其中一类，否则就是「每轮都发 + 计轮次」，
-            // 上下文会被它拖着长（旧事故：清单催促曾因节流失效堆到 339 条）。
-            // 文件改动汇总卡是纯 UI 载体，不发给模型
-            if (message.kind === 'changes-summary' || message.kind === 'turn-review-summary') continue;
-            // 模型切换 / 应急收缩留痕只是对话里的可视注记，不进入模型上下文
-            if (message.kind === 'model-switch' || message.kind === 'slim-note') continue;
             // 瞬态注入块的旧条目：只发最新一条（见 lastTransient）。瘦身关闭时仍去重——
             // 同内容多份纯冗余，与「是否清理上下文」是两回事
             if (message.dedupeKey && lastTransient.get(message.dedupeKey) !== i) {
                 savedTokens.transient += aiEstimateTokens(aiTextOf(message.content));
-                continue;
-            }
-            // 轮次提醒注记（如「工具调用轮次已达 N」）：只在产生时随下一请求有效，
-            // 之后是纯噪音，历史里不再发
-            if (slim && message.systemNote && !message.dedupeKey) {
-                savedTokens.notes += aiEstimateTokens(aiTextOf(message.content));
                 continue;
             }
             if (message.role === 'tool') {
@@ -166,6 +160,12 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
             // 否则重放后模板会越包越多（见 ai-message-queue.js formatSteerMessage）。
             if (message.role === 'user' && message.steer && String(content || '').trim()) {
                 content = formatSteerMessage(content);
+            }
+            // 跨会话来源（ai_new_session / 编排派发从别的会话发来）：只在请求里前置来源头（来源 id + 标题）。
+            // 落盘与气泡仍是用户原文；旧消息带 crossSession 也自动生效（改文案要同步 ai-cross-session-source）。
+            if (message.role === 'user' && message.crossSession && String(content || '').trim()) {
+                const sourceHeader = formatCrossSessionSourceHeader(message.crossSession);
+                if (sourceHeader) content = sourceHeader + '\n' + content;
             }
             if (!content && !hasCalls && !hasImages && !hasVideos) continue;
             if (message.role === 'assistant' && message.status === 'error') continue;

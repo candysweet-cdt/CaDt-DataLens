@@ -269,7 +269,8 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
             label:isTurnReview ? '审阅本轮差异' : inSnapshot(session) ? '查看已记录的文件'
                 : (crossRootOnly ? '附加目录改动 · 不在主目录审阅范围' : '查看当前 Git 差异'),
         });
-        reviewBtn.addEventListener('click', () => {
+        reviewBtn.addEventListener('click', event => {
+            if (session?.sideChatMode === 'work' && !event.isTrusted) return;
             if (isTurnReview) void renderTrackedReview(card, session, reviewTurn);
             else void reviewChangesSummary(changes, session);
         });
@@ -336,10 +337,14 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
     // 纯解析：不预检、不生成计划、没有应用 / 撤销入口；撤销仍走汇总卡文件行的「撤销」按钮（gitRollbackPaths）。
     // 没有 Git 差异的文件（未跟踪 / 与 HEAD 一致）单独列在视图顶部的说明里。
     // Reading a historical card never asks Git for file content.
+    // 每张卡片独立失效，同时审阅主会话和侧聊时不能互相取消。
+    const reviewRequests = new WeakMap<HTMLElement,HTMLElement>();
     async function renderTrackedReview(card: HTMLElement, session: SessionLike | null, turn: string, autoOpen = true) {
+        const side = session?.sideChatMode === 'work';
         card.querySelector('.ai-turn-review-list')?.remove();
         const area = document.createElement('div');
         area.className = 'ai-turn-review-list';
+        reviewRequests.set(card,area);
         const status = document.createElement('div');
         status.className = 'ai-turn-review-status';
         status.setAttribute('role', 'status');
@@ -348,13 +353,15 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         card.append(area);
         const root = scopeRootOf?.(session) || '';
         const read = async () => {
-            if (!turn || !session?.id || !root || !backend.AITurnReviewRead) return null;
+            if (!turn || !session?.id || !root || !(side ? backend.AISideReviewRead : backend.AITurnReviewRead)) return null;
             try {
-                const loaded = parseTurnReviewResult(await backend.AITurnReviewRead(session.id, turn, root));
+                const loaded = parseTurnReviewResult(side ? await backend.AISideReviewRead?.(session.id, turn, root)
+                    : await backend.AITurnReviewRead?.(session.id, turn, root));
                 return loaded?.turn === turn ? loaded : null;
             } catch { return null; }
         };
-        const stillSelected = () => area.parentElement === card && area.isConnected !== false && currentSession()?.id === session?.id;
+        const stillSelected = () => reviewRequests.get(card) === area && area.parentElement === card &&
+            area.isConnected !== false && currentSession()?.id === (side ? session?.sideOf : session?.id);
         const review = await read();
         if (!stillSelected()) return;
         if (!review || !['ready', 'partial'].includes(review.status)) {
@@ -382,7 +389,7 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         }
         // Keep only references in callbacks. Re-check the durable record (including
         // expiry) at file-open time, rather than retaining source in DOM closures.
-        if (review.history && backend.AITurnReviewPin && session?.id) {
+        if (!side && review.history && backend.AITurnReviewPin && session?.id) {
             const bar = document.createElement('div');
             bar.className = 'ai-turn-review-bar';
             const pin = createButton({label:review.pinned ? '取消固定' : '固定正文', size:'sm', onClick:() => {
@@ -437,13 +444,13 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
                 openVirtualDoc?.((reverse ? '反向对比 · ' : '本轮差异 · ') + diff.path + '.txt',
                     formatTurnReviewFile(found, reverse), {readOnly: true, readOnlyFixed: true});
             };
-            open.addEventListener('click', () => void openDiff(false));
+            open.addEventListener('click', event => { if (!side || event.isTrusted) void openDiff(false); });
             row.append(open);
             // 反向预览只给已确认（新建）的差异；观测写入的前态不可作准，不给反向入口。
             if (!diff.observed) {
                 const reverse = createButton({label:'反向预览', size:'sm', className:'ai-turn-review-reverse'});
                 reverse.setAttribute('aria-label', '反向预览（只读）：' + diff.path);
-                reverse.addEventListener('click', () => void openDiff(true));
+                reverse.addEventListener('click', event => { if (!side || event.isTrusted) void openDiff(true); });
                 row.append(reverse);
             }
             list.append(row);

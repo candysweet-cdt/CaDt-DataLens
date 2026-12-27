@@ -5,6 +5,7 @@
 // `_interruptNotice`；检测到残留标记即清持久标记（本次启动只提示一次）。
 // 边界：「继续回合」的收口（忙判定 / 重绘 / 失败提示的 flash）留宿主 resumeInterruptedTurn，
 // 由部署方经 deps 注入回调——那里是用户可见失败的唯一出口，审计测试按 ai-panel.js 源码锚定。
+import {appendCompactPause} from './ai-compact-pause.ts';
 import {iconSvg} from '../../core/icons.ts';
 
 type InterruptSession = {
@@ -13,6 +14,7 @@ type InterruptSession = {
     _interruptNotice?: boolean;
 };
 type AIInterruptBannerDeps = {
+    compact?: Parameters<typeof appendCompactPause>[2];
     persistSessions: () => void;
     resumeInterruptedTurn: (session: InterruptSession) => void | Promise<void>;
 };
@@ -31,6 +33,7 @@ export function createAIInterruptBanner(deps: AIInterruptBannerDeps) {
      */
     function appendInterruptedTurnNotice(host: HTMLElement | null, session: InterruptSession | null): void {
         if (!session || session._stub) return;
+        if (host && deps.compact && !session.turnInFlight) appendCompactPause(host, session, deps.compact);
         if (!session.turnInFlight) {
             renderInterruptedTurnNotice(host, session);
             return;

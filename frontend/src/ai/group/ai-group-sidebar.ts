@@ -63,6 +63,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         segment: document.getElementById('ai-list-segment'),
         sessionList: document.getElementById('ai-session-list'),
         sessionActions: document.getElementById('ai-session-actions'),
+        chatActions: document.getElementById('ai-chat-actions'),
         chatLists: document.getElementById('ai-chat-lists'),
         groupSectionHost: document.getElementById('ai-group-section-host'),
         groupList: document.getElementById('ai-group-list'),
@@ -121,6 +122,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
             }
         }
         if (els.chatLists) els.chatLists.classList.toggle('hidden', !chats);
+        if (els.chatActions) els.chatActions.classList.toggle('hidden', !chats);
         if (els.sessionList) els.sessionList.classList.toggle('hidden', chats);
         if (els.sessionActions) els.sessionActions.classList.toggle('hidden', chats);
         // 群聊列表与操作行在聊天段内常显（折叠由 renderGroupSection 的分区体管）

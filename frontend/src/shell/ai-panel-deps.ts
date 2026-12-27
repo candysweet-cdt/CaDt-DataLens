@@ -297,7 +297,7 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         // session-start 条目；失败不阻塞起轮（ai-panel 侧另有 try/catch 双保险）。
         // onWillRun 由控制器在确有条目要跑时回调，ai-panel 用它闪阻塞期提示
         lifecycleAIStart: (ws: any, onWillRun: any) => host.lifecycleHooksCtl.runForAISessionStart(ws, onWillRun),
-        // 9 事件通用钩子（工具级按 matchTools 过滤、阻塞型 await）：workspace 由调用方
+        // 10 事件通用钩子（app-start 全局 / 工具级按 matchTools 过滤 / 阻塞型 await）：workspace 由调用方
         // 传会话归属，缺省用当前窗口工作区；main.js 只透传，执行与审批全在控制器
         lifecycleEvent: (event: any, toolName: any, ws: any) => host.lifecycleHooksCtl.runForEvent(
             ws || host.wsSvc.folder || '', event, toolName || ''),
@@ -379,8 +379,9 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         // AI 消息里的 svg / html 围栏按设置渲染成内联可视化卡片；其它 Markdown 视图不传该开关。
         // opts.widgets=false 供思考链调用：思考里的围栏只是 AI 推理时写的代码示例，不是要渲染的图，
         // 且可视化卡片的 mount 只针对最终回答，思考里的占位永远不会挂载，会一直卡在「正在生成可视化…」。
+        // opts.visualOff=true 是聊天会话的「禁用配图」档：主回答同样不出卡片，但表格复制照常。
         renderMarkdown: (text: any, opts: any) => host.renderMarkdownHtml(text, {
-            aiWidgets: (opts && opts.widgets === false) ? false : host.settings.aiInlineWidgets !== false,
+            aiWidgets: (opts && (opts.widgets === false || opts.visualOff === true)) ? false : host.settings.aiInlineWidgets !== false,
             // 表格「复制原始 Markdown」：渲染期把表格源码 base64 存进 data-md-table，
             // 按钮在 ai-tool-cards 的 enhanceAITables 里挂。思考链不挂按钮（同 widgets=false
             // 口径），但属性无害——关掉省一次切片与 DOM 体积。
@@ -438,10 +439,10 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         floatWindow: !!window.__aiFloatWindow || (!host.hasWails && host.mockScenario.has('aifloat')),
         mockEmpty: host.mockScenario.has('aiempty'),
         getWorkspaceContext: () => {
-            const caret = host.docSvc.file ? host.appActionDocCaret(host.docSvc.file) : {cursor: null, selection: null};
+            const caret = host.docSvc.file && !host.docSvc.file.sideChatMeta?.ownerId ? host.appActionDocCaret(host.docSvc.file) : {cursor: null, selection: null};
             return {
                 workspaceFolder: host.wsSvc.folder || '',
-                activeFile: host.docSvc.file ? {
+                activeFile: host.docSvc.file && !host.docSvc.file.sideChatMeta?.ownerId ? {
                     path: host.docSvc.file.path || '',
                     name: host.docSvc.file.name || '',
                     mode: host.docSvc.file.mode || '',
@@ -457,7 +458,7 @@ export function buildAIPanelDeps(host: AIPanelHost) {
                 // 只收真文件（有 path）：浏览器 / 便签 / 计划视图等虚拟标签页单独进 openViews，
                 // 不再被当成「范围外的文件」
                 openFiles: host.docSvc.docs.filter((doc: any) => doc.path).map((doc: any) => doc.path),
-                openViews: host.docSvc.docs.map(host.appTabViewOf).filter(Boolean),
+                openViews: host.docSvc.docs.filter((d:any) => !d.sideChatMeta?.ownerId).map(host.appTabViewOf).filter(Boolean),
             };
         },
         getGitRepo: () => {

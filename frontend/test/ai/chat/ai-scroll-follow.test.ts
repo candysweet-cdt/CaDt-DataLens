@@ -7,8 +7,64 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {BOTTOM_SLACK, SHRINK_BURST, STRICT_BOTTOM_PX, USER_SCROLL_GRACE_MS, anchorScrollDelta, createScrollGesture, createShrinkBurst, nextStickState, shouldRefollowGrowth} from '../../../src/ai/chat/ai-scroll-follow.ts';
 import {readAllStyles} from '../../_helpers/css.ts';
+import {inBrowser} from '../../_helpers/ui-browser.ts';
 
 const css = readAllStyles();
+
+test('子代理详情：隐藏首帧、后台追加、异步增高跟随贴底，上翻及卸载后不再接管', t => {
+    inBrowser(t, ['./src/ai/agent/ai-agent-view.ts'], async (api, check) => {
+        // 用真实布局，手动投递尺寸变化，避免无头浏览器的虚拟时钟跳过渲染帧。
+        const targets = new Set<Element>();
+        let resize: () => void;
+        window.ResizeObserver = class {
+            constructor(cb) { resize = cb; }
+            observe(el) { targets.add(el); }
+            unobserve(el) { targets.delete(el); }
+            disconnect() { targets.clear(); }
+        };
+        const root = document.createElement('div');
+        root.style.display = 'none';
+        document.body.append(root);
+        const blocks = [{kind: 'assistant', key: 'a', text: '正文'}];
+        const agent = api.createAIAgentView({
+            el: {}, ui: {renderMarkdown: text => text}, getSessions: () => [], agentRegistry: new Map(),
+        }, {
+            subAgents: new Map(), subAgentRecords: new Map(), subAgentTranscripts: new Map([['task', blocks]]),
+            agentTranscriptBlocks: items => [...items], agentBlockSig: block => block.text,
+        });
+        const view = agent.mountAgentView(root, {toolCallId: 'task'});
+        const body = view.body;
+        const atBottom = () => body.scrollTop > 0 && body.scrollTop === body.scrollHeight - body.clientHeight;
+        check(targets.has(body) && targets.has(body.firstElementChild), '观察视口和消息块');
+        root.style.display = '';
+        resize();
+        check(atBottom(), '隐藏时首次挂载，显示后贴底');
+        root.style.display = 'none';
+        blocks.push({kind: 'assistant', key: 'b', text: '新消息'});
+        agent.renderAgentView(view);
+        resize();
+        root.style.display = '';
+        resize();
+        check(atBottom() && targets.has(body.lastElementChild), '后台追加后恢复');
+        const last = body.lastElementChild;
+        last.style.height = '600px';
+        resize();
+        check(atBottom(), '末条消息异步增高');
+        body.dispatchEvent(new WheelEvent('wheel'));
+        body.scrollTop -= 150;
+        body.dispatchEvent(new Event('scroll'));
+        const top = body.scrollTop;
+        view.scrollGesture.reset();
+        last.style.height = '900px';
+        resize();
+        check(body.scrollTop === top, '上翻阅读不动');
+        blocks.pop();
+        agent.renderAgentView(view);
+        check(!targets.has(last), '删除块退订');
+        agent.unmountAgentView(root);
+        check(!targets.size, '卸载退订');
+    }, '.ai-agent-view-body {height:120px;overflow:auto;overflow-anchor:none} .ai-agv-msg {height:350px}');
+});
 
 test('贴底态：底部留白变高 / scrollTop 被钳小仍保持贴底，并要求补底', () => {
     const next = nextStickState({stickBottom: true, lastTop: 900, byUser: false}, {top: 700, distance: 400});

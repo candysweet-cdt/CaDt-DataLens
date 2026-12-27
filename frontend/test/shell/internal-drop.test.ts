@@ -150,5 +150,5 @@ test('接线：explorer 写 MIME、main 安装内部落点并喂给 dropRouter',
     const main = read('shell/drop/window-drop.ts');
     assert.match(main, /import \{installInternalDrop\} from '\.\/internal-drop\.ts';/, 'main 引入');
     assert.match(main, /installInternalDrop\(window, document, \{/, 'main 安装');
-    assert.match(main, /dropRouter\.handle\(\{filenames: paths, target: route\}\)/, '落点复用 dropRouter');
+    assert.match(main, /dropRouter\.handle\(\{filenames: paths, target: route, attrs:view \? \{'data-drop-composer':view\}/, '落点复用 dropRouter 并传递侧聊实例');
 });

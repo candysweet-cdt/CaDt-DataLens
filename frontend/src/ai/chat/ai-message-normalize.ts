@@ -318,7 +318,7 @@ export type SessionTranscriptMessage = {
     envAsk?: ReturnType<typeof normalizeEnvAsk>;
     agent?: {
         key: string; id: string; depth: number; artifactDir: string; sandboxMode: string; name: string; task: string;
-        state: 'running' | 'done' | 'error' | 'stopped'; startedAt?: number; preset?: string; rounds: number; ms: number; tokens: number; summary: string; note: string;
+        state: 'running' | 'done' | 'error' | 'stopped'; startedAt?: number; preset?: string; permissionSummary?: string; rounds: number; ms: number; tokens: number; summary: string; note: string;
     };
     bg?: {jobId: string; state: 'exited' | 'stopped'; code: number | null};
     gen?: ReturnType<typeof normalizeGenSnapshot>;
@@ -404,7 +404,10 @@ export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null 
         } else if (message.content) {
             // 旧会话没有 app 元数据：按固定前缀补标识，避免历史注入消息继续显示成用户胶囊。
             const detected = detectAppMessage(message.content);
-            if (detected) message.app = detected;
+            // 仅凭前缀不能把用户引用的旧告警判为应从模型历史删除的提醒。
+            if (detected && (raw.notice === true || !['scope-warning', 'subagent-round'].includes(detected.kind))) {
+                message.app = detected;
+            }
         }
         message.images = Array.isArray(raw.images)
             ? raw.images.map(aiNormalizeImage).filter(item => item !== null).slice(0, AI_IMAGE_LIMIT)
@@ -481,6 +484,8 @@ export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null 
                 depth: Math.max(0, Number(raw.agent.depth) || 0),
                 artifactDir: aiTextOf(raw.agent.artifactDir),
                 sandboxMode: aiTextOf(raw.agent.sandboxMode),
+                preset: aiTextOf(raw.agent.preset).slice(0, 160),
+                permissionSummary: aiTextOf(raw.agent.permissionSummary).slice(0, 2048),
                 name: aiTextOf(raw.agent.name).slice(0, 16),
                 task: aiTextOf(raw.agent.task),
                 state: agentState,

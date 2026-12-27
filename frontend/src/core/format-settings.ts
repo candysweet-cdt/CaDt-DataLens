@@ -86,6 +86,9 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         mdPreviewWidth: 'auto',
         aiFullscreenWidth: 'auto',
         autoCheckUpdate: true,
+        // 过渡期默认在主窗口内置设置弹窗打开（原生弹层宿主未落地前回退非独立设置窗）；
+        // 设置 → 通用 → 常规「使用独立设置窗口」可打开（显式 true 走独立窗）。
+        useSeparateSettingsWindow: false,
         structureExportLineNums: false,
         langEnv: {},
         // 运行代码（docs/finished-plans/run-code.md）
@@ -156,6 +159,8 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         aiWidgetModel: true, aiWidgetChart: true,
         // html 围栏活卡：脚本在沙箱 iframe 里运行（默认开；关闭后退回静态卡片）
         aiWidgetHtml: true,
+        // 新聊天会话的默认配图档（较多 / 适中 / 较少 / 禁用）；单个会话可在权限菜单里改
+        aiChatVisualMode: 'rich',
         // 任务清单默认展开（默认收起：只占一行进度摘要，设置页可改）
         aiTodosDefaultExpanded: false,
         // AI 回合开始时自动收起编辑区，把内容区位置让给对话（默认关：会改变布局，须主动开启）

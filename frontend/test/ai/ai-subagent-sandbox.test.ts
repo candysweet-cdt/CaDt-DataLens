@@ -276,7 +276,8 @@ test('派单顺序：父授权与 preset 在预算之前，排队重查活表，
     const anchors = [
         'canSpawn === false', 'resolveSpawnPreset(input, parentSession)', 'resolveSubAgentLaunchRounds(',
         'resolveSubAgentLaunchDepth(parentDepth, globalMaxDepth, parentCapsMaxDepth)',
-        'subAgentCapacityAction(mode, depth, activeSubCount(), limit)', 'while (activeSubCount() >= limit) await aiDelay(300)',
+        'subAgentCapacityAction(mode, depth, activeSubCount(), limit)', 'getSlotQueue().wait({',
+        'ctx.stream.stopped || ctx.stream.finished', 'releaseOnce',
         'confirmPresetWriteGrant(', 'composeAgentCapabilities({', "worktreePath: ''", 'await createAgentIsolation(',
         'sub.capabilities = composeAgentCapabilities({', "worktreePath: sub.worktree ? sub.worktree.path : ''",
         'subAgents.set(sub.id, sub)', 'agentRegistry.set(sub.key,', 'sub.resolve = resolve;', 'sub.settled = outcomePromise;',

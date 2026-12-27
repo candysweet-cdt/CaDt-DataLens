@@ -35,6 +35,8 @@ export const APP_MESSAGE_ICONS: Record<string, string> = {
     wipeguard: 'warn',
     // 中断回合续跑（进程被强杀后点「继续回合」）：应用代发起的续跑指令，不显示成用户胶囊
     interrupted: 'refresh',
+    // 非阻塞提问的回答 / 不回答：应用投递的提问回答卡片，图标与提问卡一致
+    'ask-answer': 'question',
     // 完全权限子代理警告：预警图标（显式派 full 档子代理时提醒主代理）
     'scope-warning': 'warn',
     // 无限轮次子代理的里程碑提醒：时钟图标（每 200 轮提醒一次「还在跑」）
@@ -43,12 +45,78 @@ export const APP_MESSAGE_ICONS: Record<string, string> = {
     'desktop-emergency': 'warn',
 };
 
-export function normalizeAppMessage(raw: unknown): { kind: string; label: string; icon: string; } {
+/** 会话 id 的宽松白名单：只允许常见 id 字符，杜绝把整段正文/标题当 id 灌进跳转或提示词。 */
+export function normalizeSourceSessionId(raw: unknown): string {
+    const id = String(raw == null ? '' : raw).trim();
+    if (!id || id.length > 128) return '';
+    return /^[A-Za-z0-9_.:-]+$/.test(id) ? id : '';
+}
+
+/** 应用消息的投递来源（会话间投递的 sender；只保留身份与来源标记，不存任意对象）。 */
+export type AppMessageSender = {id: string; title: string; byUser?: boolean};
+
+export function normalizeAppSender(raw: unknown): AppMessageSender | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const src = raw as Record<string, unknown>;
+    const id = normalizeSourceSessionId(src.id);
+    if (!id) return null;
+    const title = String(src.title == null ? '' : src.title).replace(/\s+/g, ' ').trim().slice(0, 80);
+    const out: AppMessageSender = {id, title};
+    if (src.byUser === true) out.byUser = true;
+    return out;
+}
+
+export type NormalizedAppMessage = {
+    kind: string;
+    label: string;
+    icon: string;
+    sender?: AppMessageSender;
+    parts?: {kind: string; length: number}[];
+};
+
+export function normalizeAppMessage(raw: unknown): NormalizedAppMessage {
     const app =  (raw && typeof raw === 'object' ? raw : {}) as (Record<string, unknown>);
     const kind = String(app.kind == null ? '' : app.kind).trim().slice(0, 32);
     const label = String(app.label == null ? '' : app.label).trim().slice(0, 80);
     const icon = String(app.icon == null ? '' : app.icon).trim().slice(0, 32);
-    return {kind, label: label || '应用消息', icon};
+    const out: NormalizedAppMessage = {kind, label: label || '应用消息', icon};
+    // 投递来源随卡片落盘（会话消息 / 用户消息），渲染层据此把来源做成可点跳回的入口；
+    // 非法 / 缺 id（广播、外部 harness）不保留，旧消息由 appMessageSource 从正文前缀回退解析。
+    const sender = normalizeAppSender(app.sender);
+    if (sender) out.sender = sender;
+    // 合并信箱消息只记录各段类别与长度，不复制正文。旧会话无此字段时整批保留。
+    if (Array.isArray(app.parts) && app.parts.length && app.parts.length <= 32 &&
+        app.parts.every(p => p && typeof p.kind === 'string' && Number.isSafeInteger(p.length) && p.length > 0)) {
+        out.parts = app.parts.map(p => ({kind: p.kind.slice(0, 32), length: p.length}));
+    }
+    return out;
+}
+
+export type AppMessageSource = {id: string; title: string; byUser: boolean};
+
+// 应用消息卡片上的「来源会话」：只认会话投递两类（session / session-user）。
+// 优先 app.sender（新消息），旧消息按正文前缀 / 标签回退解析（前缀与 detectAppMessage 同源约定）。
+export function appMessageSource(app: unknown, content: unknown): AppMessageSource | null {
+    const meta = (app && typeof app === 'object' ? app : {}) as Record<string, unknown>;
+    const kind = String(meta.kind == null ? '' : meta.kind).trim();
+    if (kind !== 'session' && kind !== 'session-user') return null;
+    const sender = normalizeAppSender(meta.sender);
+    if (sender) return {id: sender.id, title: sender.title, byUser: !!sender.byUser};
+    const text = String(content == null ? '' : content);
+    // 旧消息正文头：［会话消息 · 会话 <id>「标题」］ / ［用户消息 · 会话 <id>「标题」］
+    const byContent = text.match(/^［(?:会话消息|用户消息) · (?:会话 )?([^「］]+?)(?:「([^」]*)」)?］/);
+    if (byContent) {
+        const id = normalizeSourceSessionId(byContent[1]);
+        if (id) return {id, title: (byContent[2] || '').trim().slice(0, 80), byUser: kind === 'session-user'};
+    }
+    // 旧消息标签：会话消息 · <id>「标题」
+    const label = String(meta.label == null ? '' : meta.label);
+    const byLabel = label.match(/^(?:会话消息|用户消息) · ([^\s「]+?)(?:「([^」]*)」)?$/);
+    if (byLabel) {
+        const id = normalizeSourceSessionId(byLabel[1]);
+        if (id) return {id, title: (byLabel[2] || '').trim().slice(0, 80), byUser: kind === 'session-user'};
+    }
+    return null;
 }
 
 export function appMessageIcon(app: { icon?: unknown; kind?: unknown; } | null | undefined): string {
@@ -74,6 +142,14 @@ export function detectAppMessage(content: unknown): { kind: string; label: strin
     if (/^（上一回合因应用被强制退出而中断/.test(text)) {
         return {kind: 'interrupted', label: '中断续跑', icon: ''};
     }
+    // 非阻塞提问的回答 / 不回答：前缀与 chat/ai-ask-steer.ts 的 formatAsyncAnswerText /
+    // formatAsyncDeclineText 同源约定（改名或改文案要同步这里，否则旧会话重放归不了类）。
+    if (/^（回答你之前发出的提问）/.test(text)) {
+        return {kind: 'ask-answer', label: '提问回答', icon: ''};
+    }
+    if (/^用户对你之前发出的提问选择不回答/.test(text)) {
+        return {kind: 'ask-answer', label: '提问回答 · 不回答', icon: ''};
+    }
     const git = text.match(/^［Git 快捷操作 · ([^］]+)］/);
     if (git) return {kind: 'git', label: 'Git 快捷操作 · ' + git[1].trim(), icon: ''};
     // 维护文件大纲快捷操作（ai-outline.js 提示词前缀）：排队重发路径靠前缀认回，
@@ -90,7 +166,7 @@ export function detectAppMessage(content: unknown): { kind: string; label: strin
     if (/^［工作区防护］/.test(text)) {
         return {kind: 'wipeguard', label: '工作区防护 · 大面积文件消失', icon: 'warn'};
     }
-    // 完全权限子代理警告：前缀与 buildFullScopeWarning 同源约定
+    // 兼容旧会话中已落盘的子代理权限警告，新派单只在界面提示。
     if (/^［子代理权限警告］/.test(text)) {
         return {kind: 'scope-warning', label: '子代理权限警告', icon: 'warn'};
     }
@@ -101,7 +177,7 @@ export function detectAppMessage(content: unknown): { kind: string; label: strin
     if (/^［定时任务权限提醒］/.test(text)) {
         return {kind: 'scope-warning', label: '定时任务 · 完全权限提醒', icon: 'warn'};
     }
-    // 无限轮次子代理的里程碑提醒：前缀与 buildRoundWarning 同源约定
+    // 兼容旧版无限轮次子代理提醒。
     const roundWarn = text.match(/^［子代理轮次提醒 · ([^］]+)］/);
     if (roundWarn) return {kind: 'subagent-round', label: '子代理轮次提醒 · ' + roundWarn[1].trim(), icon: ''};
     const ask = text.match(/^［子代理提问 · ([^］]+)］/);

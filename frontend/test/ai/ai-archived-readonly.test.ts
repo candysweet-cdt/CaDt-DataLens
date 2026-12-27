@@ -53,9 +53,10 @@ test('入口：归档会话的编辑动作收起，改写动作（重试/重新�
     //  复制 / 更多 / 时刻 / 徽标每轮收尾都有）
     assert.match(actions, /isLast && !sessionBusy && !archived\) add\('retry'/);
     assert.match(actions, /isLast && !sessionBusy && !archived\) \{\s*add\('regenerate'/);
-    assert.match(actions, /if \(isLast && !sessionBusy && !archived\) add\('branch'/);
-    // isSessionBusy 判定移进 openMoreMenu（canRewind），appendActions 里不再直接出现
-    assert.match(actions, /!sessionBusy && !archived\) add\('more'/);
+    // 分支在聊天模式（isChatSession）下不提供，条件可多一段 `&& !isChatSession(sessionNow)`，但 !archived 必须在
+    assert.match(actions, /if \(isLast && !sessionBusy && !archived(?: && !isChatSession\(sessionNow\))?\) add\('branch'/);
+    // 主工作会话忙中可以引用已完成的消息新建侧聊，归档仍优先禁止所有更多菜单。
+    assert.match(actions, /if \(!archived && \(!sessionBusy \|\| \(!sessionNow\?\.sideOf && !isChatSession\(sessionNow\)\)\)\) add\('more'/);
     // 只读动作保留：复制常驻；投递 / 支线 / 带回 / 用量收进「更多」菜单（openMoreMenu）
     assert.match(actions, /add\('copy', '复制'\)/);
 });

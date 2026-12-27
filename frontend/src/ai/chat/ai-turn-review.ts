@@ -15,6 +15,7 @@ export type TurnReviewBridge = {
         eol: string, hasBom: boolean, encoding: string, expectedVersion: string, expectAbsent: boolean): Promise<unknown>;
     AITurnReviewSeal?(session: string, turn: string, token: string, partial: boolean, history: boolean, maxTurns: number, days: number): Promise<unknown>;
     AITurnReviewRead?(session: string, turn: string, workspace: string): Promise<unknown>;
+    AISideReviewRead?(session: string, turn: string, workspace: string): Promise<unknown>;
     AITurnReviewPolicy?(session: string, workspace: string, history: boolean, maxTurns: number, days: number): Promise<void>;
     AITurnReviewPin?(session: string, turn: string, workspace: string, pin: boolean): Promise<void>;
     AITurnReviewClear?(session: string, workspace: string): Promise<void>;

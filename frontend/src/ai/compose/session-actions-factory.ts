@@ -85,6 +85,7 @@ export type SessionActionsPorts = {
         profileOf: (session: any) => any;
         entryOf: (session: any) => any;
         /** 显式 model 的白名单校验（spawn / 新建 / 编排共用）；没点名返回 null。 */
+        catalog?: import('../core/ai-config-model.ts').CatalogLookupSource;
         pick: (raw: unknown) => any;
         pin: (session: any, account: any, entry: any) => void;
         label: (account: any, entry: any) => string;
@@ -298,6 +299,7 @@ export function createSessionActionsDomain(ports: SessionActionsPorts): SessionA
         getUsageSnapshot: (range: string) => usageSnapshot(range),
         requestActionApproval: (...args: any[]) => ports.turn.requestApproval(...args),
         persistSessions: () => ports.persist.sessions(),
+        isCompacting: ports.turn.isCompacting,
         isSessionIdle: (target: any) => ports.turn.isIdle(target),
         startCompact: (options: any) => ports.turn.startCompact(options),
         flash: (text: string, isError?: boolean) => ports.notices.flash(text, isError),
@@ -370,6 +372,7 @@ export function createSessionActionsDomain(ports: SessionActionsPorts): SessionA
 
     // 新建会话（focus 抢占面板 / 后台两支路）。
     const createCommand = createAISessionCreateCommand({
+        catalog: ports.models.catalog,
         ui: ports.ui,
         sessionList: () => ports.sessions.list(),
         currentSession: () => ports.sessions.current(),

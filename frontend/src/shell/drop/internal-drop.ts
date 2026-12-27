@@ -109,7 +109,11 @@ export function installInternalDrop(win: Window, doc: Document, deps: Record<str
         e.stopPropagation();
         const paths = decodeDropPaths(e.dataTransfer.getData(INTERNAL_PATHS_MIME));
         clear();
-        if (paths.length && typeof d.onDrop === 'function') d.onDrop(paths, route);
+        if (paths.length && typeof d.onDrop === 'function') {
+            const view = route==='ai' && target.getAttribute('data-drop-composer');
+            if (view) d.onDrop(paths,route,view);
+            else d.onDrop(paths,route);
+        }
     }
 
     function onEnd() { clear(); }

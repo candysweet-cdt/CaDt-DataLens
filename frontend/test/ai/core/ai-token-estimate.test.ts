@@ -86,19 +86,17 @@ test('estimateApiMessagesContext：非数组入参按空列表处理（模块边
     assert.deepEqual(estimateApiMessagesContext('nope', {index: 0, usage: {totalTokens: 1}}), {tokens: 0, measured: 0, estimated: 0});
 });
 
-test('estimateUsageFromPrompt：输入取给定估算，输出含正文+思考+工具参数且缓存记 0', () => {
+test('estimateUsageFromPrompt：输入取给定估算，输出含正文+思考+工具参数且缓存记 0（仅供直写统计库）', () => {
     const usage = estimateUsageFromPrompt(1200.4, {
         content: 'abcd', reasoning: 'efgh',
         toolCalls: [{name: 'read_file', arguments: '{"path":"a"}'}],
     });
-    // 输出 = 正文 1 + 思考 1 + name(9/4=3) + args(14/4≈4) ≈ 9，必须大于 0 且小于 prompt
     assert.equal(usage.promptTokens, 1200);
     assert.ok(usage.completionTokens > 5 && usage.completionTokens < 50, `completion=${usage.completionTokens}`);
     assert.equal(usage.totalTokens, usage.promptTokens + usage.completionTokens);
     assert.equal(usage.cachedTokens, 0);
     assert.equal(usage.cacheWriteTokens, 0);
     assert.equal(usage.reasoningTokens, 0);
-    // 兼容 Map 形态的 toolCalls（流式 current.toolCalls）
     const fromMap = estimateUsageFromPrompt(100, {content: '', reasoning: ''}, new Map([[0, {name: 'x', arguments: '{}'}]]));
     assert.ok(fromMap.completionTokens > 0);
 });

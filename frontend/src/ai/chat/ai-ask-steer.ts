@@ -1,18 +1,30 @@
-// ai-ask-steer.ts：非阻塞提问（ask_user_async）的回答投递——纯规划 + 文案 + 一个薄投递口。
+// ai-ask-steer.ts：非阻塞提问（ask_user_async）的回答投递——纯规划 + 文案 + 应用消息投递。
 //
-// 回答不走工具结果（那次工具调用早就返回了），而是作为一条新的 user 消息回到模型：
-//   · 回合进行中 → 插话（delivery='steer'），下一个工具边界注入，入队会唤醒 wait_agent；
-//   · 空闲        → 排队并立即冲刷，开新一轮；
-//   · 停止收尾中  → 排队 + 抢占待发标记，收尾后发送；
+// 回答不走工具结果（那次工具调用早已返回），也不是用户手打的气泡：它作为一条**应用消息**
+// （会话信箱 · kind=ask-answer）回到会话，urgent 让它在信箱里插队首、下一个轮边界最先注入：
+//   · 回合进行中 → 信箱排队，下一个工具轮边界折叠为 user 消息（与插话同一生效点）；
+//   · 空闲        → 信箱立即唤醒一轮（startSessionTurn 带 app 元数据，渲染成应用消息卡片）；
+//   · 停止收尾中  → 排队，收尾结束后的 flushNotices 唤醒新一轮；
 //   · 压缩中      → 排队，压缩结束后由现有触发点冲刷。
 // 四条分支与 composer 的插话（ai-message-queue.ts interjectComposerMessage）同口径，差别只在
 // 判活：那里只认面板当前查看的会话（getStream），支线会话会被误降级成排队；这里直接查 streams。
-// 投递仍走队列那一条发送路径，不另起一套。
+
+/** 应用消息 kind（与 security/ai-app-message.ts 的图标映射 / 前缀识别同源）。 */
+export const ASK_ANSWER_KIND = 'ask-answer';
 
 export type AsyncAnswerLane = 'steer' | 'queue-now' | 'queue-on-finish' | 'queue-later';
 
 /** 回合此刻的形态（宿主把流对象翻译成这三种，本模块不认识 stream）。 */
 export type AsyncAnswerTurnState = 'none' | 'live' | 'stopping';
+
+/** 交给会话信箱的应用消息载荷。 */
+export type AsyncAnswerNotice = {
+    kind: string;
+    label: string;
+    content: string;
+    /** 插队首：同批待注入通知里排最前，下一个轮边界最先注入。 */
+    urgent: boolean;
+};
 
 export function planAsyncAnswerLane(turn: AsyncAnswerTurnState, compacting: boolean): AsyncAnswerLane {
     if (compacting) return 'queue-later';
@@ -42,14 +54,19 @@ export function formatAsyncDeclineText(questions: readonly any[]): string {
         '\n\n请自行决定并继续，不要重复追问同一问题；按假设处理时在结果里说明。';
 }
 
-export type AsyncAnswerDeliveryDeps = {
-    /** 消息队列的四个写口（主面板的 queueMod，形状见 ai-message-queue.ts）。 */
-    queue: {
-        enqueueItem: (payload: any) => any;
-        renderMessageQueue: () => void;
-        flushMessageQueue: (sessionId: any, opts?: any) => any;
-        addInterject: (sessionId: any) => void;
+/** 应用消息载荷：urgent 让它插队首；标题区分「回答」与「不回答」。 */
+export function buildAskAnswerNotice(text: string, declined = false): AsyncAnswerNotice {
+    return {
+        kind: ASK_ANSWER_KIND,
+        label: declined ? '提问回答 · 不回答' : '提问回答',
+        content: text,
+        urgent: true,
     };
+}
+
+export type AsyncAnswerDeliveryDeps = {
+    /** 应用消息投递口（ai/agent/ai-agent-notices.ts 的 deliverAgentNotice）：忙则排队、闲则起一轮。 */
+    deliverNotice: (session: any, notice: AsyncAnswerNotice) => any;
     /** 按会话 id 取活流（streams.get）；返回空 = 空闲。 */
     streamOf: (sessionId: any) => any;
     compactOf: (sessionId: any) => boolean;
@@ -57,34 +74,25 @@ export type AsyncAnswerDeliveryDeps = {
 
 export function createAsyncAnswerDelivery(deps: AsyncAnswerDeliveryDeps) {
     /**
-     * 投递一条回答正文，返回实际走的车道。
+     * 投递一条回答正文，返回实际走的车道（决定状态栏提示；投递被拒收返回 null）。
      * opts.liveOnly：回合不在进行中就什么都不发（「不回答」用——回合已结束时不为它单独起一轮）。
+     * opts.declined：这条是「不回答」而不是回答（应用消息标题不同）。
      */
     return function deliverAsyncAnswer(
         session: any,
         text: string,
-        opts?: {liveOnly?: boolean},
+        opts?: {liveOnly?: boolean; declined?: boolean},
     ): AsyncAnswerLane | null {
         const sessionId = session && session.id;
-        if (!sessionId || !String(text == null ? '' : text).trim()) return null;
+        const body = text == null ? '' : String(text);
+        if (!sessionId || !body.trim()) return null;
         const stream = deps.streamOf(sessionId);
         const turn: AsyncAnswerTurnState = !stream ? 'none'
             : (stream.stopped || stream.finished ? 'stopping' : 'live');
         const lane = planAsyncAnswerLane(turn, !!deps.compactOf(sessionId));
         if (opts && opts.liveOnly && lane !== 'steer') return null;
-        deps.queue.enqueueItem({
-            sessionId,
-            text,
-            attachments: [],
-            delivery: lane === 'steer' ? 'steer' : 'queue',
-            roundId: (stream && stream.roundId) || '',
-        });
-        if (lane === 'queue-on-finish') deps.queue.addInterject(sessionId);
-        deps.queue.renderMessageQueue();
-        if (lane === 'queue-now') {
-            // 回答是用户的明确动作：不受「输入区有草稿」保护拦挡（草稿原样留在输入框）。
-            void deps.queue.flushMessageQueue(sessionId, {ignoreDraft: true});
-        }
+        const receipt = deps.deliverNotice(session, buildAskAnswerNotice(body, !!(opts && opts.declined)));
+        if (receipt && receipt.ok === false) return null;
         return lane;
     };
 }

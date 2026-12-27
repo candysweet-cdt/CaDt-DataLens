@@ -55,7 +55,7 @@ export function createAiPanelHost(deps: AiPanelHostDeps) {
     // 外部拖放（整块 AI 面板是落点，见 shell/file-drop-router.ts）：把一批文件附加进输入区。
     // 图片走降采样图片通道、视频走 base64 视频通道、其余按文本读（读不了正文自动降级为路径引用）。
     // 群聊视图没有附件能力——明确说一句，而不是静默把附件塞进看不见的会话输入区。
-    function attachPathsToAI(paths: any) {
+    function attachPathsToAI(paths: any, view?:string) {
         const list = Array.isArray(paths) ? paths.filter(Boolean) : [];
         if (!list.length) return Promise.resolve();
         const panel = ensure();
@@ -63,6 +63,7 @@ export function createAiPanelHost(deps: AiPanelHostDeps) {
             deps.flash('AI 面板不可用', true);
             return Promise.resolve();
         }
+        if (view) return panel.attachSidePaths(view,list);
         const panelEl = document.getElementById('ai-panel');
         if (panelEl && panelEl.classList.contains('ai-group-mode')) {
             deps.flash('群聊视图暂不支持附件：切回普通会话后再把文件拖进来', true);
@@ -155,7 +156,8 @@ export function createAiPanelHost(deps: AiPanelHostDeps) {
         if (shot) {
             try {
                 if (typeof panel.attachImageDataUrl === 'function') {
-                    void panel.attachImageDataUrl(name || '元素截图', shot);
+                    // 只有元素拾取才把截图并进刚拾取的元素卡（elementShot）；宿主单独发来的截图一律是独立图片附件。
+                    void panel.attachImageDataUrl(name || '元素截图', shot, {elementShot: true});
                 }
             } catch (e) {
                 // 忽略原因：截图附加失败不影响元素文本上下文（画像预算 / 模型未开图像输入都会走到这里）
@@ -166,14 +168,17 @@ export function createAiPanelHost(deps: AiPanelHostDeps) {
     }
 
     // 屏幕截图 → AI 输入区：作为一张图片附件进输入区，不自动发送（发不发由用户决定）。
-    // 浮窗态不跨窗口投递（主文档取不到 #ai-panel），同 attachBrowserElement。
-    function attachCaptureToAI(name: string, dataUrl: string): boolean {
+    // 成功返回 null，否则返回给用户看的原因（提示由调用方统一发）。浮窗态不跨窗口投递（主文档取不到 #ai-panel），
+    // 同 attachBrowserElement；群聊视图没有附件能力，同 attachPathsToAI。
+    function attachCaptureToAI(name: string, dataUrl: string): string | null {
         const panel = ensure();
-        const inThisWindow = typeof document !== 'undefined' && !!document.getElementById('ai-panel');
-        if (!panel || !inThisWindow || typeof panel.attachImageDataUrl !== 'function') return false;
+        const panelEl = typeof document !== 'undefined' ? document.getElementById('ai-panel') : null;
+        if (!panel || !panelEl) return 'AI 面板不可用（悬浮窗口模式请先把面板停靠回主窗口）';
+        if (typeof panel.attachImageDataUrl !== 'function') return '当前版本不支持把截图附加到 AI 输入区';
+        if (panelEl.classList.contains('ai-group-mode')) return '群聊视图暂不支持图片附件：切回普通会话后再发';
         panel.open(true);
         void panel.attachImageDataUrl(name, dataUrl);
-        return true;
+        return null;
     }
 
     return {

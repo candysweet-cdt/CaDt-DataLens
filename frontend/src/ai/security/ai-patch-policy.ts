@@ -35,8 +35,8 @@ export function lastUserTextOf(messages: unknown): string {
 
 // patchAllowApply 是否在审批卡上提供「应用」按钮（= 是否弹卡）。
 // - 模型显式 apply:false：只产出文件，永远不弹卡
-// - 隔离工作区开启（worktreeActive）：无论档位都弹——隔离期间主根只读，propose_patch
-//   是唯一能写主根的通道，必须全档过人工审阅（对齐 worktree_manage(export) 的回灌卡）
+// - 隔离工作区开启（worktreeActive）：除 apply:false 只产出文件外，无论档位都弹——隔离期间
+//   主根只读，propose_patch 是模型自拟补丁，必须全档过人工审阅（对齐 worktree_manage(export)）
 // - 模型显式 apply:true：强制弹卡——用户常在补丁生成**之前**就同意了（「可以」），
 //   靠猜用户措辞不可靠，模型需要一个确定性的「这补丁要走审批卡」开关（真机：
 //   用户说可以、模型带 apply:true 重试，旧实现只认 false，卡怎么都不弹）

@@ -130,6 +130,8 @@ export function createAISkillScan(deps: AISkillScanDeps) {
             candidates.push({
                 name: builtin.name,
                 description: builtin.description,
+                // 只服务工作的内置技能（workOnly）：聊天面的技能索引不列，透传给组装器判定
+                workOnly: (builtin as {workOnly?: boolean}).workOnly === true,
                 path: '',
                 source: 'builtin',
                 content: builtin.content,

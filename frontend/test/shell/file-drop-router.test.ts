@@ -38,6 +38,14 @@ test('routeExternalDrop：未知/缺失落点一律 none，属性只认 data-dro
     assert.deepEqual(files.paths, ['D:\\a.png']);
 });
 
+test('侧聊拖入文件按挂载令牌投递，旧视图失效不转发给面板',async()=>{
+    const calls=[];
+    const router=createFileDropRouter({aiAttach:(_paths,view)=>{calls.push(view);throw Error('已卸载');}});
+    const result=await router.handle({target:'ai',filenames:['D:/a'],attrs:{'data-drop-composer':'s1'}});
+    assert.deepEqual(calls,['s1']);
+    assert.equal(result.handled,0);
+});
+
 // 一个最小的假 deps：记录每个处理器收到的参数，flash 收集提示文案
 function fakeDeps(overrides?: any) {
     const calls = {open: [], copy: [], db: [], ai: [], roots: [], flash: []};

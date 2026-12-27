@@ -42,7 +42,8 @@ export function createAIInputStack(deps: AIInputStackDeps) {
     const {planApprovalMessage, hasPendingAsk, getDismissedPlanApproval, setDismissedPlanApproval} = deps.pending;
     const {openComposerExpandTab, notifyComposerExpandPage} = deps.expand;
     const openAttachmentDoc = createAttachmentPreview({openVirtualDoc, readTextFile, flash});
-    const composerMod = createAIComposer({
+    function buildComposer(overrides: Partial<Composer>) {
+        const composerMod = createAIComposer({
             ui: aiUiPort,
         el,
         backend,
@@ -107,7 +108,11 @@ export function createAIInputStack(deps: AIInputStackDeps) {
         openComposerExpandTab,
         // 输入区正文变化：转发给该会话的展开页对账（正文未变时是空操作，不会回声）
         notifyComposerExpandPage,
-    });
+        ...overrides,
+        });
+        return composerMod;
+    }
+    const composerMod = buildComposer({});
 
     const {currentQueueItems, editQueuedMessage, captureComposerMessage} = composerMod;
     // 等待原语（ai-inbox-wait.js）：wait_agent 等「自己下一步的新输入」，不再指向具体子代理。三个入队方 notify 它——会话信箱
@@ -205,7 +210,8 @@ export function createAIInputStack(deps: AIInputStackDeps) {
         openAttachmentDoc, showImagePreview, openVirtualDoc, openTargets,
         renderAttachmentsInto: composerMod.renderAttachmentsInto,
     };
-    const showAttachMenu = createAttachmentMenu(el, showContextMenu, composerMod, deps.menu);
-    return {composerMod, expanded, showAttachMenu, openAttachmentDoc, inboxWaiters,
+    const showAttachMenu = createAttachmentMenu(el, showContextMenu, composerMod, deps.menu, currentSession);
+    const sessionPorts = {buildComposer, compactOf, menu:deps.menu, showContextMenu, streams, stopGeneration, sessionById};
+    return {sessionPorts, composerMod, expanded, showAttachMenu, openAttachmentDoc, inboxWaiters,
         queueMod, renderMessageQueue, updateMailboxChip, renderMailboxPopInto};
 }

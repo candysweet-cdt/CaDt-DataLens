@@ -14,11 +14,14 @@ const panel = stripTypes(read('../../src/ai/ai-panel.ts'));
 const turn = read('../../src/ai/compose/turn-factory.ts');
 const subagents = read('../../src/ai/agent/ai-subagents.ts');
 
-test('ai-stop-options.js：触发条件同时要求有在飞流 + running background 子代理', () => {
+test('ai-stop-options.js：有流才显示，存在后台代理时隐藏停止并压缩', () => {
     const fn = mod.match(/function tryOpen\(\) \{[\s\S]*?\n    \}/);
     assert.ok(fn, 'tryOpen 应存在');
     assert.match(fn[0], /runningBackgroundCountOf\(currentSessionId\(\)\)/, '按当前会话查后台子代理数');
-    assert.match(fn[0], /count > 0 && hasLiveStream\(\)/, '两个条件同时成立才弹');
+    assert.match(fn[0], /if \(!hasLiveStream\(\)\) return/);
+    assert.match(fn[0], /compact.hidden = count > 0/);
+    assert.match(mod, /targetId === currentSessionId\(\) && hasLiveStream\(\)/);
+    assert.match(mod, /compactAfterStop: true/);
     assert.match(fn[0], /if \(handle\) return;/, '已打开时不重复 open');
 });
 
@@ -52,10 +55,12 @@ test('ai-stop-options.js：悬浮期间摘掉 data-tip，关闭后恢复（避�
 
 test('ai-panel.ts：停止按钮默认点击行为零变化 + 创建悬浮选项（依赖走 getter）', () => {
     const bindings = stripTypes(read('../../src/ai/chat/ai-input-bindings.ts'));
-    assert.match(bindings, /el\.stop\.addEventListener\('click', stopAll\)/);
+    assert.match(bindings, /releaseButtons = bindTurnButtons\(el,\s*send,\s*stopAll\)/);
+    assert.match(bindings, /el\.stop\?\.addEventListener\('click', stop\)/);
     assert.match(bindings, /function stopAll\(\) \{ stop\.stopGeneration\(undefined, true\); \}/);
     assert.match(bindings, /createStopOptions\(\{stopBtn: el\.stop, \.\.\.stop\}/);
-    assert.match(bindings, /el\.stop\?\.removeEventListener\('click', stopAll\)/);
+    assert.match(bindings, /releaseButtons\?\.\(\)/);
+    assert.match(bindings, /el\.stop\?\.removeEventListener\('click', stop\)/);
     assert.match(panel, /stopGeneration: \(\.\.\.args\) => stopGeneration\(\.\.\.args\)/);
     assert.match(panel, /runningBackgroundCountOf: \(id\) => subagentsMod\.runningBackgroundCountOf\(id\)/,
         '后台子代理数经 subagentsMod 惰性转发');

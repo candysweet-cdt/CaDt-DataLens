@@ -7,6 +7,7 @@
 //
 // DOM 用极简桩；backend.ReadImageAsDataURL 返回受控 Promise。
 
+import {registerArchiveMedia} from '../../../src/ai/core/ai-archive-media.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -348,4 +349,33 @@ test('B34 接线：面板只留装配与转发，两个实现都在模块里', a
     assert.match(content, /\.\.\.images, resolvePath: files\.aiResolveScopePath, readRootCovers: \(roots, raw\) => readRootCoversAny\(roots[\s\S]{0,45}, raw\)/);
     assert.match(content, /openMarkdownImage: img => openMarkdownImage/);
     assert.match(content, /showPreview: item => showImagePreview/);
+});
+
+test('归档缩略图进入视口再读，首次失败后点击重试并预览', async () => {
+    const restore = installDoc();
+    const old = globalThis.IntersectionObserver;
+    let enter: () => void;
+    globalThis.IntersectionObserver = class {
+        constructor(callback) { enter = () => callback([{isIntersecting:true}]); }
+        observe() {}
+        disconnect() {}
+    } as any;
+    try {
+        const {mod, calls} = makeEnv({});
+        const image = {name:'shot', mime:'image/png', data:''};
+        let reads = 0;
+        registerArchiveMedia(image, async () => { if (++reads === 2) image.data = 'YQ=='; });
+        const img = mod.strip([image], 'strip', 'image').children[0];
+        assert.equal(reads, 0);
+        enter!();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        assert.equal(reads, 1);
+        assert.match(img.alt, /重试/);
+        await img.listeners.click[0]();
+        assert.equal(img.src, 'data:image/png;base64,YQ==');
+        assert.deepEqual(calls.preview, [image]);
+    } finally {
+        globalThis.IntersectionObserver = old;
+        restore();
+    }
 });

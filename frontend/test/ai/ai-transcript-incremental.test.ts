@@ -265,6 +265,18 @@ test('外壳变化不再作废轮次登记：归档卡 / 状态条由视图单�
     assert.equal(h.engine.tryApply(h.host, session, groups, {start: 0}), true, '外壳变化不应让轮次回退全量');
 });
 
+import {storeCompactPause, clearCompactPause} from '../../src/ai/chat/ai-compact-pause.ts';
+
+test('租约释放后挂起恢复凭据，增量重绘必须刷新横幅', () => {
+    const {engine} = createHarness();
+    const session = sessionOf();
+    const before = engine.shellSignature(session, 0);
+    storeCompactPause(session);
+    assert.notEqual(engine.shellSignature(session, 0), before);
+    clearCompactPause(session);
+    assert.equal(engine.shellSignature(session, 0), before);
+});
+
 test('会话切换与窗口起点变化：拒绝增量', () => {
     const h = createHarness();
     const session = sessionOf('s1');

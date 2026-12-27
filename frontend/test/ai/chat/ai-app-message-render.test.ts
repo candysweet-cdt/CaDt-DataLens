@@ -32,6 +32,8 @@ function makeDom() {
             },
             append(...kids) { for (const kid of kids) el.appendChild(kid); },
             appendChild(kid) { kid.parent = el; el.children.push(kid); },
+            attrs: {},
+            setAttribute(name, value) { el.attrs[name] = value; },
             addEventListener(type, fn) { (el.listeners[type] = el.listeners[type] || []).push(fn); },
             click() { for (const fn of el.listeners.click || []) fn({target: el}); },
             /** 深度优先找第一个满足条件的后代 */
@@ -64,7 +66,10 @@ const byClass = (name) => (el) => String(el.className).split(' ').includes(name)
 // 且在 DOM 里排在前面，直接按类名找会拿错。
 const mainToggle = (card) => card.find((el) => byClass('ai-app-msg-toggle')(el) && !byClass('ai-app-msg-view-toggle')(el));
 
-function setup(htmlBudget?: number) {
+function setup(htmlBudget?: number, linkDeps?: {
+    openSession?: (id: string) => void;
+    sessionInfo?: (id: string) => {title?: string; archived?: boolean} | null;
+}) {
     const dom = makeDom();
     const mdCalls = [];
     const mod = createAIAppMessageRender({
@@ -81,6 +86,8 @@ function setup(htmlBudget?: number) {
             return strip;
         },
         renderMarkdown: (text) => { mdCalls.push(text); return '<p>' + text + '</p>'; },
+        openSession: linkDeps && linkDeps.openSession,
+        sessionInfo: linkDeps && linkDeps.sessionInfo,
     }, htmlBudget);
     return {dom, mdCalls, mod};
 }
@@ -281,4 +288,78 @@ test('同会话同槽同时间改写：显示新的 Markdown；删除会话和�
     assert.ok(!draw('s2', '**保留我**').find(byClass('ai-app-msg-body')).classList.contains('hidden'));
     mod.clearAppMessages();
     assert.ok(draw('s2', '**保留我**').find(byClass('ai-app-msg-body')).classList.contains('hidden'));
+});
+
+
+test('应用消息展开与收起使用同一类型名，未知指令保留原文案', () => {
+    for (const [kind, subject] of [['ask-answer', '回答'], ['plan', '计划'], ['subagent', '结果'],
+        ['subagent-ask', '提问'], ['session-user', '消息'], ['session', '消息'], ['wipeguard', '告警'],
+        ['schedule', '指令'], ['unknown', '指令']]) {
+        const {dom, mod} = setup();
+        mod.renderAppMessage(dom.host, appMsg({kind, label: kind}, '正文'), 1, {id: 's'});
+        const toggle = mainToggle(dom.host.find(byClass('ai-app-msg-card')));
+        assert.ok(toggle.children.some(c => c.textContent === '查看' + subject), kind);
+        toggle.click();
+        assert.ok(toggle.children.some(c => c.textContent === '收起' + subject), kind);
+    }
+});
+
+test('会话投递来源可点跳回原会话：button + 点击调 openSession 且阻止冒泡', () => {
+    const opened = [];
+    let stopped = 0;
+    const {dom, mod} = setup(undefined, {
+        openSession: (id) => opened.push(id),
+        // 会话改过名：提示用查表后的当前标题
+        sessionInfo: (id) => (id === 'session-src' ? {title: '来源会话新名', archived: false} : null),
+    });
+    const message = appMsg({kind: 'session', label: '会话消息 · session-src「来源会话」', sender: {id: 'session-src', title: '来源会话'}},
+        '［会话消息 · 会话 session-src「来源会话」］正文');
+    mod.renderAppMessage(dom.host, message, 0, {id: 's1'});
+    const card = dom.host.find(byClass('ai-app-msg-card'));
+    const label = card.find(byClass('ai-app-msg-label'));
+    const src = label.find(byClass('ai-app-msg-source'));
+    assert.ok(src, '来源要做成独立可点元素');
+    assert.equal(src.tag, 'button');
+    assert.ok(src.classList.contains('clickable'));
+    assert.equal(src.dataset.tip, '打开来源会话：来源会话新名');
+    assert.ok(src.find(byClass('ai-source-chev')), '可点态带箭头（图标由注册表提供）');
+    assert.ok(label.find(byClass('ai-app-msg-source-prefix')), '「会话消息 · 」前缀留在按钮外');
+    // 点击：调 openSession 且阻止冒泡（引用块整行点击不跟着展开）
+    for (const fn of src.listeners.click || []) fn({stopPropagation: () => { stopped++; }});
+    assert.deepEqual(opened, ['session-src']);
+    assert.equal(stopped, 1);
+});
+
+test('来源会话已归档 / 已删除：不可点、无箭头，只留原因提示', () => {
+    const cases: Array<[{title?: string; archived?: boolean} | null, string]> = [
+        [{title: '旧会话', archived: true}, '来源会话已归档，无法打开'],
+        [null, '来源会话已删除，无法打开'],
+    ];
+    for (const [info, tip] of cases) {
+        const opened = [];
+        const {dom, mod} = setup(undefined, {openSession: (id) => opened.push(id), sessionInfo: () => info});
+        const message = appMsg({kind: 'session-user', label: '用户消息 · session-x「旧会话」', sender: {id: 'session-x', title: '旧会话'}}, '正文');
+        mod.renderAppMessage(dom.host, message, 0, {id: 's1'});
+        const src = dom.host.find(byClass('ai-app-msg-source'));
+        assert.ok(src);
+        assert.equal(src.tag, 'span');
+        assert.ok(src.classList.contains('disabled'));
+        assert.equal(src.dataset.tip, tip);
+        assert.equal(src.find(byClass('ai-source-chev')), null);
+        src.click();
+        assert.deepEqual(opened, []);
+    }
+});
+
+test('旧消息（无 app.sender）：从正文前缀解析来源会话 id 仍可点', () => {
+    const opened = [];
+    const {dom, mod} = setup(undefined, {
+        openSession: (id) => opened.push(id),
+        sessionInfo: (id) => (id === 's-old' ? {title: '旧会话'} : null),
+    });
+    mod.renderAppMessage(dom.host, appMsg({kind: 'session', label: '会话消息 · s-old「旧会话」'}, '［会话消息 · 会话 s-old「旧会话」］正文'), 0, {id: 's1'});
+    const src = dom.host.find(byClass('ai-app-msg-source'));
+    assert.ok(src);
+    src.click();
+    assert.deepEqual(opened, ['s-old']);
 });

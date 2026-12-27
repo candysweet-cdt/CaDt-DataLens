@@ -177,7 +177,12 @@ test('接线护栏：宿主 / 面板 / Go 侧 / 文档 / 测试清单五处齐�
     // 分类器请求的 provider 补丁随状态簇搬进 security/ai-auto-classifier.ts（分节搬）：
     // 断言跟着落到那边，免得「插件 provider 在分类器请求里拿不到每轮补丁」这条又静默失效。
     const autoClassifier = read('../../src/ai/security/ai-auto-classifier.ts');
-    assert.match(panel, /configForModel|configForProfile\(target\.account, target\.entry\)/);
+    // 请求构造已下沉到 core/ai-config-model 纯函数（configForProfileRequest → configForModel），
+    // 面板只接线；断言改成「面板走该纯函数 + 纯函数内部仍走 configForModel」，防接线被绕开。
+    const configModel = read('../../src/ai/core/ai-config-model.ts');
+    assert.match(panel, /configForProfileRequest\(\{/);
+    assert.match(configModel, /export function configForModel\(/);
+    assert.match(configModel, /configForModel\(profile, entry, idle, hit\)/);
     assert.match(autoClassifier, /configForProfile\(modelRef\.account, modelRef\.entry\)/);
     assert.match(goTypes, /ExtraBody\s+map\[string\]any/);
     assert.match(goHttp, /aiApplyBodyPatch\(payload, cfg\.ExtraBody\)/);

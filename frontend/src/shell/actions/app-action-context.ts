@@ -73,7 +73,7 @@ export function createAppActionContext(deps: AppActionContextDeps) {
         // （如 browser-xxx），DOM 上是 tab.dataset.docId。get_state 的 tabs 与 activate_tab {id}
         // 用它精确定位——多分屏 / 同名文件 / 无 path 的虚拟标签靠 index/path 都可能选错。
         const info: { id: any; name: any; path: string; mode: string; dirty: boolean; format: string; browserUrl?: string; browserTabId?: any } = {
-            id: doc.id, name: doc.name, path: doc.path || '', mode: doc.mode || '', dirty: !!doc.dirty, format: (doc.format && doc.format.id) || '',
+            id: doc.id, name: doc.sideChatMeta?.ownerId ? '侧边会话' : doc.name, path: doc.path || '', mode: doc.mode || '', dirty: !!doc.dirty, format: (doc.format && doc.format.id) || '',
         };
         // 浏览器标签给 AI 一个精确定位线索：name 可能是「新标签页」（无 URL），光靠 name/index
         // 不足以让模型选对要接管的标签。只读增强，文件标签不带这两个字段。
@@ -118,7 +118,7 @@ export function createAppActionContext(deps: AppActionContextDeps) {
 
     function appTabViewOf(doc: any) {
         if (!doc || doc.path) return null;
-        const name = String(doc.name || doc.browserUrl || '').trim();
+        const name = doc.sideChatMeta?.ownerId ? '侧边会话' : String(doc.name || doc.browserUrl || '').trim();
         // 视图型虚拟标签页：类型名与标签来自 core/tab-kinds.js（单一来源）
         const tabKind = tabKindOf(doc);
         if (tabKind) {

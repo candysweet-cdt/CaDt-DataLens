@@ -106,7 +106,7 @@ test('ai-panel.ts：输入框 keydown 只绑定一处，不做重复接线', () 
 // 清空原先挂在 onStarted（排在整段起轮前置 + 一次全量消息区重绘之后），附件还要再等第二次
 // 上下文组装；守卫又是「整段比对 + 失败不重试」。现在改成输入区提交在起轮**之前**同步清空。
 test('输入区提交：正文与附件在起轮前同步清空（Enter 即消失）', () => {
-    const src = read('ai/compose/turn-factory.ts');
+    const src = read('ai/compose/turn-factory.ts') + read('ai/chat/ai-composer.ts');
     const fn = src.match(/async function submitText\(text: any[\s\S]*?\n    \}/);
     assert.ok(fn, 'submitText 应存在');
     const clearAt = fn[0].indexOf('clearComposerOnSubmit(sessionId, attachedSnapshot)');
@@ -122,7 +122,7 @@ test('输入区提交：正文与附件在起轮前同步清空（Enter 即消�
 });
 
 test('输入区提交：起轮失败/抛错把正文与附件按快照还回去', () => {
-    const src = read('ai/compose/turn-factory.ts');
+    const src = read('ai/compose/turn-factory.ts') + read('ai/chat/ai-composer.ts');
     const fn = src.match(/async function submitText\(text: any[\s\S]*?\n    \}/);
     assert.ok(fn, 'submitText 应存在');
     assert.match(fn[0], /\} catch \(e\) \{[\s\S]{0,200}restoreComposerAfterFailure\(/,

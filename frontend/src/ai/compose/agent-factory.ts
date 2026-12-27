@@ -103,7 +103,8 @@ export type AgentPorts = {
         subAgentConfigFor: (...args: any[]) => any;
         subAgentModelTarget: (...args: any[]) => any;
         subAgentModelPick: (...args: any[]) => any;
-        subAgentModelChoices: () => import('../core/ai-config-model.ts').SubAgentModelChoice[];
+        catalog?: import('../core/ai-config-model.ts').CatalogLookupSource;
+        subAgentModelChoices: (session?: any) => import('../core/ai-config-model.ts').SubAgentModelChoice[];
         openTermTab: ((...args: any[]) => any) | null;
         /** 可见浏览器标签页入口（HUD「终端」弹层里点后台浏览器行用；悬浮窗里为 null）。 */
         openBrowserTab: ((url: string) => unknown) | null;
@@ -270,7 +271,7 @@ export function createAgentDomain(ports: AgentPorts): AgentDomain {
         subAgentConfigFor: spawn.subAgentConfigFor,
         subAgentModelTarget: spawn.subAgentModelTarget,
         subAgentModelPick: spawn.subAgentModelPick,
-        subAgentModelChoices: spawn.subAgentModelChoices,
+        subAgentModelChoices: spawn.subAgentModelChoices, catalog: spawn.catalog,
         executeTool: spawn.executeTool,
         flushToolImages: spawn.flushToolImages,
         buildApiMessages: spawn.buildApiMessages,

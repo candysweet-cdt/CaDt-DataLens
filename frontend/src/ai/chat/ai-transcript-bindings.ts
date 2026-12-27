@@ -13,7 +13,7 @@
 //   ③ 内容异步长高（工具卡展开 / 图片 onload / widget 出图）不产生 scroll 事件，必须靠 ResizeObserver 补一次贴底，
 //      否则滚动条卡在半空、「定死」。
 import {nextStickState, shouldRefollowGrowth} from './ai-scroll-follow.ts';
-import {setStickBottom, smoothScrollActive, stickBottomOn} from './ai-scroll-runtime.ts';
+import {setStickBottom, scrollHeld, smoothScrollActive, stickBottomOn} from './ai-scroll-runtime.ts';
 
 type HostLike = any;
 
@@ -92,7 +92,8 @@ function bindInto(host: HostLike, deps: AITranscriptBindingsDeps): void {
         if (next.refollow && !observing && !smoothScrollActive(performance.now())) deps.scrollToBottom(false);
         deps.setScrollLastTop(host.scrollTop);
         deps.updateScrollButton();
-        if (host.scrollTop <= 24) deps.loadEarlierMessages();
+        // 拼接截图时滚到顶是程序滚动，不是用户翻历史：这时插入更早的消息会让后面的片整体错位
+        if (host.scrollTop <= 24 && !scrollHeld()) deps.loadEarlierMessages();
         deps.scheduleOutlineSync();
     });
     // 用户滚动意图（判定的另一半）：滚轮 / 触摸移动按次刷新宽限期，

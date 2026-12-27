@@ -184,7 +184,10 @@ const main = readFileSync(here + '../../src/main.ts', 'utf8');
 // 若真要继续瘦身，唯一有效的路径是**服务化**那 5 个高频全局（先有 Service 接口，
 // 再把 1045 处裸引用改成 svc.xxx），不是搬代码。那是独立工程，届时基线应随之回落。
 // 3800 → 3600：窗口事件与 AI 启动迁出，内容行降至 3395；收紧额度，防止职责回流。
-const MAIN_BASELINE_LINES = 3600;
+// 3600 → 3602：生命周期钩子新增软件启动事件（app-start）的组合根接线——createBridgeUI
+// deps 注入 runAppStartHooks 一行 + 注释一行；进程级去重与执行全在 shell/lifecycle-hooks.ts
+// （runForAppStartOnce），组合根只留薄转发，无域逻辑回流。
+const MAIN_BASELINE_LINES = 3602;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))

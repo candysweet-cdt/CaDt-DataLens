@@ -12,7 +12,6 @@ import {inspectToolArguments} from '../tools/ai-tool-args.ts';
 import {toolArgsErrorText} from '../panel/pure-format.ts';
 import {commitRoundTiming, commitThinkTime, markFirstToken} from '../panel/pure-metrics.ts';
 import {resolveTruncation, truncatedNotice} from './ai-truncation.ts';
-import {estimateUsageFromPrompt} from './ai-token-estimate.ts';
 
 // 重试 / 排队提示条：**归属轮次由宿主在分发前写进 noteRouteTarget**（handleEvent 里那行
 // `noteRouteTarget = current`），模块只下指令，所以 show / clear 一律针对那条流而不是当前会话。
@@ -48,7 +47,7 @@ export type StreamTurnPort = {
     finishError: (message: string, stream: any) => void;
     startRound: (stream: any) => void;
     scheduleRender: (stream: any) => void;
-    reportUsage: (sessionId: string, assistant: any) => void;
+    reportUsage: (sessionId: string, assistant: any, estimateHint?: {promptTokens?: number, toolCalls?: any, stopped?: boolean}) => void;
     newAssistantMessage: (profile: any, entry: any) => any;
     handleToolRound: (stream: any, calls: any[], argErrors: any) => any;
     retryTruncated: (stream: any, payload: any) => boolean;
@@ -114,6 +113,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         }
         if (payload.callId) call.id = payload.callId;
         if (payload.name) call.name = payload.name;
+        if (payload.contract) call.contract = payload.contract;
         if (payload.argsDelta) call.arguments += payload.argsDelta;
         // 流式期间就把工具调用亮出来（写大文件时不再像卡住，参数增量可见）
         if (call.name) deps.turn.scheduleRender(current);
@@ -138,18 +138,13 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         current.sourceReusable = payload.sourceReusable === true;
         if (payload.thinkingSignature) current.assistant.thinkingSignature = payload.thinkingSignature;
         if (payload.usage) current.assistant.usage = payload.usage;
-        else if (payload.finishReason !== 'stopped') {
-            // 上游未回 usage：本地估算并打标记写回 assistant.usage，随会话 JSONL 落盘——
-            // 实时上报与后台重扫读同一组数字（同幂等键），重扫不会让数字漂移。
-            current.assistant.usage = estimateUsageFromPrompt(current.estimatedPromptTokens, current.assistant, current.toolCalls);
-            current.assistant.usageEstimated = true;
-        }
         if (payload.finishReason === 'stopped') {
             current.assistant.status = 'stopped';
             deps.turn.finish(current);
             return;
         }
         const argErrors = new Map();
+        current.toolContracts = new Map();
         const calls = [...current.toolCalls.values()]
             .filter((call: any) => call.name)
             .map((call: any, index: number) => {
@@ -158,6 +153,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
                 if (!check.valid && !check.repaired) {
                     argErrors.set(id, toolArgsErrorText(call.name, call.arguments));
                 }
+                if (call.contract) current.toolContracts.set(id, call.contract);
                 return {id, name: call.name, arguments: check.text};
             });
         if (current.bridgeAnswer && (calls.length || payload.finishReason === 'tool')) {
@@ -165,8 +161,8 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
             return;
         }
         if (payload.finishReason === 'tool' && calls.length) {
-            // 工具续轮跳过 finishStream，这条请求的用量在这里记。
-            if (current.assistant.usage) deps.turn.reportUsage(current.sessionId, current.assistant);
+            // 工具续轮跳过 finishStream，这条请求的用量在这里记（无 usage 时按 hint 当场估算直写库，不改消息字段）。
+            deps.turn.reportUsage(current.sessionId, current.assistant, {promptTokens: current.estimatedPromptTokens, toolCalls: calls, stopped: !!current.stopped});
             current.assistant.status = 'done';
             current.assistant.toolCalls = calls;
             const session = deps.sessions.byId(current.sessionId);
@@ -193,7 +189,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
             const session = deps.sessions.byId(current.sessionId);
             if (session) {
                 // 这条 assistant 马上被替换掉，先把它这一轮的 usage 记下来
-                deps.turn.reportUsage(current.sessionId, current.assistant);
+                deps.turn.reportUsage(current.sessionId, current.assistant, {promptTokens: current.estimatedPromptTokens, toolCalls: [], stopped: !!current.stopped});
                 const idx = session.messages.indexOf(current.assistant);
                 if (idx >= 0) session.messages.splice(idx, 1);
                 const profile = deps.sessions.profileOf(session);
@@ -220,7 +216,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
             if (session) {
                 commitThinkTime(current);
                 current.assistant.status = 'done';
-                if (current.assistant.usage) deps.turn.reportUsage(current.sessionId, current.assistant);
+                deps.turn.reportUsage(current.sessionId, current.assistant, {promptTokens: current.estimatedPromptTokens, toolCalls: calls, stopped: !!current.stopped});
                 const assistant = deps.turn.newAssistantMessage(deps.sessions.profileOf(session), deps.sessions.entryOf(session));
                 assistant.planMode = !!current.plan;
                 session.messages.push(assistant);

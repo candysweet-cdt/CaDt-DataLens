@@ -84,6 +84,7 @@ test('工具卡：批准指令按 inWorktree 差异化，且不再自建隔离�
 
 test('createForSession：skipConfirm / allowRunning 两个选项接线存在', () => {
     const fn = sliceFunction(worktree, 'async function createForSession(session: any, label: any, opts?: any) {');
-    assert.match(fn, /scope !== 'full' && !\(opts && opts\.skipConfirm\)/);
+    assert.match(fn, /const manualCreate = await isolationNeedsManualReview\(session, 'create', '\.cadt\/worktree\/<new>'\);/);
+    assert.match(fn, /if \(manualCreate && !\(opts && opts\.skipConfirm\)\)/);
     assert.match(fn, /isRunning\(session\.id\) && !\(opts && opts\.allowRunning\)/);
 });

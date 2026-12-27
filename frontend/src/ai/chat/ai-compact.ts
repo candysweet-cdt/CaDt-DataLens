@@ -1,11 +1,12 @@
 // ai-compact.js：上下文压缩的应用内核（会话无关，主会话与子代理共用）。
 // 从 ai-panel.js 的 `finishCompact` 逐字搬出「cutoff 计算 + summary 形状 + messages 裁剪」，
 // 参数化后可被两处调用：
-//   - 主会话：磁盘归档（sessionStore.archiveSession）、渲染、队列冲刷仍留在 panel；
+//   - 主会话：磁盘归档（sessionStore.commitCompact）、渲染、队列冲刷仍留在 panel；
 //   - 子代理：只做内存裁剪，转录（subAgentTranscripts）是展示层、独立于 messages，
 //     所以详情视图全程可看（展示与上下文分离）。
 // 压缩请求的组装（system prompt + 转录）也在本模块，避免两处各写一份提示词。
 import {planCompactCutoff, planCompactTranscript} from './ai-compact-plan.ts';
+import {projectModelHistory} from './ai-notice-history.ts';
 export {planCompactCutoff,planCompactTranscript,compactTranscriptCap,compactSummaryBudgetTokens} from './ai-compact-plan.ts';
 import {aiEstimateTokens, aiTextOf} from '../core/ai-constants.ts';
 import {addArchivedUsage} from '../session/ai-session-store.ts';
@@ -110,7 +111,9 @@ export function compactTranscriptOf(session?: any, maxChars?: any, endIndex?: nu
         priorSummary = '此前摘要：\n' + aiTextOf(source.summary.text).trim();
     }
     const parts: any[] = [];
-    for (const message of source.messages || []) {
+    const project = projectModelHistory(source, source.messages?.length || 0, true);
+    for (let i = 0; i < (source.messages?.length || 0); i++) {
+        const message = project(source.messages[i], i);
         if (!message) continue;
         if (message.role === 'tool') {
             if (aiTextOf(message.content).trim()) {
@@ -121,7 +124,7 @@ export function compactTranscriptOf(session?: any, maxChars?: any, endIndex?: nu
         const text = aiTextOf(message.content).trim();
         const imageCount = Array.isArray(message.images) ? message.images.length : 0;
         if (!text && !imageCount) continue;
-        parts.push((message.role === 'user' ? '用户' : 'AI') + '：\n' + (text || '（仅图片）') +
+        parts.push((message.role === 'user' ? (message.app || message.notice ? '应用消息' : '用户') : 'AI') + '：\n' + (text || '（仅图片）') +
             (imageCount ? '\n（附图 ' + imageCount + ' 张）' : ''));
     }
     let transcript = parts.join('\n\n');

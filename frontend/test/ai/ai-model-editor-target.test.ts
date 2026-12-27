@@ -37,7 +37,7 @@ test('编辑器编辑目标取 modelEditorState（editingId / newId），不取�
 });
 
 test('打开「编辑已有账号」不改窗口当前账号、不落盘', () => {
-    const open = between(modelSettings, 'function openModelEditor(', '// 保存校验：账号名必填');
+    const open = between(modelSettings, 'function openModelEditor(', '    function switchEditorAccount(');
     const assign = open.indexOf('getConfig().activeProfileId = profile.id');
     assert.ok(assign >= 0, '新建分支仍要设当前账号');
     assert.ok(open.includes('if (modelEditorState.isCreate) {'), '设当前账号 / 落盘必须被 isCreate 包住');
@@ -52,8 +52,8 @@ test('打开「编辑已有账号」不改窗口当前账号、不落盘', () =>
     assert.ok(!outsideGuard.includes('activeGroupId ='), '编辑已有账号路径不得改写 activeGroupId');
 });
 
-test('保存 / 取消：编辑已有账号不恢复 / 不改写窗口当前账号，新建才动', () => {
-    const close = between(modelSettings, 'function closeModelEditor(', '// 编辑器内的模型条目 strip');
+test('保存 / 取消：编辑已有账号不恢复 / 不改写窗口当前账号，新建才动；取消回滚多账号会话', () => {
+    const close = between(modelSettings, 'function closeModelEditor(', '    // 左侧常驻模型列表');
     assert.ok(close.includes('const profile = editorTarget() || activeProfile();'), '保存目标取编辑目标');
     const saveBranch = close.slice(0, close.indexOf('const activeAccount'));
     assert.ok(saveBranch.includes('if (state.isCreate && profile) {'), '保存时只有新建账号才设当前账号 / 所属组');
@@ -62,8 +62,21 @@ test('保存 / 取消：编辑已有账号不恢复 / 不改写窗口当前账�
     assert.ok(saveGuardBlock.includes('activeProfileId = profile.id'), '新建保存后成为当前账号');
     assert.ok(!saveBranch.replace(saveGuardBlock, '').includes('activeProfileId ='), '编辑已有账号保存不改窗口当前账号');
     assert.ok(!saveBranch.replace(saveGuardBlock, '').includes('activeGroupId ='), '编辑已有账号保存不改外部选中组');
-    const cancel = close.slice(close.indexOf('if (state.isCreate) {\n            getConfig().profiles'));
-    assert.ok(cancel.includes('getConfig().activeProfileId = state.previousActiveId'), '新建取消撤回副本并恢复原选中');
+    const cancel = close.slice(close.indexOf('// 取消：'));
+    assert.ok(cancel.includes('state.snapshots'), '取消应恢复所有访问过的已有账号快照');
+    assert.ok(cancel.includes('!createdSet.has(item.id)'), '取消应剔除会话内全部新建账号');
+    assert.ok(cancel.includes('getConfig().activeProfileId = state.previousActiveId'), '取消恢复窗口原选中账号');
+});
+
+test('左侧点模型行只切选中条目，星标 / 设为默认才改默认模型；账号页也有拉取入口', () => {
+    const rows = between(modelSettings, '    function renderModelEntries(', '\n// ===== 条目增删改');
+    assert.ok(rows.includes('onSelect: (id: string) => {'));
+    const onSelectBody = rows.slice(rows.indexOf('onSelect: (id: string) => {'), rows.indexOf('onSetDefault:'));
+    assert.ok(onSelectBody.includes('modelEditorState.entryId = id'), '点行更新右侧选中条目');
+    assert.ok(!onSelectBody.includes('saveAIConfig()') && !onSelectBody.includes('activeModelId ='), '点行不改默认模型也不落盘');
+    const setDefault = between(modelSettings, 'function setDefaultEditorEntry(', '    function addEditorEntry(');
+    assert.ok(setDefault.includes('rememberEffectiveModelId('), '星标 / 设为默认走默认模型记忆');
+    assert.ok(dialogSrc.includes('pullModelsForEditor') && dialogSrc.includes('editorAcctModelsBtn'), '账号页拉取按钮与模型页共用拉取逻辑');
 });
 
 test('表单条目操作走编辑目标；设置页表单在编辑器打开时取编辑目标', () => {

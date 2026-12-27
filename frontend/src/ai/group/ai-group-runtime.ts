@@ -558,15 +558,22 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         if (!g) return;
         const gid = aiNowId('gm-');
         const finishedAt = Date.now();
-        let speechUsage = (info && info.usage) || null;
-        let speechEstimated = false;
-        if (!speechUsage && !(info && (info.status === 'error' || info.error))) {
+        // 统计库优先记真实 usage；未回/全 0 且非报错/超时/停止时当场估算直写库并带 usageEstimated 标记。
+        // 注意 msg.usage 只落真实值（未回则 null），估算绝不写进群聊 JSONL，手动刷新扫描不会重复或覆盖估算。
+        const realUsage = (info && info.usage) || null;
+        const hasReal = !!realUsage && (Number(realUsage.promptTokens) > 0 || Number(realUsage.completionTokens) > 0
+            || Number(realUsage.totalTokens) > 0 || Number(realUsage.cachedTokens) > 0 || Number(realUsage.cacheWriteTokens) > 0);
+        let reportUsage = realUsage;
+        let usageEstimated = false;
+        if (!hasReal && info && info.status !== 'error' && info.status !== 'timeout' && info.status !== 'stopped' && !info.error) {
             const promptEst = estimateApiMessagesTokens(stream.apiMessages || [])
                 + (Array.isArray(stream.tools) && stream.tools.length ? aiEstimateToolsTokens(stream.tools) : 0);
-            speechUsage = estimateUsageFromPrompt(promptEst, {content: stream.content, reasoning: stream.thinking}, stream.toolCalls);
-            speechEstimated = true;
+            if (promptEst > 0) {
+                reportUsage = estimateUsageFromPrompt(promptEst, {content: stream.content, reasoning: stream.thinking}, stream.toolCalls);
+                usageEstimated = true;
+            }
         }
-        reportStreamUsage(backend, stream, gid, finishedAt, speechUsage, speechEstimated);
+        reportStreamUsage(backend, stream, gid, finishedAt, reportUsage, usageEstimated);
         const msg = {
             gid,
             role: 'assistant',
@@ -586,8 +593,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
             addressedTo: [],
             stance: (stream.groupBlock && stream.groupBlock.stance) || '',
             groupBlock: stream.groupBlock || null,
-            usage: speechUsage,
-            usageEstimated: speechEstimated,
+            usage: realUsage,
             hasPrivate: !!(stream.thinking || (stream.toolSteps && stream.toolSteps.length)) && !stream.noPrivate,
             timing: {
                 startedAt: stream.startedAt,

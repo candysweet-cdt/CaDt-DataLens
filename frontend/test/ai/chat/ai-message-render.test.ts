@@ -100,6 +100,8 @@ function setup(over: any = {}) {
         msgHost: () => dom.host,
         openVirtualDoc: (name, content, options) => calls.virtual.push([name, options.readOnlyFixed, options.viewKind]),
         assistantName: typeof over.assistantName === 'function' ? over.assistantName : undefined,
+        openSession: typeof over.openSession === 'function' ? over.openSession : undefined,
+        sessionInfo: typeof over.sessionInfo === 'function' ? over.sessionInfo : undefined,
         settings: {aiShowEveryTurnMeta: over.everyTurnMeta === true},
     };
     // 假 deps 不满足 src 的 deps 契约（桩函数签名刻意宽松）；渲染器按 any 视图使用，
@@ -302,4 +304,46 @@ test('普通用户消息 / 助手消息：不画来源标签', () => {
     const assistant = setup();
     const reply = assistant.mod.renderMessage({role: 'assistant', content: '收到'}, 1, SESSION, assistant.dom.host, {});
     assert.equal(reply.find(byClass('ai-cross-session-label')), null);
+});
+
+test('跨会话来源标签：宿主接线后可点跳回原会话（button + 提示 + 箭头）', () => {
+    const opened = [];
+    const {dom, mod} = setup({
+        assistantName: () => '小澄',
+        openSession: (id) => opened.push(id),
+        sessionInfo: (id) => (id === 'src' ? {title: '来源会话新名', archived: false} : null),
+    });
+    const wrap = mod.renderMessage({
+        role: 'user', content: '继续', crossSession: {fromSessionId: 'src', fromSessionTitle: '旧标题'},
+    }, 0, SESSION, dom.host, {});
+    const label = wrap.find(byClass('ai-cross-session-label'));
+    assert.ok(label);
+    assert.equal(label.tag, 'button', '可点态用原生 button（键盘可达）');
+    assert.ok(label.classList.contains('clickable'));
+    assert.equal(label.children[1].textContent, '由小澄从另一个会话发送');
+    assert.ok(label.find(byClass('ai-source-chev')), '可点态带箭头（图标由注册表提供）');
+    assert.equal(label.dataset.tip, '打开来源会话：来源会话新名', '提示用查表后的当前会话标题');
+    for (const fn of label.listeners.click || []) fn({stopPropagation() {}});
+    assert.deepEqual(opened, ['src']);
+});
+
+test('跨会话来源标签：来源已归档 / 已删除时禁用，不可点只给原因', () => {
+    for (const [info, tip] of [[{title: '旧会话', archived: true}, '来源会话已归档，无法打开'], [null, '来源会话已删除，无法打开']]) {
+        const opened = [];
+        const {dom, mod} = setup({
+            openSession: (id) => opened.push(id),
+            sessionInfo: () => info,
+        });
+        const wrap = mod.renderMessage({
+            role: 'user', content: '继续', crossSession: {fromSessionId: 'src', fromSessionTitle: '旧会话'},
+        }, 0, SESSION, dom.host, {});
+        const label = wrap.find(byClass('ai-cross-session-label'));
+        assert.ok(label);
+        assert.equal(label.tag, 'span');
+        assert.ok(label.classList.contains('disabled'));
+        assert.equal(label.find(byClass('ai-source-chev')), null);
+        assert.equal(label.dataset.tip, tip);
+        label.fire('click');
+        assert.deepEqual(opened, []);
+    }
 });

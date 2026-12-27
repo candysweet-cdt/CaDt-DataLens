@@ -85,8 +85,7 @@ export function touch(stream: any) {
 // 群聊成员 / 主持人的 token 用量也计入使用统计（与主会话同一事实表）。
 // 幂等键用消息 gid：落盘扫描与实时上报都认它，不会重复计数。
 export function reportStreamUsage(backend: any, stream: any, gid: any, finishedAt: any, usage: any, usageEstimated?: any) {
-    if (!stream || !stream.groupId) return;
-    usage = usage || {};
+    if (!stream || !stream.groupId || !usage) return;
     const api = backend && backend.AIUsageStatsRecord;
     if (typeof api !== 'function') return;
     let payload = '';

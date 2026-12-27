@@ -67,7 +67,7 @@ test('setStreamingUI 在流开始/结束都调用 syncModeTogglesRunning', () =>
 
 test('权限菜单「计划模式」「隔离工作区」两项运行中 disabled', () => {
     // B10：构造器在 settings/ai-settings-menus.ts；主文件只把宿主的 isSessionBusy 透传进去。
-    const fn = sliceFunction(menus, 'function showPermissionMenu() {');
+    const fn = sliceFunction(menus, 'function showPermissionMenu(');
     assert.match(panel, /isSessionBusy: \(id\) => isSessionBusy\(id\)/,
         '菜单端口必须接宿主的 isSessionBusy（与两个 pill 同口径，不许另造判定）');
     // 菜单里算运行中的口径与 pill 同源

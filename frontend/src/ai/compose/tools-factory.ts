@@ -364,7 +364,7 @@ export type ToolsPorts = {
         /** 「本会话后台浏览器全部操作」授权卡（AI 自己的标签页；接管标签返回空串）。 */
         browserBackgroundAccess: (...args: any[]) => any;
         cognitionToolGate: () => boolean;
-        cognitionWorkspace: () => any;
+        cognitionWorkspace: (session: any) => any;
         cognitionCall: (...args: any[]) => any;
         agentToolHandler: (...args: any[]) => any;
         // 偏好三件：模块拿不到 config 对象，写必须走宿主 mutate（落盘 + 重绘）
@@ -640,7 +640,7 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
         // 理由同 read-bundle：固定参数箭头会静默丢实参。
         createCognitionToolHandlers({
             cognitionToolGate: () => cognitionToolGate(),
-            cognitionWorkspace: () => cognitionWorkspace(),
+            cognitionWorkspace,
             cognitionCall: (...args: any[]) => cognitionCall(...args),
             cognition: {
                 baseFor: (...args: any[]) => mods.cognition().baseFor(...args),
@@ -726,7 +726,7 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
                 terminalHostOf: () => terminalHostOf(),
             },
         } as any),
-        // T4：计划模式与交互四工具（提问 / 切计划模式 / 交计划 / 申请桌面控制）。
+        // T4：计划模式与交互工具（提问 / 切计划模式 / 交计划 / 申请桌面控制 / 开启聊天会话的工作工具）。
         // submit_plan 写 session.activePlan（审批卡 / 落盘 / 回注 / 角标都读它）。
         createPlanToolHandlers({
             session: {
@@ -734,6 +734,10 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
                 current: () => currentSession(),
                 persist: () => persistSessions(),
                 scopeOf: (...args: any[]) => currentScopeOf(...args),
+            },
+            // work_tools 在完全权限档的确认卡（其余档位直接进入，动作仍逐个审批）
+            approval: {
+                request: (...args: any[]) => requestActionApproval(...args),
             },
             ask: {
                 sub: (...args: any[]) => mods.subagents().runSubAskQuestion(...args),

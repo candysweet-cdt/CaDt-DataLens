@@ -10,6 +10,7 @@
 // read_image 附过（真源在会话 images/，加载时已水合成 data），正文引用的临时路径没了不该连累已留档的画面。
 // 只兜「读不到」；格式 / 体积问题（url 为空的分支）保持诚实报错。
 
+import {archiveMediaReaders} from '../core/ai-archive-media.ts';
 import {aiImageSrc, aiFindAttachedImageByRef} from '../core/ai-constants.ts';
 import type {Backend} from '../../types/backend.d.ts';
 import type {SessionLike} from '../core/ai-contract-types.ts';
@@ -154,12 +155,13 @@ export function createAIImageView(deps: AIImageViewDeps) {
                     img.classList.add('ai-img-broken');
                     img.dataset.tip = '图片无法加载（格式不支持或超过 30MB）：' + abs;
                 }
-            }).catch((e: any) => {
+            }).catch(async (e: any) => {
                 const session = deps.sessions.current();
                 const fallback = session
                     ? aiFindAttachedImageByRef((session.messages || []).concat(session.archived || []), abs || raw)
                     : null;
-                if (fallback) {
+                if (fallback && !fallback.data) await archiveMediaReaders.get(fallback)?.();
+                if (fallback?.data) {
                     img.src = aiImageSrc(fallback);
                     img.dataset.aiLocalName = fallback.name || String(abs).split(/[\\/]/).pop() || '';
                     img.dataset.tip = '原文件已不在原位（' + abs + ((e && e.message) ? '：' + e.message : '') +
@@ -178,7 +180,8 @@ export function createAIImageView(deps: AIImageViewDeps) {
         const el = document.createElement('div');
         el.className = stripClass;
         for (const image of images) {
-            if (!image.data) {
+            const read = archiveMediaReaders.get(image);
+            if (!image.data && !read) {
                 if (!image.logFile) continue;
                 const missing = document.createElement('div');
                 missing.className = 'ai-user-image-missing';
@@ -188,10 +191,28 @@ export function createAIImageView(deps: AIImageViewDeps) {
             }
             const img = document.createElement('img');
             img.className = imgClass;
-            img.src = aiImageSrc(image);
             img.alt = image.name || '图片';
             img.loading = 'lazy';
-            img.addEventListener('click', () => deps.showPreview(image));
+            const load = async () => {
+                if (!image.data && read) await read();
+                if (image.data) {
+                    img.src = aiImageSrc(image);
+                    img.alt = image.name || '图片';
+                } else img.alt = '图片读取失败，点击重试';
+            };
+            if (image.data || typeof IntersectionObserver !== 'function') void load();
+            else {
+                const observer = new IntersectionObserver(entries => {
+                    if (!entries.some(entry => entry.isIntersecting)) return;
+                    observer.disconnect();
+                    void load();
+                }, {rootMargin: '400px'});
+                observer.observe(img);
+            }
+            img.addEventListener('click', async () => {
+                if (!image.data) await load();
+                if (image.data && img.isConnected !== false) deps.showPreview(image);
+            });
             el.appendChild(img);
         }
         return el.childNodes.length ? el : null;

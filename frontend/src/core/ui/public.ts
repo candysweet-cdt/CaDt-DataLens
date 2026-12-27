@@ -4,11 +4,14 @@ export {createButton, createButton as Button, createIconButton, createIconButton
 export type {ButtonOptions, IconButtonOptions} from './button.ts';
 export {installTooltip} from './tooltip.ts';
 export {createBlockToolbar, type BlockToolbarAction} from './block-toolbar.ts';
+export {bindBlockToolbarSafeHover} from './block-toolbar.ts';
 // This is the business control with {element, control}, not the lower-level select.
 export {
     createCheckbox, createInput, createNumber, createPathInput, createSelect,
     createSlider, createSwitch, createTextarea, setSelectOptions, configureSelectSearch,
 } from './form-controls.ts';
+// 程序化改写原生 select 的 value 后同步自绘下拉触发器显示（createSelect 的值真源是原生 select）。
+export {refreshSelect} from './controls/select-dropdown.ts';
 export {createComboSelect} from './combo-select.ts';
 export {createMultiSelect} from './controls/multi-select.ts';
 export type {MultiSelectItem, MultiSelectOptions} from './controls/multi-select.ts';

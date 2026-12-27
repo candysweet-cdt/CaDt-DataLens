@@ -43,7 +43,7 @@ const MIN_CHECKED = 150;
 
 /** 需要扫描调用点的文件：主文件 + 组合工厂 + 组合根（目录不存在时只有主文件）。 */
 function callSiteFiles() {
-    const files = [PANEL, join(AI_DIR, 'chat', 'ai-input-stack.ts'), join(AI_DIR, 'chat', 'ai-input-takeover.ts')];
+    const files = [PANEL, join(AI_DIR, 'chat', 'ai-input-stack.ts'), join(AI_DIR, 'chat', 'ai-input-takeover.ts'), join(AI_DIR, 'chat', 'side-composer.ts')];
     files.push(join(AI_DIR, 'settings', 'ai-model-selection.ts'), join(AI_DIR, 'settings', 'ai-settings-controls.ts'),
         join(AI_DIR, 'config', 'ai-settings-lifecycle.ts'));
     if (existsSync(COMPOSE_DIR)) {
@@ -362,4 +362,22 @@ test('设置页展示绑定：唯一挂载点纳入扫描，缺少保存命令�
     const [broken] = callSitesOf(changed, contract.name);
     assert.deepEqual(contract.keys.filter((key) => !contract.optional.has(key) && !broken.keys.includes(key)), ['save']);
     assert.match(code, /disposeDisplayBindings\?\.\(\);[\s\S]*disposeDisplayBindings = installChatDisplayBindings\(/);
+});
+
+// 预测下一句面板工厂（批次 C：三态辅助目标适配在 turn-suggestion 内完成）：
+// 调用点在主文件且是对象字面量，generic 对账覆盖 model / sessions / composer 三个必填分组。
+test('预测下一句面板工厂：turn-suggestion 的 deps 契约纳入对账（含 helperModelTarget 原始解析）', () => {
+    const file = join(AI_DIR, 'panel', 'turn-suggestion.ts');
+    const contract = collectFactories(file).find((factory) => factory.name === 'createPanelSuggestion');
+    assert.ok(contract, 'turn-suggestion.ts 应声明可核对的 PanelSuggestionDeps 契约');
+    for (const key of ['model', 'sessions', 'composer']) {
+        assert.ok(contract.keys.includes(key) && !contract.optional.has(key), '缺必填分组：' + key);
+    }
+    const code = strip(readFileSync(PANEL, 'utf8'));
+    const sites = callSitesOf(code, contract.name);
+    assert.equal(sites.length, 1, '面板应只装配一次预测建议工厂');
+    const missing = contract.keys.filter((key) => !contract.optional.has(key) && !sites[0].keys.includes(key));
+    assert.deepEqual(missing, [], '预测建议工厂缺必填分组：' + missing.join(', '));
+    assert.match(code, /createPanelSuggestion\(\{\s*model:\s*\{[\s\S]*?helperModelTarget,\s*configForProfile/,
+        '原始 helperModelTarget 与 configForProfile 必须在 model 分组里接线');
 });

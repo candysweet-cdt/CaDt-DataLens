@@ -14,7 +14,7 @@ import {aiTextOf} from '../core/ai-constants.ts';
 import {accountModelsOf, modelEntryOf, resolveModelId} from '../core/ai-config-model.ts';
 
 // 组成员表：profiles[] 里 groupId 命中的完整元素，保持 profiles 顺序（= 创建顺序）。
-type RotationMember = Pick<AIAppProfile, 'id' | 'groupId'> & {name?: string};
+type RotationMember = Pick<AIAppProfile, 'id' | 'groupId' | 'catalogPlatform'> & {name?: string};
 type AccountDirectory<T extends RotationMember = AIAppProfile> = {profiles?: T[]; profileGroups?: AIProfileGroup[]};
 type SelectionConfig = AccountDirectory & Pick<AIAppConfig, 'activeProfileId' | 'activeGroupId' | 'activeModelId'>;
 export function accountGroupMembers<T extends RotationMember>(config: AccountDirectory<T> | null | undefined, groupId: string): T[] {

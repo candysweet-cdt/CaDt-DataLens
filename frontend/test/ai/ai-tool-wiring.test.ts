@@ -327,6 +327,8 @@ test('每个工具至少在一个权限档下发（四档 × 计划模式取并�
     });
     const sessions = [
         {id: 'plain'},
+        // 聊天会话：work_tools 入口只对 mode=chat 下发，并集要路过这一种会话形态
+        {id: 'chat', mode: 'chat', noWorkspace: true},
         {id: 'worker', scope: 'edit', orchestration: {role: 'work', owns: ['src/**']}},
         {id: 'reviewer', scope: 'read', orchestration: {role: 'review', owns: []}},
         {id: 'arbiter', orchestration: {role: 'arbiter', generation: 1}},
@@ -511,7 +513,7 @@ test('执行分支不得读取未声明的参数', () => {
         {file: 'ai/tools/bundles/todo-bundle.ts', keys: ['todo_write']},
         {file: 'ai/tools/bundles/file-write-bundle.ts', keys: ['write_file', 'edit_file', 'delete_path']},
         {file: 'ai/tools/bundles/command-bundle.ts', keys: ['check_command', 'stop_command', 'background_command', 'run_command', 'terminal']},
-        {file: 'ai/tools/bundles/plan-bundle.ts', keys: ['ask_user', 'ask_user_async', 'plan_mode', 'submit_plan', 'windows_control_mode']},
+        {file: 'ai/tools/bundles/plan-bundle.ts', keys: ['ask_user', 'ask_user_async', 'plan_mode', 'submit_plan', 'windows_control_mode', 'work_tools']},
         {file: 'ai/tools/bundles/app-bundle.ts', keys: ['app_control']},
         // AP-15b：记忆 / 偏好 / 技能 / 通知 / 工作日志 / 会话检索六族。handler 签名同 read-bundle
         // （`name: async (input: any, ctx: any) => {`），故同一套 input 字段对账可直接复用。

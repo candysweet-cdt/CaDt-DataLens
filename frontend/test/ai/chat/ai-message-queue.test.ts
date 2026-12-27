@@ -809,3 +809,23 @@ test('冲刷失败：回插队列、提示一次，输入区仍零写入', async
     assert.equal(valueWrites(), 0, '失败也不许碰输入区');
     assert.equal(calls.drops, 0, '不需要草稿补偿');
 });
+
+test('侧聊排队、插话和抢占都只面向显式目标，离开父会话后拒收', () => {
+    const parent={id:'main',workspace:'D:/a'};
+    const child={id:'child',sideOf:'main',sideChatMode:'work',workspace:'D:/a'};
+    const main={sessionId:'main',roundId:'r1'}, side={sessionId:'child',roundId:'r2'};
+    let current=parent;
+    const stopped:any[]=[];
+    const {ctx}=shellCtx({currentSession:()=>current,sessionById:(id:string)=>id==='main'?parent:child,
+        streams:new Map([['main',main],['child',side]]),getStream:()=>main,stopGeneration:(s:any)=>stopped.push(s)});
+    const q=makeQueueShell(ctx);
+    assert.ok(q.queueSide('child','first',[],'queue').ok);
+    assert.ok(q.queueSide('child','second',[],'steer').ok);
+    assert.ok(q.hasSteer('child'));
+    assert.ok(q.queueSide('child','now',[],'preempt').ok);
+    assert.deepEqual(stopped,[side]);
+    assert.deepEqual(q.itemsForSession('child').map((x:any)=>x.text),['now','first','second']);
+    assert.equal(q.itemsForSession('main').length,0);
+    current={...parent,id:'other'};
+    assert.equal(q.queueSide('child','late',[],'queue').ok,false);
+});

@@ -14,6 +14,9 @@ import {AI_USER_FOLD_PX, attachUserFold, isLongUserMessage} from './ai-user-fold
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
 import {quoteCardExcerpt, quoteFullDoc, quoteTipText, splitQuotePrefix} from './ai-quote.ts';
 import {normalizeMessageAttachments} from './ai-inline-edit.ts';
+import {
+    resolveSourceLink, sourceLinkChevron, createSourceButton, wireSourceLink, type AISourceLinkDeps,
+} from './ai-source-session-link.ts';
 
 type ChatMessage = {
     role?: string;
@@ -52,7 +55,7 @@ type AIMessageRenderDeps = {
     /** 助手展示名（个性化改名后跟着变）；缺省回落默认名「甜澄」。 */
     assistantName?: () => string;
     settings: {aiShowEveryTurnMeta?: boolean} & Record<string, unknown>;
-};
+} & AISourceLinkDeps;
 
 // 纯文本附件占位：startSessionTurn 在「只有附件、没有输入」时用它保证 API 收到非空 content，
 // 但它是发给模型的提示，不该在用户气泡里显示（用户反馈：消息显示成这句占位）。
@@ -126,22 +129,36 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
     function renderCrossSessionLabel(wrap: HTMLElement, message: ChatMessage): void {
         const source = message.crossSession;
         if (!source || typeof source !== 'object') return;
-        const label = document.createElement('div');
-        label.className = 'ai-cross-session-label';
+        const name = (typeof deps.assistantName === 'function' ? deps.assistantName() : '') || AI_PERSONA_NAME_DEFAULTS.zh;
+        // 来源会话可点跳回原会话（宿主注入 openSession + sessionInfo 才启用）：
+        // 开放态用公共按钮工厂（原生 button，键盘可达），已删除/归档用 span 只给原因提示；未接线时保持旧 div 形态。
+        const target = resolveSourceLink(deps, aiTextOf(source.fromSessionId).trim(), aiTextOf(source.fromSessionTitle).trim());
+        const openable = !!(target && target.state === 'open');
+        const label: HTMLElement = openable
+            ? createSourceButton('ai-cross-session-label', '由' + name + '从另一个会话发送')
+            : document.createElement(target ? 'span' : 'div');
+        if (!openable) {
+            label.className = 'ai-cross-session-label';
+            if (target) label.tabIndex = 0;
+        }
         const avatar = document.createElement('img');
         avatar.className = 'ai-cross-session-avatar';
         avatar.src = '/brand/mascot.png';
         avatar.alt = '';
         avatar.draggable = false;
         const text = document.createElement('span');
-        const name = (typeof deps.assistantName === 'function' ? deps.assistantName() : '') || AI_PERSONA_NAME_DEFAULTS.zh;
         text.textContent = '由' + name + '从另一个会话发送';
         label.append(avatar, text);
-        // 来源会话标题只进悬浮提示：气泡上方那行保持一句话，不占版面。
-        const title = aiTextOf(source.fromSessionTitle).trim();
-        if (title) {
-            label.dataset.tip = '来源会话：' + title;
-            label.dataset.tipDelay = '300';
+        if (target) {
+            if (openable) label.append(sourceLinkChevron());
+            wireSourceLink(label, target, deps);
+        } else {
+            // 来源会话标题只进悬浮提示：气泡上方那行保持一句话，不占版面。
+            const title = aiTextOf(source.fromSessionTitle).trim();
+            if (title) {
+                label.dataset.tip = '来源会话：' + title;
+                label.dataset.tipDelay = '300';
+            }
         }
         wrap.appendChild(label);
     }

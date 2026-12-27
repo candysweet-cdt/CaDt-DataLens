@@ -13,6 +13,7 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
+import {AI_TITLE_REFRESH_SYSTEM_PROMPT} from '../../src/ai/core/ai-constants.ts';
 import {generatedTitle} from '../../src/ai/panel/pure-imports.ts';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -40,12 +41,11 @@ test('提示词正文：英文强约束 + 任务框架（防模型把素材当�
 });
 
 test('提示词正文：刷新版同样带置顶语言规则，且允许替换语言不对的旧标题', () => {
-    const constants = readFileSync(join(SRC, 'ai', 'core', 'ai-constants.ts'), 'utf8');
-    const block = constants.match(/export const AI_TITLE_REFRESH_SYSTEM_PROMPT = \[([\s\S]*?)\]\.join/);
-    assert.ok(block, '找到刷新版标题系统提示词');
-    assert.match(block[1], /LANGUAGE RULE \(highest priority\)/);
-    assert.doesNotMatch(block[1], /such as "Greeting"/);
-    assert.match(block[1], /If currentTitle is not in the primary language of the messages, replace it/);
+    const prompt = AI_TITLE_REFRESH_SYSTEM_PROMPT;
+    assert.match(prompt, /LANGUAGE RULE \(highest priority\)/);
+    assert.doesNotMatch(prompt, /such as "Greeting"/);
+    assert.match(prompt, /If currentTitle is not in the primary language of the messages, replace it/);
+    assert.match(prompt, /return it exactly unchanged/);
 });
 
 test('提示词正文：显式重新生成版要求与旧标题不同（不复用「原样返回」锚定）', () => {
@@ -88,6 +88,28 @@ test('标题解析：思考元文本黑名单（模型把思考块标题当会�
     }
     // 成对 <tool_call>hinking>...</thinking> 包住的思维链要先剥、再取后面的真标题
     assert.equal(generatedTitle('<think>先想想叫什么</think>收紧审批'), '收紧审批');
+});
+
+test('标题解析：只剥整条成对包裹的引号 / 书名号，不破坏篇名书名号', () => {
+    // 2026-12-27 实测两组镜像事故：旧的首尾字符 strip 把
+    // 《项脊轩志》赏析与可视化 剥成 项脊轩志》赏析与可视化（丢左《、留右》，
+    // session-my4xh3zizxkvh），把 赏析李商隐《锦瑟》 剥成 赏析李商隐《锦瑟
+    // （留左《、丢右》，session-my4xv3f4216hp）。
+    assert.equal(generatedTitle('《项脊轩志》赏析与可视化'), '《项脊轩志》赏析与可视化');
+    assert.equal(generatedTitle('赏析李商隐《锦瑟》'), '赏析李商隐《锦瑟》');
+    assert.equal(generatedTitle('解析《百年孤独》开头'), '解析《百年孤独》开头');
+    // 整条被同一对符号包裹（含多层 / 直弯引号混用）时仍按旧口径剥掉外层
+    for (const [raw, expected] of [
+        ['《项脊轩志》', '项脊轩志'],
+        ['"标题"', '标题'],
+        ['“标题”', '标题'],
+        ['"标题”', '标题'],
+        ['「标题」', '标题'],
+        ['"《项脊轩志》赏析与可视化"', '《项脊轩志》赏析与可视化'],
+        ['“《项脊轩志》赏析与可视化”', '《项脊轩志》赏析与可视化'],
+    ] as [string, string][]) {
+        assert.equal(generatedTitle(raw), expected, '外层包裹应剥除：' + raw);
+    }
 });
 
 test('sendChat 接线：AISendChat 是 5 参绑定，自动标题必须补齐 tools / retryMax', () => {

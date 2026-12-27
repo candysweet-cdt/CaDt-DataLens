@@ -65,8 +65,8 @@ test('生成中手势：Enter 排队 / Ctrl+Enter 插话 / Ctrl+Shift+Enter 抢�
 test('点击发送：Ctrl+点击 = 插话，Ctrl+Shift+点击 = 抢占', () => {
     // Ctrl 分流已收口到 sendComposerMessage（submitFromComposer 与斜杠技能调用共用）
     const send = sliceFunction(composer, 'async function sendComposerMessage(text: any, ev?: any) {');
-    assert.match(send, /if \(ctrl && ev\.shiftKey\) \{\s*preemptComposerMessage\(\{plain: true\}\);/);
-    assert.match(send, /else if \(ctrl\) \{\s*interjectComposerMessage\(\{plain: true\}\);/);
+    assert.match(send, /if \(ctrl && ev\.shiftKey\) \{\s*preemptComposerMessage\(\{plain: true, text\}\);/);
+    assert.match(send, /else if \(ctrl\) \{\s*interjectComposerMessage\(\{plain: true, text\}\);/);
     // 斜杠命令仍从 submitFromComposer 短路进 handleSlashText
     const submit = sliceFunction(composer, 'function submitFromComposer(ev?: any) {');
     assert.match(submit, /handleSlashText\(trimmed\)/);
@@ -79,7 +79,7 @@ test('斜杠技能调用排队走 plain 旁路：/ 开头的待发消息不再�
         assert.match(body, /!\(opts && opts\.plain\) && text\.startsWith\('\/'\)/, fn + ' 缺少 plain 旁路');
     }
     const send = sliceFunction(composer, 'async function sendComposerMessage(text: any, ev?: any) {');
-    assert.match(send, /enqueueComposerMessage\(\{plain: true\}\)/);
+    assert.match(send, /enqueueComposerMessage\(\{plain: true, text\}\)/);
 });
 
 test('interjectComposerMessage：只入队 delivery:steer，不再停当前轮', () => {
@@ -98,13 +98,13 @@ test('停止 / 收尾窗口：steer 降级为排队，避免被 clearSteer 静�
     const interject = sliceBetween(queue, 'function interjectComposerMessage(opts: any) {', 'function preemptComposerMessage(opts: any) {');
     assert.match(interject, /liveSteerableStream\(session\.id\)/);
     assert.match(interject, /当前轮已停止，消息将在收尾后发送/);
-    const row = sliceBetween(queue, 'const interject = document.createElement', 'const remove = document.createElement');
+    const row = sliceBetween(queue, 'const interject = createButton', 'const remove = createButton');
     assert.match(row, /liveSteerableStream\(item\.sessionId\)/);
     assert.match(row, /当前轮正在停止，消息将随后发送/);
     const preempt = sliceBetween(queue, 'function preemptComposerMessage(opts: any) {', 'async function flushMessageQueue');
     assert.match(preempt, /liveSteerableStream\(session\.id\)/);
     // 已停止的流不再重复 stopGeneration（避免叠 1.2s 兜底定时器）
-    assert.ok(preempt.indexOf('if (!liveSteerableStream(session.id))') < preempt.indexOf('stopGeneration()'));
+    assert.ok(preempt.indexOf('if (!liveSteerableStream(session.id))') < preempt.indexOf('stopGeneration(streams.get(session.id))'));
 });
 
 test('视频插话与正常发送同一条协议门禁', () => {
@@ -114,10 +114,12 @@ test('视频插话与正常发送同一条协议门禁', () => {
 });
 
 test('preemptComposerMessage：停轮 + 队首 + 抢占待发标记 + 保留其它 steer', () => {
-    const preempt = sliceFunction(queue, 'function preemptComposerMessage(opts: any) {');
+    const input = sliceFunction(queue, 'function preemptComposerMessage(opts: any) {');
+    assert.match(input, /preemptPayload\(session,\s*payload\)/);
+    const preempt = sliceFunction(queue, 'function preemptPayload(session:any,payload:any) {');
     assert.match(preempt, /model\.enqueueFront\(payload\)/);
     assert.match(preempt, /interjectPending\.add\(session\.id\)/);
-    assert.match(preempt, /stopGeneration\(\)/);
+    assert.match(preempt, /stopGeneration\(streams\.get\(session\.id\)\)/);
     // 抢占前先把其它 steer 降级为 queue，避免被 stopGeneration / finishStream 的
     // clearSteer 连带丢弃（实测：两条插话抢占一条后另一条消失）
     assert.match(preempt, /model\.fallbackSteerToQueue\(session\.id\)/);
@@ -144,7 +146,8 @@ test('wait_agent 档位：全档下发（只读档也等得到插话 / 计时器
     // 不碰工作区、不产生进程；只读档没有 spawn_agent / session_send，「等插话 / 等计时器」
     // 恰是它最真实的等待需求。反向风险由 waitForInbox 的累计空等预算兜底。
     const defs = read('../../src/ai/tools/ai-tool-defs.ts');
-    const universal = sliceBetween(defs, 'const list: ToolDefLike[] = [', '];');
+    // （清单声明成 let：聊天会话在末尾会按 CHAT_TOOL_SURFACE 重新赋值，见 toolsForScope 尾部）
+    const universal = sliceBetween(defs, 'let list: ToolDefLike[] = [', '];');
     assert.match(universal, /AI_TOOL_DEFS\.wait_agent/, 'wait_agent 应在全档清单');
     const spawnBlock = sliceBetween(defs, '// 子代理：写权限档与计划模式可用', '// 页面脚本：');
     assert.doesNotMatch(spawnBlock, /AI_TOOL_DEFS\.wait_agent/, '写权限档块里不应再留它（重复下发）');
@@ -193,14 +196,14 @@ test('takeQueuedItem：计划审批卡「正显示」才拦队列，收起后与
 });
 
 test('队列行提供点击抢占（⚡ 图标，仅当前轮活着时显示）', () => {
-    const row = sliceBetween(queue, 'const interject = document.createElement', 'const remove = document.createElement');
+    const row = sliceBetween(queue, 'const interject = createButton', 'const remove = createButton');
     assert.match(row, /iconSvg\('zap'/);
     assert.match(row, /preemptQueuedItem\(item\)/);
     assert.match(row, /抢占：停止当前回复并立即发送这条消息/);
     const preemptItem = sliceBetween(queue, 'function preemptQueuedItem(item: any) {', 'async function flushMessageQueue');
     assert.match(preemptItem, /model\.setDelivery\(item, 'queue'\)/);
     assert.match(preemptItem, /interjectPending\.add\(sessionId\)/);
-    assert.match(preemptItem, /stopGeneration\(\)/);
+    assert.match(preemptItem, /stopGeneration\(streams\.get\(sessionId\)\)/);
     // 抢占前降级其它 steer 保留，避免被 clearSteer 连带丢弃（bug）
     assert.match(preemptItem, /model\.fallbackSteerToQueue\(sessionId\)/);
     // 同款计划卡收起（队列行抢占走的是 sessionOf 查询，输入区手势走 currentSession）
@@ -243,7 +246,10 @@ test('startRound：第 2 次及以后请求前 drain，且先落盘再组装请�
     assert.match(startRound, /s\.roundNo > 1 && queue\.hasSteer\(s\.sessionId\)/);
     assert.match(startRound, /queue\.drainSteer\(s\.sessionId\)/);
     assert.match(startRound, /steer: true/);
-    assert.ok(startRound.indexOf('queue.drainSteer') < startRound.indexOf('build.messages(session, index'));
+    assert.ok(startRound.indexOf('queue.drainSteer') < startRound.indexOf('dispatchPrepared(s, session'));
+    const dispatch = sliceFunction(roundRunner, 'function dispatchPrepared(');
+    assert.ok(dispatch.indexOf('build.messages(projection, index') >= 0);
+    assert.ok(dispatch.includes("deps.queue.restoreItems(drainedSteer, 'queue')"));
     // drain / 回滚后队列行要重绘（否则残留幽灵「插话」行）
     assert.match(startRound, /queue\.render\(\)/);
     // 预算超 90% 回滚为排队
@@ -369,25 +375,26 @@ test('formatSteerMessage：文案合同（while you were working / mid-turn）',
     assert.match(queue, /This is a mid-turn message/);
 });
 
-test('上下文弹层「压缩上下文」按钮：生成中改为排队态，只有 oneShot 全局压缩任务禁用', () => {
+test('上下文弹层「压缩上下文」按钮：生成中改为排队态，仅本会话提交时禁用', () => {
     const sync = sliceFunction(turn, 'function syncCtxCompactButton(): void {');
-    // 生成中不再禁用（登记排队、轮末执行）；oneShot 是全局单例仍全局拦
+    // 其他会话占槽时仍可排队，本会话可单独取消摘要
     assert.match(sync, /const viewing = currentSession\(\);/);
-    assert.match(sync, /const oneShot = !!compactRun\(\);/);
+    assert.match(sync, /const oneShot = compactOf\(viewing\?\.id\);/);
     assert.doesNotMatch(sync, /anyStreaming\(\)/);
-    assert.match(sync, /el\.ctxPopCompact\.disabled = oneShot/);
+    assert.match(sync, /el\.ctxPopCompact\.disabled = !!oneShot\?\.committing/);
     assert.match(sync, /queuedCompactOf\(viewing\)/);
-    assert.match(sync, /'已有压缩任务在进行中'/);
+    assert.match(sync, /'取消本次压缩'/);
     assert.match(sync, /'已排队 · 点击取消'/);
     assert.match(sync, /is-queued/);
     assert.doesNotMatch(sync, /'请先停止当前生成，再压缩上下文'/, '生成中不再报「先停止」');
     // 手动压缩统一入口：已排队再点 = 取消；生成中登记；空闲立即执行（都经 insight 域的单一槽位）
     const smart = sliceFunction(turn, 'function requestCompactSmart(');
-    assert.match(smart, /if \(queuedCompactOf\(session\)\)/);
+    assert.match(smart, /if \(queuedCompactOf\(session\) && opts\?\.toggle !== false\)/);
     assert.match(smart, /cancelManualCompact\(session\)/);
     assert.match(smart, /queueManualCompact\(options, session\)/);
-    assert.match(smart, /if \(streamOf\(session\.id\)\)/);
-    assert.match(smart, /startCompact\(startOptions\)/);
+    assert.doesNotMatch(smart, /startCompact\(/);
+    const register = sliceFunction(turn, 'function queueManualCompact(');
+    assert.match(register, /queueCompact\(session,[\s\S]*result\.ok && runPendingCompact\(session\)/);
     // 流开始/结束（setStreamingUI）与弹层打开（paintCtxPop）两处都要同步，覆盖弹层开着时别的会话起轮
     const streaming = sliceFunction(turn, 'function setStreamingUI(): void {');
     assert.match(streaming, /syncCtxCompactButton\(\)/);
@@ -397,7 +404,7 @@ test('上下文弹层「压缩上下文」按钮：生成中改为排队态，�
     // S7 起函数体在 ai/session/ai-compact-flow.ts——断言跟着走，不合并源。
     const compact = sliceFunction(compactFlow, 'function startCompact(options?: any): boolean {');
     assert.match(compact, /const session = \(options && options\.session\) \|\| (?:deps\.)?sessions\.current\(\);/);
-    assert.match(compact, /if \(session && (?:deps\.)?streams\.get\(session\.id\)\)/);
+    assert.match(compact, /if \(session && !boundary && (?:deps\.)?streams\.get\(session\.id\)\)/);
     assert.doesNotMatch(compact, /if \(anyStreaming\(\)\)/);
     assert.match(compact, /if \(compactRun\(\)\)/);
     // 视觉：禁用态压暗（.dlg-btn:disabled 只改 cursor，看不出来）；排队态另有强调色

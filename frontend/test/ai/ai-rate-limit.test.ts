@@ -37,7 +37,7 @@ test('Go 侧 Config 接收 rpmLimit，并在发请求前取名额', () => {
     const types = readGo('types.go');
     assert.match(types, /RPMLimit int `json:"rpmLimit,omitempty"`/, 'Config 缺 RPMLimit 字段');
     const http = readGo('http.go');
-    assert.match(http, /acquireSlot\(ctx, cfg, id, emit, touch\)/, '请求主循环未接入限流');
+    assert.match(http, /acquireSlot\(ctx, cfg, id, emit, touch(?:, queueBudget)?\)/, '请求主循环未接入限流');
     assert.match(http, /aiRateLimiter\.freezeUntil\(rateKey\(cfg\), time\.Now\(\)\.Add\(delay\)\)/, '429 未回灌冻结窗口');
     const limiter = readGo('ratelimit.go');
     assert.match(limiter, /EventQueue, QueuePayload/, '排队未通知前端（会表现为纯空转）');

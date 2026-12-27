@@ -262,7 +262,7 @@ export type AITakeoverDeps = {
     setApprovalTakeoverKey: (key: string) => void;
     setDismissedPlanApproval: (key: string) => void;
     /** 切权限档（计划批准后回落到写档）。 */
-    setScope: (scope: string) => void;
+    setScope: (scope: string, session?: any) => void;
     /** 会话 id → 在跑的流（null = 空闲）；只喂忙探针。 */
     streamOf: (sessionId: unknown) => unknown;
     systemTakeoverHost: AISystemTakeoverHostRef;
@@ -976,8 +976,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             finish: (approved) => decideApproval(toolMessage, approved),
             // 与 submit_plan 的「继续规划」同义：不是拒绝，而是把计划退回给母会话修订。
             continue: () => {
-                const entry = pendingApprovals && pendingApprovals.get(toolMessage.toolCallId);
-                if (entry && entry.approval) entry.approval.continue = true;
+                if (entry.approval) entry.approval.continue = true;
                 decideApproval(toolMessage, false);
             },
         });
@@ -1021,7 +1020,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         if (!entry.deadline) return;
         const tick = () => {
             const live = systemTakeoverHost.get(entry.key);
-            if (!live) {
+            if (!live || node.isConnected === false && !node.parentElement) {
                 stopSystemCountdown(entry.key);
                 return;
             }
@@ -1314,7 +1313,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             permission.className = 'dlg-btn';
             permission.textContent = '切换到每次询问';
             permission.addEventListener('click', () => {
-                setScope('edit');
+                setScope('edit', session);
                 updateComposerTakeover(true);
                 ctx.ui.renderMessageQueue();
             });
@@ -1364,7 +1363,9 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         const asyncAsk = (systemEntry || ask || env || approvalEntry || planActive) ? null
             : (typeof currentOpenAsyncAskEntry === 'function' ? currentOpenAsyncAskEntry(sessionId) : null);
         if (!systemEntry) {
-            for (const key of [...systemCountdownTimers.keys()]) stopSystemCountdown(key);
+            for (const [key, item] of systemCountdownTimers) {
+                if (item.node.isConnected === false || host.contains?.(item.node)) stopSystemCountdown(key);
+            }
         }
         let key = '';
         if (systemEntry) key = 'system:' + systemEntry.key;

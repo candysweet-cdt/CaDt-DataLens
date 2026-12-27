@@ -5,8 +5,8 @@
 // 这个模块不碰 DOM、不改会话对象——所有副作用都经注入的函数出口。
 //
 // 阶梯（被拦次数 = `hit.blockedCount`，探测不计）：
-//   1  → 投一次 urgent 应用消息（完整指引），失败态另发一条桌面通知
-//   2  → 不再投（只更新 tool 文本里的次数）——治「每圈一条通知」把上下文推向溢出
+//   1  → 工具结果给出恢复指引，失败态另发桌面通知
+//   2  → 工具结果提示下一次将弹接管卡
 //   3+ → 弹接管卡（停止本轮 / 继续观察），并 await 它
 //
 // 三条结局口径不同（作者定）：
@@ -15,14 +15,12 @@
 //   · 「继续观察」        → 关卡 + 被拦计数归零，**没有定时器**，再攒 3 次才重弹
 //
 // 卡的时序跟 `config.askTimeout` 走：>0 显示「N s后自动停止本轮」并起 timer；
-// =0 时既不传 meta 也不传 timeoutSec（无底注、无 timer）——工具调用本身就是阻塞点，
-// 「一直等」在这里成立（本轮真的停在这张卡上）。
+// =0（普通提问不限时）不能放大成异常循环无限等待：异常保护固定落 120 秒兜底。
 import {
     toolFailureGiveupText,
     toolFailureScope,
     toolFailureToastText,
     toolFailureToolResultText,
-    toolRepeatResultNotice,
     toolRepeatResultText,
 } from './ai-tool-failure-guard.ts';
 
@@ -44,15 +42,13 @@ export type ToolLoopCardDeps = {
     stopStream: (sessionId: string) => void;
     /** 工具熔断 guard 的「继续观察」归零入口。 */
     resetBlocked: (sessionId: string) => void;
-    /** 应用消息投递（子代理隔离在 handleBlocked 里先判掉；缺省则只回 tool 文本）。 */
-    deliverNotice: (session: any, notice: Dict) => void;
 };
 
 export type ToolLoopCardHost = {
     /** 拦截命中后的收尾：按 blockedCount 分级；第 3 次起 await 卡。 */
     handleBlocked: (name: any, args: any, sessionId: any, ctx: any, hit: Dict) => Promise<void>;
-    /** 拦下时回给模型的极简 tool 文本（第 3 次起补一句「请结束本轮」）。 */
-    blockText: (hit: Dict) => string;
+    /** 在工具结果中给出恢复指引，不向会话追加用户消息。 */
+    blockText: (hit: Dict, name?: string, args?: unknown) => string;
 };
 
 export function createToolLoopCardHost(deps: ToolLoopCardDeps): ToolLoopCardHost {
@@ -78,7 +74,9 @@ export function createToolLoopCardHost(deps: ToolLoopCardDeps): ToolLoopCardHost
         const key = 'toolloop:' + String(session && session.id);
         const live = cards.get(key);
         if (live) return live;
-        const timeoutSec = Math.max(0, Number(deps.askTimeout()) || 0);
+        const asked = Math.max(0, Number(deps.askTimeout()) || 0);
+        // 异常循环保护不能因为「提问不限时」而无限挂起：与思考循环同口径落 120 秒兜底。
+        const timeoutSec = asked > 0 ? asked : 120;
         let done: Promise<TakeoverOutcome>;
         try {
             done = deps.takeover.request({
@@ -164,48 +162,36 @@ export function createToolLoopCardHost(deps: ToolLoopCardDeps): ToolLoopCardHost
     }
 
     async function handleBlocked(name: any, args: any, sessionId: any, ctx: any, hit: Dict): Promise<void> {
-        // 子代理不投主会话信箱、也不弹卡（没人会答，超时等于白等），只回极简 tool 结果。
+        // 子代理不投主会话信箱、也不弹卡（没人会答，超时等于白等），只回tool 结果。
         const stream = ctx && ctx.stream;
         // 轮已停 / 已收尾（并批里另一个工具刚把轮停掉，或用户按了停止）：不再挂卡——
         // 挂上去也会超时，而超时分支的 stopStream 会打到已结束的轮上（重复 AIStop / 取消提问）。
         if (stream && (stream.stopped || stream.finished)) return;
         if (!sessionId || Number(ctx && ctx.agentDepth) > 0) return;
-        const session = ctx && ctx.session;
-        if (hit.blockedCount <= 1) {
-            if (hit.kind === 'failure') {
-                deps.deliverNotice(session, {
-                    kind: 'tool-failure',
-                    label: '工具熔断 · ' + name,
-                    content: toolFailureGiveupText(name, args, {count: hit.count, sig: hit.lastSig || ''} as any),
-                    urgent: true,
+        if (hit.blockedCount <= 1 && hit.kind === 'failure') {
+            try {
+                deps.notifyDesktop({
+                    kind: 'error',
+                    title: '工具熔断 · ' + name,
+                    body: toolFailureToastText(name, args, {count: hit.count} as any),
+                    sessionId,
                 });
-                try {
-                    deps.notifyDesktop({
-                        kind: 'error',
-                        title: '工具熔断 · ' + name,
-                        body: toolFailureToastText(name, args, {count: hit.count} as any),
-                        sessionId,
-                    });
-                } catch {
-                    // 熔断 toast 是尽力而为：投递失败不影响拦截本身
-                }
-            } else {
-                deps.deliverNotice(session, toolRepeatResultNotice(name, hit.count, hit.failed));
+            } catch {
+                // 熔断 toast 是尽力而为：投递失败不影响拦截本身
             }
         }
-        if (hit.blockedCount >= 3) await awaitCard(session, name, args, hit);
+        if (hit.blockedCount >= 3) await awaitCard(ctx.session, name, args, hit);
     }
 
-    function blockText(hit: Dict): string {
+    function blockText(hit: Dict, name?: string, args?: unknown): string {
         const base = hit.kind === 'failure'
-            ? toolFailureToolResultText()
-            : toolRepeatResultText(hit.kind, hit.count);
+            ? (name ? toolFailureGiveupText(name, args, {count: hit.count, sig: hit.lastSig || ''}) : toolFailureToolResultText())
+            : toolRepeatResultText(hit.kind, hit.count, name, hit.failed);
         if (hit.blockedCount >= 3) {
             return base + '（这是第 ' + hit.blockedCount + ' 次被拦截：本轮已无法通过该调用取得新信息，请结束本轮并向用户说明卡点。）';
         }
         if (hit.blockedCount === 2) {
-            // 第 2 次被拦没有再投应用消息，必须在这里补一句，否则模型只看到「结果相同」的次数，
-            // 不知道已经逼近弹卡（§2.12 阶梯：1 通知 / 2 静默 / 3 弹卡）。
+            // 第 2 次拦截预告人工接管，仍由执行层决定是否弹卡。
             return base + '（第 2 次被拦截：再用相同参数调用 1 次将弹出确认卡。）';
         }
         return base;

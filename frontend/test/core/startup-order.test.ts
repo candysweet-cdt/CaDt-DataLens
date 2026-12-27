@@ -11,6 +11,20 @@ const settingsUi = readFileSync(join(frontend, 'src', 'settings', 'settings-ui.t
 const bridgeUi = readFileSync(join(frontend, 'src', 'bridge', 'bridge-ui.ts'), 'utf8');
 const vite = readFileSync(join(frontend, 'vite.config.js'), 'utf8');
 
+test('设置窗只预加载主模块及静态依赖，保留动态分支懒加载', async () => {
+    const {loadConfigFromFile} = await import('vite');
+    const loaded = await loadConfigFromFile({command:'build', mode:'production'}, join(frontend, 'vite.config.js'));
+    const plugin = loaded?.config.plugins?.find((p: any) => p.name === 'cadt-preload-settings') as any;
+    const bundle = {
+        'entry.js': {type:'chunk', modules:{'/src/main.ts':{}}, fileName:'entry.js', imports:['shared.js'], dynamicImports:['lazy.js']},
+        'shared.js': {type:'chunk', modules:{}},
+        'lazy.js': {type:'chunk', modules:{}},
+    };
+    const tags = plugin.transformIndexHtml('', {path:'/settings.html', bundle});
+    assert.deepEqual(tags.map((tag: any) => tag.attrs.href), ['/entry.js', '/shared.js']);
+    assert.equal(plugin.transformIndexHtml('other', {path:'/memo.html', bundle}), 'other');
+});
+
 test('打开方式同步走显式 setter，不赋值给 const 快照', () => {
     assert.ok(settingsUi.includes('function setSyncedOpenMode(value: string | null)'));
     assert.ok(settingsUi.includes('setSyncedOpenMode, setTheme'));

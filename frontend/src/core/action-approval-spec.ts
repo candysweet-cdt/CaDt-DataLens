@@ -225,6 +225,23 @@ export const ACTION_APPROVAL_SPECS = {
         remember: 'none',
         passThrough: [],
     },
+    // —— 聊天会话开启工作工具（work_tools）：只在完全权限档弹——其余档位每个动作仍逐个审批，
+    // 切入口本身不弹；完全权限档进入后改文件、跑命令都不再确认，所以在入口确认一次 ——
+    enable_work_tools: {
+        action: 'enable_work_tools',
+        risk: 'high',
+        title: () => 'AI 请求在本会话开启工作工具',
+        target: (v: any) => (v.sessionTitle || '本会话') + '（仅本会话生效，随时可收回）',
+        oldValue: () => '聊天工具：读材料、联网、生图、保存回答',
+        newValue: () => '工作工具：修改与删除文件、运行命令、子代理、MCP 与插件工具',
+        warnings: () => [
+            '当前是完全权限档：开启后 AI 改文件、跑命令都不再逐次确认',
+            '只影响这一条会话；让 AI「收回工作工具」即可回到纯聊天',
+        ],
+        source: (v: any) => (v.reason ? 'AI 申请理由：' + v.reason : 'AI 主动申请（未说明理由）'),
+        remember: 'none',
+        passThrough: [],
+    },
     browser_background_access: {
         action: 'browser_background_access',
         risk: 'high',
@@ -281,9 +298,12 @@ export const ACTION_APPROVAL_SPECS = {
         action: 'agent-preset-grant',
         risk: 'high',
         title: () => 'AI 请求授予子代理 preset 写入能力',
-        target: (v: any) => 'preset「' + v.presetName + '」（插件 ' + v.owner + '）',
+        target: (v: any) => v.once ? '内置角色「' + v.presetName + '」' : 'preset「' + v.presetName + '」（插件 ' + v.owner + '）',
         newValue: (v: any) => '工作区写入：' + v.rootsText,
-        warnings: (v: any) => [
+        warnings: (v: any) => v.once ? [
+            '仅授权本次子代理及其续跑，范围内文件修改不再逐次审批。拒绝后仅作只读调查。',
+            v.presetId === 'host.editor' ? '禁止执行命令' : '允许在工作区沙箱内执行命令',
+        ] : [
             '该 preset 的子代理可以直接修改授权范围内的文件（不再逐次审批）',
             '可写范围由插件声明：' + v.rootsText,
             '拒绝后本次子代理按只读运行；确认按 插件 + preset + 工作区 记住一次，preset 声明改动后需重新确认',

@@ -258,3 +258,12 @@ test('release verification uses the actual receiving model window, not the helpe
     assert.equal(releasesContext(p, summary, receiving), false);
 });
 
+
+test('空占位不改变切点且允许最后一组超过软预算', () => {
+    const messages = [user('goal')];
+    for (let i = 0; i < 4; i++) messages.push(call(String(i)), result(String(i), 'x'.repeat(29500)));
+    const before = planCompactCutoff(messages, 4480, estimateMessageTokens);
+    const pending = {...assistant(''), status:'streaming'};
+    assert.equal(before.cutoff, 7);
+    assert.deepEqual(planCompactCutoff([...messages, pending], 4480, estimateMessageTokens), before);
+});

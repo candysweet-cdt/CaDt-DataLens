@@ -20,6 +20,11 @@ import {stripTypes} from '../_helpers/source-normalize.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const panel = stripTypes(readFileSync(here + '../../src/ai/ai-panel.ts', 'utf8'));
+test('工作树启动清理读取会话根前，数据根预热缓存已初始化', () => {
+    const cache = panel.indexOf('const dataRootWarmInFlight');
+    const prune = panel.indexOf('worktreeMod.pruneStartup()');
+    assert.ok(cache >= 0 && cache < prune);
+});
 // 与 `wc -l` 同口径：末尾换行不算一行（split 会多出一个空元素）
 const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 

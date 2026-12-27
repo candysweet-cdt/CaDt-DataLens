@@ -103,43 +103,60 @@ export function createAIComposerExpandDomain(deps: ComposerExpandFactoryDeps) {
     });
 
     // 面板 bridge* 方法的薄转发表（主文件只展开这一行，不逐个写转发）
+    // 展开页始终按目标 ID 取输入实例；卸载后旧实例立即失效。
+    const main = {bridge, clipboard:deps.clipboard};
+    const mounted = new Map<string, typeof main>();
+    const target = (id:string) => mounted.get(id) || main;
+    function registerComposer(id:string, source:ComposerExpandFactoryDeps) {
+        const instance = createAIComposerExpandDomain(source);
+        const entry = {bridge:instance.bridge, clipboard:source.clipboard};
+        mounted.set(id,entry);
+        notifyHosts(id);
+        return () => {
+            instance.dispose();
+            if (mounted.get(id) === entry) mounted.delete(id);
+            notifyHosts(id);
+        };
+    }
     const bridgeMethods = {
-        bridgeComposerExpandState: (id: string) => bridge.state(id),
-        bridgeComposerExpandRead: (id: string) => bridge.readText(id),
-        bridgeComposerExpandWrite: (id: string, text: string) => bridge.writeText(id, text),
-        bridgeComposerExpandAttachments: (id: string) => bridge.attachmentsOf(id),
-        bridgeComposerExpandRenderAttachments: (id: string, container: HTMLElement) => bridge.renderAttachmentsInto(id, container),
-        bridgeComposerExpandAttachFromDataTransfer: (id: string, data: unknown) => bridge.attachFromDataTransfer(id, data),
-        bridgeComposerExpandAttachClipboard: (id: string) => bridge.attachFromClipboard(id),
+        bridgeComposerExpandState: (id: string) => target(id).bridge.state(id),
+        bridgeComposerExpandRead: (id: string) => target(id).bridge.readText(id),
+        bridgeComposerExpandWrite: (id: string, text: string) => target(id).bridge.writeText(id, text),
+        bridgeComposerExpandAttachments: (id: string) => target(id).bridge.attachmentsOf(id),
+        bridgeComposerExpandRenderAttachments: (id: string, container: HTMLElement) => target(id).bridge.renderAttachmentsInto(id, container),
+        bridgeComposerExpandAttachFromDataTransfer: (id: string, data: unknown) => target(id).bridge.attachFromDataTransfer(id, data),
+        bridgeComposerExpandAttachClipboard: (id: string) => target(id).bridge.attachFromClipboard(id),
         bridgeComposerExpandEditMenu: (id: string, e: MouseEvent, input: HTMLTextAreaElement) => {
-            const isCurrent = () => bridge.state(id).ok && input.isConnected && !input.disabled;
-            if (isCurrent()) deps.clipboard.menu(e, input, isCurrent);
+            const isCurrent = () => target(id).bridge.state(id).ok && input.isConnected && !input.disabled;
+            if (isCurrent()) target(id).clipboard.menu(e, input, isCurrent);
         },
         bridgeComposerExpandPasteText: (id: string, text: string, input: HTMLTextAreaElement) => {
-            const isCurrent = () => bridge.state(id).ok;
-            return isCurrent() ? deps.clipboard.text(text, input, isCurrent) : Promise.resolve(false);
+            const isCurrent = () => target(id).bridge.state(id).ok;
+            return isCurrent() ? target(id).clipboard.text(text, input, isCurrent) : Promise.resolve(false);
         },
-        bridgeComposerExpandAddAttachment: (id: string, item: unknown) => bridge.addAttachment(id, item),
-        bridgeComposerExpandRemoveAttachment: (id: string, attId: unknown) => bridge.removeAttachment(id, attId),
-        bridgeComposerExpandPickFiles: (id: string) => bridge.pickFiles(id),
-        bridgeComposerExpandOpenAttachment: (id: string, item: unknown) => bridge.openAttachment(id, item),
-        bridgeComposerExpandOpenImage: (id: string, item: unknown) => bridge.openImage(id, item),
-        bridgeComposerExpandOpenQuote: (id: string, item: unknown) => bridge.openQuote(id, item),
-        bridgeComposerExpandRegisterOpen: (id: string) => bridge.registerOpen(id),
-        bridgeComposerExpandUnregisterOpen: (id: string) => bridge.unregisterOpen(id),
+        bridgeComposerExpandAddAttachment: (id: string, item: unknown) => target(id).bridge.addAttachment(id, item),
+        bridgeComposerExpandRemoveAttachment: (id: string, attId: unknown) => target(id).bridge.removeAttachment(id, attId),
+        bridgeComposerExpandPickFiles: (id: string) => target(id).bridge.pickFiles(id),
+        bridgeComposerExpandOpenAttachment: (id: string, item: unknown) => target(id).bridge.openAttachment(id, item),
+        bridgeComposerExpandOpenImage: (id: string, item: unknown) => target(id).bridge.openImage(id, item),
+        bridgeComposerExpandOpenQuote: (id: string, item: unknown) => target(id).bridge.openQuote(id, item),
+        bridgeComposerExpandRegisterOpen: (id: string) => target(id).bridge.registerOpen(id),
+        bridgeComposerExpandUnregisterOpen: (id: string) => target(id).bridge.unregisterOpen(id),
         bridgeComposerExpandHostRegister: (id: string, host: ExpandHost) => registerHost(id, host),
         bridgeComposerExpandHostUnregister: (id: string, host: ExpandHost) => unregisterHost(id, host),
     };
 
     return {
         bridge,
-        bridgeMethods,
+        bridgeMethods, registerComposer,
         registerHost,
         unregisterHost,
         notifyHosts,
         dispose: () => {
             disposed = true;
             hosts.clear();
+            for (const entry of mounted.values()) entry.bridge.dispose();
+            mounted.clear();
             bridge.dispose();
         },
     };

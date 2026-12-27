@@ -19,6 +19,23 @@ const settingsFactorySrc = readFileSync(fileURLToPath(new URL('../../src/ai/comp
 const panelSrc = stripTypes(readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.ts', import.meta.url)), 'utf8'))
     + '\n' + settingsFactorySrc;
 
+test('定时任务权限变化只提醒用户，实际任务仍投递', () => {
+    const start = scheduleSrc.indexOf("if (effectiveScope === 'full'");
+    assert.ok(start >= 0);
+    const warning = scheduleSrc.slice(start, scheduleSrc.indexOf('if (session.archivedAt)', start));
+    assert.match(warning, /flash\(detail, true\)/);
+    assert.doesNotMatch(warning, /deliverAgentNotice/);
+    assert.match(scheduleSrc.slice(start), /deliverAgentNotice\(session, \{\s*kind: 'schedule'/);
+});
+
+test('仅空闲正常退出的终端跳过唤醒，活动会话和异常退出继续通知', () => {
+    const start = panelSrc.indexOf('notifyAITerminalExit:');
+    assert.ok(start > 0);
+    const body = panelSrc.slice(start, panelSrc.indexOf('refreshDockFill,', start));
+    assert.match(body, /if \(\(code === 0 \|\| code === '0'\) && !streamOf\(sessionId\)\) return;/);
+    assert.match(body, /deliverAgentNotice\(session, buildTerminalExitNotice/);
+});
+
 test('定时胶囊必须在工厂时绑 click → ctx.togglePop（与计时胶囊同款）', () => {
     assert.ok(scheduleSrc.includes("ctx.togglePop(schedChip)"),
         'ai-schedule.js 必须给头部胶囊绑 click → ctx.togglePop，否则点击永远无反应');

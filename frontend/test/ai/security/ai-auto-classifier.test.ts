@@ -309,3 +309,91 @@ test('代号失效：旧代不能进入缓存或触发学习，代号不出现�
     assert.equal((await second).allow, true);
     assert.equal(calls.learned.length, 1);
 });
+
+// ---------- v2 能力投影下的强制关思考（批次 C 补漏） ----------
+
+test('v2 可关投影：分类器走 catalogOffRequested 关闭编码，不带非法 reasoning_effort', async () => {
+    const base = {
+        provider: 'openai',
+        model: 'deepseek-v4.1-flash',
+        catalogControl: {
+            version: 2, revision: 5, protocol: 'openai', model: 'deepseek-v4.1-flash',
+            effort: 'supported', levels: ['low', 'high', 'max'], off: 'thinking.disabled',
+        },
+        catalogOffRequested: false,
+        thinking: true,
+        reasoningEffort: 'max',
+    };
+    const {deps, calls} = makeDeps({configForProfile: () => base});
+    const mod = createAIAutoClassifier(deps);
+    const p = mod.classify(session, 'git status', 'D:/ws');
+    assert.equal(calls.sent.length, 1);
+    const cfg = calls.sent[0].cfg;
+    assert.equal(cfg.model, 'deepseek-v4.1-flash');
+    assert.equal(cfg.maxTokens, 512);
+    assert.equal(cfg.temperature, 0);
+    assert.equal(cfg.thinking, false);
+    assert.equal(cfg.reasoningEffort, '', '不再发 thinking=false 期望 Go 推断关闭，也不发非法 none');
+    assert.equal(cfg.catalogOffRequested, true);
+    assert.deepEqual(cfg.catalogControl, base.catalogControl);
+    assert.equal(base.thinking, true, '不原地改来源配置');
+    assert.equal(base.reasoningEffort, 'max');
+    assert.equal(base.catalogOffRequested, false);
+    mod.handleStreamEvent('ai-error', {id: calls.sent[0].id});
+    await p;
+});
+
+test('v2 不可关投影：有已知档位取最低档；无档位 / 未知则不发思考字段', async () => {
+    const lowestBase = {
+        provider: 'openai',
+        model: 'glm-5.3',
+        catalogControl: {
+            version: 2, revision: 4, protocol: 'openai', model: 'glm-5.3',
+            effort: 'supported', levels: ['low', 'high', 'max'], off: 'forbidden',
+        },
+        thinking: false,
+        reasoningEffort: '',
+    };
+    const lowest = makeDeps({configForProfile: () => lowestBase});
+    const modLow = createAIAutoClassifier(lowest.deps);
+    const p1 = modLow.classify(session, 'ls', 'D:/ws');
+    const lowCfg = lowest.calls.sent[0].cfg;
+    assert.equal(lowCfg.thinking, true);
+    assert.equal(lowCfg.reasoningEffort, 'low');
+    assert.equal(lowCfg.catalogOffRequested, false);
+    modLow.handleStreamEvent('ai-error', {id: lowest.calls.sent[0].id});
+    await p1;
+
+    const unknownBase = {
+        provider: 'openai',
+        model: 'private-model',
+        catalogControl: {version: 2, revision: 4, protocol: 'openai', model: 'private-model', effort: 'unknown'},
+        catalogOffRequested: true,
+        thinking: true,
+        reasoningEffort: 'none',
+    };
+    const unknown = makeDeps({configForProfile: () => unknownBase});
+    const modUnknown = createAIAutoClassifier(unknown.deps);
+    const p2 = modUnknown.classify(session, 'ls', 'D:/ws');
+    const unknownCfg = unknown.calls.sent[0].cfg;
+    assert.equal(unknownCfg.thinking, false);
+    assert.equal(unknownCfg.reasoningEffort, '');
+    assert.equal(unknownCfg.catalogOffRequested, false);
+    modUnknown.handleStreamEvent('ai-error', {id: unknown.calls.sent[0].id});
+    await p2;
+});
+
+test('v1 回归：无 catalogControl 时分类器仍写 thinking=false + reasoningEffort 空串，不引入意图位', async () => {
+    const base = {provider: 'openai', model: 'legacy-model', thinking: true, reasoningEffort: 'high'};
+    const {deps, calls} = makeDeps({configForProfile: () => base});
+    const mod = createAIAutoClassifier(deps);
+    const p = mod.classify(session, 'ls', 'D:/ws');
+    const cfg = calls.sent[0].cfg;
+    assert.equal(cfg.thinking, false);
+    assert.equal(cfg.reasoningEffort, '');
+    assert.equal(cfg.catalogOffRequested, undefined, 'v1 不引入新字段');
+    assert.equal(base.thinking, true, '不原地改来源配置');
+    assert.equal(base.reasoningEffort, 'high');
+    mod.handleStreamEvent('ai-error', {id: calls.sent[0].id});
+    await p;
+});

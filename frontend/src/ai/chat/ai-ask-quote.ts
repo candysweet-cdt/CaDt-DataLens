@@ -75,9 +75,15 @@ export function askQuoteTail(ask: any): AskQuoteTail {
         };
     }
     if (state === 'timeout_abort') return {prefix: '', value: '已超时 · 已停止本轮', tone: 'warn'};
-    // 非阻塞提问的结局用语不同：「不回答」是用户拒答，cancelled 是模型自己撤回的。
+    // 非阻塞提问的结局用语不同：「不回答」是用户拒答，cancelled 是模型自己撤回的
+    // （用户从「待处理」弹层关掉的记 source=user，显示为已关闭）。
     if (state === 'skipped') return {prefix: '', value: ask && ask.async === true ? '已拒答' : '已跳过', tone: 'state'};
-    if (state === 'cancelled') return {prefix: '', value: ask && ask.async === true ? '已撤回' : '已取消', tone: 'state'};
+    if (state === 'cancelled') {
+        const value = ask && ask.async === true
+            ? (ask.source === 'user' ? '已关闭' : '已撤回')
+            : '已取消';
+        return {prefix: '', value, tone: 'state'};
+    }
     if (state === 'expired') return {prefix: '', value: '已过期', tone: 'state'};
     return {prefix: '', value: '', tone: 'state'};
 }

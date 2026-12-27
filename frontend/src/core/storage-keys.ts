@@ -73,10 +73,13 @@ export const BROWSER_TABS_OWNER_KEY = 'cadt.browser-tabs.owner';
 export const NAMED_TAB_SESSIONS_KEY = 'cadt.tab-sessions.v1';
 // 「关闭工作区」隐藏集合（会话列表层语义）：全局、跨重启保持、跨窗口同步。
 export const HIDDEN_WORKSPACES_KEY = 'cadt.hiddenWorkspaces.v1';
-// 会话列表工作区分组排序方式（'name' 按名称 / 'recent' 按最近活动）：分区头排序图标切换，跨重启保持。
-// 独立分区键；多窗口同时折叠不同分区不会覆盖彼此。
+// 会话列表工作区分组排序方式（'name' 按名称 / 'recent' 按最近活动 / 'custom' 自定义顺序）：
+// 分区头排序图标切换，跨重启保持。独立分区键；多窗口同时折叠不同分区不会覆盖彼此。
 export const SESSION_SECTION_FOLD_PREFIX = 'cadt.sessionSectionFold.v1:';
 export const SESSION_WORKSPACE_SORT_KEY = 'cadt.sessionWorkspaceSort.v1';
+// 自定义顺序表（排序方式为 'custom' 时生效）：工作区归一 key 的序列，按住组头拖动时整表覆盖。
+// 只存当时可见的工作区；不在表里的（新打开的）排在表内工作区之后，见 compareWorkspaceGroups。
+export const SESSION_WORKSPACE_ORDER_KEY = 'cadt.sessionWorkspaceOrder.v1';
 // 状态栏消息中心的历史列表。
 export const MESSAGE_CENTER_KEY = 'datalens-message-center';
 // 最近打开的文件（欢迎页 / 菜单入口）。
@@ -179,3 +182,5 @@ export const FIND_HISTORY_KEY = 'cadt.find.history.v1';
 // 数据脱敏导出（editor-csv-view.js / mask-export.js）：上次每列的规则选择，
 // 值按「扩展名 + 列名序列摘要」分档记忆（方案 §3.2 / §6，不同文件结构不互相污染）。
 export const MASK_RULES_KEY = 'cadt.mask.rules.v1';
+// 会话自定义标签的颜色偏好字典（Record<tagName, 0..7>）：仅颜色偏好，标签真源在会话 meta.json
+export const SESSION_TAG_COLORS_KEY = 'cadt.sessionTagColors.v1';

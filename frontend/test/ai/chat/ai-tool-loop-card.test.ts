@@ -34,7 +34,8 @@ function makeHarness(opts: {askTimeout?: number; viewing?: boolean} = {}) {
         markFailed: (s: any) => failed.push(s),
         stopStream: (id) => stopped.push(id),
         resetBlocked: (id) => resets.push(id),
-        deliverNotice: (_s: any, n: any) => notices.push(n),
+        // 保留旧端口作探针，意外恢复投递时会被断言捕获。
+        ...{deliverNotice: (_session: unknown, notice: unknown) => notices.push(notice)},
     });
     const settle = (outcome: Outcome) => {
         const resolve = pending.shift();
@@ -49,21 +50,21 @@ const ctx = {session, stream: {stopped: false, finished: false}};
 const repeatHit = (blockedCount: number) => ({kind: 'repeat-result', count: 4, failed: false, blockedCount});
 const failureHit = (blockedCount: number) => ({kind: 'failure', count: 5, lastSig: '未找到 oldstring', failed: true, blockedCount});
 
-test('第 1 次被拦：投一次应用消息，不弹卡', async () => {
+test('第 1 次被拦：仅通过工具回执反馈，不弹卡', async () => {
     const h = makeHarness();
     await h.host.handleBlocked('read_file', {path: 'a.ts'}, 's1', ctx, repeatHit(1));
     assert.equal(h.requests.length, 0, '第 1 次不该弹卡');
-    assert.equal(h.notices.length, 1);
-    assert.match(h.notices[0].content, /重复调用拦截/);
+    assert.equal(h.notices.length, 0);
+    assert.match(h.host.blockText(repeatHit(1), "read_file", {}), /重复调用拦截/);
     assert.equal(h.toasts.length, 0, '结果型拦截不额外弹桌面通知');
 });
 
-test('第 1 次被拦（失败型）：通知 + 失败文案 + 桌面通知', async () => {
+test('第 1 次被拦（失败型）：失败回执 + 桌面通知', async () => {
     const h = makeHarness();
     await h.host.handleBlocked('edit_file', {path: 'a.ts'}, 's1', ctx, failureHit(1));
     assert.equal(h.requests.length, 0);
-    assert.equal(h.notices.length, 1);
-    assert.match(h.notices[0].content, /强制指令/);
+    assert.equal(h.notices.length, 0);
+    assert.match(h.host.blockText(failureHit(1), 'edit_file', {path: 'a.ts'}), /a\.ts.*未找到 oldstring/);
     assert.equal(h.toasts.length, 1, '失败态给用户一条桌面通知');
     assert.match(h.toasts[0].title, /工具熔断/);
 });
@@ -106,12 +107,12 @@ test('并批两个工具同时命中第 3 次：只发一次 request，两个 aw
     assert.equal(h.stopped.length, 1, 'stopStream 不该被跑两遍');
 });
 
-test('askTimeout = 0：不传 timeoutSec、不传底注（卡一直挂着）', async () => {
+test('askTimeout = 0：仍落 120 秒异常保护兜底（不再无限挂起）', async () => {
     const h = makeHarness({askTimeout: 0});
     const running = h.host.handleBlocked('read_file', {path: 'a.ts'}, 's1', ctx, repeatHit(3));
     const spec = h.requests[0];
-    assert.equal(spec.timeoutSec, undefined);
-    assert.equal(spec.meta, undefined);
+    assert.equal(spec.timeoutSec, 120);
+    assert.match(String(spec.meta), /120 s后自动停止本轮/);
     h.settle({value: 'continue', source: 'user'});
     await running;
 });
@@ -214,7 +215,6 @@ test('接管宿主 request 抛错（key 冲突）：退化为只回文本，不�
         markFailed: () => {},
         stopStream: () => {},
         resetBlocked: () => {},
-        deliverNotice: () => {},
     });
     await host.handleBlocked('read_file', {path: 'a.ts'}, 's1', ctx, repeatHit(3));
     assert.equal(h.requests.length, 0);

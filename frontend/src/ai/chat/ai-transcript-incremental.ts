@@ -10,6 +10,7 @@
 //   ③ 思考卡快照沿用整宿主实现，但恢复发生在同一同步块内，保留节点写回的是它们自己的
 //      当前值，等价于不恢复（D4）。
 //   ④ 任何无法判定的变化都返回 false，由调用方走全量；false 路径一定先清登记（D6/E9）。
+import {readCompactPause} from './ai-compact-pause.ts';
 import {snapshotThinkScrolls, restoreThinkScrolls} from './ai-think-scroll.ts';
 import {
     describeTurn,
@@ -154,7 +155,8 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         ].join('|') : '';
         // 只读不写：turnInFlight 的清除是 appendInterruptedTurnNotice 的副作用，签名不许触发它。
         const notice = !live && session && (session.turnInFlight || session._interruptNotice) ? 1 : 0;
-        return [Number(start) || 0, liveSig, notice].join('#');
+        const paused = !live && session && readCompactPause(session) ? 1 : 0;
+        return [Number(start) || 0, liveSig, notice, paused].join('#');
     }
 
     /** 操作栏敏感状态：忙闲 / 末条助手 / 归档只读。变化时只重刷操作行，不重建轮次。 */

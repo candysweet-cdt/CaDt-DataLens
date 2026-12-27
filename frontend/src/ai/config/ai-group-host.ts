@@ -15,7 +15,7 @@ import {
     createAccountRotation,
 } from './ai-account-groups.ts';
 
-type GroupSession = {id?: string; profileId?: string; modelId?: string; accountGroupId?: string};
+type GroupSession = {id?: string; profileId?: string; modelId?: string; accountGroupId?: string; reasoningOverride?: {profileId: string; modelId: string; level: string}};
 type RotationRequest = ReturnType<typeof import('../core/ai-config-model.ts').configForModel>;
 type RotationStream = {sessionId?: string; accountGroupId?: string; profileCfg?: Partial<RotationRequest> | null};
 
@@ -127,6 +127,7 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
         // 不受其他会话 / 分组默认成员影响（项目符号：成员选择是会话级的）。
         if (session) {
             session.profileId = aiTextOf(next.id);
+            if (session.reasoningOverride) session.reasoningOverride = {...session.reasoningOverride, profileId: session.profileId};
             session.accountGroupId = gid;
             deps.persistSessions();
         }

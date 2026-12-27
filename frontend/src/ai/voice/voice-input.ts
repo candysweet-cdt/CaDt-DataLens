@@ -129,11 +129,13 @@ function createVoiceControls(button: HTMLButtonElement) {
     const wave = document.createElement('canvas');
     const duration = document.createElement('span');
     button.type = 'button';
-    button.className = 'ai-pill';
-    wave.id = 'ai-voice-waveform';
+    button.className = button.id ? 'ai-pill' : 'ai-pill session-voice-input';
+    if (button.id) wave.id = 'ai-voice-waveform';
+    else wave.className = 'session-voice-waveform';
     wave.setAttribute('aria-hidden', 'true');
     duration.className = 'offline-voice-status';
-    duration.id = 'ai-voice-duration';
+    if (button.id) duration.id = 'ai-voice-duration';
+    else duration.classList.add('session-voice-duration');
     duration.dataset.tip = '已录音时长';
     duration.setAttribute('aria-hidden', 'true');
     button.before(copy, settings, duration, wave);
@@ -222,21 +224,70 @@ function renderVoiceControls(controls: ReturnType<typeof createVoiceControls>, a
     duration.classList.toggle('hidden', !recording);
 }
 
+const voiceServices = new WeakMap<Document, BuiltinVoiceDeps>();
+const recordingOwner = new WeakMap<Document,VoiceJob>();
+const retained = new WeakMap<object,string>();
+type HoldTarget = Parameters<typeof bindVoiceHold>[0];
+const holdGroups = new WeakMap<Document,{targets:Set<HoldTarget>; lifetime:AbortController}>();
+
+// 每个窗口只安装一组按住录音监听。抬键、取消始终投给按下时的输入框。
+function registerHold(target:HoldTarget, signal:AbortSignal) {
+    let group = holdGroups.get(document);
+    if (!group) {
+        const targets = new Set<HoldTarget>();
+        const lifetime = new AbortController();
+        group = {targets,lifetime};
+        holdGroups.set(document,group);
+        let candidate:HoldTarget|undefined, owner:HoldTarget|undefined;
+        bindVoiceHold({
+            canStart:()=>{
+                if (candidate && (!targets.has(candidate) || !candidate.canStart())) candidate=undefined;
+                candidate ??= [...targets].find(t=>t.canStart());
+                return !!candidate;
+            },
+            start:()=>{owner=candidate; candidate=undefined; owner?.start();},
+            stop:cancelled=>{candidate=undefined; owner?.stop(cancelled); owner=undefined;},
+        },lifetime.signal);
+    }
+    const activeGroup = group;
+    activeGroup.targets.add(target);
+    signal.addEventListener('abort',()=>{
+        activeGroup.targets.delete(target);
+        if (!activeGroup.targets.size) {
+            activeGroup.lifetime.abort();
+            holdGroups.delete(document);
+        }
+    },{once:true});
+}
+
+export function mountSessionVoice(input:HTMLTextAreaElement, button:HTMLButtonElement, id:string, session:object) {
+    const services = voiceServices.get(input.ownerDocument);
+    if (!services) return;
+    const isOpen = () => input.isConnected && !input.disabled && !!input.closest('.sidechat-pane.active');
+    const panel:VoicePanel = {
+        isOpen, bridgeGetState:()=>({viewingSessionId:id}),
+        bridgeComposerExpandState:key=>({ok:key===id && isOpen()}),
+        bridgeOnSessionSwitch:fn=>services.getPanel()?.bridgeOnSessionSwitch(fn) || (()=>undefined),
+    };
+    return bindBuiltinVoiceInput(input, button, {...services,getPanel:()=>panel},session);
+}
+
 export function mountBuiltinVoiceInput(deps: BuiltinVoiceDeps) {
+    voiceServices.set(document,deps);
     const input = document.querySelector<HTMLTextAreaElement>('#ai-input');
     const mic = document.querySelector<HTMLButtonElement>('#ai-voice-input');
     if (input && mic?.parentElement) return bindBuiltinVoiceInput(input, mic, deps);
 }
 
-function bindBuiltinVoiceInput(input: HTMLTextAreaElement, mic: HTMLButtonElement, deps: BuiltinVoiceDeps) {
-    const panel = input.closest('#ai-panel');
+function bindBuiltinVoiceInput(input: HTMLTextAreaElement, mic: HTMLButtonElement, deps: BuiltinVoiceDeps, session?:object) {
+    const panel = input.closest('#ai-panel, .sidechat-pane');
     const controls = createVoiceControls(mic);
     const {button, copy, settings, dialog} = controls;
     const lifetime = new AbortController();
     const on = {signal: lifetime.signal};
     const consent = voiceConsent();
     let active: VoiceJob | null = null;
-    let pendingText = '';
+    let pendingText = session ? retained.get(session) || '' : '';
     let composing = false;
     let microphoneBlocked = false;
     const showVoiceError = (message: string) => deps.toast(message, 'error');
@@ -245,6 +296,7 @@ function bindBuiltinVoiceInput(input: HTMLTextAreaElement, mic: HTMLButtonElemen
 
     function end(job: VoiceJob | null, message?: string) {
         if (!job || active !== job) return;
+        if (recordingOwner.get(document)===job) recordingOwner.delete(document);
         active = null;
         job.stopMonitoring?.();
         job.controller.abort();
@@ -303,6 +355,8 @@ function bindBuiltinVoiceInput(input: HTMLTextAreaElement, mic: HTMLButtonElemen
             ? {value: input.value, start: input.selectionStart, end: input.selectionEnd, changed: false}
             : null;
         const job: VoiceJob = {anchor, host, sessionId, prefs, hold, controller: new AbortController(), phase: 'preparing'};
+        if (recordingOwner.has(document)) return showVoiceError('另一个会话正在录音或转写');
+        recordingOwner.set(document,job);
         active = job;
         refresh();
         const {signal} = job.controller;
@@ -389,7 +443,7 @@ function bindBuiltinVoiceInput(input: HTMLTextAreaElement, mic: HTMLButtonElemen
         },
         cancel: () => { if (!active) return false; end(active); return true; },
     }, lifetime.signal);
-    bindVoiceHold({
+    registerHold({
         canStart: () => !active && document.activeElement === input && canUseVoice()
             && recordingPreferences().holdToRecord === true,
         start: () => void start(true),
@@ -405,6 +459,10 @@ function bindBuiltinVoiceInput(input: HTMLTextAreaElement, mic: HTMLButtonElemen
     });
     if (panel) visibility.observe(panel, {attributes: true, attributeFilter: ['class']});
     const dispose = () => {
+        if (session) {
+            if (pendingText) retained.set(session,pendingText);
+            else retained.delete(session);
+        }
         end(active);
         lifetime.abort();
         visibility.disconnect();

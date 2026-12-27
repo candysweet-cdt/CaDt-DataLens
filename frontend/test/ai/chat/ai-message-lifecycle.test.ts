@@ -43,7 +43,7 @@ function replaceGlobal(name: string, value: unknown) {
 test('主宿主按当前会话和可见性现取；支线去重、逐个刷新、移除和退出后不再登记', () => {
     const panel = node(), other = node();
     let messages = node(), id = 'A', visible = true, refreshed = 0;
-    const view = createAIMessageHosts({panel, messages: () => messages, current: () => ({id}), visible: () => visible});
+    const view = createAIMessageHosts({panel:{root:panel, messages: () => messages}, current: () => ({id}), visible: () => visible});
     const stale = {body: other, refresh() { throw new Error('unmounted'); }};
     const side = {body: node(), refresh() { refreshed++; }};
     view.registerSideChatHost('A', stale);
@@ -74,7 +74,7 @@ test('主宿主按当前会话和可见性现取；支线去重、逐个刷新�
 
 test('支线只在距底不超过 80px 时吸底，不打断上翻阅读', () => {
     const host = {scrollHeight: 300, scrollTop: 99, clientHeight: 120} as HTMLElement;
-    const view = createAIMessageHosts({panel: node(), current: () => null, messages: () => null, visible: () => false});
+    const view = createAIMessageHosts({panel:{root:node(), messages: () => null}, current: () => null, visible: () => false});
     view.stickHostScroll(host);
     assert.equal(host.scrollTop, 99);
     host.scrollTop++;
@@ -284,4 +284,22 @@ test('只含自动附图的应用注入消息不是手动轮次，不触发重�
     Reflect.deleteProperty(message, 'turnStartedAt');
     view.regenerateLast(null);
     assert.deepEqual(calls.map(c => c[0]), ['busy']);
+});
+
+test('工作侧聊同 ID 快速重挂，旧监听先释放，关闭最后一个宿主后不留监听',async()=>{
+    const events:boolean[]=[];
+    const hosts=createAIMessageHosts({panel:{root:node(),messages:()=>null},current:()=>null,visible:()=>false,
+        watch:async (_id,enabled)=>{events.push(enabled);}});
+    const id='side-v1-session-1';
+    const first={body:node()},second={body:node()};
+    hosts.registerSideChatHost(id,first);
+    hosts.registerSideChatHost(id,first);
+    await new Promise<void>(r=>setImmediate(r));
+    hosts.unregisterSideChatHost(id,first);
+    hosts.registerSideChatHost(id,second);
+    await new Promise<void>(r=>setImmediate(r));
+    assert.deepEqual(events,[true,false,true]);
+    hosts.dispose();
+    await new Promise<void>(r=>setImmediate(r));
+    assert.deepEqual(events,[true,false,true,false]);
 });

@@ -650,6 +650,13 @@ test('planModeBlock 输出计划约定块', () => {
     assert.ok(block.includes('check the user\'s intent'));
     // 提交 ≠ 批准：submit_plan 成功不等于用户批准（实测模型会自称「用户已批准」并开始执行）
     assert.ok(block.includes('Submitting is not approval'));
+    // 可视化围栏提示：计划文档预览会把围栏渲染成卡片（默认允许）
+    assert.ok(block.includes('render as cards in the plan document preview'));
+    assert.ok(block.includes('```svg'));
+    // 来源会话禁用配图：换成禁止句，不提示可画
+    const off = planModeBlock({visualOff: true});
+    assert.ok(off.includes('inline visuals disabled'));
+    assert.ok(!off.includes('render as cards in the plan document preview'));
 });
 
 test('worktree 块：会话持活跃 worktree 时注入，ctx 未提供或无 worktree 时不注入', async () => {
@@ -1075,7 +1082,7 @@ test('workspace_rules：memory 守则与涉密引导在，env/spawn 重复行已
     const mod = createAISystemContext(makeCtx({ctx: {currentScopeOf: () => 'edit'}}));
     const {text} = await mod.assembleSystemContext({todos: []}, []);
     const rules = sectionOf(text, 'workspace_rules');
-    assert.ok(rules.includes('memory_* read and write cross-session persistent memory'));
+    assert.ok(rules.includes('memory_write and update MEMORY.md'));
     assert.ok(rules.includes('For secrets (API keys, tokens, passwords)'));
     assert.ok(!rules.includes('env_list 只返回环境变量的名称与描述'));
     assert.ok(!rules.includes('spawn_agent 派出只读子代理'));
@@ -1116,6 +1123,8 @@ test('planModeBlock：模块级导出，且工厂返回的就是同一个函数�
     assert.ok(text.includes('ask_user'), '必须说清澄清方式是 ask_user');
     assert.ok(text.includes('worktree_manage(action=create)'), '隔离开发场景句不能丢');
     assert.ok(text.includes('the user must click'), '必须说明提交不等于批准');
+    assert.ok(text.includes('render as cards in the plan document preview'), '要提示计划正文可用可视化围栏');
+    assert.ok(planModeBlock({visualOff: true}).includes('inline visuals disabled'), '禁用配图档要换成禁止句');
     const mod = createAISystemContext(makeCtx());
     assert.equal(mod.planModeBlock, planModeBlock, '工厂不得再留一份同名实现');
 });

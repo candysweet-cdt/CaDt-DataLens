@@ -7,6 +7,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createChatDomain} from '../../../src/ai/compose/chat-factory.ts';
 
+import {windowStartFrom} from '../../../src/ai/panel/pure-imports.ts';
+
+test('首屏及前插每页 16 个完整回合，插话不切轮，原始历史不变', () => {
+    const {domain} = makeDomain();
+    const messages = Array.from({length: 35}, (_, i) => [
+        {role: 'user', content: String(i)}, {role: 'user', steer: true}, {role: 'assistant'},
+    ]).flat();
+    const session = {id: 'long', messages};
+    const before = structuredClone(session);
+    const start = domain.renderWindowState(session).start;
+    assert.equal(start, 19 * 3);
+    const earlier = windowStartFrom(session, start);
+    assert.equal(earlier, 3 * 3);
+    assert.equal(windowStartFrom(session, earlier), 0);
+    assert.deepEqual(session, before);
+});
+
 const noop = () => {};
 // 桩：只给被测工厂用到的 addEventListener / matchMedia，不是完整 Document / Window —— 故走 any。
 globalThis.document ??= {addEventListener: noop, removeEventListener: noop} as any;

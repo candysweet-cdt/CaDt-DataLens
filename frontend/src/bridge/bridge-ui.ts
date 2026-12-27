@@ -83,6 +83,8 @@ function openVirtualDoc(name: any, content: any, opts: any = undefined) {
     // 视图类型（plan / diff / document）：只供 AI 的 workspace_context 区分「应用内视图」
     // 与「工作区文件」——虚拟文档没有路径，混进已打开文件会被显示成「（范围外）xxx」
     doc.viewKind = options.viewKind || 'document';
+    // 计划文档来自「配图禁用」的聊天会话：预览不生成可视化卡片（见 core/render/plan-widgets.ts）
+    if (options.planVisualOff === true) doc.planVisualOff = true;
     // 可选的内容变更回调：编辑虚拟文档时把最新文本推回宿主（如粘贴胶囊编辑回写）。
     // 触发点在 editor-groups.js 的 markDocDirty（紧挨 pluginViewNotify）。
     if (typeof options.onChange === 'function') doc.virtualDocOnChange = options.onChange;
@@ -289,6 +291,17 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
     }
     // 操作留痕：主窗口启动标记（悬浮窗/独立控制台/转换模式不记）。
     deps.activityLog.log('app.start', '', {mock: deps.hasWails ? undefined : true}, {actor: 'system', source: 'system'});
+    // 软件启动钩子（app-start 全局事件）：只跑一次（Go 侧 AppStartMarked 进程级去重，多窗口不重跑），
+    // 不绑定工作区、cwd 为空。不 await：启动流程不等钩子跑完（单条失败在控制器内消化）。
+    if (!floatWindow && typeof deps.runAppStartHooks === 'function') {
+        try {
+            Promise.resolve(deps.runAppStartHooks()).catch((e: any) => {
+                console.warn('[lifecycle] 软件启动钩子执行失败', e);
+            });
+        } catch (e) {
+            console.warn('[lifecycle] 软件启动钩子执行失败', e);
+        }
+    }
     deps.refreshDeveloperMode();
     deps.refreshLogPath();
     if (deps.backend.GetOpenMode) {

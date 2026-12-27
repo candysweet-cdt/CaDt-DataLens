@@ -110,7 +110,7 @@ type AISlashStateRef = {
  */
 export type AISlashDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
-    ui: AIUiPort;
+    ui: AIUiPort & {openSide?: (question: string) => boolean};
     /** 把技能挂到输入区附件条；返回是否真的挂上（false = 触上限 / 被拒）。 */
     addAttachment: (item: AISlashAttachment) => boolean;
     /** 按名字挂技能（`/技能名` 与技能菜单同一条路）。 */
@@ -155,7 +155,8 @@ export type AISlashDeps = {
     startCompact: (opts?: {instruction?: string}) => unknown;
 };
 
-export function createAISlash(ctx: AISlashDeps) {
+export function createAISlash(ctx: AISlashDeps, allowed?: ReadonlySet<string>) {
+    const commandsForHost = allowed ? AI_COMMANDS.filter(c => allowed.has(c.name)) : AI_COMMANDS;
     const el = ctx.el;
     const slashState = ctx.slashState;
     const positionOverlays = ctx.positionOverlays;
@@ -327,7 +328,7 @@ export function createAISlash(ctx: AISlashDeps) {
             return;
         }
         const query = value.slice(1).toLowerCase();
-        const commands = filterSlashCommands(AI_COMMANDS, query).map(commandEntry);
+        const commands = filterSlashCommands(commandsForHost, query).map(commandEntry);
         const matched = skillsCache ? filterSlashSkills(skillsCache, query).map(skillEntry) : [];
         const entries = commands.concat(matched);
         const rendered = entries.length > 0;
@@ -391,10 +392,24 @@ export function createAISlash(ctx: AISlashDeps) {
             await invokeSkillItem(entry.skill, el.input ? String(el.input.value || '') : '');
             return;
         }
+        if (allowed && !allowed.has(entry.name)) {
+            showNote('请在主会话中使用此命令', true);
+            return;
+        }
         const command = entry;
         const typed = el.input ? String(el.input.value || '').trim() : '';
         const argText = typed.startsWith(command.name) ? typed.slice(command.name.length).trim() : '';
         hideSlash();
+        if (command.name === '/side') {
+            if (!ctx.ui.openSide?.(argText)) return;
+            if (el.input && el.input.value.trim() === typed) {
+                el.input.value = '';
+                resizeInput();
+                el.input.dispatchEvent(new Event('input', {bubbles:true}));
+            }
+            ctx.ui.updateSendState();
+            return;
+        }
         if (command.name === BRIDGE_SEND_COMMAND || command.name === BRIDGE_REPLY_COMMAND) {
             await sendBridgeDraft(typed, argText, command.name === BRIDGE_REPLY_COMMAND);
             return;
@@ -419,7 +434,7 @@ export function createAISlash(ctx: AISlashDeps) {
                 clearCurrentSession();
                 break;
             case '/help':
-                showNote('可用命令：\n' + AI_COMMANDS.map((cmd: Dict) => cmd.name + '  —  ' + cmd.desc).join('\n')
+                showNote('可用命令：\n' + commandsForHost.map((cmd: Dict) => cmd.name + '  —  ' + cmd.desc).join('\n')
                     + '\n\n技能输入 /技能名 立即发送（只发 skill），也可带参数如 /技能名 参数；输入 / 从补全列表选择。');
                 break;
             case '/model':
@@ -515,5 +530,12 @@ export function createAISlash(ctx: AISlashDeps) {
     }
 
     ensureSkills();
-    return {hideSlash, updateSlash, runSlashCommand, handleSlashText, invalidateSkills, moveSlashSelection};
+    const actions = {hideSlash, updateSlash, runSlashCommand, handleSlashText, invalidateSkills, moveSlashSelection};
+    function forSession(ports: Pick<AISlashDeps, 'el'|'ui'|'slashState'|'resizeInput'|'positionOverlays'|
+        'contextSummaryText'|'startCompact'|'clearCurrentSession'|'showModelPicker'|'handlePlanCommand'|
+        'addAttachment'|'attachSkillByName'|'sendComposerMessage'>): typeof actions {
+        return createAISlash({...ctx, ...ports}, new Set(['/help','/compact','/clear','/context','/model',
+            '/plan','/skill','/memory','/schedule','/persona','/patch','/diff']));
+    }
+    return {...actions, forSession};
 }

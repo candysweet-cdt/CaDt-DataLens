@@ -1,5 +1,6 @@
 // Pure compaction planning. Cuts are exclusive offsets in this live message array.
 import { isRealUserTurn } from './ai-context-slim.ts';
+import {projectModelHistory} from './ai-notice-history.ts';
 export type CompactCall = {
     id?: string;
     name?: string;
@@ -11,6 +12,9 @@ export type CompactCall = {
 };
 export type CompactMessage = {
     role?: string;
+    status?: string;
+    interrupted?: boolean;
+    agent?: {state?: string};
     content?: unknown;
     name?: string;
     toolCalls?: CompactCall[];
@@ -50,6 +54,7 @@ export type CompactRecord = {
     archiveTruncated?: boolean;
     archiveBytes?: number;
     recentFiles?: string[];
+    receipts?: string[];
     prev?: {
         text: string;
         upTo?: number;
@@ -68,6 +73,8 @@ export type CutPlan = {
 };
 const tokensOf = (n: number) => Number.isFinite(n) ? Math.max(0, n) : 0;
 export function planCompactCutoff(list: CompactMessage[] = [], budget = 0, estimate?: (m: CompactMessage) => number, keepTail = 6): CutPlan {
+    // 占位只属于渲染层，不能成为唯一保留的尾部。
+    if ((list.at(-1) as any)?.status === 'streaming') list = list.slice(0, -1);
     const n = list.length, prefix = [0], changes = new Int32Array(n + 1), owner = new Map<string, number>();
     for (let i = 0; i < n; i++) {
         const m = list[i];
@@ -100,13 +107,20 @@ export function planCompactCutoff(list: CompactMessage[] = [], budget = 0, estim
     const rollback = prefix[bc] - prefix[uc];
     let crossing = 0, safeUser = false, fallback = 0;
     const cap = Math.min(budget * 1.25, total * 0.5);
+    // 最后一组工具不能拆。超过软保留预算时仍允许留下整组，要求至少释放四成历史。
+    let group = n - 1;
+    while (group >= 0 && !(list[group]?.toolCalls || list[group]?.tool_calls)?.length) group--;
+    const protectGroup = group > 0 && list.slice(group + 1).some(m => m.role === 'tool') &&
+        !list.slice(group + 1).some(isRealUserTurn);
     for (let i = 1; i < n; i++) {
         crossing += changes[i];
         if (crossing || list[i]?.role === 'tool')
             continue;
         if (i === uc)
             safeUser = true;
-        if (!fallback && total - prefix[i] <= cap && (list[i]?.role !== 'user' || isRealUserTurn(list[i])))
+        if (protectGroup && i > group) continue;
+        const limit = protectGroup && i === group ? total * .6 : cap;
+        if (!fallback && total - prefix[i] <= limit && (list[i]?.role !== 'user' || isRealUserTurn(list[i])))
             fallback = i;
     }
     if ((!counted || rollback <= budget) && (safeUser || !uc)) {
@@ -133,7 +147,7 @@ export function compactLine(m: CompactMessage): string {
     const images = m.images?.length || 0;
     if (!data.trim() && !images)
         return '';
-    const who = m.role === 'tool' ? '[工具 ' + (m.name || '') + ' 结果]' : m.role === 'user' ? '用户：' : 'AI：';
+    const who = m.role === 'tool' ? '[工具 ' + (m.name || '') + ' 结果]' : m.role === 'user' ? (m.app || m.notice ? '应用消息：' : '用户：') : 'AI：';
     return who + '\n' + (data || '（仅图片）') + (images ? '\n（附图 ' + images + ' 张）' : '');
 }
 const cutMark = '…（较早内容已截断）\n\n';
@@ -150,8 +164,11 @@ export function planCompactTranscript(source: CompactSource, cap = 120000, endIn
         p: boolean;
     }[] = [];
     let len = 0, pinnedChars = 0;
+    const project = projectModelHistory(source, end, true);
     for (let i = 0; i < end; i++) {
-        const m = all[i], s = compactLine(m);
+        const m = project(all[i], i);
+        if (!m) continue;
+        const s = compactLine(m);
         if (!s)
             continue;
         const p = m.role === 'user' && !m.systemNote && !m.notice && !m.app && m.from !== 'agent';
@@ -191,7 +208,7 @@ export function compactSummaryBudgetTokens(archived: number, input: number, wind
     return Math.max(1, Math.floor(Math.min(25000, Math.max(1000, archived * .1), input > 0 ? input * .25 : Infinity, window > 0 ? window * .03 : Infinity, maxOut > 0 ? maxOut * .8 : Infinity)));
 }
 // Exact snapshot of only compact-relevant fields. The preview can truncate; validation must not.
-function fingerprint(m: CompactMessage): string { return JSON.stringify([m.role, typeof m.content === 'string' ? undefined : m.content, m.name, m.toolCallId, m.tool_call_id, m.toolCalls, m.tool_calls, m.steer, m.notice, m.app, m.systemNote, m.from, m.images?.length, m.artifactPath]); }
+function fingerprint(m: CompactMessage): string { return JSON.stringify([m.role, m.status, m.interrupted, m.agent?.state, typeof m.content === 'string' ? undefined : m.content, m.name, m.toolCallId, m.tool_call_id, m.toolCalls, m.tool_calls, m.steer, m.notice, m.app, m.systemNote, m.from, m.images?.length, m.artifactPath]); }
 export function compactSnapshot(session: CompactSource, cut: number) {
     const prefix = (session.messages || []).slice(0, cut);
     const bodies = prefix.map(m => m.content), signature = prefix.map(fingerprint), summary = JSON.stringify(session.summary ?? null);

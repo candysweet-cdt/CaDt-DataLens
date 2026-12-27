@@ -186,11 +186,14 @@ test('ai-done（tool）：装配 calls 与参数错误表，交给工具批次�
     const {handlers, calls, names} = setup({
         wrap: 'WRAP', sessionFor: (id) => (id === 's1' ? session : null),
     });
-    current.toolCalls.set(0, {id: '', name: 'read_file', arguments: '{"path":"a"}'});
+    const contract = {protocol: 'openai', fields: ['path'], required: ['path']};
+    handlers['ai-toolcall'](current, {index: 0, name: 'read_file', contract, argsDelta: '{"path":"a"}'}, false);
     current.toolCalls.set(1, {id: '', name: 'write_file', arguments: 'not json at all'});
     handlers['ai-done'](current, {finishReason: 'tool', usage: {completionTokens: 3}}, true);
     await Promise.resolve();
 
+    assert.deepEqual((current as any).toolContracts.get('call_2_0'), contract);
+    assert.equal((current as any).toolContracts.has('call_2_1'), false);
     const fired = calls.filter((c) => c[0] === 'handleToolRound');
     assert.equal(fired.length, 1, '有 name 的工具调用必须走工具批次');
     assert.deepEqual(fired[0][1], [

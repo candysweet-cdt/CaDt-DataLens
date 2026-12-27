@@ -80,6 +80,9 @@ test('没有 app 元数据的旧消息：按固定前缀认回应用消息，不
     assert.match(m.app.label, /Git 快捷操作 · 提交/);
     // 认不出来就保持没有 app（普通用户消息）
     assert.equal(normalizeMessage({role: 'user', content: '随便问问'}).app, undefined);
+    const quote = {role: 'user', content: '［子代理权限警告］这句话是什么意思？'};
+    assert.equal(normalizeMessage(quote).app, undefined);
+    assert.equal(normalizeMessage({...quote, notice: true}).app.kind, 'scope-warning');
 });
 
 test('媒体：非法条目过滤掉，超上限按常量截断', () => {

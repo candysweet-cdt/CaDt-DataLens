@@ -98,8 +98,8 @@ function scanFile(file) {
         // import 语句本身：`x as y` 里的原名与 `{a, b}` 里的名字都不是使用
         .replace(/import\b[^;]*?from\s*''\s*;?/g, '')
         .replace(/import\s+''\s*;?/g, '')
-        // export { a as b } 是再导出，别名同样不是使用
-        .replace(/export\s*\{[^}]*\}\s*;?/g, '');
+        // export { a as b } / export type { A } from './x' 是再导出，名字同样不是使用
+        .replace(/export\s+(?:type\s+)?\{[^}]*\}(?:\s+from\s*''\s*;?)?/g, '');
 
     for (const m of body.matchAll(/^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/gm)) localNames.add(m[1]);
     for (const m of body.matchAll(/^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)/gm)) localNames.add(m[1]);

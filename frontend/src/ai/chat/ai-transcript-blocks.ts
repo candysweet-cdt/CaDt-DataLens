@@ -18,6 +18,7 @@
 //      （实测：切换模型后留痕落在上一轮的折叠体里，「已停止」横幅一收，提示就看不见了）。
 import {MEMORY_ARCHIVE_BASE, SIDECAR_ARCHIVE_BASE} from '../session/ai-history-locator.ts';
 import {isShortcutMessage} from '../session/session-outline.ts';
+import {isChatSession} from '../session/ai-session-scope.ts';
 import {aiFormatDuration} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createButton} from '../../core/ui/public.ts';
@@ -146,6 +147,11 @@ export function resolveStepBlockScrollMask(clientHeight: number, scrollHeight: n
 
 export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
     // ---- 模块自持状态（宿主不再持有）----
+    function remember<T>(map: Map<string,T>, key: string, value: T) {
+        map.delete(key);
+        map.set(key, value);
+        if (map.size > 4096) map.delete(map.keys().next().value!);
+    }
     const processFoldState = new Map<string, boolean>();   // 轮次折叠开合记忆（中途手动折叠保留到结束后）
     // 引用块内部滚动的跨重绘记忆：流式期间每来一批消息整轮都会重建，新块体的 scrollTop 归零、
     // 「是否贴底跟随」也回默认值——用户上翻读历史时，每出现一个新元素就被拽走。
@@ -229,6 +235,10 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         // 不渲染（纯工具调用、等待终端执行/审批），也必须挂过去，否则思考链会在工具执行期间消失。
         const finalReasoning = !!(finalItem && finalItem.message.reasoning && deps.settings.aiShowThinking !== false &&
             (!turnRunning || !finalHasBody));
+        // 仅精简已正常收尾的纯文字聊天。执行过程、等待审批、异常和无正文轮次沿用原展示。
+        const simpleChat = isChatSession(session) && !turnRunning && finalHasBody &&
+            finalItem?.message.status === 'done' && !finalItem.message.toolCalls?.length &&
+            !processAll.length && !summaryItem;
         const duration = turnRunning && live
             ? Math.max(0, Date.now() - (Number(live.startedAt) || turnStartMs(group)))
             : turnDurationMs(group, finalItem, false);
@@ -280,7 +290,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
             (segIndex === lastItemsIndex && !!finalReasoning));
         // 只有「收尾但无正文、也无可展开内容」的那一条退化过程条才允许空 body。
         const segRenderable = (seg: any, segIndex: number) => !seg.steer && !seg.note && (segHasBody(seg, segIndex) ||
-            (segments.length === 1 && !!finalItem && !!duration));
+            (!simpleChat && segments.length === 1 && !!finalItem && !!duration));
         // 折叠头只出一次：落在第一个真正渲染出来的 items 段上（前面的空段会被跳过）。
         const foldHeadIndex = segments.findIndex((seg, idx) => !seg.steer && !seg.note && segRenderable(seg, idx));
         // 展开/收起时要把同一轮所有段的 body 建起来（每段的 ensureBody 是各自闭包）。
@@ -315,7 +325,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
             const quoteStyle = deps.settings.aiToolChainStyle === 'quote';
             const expanded = stored !== undefined
                 ? stored
-                : turnProcessDefaultExpanded(turnRunning, finalHasBody, deps.settings.aiAlwaysCollapse === true, quoteStyle);
+                : !simpleChat && turnProcessDefaultExpanded(turnRunning, finalHasBody, deps.settings.aiAlwaysCollapse === true, quoteStyle);
             fold.classList.toggle('collapsed', !expanded);
             let body: HTMLElement | null = null;
             const ensureBody = () => {
@@ -363,7 +373,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     head.addEventListener('click', (e: any) => {
                         if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
                         const nextExpanded = block.classList.contains('collapsed');
-                        processFoldState.set(blockKey, nextExpanded);
+                        remember(processFoldState, blockKey, nextExpanded);
                         block.classList.toggle('collapsed', !nextExpanded);
                         head.setAttribute('aria-expanded', String(nextExpanded));
                         // 展开后布局才可量：贴底跟随中则直接滚到底，否则还原上翻位置并重算遮罩
@@ -392,7 +402,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     let restoreTop: number | null = savedScroll && !savedScroll.follow
                         ? Math.max(0, Number(savedScroll.top) || 0) : null;
                     const rememberScroll = () => {
-                        stepBlockScroll.set(blockKey, {top: Number(blockBody.scrollTop) || 0, follow: followBottom});
+                        remember(stepBlockScroll, blockKey, {top: Number(blockBody.scrollTop) || 0, follow: followBottom});
                     };
                     const scrollToBottom = () => {
                         const max = Math.max(0, blockBody.scrollHeight - blockBody.clientHeight);
@@ -511,6 +521,10 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                 label.className = 'ai-process-label';
                 // 流式时计时器在底部状态条（.ai-streaming-bar），fold 头只显示状态文本
                 label.textContent = turnRunning ? '处理中' : processFoldLabel(group, finalItem, turnRunning, live);
+                if (simpleChat) {
+                    head.title = label.textContent;
+                    label.textContent = '思考过程';
+                }
                 head.append(chev, label);
                 if (canToggle) head.setAttribute('aria-expanded', String(expanded));
                 // 引用块样式下折叠头不印统计摘要（作者 2026-12-19：`| 文件操作 3 次 · 命令 2 次`
@@ -529,7 +543,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     const anchorBefore = head.getBoundingClientRect().top;
                     const scrollBefore = scrollHost.scrollTop;
                     const next = fold.classList.contains('collapsed');
-                    processFoldState.set(key, next);
+                    remember(processFoldState, key, next);
                     head.setAttribute('aria-expanded', String(next));
                     // 同一轮被提问卡隔开的所有段落一起开合：只有一条折叠条，不能各段不同步。
                     // next = true 表示即将展开——先把各段懒建的 body 补齐，再统一撤掉 collapsed。

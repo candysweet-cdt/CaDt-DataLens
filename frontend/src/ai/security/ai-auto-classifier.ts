@@ -13,10 +13,11 @@
 //   ③ **同一条命令合并请求**：in-flight 的 job 直接挂 waiter，缓存命中且未过期则直接复用。
 import {nextClassifierId} from '../core/ai-seq.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
-import {resolveModelRefTarget} from '../core/ai-config-model.ts';
+import {resolveModelRefTarget, auxiliaryForcedOffRequest} from '../core/ai-config-model.ts';
 import {commandText} from './ai-command-rules.ts';
 import {parseClassifierVerdict} from './ai-classifier-verdict.ts';
 import {normalizeLocalClassifierStrictness} from './ai-permissions.ts';
+import {trackAuxRequest} from '../usage/ai-aux-usage.ts';
 
 export type AIAutoClassifierDeps = {
     /** 发一轮聊天（真实现是 backend.AISendChat）：返回 Promise 或原样结果都可。
@@ -126,6 +127,15 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
             }, AI_CLASSIFIER_TIMEOUT);
             // 测试里未结案的 job 不该把 node --test 拖住 12 秒（浏览器侧无 unref，判一下即可）
             if (job.timer && typeof job.timer.unref === 'function') job.timer.unref();
+            trackAuxRequest({
+                id: job.id,
+                sessionId: job.sessionId,
+                kind: 'classifier',
+                model: (job.cfg && job.cfg.model) || '',
+                modelAccount: job.modelAccount || '',
+                accountId: job.accountId || '',
+                provider: job.provider || '',
+            });
             try {
                 Promise.resolve(deps.sendChat!(job.id, job.cfg, job.messages)).catch(() => {
                     settle(job, {allow: false, reason: '分类器请求失败'});
@@ -190,14 +200,15 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
         const id = nextClassifierId(sessionId);
         // 判定用的展示基准 = 发起命令的那个会话的根（后台会话不会串到当前显示的会话）
         const classifyRoot = deps.scopeRootOf(session) || '';
-        const cfg = Object.assign(deps.configForProfile(modelRef.account, modelRef.entry), {
-            // 512 而非小预算：部分兼容网不认「关闭思考」参数时，思考链也烧不完预算，
-            // 正文仍能产出（JSON 判定本身 <60 token）
+        const baseCfg = deps.configForProfile(modelRef.account, modelRef.entry);
+        // 512 而非小预算：部分兼容网不认「关闭思考」参数时，思考链也烧不完预算，
+        // 正文仍能产出（JSON 判定本身 <60 token）。
+        // 强制压低思考由能力投影决定（v1 保持旧字段；v2 可关走 catalogOffRequested，
+        // 不可关取最低已知档，未知则不发思考字段）。
+        const cfg = Object.assign({}, baseCfg, {
             maxTokens: 512,
             temperature: 0,
-            thinking: false,
-            reasoningEffort: '',
-        });
+        }, auxiliaryForcedOffRequest(baseCfg, ''));
         const userPayload: any = {
             command: commandText(command).slice(0, 2000),
             // 展示基准按**会话根**：拿窗口根会把会话根下的路径显示成「范围外」
@@ -222,6 +233,9 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
         ];
         const job: any = {
             id, key, sessionId, cfg, messages,
+            modelAccount: modelRef.account.name || '',
+            accountId: modelRef.account.id || '',
+            provider: modelRef.account.provider || '',
             command: commandText(command),
             // 端侧确实转险复核时才带 true：云端蒸馏需要「线性 ask + 云 allow」的分歧语义，
             // 端侧未参与判定（分类器关闭 / 全熔断）时没有对照，不蒸馏（红队链A）

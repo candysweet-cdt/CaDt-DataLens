@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {APP_MESSAGE_ICONS, appMessageIcon, detectAppMessage, normalizeAppMessage, appMessageMarkdownEligible, APP_MSG_MD_MAX_CHARS} from '../../../src/ai/security/ai-app-message.ts';
+import {APP_MESSAGE_ICONS, appMessageIcon, appMessageSource, detectAppMessage, normalizeAppMessage, normalizeAppSender, appMessageMarkdownEligible, APP_MSG_MD_MAX_CHARS} from '../../../src/ai/security/ai-app-message.ts';
 import {readAllStyles} from '../../_helpers/css.ts';
 
 test('normalizeAppMessage 补齐默认值并截断超长字段', () => {
@@ -14,6 +14,35 @@ test('normalizeAppMessage 补齐默认值并截断超长字段', () => {
     assert.equal(normalizeAppMessage({label: 'x'.repeat(200)}).label.length, 80);
     assert.equal(normalizeAppMessage({kind: 'k'.repeat(100)}).kind.length, 32);
     assert.equal(normalizeAppMessage({icon: 'i'.repeat(100)}).icon.length, 32);
+});
+
+test('normalizeAppMessage 保留合法的会话投递来源（sender）并拒绝非法 id', () => {
+    const kept = normalizeAppMessage({
+        kind: 'session', label: '会话消息 · s-1「母会话」',
+        sender: {id: 's-1', title: '母  会话\n标题', byUser: false},
+    });
+    assert.deepEqual(kept.sender, {id: 's-1', title: '母 会话 标题'});
+    // 广播（无 id）/ 外部来源（非法字符）/ 空值：不保留 sender
+    assert.equal('sender' in normalizeAppMessage({kind: 'session-user', label: '系统通知 · 来自用户', sender: {id: '', title: '用户', byUser: true}}), false);
+    assert.equal('sender' in normalizeAppMessage({kind: 'session', sender: {id: '外部', title: 'x'}}), false);
+    assert.equal(normalizeAppSender({id: 'a b', title: 'x'}), null);
+    assert.equal(normalizeAppSender({id: 'x'.repeat(129)}), null);
+    assert.deepEqual(normalizeAppSender({id: 's-2', title: 't', byUser: true}), {id: 's-2', title: 't', byUser: true});
+});
+
+test('appMessageSource：sender 优先，旧消息按正文前缀 / 标签回退', () => {
+    assert.deepEqual(appMessageSource({kind: 'session', label: '会话消息 · s-1「母会话」', sender: {id: 's-1', title: '母会话'}},
+        '［会话消息 · 会话 s-1「母会话」］正文'), {id: 's-1', title: '母会话', byUser: false});
+    // 旧消息：没有 app.sender → 正文前缀
+    assert.deepEqual(appMessageSource({kind: 'session-user', label: '用户消息 · s-9「旧会话」'},
+        '［用户消息 · 会话 s-9「旧会话」］这是用户本人…'), {id: 's-9', title: '旧会话', byUser: true});
+    // 标签回退（正文已被截断 / 改写）
+    assert.deepEqual(appMessageSource({kind: 'session', label: '会话消息 · s-7「标签来源」'}, '正文'),
+        {id: 's-7', title: '标签来源', byUser: false});
+    // 非会话投递 / 广播 / 非法 id 不算来源
+    assert.equal(appMessageSource({kind: 'git', label: 'Git 快捷操作'}, '［会话消息 · 会话 s-1］'), null);
+    assert.equal(appMessageSource({kind: 'session-user', label: '系统通知 · 来自用户'}, '［系统通知 · 来自用户］...'), null);
+    assert.equal(appMessageSource({kind: 'session', label: '会话消息 · 坏 id'}, '［会话消息 · 会话 坏 id］'), null);
 });
 
 test('appMessageIcon 支持 kind 映射、自定义图标与未知回落', () => {
@@ -77,6 +106,17 @@ test('会话投递的三种身份都能按前缀还原（用户投递 / 模型�
     // 用户广播
     const broadcast = detectAppMessage('［系统通知 · 来自用户］工作区配置已变更\n（系统通知，无需回复，继续当前工作）');
     assert.deepEqual(broadcast, {kind: 'session-user', label: '系统通知 · 来自用户', icon: ''});
+});
+
+test('非阻塞提问的回答按应用消息识别（前缀与 formatAsyncAnswerText 同源）', () => {
+    const answer = detectAppMessage('（回答你之前发出的提问）\n\n问：用哪个数据库？\n答：SQLite');
+    assert.deepEqual(answer, {kind: 'ask-answer', label: '提问回答', icon: ''});
+    assert.equal(appMessageIcon(answer), 'question');
+    const declined = detectAppMessage('用户对你之前发出的提问选择不回答：\n1. 用哪个数据库？\n\n请自行决定并继续');
+    assert.deepEqual(declined, {kind: 'ask-answer', label: '提问回答 · 不回答', icon: ''});
+    assert.equal(APP_MESSAGE_ICONS['ask-answer'], 'question');
+    // 指令型：保持原文，不做 Markdown 渲染
+    assert.equal(appMessageMarkdownEligible('ask-answer', '问：x\n答：y'), false);
 });
 
 test('detectAppMessage：后台命令 / 后台终端的唤醒通知按前缀归类（与 build*Notice 同源）', () => {

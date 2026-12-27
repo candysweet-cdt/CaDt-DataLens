@@ -3,6 +3,7 @@
 import type {AIPromptCacheService, PromptBundle} from '../../state/ai-prompt-cache-service.ts';
 import {aiEstimateToolsTokens} from '../core/ai-constants.ts';
 import {setBuildSavedTokens, setBuildShrinkPressure, setBuildShrinkRatio} from './ai-build-metrics.ts';
+import {estimateApiMessagesTokens} from './ai-token-estimate.ts';
 import {createAIContextEstimate} from './ai-context-estimate.ts';
 
 type BuildAnchor = {index: number; usage: unknown} | null;
@@ -74,5 +75,13 @@ export function createAIContextBudget(deps: BudgetDeps) {
         return job;
     }
 
-    return {buildApiMessages, anchor, toolsTokenEstimate, refreshSystemPromptEstimate};
+    // 预演不覆盖其他会话正在使用的锚点、瘦身指标。
+    const preview = createAIContextEstimate({
+        getSettings: deps.getSettings, contextWindowOf: deps.contextWindowOf,
+        setAnchor() {}, setSavedTokens() {}, setShrinkPressure() {}, setShrinkRatio() {},
+    });
+    function measure(session: any, end: number | null, system: string) {
+        return estimateApiMessagesTokens(preview.buildApiMessages(session, end, system));
+    }
+    return {measure, buildApiMessages, anchor, toolsTokenEstimate, refreshSystemPromptEstimate};
 }

@@ -1,8 +1,10 @@
 // 图片写入系统剪贴板：Chromium 的异步剪贴板只接受 image/png，
 // 其他格式先转 PNG；能力缺失或用户未聚焦时返回 false，由调用方决定提示。
 
-/** @param {string} url @returns {Promise<HTMLImageElement>} */
-function loadImage(url: string): Promise<HTMLImageElement> {
+/** 解码图片（data URL / 同源 URL）；失败时 reject。
+ * @param {string} url
+ * @returns {Promise<HTMLImageElement>} */
+export function loadImage(url: string): Promise<HTMLImageElement> {
     return new Promise((resolve, reject) => {
         const img = new Image();
         img.onload = () => resolve(img);

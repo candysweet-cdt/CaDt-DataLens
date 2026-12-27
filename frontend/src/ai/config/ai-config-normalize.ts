@@ -8,6 +8,7 @@
 import {aiTextOf, aiClamp, aiClampInt, aiNormalizedPromptText, aiNowId,
     AI_BUILTIN_PROMPTS, AI_LEGACY_DEFAULT_PROMPTS} from '../core/ai-constants.ts';
 import {normalizePreferenceList} from '../../core/ai-settings/shared.ts';
+import {AUX_TASK_KINDS, normalizeHelperTaskModels} from '../../core/ai-settings/helper-models.ts';
 import type {AIAppProfile, AIAppConfig, AIProfileGroup} from '../core/ai-contract-types.ts';
 import {isConfigObject, subAgentModelChoicesFrom, resolveModelId, resolveModelRef, normalizeUsageConfig,
     migrateAccountModels, findModelEntry, normalizeModelEntry,
@@ -38,6 +39,8 @@ export function normalizeProfile(raw: unknown, index: number): AIAppProfile | nu
         extraHeaders: isConfigObject(raw.extraHeaders) ? raw.extraHeaders : {},
         // 完整 URL：把 baseURL 当完整端点原样使用，不再拼接协议路径（给端点路径不标准的网关用）
         fullUrl: raw.fullUrl === true,
+        // 平台键（模型目录 v2）：只透传归一为字符串并 trim，缺省空串 = 通用；绝不按 vendor / 显示名 / URL 猜
+        catalogPlatform: aiTextOf(raw.catalogPlatform).trim(),
         // 请求体覆盖：用户手填的 JSON 对象，每轮合并进请求体（缺省 {} = 不覆盖）
         extraBody: isConfigObject(raw.extraBody) && !Array.isArray(raw.extraBody) ? raw.extraBody : {},
         models: Array.isArray(raw.models) ? raw.models : [],
@@ -172,6 +175,8 @@ export function normalizeAIConfig(rawStored: unknown, env?: {isMock?: boolean; m
         // 辅助任务模型（设置 → AI → 辅助任务模型）：'账号id|模型id'；空串 = 跟随当前会话模型。
         // 用于自动标题、上下文摘要等后台小任务；失效引用在归一化末尾按账号表回收为空（回退默认）
         helperModel: aiTextOf(stored.helperModel),
+        helperPerTask: stored.helperPerTask === true,
+        helperTaskModels: normalizeHelperTaskModels(stored.helperTaskModels),
         outputLanguage: stored.outputLanguage === 'zh' || stored.outputLanguage === 'en' || stored.outputLanguage === 'auto' ? stored.outputLanguage : 'zh',
         logEnabled: stored.logEnabled !== false,
         // AI 工作日志（write_worklog 工具，写入工作区 .cadt/logs/）；默认开启
@@ -378,6 +383,9 @@ export function normalizeAIConfig(rawStored: unknown, env?: {isMock?: boolean; m
     out.subAgentModel = resolveModelRef(out.subAgentModel, out.profiles, out.profileGroups);
     // 辅助任务模型：失效（账号或条目被删）时清空为空串 = 回退到默认（会话自己的模型）
     out.helperModel = resolveModelRef(out.helperModel, out.profiles, out.profileGroups);
+    for (const kind of AUX_TASK_KINDS) {
+        out.helperTaskModels[kind] = resolveModelRef(out.helperTaskModels[kind], out.profiles, out.profileGroups);
+    }
     // 自选候选白名单：逐条校验，失效的（账号或条目已删）直接剔掉
     out.subAgentModelChoices = subAgentModelChoicesFrom(out.subAgentModelChoices, out.profiles, out.profileGroups)
         .map((choice) => choice.ref);
