@@ -161,23 +161,90 @@ export function workspaceGroupExpanded(key: any, group: any, env: any) {
 }
 
 // 工作区分组排序方式（纯函数，配 ai-session-list.test.ts）：
-// - resolveWorkspaceSortMode(saved, multi)：用户选过（saved 为 'name'/'recent'）以存储为准；
+// - resolveWorkspaceSortMode(saved, multi)：用户选过（saved 为 'name'/'recent'/'custom'）以存储为准；
 //   没选过（null/undefined/非法脏值）按窗口模式缺省——单工作区 'recent'、多工作区 'name'
 //   （name 固定序不随操作跳位，避免「点组头 + 新建就置顶」；recent 跟最近活动走）。
 //   缺省必须**现算**：窗口模式运行时可切换、面板也可能在探针就绪前构造，构造期冻结会让
 //   缺省停在旧模式（实测教训，2026-12 分区头改版复审）。
-// - compareWorkspaceGroups(a, b, mode)：当前工作区组恒优先、未关联工作区恒置底（与维度无关），
-//   再按 mode 比：'name' 按路径名（zh-Hans-CN）、'recent' 按 latest 倒序。
+// - compareWorkspaceGroups(a, b, mode, order)：未关联工作区恒置底（与排序方式无关），再按
+//   mode 比：'name' 按路径名（zh-Hans-CN）、'recent' 按 latest 倒序——这两种自动排序下当前
+//   工作区组恒优先；'custom' 按用户按住组头拖出来的顺序（order = 工作区归一 key 序列），
+//   当前工作区**不**强制首位（锁死首位的话单工作区窗口里永远拖不到第一），不在表里的
+//   工作区（新打开的）排在表内工作区之后、彼此按名称序。
 export function resolveWorkspaceSortMode(saved: any, multi: any) {
-    if (saved === 'name' || saved === 'recent') return saved;
+    if (saved === 'name' || saved === 'recent' || saved === 'custom') return saved;
     return multi ? 'name' : 'recent';
 }
 
-export function compareWorkspaceGroups(a: any, b: any, mode: any) {
-    if (!!a.current !== !!b.current) return a.current ? -1 : 1;
+export function compareWorkspaceGroups(a: any, b: any, mode: any, order?: readonly string[]) {
     if (!!a.key !== !!b.key) return a.key ? -1 : 1;
+    if (mode === 'custom') {
+        const rankOf = (key: any) => {
+            const at = order ? order.indexOf(String(key || '')) : -1;
+            return at < 0 ? Number.POSITIVE_INFINITY : at;
+        };
+        const rankA = rankOf(a.key);
+        const rankB = rankOf(b.key);
+        if (rankA !== rankB) return rankA < rankB ? -1 : 1;
+        return String(a.path || '').localeCompare(String(b.path || ''), 'zh-Hans-CN');
+    }
+    if (!!a.current !== !!b.current) return a.current ? -1 : 1;
     if (mode === 'name') return String(a.path || '').localeCompare(String(b.path || ''), 'zh-Hans-CN');
     return (Number(b.latest) || 0) - (Number(a.latest) || 0);
+}
+
+// 结构键看不见的分组（纯函数，配 ai-session-list.test.ts）：渲染层会把「有工作区配置、但活动区
+// 当前没有会话」的工作区画成空分组（刚添加还没建会话 / 会话全部归档或置顶），而结构键里的
+// 分组头只从会话建组——空分组不在键里。只移动空分组的拖动（或切换排序方式）因此算出同一个
+// 键、命中快路径、DOM 不重建，落点在界面上不生效，要等下一次无关重绘才冒出来。
+// 调用方把这些键拼进结构键后缀：它们的位置由排序方式 + 顺序表决定，所以顺序相关的一切变化
+// 都必须换键。入参是已排序会话的归一工作区键（'' = 未关联）与候选工作区键；返回其中没有
+// 任何会话归属的那些，保持候选顺序（只用来判「变了没有」，不参与排序）。
+export function emptyWorkspaceKeys(sessionKeys: readonly string[], candidateKeys: readonly string[]): string[] {
+    const occupied = new Set(sessionKeys);
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const key of candidateKeys) {
+        if (!key || key === '' || occupied.has(key) || seen.has(key)) continue;
+        seen.add(key);
+        out.push(key);
+    }
+    return out;
+}
+
+// 自定义顺序表的归一（纯函数，配 ai-session-list.test.ts）：只留非空字符串（去首尾空白）、
+// 去重（保留首次出现的位置），其余类型整项丢弃——工作区 key 一定是字符串，数字 / 对象转成
+// 文本只会留下永远匹配不上的脏键。落盘值坏了就当没有：排序是展示偏好，坏数据的表现应该
+// 是回落到自动序，而不是列表画不出来。
+export function normalizeWorkspaceOrder(raw: any): string[] {
+    const out: string[] = [];
+    if (!Array.isArray(raw)) return out;
+    const seen = new Set<string>();
+    for (const item of raw) {
+        if (typeof item !== 'string') continue;
+        const key = item.trim();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        out.push(key);
+    }
+    return out;
+}
+
+// 一次拖放的落点换算（纯函数，配 ai-session-list.test.ts）：把 draggedId 从 keys 里摘出来、
+// 插到 targetId 之前 / 之后，返回新序列（不改入参）。拖动项不在 keys（列表在拖动中变了）、
+// 目标不在 keys、目标就是自己——都返回等价的原序列：无效落点不该改写用户已有的顺序。
+export function moveWorkspaceKey(keys: readonly string[], draggedId: string, targetId: string, before: boolean): string[] {
+    const list: string[] = Array.isArray(keys) ? keys.filter(Boolean) : [];
+    const from = list.indexOf(draggedId);
+    if (from < 0 || !targetId || targetId === draggedId) return list;
+    let to = list.indexOf(targetId);
+    if (to < 0) return list;
+    list.splice(from, 1);
+    // 摘掉自己后，排在后面的目标下标前移一位
+    if (from < to) to -= 1;
+    if (!before) to += 1;
+    list.splice(to, 0, draggedId);
+    return list;
 }
 
 // 工作区内的自定义分组桶（纯函数，配 ai-session-list.test.ts）：
@@ -251,12 +318,13 @@ export function buildSessionMenuItems(session: any, env: any) {
     const pending = Math.max(0, Number(env.pendingNoticeCount(session.id)) || 0);
     const archived = !!session.archivedAt;
     const items: any[] = [
-        {label: '新建会话', icon: 'plus', act: 'new'},
-        {label: '新建支线对话', icon: 'sidechat', act: 'newSide'},
+        {label: session.mode === 'chat' ? '新建聊天' : '新建会话', icon: 'plus', act: 'new'},
+        ...(session.mode === 'chat' || session.sideOf || archived || session.worktree ? [] : [{label: '新建侧聊', icon: 'sidechat', act: 'newSide'}]),
         {sep: true},
         {label: session.pinned ? '取消置顶' : '置顶会话', icon: 'pin', disabled: archived, act: 'togglePin'},
         {label: '重命名会话…', icon: 'rename', act: 'rename'},
-        {label: '设置分组…', icon: 'tag', act: 'setGroup'},
+        ...(session.mode === 'chat' ? [] : [{label: '设置分组…', icon: 'tag', act: 'setGroup'}]),
+        {label: '编辑标签…', icon: 'bookmark', act: 'editTags'},
     ];
     if (env.canVacuumArchive &&
         Math.max(0, Number(typeof env.logSizeOf === 'function' ? env.logSizeOf(session) : 0) || 0) >= AI_ARCHIVE_VACUUM_MIN_BYTES) {
@@ -413,4 +481,25 @@ export function sessionScheduleTip(tasks: any) {
     const lines = list.slice(0, MAX).map((s: any) => (s.name || s.id || '任务') + '：' + describeAISchedule(s));
     if (list.length > MAX) lines.push('还有 ' + (list.length - MAX) + ' 个任务');
     return '本会话有 ' + list.length + ' 个启用中的定时任务\n' + lines.join('\n') + '\n点击打开该会话的定时任务';
+}
+
+
+// 列表的关注原因与停止能力独立：异步回答、待批准计划和独立后台命令都可能没有流。
+export function sessionAttentionKind(session: any, live: boolean) {
+    if (!session || session._stub) return '';
+    let question = false;
+    for (const message of session.messages || []) {
+        if (message?.approval?.state === 'pending') return 'approval';
+        if (message?.envAsk?.state === 'pending') return 'environment';
+        if (message?.ask?.state === 'pending') question = true;
+    }
+    if (question) return 'question';
+    return planPendingNeedsAttention(session, live) ? 'plan' : '';
+}
+
+export function sessionStopAction(stream: any, starting: boolean, compact: boolean, preparing: boolean) {
+    if (stream) return stream.finished || stream.stopped ? '' : 'generate';
+    if (starting) return 'starting';
+    if (compact) return 'compact';
+    return preparing ? 'preparing' : '';
 }

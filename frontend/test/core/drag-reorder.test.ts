@@ -234,3 +234,16 @@ test('可选体验层默认关闭：keyboard / pointer / settle 不传就不启�
     assert.ok(src.includes('options.settle && id'), 'settle 缺省不捕获 / 不播放');
     assert.ok(src.includes('if (before) playSettle(container, itemSelector, idOf, before);'), '只在 settle 开启且有记录时播放');
 });
+
+test('ignoreSelector：HTML5 与指针两条输入路径都按原始事件目标判（归一成手柄之前）', () => {
+    // HTML5 路径一直在 dragstart 里按 event.target 判；指针路径曾经先 closest 成手柄再判——
+    // 没有手柄（整项可拖）时目标已被换成项本身，项内部的按钮永远拦不住。
+    const html5 = src.slice(src.indexOf('function handleDragStart'), src.indexOf('function handleDragOver'));
+    assert.ok(html5.includes('event.target instanceof Element && event.target.closest(ignoreSelector)'),
+        'HTML5 路径按原始 event.target 判');
+    const pointerLocate = src.slice(src.indexOf('pointer = bindPointerReorder({'), src.indexOf('acceptsHandle:'));
+    const ignoreAt = pointerLocate.indexOf('target.closest(ignoreSelector)');
+    const normalizeAt = pointerLocate.indexOf('target.closest(handleSelector || itemSelector)');
+    assert.ok(ignoreAt >= 0, '指针路径要判 ignoreSelector');
+    assert.ok(ignoreAt < normalizeAt, '指针路径必须在归一成手柄**之前**按原始 target 判 ignoreSelector');
+});

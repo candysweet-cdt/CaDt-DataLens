@@ -1060,6 +1060,10 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
             isBusy: () => !!draggingId || !!externalId,
             locate: (target) => {
                 if (!(target instanceof Element)) return null;
+                // 排除选择器按**原始事件目标**判（与选项注释「事件目标命中它时不启动拖动」一致）。
+                // 不能等归一成手柄再判：没有手柄（整项可拖）时 target 已被换成项本身，项内部的
+                // 按钮就永远拦不住——在「新建 / 更多」按钮上按下拖动会变成拖整项。
+                if (ignoreSelector && target.closest(ignoreSelector)) return null;
                 const handle = target.closest(handleSelector || itemSelector);
                 if (!(handle instanceof HTMLElement) || !container.contains(handle)) return null;
                 const hit = locateDragTarget(handle);

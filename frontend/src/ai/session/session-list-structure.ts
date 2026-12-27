@@ -26,8 +26,9 @@ import {
 
 /** 每个工作区分组一次渲染的会话条数（点分组底部的「···」再追加一页）。 */
 export const AI_SESSION_GROUP_PAGE = 10;
-export type SessionSection = 'pinned' | 'workspace' | 'recent';
+export type SessionSection = 'pinned' | 'workspace' | 'tags' | 'recent';
 export const RECENT_PAGE_KEY = 'section:recent';
+export const TAGS_PAGE_KEY = 'section:tags';
 
 /** 最近是平行入口，不搬动工作区/置顶正本。只认轮次时间，不把改名、浏览、空会话计作运行。 */
 function recentRunPage(ordered: readonly StructureSession[], requested: unknown) {
@@ -65,6 +66,10 @@ export type StructureNode =
     | {kind: 'groupHead'; key: string; collapsed: boolean; current: boolean}
     | {kind: 'subHead'; pageKey: string; folded: boolean}
     | {kind: 'item' | 'recentItem'; id: string; token: string}
+    | {kind: 'tagHead'; folded?: boolean}
+    | {kind: 'tagBar'; filterKey: string}
+    | {kind: 'tagEmpty'}
+    | {kind: 'tagItem'; id: string; token: string; origin: string}
     | {kind: 'pageMore'; pageKey: string}
     | {kind: 'restEmpty'}
     | {kind: 'archHead'; open: boolean; count: number};
@@ -83,6 +88,8 @@ export type ItemTokenInput = {
     orchParent: {done: number; total: number; failed: boolean; attention: boolean; openable: boolean} | null;
     /** 编排批次子项的徽标（无则为 null）：批次 id + 状态文案。 */
     orchChild: {batchId: string; status: string} | null;
+    /** 自定义标签徽标的布局 + 有序 tags 指纹（`tagBadgePlan().token` 产物；不含颜色序号）。 */
+    tagsToken?: string;
 };
 
 /** 结构键的序列化：逐节点拼接，不依赖对象属性顺序。 */
@@ -106,6 +113,14 @@ export function structureKeyOf(nodes: readonly StructureNode[]): string {
             case 'recentItem':
             case 'item':
                 return node.kind + ':' + node.id + ':' + node.token;
+            case 'tagHead':
+                return 'tagHead' + (node.folded ? ':closed' : ':open');
+            case 'tagBar':
+                return 'tagBar:' + node.filterKey;
+            case 'tagEmpty':
+                return 'tagEmpty';
+            case 'tagItem':
+                return 'tagItem:' + node.id + ':' + node.token + ':' + node.origin;
             case 'pageMore':
                 return 'more:' + node.pageKey;
             case 'archHead':
@@ -129,7 +144,33 @@ export function itemStructureToken(input: ItemTokenInput): string {
         parts.push('orch' + p.done + '/' + p.total + (p.failed ? '!' : '') + (p.attention ? '?' : '') + (p.openable ? '+' : ''));
     }
     if (input.orchChild) parts.push('batch:' + input.orchChild.batchId + ':' + input.orchChild.status);
+    if (input.tagsToken) parts.push('tags=' + input.tagsToken);
     return parts.join(',');
+}
+
+/**
+ * 「标签 ›」聚合分区的骨架节点（供 renderSessionList 拼进结构键后缀）。
+ * 分区显隐只由 visible（是否存在未归档带标签会话）决定；chip 选中 / 匹配模式 / 行集或分页变化
+ * 都必须改变返回节点的序列化键，从而触发 DOM 重建而不是只刷新条目文本。
+ */
+export function tagSectionStructureNodes(input: {
+    visible: boolean;
+    folded: boolean;
+    filterKey: string;
+    hasFilterBar: boolean;
+    items: Array<{id: string; token: string; origin: string}>;
+    hasMore: boolean;
+}): StructureNode[] {
+    if (!input.visible) return [];
+    const nodes: StructureNode[] = [{kind: 'tagHead', folded: input.folded}];
+    if (input.folded) return nodes;
+    nodes.push({kind: 'tagBar', filterKey: input.filterKey + (input.hasFilterBar ? ':bar' : ':nobar')});
+    for (const row of input.items) {
+        nodes.push({kind: 'tagItem', id: row.id, token: row.token, origin: row.origin});
+    }
+    if (!input.items.length) nodes.push({kind: 'tagEmpty'});
+    if (input.hasMore) nodes.push({kind: 'pageMore', pageKey: TAGS_PAGE_KEY});
+    return nodes;
 }
 
 export type CaptureStructureInput = {
@@ -145,6 +186,8 @@ export type CaptureStructureInput = {
     /** 聚焦会话所在工作区键（多工作区下决定默认展开哪一组）。 */
     focusedKey: string;
     sortMode: string;
+    /** 自定义顺序表（工作区归一 key 序列）；仅 sortMode 为 'custom' 时参与分组比较。 */
+    workspaceOrder: readonly string[];
     /** 已按活跃度 + 支线 + 编排排序的全集（含归档）。 */
     ordered: StructureSession[];
     /** 用户显式展开/折叠过的分组（读口：键 → true / false / undefined）。 */
@@ -262,7 +305,7 @@ export function captureSessionListStructure(input: CaptureStructureInput): {node
             group.sessions.push(session);
             group.latest = Math.max(group.latest, session.activity);
         }
-        groups.sort((a, b) => compareWorkspaceGroups(a, b, input.sortMode));
+        groups.sort((a, b) => compareWorkspaceGroups(a, b, input.sortMode, input.workspaceOrder));
         return groups;
     }
 
@@ -335,7 +378,7 @@ export function captureSessionListStructure(input: CaptureStructureInput): {node
 }
 
 /** 会话条目点击归属（事件委托的判定，纯函数可测）。 */
-export type ListClickTarget = 'stop' | 'sched' | 'orch-open' | 'orch-toggle' | 'more' | 'item' | 'none';
+export type ListClickTarget = 'stop' | 'sched' | 'orch-open' | 'orch-toggle' | 'tag' | 'tag-edit' | 'more' | 'item' | 'none';
 
 export function resolveListClickTarget(closest: (selector: string) => Element | null | undefined): ListClickTarget {
     // 顺序即优先级：条目内的按钮先于「点整条切会话」判定。
@@ -343,6 +386,8 @@ export function resolveListClickTarget(closest: (selector: string) => Element | 
     if (closest('.ai-session-badge.sched')) return 'sched';
     if (closest('.ai-session-orch-open')) return 'orch-open';
     if (closest('.ai-session-orch-toggle')) return 'orch-toggle';
+    if (closest('.ai-session-tag-edit')) return 'tag-edit';
+    if (closest('.ai-session-tag-badge')) return 'tag';
     if (closest('.ai-session-more')) return 'more';
     if (closest('.ai-session-item')) return 'item';
     return 'none';

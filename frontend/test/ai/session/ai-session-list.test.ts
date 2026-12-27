@@ -4,9 +4,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildSessionMenuItems, buildWorkspaceMenuItems, buildSubgroupMenuItems, subgroupFolded, aggregateSessionBadge, planPendingNeedsAttention, workspaceGroupExpanded, sessionOverLimitOf, sessionOverLimitTip, sessionFilterHit, buildWorkspaceSubgroups, subgroupPageKey, orderSessionsWithOrchestration, sessionMetaText, sessionScheduleTasksOf, sessionScheduleTip, resolveWorkspaceSortMode, compareWorkspaceGroups} from '../../../src/ai/session/ai-session-list.ts';
+import {sessionAttentionKind, sessionStopAction, normalizeWorkspaceOrder, moveWorkspaceKey, emptyWorkspaceKeys} from '../../../src/ai/session/session-list-model.ts';
+import {sessionScopeMismatch, createComposerSessionContext} from '../../../src/ai/session/composer-session-context.ts';
 import {ICONS} from '../../../src/core/icons.ts';
+import {createSessionListIncremental} from '../../../src/ai/session/ai-session-list-incremental.ts';
 
 const baseEnv = {pendingNoticeCount: () => 0, diskStorage: true};
+test('聊天不占工作最近分页，置顶、归档、重新读盘也不混入', () => {
+    const work = {id:'work', _stub:true, _endTs:100};
+    const chat = {...work, id:'chat', mode:'chat', _endTs:200};
+    const list = createSessionListIncremental({
+        sessions: () => [chat, work], currentSession: () => chat, scheduleTasks: () => [],
+        canOpenOrchestration: () => false, aiWorkspaceKey: () => '', sessionWorkspacePath: () => '',
+        pending: () => false, filterText: () => '', archivedOpen: () => true, sectionFolded: () => false,
+        isMultiWorkspace: () => false, windowWorkspaceKey: () => '', focusedWorkspaceKey: () => '',
+        sortMode: () => 'recent', workspaceOrder: () => [], groupOverrideOf: () => undefined, pageCountOf: () => 1,
+        subgroupFoldedOf: () => false, orchExpandedOf: () => false,
+    } as any);
+    for (const flags of [{}, {pinned:true}, {archivedAt:300}, {_stub:false, messages:[], archivedAt:0}]) {
+        Object.assign(chat, flags);
+        const {nodes, ordered} = list.computeStructure();
+        assert.deepEqual(ordered.map(s => s.id), ['work']);
+        assert.deepEqual(nodes.flatMap(n => n.kind === 'recentItem' ? [n.id] : []), ['work']);
+    }
+    const labels = buildSessionMenuItems(chat, baseEnv).map(item => item.label);
+    assert.ok(labels.includes('新建聊天'));
+    assert.ok(!labels.includes('新建侧聊'));
+    assert.ok(buildSessionMenuItems({id:'p'},baseEnv).some(item=>item.act==='newSide'));
+    assert.ok(!buildSessionMenuItems({id:'s',sideOf:'p'},baseEnv).some(item=>item.act==='newSide'));
+});
 const labelsOf = (items) => items.filter((item) => item.label).map((item) => item.label);
 // 含子菜单的递归展开与标签收集（工作区菜单有「分组显示 / 最近打开 / 更多」三个子菜单）
 const deepItems = (items) => items.reduce(
@@ -612,4 +638,156 @@ test('compareWorkspaceGroups：name 按路径名、recent 按 latest 倒序', ()
     assert.ok(compareWorkspaceGroups(b, a, 'recent') < 0);
     const sorted = [a, b].sort((x, y) => compareWorkspaceGroups(x, y, 'name'));
     assert.deepEqual(sorted.map((g) => g.key), ['k-b', 'k-a']);
+});
+
+test('resolveWorkspaceSortMode：自定义顺序是第三种合法存储值', () => {
+    assert.equal(resolveWorkspaceSortMode('custom', false), 'custom');
+    assert.equal(resolveWorkspaceSortMode('custom', true), 'custom');
+});
+
+test('compareWorkspaceGroups：custom 按顺序表排，表外工作区排后且按名称，未关联仍置底', () => {
+    const a = {key: 'k-a', path: 'D:/alpha', latest: 1, current: false};
+    const b = {key: 'k-b', path: 'D:/beta', latest: 2, current: false};
+    const c = {key: 'k-c', path: 'D:/gamma', latest: 3, current: false};
+    const none = {key: '', path: '', latest: 999, current: false};
+    const order = ['k-c', 'k-a'];
+    const sorted = [a, b, c, none].sort((x, y) => compareWorkspaceGroups(x, y, 'custom', order));
+    assert.deepEqual(sorted.map((g) => g.key), ['k-c', 'k-a', 'k-b', ''],
+        '表内按表、表外排后并按名称、未关联置底');
+    // 表外有多个时彼此按名称序（新打开的工作区落在最后，次序稳定）
+    const two = [c, b, a].sort((x, y) => compareWorkspaceGroups(x, y, 'custom', ['k-c']));
+    assert.deepEqual(two.map((g) => g.key), ['k-c', 'k-a', 'k-b']);
+    // 不传顺序表 = 全在表外 = 名称序（从未拖过时选「自定义顺序」的呈现）
+    const noOrder = [c, b, a].sort((x, y) => compareWorkspaceGroups(x, y, 'custom'));
+    assert.deepEqual(noOrder.map((g) => g.key), ['k-a', 'k-b', 'k-c']);
+});
+
+test('compareWorkspaceGroups：custom 下当前工作区不再强制首位，name / recent 下仍优先且不吃顺序表', () => {
+    const cur = {key: 'k-cur', path: 'D:/zzz', latest: 1, current: true};
+    const plain = {key: 'k-a', path: 'D:/aaa', latest: 999, current: false};
+    assert.ok(compareWorkspaceGroups(cur, plain, 'custom', ['k-a', 'k-cur']) > 0, 'custom：按表，当前组可以不在首位');
+    assert.ok(compareWorkspaceGroups(cur, plain, 'custom', ['k-cur', 'k-a']) < 0);
+    for (const mode of ['name', 'recent']) {
+        assert.ok(compareWorkspaceGroups(cur, plain, mode, ['k-a', 'k-cur']) < 0,
+            mode + '：顺序表不参与，当前组仍优先');
+    }
+    assert.deepEqual([plain, cur].sort((x, y) => compareWorkspaceGroups(x, y, 'name', ['k-a', 'k-cur']))
+        .map((g) => g.key), ['k-cur', 'k-a']);
+});
+
+test('compareWorkspaceGroups：custom 下未关联工作区恒置底，即使顺序表里混进了空串', () => {
+    const a = {key: 'k-a', path: 'D:/a', latest: 0, current: false};
+    const none = {key: '', path: '', latest: 0, current: false};
+    assert.ok(compareWorkspaceGroups(a, none, 'custom', ['', 'k-a']) < 0);
+    assert.ok(compareWorkspaceGroups(none, a, 'custom', ['k-a']) > 0);
+});
+
+test('normalizeWorkspaceOrder：只留非空字符串、去重保序，脏值整项丢弃', () => {
+    assert.deepEqual(normalizeWorkspaceOrder(['b', 'a', 'b', ' a ']), ['b', 'a']);
+    assert.deepEqual(normalizeWorkspaceOrder(['', '  ', null, undefined, 3, {}, 'k']), ['k']);
+    assert.deepEqual(normalizeWorkspaceOrder(null), []);
+    assert.deepEqual(normalizeWorkspaceOrder('k-a'), []);
+    assert.deepEqual(normalizeWorkspaceOrder([]), []);
+});
+
+test('moveWorkspaceKey：拖动项插到目标前 / 后，覆盖首尾与相邻换位', () => {
+    const base = ['a', 'b', 'c', 'd'];
+    assert.deepEqual(moveWorkspaceKey(base, 'c', 'a', true), ['c', 'a', 'b', 'd'], '向上拖到首位');
+    assert.deepEqual(moveWorkspaceKey(base, 'a', 'c', true), ['b', 'a', 'c', 'd'], '向下拖到 c 之前');
+    assert.deepEqual(moveWorkspaceKey(base, 'a', 'c', false), ['b', 'c', 'a', 'd'], '向下拖到 c 之后');
+    assert.deepEqual(moveWorkspaceKey(base, 'a', 'd', false), ['b', 'c', 'd', 'a'], '向下拖到末位');
+    assert.deepEqual(moveWorkspaceKey(base, 'd', 'a', true), ['d', 'a', 'b', 'c'], '向上拖过全部');
+    assert.deepEqual(moveWorkspaceKey(base, 'a', 'b', false), ['b', 'a', 'c', 'd'], '与下一格换位');
+    assert.deepEqual(moveWorkspaceKey(base, 'd', 'c', true), ['a', 'b', 'd', 'c'], '与上一格换位');
+    assert.deepEqual(base, ['a', 'b', 'c', 'd'], '不改入参');
+});
+
+test('moveWorkspaceKey：无效落点返回等价的原序列', () => {
+    const base = ['a', 'b', 'c'];
+    assert.deepEqual(moveWorkspaceKey(base, 'x', 'a', true), base, '拖动项不在列表（拖动中列表变了）');
+    assert.deepEqual(moveWorkspaceKey(base, 'a', 'x', true), base, '目标不在列表');
+    assert.deepEqual(moveWorkspaceKey(base, 'a', 'a', true), base, '目标是自己');
+    assert.deepEqual(moveWorkspaceKey(base, 'a', '', true), base, '没有目标');
+    assert.deepEqual(moveWorkspaceKey(base, 'a', 'b', true), base, 'a 已在 b 之前');
+    assert.deepEqual(moveWorkspaceKey(base, 'b', 'a', false), base, 'b 已在 a 之后');
+    assert.deepEqual(moveWorkspaceKey(base, 'c', 'b', false), base, 'c 已在 b 之后');
+    // 未关联工作区的空 key 不该进表
+    assert.deepEqual(moveWorkspaceKey(['a', '', 'b'], 'b', 'a', true), ['b', 'a']);
+});
+
+test('emptyWorkspaceKeys：有配置但活动区没有会话归属的工作区，保持候选顺序、去重', () => {
+    // beta 有配置但没有会话 → 空分组；alpha、gamma 有会话；未关联（''）永不计入
+    assert.deepEqual(emptyWorkspaceKeys(['fixture:/alpha', 'fixture:/gamma'], ['fixture:/beta', 'fixture:/alpha', 'fixture:/gamma']), ['fixture:/beta']);
+    // 候选顺序保留（只用来判「变了没有」，不参与排序）
+    assert.deepEqual(emptyWorkspaceKeys([], ['fixture:/zeta', 'fixture:/beta']), ['fixture:/zeta', 'fixture:/beta']);
+    // 候选里的重复与空串丢弃
+    assert.deepEqual(emptyWorkspaceKeys([], ['fixture:/a', 'fixture:/a', '', 'fixture:/b']), ['fixture:/a', 'fixture:/b']);
+    // 没有候选 / 没有会话
+    assert.deepEqual(emptyWorkspaceKeys(['fixture:/a'], []), []);
+    assert.deepEqual(emptyWorkspaceKeys([], []), []);
+    // 会话侧的未关联键不占用任何候选
+    assert.deepEqual(emptyWorkspaceKeys([''], ['fixture:/a']), ['fixture:/a']);
+});
+
+
+test('待回答、权限、环境、计划分别标记，异步提问无流时不能停止生成', () => {
+    for (const [field, kind] of [['ask', 'question'], ['approval', 'approval'], ['envAsk', 'environment']]) {
+        const message = {[field]: {state: 'pending'}};
+        assert.equal(sessionAttentionKind({messages: [message]}, false), kind);
+        assert.equal(sessionAttentionKind({messages: [message]}, true), kind);
+    }
+    assert.equal(sessionAttentionKind({messages: [{ask: {state: 'answered'}}]}, false), '');
+    const session = {planMode: true, activePlan: {status: 'pending', markdown: '# 计划'}, messages: []};
+    assert.equal(sessionAttentionKind(session, false), 'plan');
+    assert.equal(sessionAttentionKind(session, true), '');
+    assert.equal(sessionStopAction(null, false, false, false), '');
+    assert.equal(sessionStopAction({}, false, false, false), 'generate');
+    assert.equal(sessionStopAction({stopped: true}, true, false, false), '');
+    assert.equal(sessionStopAction({finished: true}, false, false, false), '');
+    assert.equal(sessionStopAction(null, true, false, false), 'starting');
+    assert.equal(sessionStopAction(null, false, true, false), 'compact');
+    assert.equal(sessionStopAction(null, false, false, true), 'preparing');
+});
+
+test('作用域只在浏览目录与会话不一致时出现，兼容 Windows 大小写和尾斜杠', () => {
+    assert.equal(sessionScopeMismatch('D:/Repo/', 'd:/repo', false), null);
+    assert.equal(sessionScopeMismatch('', '', true), null);
+    assert.equal(sessionScopeMismatch('D:/Repo', '', false), null);
+    assert.equal(sessionScopeMismatch('D:/Repo', '', true)?.label, '会话沙盒');
+    assert.equal(sessionScopeMismatch('D:/Repo', 'C:/other/', false)?.label, '会话 · other');
+});
+
+test('输入区会话上下文只同步作用域提示，不再挂载后台生成跳转', () => {
+    const notice = {hidden: true, textContent: '', dataset: {} as Record<string, string>};
+    let current: any = {id: 'chat-1', mode: 'chat', noWorkspace: true};
+    const sync = createComposerSessionContext({
+        el: {scopeNotice: notice as any},
+        sessions: {current: () => current},
+        workspace: {viewRoot: () => 'D:/Repo', pathOf: () => ''},
+    });
+    sync();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, '会话沙盒');
+    current = {id: 'work-1', workspace: 'D:/Repo'};
+    sync();
+    assert.equal(notice.hidden, true);
+    assert.equal(notice.textContent, '');
+});
+
+test('单聊结构稳定复用原行，同步标题和选择，置顶及折叠触发结构更新', () => {
+    const chat = {id:'a',title:'新标题',pinned:false};
+    const inc = createSessionListIncremental({currentSession:()=>chat,messageCount:()=>2} as any);
+    const title = {textContent:'旧标题',setAttribute:()=>{}};
+    let active = false;
+    const row = {dataset:{aiSessionId:'a'},classList:{contains:()=>active,toggle:(_,v)=>{active=v;}},
+        querySelector: q => q === '.ai-session-title' ? title : q === '.ai-session-meta' ? {} : null};
+    const host = {childElementCount:1,querySelectorAll:()=>[row]} as any;
+    const refresh = (folded=false) => inc.refreshChats(host,[chat],[],folded,false);
+    assert.equal(refresh(),false);
+    assert.equal(refresh(),true);
+    assert.equal(active,true);
+    assert.equal(title.textContent,'新标题');
+    chat.pinned = true;
+    assert.equal(refresh(),false);
+    assert.equal(refresh(true),false);
 });

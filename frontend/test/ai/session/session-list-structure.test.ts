@@ -10,6 +10,7 @@ import {
     itemStructureToken,
     resolveListClickTarget,
     structureKeyOf,
+    tagSectionStructureNodes,
 } from '../../../src/ai/session/session-list-structure.ts';
 
 type Session = {
@@ -32,6 +33,7 @@ const base = (ordered: Session[], over: Record<string, unknown> = {}) => ({
     windowWorkspaceKey: 'ws1',
     focusedKey: 'ws1',
     sortMode: 'recent',
+    workspaceOrder: [],
     ordered,
     groupOverrideOf: () => undefined,
     pageCountOf: () => undefined,
@@ -184,6 +186,26 @@ test('结构键：排序模式与工作区模式换键', () => {
     );
 });
 
+test('结构键：自定义顺序表变化换键，自动排序下顺序表不参与', () => {
+    const list = [
+        session('a', {wsKey: 'ws1', wsPath: 'D:/ws1'}),
+        session('b', {wsKey: 'ws2', wsPath: 'D:/ws2'}),
+        session('c', {wsKey: 'ws3', wsPath: 'D:/ws3'}),
+    ];
+    const heads = (src: any) => captureSessionListStructure(src).nodes
+        .flatMap((n) => (n.kind === 'groupHead' ? [n.key] : []));
+    const abc = base(list, {sortMode: 'custom', workspaceOrder: ['ws1', 'ws2', 'ws3']});
+    const bac = base(list, {sortMode: 'custom', workspaceOrder: ['ws2', 'ws1', 'ws3']});
+    assert.notEqual(keyOf(abc), keyOf(bac), '顺序表变化必须换键（否则拖完列表不重排）');
+    assert.deepEqual(heads(abc), ['ws1', 'ws2', 'ws3']);
+    assert.deepEqual(heads(bac), ['ws2', 'ws1', 'ws3']);
+    // 自动排序下顺序表不参与：同一份会话换顺序表不换键
+    assert.equal(
+        keyOf(base(list, {sortMode: 'name', workspaceOrder: ['ws1']})),
+        keyOf(base(list, {sortMode: 'name', workspaceOrder: ['ws3', 'ws2']})),
+    );
+});
+
 test('结构键：条目内容（标题）不进键——标题变化走快路径更新', () => {
     const a = base([session('a', {title: '旧标题'})]);
     const b = base([session('a', {title: '新标题'})]);
@@ -220,6 +242,9 @@ test('resolveListClickTarget：状态 / 定时 / 编排 / 更多 / 条目 / 背�
     assert.equal(resolveListClickTarget(chain(['.ai-session-orch-open', '.ai-session-item'])), 'orch-open');
     assert.equal(resolveListClickTarget(chain(['.ai-session-orch-toggle', '.ai-session-item'])), 'orch-toggle');
     assert.equal(resolveListClickTarget(chain(['.ai-session-more', '.ai-session-item'])), 'more');
+    assert.equal(resolveListClickTarget(chain(['.ai-session-tag-badge', '.ai-session-item'])), 'tag');
+    assert.equal(resolveListClickTarget(chain(['.ai-session-tag-edit', '.ai-session-item'])), 'tag-edit');
+    assert.equal(resolveListClickTarget(chain(['.ai-session-stop', '.ai-session-tag-edit', '.ai-session-item'])), 'stop');
     assert.equal(resolveListClickTarget(chain(['.ai-session-item'])), 'item');
     assert.equal(resolveListClickTarget(chain([])), 'none');
     // 停止按钮优先于「更多」：两者都是条目内的按钮，点停止不能被当成打开菜单
@@ -232,6 +257,10 @@ test('structureKeyOf：序列化可区分各类节点', () => {
     assert.equal(structureKeyOf([]), '');
     assert.equal(structureKeyOf([{kind: 'loading'}]), 'loading');
     assert.equal(structureKeyOf([{kind: 'item', id: 'a', token: 'pin'}]), 'item:a:pin');
+    assert.equal(structureKeyOf([{kind: 'tagHead', folded: true}]), 'tagHead:closed');
+    assert.equal(structureKeyOf([{kind: 'tagBar', filterKey: 'k1'}]), 'tagBar:k1');
+    assert.equal(structureKeyOf([{kind: 'tagEmpty'}]), 'tagEmpty');
+    assert.equal(structureKeyOf([{kind: 'tagItem', id: 'a', token: 't1', origin: 'w'}]), 'tagItem:a:t1:w');
     assert.equal(structureKeyOf([{kind: 'archHead', open: true, count: 2}]), 'arch:o:2');
     assert.notEqual(
         structureKeyOf([{kind: 'groupHead', key: 'k', collapsed: true, current: false}]),
@@ -267,4 +296,25 @@ test('最近按页展开，不丢条目；未关联会话同样有工作区总�
     assert.equal(page(0).filter(n => n.kind === 'recentItem').length, AI_SESSION_GROUP_PAGE);
     assert.equal(page(30).filter(n => n.kind === 'recentItem').length, 21);
     assert.ok(page(0).some(n => n.kind === 'wsHead'));
+});
+
+test('「标签 ›」分区与条目 tagsToken：骨架节点、折叠、筛选条、分页与来源变化全部计入结构键', () => {
+    const baseRow = {id: 's1', token: 't1', origin: '工作区甲'};
+    const input = (patch: Record<string, any> = {}) => ({
+        visible: true, folded: false, filterKey: 'sel:[]', hasFilterBar: false,
+        items: [baseRow], hasMore: false, ...patch,
+    });
+    const key = (patch = {}) => structureKeyOf(tagSectionStructureNodes(input(patch)));
+    assert.deepEqual(tagSectionStructureNodes(input({visible: false})), [], '无带标签会话时分区骨架为空');
+    assert.notEqual(key({visible: false}), key(), '分区出现/消失改变骨架键');
+    assert.notEqual(key({folded: true}), key(), '折叠切换改变骨架键');
+    assert.notEqual(key({filterKey: 'sel:[设计]'}), key(), 'chip 选中变化改变骨架键');
+    assert.notEqual(key({hasFilterBar: true}), key(), '筛选说明条增减改变骨架键');
+    assert.notEqual(key({items: [baseRow, {id: 's2', token: 't2', origin: '工作区乙'}]}), key(), '标签区条目增加改变骨架键');
+    assert.notEqual(key({items: [{...baseRow, token: 't2'}]}), key(), '条目 tagsToken 变化改变骨架键');
+    assert.notEqual(key({hasMore: true}), key(), '显示更多分页行计入骨架键');
+
+    const noTags = itemStructureToken({pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: [], orchParent: null, orchChild: null});
+    const tagA = itemStructureToken({pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: [], orchParent: null, orchChild: null, tagsToken: 'inline:1:A'});
+    assert.notEqual(tagA, noTags, 'tagsToken 计入条目结构 token');
 });
