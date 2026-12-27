@@ -5,6 +5,7 @@
 // 对话框族、行式下拉、设置搜索已拆到同目录兄弟模块，经 Object.create 委托同一 deps。
 import {refreshAutoStartOnOpen} from './runtime/autostart-control.ts';
 import {createSnapshotWriter, inSettingsWindow, rowTarget, serializeSettingsSnapshot, settleSnapshotForClose} from './runtime/standalone-host.ts';
+import {mountSettingsWindowModeSwitch, useSeparateSettingsWindow} from './runtime/settings-window-mode.ts';
 import {registerSettingsCloseCheck} from '../core/settings/close-settlement.ts';
 import {createActivityLog} from '../core/activity-log.ts';
 import {createButton} from '../core/ui/public.ts';
@@ -323,6 +324,8 @@ export function ensureSettingsNavGroups() {
         const existing = document.querySelector(`.settings-nav .snav-item[data-pane="${item.pane}"]`);
         const anchor = document.querySelector(`.settings-nav .snav-item[data-pane="${item.after}"]`);
         if (existing || !anchor) continue;
+        // createButton 已把 label 写成按钮的文本节点；结构与静态导航项一致（图标 + 文字），
+        // 所以整体换掉，而不是追加——追加会得到「截图 ⌾ 截图」两遍文字。
         const btn = createButton({label: item.label, appearance: 'plain', className: 'snav-item'});
         btn.dataset.pane = item.pane;
         const itemIcon = document.createElement('span');
@@ -330,7 +333,7 @@ export function ensureSettingsNavGroups() {
         itemIcon.innerHTML = iconSvg(item.icon, 14);
         const itemText = document.createElement('span');
         itemText.textContent = item.label;
-        btn.append(itemIcon, itemText);
+        btn.replaceChildren(itemIcon, itemText);
         anchor.after(btn);
     }
     for (const spec of SETTINGS_NAV_GROUPS) {
@@ -371,6 +374,16 @@ const activityLog = createActivityLog({
     relativize: (p: string) => actRel(p),
 });
 ensureSettingsNavGroups();
+
+// 「使用独立设置窗口」开关（过渡默认关 = 主窗口内置设置弹窗）：控件工厂挂载，远端同步后随 applySettings 刷新。
+const syncSettingsWindowModeSwitch = mountSettingsWindowModeSwitch({
+    host: document.getElementById('settings-window-mode-control'),
+    desc: document.getElementById('settings-window-mode-desc'),
+    getSettings: () => deps.settings.value,
+    save: () => persistSettingsLight(),
+    flash: msg => deps.notify.flash(msg),
+    inSeparateWindow: () => inSettingsWindow(),
+});
 
 // actRel 工作区内转相对路径（正斜杠）；工作区外保留用户主动打开的绝对路径。
 /** @param {string} path @returns {string} */
@@ -497,6 +510,7 @@ function syncAboutBannerByTime() {
 }
 
 function applySettings() {
+    syncSettingsWindowModeSwitch();
     voiceInput.refresh();
     // 便签字体档位非法值收敛（档位表见 bridge/memo-model.js 的 MEMO_FONT_TIERS）
     if (!['default', 'large', 'mono'].includes(deps.settings.value.memoFont)) deps.settings.value.memoFont = 'default';
@@ -789,7 +803,9 @@ function selectSettingsPane(pane: string) {
 
 /** @param {string} [pane='general'] @param {string} [preset] */
 function routeToSettingsWindow(pane: string, row: string, fallback: () => void) {
-    if (pane === 'plugins' || inSettingsWindow() || !deps.nativeWindow || !deps.backend.OpenSettingsWindow) return false;
+    // useSeparateSettingsWindow 默认 false（过渡期主窗口内置弹窗），用户在常规设置里开启后才路由独立设置窗；
+    // openSettings 与 openSettingsAtRow 两个应用内入口统一走这里判定。
+    if (pane === 'plugins' || inSettingsWindow() || !useSeparateSettingsWindow(deps.settings.value) || !deps.nativeWindow || !deps.backend.OpenSettingsWindow) return false;
     return Promise.resolve(deps.backend.OpenSettingsWindow(pane, row)).catch(() => fallback());
 }
 function openSettings(pane: string = 'general', preset?: string) {

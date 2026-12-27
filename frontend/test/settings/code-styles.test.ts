@@ -126,3 +126,16 @@ test('双通道接线：设置页、默认值、AI 白名单、主题菜单、ap
     const dropSrc = readFileSync(join(frontend, 'src', 'settings', 'controls', 'settings-dropdowns.ts'), 'utf8');
     assert.ok((settingsUi + themeSrc + dropSrc).includes('themeRegistry.listCodeThemes()'), '设置页未读动态代码主题注册表');
 });
+
+test('字数统计保持英文连接符和中日韩计数规则', async () => {
+    const {createWordCount} = await import('../../src/settings/runtime/settings-wordcount.ts');
+    const file = {heavy:true,text:"中文 don't A--1 かな 한",editor:{getText:()=>{throw Error('重复读取')}}};
+    const stCount = {style:{},dataset:{},textContent:''} as unknown as HTMLElement;
+    const counter = createWordCount({getFile:()=>file,getMode:()=>'code',els:{stCount},updateWritingStats(){}});
+    counter.updateWordCount();
+    assert.equal(stCount.textContent,'全文 8 字');
+    for (const s of ["a-b-c 3'4 a--b", "abc'中文-かな", "a''b", "한글😀", '']) {
+        assert.equal(counter.countWords(s),(s.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g)||[]).length+
+            (s.match(/[A-Za-z0-9]+(?:['-][A-Za-z0-9]+)*/g)||[]).length);
+    }
+});

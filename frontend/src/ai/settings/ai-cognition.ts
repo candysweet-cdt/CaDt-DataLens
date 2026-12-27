@@ -161,8 +161,9 @@ function safeParse(raw: any) {
 // cognitionRulesText：守则段文案（属系统提示词稳定区——变的是卷不是守则，§5.4）。
 // 未启用时返回空串：关闭态不下发认知三件工具，也不注入任何认知相关提示词（省 token，
 // 且不诱导模型去调注定被拒的工具）。开关入口在 设置 → AI → 上下文与记忆，由用户自己拨。
-export function cognitionRulesText(enabled: any) {
+export function cognitionRulesText(enabled: any, editable = true) {
     if (!enabled) return '';
+    if (!editable) return '<cognition_rules>Use cognition_read to check file responsibilities, relations and constraints. Trust code over conflicting entries and report drift; do not edit the index.</cognition_rules>';
     return [
         '<cognition_rules>',
         'The workspace cognition index (the <cognition_index> block, injected once per session) answers "what is this file / what else must change with it":',
@@ -231,7 +232,7 @@ export function createAICognition(deps: CognitionDeps) {
     async function prefetchTurnCache(session: any) {
         if (!isEnabled()) return;
         // 支线对话不注入（§5.3：v1 只挂主会话轮）
-        if (session && session.sideOf) return;
+        if (session && session.sideOf && session.sideChatMode !== 'work') return;
         const ws = wsOf(session);
         if (!ws || !deps.backend || !deps.backend.CognitionRead) return;
         try {
@@ -262,7 +263,7 @@ export function createAICognition(deps: CognitionDeps) {
     // nudge 按消息史现算。任何条件不满足返回空串（不生成空包装）。
     function turnBlocks(session: any) {
         if (!isEnabled()) return {index: '', nudge: ''};
-        if (session && session.sideOf) return {index: '', nudge: ''}; // 支线对话不注入（§5.3）
+        if (session && session.sideOf && session.sideChatMode !== 'work') return {index: '', nudge: ''}; // 支线对话不注入（§5.3）
         const ws = wsOf(session);
         const snapshot = cacheSnapshotOf(ws);
         if (!snapshot) return {index: '', nudge: ''};

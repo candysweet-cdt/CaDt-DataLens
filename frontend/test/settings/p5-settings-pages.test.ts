@@ -232,6 +232,10 @@ test('目录摘要、账号编辑视图与白名单写入：无密钥外泄、�
     assert.equal(a1.hasApiKey, true);
     assert.equal(a1.modelEditable, true);
     assert.ok(!JSON.stringify(a1).includes('sk-synthetic-view-1') && !JSON.stringify(a1).includes('Bearer'), '账号编辑视图不得带出密钥或请求头');
+    const secretA1 = await store.accountSecretForEdit('a1');
+    assert.equal(secretA1?.apiKey, 'sk-synthetic-view-1', '编辑器密钥回填通道读回明文密钥');
+    assert.equal(secretA1?.headersText, 'Authorization=Bearer h', '编辑器请求头回填通道读回请求头');
+    assert.equal(await store.accountSecretForEdit('missing'), null);
     const a2 = store.accountForEdit('a2')!;
     assert.equal(a2.grouped, true);
     assert.equal(a2.modelEditable, false);
@@ -257,9 +261,12 @@ test('目录摘要、账号编辑视图与白名单写入：无密钥外泄、�
     assert.equal(saved.profiles.find((p: any) => p.id === 'a2').name, '组员改');
     assert.deepEqual(saved.profileGroups[0].models, [{id: 'gm1', model: '分组模型'}]);
 
-    // 清除密钥。
-    assert.equal(await store.saveAccount({id: created.id, name: '新账号改', provider: 'responses', baseURL: '', clearKey: true}), true);
+    // 清除密钥（含清空输入框 + clearKey 的编辑器口径）与清空请求头。
+    assert.equal(await store.saveAccount({id: created.id, name: '新账号改', provider: 'responses', baseURL: '', apiKey: '', clearKey: true, headersText: 'X-Token=abc'}), true);
     assert.equal(JSON.parse(disk).profiles.find((p: any) => p.id === created.id).apiKey, '');
+    assert.deepEqual(JSON.parse(disk).profiles.find((p: any) => p.id === created.id).extraHeaders, { 'X-Token': 'abc' });
+    assert.equal(await store.saveAccount({id: created.id, name: '新账号改', provider: 'responses', baseURL: '', headersText: '', clearHeaders: true}), true);
+    assert.deepEqual(JSON.parse(disk).profiles.find((p: any) => p.id === created.id).extraHeaders, {});
 
     // 拒绝非法输入 / 不存在账号，不写盘。
     const w0 = writes;

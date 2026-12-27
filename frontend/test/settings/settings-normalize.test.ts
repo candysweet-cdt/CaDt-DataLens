@@ -10,8 +10,34 @@
 //   2. 迁移只搬不盖：用户已写新键时不能被旧键覆盖，旧键迁移后必须删除。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {normalizeSettings} from '../../src/settings/runtime/settings-normalize.ts';
+import {createDefaultSettings} from '../../src/core/format-settings.ts';
 import {voiceInputPreferences} from '../../src/settings/panes/voice-input-settings.ts';
+import {SETTINGS_WINDOW_MODE_KEY, useSeparateSettingsWindow} from '../../src/settings/runtime/settings-window-mode.ts';
+
+test('使用独立设置窗口开关：过渡期默认关（主窗口内置），显式 true 才走独立窗', () => {
+    assert.equal(useSeparateSettingsWindow(undefined), false);
+    assert.equal(useSeparateSettingsWindow({}), false);
+    assert.equal(useSeparateSettingsWindow({[SETTINGS_WINDOW_MODE_KEY]: true}), true);
+    assert.equal(useSeparateSettingsWindow({[SETTINGS_WINDOW_MODE_KEY]: false}), false);
+    assert.equal(useSeparateSettingsWindow({[SETTINGS_WINDOW_MODE_KEY]: 'true'}), false, '只认严格布尔 true');
+
+    // openSettings 与 openSettingsAtRow 共用的 routeToSettingsWindow 必须受该开关控制
+    const readSrc = (rel: string) => readFileSync(new URL('../../src/' + rel, import.meta.url), 'utf8');
+    const ui = readSrc('settings/settings-ui.ts');
+    const at = ui.indexOf('function routeToSettingsWindow(');
+    assert.ok(at >= 0);
+    const body = ui.slice(at, ui.indexOf('function openSettings(', at));
+    assert.match(body, /!useSeparateSettingsWindow\(deps\.settings\.value\)/,
+        'routeToSettingsWindow 在开关关闭时必须返回 false 走主窗口内置弹窗');
+
+    const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+    const rowAt = html.indexOf('id="settings-window-mode-control"');
+    assert.ok(rowAt >= 0, '常规设置页应有开关挂载宿主');
+    const rowHtml = html.slice(html.lastIndexOf('<div class="set-row"', rowAt), rowAt + 'id="settings-window-mode-control"></div>'.length);
+    assert.ok(!rowHtml.includes('<input'), '开关由 createSwitch 工厂挂载，静态 HTML 行内不应放裸 input');
+});
 
 test('语音输入对旧版设置使用离线默认值，保留用户关闭的选项', () => {
     assert.deepEqual(voiceInputPreferences(undefined), {
@@ -79,6 +105,18 @@ test('旧键迁移：preCommands → lifecycleHooks，旧键删除且不覆盖�
     // 已写新键时不覆盖
     const {deps: deps2} = makeDeps({stored: {preCommands: [{id: 'old'}], lifecycleHooks: [{id: 'new'}]}});
     assert.deepEqual(normalizeSettings(deps2).lifecycleHooks, [{id: 'new'}]);
+});
+
+test('新聊天默认配图：默认较多，合法档原样保留，脏值回落较多', () => {
+    assert.equal(createDefaultSettings({defaultNewFileMenu: () => ({})}).aiChatVisualMode, 'rich', '出厂默认较多');
+    assert.equal(normalizeSettings(makeDeps().deps).aiChatVisualMode, 'rich', '旧配置缺该键 → 较多');
+    for (const mode of ['rich', 'normal', 'sparse', 'off']) {
+        const {deps} = makeDeps({stored: {aiChatVisualMode: mode}});
+        assert.equal(normalizeSettings(deps).aiChatVisualMode, mode);
+    }
+    // 脏值不静默禁用配图，也不抛错
+    const {deps} = makeDeps({stored: {aiChatVisualMode: 'lots'}});
+    assert.equal(normalizeSettings(deps).aiChatVisualMode, 'rich');
 });
 
 test('数值夹取：editorLineHeight 超出 1.2–2 被夹回', () => {

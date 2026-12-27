@@ -2,11 +2,14 @@
 // 不持有 settings 或会话对象。修改只经宿主保存，字体缩放始终取当前值。
 import {aiClampInt} from '../core/ai-constants.ts';
 import {mountKeyPairRecorder, type KeyPairRecorderPair} from '../../core/ui/public.ts';
+import {CHAT_VISUAL_MODES, CHAT_VISUAL_MODE_LABELS, normalizeChatVisualMode} from '../../core/ai-settings/chat-visual-mode.ts';
 
 type ChatDisplayValues = {
     aiSendKey: 'enter' | 'ctrl-enter';
     aiLongPaste: 'off' | 'attachment';
     aiToolChainStyle: 'quote' | 'card';
+    /** 新聊天会话的默认配图档（较多 / 适中 / 较少 / 禁用）。 */
+    aiChatVisualMode: string;
     aiChatFontEn: string;
     aiChatFontCjk: string;
     aiChatCodeFont: string;
@@ -16,7 +19,8 @@ type ToggleKey = 'aiShowThinking' | 'aiAlwaysCollapse' | 'aiShowUsage' | 'aiSess
     | 'aiWidgetModel' | 'aiWidgetChart' | 'aiWidgetHtml' | 'aiComposerHistory'
     | 'aiTodosDefaultExpanded' | 'aiAutoCollapseEditor' | 'editorExpandOnNewTab';
 type Preferences = ChatDisplayValues & Record<ToggleKey, boolean>;
-type ControlName = 'sendKey' | 'longPaste' | 'displayMode' | 'chatFontEn' | 'chatFontCjk' | 'chatFontCode' | 'toolChainStyle';
+type ControlName = 'sendKey' | 'longPaste' | 'displayMode' | 'chatFontEn' | 'chatFontCjk' | 'chatFontCode' | 'toolChainStyle'
+    | 'chatVisualMode';
 type ToggleName = 'showThinking' | 'alwaysCollapse' | 'showUsage' | 'sessionRail' | 'showQuotaPill'
     | 'turnMetaAll' | 'contextSlim' | 'cognition' | 'assistantCard' | 'inlineWidgets' | 'todosExpanded'
     | 'widgetModel' | 'widgetChart' | 'widgetHtml' | 'historyRecall'
@@ -40,6 +44,9 @@ export type ChatDisplayBindingsDeps = {
     refreshSend: () => void;
     refreshTodos: () => void;
 };
+
+/** 「新聊天默认配图」下拉的选项（设置页建行时用；顺序即展示顺序，不含说明文字）。 */
+export const CHAT_VISUAL_MODE_OPTIONS = CHAT_VISUAL_MODES.map((value) => ({value, label: CHAT_VISUAL_MODE_LABELS[value]}));
 
 // 每个设置面板持有自己的清理句柄；重装先释放旧监听，不污染其他窗口。
 export function installChatDisplayBindings(deps: ChatDisplayBindingsDeps) {
@@ -130,6 +137,12 @@ export function installChatDisplayBindings(deps: ChatDisplayBindingsDeps) {
     toggle(opt.widgetModel, 'aiWidgetModel', deps.redrawIfVisible);
     toggle(opt.widgetChart, 'aiWidgetChart', deps.redrawIfVisible);
     toggle(opt.widgetHtml, 'aiWidgetHtml', deps.redrawIfVisible);
+    // 新聊天默认配图：只影响之后新建的聊天会话，已有会话在各自的权限菜单里改
+    select(opt.chatVisualMode, (value) => {
+        const mode = normalizeChatVisualMode(value);
+        deps.save('aiChatVisualMode', mode);
+        deps.status('新聊天默认配图：' + CHAT_VISUAL_MODE_LABELS[mode] + '（对之后新建的聊天生效）', 'ok');
+    });
     toggle(opt.todosExpanded, 'aiTodosDefaultExpanded', (on) => {
         deps.refreshTodos();
         deps.status('任务清单：默认' + (on ? '展开' : '收起'), 'ok');

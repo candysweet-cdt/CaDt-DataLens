@@ -1093,15 +1093,12 @@ export function createAISchedule(ctx: AIScheduleDeps) {
             const beforeScope = currentScopeOf(session);
             // 档位写口归 session/ai-session-permission：面板外地改档也要通知当前面板收敛胶囊
             ctx.writeScope(session, effectiveScope);
-            // full 告警：任务把会话从非 full 抬到 full 时，投一条非阻塞提醒（新文案，不复用子代理那版）。
-            if (effectiveScope === 'full' && beforeScope !== 'full' && deliverAgentNotice) {
-                deliverAgentNotice(session, {
-                    kind: 'scope-warning',
-                    label: '定时任务 · 完全权限提醒',
-                    content: '［定时任务权限提醒］定时任务「' + name + '」已把会话「' +
-                        (session.title || session.id) + '」的权限档设为 full（完全权限）。\n' +
-                        '该档位下 AI 命令不进沙箱、可写工作区外任意路径，且不进写审批。若非本意，请到会话权限菜单调低档位。',
-                });
+            // 权限变化只提醒用户，任务正文独立投递。
+            if (effectiveScope === 'full' && beforeScope !== 'full') {
+                const detail = '定时任务「' + name + '」已将「' + (session.title || session.id) +
+                    '」设为完全权限。命令不进沙箱，可写工作区外路径，无写审批。可在会话权限菜单调低。';
+                flash(detail, true);
+                notifyFailure('定时任务 · 完全权限提醒', detail, {key: 'schedule-scope-' + session.id, kind: 'warn'});
             }
             if (session.archivedAt) {
                 // 用户自己设的定时任务，唤醒即恢复归档（§4.13.4：与「外部投递拒收归档会话」是两套语义）

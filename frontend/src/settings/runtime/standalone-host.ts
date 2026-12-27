@@ -176,6 +176,7 @@ export async function startStandaloneSettings(d: HostDeps): Promise<void> {
         d.workspace(route?.workspace || '');
         navigating = false;
         acceptOwnerGeneration(route?.generation);
+        const reopening = !first;
         if (first) {first = false; d.apply();}
         // Never interpolate renderer or CLI input into a CSS selector.
         const pane = Array.from(document.querySelectorAll<HTMLElement>('.snav-item[data-pane], .settings-pane[data-pane]'))
@@ -187,14 +188,21 @@ export async function startStandaloneSettings(d: HostDeps): Promise<void> {
         else d.open(pane);
         document.documentElement.classList.remove('app-booting');
         if (!target) dlg?.focus({preventScroll:true});
-        // 让浏览器先把刚渲染的设置页画进一帧，再叫原生窗 Show——否则 Show 拿到的还是旧合成帧。
-        await new Promise<void>(resolve => {
-            if (typeof globalThis.requestAnimationFrame === 'function') {
-                globalThis.requestAnimationFrame(() => globalThis.setTimeout(resolve, 0));
-            } else {
-                globalThis.setTimeout(resolve, 0);
-            }
-        });
+        // 复用时宿主已请求恢复控制器，visibilitychange 可能晚于导航事件。
+        // 跨过一次实际绘制机会再露出外窗。隐藏时可能没有帧，限时器独立于两次回调。
+        if ((reopening || !document.hidden) && typeof globalThis.requestAnimationFrame === 'function') {
+            await new Promise<void>(resolve => {
+                const finish = () => {
+                    globalThis.clearTimeout(timeout);
+                    globalThis.cancelAnimationFrame?.(frame);
+                    resolve();
+                };
+                const timeout = globalThis.setTimeout(finish, 80);
+                let frame = globalThis.requestAnimationFrame(() => {
+                    frame = globalThis.requestAnimationFrame(finish);
+                });
+            });
+        }
         if (own !== epoch) return; // 等帧期间又有更新的导航，交给最新那次去显示
         try { await d.reveal?.(); } catch (error) { console.warn('显示设置窗口失败', error); }
     };

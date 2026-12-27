@@ -356,7 +356,14 @@ test('directory waits for one activation; global pages do not depend on local wo
     assert.deepEqual(egress, ['9/claim', '9/mounted', '10/claim', '10/failed']);
 });
 
-test('独立设置窗导航渲染完画完一帧后才触发 reveal，旧请求不触发', async t => {
+test('独立设置窗无帧时限时显示，隐藏复用时等绘制且只显示最新导航', {timeout: 1500}, async t => {
+    const frame = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
+    const frames: FrameRequestCallback[] = [];
+    Object.defineProperty(globalThis, 'requestAnimationFrame', {configurable: true, value: (cb: FrameRequestCallback) => frames.push(cb)});
+    t.after(() => {
+        if (frame) Object.defineProperty(globalThis, 'requestAnimationFrame', frame);
+        else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
+    });
     const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
     t.after(() => {
         if (original) Object.defineProperty(globalThis, 'document', original);
@@ -370,14 +377,30 @@ test('独立设置窗导航渲染完画完一帧后才触发 reveal，旧请求�
         querySelectorAll: () => [{dataset: {pane: 'models'}}],
         getElementById: () => null,
     }});
+    let navigate!: () => void;
     await startStandaloneSettings({
-        onNavigate: () => {}, getRoute: async () => ({workspace: '', pane: 'models'}),
+        onNavigate: fn => { navigate = fn; }, getRoute: async () => ({workspace: '', pane: 'models'}),
         workspace: () => {}, apply: () => calls.push('apply'),
         open: (pane: string) => calls.push('open ' + pane), locate: () => {},
         minimize() {}, maximize() {},
         reveal: () => { calls.push('reveal'); },
     });
     assert.deepEqual(calls, ['apply', 'open models', 'remove app-booting', 'reveal']);
+    frames.length = 0;
+    calls.length = 0;
+    Object.defineProperty(document, 'hidden', {value: true});
+    const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+    navigate();
+    await tick();
+    navigate();
+    await tick();
+    assert.equal(frames.length, 2);
+    frames.splice(0).forEach(cb => cb(0));
+    await tick();
+    assert.ok(!calls.includes('reveal'));
+    frames.splice(0).forEach(cb => cb(16));
+    await tick();
+    assert.equal(calls.filter(call => call === 'reveal').length, 1);
 });
 
 test('设置窗 closeDialogs 保留可见界面直到原生窗隐藏，普通弹层仍隐藏 DOM', async t => {

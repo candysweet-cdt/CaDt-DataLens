@@ -46,3 +46,27 @@ test('closeDialogs：强制收场要把 runDirty / runConfirm 一并藏起来', 
             `closeDialogs 要隐藏 ${key}，与 familyDlgList 清单对齐`);
     }
 });
+
+test('模型账号弹层宽度/高度选择器优先级高于 .dialog / .dialog-body（防 CSS chunk 后加载覆盖）', () => {
+    const css = read('styles/settings/common.css');
+    // Vite 生产构建会把 components/dialogs.css 拆到单独 chunk 并排在 common.css 之后；
+    // 单类 .ai-model-editor 与 .dialog 同优先级，width 会被压回 430px。必须保留双类/嵌套提权。
+    assert.match(css, /\.dialog\.ai-model-editor\s*\{[^}]*width:\s*min\(680px/,
+        '账号弹层卡片必须用 .dialog.ai-model-editor 设 680px 宽度，不能退回单类 .ai-model-editor');
+    assert.match(css, /\.dialog\.ai-model-editor\s+\.ai-model-editor-body\s*\{[^}]*max-height:/,
+        '账号弹层正文必须用 .dialog.ai-model-editor .ai-model-editor-body 压过 .dialog-body 的 70vh');
+});
+
+test('主窗口内置设置弹窗 .dialog.dialog-settings 优先级高于 .dialog（防被压回 430px）', () => {
+    const appCss = read('styles/app.css');
+    assert.match(appCss, /\.dialog\.dialog-settings\s*\{[^}]*width:\s*min\(1080px/,
+        '内置设置弹窗外壳必须用 .dialog.dialog-settings 保持 1080px 宽度，不能被后加载的 .dialog 压成 430px');
+});
+
+test('设置标题栏底色与左栏/内容区一致，搜索框顶部留白（防透出 --dialog-bg 或贴上边）', () => {
+    const appCss = read('styles/app.css');
+    assert.match(appCss, /\.dialog\.dialog-settings\s+\.dialog-head\s*\{[^}]*background:\s*var\(--settings-content-bg\)/,
+        '设置头部必须显式使用 --settings-content-bg，不能 transparent 透出外壳浅色 --dialog-bg(#ffffff)');
+    assert.match(appCss, /\.settings-search-wrap\s*\{[^}]*margin:\s*8px\s+0\s+10px/,
+        '设置搜索框包裹层必须有 8px 上边距，避免贴着标题栏下边缘');
+});

@@ -14,6 +14,8 @@
 export type WordCountDoc = {
     binary?: boolean;
     large?: boolean;
+    heavy?: boolean;
+    text?: string | null;
     pane?: {querySelector: (sel: string) => any} | null;
     editor?: {
         getText: () => string;
@@ -61,10 +63,23 @@ export function createWordCount(deps: WordCountDeps) {
         const s = String(text || '');
         if (!s) return 0;
         if (s === cacheText) return cacheTotal;
-        const cjk = (s.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length;
-        const latin = (s.match(/[A-Za-z0-9]+(?:[''-][A-Za-z0-9]+)*/g) || []).length;
+        // 单次遍历，不为每个汉字或单词构造匹配数组。
+        let total = 0, word = false, connector = false;
+        for (let i = 0; i < s.length; i++) {
+            const c = s.charCodeAt(i);
+            if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+                if (!word && !connector) total++;
+                word = true;
+                connector = false;
+                continue;
+            }
+            if ((c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3040 && c <= 0x30ff) ||
+                (c >= 0xac00 && c <= 0xd7af)) total++;
+            connector = word && (c === 39 || c === 45);
+            word = false;
+        }
         cacheText = s;
-        cacheTotal = cjk + latin;
+        cacheTotal = total;
         return cacheTotal;
     }
 
@@ -74,10 +89,12 @@ export function createWordCount(deps: WordCountDeps) {
         const file = deps.getFile();
         const show = !!(file && file.editor && !file.binary && !file.large);
         stCount.style.display = show ? '' : 'none';
-        if (!show || !file || !file.editor) return;
+        if (!show || !file || !file.editor) { cacheText = null; return; }
         // 选中统计已并入「行:列」（JetBrains 风格），这里只保留全文总字数，
         // 两个数字分开落在不同格子，各自变化互不推挤。
-        const total = countWords(file.editor.getText());
+        // 降能力档的代码编辑器已在 onChange 同步全文，复用该快照。
+        const total = countWords(file.heavy && deps.getMode() === 'code' && file.text != null
+            ? file.text : file.editor.getText());
         stCount.textContent = '全文 ' + total + ' 字';
         stCount.dataset.tip = '全文总字数（CJK 字符数 + 英文单词数）；选中字符数见光标位置';
     }

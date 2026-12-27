@@ -18,6 +18,7 @@ import {normalizeMdPreviewWidth} from '../../core/md-preview-width.ts';
 import {isValidKeyStyleId, DEFAULT_KEY_STYLE} from '../../core/keybindings.ts';
 import {WRITING_FONTS, WRITING_PAPERS} from '../../core/writing.ts';
 import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from '../../core/code-shot.ts';
+import {normalizeChatVisualMode} from '../../core/ai-settings/chat-visual-mode.ts';
 
 export interface UiFontFace {
     id: string;
@@ -63,7 +64,7 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     } catch (e) {}
 
     // 命名迁移：preCommands / preCommandsEnabled → lifecycleHooks / lifecycleHooksEnabled
-    // （旧名 pre-command 只表达「前置命令」，与 9 个生命周期事件不符）。只在旧键存在时搬一次，
+    // （旧名 pre-command 只表达「前置命令」，与 10 个生命周期事件不符）。只在旧键存在时搬一次，
     // 已写新键的配置不被覆盖；旧键一律删除，避免两套字段长期并存。
     if (Object.prototype.hasOwnProperty.call(s, 'preCommands')) {
         if (!Array.isArray(s.lifecycleHooks) && Array.isArray(s.preCommands)) {
@@ -225,6 +226,8 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     s.aiWidgetModel = s.aiWidgetModel !== false;
     s.aiWidgetChart = s.aiWidgetChart !== false;
     s.aiWidgetHtml = s.aiWidgetHtml !== false;
+    // 新聊天会话的默认配图档（较多 / 适中 / 较少 / 禁用）；非法或缺失回落「较多」
+    s.aiChatVisualMode = normalizeChatVisualMode(s.aiChatVisualMode);
     // 任务清单默认展开（默认关 = 收起成一行进度摘要）
     s.aiTodosDefaultExpanded = s.aiTodosDefaultExpanded === true;
     // AI 工作时自动收起编辑区（默认关；存量配置缺该键即视为关，不会悄悄改布局）

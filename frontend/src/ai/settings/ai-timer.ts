@@ -193,6 +193,7 @@ export type AITimerDeps = {
 export function createAITimer(ctx: AITimerDeps) {
     const timers = new Map();   // id → AITimerInfo
     const sessions = new Map(); // id → 启动时的会话 id（Go 侧不感知会话）
+    const manualCountups = new Set<string>(); // 手动秒表保留会话归属，但结束时不唤醒模型。
     let styleInjected = false;
     let tickTimer: ReturnType<typeof setTimeout> | 0 = 0;
     let detailId = '';          // 弹层当前展示的详情计时器 id（空 = 列表视图）
@@ -706,6 +707,7 @@ export function createAITimer(ctx: AITimerDeps) {
         const list = (result && result.list) || [];
         const created = (result && result.created) || {};
         sessions.set(created.id, sid);
+        if (mode === 'countup' && !ownerSessionId && created.id) manualCountups.add(created.id);
         sync(list);
         return created;
     }
@@ -791,6 +793,10 @@ export function createAITimer(ctx: AITimerDeps) {
         sessions.delete(info.id);
         timers.delete(info.id);
         render();
+        if (manualCountups.delete(info.id)) {
+            if (info.auto) flash('正计时「' + (info.label || '计时器') + '」已自动停止');
+            return '';
+        }
         return owner;
     }
 

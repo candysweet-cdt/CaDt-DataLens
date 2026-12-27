@@ -2,6 +2,7 @@
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // config 为重赋值 let（经 getConfig() 读）；
 // 对话框基建（openAIDialog/closeAIDialog/dialogNode/dialogButton）也归本模块（方案 M4 搬入）；浮动窗折叠状态经 ctx 访问器读写。
+import {compactRunOf} from '../session/ai-compact-run.ts';
 import {aiClamp, aiCtxBannerShow, aiCtxBannerState, aiEstimateTokens, aiEstimateImageTokens, aiEstimateVideoTokens, aiTextOf} from '../core/ai-constants.ts';
 import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateMessageTokens} from '../chat/ai-token-estimate.ts';
 import {Button, createInput, createModal, createSelect, createSwitch, createTextarea} from '../../core/ui/public.ts';
@@ -704,12 +705,17 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         // 压缩仍可用、只是摘要略粗。按钮保持「压缩上下文」可点，仅补一句预期说明。
         // 已排队优先：生成中点过压缩后，banner 与弹层按钮保持同一个可见态（再点 = 取消）。
         if (el.ctxCompact) {
-            const queued = !!(session && session.pendingCompact);
+            const running = compactRunOf(session?.id);
+            const queued = !!(session && session.pendingCompact && !running);
+            el.ctxCompact.disabled = !!running?.committing;
             el.ctxCompact.classList.toggle('is-queued', queued);
             el.ctxCompact.removeAttribute('aria-disabled');
-            if (queued) {
+            if (running) {
+                el.ctxCompact.textContent = running.committing ? '正在保存压缩结果' : '取消本次压缩';
+                el.ctxCompact.dataset.tip = '只取消摘要，不停止主任务';
+            } else if (queued) {
                 el.ctxCompact.textContent = '已排队 · 点击取消';
-                el.ctxCompact.dataset.tip = '本轮结束后自动压缩，点击取消';
+                el.ctxCompact.dataset.tip = '当前回复或工具组结束后尝试压缩，点击取消';
             } else {
                 el.ctxCompact.textContent = '压缩上下文';
                 if (view.compactBlocked) {

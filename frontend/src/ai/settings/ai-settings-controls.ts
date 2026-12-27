@@ -2,6 +2,7 @@
 import {createAISettingsMenus, type AISettingsMenusDeps as Menus} from './ai-settings-menus.ts';
 import {createAIUsageQuota} from '../usage/ai-usage-quota.ts';
 import {createAIUsageRender} from '../usage/ai-usage-render.ts';
+import {fillEntryForAccount} from './ai-catalog-context.ts';
 
 type UsageView = Parameters<typeof createAIUsageRender>[0];
 type Handle = ReturnType<Menus['handles']['getUsageHandle']>;
@@ -53,7 +54,8 @@ export function createAISettingsControls(deps: AISettingsControlsDeps) {
         layout, permission, worktree, sessionActions, cross, dialogs,
         modelList: {
             anchor: () => opt.models,
-            fill: (entry, id) => modelCatalog.fill(entry, id),
+            // 新增条目回填带账号上下文：v2 开启时按账号协议与 catalogPlatform 解析，未知字段不覆盖。
+            fill: (entry, id, profile) => { fillEntryForAccount(modelCatalog, profile as any, entry, id); },
             save: deps.models.save,
             refreshPane: deps.models.refreshPane,
             renderList: deps.models.renderList,

@@ -152,7 +152,7 @@ const RISK_REASONS: Record<string, string> = {
     'opt-activity-retention': '操作留痕保留月数，调小会更早删除审计记录',
     'plugin-market-source-mode': '插件市场数据源（Gitee / GitHub）',
     'envvar-encrypted': '环境变量存储与加密方式',
-    'lifecycle-enabled': '总开关控制「生命周期钩子自动执行」：覆盖打开/关闭工作区、会话起轮、工具前后、权限请求、停止生成等 9 个事件',
+    'lifecycle-enabled': '总开关控制「生命周期钩子自动执行」：覆盖软件启动、打开/关闭工作区、会话起轮、工具前后、权限请求、停止生成等 10 个事件',
     'orch-opt-final-review-default': '编排默认关闭终审会少最后一道整体质量关卡',
     'orch-opt-max-parallel': '编排默认并发越高，同时改文件与消耗 token 的速度越快',
     'orch-opt-max-attempts': '编排自动重试次数影响返工成本',
