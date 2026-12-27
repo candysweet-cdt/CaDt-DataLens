@@ -136,7 +136,7 @@ test('队列端口构造时不读输入栈；停止暂停与队列冲刷使用�
             flushMessageQueue: async id => { seen.push('flush:' + id); },
             renderMessageQueue() {}, isQueuePaused: () => false, pauseQueue: id => { seen.push('pause:' + id); },
         };
-    }, () => [], id => seen.push('notices:' + id));
+    }, id => seen.push('notices:' + id));
     ready = true;
     port.pause('a');
     port.flush('b');

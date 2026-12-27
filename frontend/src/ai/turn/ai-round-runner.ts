@@ -15,15 +15,17 @@
 import {SHRINK_KEEP_TOOL_RESULTS, SHRINK_NOTE_COOLDOWN_MS} from '../chat/ai-context-slim.ts';
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 import {lastBuildShrinkPressure, lastBuildShrinkRatio, shouldMarkShrinkNote} from '../chat/ai-build-metrics.ts';
-import {AI_DEFAULT_SYSTEM_PROMPT, AI_TOOL_ROUND_LIMIT, aiEstimateToolsTokens, aiIsContextOverflowError, aiNormalizeImage, aiNormalizeVideo, aiScopeOf} from '../core/ai-constants.ts';
+import {AI_DEFAULT_SYSTEM_PROMPT, aiEstimateToolsTokens, aiIsContextOverflowError, aiNormalizeImage, aiNormalizeVideo, aiScopeOf} from '../core/ai-constants.ts';
 import {planModeBlock} from '../core/ai-system-context.ts';
 import {isDiscussionSideChat} from '../session/ai-session-scope.ts';
+import {visualDisabled} from '../session/ai-session-visual-mode.ts';
 import {normalizeUsageConfig} from '../core/ai-config-model.ts';
-import {estimateApiMessagesContext} from '../chat/ai-token-estimate.ts';
+import {prepareRoundCompact, projectCompactHistory, shrinkOverflowHistory} from './ai-round-compact.ts';
+import {estimateApiMessagesContext, estimateApiMessagesTokens} from '../chat/ai-token-estimate.ts';
 import {planApprovalKey} from '../chat/ai-plan-approval.ts';
 import {quoteMarkupFromAttachments} from '../chat/ai-quote.ts';
-import {compactRun} from '../session/ai-compact-run.ts';
-import {compactPreparationSessionId} from '../session/ai-compact-flow.ts';
+import {storeCompactPause} from '../chat/ai-compact-pause.ts';
+import {compactLimitsFor} from '../chat/ai-compact-budget.ts';
 import {resolveSessionModelRef, sessionContextWindow} from '../session/ai-session-model-ref.ts';
 import {turnStartAt} from '../session/ai-session-store.ts';
 
@@ -77,7 +79,6 @@ export type RoundQueuePort = {
     hasInterject: (sessionId: string) => boolean;
     itemsForSession: (sessionId: string) => any[];
     clearInterject: (sessionId: string) => void;
-    currentItems: () => any[];
     flush: (sessionId: string) => any;
     flushNotices: (sessionId: string) => any;
     render: () => void;
@@ -89,16 +90,18 @@ export type RoundQueuePort = {
 
 // 压缩域：轮末自动压缩、连击计数清零、AI 登记的压缩、上下文溢出后的「压缩 + 重发」。
 export type RoundCompactPort = {
+    afterStop?: (session: any) => unknown;
+    startBoundary?: (options: any) => boolean;
     maybeAuto: (session: any) => any;
     clearLoopCounts: (sessionId: string) => void;
     runPending: (session: any) => any;
-    recoverOverflow: (session: any) => any;
+
 };
 
 // 回合账本：审计事件 / 用量事实 / 会话日志入队 / 工具失败账清零——都是「把这一轮发生过什么记下来」。
 export type RoundAuditPort = {
     turnEvent: (sessionId: string, roundKey: string, kind: string, reason?: string) => void;
-    usageFact: (sessionId: string, assistant: any) => void;
+    usageFact: (sessionId: string, assistant: any, estimateHint?: {promptTokens?: number, stopped?: boolean}) => void;
     logSave: (session: any) => void;
     /** 清该会话的工具熔断 / 循环账（回合首轮调用；传会话 id 避免抹掉并行会话的账）。 */
     resetToolFailures: (sessionId?: string) => void;
@@ -132,6 +135,7 @@ export type RoundNextSuggestionPort = {
 // 请求组装：anchor 是 buildApiMessages 写下的实测 usage 侧信道，两者必须来自同一个实例。
 export type RoundBuildPort = {
     messages: (session: any, endIndex: any, systemText: any) => any[];
+    measure?: (session: any, end: number, system: string) => number;
     anchor: () => any;
 };
 
@@ -177,6 +181,15 @@ export type AIRoundRunnerDeps = {
 
 // ===== 回合运行器（createAIRoundRunner：startRound 起轮 → finishStream 收尾 / finishStreamError 错误收尾） =====
 export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
+    const retries = new WeakMap<object, number[]>();
+    function allowOverflowRetry(session: object) {
+        const now = Date.now();
+        const recent = (retries.get(session) || []).filter(t => now - t < 60000);
+        if (recent.length >= 2) return false;
+        retries.set(session, [...recent, now]);
+        return true;
+    }
+
     function ownsTurn(stream: any): boolean {
         return !!stream && !stream.finished && deps.streams.get(stream.sessionId) === stream;
     }
@@ -196,20 +209,10 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             finishStream(s);
             return;
         }
-        // 对齐 harness：无硬性轮数上限。每 AI_TOOL_ROUND_LIMIT 轮注入一次轻提醒，
-        // 停止只由用户中止、上下文压缩或模型自然结束触发。
-        if (s.roundNo > 0 && s.roundNo % AI_TOOL_ROUND_LIMIT === 0 && s.lastRoundNote !== s.roundNo) {
-            s.lastRoundNote = s.roundNo;
-            // 只进数据层（随请求发给模型 + 回合切分口径），对话区不渲染（msg-silent），
-            // 也不再弹 transient 提示——作者裁定：这是模型的内部维护信息，不是对话内容
-            session.messages.push({
-                role: 'user',
-                content: '（系统提示）工具调用轮次已达 ' + s.roundNo + '。长任务可以继续执行；如已接近完成，建议适时总结收尾。',
-                status: 'done',
-                ts: Date.now(),
-                systemNote: true,
-            });
-        }
+        s.compactWindow ??= sessionContextWindow(session, deps.getConfig());
+        s.compactLimits ??= compactLimitsFor(session, deps.getConfig(), s.compactWindow, s.profileCfg?.maxTokens);
+        s.overflowRecovered = false;
+        s.overflowInput = 0;
         s.roundNo += 1;
         s.roundId = session.id + '#' + s.baseRound + '-' + s.roundNo;
         // 新一轮开始：上一轮的来源快照与在途预测立即作废（工具续轮也算新请求）。
@@ -251,8 +254,9 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         s.tools = s.bridgeAnswer || discussionOnly ? [] : deps.scope.tools(aiScopeOf(session), s.plan, session);
         const desktopTools = s.tools?.filter((tool: any) => tool.mcpServer === 'windows');
         if (desktopTools?.length && s.assistant) s.assistant.desktopToolTokens = aiEstimateToolsTokens(desktopTools);
-        s.systemPrompt = (s.baseSystemPrompt || AI_DEFAULT_SYSTEM_PROMPT) +
-            (s.plan ? '\n\n' + planModeBlock() : '');
+        const currentPrompt = !s.bridgeAnswer && !discussionOnly && s.promptForTools?.(session, s.tools);
+        s.systemPrompt = (currentPrompt || s.baseSystemPrompt || AI_DEFAULT_SYSTEM_PROMPT) +
+            (s.plan ? '\n\n' + planModeBlock({visualOff: visualDisabled(session)}) : '');
         // 一轮对话固定使用启动时的模型配置：对话中切换模型从下一条消息开始生效，
         // 本轮剩余的工具轮仍走旧模型；消息头标签跟随本轮实际请求的模型。
         if (s.assistant && s.profileCfg && s.profileCfg.model) s.assistant.model = s.profileCfg.model;
@@ -295,7 +299,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                     return;
                 }
                 session.messages.splice(insertAt, 0, ...drainedSteerMessages);
-                deps.persistSessions();
+                deps.persistSessions(session);
                 deps.queue.render();
                 if (deps.isOpen() && deps.currentSession() === session) deps.ui.notify({type: 'messages-dirty'});
             }
@@ -306,10 +310,78 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             return;
         }
         deps.ui.notify({type: 'assistant-patch', session, assistant: s.assistant, streaming: true});
+        dispatchPrepared(s, session, drainedSteer, drainedSteerMessages, 'initial');
+    }
+
+    function dispatchPrepared(s: any, session: any, drainedSteer: any, drainedSteerMessages: any, phase: 'initial' | 'resume' | 'overflow') {
+        if (!ownsTurn(s)) return;
+        if (s.stopped || deps.sessionById(s.sessionId) !== session || !session.messages.includes(s.assistant)) {
+            finishStream(s);
+            return;
+        }
+        const projection = projectCompactHistory(session, s);
+        const index = projection.messages.indexOf(s.assistant);
         let apiMessages = s.bridgeAnswer ? [
             {role: 'system', content: '只根据本条请求生成简短的纯文本回复。'},
             {role: 'user', content: s.bridgeAnswer.prompt},
-        ] : deps.build.messages(session, index, s.systemPrompt);
+        ] : deps.build.messages(projection, index, s.systemPrompt);
+        const limits = s.compactLimits || compactLimitsFor(session, deps.getConfig(), s.compactWindow, s.profileCfg?.maxTokens);
+        const force = phase === 'overflow';
+        const tools = aiEstimateToolsTokens(s.tools || []);
+        // steer 会增加请求体积：超过窗口 90% 时把这批插话改回排队（不中断本轮，也不强塞超限请求）。
+        if (drainedSteerMessages && drainedSteerMessages.length) {
+            const windowSize = s.compactWindow;
+            const tokens = Math.max(estimateApiMessagesTokens(apiMessages), estimateApiMessagesContext(apiMessages, deps.build.anchor()).tokens) + tools;
+            if (windowSize > 0 && tokens >= limits.hard) {
+                const inserted = new Set(drainedSteerMessages);
+                session.messages = session.messages.filter((message: any) => !inserted.has(message));
+                deps.queue.restoreItems(drainedSteer, 'queue');
+                drainedSteer = drainedSteerMessages = null;
+                deps.persistSessions(session);
+                deps.queue.render();
+                if (deps.isOpen() && deps.currentSession() === session) deps.ui.notify({type: 'messages-dirty'});
+                deps.flash('插话后上下文将达到发送上限，已改回排队（本轮结束后发送）', true);
+                const rebuilt = projectCompactHistory(session, s);
+                apiMessages = deps.build.messages(rebuilt, rebuilt.messages.indexOf(s.assistant), s.systemPrompt);
+            }
+        }
+        const before = (force && s.overflowInput) || estimateApiMessagesTokens(apiMessages) + tools;
+        let reduced = false;
+        if (force && !session.pendingCompact) {
+            const smaller = shrinkOverflowHistory(projection);
+            if (smaller) {
+                const preview = deps.build.messages(smaller, index, s.systemPrompt);
+                const cost = estimateApiMessagesTokens(preview) + tools;
+                if (cost < limits.hard && cost <= s.overflowInput * .9) {
+                    apiMessages = preview;
+                    reduced = true;
+                }
+            }
+        }
+        if (!reduced && !s.bridgeAnswer && deps.compact.startBoundary && phase !== 'resume' && (force || s.roundNo > 1)) {
+            const id = s.roundId;
+            const authority = [session.scope, session.planMode, session.workspace];
+            const owns = () => ownsTurn(s) && s.roundId === id && deps.sessionById(s.sessionId) === session;
+            const waiting = prepareRoundCompact({
+                session, stream: s, before, window: s.compactWindow, config: deps.getConfig(), force,
+                start: deps.compact.startBoundary, owns,
+                measure: view => (deps.build.measure?.(view, view.messages.indexOf(s.assistant), s.systemPrompt) ??
+                    estimateApiMessagesTokens(deps.build.messages(view, view.messages.indexOf(s.assistant), s.systemPrompt))) + tools,
+                resume: success => {
+                    if (!owns()) return;
+                    if (s.stopped) return finishStream(s);
+                    if (session.scope !== authority[0] || session.planMode !== authority[1] || session.workspace !== authority[2]) {
+                        s.assistant.status = 'error';
+                        s.assistant.error = '压缩期间权限、计划模式或工作区改变，已停止续发。';
+                        return finishStream(s);
+                    }
+                    if (s.compactStorageFailure || (force && !success)) return failBudget(s);
+                    dispatchPrepared(s, session, drainedSteer, drainedSteerMessages, 'resume');
+                },
+            });
+            if (waiting) return;
+            if (force) return failBudget(s);
+        }
         // 插桩点 agent/request（Cordis waterfall）：请求发出前，插件可改写 apiMessages；
         // 返回非数组时忽略（防止插件把请求换成垃圾导致整轮崩）。
         if (!s.bridgeAnswer) {
@@ -318,22 +390,13 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             });
             if (Array.isArray(hooked)) apiMessages = hooked;
         }
-        // steer 会增加请求体积：超过窗口 90% 时把这批插话改回排队（不中断本轮，也不强塞超限请求）。
-        if (drainedSteerMessages && drainedSteerMessages.length) {
-            const windowSize = sessionContextWindow(session, deps.getConfig());
-            const tokens = estimateApiMessagesContext(apiMessages, deps.build.anchor()).tokens + aiEstimateToolsTokens(s.tools);
-            if (windowSize > 0 && tokens > windowSize * 0.9) {
-                const inserted = new Set(drainedSteerMessages);
-                session.messages = session.messages.filter((message: any) => !inserted.has(message));
-                deps.queue.restoreItems(drainedSteer, 'queue');
-                deps.persistSessions();
-                deps.queue.render();
-                if (deps.isOpen() && deps.currentSession() === session) deps.ui.notify({type: 'messages-dirty'});
-                deps.flash('插话后上下文将超过窗口 90%，已改回排队（本轮结束后发送）', true);
-                const rebuiltIndex = session.messages.indexOf(s.assistant);
-                apiMessages = deps.build.messages(session, rebuiltIndex >= 0 ? rebuiltIndex : null, s.systemPrompt);
-            }
-        }
+        const finalTokens = estimateApiMessagesTokens(apiMessages) + aiEstimateToolsTokens(s.tools || []);
+        if (!s.bridgeAnswer && s.compactWindow > 0 && (finalTokens >= limits.hard ||
+            (s.overflowInput > 0 && finalTokens > s.overflowInput * .9)))
+            return failBudget(s);
+        if (s.overflowInput && !allowOverflowRetry(session)) return failBudget(s);
+        s.sentInput = finalTokens;
+        s.roundStartedAt = Date.now();
         // 应急收缩首次介入时落一条会话留痕：它只改「发出去的内容」、磁盘历史原样，
         // 面板占用会突然掉一大截（如 85%→64%），不留痕用户无从知晓发生了什么。
         // 触发/解除随估算在 90% 线两侧抖动，冷却由 ai-build-metrics 的 shouldMarkShrinkNote 去重。
@@ -354,7 +417,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 const insertAt = session.messages.indexOf(s.assistant);
                 if (insertAt >= 0) session.messages.splice(insertAt, 0, noteMsg);
                 else session.messages.push(noteMsg);
-                deps.persistSessions();
+                deps.persistSessions(session);
                 deps.audit.logSave(session);
                 if (deps.isOpen() && deps.currentSession() === session) deps.ui.notify({type: 'messages-dirty'});
             }
@@ -373,9 +436,8 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 });
             } catch (e) { /* 忽略原因：快照只是可选增强，提交失败不影响这一轮请求。 */ }
         }
-        // 上游未回 usage 时的输入侧本地估算：取本轮最终发送的 apiMessages（含 hook/瘦身/锚点）与工具 schema。
-        // 若流结束收到真实 usage 则直接用它，不会消费这个兜底估算。
-        s.estimatedPromptTokens = estimateApiMessagesContext(apiMessages, deps.build.anchor()).tokens
+        // 本轮输入侧估算只存于内存流状态 s（不落 assistant / JSONL）：上游未回 usage 时流结束当场估算直写统计库。
+        s.estimatedPromptTokens = (s.overflowInput || s.compactPinned?.length) ? finalTokens : estimateApiMessagesContext(apiMessages, deps.build.anchor()).tokens
             + (Array.isArray(s.tools) && s.tools.length ? aiEstimateToolsTokens(s.tools) : 0);
         try {
             sendRoundRequest(s, apiMessages);
@@ -392,7 +454,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         if (result && typeof result.then === 'function') {
             result.catch((e: any) => {
                 // 工具续轮沿用同一个流对象，迟到的拒绝还需要按请求 ID 校验归属。
-                if (!ownsTurn(s) || s.roundId !== requestId) return;
+                if (!ownsTurn(s) || s.roundId !== requestId || s.closedRoundId === requestId) return;
                 handleRoundSendError(((e as any) && (e as any).message) || String(e || '请求失败'), s, apiMessages);
             });
         }
@@ -408,11 +470,32 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 s.profileCfg = retryCfg;
                 // 消息头标签跟随本轮实际请求的模型（与 startRound 开头的口径一致）
                 if (s.assistant && retryCfg.model) s.assistant.model = retryCfg.model;
+                // 换号重发后来源快照以最终发送的 profileCfg 为准：覆盖旧候选（同轮最后一次有效发送）。
+                if (deps.nextSuggestion && !s.bridgeAnswer) {
+                    try {
+                        deps.nextSuggestion.remember({
+                            sessionId: s.sessionId,
+                            roundId: s.roundId,
+                            messages: apiMessages,
+                            tools: s.tools,
+                            profileCfg: s.profileCfg,
+                        });
+                    } catch (e) { /* 忽略原因：快照只是可选增强，提交失败不影响本轮请求。 */ }
+                }
                 sendRoundRequest(s, apiMessages);
                 return;
             }
         }
         finishStreamError(message, s);
+    }
+
+    function failBudget(s: any) {
+        s.overflowRecovered = true;
+        s.assistant.status = 'error';
+        s.budgetPaused = true;
+        deps.queue.pause(s.sessionId);
+        s.assistant.error = s.compactStorageFailure || '上下文无法安全发送，已保留进度。请压缩历史或切换更大窗口。';
+        finishStream(s);
     }
 
     function finishStreamError(message: any, target: any) {
@@ -426,15 +509,28 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         });
         if (typeof hooked === 'string') text = hooked;
         const session = deps.sessionById(current.sessionId);
-        // 上下文溢出：先收尾这一轮（释放租约 / 落盘），再强制压缩 + 重发本轮，
-        // 不把「错误卡」留成死路（六份参照 harness 都有这条恢复分支）。
+        // 仅重试未产生输出的物理请求，禁止重发用户轮。
         const recover = !!session && !current.stopped && !current.overflowRecovered &&
-            aiIsContextOverflowError(text);
-        if (recover) current.overflowRecovered = true;
+            aiIsContextOverflowError(String(message));
+        if (session && aiIsContextOverflowError(String(message))) {
+            current.overflowRecovered = true;
+            if (recover && deps.compact.startBoundary && !current.bridgeAnswer && !current.assistant.content && !current.assistant.reasoning && !current.assistant.thinking &&
+                !current.toolCalls.size && !current.firstTokenAt) {
+                current.overflowInput = current.sentInput;
+                current.roundId += '-overflow';
+                dispatchPrepared(current, session, null, null, 'overflow');
+                return;
+            }
+            if (!current.stopped && !current.assistant.content && !current.assistant.reasoning &&
+                !current.assistant.thinking && !current.toolCalls.size && !current.firstTokenAt) return failBudget(current);
+            current.assistant.status = 'error';
+            current.assistant.error = text;
+            finishStream(current);
+            return;
+        }
         current.assistant.status = 'error';
         current.assistant.error = text;
         finishStream(current);
-        if (recover) deps.compact.recoverOverflow(session);
     }
 
     function finishStream(target: any) {
@@ -462,7 +558,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             const idx = session.messages.indexOf(current.assistant);
             if (idx >= 0) {
                 current.assistant.finishedAt = Date.now();
-                const started = turnStartAt(session, idx);
+                const started = Number(current.startedAt) || turnStartAt(session, idx);
                 if (started) current.assistant.turnMs = Math.max(0, current.assistant.finishedAt - started);
             }
         }
@@ -478,7 +574,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 });
             } catch (e) {}
         }
-        deps.audit.usageFact(current.sessionId, current.assistant);
+        deps.audit.usageFact(current.sessionId, current.assistant, {promptTokens: current.estimatedPromptTokens, stopped: !!current.stopped});
         // 账号分组轮换：自然完成清当前成员的 429 连击（「连续」以成功为界，§3.2）
         if (deps.accountRotation && deps.accountRotation.onSuccess && current.assistant.status === 'done') {
             deps.accountRotation.onSuccess(current);
@@ -496,7 +592,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             current.pauseOnce = false;
             deps.queue.pause(current.sessionId);
         }
-        const shouldFlush = !deps.queue.isPaused(current.sessionId) &&
+        const shouldFlush = !deps.queue.isPaused(current.sessionId) && !current.budgetPaused &&
             (deps.queue.hasInterject(current.sessionId) ||
                 deps.queue.itemsForSession(current.sessionId).length > 0);
         deps.queue.clearInterject(current.sessionId);
@@ -515,15 +611,48 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             if (current.assistant.status === 'done') deps.ui.notify({type: 'session-unread', session, status: 'done'});
             else if (current.assistant.status === 'error') deps.ui.notify({type: 'session-unread', session, status: 'error'});
         }
-        deps.persistSessions();
+        deps.persistSessions(session);
         deps.ui.notify({type: 'session-list-dirty'});
         deps.audit.logSave(session);
         if (session) deps.maybeAutoTitle(session);
         // 终态写盘已入队：whenIdle 等队列排空后再释放回合租约；失败则保持锁。
+        // 仅接受后端确认停止的纯文本步骤。工具仍在收尾或只收到界面兜底时不能裁剪。
+        const stopCompact = current.stopped && current.compactAfterStop && session;
+        const safeStop = stopCompact && current.assistant.finishReason === 'stopped' &&
+            !current.toolCalls.size && !session.messages.some((m: any) => m.status === 'running' || m.interrupted);
+        if (stopCompact && !safeStop) deps.flash('尚未确认所有操作已结束，已停止且未压缩。');
+        const pendingFirst = !!session?.pendingCompact && !session.pendingCompact.needsConfirmation && !current.stopped && !current.overflowRecovered;
+        const afterRelease = () => {
+            if (current.budgetPaused) {
+                if (!current.compactStorageFailure && session && deps.sessionById(current.sessionId) === session &&
+                    !deps.streams.get(current.sessionId) && session.messages.includes(current.assistant)) {
+                    storeCompactPause(session, current.compactPinned);
+                    if (deps.currentSession() === session) deps.ui.notify({type: 'messages-dirty'});
+                }
+                return;
+            }
+            if (safeStop && deps.sessionById(current.sessionId) === session && !deps.streams.get(current.sessionId)) {
+                deps.compact.afterStop?.(session);
+                return;
+            }
+            if (!session || deps.sessionById(current.sessionId) !== session || deps.streams.get(current.sessionId)) return;
+            if (deps.queue.isPaused(session.id) || stopCompact) return;
+            if (pendingFirst && (deps.compact.runPending(session) || session.pendingCompact?.waitingForSlot)) return;
+            if (shouldFlush || deps.queue.itemsForSession(session.id).length) {
+                deps.queue.flush(session.id);
+                return;
+            }
+            if (current.stopped) return;
+            if (!current.overflowRecovered && ['done', 'error'].includes(current.assistant.status)) {
+                if (current.assistant.status === 'done') deps.compact.clearLoopCounts(session.id);
+                if (deps.compact.maybeAuto(session)) return;
+            }
+            deps.queue.flushNotices(session.id);
+        };
         if (current.leaseHeld) {
             current.leaseHeld = false;
-            deps.releaseTurnLease(current.sessionId);
-        }
+            deps.releaseTurnLease(current.sessionId, afterRelease);
+        } else afterRelease();
         // 「是不是活动会话」由宿主判断（两边都握着这个事实）：模块只报「这条流的监视可以同步了」。
         deps.ui.notify({type: 'session-watch', sessionId: current.sessionId});
         if (session && wasViewed && deps.isOpen()) {
@@ -550,37 +679,6 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 deps.ui.notify({type: 'composer-takeover-dirty'});
                 deps.ui.notify({type: 'message-queue-dirty'});
             }
-        }
-        if (shouldFlush) {
-            if (session) deps.queue.flush(session.id);
-            const viewing = deps.currentSession();
-            if (viewing && (!session || viewing.id !== session.id)) deps.queue.flush(viewing.id);
-        }
-        // 消费点 2（§4.4 时机 3）：流已注销，残余通知交给空闲唤醒——目标此时空闲就起新一轮，
-        // 否则按忙排队。
-        //
-        // **只在不冲用户队列时才冲通知**：flushMessageQueue 是 async 且不 await，
-        // 它内部的 startSessionTurn 要经过多个 await 才 attachStream，此刻 isSessionBusy
-        // 仍是 false → 紧接着冲通知会**再起一轮**，两轮并发、落败方的 assistant 被置
-        // stopped（子代理审查 #5）。用户队列优先的语义本来也是「这一轮先跑用户消息，
-        // 通知等它结束的边界」——跳过即可，且现在有重试触发器兜底，不会滞留。
-        if (!shouldFlush && session) deps.queue.flushNotices(session.id);
-        // 一轮结束后检查上下文预算：超阈值则自动压缩（不打断生成，此处已无 stream）。
-        // **error 收尾同样要检查**：一轮把上下文堆过阈值后报错收场（限流 / 超窗措辞没命中
-        // 恢复分支），而发送门禁已经拦住新轮——轮末检查若只在 done 时跑，这个会话就永久
-        // 卡死（实测：47 轮的会话停在 94%，最后一轮恰好 error 越阈）。maybeAutoCompact
-        // 内部有阈值判断，估算没过线时本来就是空操作，error 时多调一次没有副作用。
-        // overflowRecovered 的错误已走「强制压缩 + 重发」分支，这里跳过避免双重压缩。
-        if (session && !current.stopped && (current.assistant.status === 'done' || current.assistant.status === 'error')) {
-            if (current.assistant.status === 'done') {
-                deps.compact.clearLoopCounts(session.id);
-            }
-            setTimeout(() => {
-                if (!deps.streams.anyLive() && !compactRun() && !compactPreparationSessionId() && !deps.queue.currentItems().length) {
-                    // AI 登记的压缩优先于自动压缩：同一时刻只跑一个压缩任务（oneShot 是全局单例）
-                    if (!deps.compact.runPending(session)) deps.compact.maybeAuto(session);
-                }
-            }, 0);
         }
         // 轮次完成后自动补查「当前会话绑定账号」的用量（cc-switch 式）：
         // fire-and-forget——不 await、不 flash、不弹用量层，失败只落 error 缓存，全程静默；

@@ -11,7 +11,8 @@ import {AI_SCOPES, aiTextOf, aiNowId} from '../core/ai-constants.ts';
 import {modelEntryOf, newOpencodeSessionId} from '../core/ai-config-model.ts';
 import {effectiveModelsOf} from '../config/ai-account-groups.ts';
 import {normalizeDefaultScope} from '../security/ai-permissions.ts';
-import {normalizeSessionGroup} from './ai-session-store.ts';
+import {normalizeSessionGroup, normalizeSessionTags} from './ai-session-store.ts';
+import {normalizeChatVisualMode} from './ai-session-visual-mode.ts';
 
 export type AISessionNewDataDeps = {
     /** 当前配置（活引用，读，不写）。 */
@@ -24,6 +25,8 @@ export type AISessionNewDataDeps = {
     multiWorkspace: () => boolean;
     /** 已安装的桌面控制 server 数（决定新会话的桌面默认值）。 */
     desktopInstalled: () => number;
+    /** 新聊天会话的默认配图档位（设置 → AI → 聊天显示）。可缺省：缺省按「较多」。 */
+    visualModeDefault?: () => unknown;
 };
 
 export type AISessionNewData = {
@@ -102,6 +105,14 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
             // 会话模式（'chat' = 聊天模式；缺省 'work'）：列表归属与聊天提示词注入的唯一依据。
             // 与 noWorkspace 独立——旧会话沙盒入口建的是 work 模式。
             mode: chat ? 'chat' : 'work',
+            // 聊天会话的工作工具开关：新会话一律从聊天面开始，work_tools 入口 / 计划获批时置位，随会话持久化。
+            workTools: false,
+            // 配图倾向：只有聊天会话有。调用方可经 sessionOpts.visualMode 指定，否则取设置里的默认档，再回落「较多」。
+            visualMode: chat
+                ? normalizeChatVisualMode(sessionOpts && sessionOpts.visualMode !== undefined
+                    ? sessionOpts.visualMode
+                    : (deps.visualModeDefault ? deps.visualModeDefault() : 'rich'))
+                : '',
             profileId: modelTarget ? (modelTarget.account ? modelTarget.account.id : '') : inherited.profileId,
             modelId: modelTarget ? (modelTarget.entry ? modelTarget.entry.id : '') : inherited.modelId,
             // 新会话继承当前会话跟随的组（外部选中 = 组）；调用方显式指定模型时固定到该账号
@@ -115,6 +126,8 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
             archivedAt: 0,
             // 会话自定义分组（工作区内归类）：空 = 未分组
             group: normalizeSessionGroup(groupOverride),
+            // 自定义标签默认空（恒为干净的 string[]；显式传 sessionOpts.tags 时按 D3 口径归一）
+            tags: normalizeSessionTags(sessionOpts && sessionOpts.tags),
             planMode: false,
             // 新会话的桌面控制默认值（设置 → AI → 权限 → 新会话）：默认关；只有用户在设置里开启且桌面服务器已安装时才置真。
             // AI 仍要 windows_control_mode 才动手。无工作区会话是只读会话：桌面控制一律从关开始（用户仍可自己点亮「桌面」）。

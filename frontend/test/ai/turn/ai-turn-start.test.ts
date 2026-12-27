@@ -221,7 +221,7 @@ test('3A fixed-clock legacy and frozen API message bytes match across foreground
     }
 });
 
-test('3A preserves exactly-equal and adjacent 90% preflight boundaries', async () => {
+test('3A rejects at and above 90% and admits one token below', async () => {
     for (const delta of [-1, 0, 1]) {
         const w = makeWorld();
         w.deps.streams.get = () => w.stream;
@@ -232,9 +232,9 @@ test('3A preserves exactly-equal and adjacent 90% preflight boundaries', async (
             return {text: '', meta: {workspace: {loaded: false, files: 0}, attachments: {count: 0, chars: 0}}, sections: []};
         }});
         const r = await start.startSessionTurnInner(w.session, 'a', {}, 'tok-1');
-        assert.equal(r.ok, delta <= 0);
-        assert.equal(captures, delta <= 0 ? 1 : 0);
-        if (delta > 0) assert.ok('reason' in r && r.reason === 'over_budget');
+        assert.equal(r.ok, delta < 0);
+        assert.equal(captures, delta < 0 ? 1 : 0);
+        if (delta >= 0) assert.ok('reason' in r && r.reason === 'over_budget');
     }
 });
 
@@ -538,6 +538,36 @@ test('无工作区起轮：默认与冻结组装都不预取工作区认知，�
             const result = await drive.startSessionTurnInner(w.session, '正常起轮夹具', {}, 'tok-1');
             assert.equal(result.ok, true, '不能用提前失败来冒充未预取');
             assert.equal(calls, sandbox ? 0 : 1, '只允许普通工作区会话预取');
+        }
+    }
+});
+
+import {storeCompactPause, readCompactPause} from '../../../src/ai/chat/ai-compact-pause.ts';
+
+test('暂停恢复拿锁后复核版本、回合和权限，不覆盖外窗写入', async () => {
+    for (const state of ['disk','round','scope','ok']) {
+        const w = makeWorld();
+        const s: any = w.session;
+        s._logStat = {exists:true};
+        w.deps.streams.get = () => w.stream;
+        const proof = storeCompactPause(s,[{role:'user',content:'保留原话'}]);
+        w.deps.store.sameLogStat = () => state !== 'disk';
+        w.deps.store.reload = async () => assert.fail('不允许覆盖外窗日志');
+        w.deps.backend.AISessionLeaseAcquire = async () => {
+            if (state === 'scope') s.scope = 'full';
+            if (state === 'round') s.round++;
+            return {acquired:true,stat:{exists:true}};
+        };
+        const result = await w.turnStart.startSessionTurnInner(s,'继续',{compactProof:proof},'tok-1');
+        assert.equal(result.ok,state === 'ok');
+        if (result.ok) {
+            assert.equal(readCompactPause(s),null);
+            assert.equal(w.calls.rounds[0].compactPinned[0].content,'保留原话');
+            assert.equal(s.messages.filter(m => m.content === '保留原话').length,0);
+        } else {
+            assert.deepEqual(w.calls.released,['s1']);
+            assert.equal(s.messages.length,0);
+            assert.equal(w.calls.rounds.length,0);
         }
     }
 });

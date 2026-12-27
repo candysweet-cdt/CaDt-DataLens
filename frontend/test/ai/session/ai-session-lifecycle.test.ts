@@ -26,6 +26,7 @@ function makeEnv(over: any = {}) {
     const compactSet = over.compact || new Set();
     const lifecycle = createAISessionLifecycle({
         sessions: {
+            draftsOf:()=>over.drafts,
             list: () => sessions,
             current: () => over.current || null,
             byId: (id) => sessions.find((s) => s.id === id) || null,
@@ -208,6 +209,19 @@ test('归档非当前会话：不切换，只落盘 + 刷列表 + 刷 composer',
 });
 
 // ── deleteSession ──────────────────────────────────────────────────────────
+
+test('删除主会话需明确丢弃未发侧聊，确认期间新增草稿则中止',()=>{
+    const s=session('s1'), drafts=[{id:'d1'}];
+    const env=makeEnv({sessions:[s],current:s,activeId:s.id,drafts});
+    env.lifecycle.deleteSession(s);
+    assert.match(env.calls.confirm[0].text,/丢弃 1 个/);
+    drafts.push({id:'d2'});
+    env.calls.confirm[0].onOk();
+    assert.deepEqual(env.calls.draft,[]);
+    env.lifecycle.deleteSession(s);
+    env.calls.confirm[1].onOk();
+    assert.deepEqual(env.calls.draft,['d1','d2','s1']);
+});
 
 test('删除：十项连带清理一项不少', () => {
     const s = session('s1');

@@ -250,7 +250,7 @@ test('轮末消费：startCompact 失败要清标记并提示，不无限重试'
     assert.equal(world.calls.flashes[0].isError, true);
 });
 
-test('轮末消费：消息在这期间变少到 ≤6 条则放弃（不压空会话）', async () => {
+test('轮末消费：消息在这期间变少到 仅一条则放弃（不压空会话）', async () => {
     const world = makeDeps();
     const insight = createAISessionInsight(world.deps);
     const session = makeSession({messages: [{role: 'user', content: 'a'}], pendingCompact: {instruction: '', reason: '', requestedAt: 1, trigger: 'ai'}});
@@ -270,7 +270,7 @@ test('注册表：compact_session 是会话级记住的中危动作', () => {
     assert.equal(buildActionApprovalSpec('compact_session', {}).source, 'AI 主动申请（未说明理由）');
 });
 
-test('留痕：登记与执行各记一行（含焦点摘要，不含正文）', async () => {
+test('留痕：登记与执行各记一行（只记是否指定焦点和原因，不含正文）', async () => {
     const logs = [];
     const session = makeSession();
     const world = makeDeps({logActivity: (action, target, detail) => logs.push({action, target, detail})});
@@ -282,7 +282,7 @@ test('留痕：登记与执行各记一行（含焦点摘要，不含正文）',
     assert.deepEqual(logs[0], {
         action: 'ai.compact-request',
         target: 's1',
-        detail: {trigger: 'ai', messages: 8, focus: '保住补丁库', reason: '上下文要满了'},
+        detail: {trigger: 'ai', messages: 8, hasFocus: true, hasReason: true},
     });
 
     insight.runPendingCompact(session);
@@ -302,4 +302,16 @@ test('留痕：被拒绝时不记 request（没有发生的事实不写）', asy
     world.ctx.session = session;
     await createAISessionInsight(world.deps).requestCompactAction(world.ctx, {});
     assert.deepEqual(logs, []);
+});
+
+test('相同重点保留意图实例，改重点递增版本', () => {
+    const session = makeSession();
+    const insight = createAISessionInsight(makeDeps().deps);
+    insight.queueCompact(session,{instruction:'A'});
+    const first = session.pendingCompact;
+    insight.queueCompact(session,{instruction:'A'});
+    assert.equal(session.pendingCompact,first);
+    insight.queueCompact(session,{instruction:'B'});
+    assert.equal(session.pendingCompact.intentId,first.intentId);
+    assert.equal(session.pendingCompact.version,first.version + 1);
 });

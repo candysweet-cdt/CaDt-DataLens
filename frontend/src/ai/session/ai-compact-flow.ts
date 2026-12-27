@@ -13,13 +13,16 @@
 //      compactPreparationSessionId() / compactStartingOf()。
 //   ③ deps 全部按箭头透传接线：宿主不少依赖（flushMessageQueue / flushAgentNotices /
 //      updateComposerTakeover）在原文件 16k 行之后才初始化，构造期做值快照会撞 TDZ。
-import {compactRetainBudget, compactThresholdOf, applyCompactToSession} from '../chat/ai-compact.ts';
+import {setCompactIntent} from './ai-compact-intent.ts';
+import {compactLimitsFor, createCompactQuota} from '../chat/ai-compact-budget.ts';
+import {compactRetainBudget, applyCompactToSession} from '../chat/ai-compact.ts';
 import {prepareCheckpoint,saveCheckpointArchive,invalidSummary,finishCheckpoint,releasesContext} from '../chat/ai-compact-checkpoint.ts';
 import {takeCompactLoopWarnSlot} from '../core/ai-throttle.ts';
 import {compactRun as compactSlot, setCompactRun} from './ai-compact-run.ts';
 import {AI_COMPACT_SYSTEM_PROMPT, aiTextOf} from '../core/ai-constants.ts';
 import {outputReserveOf, resolveSessionModelRef, sessionContextWindow} from './ai-session-model-ref.ts';
-import {isSameCompactTurn} from './ai-compact-retry.ts';
+
+import {trackAuxRequest} from '../usage/ai-aux-usage.ts';
 
 // 压缩对 UI 的影响（R6）：压缩是后台动作，用户能感知的只有「转圈 / 消息区重建 / 计数」三件事。
 // 与 turn 的两个事件表独立——这里的 streaming-ui 带 on 参数（压缩起止各一次）。
@@ -63,7 +66,7 @@ export function compactStartingOf(sessionId: any): boolean {
 export type CompactLeasePort = {
     releaseNow: (sessionId: any) => any;
     releaseTurn: (sessionId: any, onReleased?: any) => any;
-    releaseFree: (sessionId: any, run: any, tries?: any) => any;  // whenSessionLeaseFree：等租约空出再跑（tries 限重试次数）
+
     ownerLabel: () => string;
 };
 
@@ -73,7 +76,8 @@ export type CompactStorePort = {
     persist: (session: any) => Promise<any>;
     sameLogStat: (known: any, next: any) => boolean;
     reload: (session: any) => Promise<any>;
-    archive: (session: any, cutoff: any, summary: any) => any;
+    commit: (session: any, count: number, summary: any, valid: () => boolean, publish: () => void) => Promise<unknown>;
+
 };
 
 export type CompactNoticesPort = {
@@ -83,6 +87,8 @@ export type CompactNoticesPort = {
 };
 
 export type CompactQueuePort = {
+    waiting?: (id: string) => boolean;
+    paused?: (id: string) => boolean;
     flush: (sessionId: any) => any;
     notices: (sessionId: any) => any;
     allNotices: (opts: any) => any;
@@ -95,6 +101,7 @@ export type CompactPersistPort = {
 };
 
 export type CompactSessionsPort = {
+    wakePending?: () => void;
     current: () => any;
     byId: (id: any) => any;
 };
@@ -106,6 +113,7 @@ export type CompactStreamsPort = {
 export type CompactRequestCfgPort = {
     forProfile: (profile: any, entry: any) => any;
     currentTokens: (session: any) => any;
+    measure?: (session: any) => number;
     /** 辅助任务模型（设置 → AI → 辅助任务模型）目标；null / 缺省 = 用会话模型。 */
     helperTarget?: () => any;
 };
@@ -122,13 +130,41 @@ export type AICompactFlowDeps = {
     sessions: CompactSessionsPort;
     streams: CompactStreamsPort;
     requestCfg: CompactRequestCfgPort;
-    regenerateLast: (...args: any[]) => any;
+
     notifySideChatHosts: (sessionId: any) => any;
     isOpen: () => any;
 };
 
 // ===== 压缩流程工厂（createAICompactFlow：准备结算 / 恢复通知） =====
+function selectCandidate(session: any, retain: number, plan: (keep: number, cap: number) => ReturnType<typeof prepareCheckpoint>,
+    projection: {accept: (cut: number) => boolean; verify: (summary: any, cut: number) => boolean}) {
+    const seen = new Set<number>();
+    let error = '';
+    for (const ratio of [1, .5, .15]) {
+        const keep = Math.max(1, Math.floor(retain * ratio));
+        const result = plan(keep, Infinity);
+        if (!result.ready) {
+            error ||= result.error;
+            continue;
+        }
+        const cut = result.ready.plan.cutoff;
+        if (seen.has(cut)) continue;
+        seen.add(cut);
+        if (!projection.accept(cut)) continue;
+        for (const cap of [result.ready.maxTokens, Math.min(512, result.ready.maxTokens)]) {
+            const p = cap === result.ready.maxTokens ? result.ready : plan(keep, cap).ready;
+            if (!p) continue;
+            const proposal = finishCheckpoint(p, '摘'.repeat(p.maxTokens), {});
+            if (projection.verify(proposal, cut)) return {ready: p, error: ''};
+            if (cap <= 512) break;
+        }
+    }
+    return {ready: null, error: seen.size ? '保留工具组、附件、计划和摘要后无法安全压缩，未调用模型。' : error};
+}
+
 export function createAICompactFlow(deps: AICompactFlowDeps) {
+    const reserve = createCompactQuota();
+    const pausedPreparations = new Set<number>();
     function cancelCompactPreparation(sessionId: any): boolean {
         if (startingSessionId !== sessionId) return false;
         startingSessionId = '';
@@ -150,7 +186,7 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
         if (!current) return;
         if (compactRun() && compactRun().id === current.id) setCompactRun(null);
         if (startingSessionId === current.sessionId) startingSessionId = '';
-        deps.ui.notify({type: 'streaming-ui', on: false});
+        deps.ui.notify({type: 'streaming-ui', on: !!deps.streams.get(current.sessionId)});
         deps.ui.notify({type: 'send-state-dirty'});
     }
 
@@ -161,15 +197,31 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
     }
 
     function settleCompact(current: any, options?: any): void {
-        if (!current) return;
+        if (!current || current.committing || current.settled) return;
+        current.settled = true;
+        current.quota?.settle(!!current.completed);
+        clearTimeout(current.timeout);
         const opts = options || {};
         if (!opts.alreadyCleared) clearCompactRuntime(current);
+        if (current.boundary) {
+            if (deps.sessions.wakePending) queueMicrotask(deps.sessions.wakePending);
+            current.boundary.done(!!current.completed);
+            return;
+        }
         // 其他会话没有压缩租约，可立即恢复；压缩目标必须等租约真正释放后再冲队列与信箱，
         // 否则排队消息连续撞两次旧租约后可能永久留在队列。
         deps.queue.allNotices({excludeId: current.sessionId});
         const resumeTarget = () => {
+            if (deps.sessions.wakePending) deps.sessions.wakePending();
+            if (current.completed && current.onReleased) {
+                current.onReleased();
+                return;
+            }
+            if (current.stayPaused || deps.queue.paused?.(current.sessionId) ||
+                compactRun()?.sessionId === current.sessionId || compactStartingOf(current.sessionId)) return;
+            const queued = deps.queue.waiting?.(current.sessionId);
             deps.queue.flush(current.sessionId);
-            deps.queue.notices(current.sessionId);
+            if (!queued) deps.queue.notices(current.sessionId);
         };
         if (!opts.deferRelease && current.leaseHeld) {
             current.leaseHeld = false;
@@ -182,14 +234,18 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
     // oneShot 尚未挂上时的准备阶段失败：没有租约可释放，但仍必须解除按会话阻塞并恢复信箱。
     function settleCompactPreparation(sessionId: any, token?: any): void {
         // 旧准备流程的迟到收尾不能清掉同会话新一轮准备；已取消（无 active id）则仍需恢复队列。
+        const paused = token != null && pausedPreparations.delete(token);
         if (token != null && startingSessionId === sessionId && !isCurrentCompactPreparation(sessionId, token)) return;
         if (startingSessionId === sessionId) {
             startingSessionId = '';
             nextCompactPreparationSeq();
         }
         compactPreparationAborts().delete(sessionId);
+        if (deps.sessions.wakePending) queueMicrotask(deps.sessions.wakePending);
+        if (paused || deps.queue.paused?.(sessionId)) return;
+        const queued = deps.queue.waiting?.(sessionId);
         deps.queue.flush(sessionId);
-        resumeAgentNoticesAfterCompact(sessionId);
+        if (!queued) resumeAgentNoticesAfterCompact(sessionId);
     }
 
 // ===== 压缩启动与收尾（startCompact / finishCompact / cancelOneShot） =====
@@ -210,9 +266,9 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
         const session = (options && options.session) || deps.sessions.current();
         // 生成门禁按「目标会话」判断：别的会话在生成不拦本会话压缩（每会话一条独立流、
         // 租约按 sessionId 隔离）。oneShot 是全局单例，压缩任务本身只能一个，保持全局拦。
-        // auto 路径的调用方（轮末 maybeAutoCompact / 溢出恢复 whenSessionLeaseFree）已各自
-        // 保证目标会话无流，这里按会话判断不会让后台压缩与生成并发。
-        if (session && deps.streams.get(session.id)) {
+        const boundary = options?.boundary;
+        if (boundary && (!session || !boundary.valid() || deps.streams.get(session.id) !== boundary.stream)) return false;
+        if (session && !boundary && deps.streams.get(session.id)) {
             if (!auto) notify('请先停止当前生成，再压缩上下文。', true);
             return false;
         }
@@ -233,8 +289,12 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
             if (!auto) notify('该会话已归档，请先取消归档再压缩。', true);
             return false;
         }
-        if (session.messages.length <= 6) {
-            if (!auto) notify('消息太少（≤6 条），无需压缩。');
+        if (!auto && session.scope === 'read') {
+            notify('read 档不能压缩本会话历史。', true);
+            return false;
+        }
+        if (session.messages.length < 2) {
+            if (!auto) notify('消息太少，无需压缩。');
             return false;
         }
         if (!deps.backend.AISendChat) {
@@ -246,8 +306,19 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
         const instruction = aiTextOf(options && options.instruction).slice(0, 500);
         // 记下触发快照：压缩会砍掉几十上百条消息，事后必须能回答「凭什么压的」。
         const triggerWindow = sessionContextWindow(session, deps.getConfig());
-        const triggerThreshold = compactThresholdOf(deps.getConfig());
-        const triggerEstimate = deps.requestCfg.currentTokens(session).tokens;
+        const limits = compactLimitsFor(session, deps.getConfig(), triggerWindow);
+        const triggerThreshold = limits.soft / triggerWindow;
+        const scope = session.scope;
+        const targetKey = () => {
+            const config = deps.getConfig();
+            const {profile, entry} = resolveSessionModelRef(session, config);
+            return JSON.stringify([profile?.id, entry?.id, entry?.model, entry?.outputWindow,
+                sessionContextWindow(session, config), session.workspace, session.planMode]);
+        };
+        const plannedFor = targetKey();
+        const validJob = () => session.scope === scope && !session.archivedAt && targetKey() === plannedFor &&
+            (!options?.validate || options.validate()) && (!boundary || boundary.valid());
+        const triggerEstimate = boundary?.before ?? (deps.requestCfg.measure ? 0 : deps.requestCfg.currentTokens(session).tokens);
         const triggerEntry = resolveSessionModelRef(session, deps.getConfig()).entry;
         // 辅助任务模型（设置 → AI → 辅助任务模型）：摘要请求改用它；未设 / 失效时用会话模型。
         // 保留预算仍按会话模型算——压缩后的上下文要装回主对话，不能按辅助模型的窗口裁。
@@ -268,15 +339,24 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
         }
         const preparationToken = nextCompactPreparationSeq();
         startingSessionId = session.id;
+        if (options?.stayPaused) pausedPreparations.add(preparationToken);
         let preparationLeaseHeld = false;
         const releasePreparationLease = () => {
             if (!preparationLeaseHeld) return Promise.resolve(true);
             preparationLeaseHeld = false;
             return deps.lease.releaseNow(session.id);
         };
-        const abortPreparation = () => releasePreparationLease().then(() => {
-            settleCompactPreparation(session.id, preparationToken);
-        });
+        const abortPreparation = () => {
+            if (boundary) {
+                startingSessionId = '';
+                compactPreparationAborts().delete(session.id);
+                boundary.done(false);
+                return Promise.resolve();
+            }
+            return releasePreparationLease().then(() => {
+                settleCompactPreparation(session.id, preparationToken);
+            });
+        };
         compactPreparationAborts().set(session.id, abortPreparation);
         const begin = () => {
             if (!isCurrentCompactPreparation(session.id, preparationToken)) {
@@ -289,32 +369,57 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
             }
             const cfg = deps.requestCfg.forProfile(summaryAccount, summaryEntry);
             const retainBudget = compactRetainBudget(triggerWindow, outputReserveOf(session, deps.getConfig()));
-            const result = prepareCheckpoint(session, retainBudget, summaryWindow, Number(summaryEntry?.outputWindow),
-                AI_COMPACT_SYSTEM_PROMPT, instruction, Number(cfg.maxTokens));
+            const measure = deps.requestCfg.measure;
+            const projected = (cut: number) => options?.pinnedAt
+                ? [...options.pinnedAt(cut), ...session.messages.slice(cut)] : session.messages.slice(cut);
+            const before = boundary?.before ?? (measure ? measure({...session, messages: projected(0)}) : triggerEstimate);
+            const projection = boundary || {
+                accept: (cut: number) => !session.messages.slice(0, cut).some((m: any) =>
+                    m.status === 'running' || m.status === 'streaming' || m.agent?.state === 'running'),
+                after: 0,
+                verify(summary: any, cut: number) {
+                    if (!measure) return true;
+                    const after = measure({...session, summary, messages: projected(cut)});
+                    this.after = after;
+                    return after < limits.hard && before - after >= (auto ? triggerWindow * .05 : 1);
+                },
+            };
+            const result = selectCandidate(session, retainBudget, (keep, cap) =>
+                prepareCheckpoint(session, keep, summaryWindow, Number(summaryEntry?.outputWindow),
+                    AI_COMPACT_SYSTEM_PROMPT, instruction, Math.min(Number(cfg.maxTokens) || Infinity, cap)), projection);
             if (!result.ready) {
                 abortPreparation();
                 if (!auto || takeCompactLoopWarnSlot(Date.now())) notify(result.error);
                 return;
             }
             const planned = result.ready;
+            if (!validJob()) {
+                abortPreparation();
+                return;
+            }
+            const paid = auto || options?.byAI || options?.force;
+            const quota = paid ? reserve(session.id) : null;
+            if (paid && !quota) {
+                abortPreparation();
+                notify('该会话一分钟内已尝试两次压缩，已暂停自动请求。');
+                return;
+            }
             // 租约所有权转交 oneShot；后续失败由 settleCompact 统一释放。
             preparationLeaseHeld = false;
+            pausedPreparations.delete(preparationToken);
             compactPreparationAborts().delete(session.id);
             startingSessionId = '';
             setCompactRun({
                 id, kind: 'compact', sessionId: session.id, buffer: '', startedAt: Date.now(), auto,
-                leaseHeld: true, planned, retainBudget, retried:false, accepted:options?.onAccepted,
-                // 溢出恢复：压缩成功后只重发原来溢出的那一轮，不能重发期间新增的用户消息。
-                retryAfter: options && options.retryAfter
-                    ? (typeof options.retryAfter === 'object' ? {...options.retryAfter} : {})
-                    : null,
+                quota, projection, validJob, onPublish: options?.onPublish, onReleased: options?.onReleased, stayPaused: !!options?.stayPaused, boundary, leaseHeld: !boundary, planned, retainBudget, retried:false, accepted:options?.onAccepted,
                 trigger: {
                     // byAI：模型自己请求的压缩（compact_session），与 auto / manual 区分开留痕
                     kind: (options && options.byAI) ? 'ai' : (auto ? 'auto' : 'manual'),
+                    intentId: options?.intent?.intentId, version: options?.intent?.version,
                     force: !!(options && options.force),
                     windowSize: triggerWindow,
                     threshold: triggerThreshold,
-                    estimate: triggerEstimate,
+                    estimate: before,
                     profileName: profile.name || '',
                     model: triggerEntry && triggerEntry.model ? triggerEntry.model : '',
                     instruction: instruction || '',
@@ -325,6 +430,10 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
             deps.ui.notify({type: 'streaming-ui', on: true});
             deps.ui.notify({type: 'send-state-dirty'});
             const job = compactRun();
+            job.timeout = setTimeout(() => {
+                if (compactRun() === job && !job.committing) cancelOneShot();
+            }, 120000);
+            job.timeout.unref?.();
             const requestConfig = {...cfg,maxTokens:planned.maxTokens};
             if (planned.transcript.truncated) notify('归档段较长：摘要输入已截断，当前用户原话优先保留。');
             const send = (reason='') => {
@@ -335,6 +444,13 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
                     if(compactRun()!==job || job.id!==attemptId)return;
                     settleCompact(job);notify((auto?'自动压缩失败：':'压缩失败：')+(e instanceof Error?e.message:String(e)),true);
                 };
+                trackAuxRequest({
+                    id: attemptId, sessionId: session.id, kind: 'compact',
+                    model: requestConfig.model || '',
+                    modelAccount: (summaryAccount && summaryAccount.name) || '',
+                    accountId: (summaryAccount && summaryAccount.id) || '',
+                    provider: (summaryAccount && summaryAccount.provider) || '',
+                });
                 try {Promise.resolve(deps.backend.AISendChat(attemptId,requestConfig,messages,[],deps.getConfig().retryMax)).catch(failure);}
                 catch(e){failure(e);}
             };
@@ -344,7 +460,7 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
                 if(deps.sessions.byId(session.id)!==session || session.archivedAt || !planned.valid(session)){
                     settleCompact(job);notify('待归档的历史已经改变，本次压缩已取消。');return;
                 }
-                if(auto)options?.onDispatched?.();
+                if (paid) options?.onDispatched?.();
                 send();
             };
             launch();
@@ -368,6 +484,10 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
                     return;
                 }
                 if (!lease || !lease.acquired) {
+                    if (lease?.busy && options?.intent && !session.pendingCompact) {
+                        setCompactIntent(session, {...options.intent, waitingForSlot: false});
+                        deps.persist.sessions();
+                    }
                     settleCompactPreparation(session.id, preparationToken);
                     notify(lease && lease.busy
                         ? '该会话正在另一窗口运行，稍后再压缩。'
@@ -395,6 +515,10 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
                     begin();
                     return;
                 }
+                if (options?.validate) {
+                    notify('日志版本已改变，本次恢复已取消。', true);
+                    return abortPreparation();
+                }
                 // 与回合同一交接协议：另一个窗口写过 -> 先整份重读再压缩。
                 return deps.store.reload(session).then((ok: any) => {
                     if (!isCurrentCompactPreparation(session.id, preparationToken) || deps.sessions.byId(session.id) !== session) {
@@ -420,6 +544,14 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
                 notify('压缩未开始：' + (((e as any) && (e as any).message) || e), true);
             });
         };
+        if (boundary) {
+            try { begin(); }
+            catch (error) {
+                abortPreparation();
+                notify('压缩准备失败：' + String(error), true);
+            }
+            return true;
+        }
         // 同进程上一轮的终态写盘可能还在队列里：先等排空再拿锁/重读。
         const idle = (deps.store.ready())
             ? deps.store.whenIdle(session.id)
@@ -450,16 +582,16 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
         return true;
     }
 
-    function finishCompact(payload?: any): void {
+    async function finishCompact(payload?: any) {
         const current = compactRun();
-        if (!current || current.kind !== 'compact' || (payload?.id && payload.id!==current.id)) return;
+        if (!current || current.committing || current.kind !== 'compact' || (payload?.id && payload.id!==current.id)) return;
         const session = deps.sessions.byId(current.sessionId);
-        if(!session || session.archivedAt || !current.planned?.valid(session)) {
+        if(!session || !current.validJob() || !current.planned?.valid(session)) {
             settleCompact(current);deps.notices.flash('待归档的历史已经改变，已丢弃过期摘要；原记录未变更。',true);return;
         }
         const raw=String(current.buffer||'').trim();
         const invalid=invalidSummary(raw,{...payload,sawTool:current.sawTool},current.planned);
-        if ((raw || payload?.id) && invalid && !current.retried) {
+        if ((raw || payload?.id) && invalid && !current.retried && (!current.quota || current.quota.correction())) {
             current.retried=true;current.sawTool=false;current.buffer='';current.id += '-retry';
             current.resend(invalid);return;
         }
@@ -471,11 +603,11 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
                 current.saving=false;current.archiveChecked=true;finishCompact(payload);
             });return;
         }
-        const canDegrade=!!(current.planned.archiveKey && !current.planned.archiveTruncated);
+        const canDegrade=!current.boundary && !current.onReleased && !!(current.planned.archiveKey && !current.planned.archiveTruncated);
         if(raw && invalid && (hard || !canDegrade)) {
             settleCompact(current);deps.notices.flash('摘要校验失败：'+invalid+'。原摘要与原文未变更。',true);return;
         }
-        clearCompactRuntime(current);
+        current.committing = true;
         try {
             if (!session) return;
             const viewed = !!(deps.sessions.current() && deps.sessions.current().id === session.id);
@@ -489,10 +621,24 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
             const archived=session.messages.slice(0,cutoff);
             const summary=finishCheckpoint(planned,text,current.trigger,!!invalid);
             if(!releasesContext(planned,summary,sessionContextWindow(session,deps.getConfig()))){deps.notices.flash('压缩无法减少实际注入量，原记录未变更。',true);return;}
-            if (deps.store.ready()) deps.store.archive(session, cutoff, summary);
-            applyCompactToSession(session, summary, cutoff);
+            if (!current.projection.verify(summary, cutoff)) {
+                deps.notices.flash('压缩后仍超限或无法节省上下文，原文未变更。');
+                return;
+            }
+            const publish = () => {
+                applyCompactToSession(session, summary, cutoff);
+                deps.persist.archived(session, archived);
+                current.published = true;
+                current.onPublish?.(archived);
+            };
+            if (deps.store.ready()) {
+                await deps.store.commit(session, cutoff, summary,
+                    () => deps.sessions.byId(session.id) === session && current.validJob() && planned.valid(session), publish);
+            } else {
+                publish();
+            }
             if (current.auto && typeof current.accepted==='function' && current.trigger.windowSize>0 && Number(deps.requestCfg.currentTokens(session)?.tokens)>=current.trigger.windowSize*current.trigger.threshold) current.accepted();
-            deps.persist.archived(session, archived);
+            current.completed = true;
             deps.persist.sessions();
             deps.persist.logSave(session);
             deps.notifySideChatHosts(session.id);
@@ -500,34 +646,29 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
             if (viewed) {
                 deps.ui.notify({type: 'context-count-dirty'});
                 deps.ui.notify({type: 'composer-takeover-dirty'});
-                const used=Number(deps.requestCfg.currentTokens(session)?.tokens)||0;
+                const used=current.projection.after || Number(deps.requestCfg.currentTokens(session)?.tokens)||0;
+                const released = Math.max(0, current.trigger.estimate - used);
                 const over=current.trigger.windowSize>0 && used>=current.trigger.windowSize*current.trigger.threshold;
                 deps.notices.note((over?'已归档但压缩未达标：':'已压缩上下文：')+'归档 '+archived.length+' 条，保留 '+session.messages.length+
-                    ' 条（摘要上限 '+planned.maxTokens+' tokens；消息约 '+planned.plan.retainedTokens+' tokens，预算 '+retainBudget+'）；压后估算 '+used+' tokens。'+
+                    ' 条（压前约 '+current.trigger.estimate+' tokens，耗时 '+Math.round((Date.now()-current.startedAt)/1000)+' 秒，摘要上限 '+planned.maxTokens+' tokens；消息约 '+planned.plan.retainedTokens+' tokens，预算 '+retainBudget+'）；压后估算 '+used+' tokens，预计释放 '+released+' tokens。'+
                     (invalid?' 摘要已降级，前一份摘要及归档原文保留。':'')+
                     (!planned.archiveKey?' 独立归档副本不可用，可查本会话原始历史。':''));
 
             }
-            if (current.retryAfter) {
-                // 只重发原来溢出的那一轮；压缩期间用户又发了消息时，最新消息不能被顺带重发。
-                deps.lease.releaseFree(session.id, () => {
-                    if (session.archivedAt || deps.sessions.byId(session.id) !== session) return;
-                    if (!isSameCompactTurn(session, current.retryAfter)) {deps.notices.flash('原用户轮已变化或归档，不会自动重发；可以继续对话。');return;}
-                    deps.regenerateLast(session);
-                }, 8);
-            }
         } catch (e) {
             const message = '压缩收尾失败：' + (((e as any) && (e as any).message) || e);
+            if (current.boundary) current.boundary.stream.compactStorageFailure = message;
             if (session && deps.sessions.current() === session) deps.notices.note(message, true);
             else deps.notices.flash(message, true);
         } finally {
-            // 任何成功/失败/异常路径都必须释放租约，并恢复用户队列与信箱。
-            settleCompact(current, {alreadyCleared: true});
+            current.committing = false;
+            settleCompact(current);
         }
     }
 
     function cancelOneShot(): void {
         const current = compactRun();
+        if (current?.committing) return;
         if (!current) {
             const viewing = deps.sessions.current();
             if (viewing) cancelCompactPreparation(viewing.id);

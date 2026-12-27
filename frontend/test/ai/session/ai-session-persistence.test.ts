@@ -373,6 +373,18 @@ test('磁盘成功分支消化启动期待写：替换后按真实列表写一�
     assert.deepEqual(env.calls.persist, ['D1'], '待写请求在真实列表就绪后落盘');
 });
 
+test('单会话落盘跳过未变会话及过期对象，关窗仍全量冲刷', async () => {
+    const env = makeEnv({metas: [diskMeta(), diskMeta({id: 'D2'})]});
+    await env.boot();
+    const target = env.listState.list().find(s => s.id === 'D2');
+    env.persistence.persist({...target});
+    assert.deepEqual(env.calls.persist, []);
+    env.persistence.persist(target);
+    assert.deepEqual(env.calls.persist, ['D2']);
+    env.persistence.flushOnPageHide();
+    assert.deepEqual(env.calls.persist.slice(1).sort(), ['D1', 'D2']);
+});
+
 // ---------- 重读不丢数据 ----------
 
 function hydratedFrom(env, id, over) {

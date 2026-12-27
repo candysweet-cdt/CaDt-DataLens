@@ -83,6 +83,7 @@ export function createAISessionWake(deps: AISessionWakeDeps) {
             // 会落到可见会话上（同一会话归属漏洞）。走信箱：忙则排队，闲则静默起一轮。
             const receipt = deps.deliverAgentNotice(session, {
                 kind: 'timer',
+                eventId: info?.id && 'stop:' + info.id,
                 label: '正计时 · ' + label,
                 content: '[正计时已停止' + stopKind + ' · ' + label + ']\n已计时长 ' + desc + '。' +
                     (marksText ? '期间标记时间线：' + marksText + '。\n' : '') +
@@ -126,6 +127,7 @@ export function createAISessionWake(deps: AISessionWakeDeps) {
             const marksText = deps.marksText(payload);
             const receipt = deps.deliverAgentNotice(session, {
                 kind: 'timer',
+                eventId: payload?.id && 'fire:' + payload.id,
                 label: '计时器 · ' + label,
                 content: '[计时器到点 · ' + label + ']\n设定为 ' + desc + ' 的倒计时已结束。' +
                     (marksText ? '期间标记时间线：' + marksText + '。\n' : '') +
@@ -172,6 +174,7 @@ export function createAISessionWake(deps: AISessionWakeDeps) {
             }
             const receipt = deps.deliverAgentNotice(session, {
                 kind: 'gen',
+                eventId: job.id,
                 label: '生成任务 · ' + job.entryName,
                 content,
             });

@@ -82,3 +82,8 @@ test('空输入与非法参数安全', () => {
     assert.deepEqual(pick({sessions: [], max: 3}), []);
     assert.deepEqual(pick({sessions: [session('a')], max: 0, canEvict: () => false}), []);
 });
+
+test('媒体预算只回收未保护的冷会话', () => {
+    const sessions = ['a','b'].map(id => session(id,{messages:[{images:[{data:{length:60<<20}}]}]}));
+    assert.deepEqual(pickEvictable({sessions,max:8,protectedIds:new Set(['a']),accessOf:()=>0,canEvict:()=>true}),[sessions[1]]);
+});

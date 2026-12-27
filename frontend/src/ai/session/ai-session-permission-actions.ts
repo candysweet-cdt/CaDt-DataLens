@@ -15,6 +15,8 @@
 import {AI_SCOPES, aiScopeOf} from '../core/ai-constants.ts';
 import {DESKTOP_AVAILABILITY, desktopAvailabilitySummary} from '../tools/ai-desktop-control.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
+import {isChatSession} from './ai-session-scope.ts';
+import {normalizeChatVisualMode} from './ai-session-visual-mode.ts';
 
 /**
  * 桌面控制的可用性快照（只读）。
@@ -44,6 +46,8 @@ export type AISessionPermissionActionsDeps = {
     permission: {
         setScope: (session: SessionLike, scope: string, origin: string) => boolean;
         setPlanMode: (session: SessionLike, on: boolean, origin: string) => boolean;
+        /** 聊天会话的配图档位（较多 / 适中 / 较少 / 禁用）。 */
+        setVisualMode: (session: SessionLike, mode: string, origin: string) => boolean;
     };
     /** 桌面控制的只读状态与释放动作。 */
     desktop: {
@@ -98,10 +102,11 @@ export type AISessionPermissionActions = {
     releaseDesktopControl: (session: any) => any;
     confirmDesktopControl: (onConfirm: () => void, options?: any) => void;
     confirmFullPermission: (onConfirm: () => void, options?: any) => void;
-    setScope: (scope: string) => void;
+    setScope: (scope: string, target?: any, valid?: () => boolean, onConfirm?:()=>void) => void;
     setPlanMode: (on: boolean, announce?: boolean, force?: boolean, target?: any) => boolean;
     togglePlanMode: () => void;
     handlePlanCommand: (arg: string) => void;
+    setVisualMode: (mode: string) => boolean;
 };
 
 // ===== 权限动作工厂与 shell / scope（createAISessionPermissionActions / shell / applyScope） =====
@@ -114,8 +119,7 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
         deps.dialog.decorate(title);
     }
 
-    function applyScope(scope: string): void {
-        const session = deps.sessions.current();
+    function applyScope(scope: string, session: any): void {
         if (!session) return;
         deps.permission.setScope(session, scope, 'panel');
         deps.view.refreshScope();
@@ -261,6 +265,7 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
             return false;
         }
         const apply = () => {
+            if (opts2.valid && (!opts2.valid() || deps.sessions.byId(target.id)!==target)) return;
             target.desktopEnabled = true;
             deps.persist.sessions();
             deps.broadcast.desktopState(target);
@@ -286,16 +291,21 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
     }
 
 // ===== 作用域与计划模式（setScope / setPlanMode / togglePlanMode / handlePlanCommand） =====
-    function setScope(scope: string): void {
+    function setScope(scope: string, target?: any, valid?: () => boolean, onConfirm?:()=>void): void {
         if (!AI_SCOPES.includes(scope)) return;
-        const session = deps.sessions.current();
+        const session = target || deps.sessions.current();
         if (!session) return;
         if (scope === 'full') {
             if (aiScopeOf(session) === 'full') return;
-            confirmFullPermission(() => applyScope('full'));
+            confirmFullPermission(() => {
+                if ((valid ? valid() : deps.sessions.current() === session) && deps.sessions.byId(session.id) === session) {
+                    applyScope('full', session);
+                    onConfirm?.();
+                }
+            });
             return;
         }
-        applyScope(scope);
+        applyScope(scope, session);
     }
 
     // target：要改的会话。省略 = 面板当前查看的会话（按钮 / 斜杠命令）。plan_mode 工具必须显式传
@@ -342,6 +352,28 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
         if (value) void deps.ui.submit(value);
     }
 
+    /**
+     * 改当前查看的聊天会话的配图档位（权限菜单「聊天配图」子菜单）。
+     * 生成中不切换（与计划模式同一道防误触：切了也要等这一轮结束才生效，只会让人以为没切上）；
+     * 改完刷新输入区提示（「配图已禁用」只在禁用档出现）并重画消息——历史里的卡片随档位挂上或退回源码。
+     * 非聊天会话与非法档位由唯一写口拒绝，这里不弹提示（菜单只对聊天会话给这一项）。
+     */
+    function setVisualMode(mode: string): boolean {
+        const viewed = deps.sessions.current();
+        if (!viewed || !isChatSession(viewed)) return false;
+        if (deps.sessions.isBusy(viewed.id)) {
+            deps.ui.flash('生成中不能切换配图', true);
+            return false;
+        }
+        // 改内存里的真身：currentSession() 可能是副本
+        const live = deps.sessions.byId(viewed.id) || viewed;
+        const changed = deps.permission.setVisualMode(live, normalizeChatVisualMode(mode), 'panel');
+        deps.view.refreshScope();
+        deps.ui.sendState();
+        if (!deps.ui.streaming()) deps.ui.renderMessages(true);
+        return changed;
+    }
+
     return {
         setDesktopControlEnabled,
         toggleDesktopControlForCurrent,
@@ -352,5 +384,6 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
         setPlanMode,
         togglePlanMode,
         handlePlanCommand,
+        setVisualMode,
     };
 }

@@ -67,8 +67,15 @@ function makeStore(counts) {
         : null);
     const store = createDiskStore({backend, normalizeMessage});
     const normalizeSession = (raw) => ({...raw, messages: [], archived: []});
-    return {store, calls, normalizeSession};
+    return {store, calls, normalizeSession, backend};
 }
+
+test('侧聊首发预检期间的全表保存不写空壳，未知版本占位不能写元数据',async()=>{
+    const {store,calls}=makeStore({});
+    await store.persistSession({id:'side-v1-a',sideChatMode:'work',_sending:true,messages:[]});
+    await store.persistSession({id:'side-v1-b',sideChatMode:'unsupported',_stub:true});
+    assert.deepEqual(calls,{meta:[],append:0,rewrite:0,read:0});
+});
 
 test('toStubs 只产占位、不读正文，条数来自 meta', async () => {
     const {store, calls, normalizeSession} = makeStore({a: 3, b: 5});
@@ -129,7 +136,7 @@ test('归档 / 清空 / 整份重写拒绝占位会话', async () => {
     const {store, normalizeSession} = makeStore({a: 3});
     const stubs = store.toStubs(await store.loadMetas(), normalizeSession);
     for (const call of [
-        () => store.archiveSession(stubs[0], 1, null),
+        () => store.commitCompact(stubs[0], 1, null, () => true, assert.fail),
         () => store.resetSession(stubs[0]),
         () => store.rewriteSession(stubs[0]),
     ]) {
@@ -192,7 +199,7 @@ test('requireBody 同时拒绝正文读取失败的会话（不能拿残缺内�
     const broken = {id: 'a', title: 'a', messages: [], archived: [], _loadError: 'session-too-large: …'};
     assert.throws(() => store.resetSession(broken), /读取失败/);
     assert.throws(() => store.rewriteSession(broken), /读取失败/);
-    assert.throws(() => store.archiveSession(broken, 0, null), /读取失败/);
+    assert.throws(() => store.commitCompact(broken, 0, null, () => true, assert.fail), /读取失败/);
 });
 
 test('对话日志：占位 / 正文读取失败的会话不写 md（SaveFile 整份覆盖会抹掉历史）', async () => {
@@ -250,6 +257,7 @@ test('对话日志：首份写入阻塞时，连续 30 轮只补写最新完整�
     for (let turn = 1; turn <= 30; turn++) {
         session.messages.push({role: 'user', content: '排队消息 ' + turn, ts: turn});
         log.queueLogSave(session);
+        assert.equal(log.hasPendingLog(session.id), true);
         if (turn < 30) t.mock.timers.tick(400);
         if (turn === 1) await waitForWrites();
     }
@@ -267,6 +275,7 @@ test('对话日志：首份写入阻塞时，连续 30 轮只补写最新完整�
     await waitForWrites();
     assert.equal(saved.length, 3);
     assert.match(saved[2], /新一轮/);
+    assert.equal(log.hasPendingLog(session.id), false);
 });
 
 test('hydrateSession 读失败：清占位 + 打 _loadError（等于禁止写盘）', async () => {
@@ -516,3 +525,47 @@ test('canStub：读取失败 / 待重写 / 未落盘 / 空正文一律拒绝', a
 });
 
 
+
+test('缓存回收拒绝尚未提交的追加、就地改动、在飞回合与未完成的写入，写完可回收', async () => {
+    const {store, normalizeSession} = makeStore({a:3});
+    const [session] = store.toStubs(await store.loadMetas(), normalizeSession);
+    await store.hydrateSession(session);
+    session.turnInFlight = true;
+    assert.equal(store.stubSession(session), false);
+    session.turnInFlight = false;
+    session.messages[0].content += '修改';
+    assert.equal(store.stubSession(session), false);
+    await store.persistSession(session);
+    session.messages.push({role:'user', content:'新消息'});
+    assert.equal(store.stubSession(session), false);
+    const writing = store.persistSession(session);
+    assert.equal(store.stubSession(session), false);
+    await writing;
+    assert.equal(store.stubSession(session), true);
+    assert.equal(session._msgCount, 4);
+});
+
+test('保存失败即使队列已空仍保留正文，成功重试后才允许释放', async () => {
+    const {store, normalizeSession, backend} = makeStore({a: 2});
+    const [session] = store.toStubs(await store.loadMetas(), normalizeSession);
+    await store.hydrateSession(session);
+    const write = backend.AISessionWriteMeta;
+    backend.AISessionWriteMeta = async () => { throw new Error('disk-full'); };
+    session.title = '尚未保存';
+    await store.persistSession(session);
+    assert.equal((await store.whenIdle(session.id)).ok, false);
+    assert.equal(store.stubSession(session), false);
+    assert.equal(session.messages.length, 2);
+    backend.AISessionWriteMeta = write;
+    await store.persistSession(session);
+    assert.equal((await store.whenIdle(session.id)).ok, true);
+    assert.equal(store.stubSession(session), true);
+});
+
+test('新会话增量首写没有归档索引，写完后也能参与回收', async () => {
+    const {store} = makeStore({});
+    const fresh = {id:'new', messages:msgsOf(2), archived:[]};
+    await store.persistSession(fresh);
+    assert.equal((await store.whenIdle(fresh.id)).ok, true);
+    assert.equal(store.stubSession(fresh), true);
+});

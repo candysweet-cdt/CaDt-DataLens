@@ -10,7 +10,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIRoundRunner} from '../../../src/ai/turn/ai-round-runner.ts';
 import {setCompactRun} from '../../../src/ai/session/ai-compact-run.ts';
-import {AI_TOOL_ROUND_LIMIT} from '../../../src/ai/core/ai-constants.ts';
 
 function makeWorld(overrides: any = {}) {
     const calls: any = {sent: [], flushed: [], released: [], steered: [], restored: [], notes: [], messages: [], errors: [], ui: []};
@@ -45,7 +44,7 @@ function makeWorld(overrides: any = {}) {
             clearSteer: (id) => calls.steered.push('clear:' + id),
             fallbackSteerToQueue: (id) => calls.steered.push('fallback:' + id),
             hasInterject: () => false, itemsForSession: () => [], clearInterject: () => {},
-            currentItems: () => [], flush: (id) => calls.flushed.push(id), flushNotices: () => {},
+            flush: (id) => calls.flushed.push(id), flushNotices: () => {},
             render: () => {},
             // 停止后暂停态（sync from composer / finishStream 的 shouldFlush 判定）
             isPaused: () => false,
@@ -117,6 +116,20 @@ test('startRound：会话已被删除 → 直接收尾（不留 streaming 占位
     assert.deepEqual(w.calls.released, ['s1'], '租约必须还回去');
 });
 
+test('startRound：使用同一份实际工具快照刷新提示词，再附加计划约束', () => {
+    const w = makeWorld();
+    w.s.promptForTools = (session, tools) => {
+        assert.equal(session, w.session);
+        assert.equal(tools, w.s.tools);
+        return 'CURRENT';
+    };
+    w.runner.startRound(w.s);
+    assert.equal(w.s.systemPrompt, 'CURRENT');
+    w.session.planMode = true;
+    w.runner.startRound(w.s);
+    assert.match(w.s.systemPrompt, /^CURRENT\n\n<plan_mode>/);
+});
+
 test('startRound：已停止的流不再续轮', () => {
     const w = makeWorld();
     w.s.stopped = true;
@@ -126,19 +139,12 @@ test('startRound：已停止的流不再续轮', () => {
     assert.equal(w.s.finished, true);
 });
 
-test('startRound：每 N 轮注入一条系统提醒，且同轮只注入一次', () => {
-    // N 现在是模块常量 AI_TOOL_ROUND_LIMIT（100），不再由 deps 注入。
+test('长任务经过旧轮次阈值时不追加用户消息', () => {
     const w = makeWorld();
-    w.s.roundNo = AI_TOOL_ROUND_LIMIT;
+    w.s.roundNo = 100;
     w.runner.startRound(w.s);
-    const notes = w.session.messages.filter((m) => m.systemNote);
-    assert.equal(notes.length, 1, 'roundNo 到 N 的倍数时注入一次');
-    assert.match(notes[0].content, /工具调用轮次已达/);
-    // 同一轮重入不再重复注入
-    w.session.messages = w.session.messages.filter((m) => !m.systemNote);
-    w.s.lastRoundNote = AI_TOOL_ROUND_LIMIT;
-    w.runner.startRound(w.s);
-    assert.equal(w.session.messages.filter((m) => m.systemNote).length, 0);
+    assert.equal(w.s.roundNo, 100 + 1);
+    assert.equal(w.session.messages.filter(m => m.systemNote).length, 0);
 });
 
 test('startRound：首轮触发 pre-step 钩子，并把工具失败账清零（顺序在钩子之后）', () => {
@@ -190,7 +196,7 @@ test('startRound：插话后超窗 90% → 改回排队，并用重建后的下�
     // 组装结果本身超过 900 tokens：只替换 build.messages，anchor 仍是原契约。
     w.deps.build.messages = (sess, index, sys) => {
         w.calls.built = {index, sys};
-        return [{role: 'user', content: 'x'.repeat(4000)}];
+        return [{role: 'user', content: 'x'.repeat(sess.messages.some(m => m.steer) ? 4000 : 40)}];
     };
     w.session.ctxLimit = 1000;
     w.deps.queue.hasSteer = () => true;
@@ -199,7 +205,7 @@ test('startRound：插话后超窗 90% → 改回排队，并用重建后的下�
     w.s.roundNo = 1;
     w.runner.startRound(w.s);
     assert.deepEqual(w.calls.restored, ['queue']);
-    assert.ok(w.calls.notes.some((n) => /超过窗口 90%/.test(n.text)));
+    assert.ok(w.calls.notes.some((n) => /达到发送上限/.test(n.text)));
     assert.equal(w.calls.sent.length, 1, '回滚后仍要发请求（本轮继续）');
 });
 
@@ -290,27 +296,66 @@ test('旧工具批次迟到报错时不会清掉新一轮在飞状态', () => {
 test('finishStream：有排队项就在收尾时冲刷，且先判定 shouldFlush 再冲', () => {
     const order = [];
     const w = makeWorld();
-    w.deps.queue.currentItems = () => [{}];
+    let release;
+    w.deps.releaseTurnLease = (_id, cb) => { release = cb; };
     w.deps.queue.flush = (id) => order.push('flush:' + id);
     w.deps.queue.itemsForSession = () => [{}];
     w.runner.finishStream(w.s);
-    assert.ok(order.includes('flush:s1'));
+    assert.deepEqual(order, []);
+    w.deps.streams.get = () => null;
+    release();
+    assert.deepEqual(order,['flush:s1']);
     // 无排队项时不冲用户队列，改冲信件箱
     const quiet = makeWorld();
     let noticeFlushed = false;
     quiet.deps.queue.flushNotices = () => { noticeFlushed = true; };
+    quiet.deps.releaseTurnLease = (_id, cb) => { release = cb; };
     quiet.runner.finishStream(quiet.s);
+    quiet.deps.streams.get = () => null;
+    release();
     assert.equal(noticeFlushed, true, '没冲用户队列时必须冲通知');
 });
 
-test('finishStreamError：上下文溢出 → 先收尾再强制压缩恢复', () => {
-    // 溢出判定已是模块内的纯函数（R1 下沉），这里用真实措辞触发即可。
+test('超窗只续发同一步一次，禁止重发整轮或重复恢复', async () => {
     const w = makeWorld();
+    let jobs = 0;
+    w.deps.build.messages = () => [{role:'user', content:jobs ? '短' : '长'.repeat(500)}];
+    w.runner.startRound(w.s);
+    const id = w.s.roundId;
+    w.deps.compact.startBoundary = ({boundary}) => {
+        jobs++;
+        boundary.done(true);
+        return true;
+    };
     w.runner.finishStreamError('context length exceeded', w.s);
-    assert.equal(w.s.overflowRecovered, true);
+    await Promise.resolve();
+    assert.equal(w.s.roundNo, 1);
+    assert.equal(w.calls.sent.length, 2);
+    assert.notEqual(w.s.roundId, id);
+    assert.deepEqual(w.calls.released, []);
+    w.runner.finishStreamError('context length exceeded', w.s);
+    assert.equal(jobs, 1);
     assert.equal(w.assistant.status, 'error');
-    assert.deepEqual(w.calls.released, ['s1'], '恢复前必须先收尾释放租约');
-    assert.equal(w.calls.overflow, 's1');
+    assert.deepEqual(w.calls.released, ['s1']);
+});
+
+test('已有输出或会话被替换时不得自动重试', async () => {
+    for (const reason of ['content','reasoning','tool','replace','stop']) {
+        const w = makeWorld();
+        w.runner.startRound(w.s);
+        if (reason === 'tool') w.s.toolCalls.set(1,{id:'x'});
+        if (reason === 'content' || reason === 'reasoning') w.assistant[reason] = 'partial';
+        w.deps.compact.startBoundary = ({boundary}) => {
+            if (reason === 'replace') w.deps.sessionById = () => ({...w.session});
+            else if (reason === 'stop') w.s.stopped = true;
+            else assert.fail(reason);
+            boundary.done(true);
+            return true;
+        };
+        w.runner.finishStreamError('context length exceeded', w.s);
+        await Promise.resolve();
+        assert.equal(w.calls.sent.length,1,reason);
+    }
 });
 
 test('finishStreamError：插件可改写错误文案；返回值非字符串时保留原文', () => {
@@ -391,4 +436,115 @@ test('R3：不带流调用三个入口都是 no-op（不再回落到「当前显
     assert.deepEqual(w.calls.sent, [], '没有流就不该发请求');
     assert.deepEqual(w.calls.ui, [], '没有流就不该产生任何 UI 通知');
     assert.equal(w.s.finished, false, '不能把别的流收尾');
+});
+
+test('账号轮换重试：以最终发送的 s.profileCfg 重新提交同轮来源快照', async () => {
+    const remembers: any[] = [];
+    const w = makeWorld();
+    w.deps.nextSuggestion = {
+        remember: (snap: any) => remembers.push(snap),
+        complete: () => {},
+        invalidate: () => {},
+    };
+    const retryCfg = {model: 'm2', baseURL: 'https://b.test/v1', provider: 'openai'};
+    w.deps.accountRotation = {onRequestError: () => retryCfg, onSuccess: () => {}};
+    w.deps.backend.AISendChat = (roundId: any, cfg: any, messages: any[], tools: any[], retry: number) => {
+        w.calls.sent.push({roundId, cfg, messages, tools, retry});
+        return w.calls.sent.length === 1 ? Promise.reject(new Error('401 unauthorized')) : Promise.resolve();
+    };
+    w.runner.startRound(w.s);
+    assert.equal(remembers.length, 1, '请求前先提交来源快照');
+    assert.equal(remembers[0].profileCfg.model, 'm1');
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(remembers.length, 2, '换号重发前必须重新提交最终 profileCfg');
+    assert.equal(remembers[1].profileCfg.model, 'm2');
+    assert.equal(remembers[1].roundId, remembers[0].roundId, '仍是同一轮');
+    assert.equal(w.calls.sent.length, 2);
+    assert.equal(w.calls.sent[1].cfg.model, 'm2');
+    assert.equal(w.s.profileCfg.model, 'm2');
+    assert.equal(w.assistant.model, 'm2', '消息头标签跟随实际请求模型');
+});
+
+test('工具续轮等待手动压缩，保留原话，只续发一次且不释放租约', async () => {
+    const w = makeWorld();
+    w.s.roundNo = 1;
+    w.session.pendingCompact = {trigger:'manual',instruction:'保留测试'};
+    w.session.messages.splice(1,0,{role:'assistant',toolCalls:[{id:'a'}]}, {role:'tool',toolCallId:'a',content:'ok'});
+    let job;
+    w.deps.compact.startBoundary = options => { job = options; return true; };
+    w.deps.build.messages = (sess, index) => sess.messages.slice(0,index);
+    w.runner.startRound(w.s);
+    assert.equal(w.calls.sent.length,0);
+    assert.equal(job.instruction,'保留测试');
+    assert.equal(job.boundary.accept(2),false);
+    assert.equal(job.boundary.accept(1),true);
+    w.session.messages.shift();
+    job.boundary.done(true);
+    job.boundary.done(true);
+    await Promise.resolve();
+    assert.equal(w.calls.sent.length,1);
+    assert.equal(w.calls.sent[0].messages[0].content,'hi');
+    assert.equal(w.s.roundNo,2);
+    assert.deepEqual(w.calls.released,[]);
+});
+
+test('普通续轮超硬线禁止发送，未配对工具禁止压缩', () => {
+    const w = makeWorld();
+    w.s.roundNo = 1;
+    w.session.ctxLimit = 1000;
+    w.session.pendingCompact = {trigger:'manual'};
+    w.session.messages.splice(1,0,{role:'assistant',toolCalls:[{id:'pending'}]});
+    w.deps.compact.startBoundary = () => assert.fail('不能压缩');
+    w.deps.build.messages = () => [{role:'user',content:'x'.repeat(5000)}];
+    w.runner.startRound(w.s);
+    assert.equal(w.calls.sent.length,0);
+    assert.equal(w.assistant.status,'error');
+});
+
+test('停止并压缩只在后端确认停止且释放写权后执行，超时兜底和未决工具不得触发', () => {
+    for (const state of ['confirmed','timeout','tools']) {
+        const w = makeWorld();
+        let release;
+        let jobs = 0;
+        w.deps.releaseTurnLease = (_id, cb) => { release = cb; };
+        w.deps.compact.afterStop = () => { jobs++; };
+        w.s.stopped = true;
+        w.s.compactAfterStop = true;
+        w.assistant.status = 'stopped';
+        if (state !== 'timeout') w.assistant.finishReason = 'stopped';
+        if (state === 'tools') w.s.toolCalls.set(0, {id:'pending'});
+        w.runner.finishStream(w.s);
+        assert.equal(jobs,0);
+        w.deps.streams.get = () => null;
+        release();
+        assert.equal(jobs, Number(state === 'confirmed'));
+        assert.equal(w.calls.sent.length,0);
+    }
+});
+
+test('超窗先用可读文件指针收缩旧结果，保留最新工具组且无摘要调用', () => {
+    const w = makeWorld();
+    const old = {role:'tool',name:'search',toolCallId:'a',status:'done',artifactPath:'saved.txt',content:'x'.repeat(60000)};
+    w.session.messages.splice(1,0,{role:'assistant',toolCalls:[{id:'a'}]},old,
+        {role:'assistant',toolCalls:[{id:'b'}]},{role:'tool',toolCallId:'b',status:'done',content:'最新结果'});
+    w.deps.build.messages = (session,index) => session.messages.slice(0,index);
+    w.deps.compact.startBoundary = () => assert.fail('不应调用摘要');
+    w.runner.startRound(w.s);
+    w.runner.finishStreamError('context length exceeded',w.s);
+    assert.equal(w.calls.sent.length,2);
+    assert.match(w.calls.sent[1].messages[2].content,/saved.txt/);
+    assert.equal(w.calls.sent[1].messages.at(-1).content,'最新结果');
+    assert.equal(old.content.length,60000);
+});
+
+test('超窗后即使摘要报告成功，插件恢复原体积也要暂停', async () => {
+    const w = makeWorld();
+    w.deps.compact.startBoundary = ({boundary}) => { boundary.done(true); return true; };
+    w.runner.startRound(w.s);
+    w.runner.finishStreamError('context length exceeded',w.s);
+    await Promise.resolve();
+    assert.equal(w.calls.sent.length,1);
+    assert.equal(w.s.budgetPaused,true);
 });

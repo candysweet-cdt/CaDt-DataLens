@@ -35,6 +35,8 @@ export type AISessionReloadDeps = {
     /** 回合 / 压缩是否占用该会话（整份重读会把在飞的 assistant 占位甩掉）。 */
     isBusy: (sessionId: string) => boolean;
     ui: {
+        sideVisible?: (id:string)=>boolean;
+        refreshSide?: (id:string)=>void;
         flash: (message: string, isError?: boolean) => void;
         renderList: () => void;
         renderMessages: (keepScroll: boolean) => void;
@@ -83,7 +85,7 @@ export function createAISessionReload(deps: AISessionReloadDeps) {
         if (!id) return;
         const session = deps.sessions.byId(id);
         if (!session) return;
-        if (deps.sessions.activeId() !== id) {
+        if (deps.sessions.activeId() !== id && !(session.sideChatMode === 'work' && deps.ui.sideVisible?.(id))) {
             // 不是当前查看的会话：只让列表反映「有更新」，正文等切过去再读。
             deps.ui.renderList();
             return;
@@ -137,6 +139,7 @@ export function createAISessionReload(deps: AISessionReloadDeps) {
             // Sidecar-only changes still need the guarded reload: it refreshes the declared
             // count (including 0→nonzero) and invalidates the old generation in this view.
             await deps.store.reload(target);
+            if (target.sideChatMode === 'work') deps.ui.refreshSide?.(id);
             if (deps.sessions.isOpen() && deps.sessions.current() === target) deps.ui.renderMessages(true);
             deps.ui.renderList();
         } finally {

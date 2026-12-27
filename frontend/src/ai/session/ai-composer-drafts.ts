@@ -123,12 +123,13 @@ export function createAIComposerDrafts(deps: AIComposerDraftsDeps) {
     }
 
     // Writing only text must not discard pending images or other attachments.
-    function setDraft(sessionId: string, text: unknown) {
+    function setDraft(sessionId: string, text: unknown, temporary = false) {
         if (!sessionId) return;
         const value = String(text ?? '');
         const attachments = drafts.get(sessionId)?.attachments || [];
         if (value || attachments.length) drafts.set(sessionId, {text: value, attachments});
         else drafts.delete(sessionId);
+        if (temporary) return;
         if (value.trim()) kvSetJson(draftLSKey(sessionId), {text: value});
         else kvRemove(draftLSKey(sessionId));
     }

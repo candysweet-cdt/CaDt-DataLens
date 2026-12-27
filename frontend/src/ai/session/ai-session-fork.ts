@@ -5,6 +5,7 @@
 // 正在压缩 / index 必须落在 assistant 消息上）留在面板里。
 
 import type {SessionLike} from './ai-session-normalize.ts';
+import {normalizeSessionTags} from './ai-session-tags.ts';
 
 // 纯 UI 注记：改动汇总卡只属于原会话的界面产物，分叉不带过去
 const DROP_KINDS = new Set(['changes-summary', 'turn-review-summary']);
@@ -46,11 +47,16 @@ export function forkSettings(source?: unknown): Record<string, unknown> {
         workspace: src.workspace || '',
         // 自定义分组随支线继承：母会话在某分组下，派生支线默认同一分组
         group: src.group || '',
+        tags: normalizeSessionTags(src.tags),
         scope: src.scope || 'read',
         // 无工作区会话派生出来的会话同样不绑工作区；语义不能因分支/支线漂移成工作区会话。
         noWorkspace: src.noWorkspace === true,
         // 会话模式随快照继承：从聊天会话 fork 出来的会话仍在聊天段、仍注入聊天提示词。
         mode: src.mode === 'chat' ? 'chat' : 'work',
+        // 工作工具开关随快照继承：母会话已进入工作面，派生出来的会话不该悄悄掉回聊天面。
+        workTools: src.workTools === true,
+        // 配图倾向随快照继承：用户在母会话里调过的档位，不该在派生会话里悄悄回到默认
+        visualMode: src.mode === 'chat' ? (src.visualMode as string) : '',
         profileId: src.profileId || '',
         modelId: src.modelId || '',
         // 账号分组轮换：支线 / 分支继承母会话跟随的组（此前漏拷，分叉后组跟随丢失）

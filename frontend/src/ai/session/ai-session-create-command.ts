@@ -14,6 +14,7 @@
 //   ② **新会话落在调用方的仓库**：后台路径把 baseSession 传给建会话入口补根，不用视图根
 //      （caller 与视图可能不同仓库，否则工具根 / AGENTS.md / 记忆全跟着视图跑偏）；
 //   ③ **model 省略时继承调用方**：调用方在后台时不能读 currentSession（那是别人的会话）。
+import {makeReasoningOverride} from '../core/ai-session-reasoning.ts';
 import {AI_SCOPES} from '../core/ai-constants.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 
@@ -35,6 +36,7 @@ export const SCOPE_RANK: Record<string, number> = {full: 0, auto: 1, edit: 2, re
 const CREATE_TITLE_MAX = 60;
 
 export type AISessionCreateDeps = {
+    catalog?: import('../core/ai-config-model.ts').CatalogLookupSource;
     /** 宿主界面重绘出口（D 类共享端口）：本模块只用 renderSessionList。 */
     ui: AIUiPort;
     sessionList: () => SessionLike[];
@@ -104,7 +106,10 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
         return {fromSessionId: fromId, fromSessionTitle: String((baseSession && baseSession.title) || '')};
     }
 
-    async function createSessionCommand(opts?: any) {
+    async function createSessionCommand(opts?: any): Promise<{
+        id: string; title: string; scope: string; group: string; model: ReturnType<typeof modelSummary>;
+        reasoning?: string; sent?: boolean | null; turn?: {ok: boolean; reason: string};
+    } | null> {
         const title = String((opts && opts.title) || '').trim();
         const message = String((opts && opts.message) || '').trim();
         // focus=true 抢占面板（旧行为）；缺省后台新建：不打开面板、不切 currentSession、不碰输入区。
@@ -144,6 +149,9 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
         // 分组：自由填，但大小写/空白近似时归一到调用方工作区已有的分组名。
         // 注意**不排除 baseSession 自己**：调用方已有分组时，原实现会把它算进候选，
         // 新会话据此复用同一个组名（与改分组那条「排除目标自身」的口径不同，别顺手统一）。
+        if (opts?.reasoning !== undefined) resolvedModel ??= deps.modelRefOf(baseSession);
+        const override = makeReasoningOverride(opts?.reasoning, resolvedModel?.account, resolvedModel?.entry, deps.catalog);
+        const receipt: {reasoning?: string} = override ? {reasoning: override.level} : {};
         const baseKey = deps.workspaceKeyOf(baseSession);
         const existingGroups: string[] = [];
         for (const s of deps.sessionList()) {
@@ -170,7 +178,10 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
                 if (resolvedModel) deps.pinModel(session, resolvedModel.account, resolvedModel.entry);
                 // group 省略表示不改分组（复用空会话可能用户已归类），只显式时覆盖。
                 if (hasGroup) session.group = resolvedGroup;
-                if (title || scopeChanged || resolvedModel || hasGroup) {
+                const changed = !!(override || session.reasoningOverride);
+                if (override) session.reasoningOverride = override;
+                else delete session.reasoningOverride;
+                if (title || scopeChanged || resolvedModel || hasGroup || changed) {
                     deps.persist();
                     deps.ui.renderSessionList();
                 }
@@ -186,7 +197,7 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
                 id: session.id, title: session.title, sent,
                 scope: deps.scopeOf(session),
                 group: session.group || '',
-                model: modelSummary(session),
+                model: modelSummary(session), ...receipt,
             } : null;
         }
 
@@ -199,6 +210,7 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
             ...(resolvedModel ? {model: resolvedModel} : {}),
             group: resolvedGroup,
         }, baseSession);
+        if (override) session.reasoningOverride = override;
         deps.registerSession(session);
         deps.persist();
         deps.ui.renderSessionList();
@@ -213,7 +225,7 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
             title: session.title,
             scope: deps.scopeOf(session),
             group: session.group || '',
-            model: modelSummary(session),
+            model: modelSummary(session), ...receipt,
             ...(turn ? {turn: {ok: !!turn.ok, reason: turn.reason || ''}} : {}),
         };
     }

@@ -396,7 +396,7 @@ export function createAISessionPersistence(deps: AISessionPersistenceDeps) {
      * 按就绪状态写入或登记待写。loaded 之前一律登记 pendingPersist——启动期的写请求
      * （去重、审批裁定、工具结果）不能因为读盘还没完成就丢掉。
      */
-    function persist(): void {
+    function persist(target?: AISessionPersistenceRecord): void {
         if (!isLoaded()) {
             pendingPersist = true;
             return;
@@ -405,8 +405,10 @@ export function createAISessionPersistence(deps: AISessionPersistenceDeps) {
             persistLegacySessions();
             return;
         }
-        for (const session of deps.registry.list()) {
-            if (!session || !session.id) continue;
+        // 单会话写入只接受注册表中的原对象。批量修改、启动补写和退出仍核对全部。
+        const targets = target ? [deps.sessions.byId(target.id)] : deps.registry.list();
+        for (const session of targets) {
+            if (!session || !session.id || (target && session !== target)) continue;
             deps.store.persistSession(session).catch(notifyStoreError);
         }
         deps.config.save();
@@ -422,7 +424,7 @@ export function createAISessionPersistence(deps: AISessionPersistenceDeps) {
                 deps.store.invalidateMessage(session, toolMessage);
             } catch (e) {}
         }
-        persist();
+        persist(session);
     }
 
     /** 关窗 / 重载：磁盘模式的尽力冲刷（失败不能拦住退出）。 */

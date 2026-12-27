@@ -25,7 +25,7 @@ function makeEnv(overrides = {}) {
     const calls = {
         flash: [], note: [], sendState: 0, renderMessages: [], renderQueue: 0,
         focusInput: 0, submit: [], syncStreamView: 0, refreshScope: 0, syncDesktop: 0,
-        persist: 0, broadcast: [], setScope: [], setPlanMode: [], exit: [], restart: 0,
+        persist: 0, broadcast: [], setScope: [], setPlanMode: [], setVisualMode: [], exit: [], restart: 0,
         refreshAvailability: 0, dialogs: [], closed: 0, decorated: [],
     };
     // sessions 是被测逻辑就地改写的事实袋（desktopEnabled / root 等字段由动作分支补写），
@@ -51,6 +51,7 @@ function makeEnv(overrides = {}) {
         permission: {
             setScope: (session, scope, origin) => { calls.setScope.push({session, scope, origin}); session.scope = scope; return true; },
             setPlanMode: (session, on, origin) => { calls.setPlanMode.push({session, on, origin}); session.planMode = on; return true; },
+            setVisualMode: (session, mode, origin) => { calls.setVisualMode.push({session, mode, origin}); session.visualMode = mode; return true; },
         },
         desktop: {
             enabledOn: (session) => session.desktopEnabled === true,
@@ -421,4 +422,34 @@ test('开启桌面控制：announce=false 不弹用户提示（工具通道自�
     const loud = makeEnv();
     loud.actions.setDesktopControlEnabled(loud.sessions.viewed, true, {skipConfirm: true});
     assert.match(loud.calls.flash[0].text, /已为本会话启用桌面控制/);
+});
+
+test('配图档位：只改当前查看的聊天会话，写内存里的真身并刷新提示、重画；生成中拒绝；非聊天会话不动作', () => {
+    const env = makeEnv();
+    // currentSession() 可能是副本：byId 给出真身，写口必须拿到后者
+    env.sessions.byId = {id: 'c1', mode: 'chat', scope: 'edit', planMode: false, visualMode: 'rich'};
+    env.sessions.viewed = {...env.sessions.byId};
+    assert.equal(env.actions.setVisualMode('sparse'), true);
+    assert.equal(env.calls.setVisualMode.length, 1);
+    assert.equal(env.calls.setVisualMode[0].session, env.sessions.byId, '写口拿到的必须是内存里的真身');
+    assert.equal(env.calls.setVisualMode[0].mode, 'sparse');
+    assert.equal(env.calls.setVisualMode[0].origin, 'panel');
+    assert.equal(env.calls.refreshScope, 1, '输入区的「配图已禁用」提示跟着刷新');
+    assert.deepEqual(env.calls.renderMessages, [true], '历史里的卡片要随档位重画（卡片 ↔ 源码）');
+    assert.equal(env.calls.flash.length, 0, '正常切换不弹提示，状态在菜单的勾选上');
+
+    // 生成中：拒绝并提示，不写（切了也要等这一轮结束才生效，只会让人以为没切上）
+    const busy = makeEnv();
+    busy.sessions.viewed = {id: 'c2', mode: 'chat', visualMode: 'rich'};
+    busy.state.busy = true;
+    assert.equal(busy.actions.setVisualMode('off'), false);
+    assert.equal(busy.calls.setVisualMode.length, 0);
+    assert.match(busy.calls.flash[0].text, /生成中不能切换配图/);
+    assert.equal(busy.calls.flash[0].isError, true);
+
+    // 非聊天会话：菜单不给这一项，动作侧也确定性拒绝，不弹提示
+    const work = makeEnv();
+    assert.equal(work.actions.setVisualMode('off'), false);
+    assert.equal(work.calls.setVisualMode.length, 0);
+    assert.equal(work.calls.flash.length, 0);
 });

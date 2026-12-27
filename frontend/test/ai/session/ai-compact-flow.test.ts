@@ -8,7 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from '../../../src/ai/session/ai-compact-flow.ts';
-import {compactRetryAnchor} from '../../../src/ai/session/ai-compact-retry.ts';
+
 import {compactRun, setCompactRun} from '../../../src/ai/session/ai-compact-run.ts';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -52,7 +52,11 @@ function makeFlow(session, overrides: any = {}) {
             persist: () => Promise.resolve(),
             sameLogStat: () => true,
             reload: () => Promise.resolve(true),
-            archive: (x, cutoff, summary) => calls.archives.push({sessionId: x.id, cutoff, summary}),
+            commit: async (x, cutoff, summary, valid, publish) => {
+                assert.equal(valid(), true);
+                calls.archives.push({sessionId: x.id, cutoff, summary});
+                publish();
+            },
         },
         notices: {
             note: (text, isError) => calls.notes.push({text, isError: !!isError}),
@@ -114,9 +118,9 @@ test('门禁：目标会话在生成 → 拒绝；换成别的会话在生成 �
     other.flow.finishCompact({});
 });
 
-test('门禁：消息太少（≤6 条）→ 拒绝，且不占闸不发请求', async () => {
+test('门禁：消息太少（仅一条）→ 拒绝，且不占闸不发请求', async () => {
     resetModuleState();
-    const {flow, calls} = makeFlow(makeSession('s1', 6));
+    const {flow, calls} = makeFlow(makeSession('s1', 1));
     assert.equal(flow.startCompact(), false);
     assert.match(calls.notes[0].text, /消息太少/);
     await tick();
@@ -209,7 +213,7 @@ test('收尾：正常摘要 → 归档 + 裁剪 + 落盘 + 释放租约', async 
     await tick();
 
     compactRun().buffer = '目标与硬约束\n无。\n已决与否决\n无。\n已完成事实与证据\n已记录。\n未完成与下一步\n等复核。\n工作流状态\n待办。';
-    flow.finishCompact({});
+    await flow.finishCompact({});
 
     assert.equal(calls.archives.length, 1, '磁盘归档只走一次');
     assert.ok(calls.archives[0].cutoff > 0, '预算被顶破时必须真的裁掉一段');
@@ -295,29 +299,20 @@ test('cancelOneShot：无任务时退化为取消准备闸；有任务时停流�
     assert.match(second.calls.notes.at(-1).text, /已取消压缩/);
 });
 
-test('实际压缩成功后等租约：只重发原轮；同 id 替换、编辑、另发一轮均不能再发', async () => {
-    for (const scenario of ['same', 'legacy', 'edited', 'next', 'replaced']) {
-        resetModuleState();
-        const session = makeSession();
-        const user: any = session.messages.at(-2);
-        if (scenario !== 'legacy') user._mid = 'original';
-        const {flow, calls, deps, sessions} = makeFlow(session);
-        let resume!: () => void;
-        deps.lease.releaseFree = (_id, fn) => { resume = fn; };
-        assert.equal(flow.startCompact({session, auto: true, force: true, retryAfter: compactRetryAnchor(session)}), true);
-        await tick();
-        compactRun().buffer = '目标与硬约束\n无。\n已决与否决\n无。\n已完成事实与证据\n已记录。\n未完成与下一步\n等复核。\n工作流状态\n待办。';
-        flow.finishCompact({});
-        assert.deepEqual(calls.released, ['s1']);
-        assert.equal(calls.regenerated, undefined);
-        if (scenario === 'edited') user.content += ' 改写';
-        if (scenario === 'next') session.messages.push({role: 'user', content: '新消息'});
-        if (scenario === 'replaced') sessions.set(session.id, {...session});
-        const before = JSON.stringify(session);
-        resume();
-        assert.equal(!!calls.regenerated, scenario === 'same' || scenario === 'legacy', scenario);
-        assert.equal(JSON.stringify(session), before, '租约回调不得自己写入消息或多添用户轮');
-    }
+test('借用回合时只结算摘要，不能释放租约、清队列或重发用户轮', async () => {
+    resetModuleState();
+    const {flow, calls, deps, session} = makeFlow(makeSession());
+    const stream = {};
+    deps.streams.get = () => stream;
+    const results = [];
+    const boundary = {stream, valid: () => true, accept: () => true, verify: () => true, done: ok => results.push(ok)};
+    assert.equal(flow.startCompact({session, boundary}), true);
+    compactRun().buffer = '目标与硬约束\n无。\n已决与否决\n无。\n已完成事实与证据\n已记录。\n未完成与下一步\n等复核。\n工作流状态\n待办。';
+    await flow.finishCompact({});
+    assert.deepEqual(results, [true]);
+    assert.deepEqual(calls.released, []);
+    assert.deepEqual(calls.flushed, []);
+    assert.equal(calls.regenerated, undefined);
 });
 
 test('2K 辅助模型压缩长中文：按实际请求估算留出输出，不动会话原文', async () => {
@@ -377,4 +372,28 @@ test('发送摘要前后修改已规划前缀必须取消，不按旧 offset 删
     resetModuleState();const s=makeSession();const {flow,calls}=makeFlow(s);flow.startCompact();await tick();
     const job=compactRun()!;s.messages[0].content='编辑时的新内容';job.buffer='有效的候选';flow.finishCompact({id:job.id,naturalEnd:true,finishReason:'stop'});
     assert.equal(s.messages[0].content,'编辑时的新内容');assert.equal(calls.archives.length,0);assert.equal(calls.sent.length,1);assert.equal(compactRun(),null);
+});
+
+test('整包预演拒绝计划回注带来的负收益，不产生辅助调用', async () => {
+    resetModuleState();
+    const w = makeFlow(makeSession());
+    let previews = 0;
+    w.deps.requestCfg.measure = s => { previews++; return s.summary ? 80000 : 64000; };
+    w.flow.startCompact();
+    await tick();
+    assert.ok(previews >= 2);
+    assert.equal(w.calls.sent.length,0);
+    assert.equal(w.session.messages.length,8);
+    assert.equal(compactRun(),null);
+});
+
+test('自动、AI 和轮内共用额度，显式手动仍可执行', async () => {
+    resetModuleState();
+    const w = makeFlow(makeSession());
+    for (const options of [{auto:true},{byAI:true},{auto:true},{}]) {
+        w.flow.startCompact(options);
+        await tick();
+        if (compactRun()) w.flow.cancelOneShot();
+    }
+    assert.equal(w.calls.sent.length,3);
 });

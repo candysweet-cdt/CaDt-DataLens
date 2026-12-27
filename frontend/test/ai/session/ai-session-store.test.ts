@@ -1,3 +1,4 @@
+import {archiveMediaReaders} from '../../../src/ai/core/ai-archive-media.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -26,6 +27,15 @@ import {
     resolveSessionGroupName,
     AI_SESSION_GROUP_MAX,
 } from '../../../src/ai/session/ai-session-store.ts';
+
+test('会话思考覆盖：变更触发落盘，显式清除覆盖旧 meta', () => {
+    const reasoningOverride = {profileId: 'p', modelId: 'm', level: 'high'};
+    const meta = buildSessionMeta({id: 's', reasoningOverride});
+    assert.deepEqual(meta.reasoningOverride, reasoningOverride);
+    const cleared = buildSessionMeta({id: 's'});
+    assert.notEqual(metaSignature(meta), metaSignature(cleared));
+    assert.equal(Object.assign({}, meta, JSON.parse(JSON.stringify(cleared))).reasoningOverride, null);
+});
 
 test('archivedUsage 累加器：只增、轮/步同源，归一钳掉脏值', () => {
     const messages = [
@@ -489,10 +499,11 @@ test('disk store: archive moves messages and keeps summary', async () => {
     await store.persistSession(session);
     const summary = {text: '摘要', upTo: 2};
     const moved = session.messages.slice(0, 2);
-    await store.archiveSession(session, 2, summary);
-    session.messages = session.messages.slice(2);
-    session.archived = session.archived.concat(moved);
-    session.summary = summary;
+    await store.commitCompact(session, 2, summary, () => true, () => {
+        session.messages = session.messages.slice(2);
+        session.archived = session.archived.concat(moved);
+        session.summary = summary;
+    });
     await store.persistSession(session);
     await store.flush();
     assert.ok(backend._logs.get('s1').includes('"t":"archive"'), '归档应追加 archive 事件而不是整份重写');
@@ -1080,4 +1091,117 @@ test('最近运行只认轮次：占位不读正文，旧会话不把元数据�
     assert.equal(sessionRunTs({_stub:true}), 0);
     assert.equal(sessionRunTs({messages:[{role:'user', ts:13}, {role:'assistant', finishedAt:22}]}), 22);
     assert.equal(sessionRunTs({messages:[{role:'user',systemNote:true,ts:100}]}), 0);
+});
+
+test('重复截断保留原有 slice 的取整语义', () => {
+    const events = [1,2,3].map(mid => ({t:'msg',mid,m:{role:'user'}}));
+    const raw = [...events,{t:'truncate',keep:1.8},events[2]].map(e=>JSON.stringify(e)).join('\n')+'\n';
+    assert.deepEqual(replaySessionLog(raw).messages.map((m:any)=>m._mid),['1','3']);
+});
+
+test('附件尚在读取时，重复打开必须等待同一任务且不能淘汰正文', async () => {
+    const backend = fakeBackend();
+    const store = makeDiskStore({backend});
+    const [stub] = store.toStubs([{id:'s1', messageCount:1, _hasMedia:true}], null);
+    assert.equal(stub._hasMedia, true);
+    assert.equal('_hasMedia' in stub._metaDisk, false);
+    backend._logs.set('s1', logOf(encodeMessageEvent({
+        role:'user', content:'image', images:[{id:'i', mime:'image/png', file:'images/i.png'}],
+    }, 'm1', false)));
+    let release!: () => void, entered!: () => void;
+    const start = new Promise<void>(resolve => { entered = resolve; });
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    backend.AISessionReadImage = async () => {
+        entered();
+        await wait;
+        return 'data:image/png;base64,YQ==';
+    };
+    const first = store.hydrateSession(stub);
+    await start;
+    const second = store.hydrateSession(stub);
+    const state = [!!stub._stub, store.canStub(stub), first === second];
+    release();
+    await Promise.all([first, second]);
+    assert.deepEqual(state, [true, false, true]);
+    assert.equal(stub.messages[0].images[0].data, 'YQ==');
+    assert.equal(store.canStub(stub), true);
+});
+
+test('活动媒体发布前读齐，历史媒体按需去重，外置引用不变', async () => {
+    const reads: string[] = [];
+    const read = async (id, name) => { reads.push(name); return 'data:image/png;base64,YQ=='; };
+    const store = makeDiskStore({backend: {...fakeBackend(), AISessionReadImage:read, AISessionReadVideo:read}});
+    const media = name => ({images:[{file:'images/'+name+'.png'}],videos:[{file:'videos/'+name+'.mp4'}]});
+    const history: any = media('old');
+    const live: any = media('live');
+    await store.hydrateImages({id:'s1',messages:[live],archived:[history]});
+    assert.deepEqual(reads, ['live.png','live.mp4']);
+    assert.equal(live.videos[0].data, 'YQ==');
+    const image = history.images[0];
+    const load = archiveMediaReaders.get(image)!;
+    await Promise.all([load(),load()]);
+    assert.equal(image.data, 'YQ==');
+    assert.deepEqual(reads, ['live.png','live.mp4','old.png']);
+    assert.deepEqual(serializeSessionMessage(history), media('old'));
+});
+
+for (const lost of [false, true]) {
+    test('压缩提交按单笔回执发布，追加后丢回执=' + lost, async () => {
+        const backend = fakeBackend();
+        const store = makeDiskStore({backend, onError: () => undefined});
+        const session = newSession({messages: [
+            {role:'user',content:'before'}, {role:'assistant',content:'reply',status:'done'},
+            {role:'user',content:'after'}, {role:'assistant',content:'tail',status:'done',usage:{totalTokens:9000}},
+        ]});
+        await store.persistSession(session);
+        const original = backend.AISessionAppend;
+        backend.AISessionAppend = async (id, lines) => {
+            if (!lines.includes('"t":"archive"')) return original(id, lines);
+            if (lost) await original(id, lines);
+            throw new Error('append failure');
+        };
+        let published = 0;
+        const summary = {text:'summary',upTo:2};
+        const job = store.commitCompact(session, 2, summary, () => true, () => {
+            published++;
+            session.archived = session.messages.splice(0, 2);
+            session.summary = summary;
+        });
+        if (lost) await job;
+        else await assert.rejects(job, /append failure/);
+        assert.equal(published, Number(lost));
+        const [loaded] = await store.loadAll(null, undefined);
+        assert.equal(loaded.messages.length, lost ? 2 : 4);
+        assert.equal(session.messages.length, loaded.messages.length);
+        if (lost) assert.equal(loaded.messages.at(-1).usage.preCompact, true);
+    });
+}
+
+test('追加已成功但回执和读回都失败，下一次写盘先对账且不重复归档', async () => {
+    const backend = fakeBackend();
+    const store = makeDiskStore({backend, onError: () => undefined});
+    const session = newSession({messages: ['one','two','three'].map(content => ({role:'user',content}))});
+    await store.persistSession(session);
+    const append = backend.AISessionAppend, read = backend.AISessionRead;
+    backend.AISessionAppend = async (id, lines) => {
+        await append(id, lines);
+        if (lines.includes('"t":"archive"')) throw new Error('lost');
+    };
+    backend.AISessionRead = async () => { throw new Error('offline'); };
+    const summary = {text:'saved',upTo:1};
+    let publications = 0;
+    await assert.rejects(store.commitCompact(session, 1, summary, () => true, () => {
+        publications++;
+        session.archived = session.messages.splice(0,1);
+        session.summary = summary;
+    }), /offline/);
+    assert.equal(publications,0);
+    await store.persistSession(session);
+    assert.equal(publications,0);
+    backend.AISessionRead = read;
+    await store.persistSession(session);
+    assert.equal(publications,1);
+    assert.equal((backend._logs.get('s1').match(/"t":"archive"/g) || []).length,1);
+    const [loaded] = await store.loadAll(null, undefined);
+    assert.deepEqual(loaded.messages.map(m => m.content),['two','three']);
 });

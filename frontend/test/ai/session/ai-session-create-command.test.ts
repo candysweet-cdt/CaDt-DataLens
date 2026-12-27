@@ -73,6 +73,27 @@ function seed(env, list, activeId) {
     return env;
 }
 
+test('reasoning：前后台首条消息前绑定调用方模型，不合法时无副作用', async () => {
+    for (const focus of [true, false]) {
+        const ref = {account: {id: 'a', provider: 'anthropic'}, entry: {id: 'm', model: 'test'}};
+        const env = seed(makeEnv(), [{id: 'base', _ref: ref}, {id: 'new', reasoningOverride: {level: 'low'}}], 'new');
+        const check = s => assert.deepEqual(s.reasoningOverride, {profileId: 'a', modelId: 'm', level: 'high'});
+        env.deps.startTurn = async s => { check(s); return {ok: true}; };
+        env.deps.sendFromComposer = async () => { check(env.deps.currentSession()); return true; };
+        const mod = createAISessionCreateCommand(env.deps);
+        const opts = {focus, callerSessionId: 'base', message: '开始'};
+        await assert.rejects(mod.createSession({...opts, reasoning: 'on'}), /可选/);
+        assert.deepEqual(env.calls, []);
+        const result = await mod.createSession({...opts, reasoning: 'high'});
+        assert.equal(result.reasoning, 'high');
+        assert.equal(env.byId.get('base').reasoningOverride, undefined);
+        if (focus) {
+            await mod.createSession({focus});
+            assert.equal(env.deps.currentSession().reasoningOverride, undefined);
+        }
+    }
+});
+
 // ---------- ① 两支路 ----------
 
 test('focus：打开面板 → 新建 → 走输入区发送，返回 sent 而不是 turn', async () => {

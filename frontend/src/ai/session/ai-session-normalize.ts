@@ -1,4 +1,5 @@
 // ai-session-normalize.ts：会话记录的**读回归一化**（N2 自 ai-panel.js 迁出）。
+import {reasoningSnapshot} from '../core/ai-session-reasoning.ts';
 //
 // 与 chat/ai-message-normalize.ts 同族：给磁盘上来路不明的 JSON（旧版本写的、被手工改过的、
 // 崩溃时正在写的），返回可安全渲染、可安全写回的结构。纯函数，不碰 DOM / 状态 / 后端。
@@ -18,13 +19,18 @@ import {
     normalizeArchivedUsage,
     normalizeSessionGroup,
     normalizeSessionOrchestration,
+    normalizeSessionTags,
 } from './ai-session-store.ts';
 import {normalizeChange, normalizeTodos} from '../panel/pure-normalizers.ts';
+import {normalizeChatVisualMode} from './ai-session-visual-mode.ts';
 import {normalizeReminders} from '../chat/ai-reminders.ts';
 import {normalizeReadRoots} from '../security/ai-read-roots.ts';
 import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
 import {normalizeMessage} from '../chat/ai-message-normalize.ts';
 
+import {sideModeOf,sideSourceOf} from './side-work.ts';
+
+import {takeCompactIntent} from './ai-compact-intent.ts';
 export function normalizeSession(raw: unknown, index = 0) {
     if (!isConfigObject(raw)) return null;
     const createdAt = Number(raw.createdAt) || Date.now();
@@ -47,6 +53,12 @@ export function normalizeSession(raw: unknown, index = 0) {
         // 会话模式：'chat' = 聊天模式（侧栏「聊天」段），其余一律 'work'（普通会话）。
         // 丢了这一行 → 重启后聊天会话掉回会话段且不再注入聊天提示词（与 noWorkspace 独立）。
         mode: raw.mode === 'chat' ? 'chat' : 'work',
+        // 聊天会话的工作工具开关（work_tools 入口 / 计划获批时置位）：丢了这一行 → 重启后
+        // 已开启工作工具的会话掉回聊天面。只认严格 true。
+        workTools: raw.workTools === true,
+        // 聊天会话的配图倾向（较多 / 适中 / 较少 / 禁用）。丢了或写坏了 → 读回「较多」：
+        // 宁可多画，也不让一个脏值把用户关掉的配图静默打开或关掉。非聊天会话不适用，落空串。
+        visualMode: raw.mode === 'chat' ? normalizeChatVisualMode(raw.visualMode) : '',
         profileId: aiTextOf(raw.profileId),
         // 会话级模型：账号 + 条目 id（未选择时回落到窗口默认）
         modelId: aiTextOf(raw.modelId),
@@ -55,6 +67,7 @@ export function normalizeSession(raw: unknown, index = 0) {
         accountGroupId: aiTextOf(raw.accountGroupId),
         // 本次会话上下文上限（模型选择器档位；0 = 不设限，生效值取 min(上限, 模型窗口)）
         ctxLimit: normalizeCtxLimit(raw.ctxLimit),
+        ...reasoningSnapshot(raw.reasoningOverride),
         systemPrompt: aiTextOf(raw.systemPrompt),
         promptTemplateId: aiTextOf(raw.promptTemplateId),
         messages,
@@ -66,6 +79,8 @@ export function normalizeSession(raw: unknown, index = 0) {
         pinned: raw.pinned === true,
         // 会话自定义分组（工作区内归类）：随 meta 持久化，脏值归一成空串（= 未分组）
         group: normalizeSessionGroup(raw.group),
+        // 会话自定义标签（多值）：脏 meta 兜底清洗（去控制字符 / 20 码点截断 / 小写去重 / 上限 8）
+        tags: normalizeSessionTags(raw.tags),
         // 回合在飞标记（meta.turnInFlight）：进程被强杀时来不及走 finishStream，
         // 标记残留 → 读盘后挂「回合中断」横幅（appendInterruptedTurnNotice 消费并清除）。
         turnInFlight: raw.turnInFlight === true,
@@ -108,12 +123,16 @@ export function normalizeSession(raw: unknown, index = 0) {
         // 会话级「AI 可压缩」开关（审批卡勾选后置真；随会话 meta 持久化）
         compactAllowAlways: raw.compactAllowAlways === true,
         // AI / 手动登记的压缩意图（轮末消费）：只认形状完整的对象，其余按无处理
-        pendingCompact: (isConfigObject(raw.pendingCompact)
+        pendingCompact: (takeCompactIntent(raw, raw.pendingCompact) && isConfigObject(raw.pendingCompact)
             && typeof raw.pendingCompact.requestedAt === 'number')
             ? {
                 instruction: typeof raw.pendingCompact.instruction === 'string' ? raw.pendingCompact.instruction.slice(0, 500) : '',
                 reason: typeof raw.pendingCompact.reason === 'string' ? raw.pendingCompact.reason.slice(0, 200) : '',
+                ...(typeof raw.pendingCompact.intentId === 'string' && Number.isSafeInteger(raw.pendingCompact.version)
+                    ? {intentId: raw.pendingCompact.intentId.slice(0, 80), version: Number(raw.pendingCompact.version)} : {}),
                 requestedAt: raw.pendingCompact.requestedAt,
+                waitingForSlot: undefined as boolean | undefined,
+                needsConfirmation: true as boolean | undefined,
                 // 手动排队（按钮 / /compact）记 'manual'，轮末执行时按它决定 byAI；
                 // 旧数据没有这个字段，当时只有 AI 能登记 → 认作 'ai'。
                 trigger: raw.pendingCompact.trigger === 'manual' ? 'manual' : 'ai',
@@ -123,7 +142,8 @@ export function normalizeSession(raw: unknown, index = 0) {
         readRoots: normalizeReadRoots(raw.readRoots),
         // 支线对话：指向母会话 id（普通会话为空）。不嵌套——读盘时也压成一层的语义。
         sideOf: aiTextOf(raw.sideOf),
-        sideChatMode: raw.sideOf && raw.sideChatMode === 'ask' ? 'ask' : '',
+        sideChatMode: sideModeOf(raw),
+        ...(raw.sideSource ? {sideSource:sideSourceOf(raw)} : {}),
         // 编排归属（批次/仲裁角色）：随 meta 持久化；票据不落盘。
         orchestration: normalizeSessionOrchestration(raw.orchestration),
         // 隔离 worktree 会话态（唯一归属凭证；fork/支线/投递产生的新会话不继承——

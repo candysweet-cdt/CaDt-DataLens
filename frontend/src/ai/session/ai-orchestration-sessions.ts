@@ -61,8 +61,11 @@ export type AIOrchestrationSessionsDeps = {
     normalizeOrchestration: (value: unknown) => any;
     /** 补懒加载会话的正文；成功返回 true。 */
     loadSession: (session: SessionLike) => Promise<boolean>;
-    /** 起一轮（会话级内核）。 */
-    startTurn: (session: SessionLike, prompt: string, options: {isCancelled: () => boolean}) => Promise<any>;
+    /** 起一轮（会话级内核）；crossSession 给会话来源标记（编排派发的批次/仲裁会话来源是发起会话）。 */
+    startTurn: (session: SessionLike, prompt: string, options: {
+        isCancelled: () => boolean;
+        crossSession?: {fromSessionId: string; fromSessionTitle: string};
+    }) => Promise<any>;
     /** 该会话当前在跑的流（没有则 falsy）。 */
     streamOf: (sessionId: string) => any;
     /** 停掉一个流的生成。 */
@@ -168,7 +171,18 @@ export function createAIOrchestrationSessions(deps: AIOrchestrationSessionsDeps)
                 throw new Error('执行会话正文读取失败：' + (session._loadError || '未知原因'));
             }
             if (pending.cancelled) return {ok: false, reason: 'cancelled'};
-            const result = await deps.startTurn(session, String(prompt || ''), {isCancelled: () => pending.cancelled});
+            // 来源会话 = 编排发起会话（attach 写入 parentSessionId）：派发批次与仲裁交接都落
+            // crossSession 标记，界面画「由…从另一个会话发送」且模型可见来源头；自己发给自己不标。
+            const parentId = String((session.orchestration && session.orchestration.parentSessionId) || '').trim();
+            const parent = parentId && parentId !== session.id ? deps.sessionById(parentId) : null;
+            const crossSession = parentId && parentId !== session.id
+                ? {fromSessionId: parentId, fromSessionTitle: String((parent && parent.title) || '')}
+                : undefined;
+            const options: {isCancelled: () => boolean; crossSession?: {fromSessionId: string; fromSessionTitle: string}} = {
+                isCancelled: () => pending.cancelled,
+                ...(crossSession ? {crossSession} : {}),
+            };
+            const result = await deps.startTurn(session, String(prompt || ''), options);
             if (result?.ok !== false) session._orchestrationDiscardable = false;
             return result;
         } finally {

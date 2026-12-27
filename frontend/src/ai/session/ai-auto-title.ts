@@ -9,10 +9,12 @@
 //   T2 失败（请求异常 / ai-error / ai-done 空回复）必须留日志，不许静默吞；
 //   T3 尝试次数封顶且失败**不减计数** —— 减回去会退化成每轮都重试，永远触不到上限。
 import {nextTitleJobId} from '../core/ai-seq.ts';
+import {auxiliaryForcedOffRequest} from '../core/ai-config-model.ts';
 import {AI_TITLE_REGENERATE_SYSTEM_PROMPT, AI_TITLE_REFRESH_SYSTEM_PROMPT, AI_TITLE_SYSTEM_PROMPT} from '../core/ai-constants.ts';
 import {generatedTitle} from '../panel/pure-imports.ts';
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import {trackAuxRequest} from '../usage/ai-aux-usage.ts';
 
 /** 自动标题最多尝试 2 次：失败后下一轮还能补，但不会每轮白跑请求。 */
 export const AI_TITLE_MAX_ATTEMPTS = 2;
@@ -391,19 +393,24 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
             const helper = typeof deps.helperModelRef === 'function' ? deps.helperModelRef() : null;
             const requestAccount = helper && helper.account && helper.entry ? helper.account : ref.profile;
             const requestEntry = helper && helper.account && helper.entry ? helper.entry : ref.entry;
-            const titleConfig = Object.assign({}, deps.configForProfile(requestAccount, requestEntry), {
+            const baseConfig = deps.configForProfile(requestAccount, requestEntry);
+            // 标题没有推理价值，尽量显式关思考：v1 用旧字段（thinking=false + reasoning_effort=none）；
+            // v2 由能力投影决定（可关 → catalogOffRequested + 投影 off 编码；不可关 → 最低档；
+            // 未知 → 不发思考字段），避免对 deepseek 这类档位不含 none 的模型发非法关闭值。
+            const titleConfig = Object.assign({}, baseConfig, {
                 maxTokens: AI_TITLE_MAX_TOKENS,
                 temperature: 0.3,
-                thinking: false,
-                // 空串 = 不下发该字段 = 服务端默认（对默认开思考的模型就是「开着」）。
-                // 标题没有推理价值，显式压到最低档：各家 harness 一致——claude-code 写死
-                // thinking disabled、crush 拼 /no_think、DSH 取路由最小档、codex 给 low。
-                // 方言由 Go 侧翻译：OpenAI 兼容 → reasoning_effort，Responses → reasoning.effort；
-                // Anthropic 不发该字段（不下发 thinking 即不思考）。网关不认这个字段时会 400，
-                // 由既有的降级重发兜底，不会让标题整体失败。
-                reasoningEffort: 'none',
-            });
+            }, auxiliaryForcedOffRequest(baseConfig, 'none'));
             const requestId = job.id;
+            trackAuxRequest({
+                id: requestId,
+                sessionId: session.id,
+                kind: 'title',
+                model: titleConfig.model || '',
+                modelAccount: (requestAccount && requestAccount.name) || '',
+                accountId: (requestAccount && requestAccount.id) || '',
+                provider: (requestAccount && requestAccount.provider) || '',
+            });
             Promise.resolve(deps.sendChat!(requestId, titleConfig, requestMessages)).catch((e: any) => {
                 if (jobs.get(session.id) === job) {
                     jobs.delete(session.id);

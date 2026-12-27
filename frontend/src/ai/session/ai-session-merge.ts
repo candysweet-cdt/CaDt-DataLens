@@ -15,6 +15,7 @@
 
 import {BODY_DERIVED_KEYS} from './ai-session-hydration.ts';
 import {sessionMetaMatches} from '../panel/pure-imports.ts';
+import {normalizeSessionTags} from './ai-session-tags.ts';
 
 // 回退成占位（stub）后不该被磁盘 meta 覆盖的会话内部键：它们描述「已经水合的正文」，
 // 而 overlayHydrated 的语义正是「保留内存正文、只同步 meta」。
@@ -52,6 +53,10 @@ export function mergeLoadedSessions(memory: Array<Record<string, any>> | null, n
             if (BODY_DERIVED_KEYS.has(key)) continue;
             disk[key] = meta[key];
         }
+        // 空 tags 不落 meta 键：内存本轮清空标签时也要同步成 []，不能让 disk.tags 旧数组留下
+        disk.tags = normalizeSessionTags(meta.tags);
+        // meta 中的 ask 是降级标志，合并到已解码的会话时保留运行态模式。
+        if (live.sideChatMode !== undefined) disk.sideChatMode = live.sideChatMode;
     }
     return next;
 }

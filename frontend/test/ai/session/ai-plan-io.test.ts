@@ -179,8 +179,18 @@ test('打开未批准的计划：走虚拟只读标签页，标题取计划标�
     assert.equal(await io.open(), true);
     assert.equal(calls.virtual.length, 1);
     assert.equal(calls.virtual[0].name, '重构登录.md', '标题已带「计划：」前缀时不再叠加');
-    assert.deepEqual(calls.virtual[0].opts, {readOnlyFixed: true, viewKind: 'plan'});
+    assert.deepEqual(calls.virtual[0].opts, {readOnlyFixed: true, viewKind: 'plan', planVisualOff: false});
     assert.equal(calls.opened.length, 0);
+});
+
+test('打开未批准的计划：来源会话禁用配图 → 预览带 planVisualOff（不出可视化卡片）', async () => {
+    const env = makeEnv();
+    env.state.session.mode = 'chat';
+    env.state.session.visualMode = 'off';
+    assert.equal(await env.io.open(), true);
+    assert.equal(env.calls.virtual.length, 1);
+    assert.equal(env.calls.virtual[0].opts.planVisualOff, true);
+    assert.equal(env.calls.virtual[0].opts.viewKind, 'plan');
 });
 
 test('打开未批准的计划：宿主没有虚拟文档能力 → 提示且返回 false', async () => {

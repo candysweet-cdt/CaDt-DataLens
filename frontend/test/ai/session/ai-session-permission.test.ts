@@ -125,3 +125,25 @@ test('接线：定时任务与后台新建不再直接写 session.scope', () => 
     assert.doesNotMatch(createCommand, /session\.scope\s*=(?!=)/, '后台新建改档必须经 writeScope');
     assert.match(createCommand, /deps\.writeScope\(session, appliedScope\)/);
 });
+
+test('写配图档位：只对聊天会话、非法档位拒绝、值变了才落盘并通知（kind=visual）', () => {
+    const {permission, calls} = makeEnv();
+    const chat: any = {id: 'c1', mode: 'chat', visualMode: 'rich'};
+    assert.equal(permission.setVisualMode(chat, 'normal'), true);
+    assert.equal(chat.visualMode, 'normal');
+    assert.equal(calls.persist, 1);
+    assert.deepEqual(calls.changes, [{sessionId: 'c1', kind: 'visual', origin: 'external'}]);
+    assert.equal(permission.setVisualMode(chat, 'normal'), false, '同值不写');
+    assert.equal(calls.persist, 1, '同值不该再落盘');
+    // 非法档位：拒绝且不改动原值（不静默回落到别的档）
+    assert.equal(permission.setVisualMode(chat, 'many'), false);
+    assert.equal(chat.visualMode, 'normal');
+    // 非聊天会话：拒绝，且不给它挂上这个字段
+    const work: any = {id: 'w1', mode: 'work'};
+    assert.equal(permission.setVisualMode(work, 'off'), false);
+    assert.equal('visualMode' in work, false);
+    assert.equal(calls.changes.length, 1, '被拒的写入不通知');
+    // 面板来源带 origin=panel（它自己同步刷 UI，不靠订阅）
+    assert.equal(permission.setVisualMode(chat, 'off', 'panel'), true);
+    assert.deepEqual(calls.changes[1], {sessionId: 'c1', kind: 'visual', origin: 'panel'});
+});

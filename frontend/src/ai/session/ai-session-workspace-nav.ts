@@ -50,6 +50,7 @@ export type AISessionWorkspaceNavDeps = {
     actions: {
         /** 全局搜索定位：滚动到该下标并高亮；false = 没定位到。 */
         jumpToMessage: (index: number) => boolean;
+        sideHost?: (id:string) => HTMLElement | null;
         /** 切会话的唯一写入口（navigation 模块）。 */
         switchTo: (id: string, reason: string) => void;
         reveal: (id: string, session: any) => void;
@@ -79,8 +80,10 @@ export function createAISessionWorkspaceNav(deps: AISessionWorkspaceNavDeps) {
      * 返回 false 表示没定位到（索引滞后、消息已变或目标已不在本窗口），调用方自行提示。
      */
     function locateMessage(mid: any, liveIndex: any, expectedId?: any): boolean {
-        const session = deps.sessions.current();
+        const current = deps.sessions.current();
         const wanted = String(expectedId || '');
+        const side = wanted.startsWith('side-v1-') && wanted !== current?.id;
+        const session = side ? deps.sessions.list().find(s=>s.id===wanted && s.sideOf===current?.id && s.sideChatMode==='work') : current;
         if (wanted && (!session || session.id !== wanted)) return false;
         if (!session || !Array.isArray(session.messages)) return false;
         let index = -1;
@@ -96,6 +99,15 @@ export function createAISessionWorkspaceNav(deps: AISessionWorkspaceNavDeps) {
             }
         }
         if (index < 0) return false;
+        if (side) {
+            const host = deps.actions.sideHost?.(wanted);
+            const node = host?.querySelector<HTMLElement>('.ai-msg[data-ai-idx="'+index+'"]');
+            if (!node || !node.isConnected) return false;
+            node.scrollIntoView({block:'center'});
+            node.classList.add('ai-msg-jump');
+            setTimeout(()=>node.classList.remove('ai-msg-jump'),1600);
+            return true;
+        }
         return deps.actions.jumpToMessage(index);
     }
 

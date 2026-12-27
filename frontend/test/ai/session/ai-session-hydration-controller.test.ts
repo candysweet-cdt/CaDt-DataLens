@@ -53,6 +53,7 @@ function makeEnv(over: any = {}) {
         },
         protect: {
             current: () => over.protectCurrent || '',
+            switchingTo: () => over.switchingTo || '',
             forEachStream: (cb) => (over.streamIds || []).forEach(cb),
             forEachStartingTurn: (cb) => (over.startingIds || []).forEach(cb),
             forEachCompacting: (cb) => (over.compactingIds || []).forEach(cb),
@@ -182,9 +183,9 @@ test('stub 会话不参与子代理保护判定（它没有正文可保）', () 
 
 // ── LRU 淘汰 ───────────────────────────────────────────────────────────────
 
-test('LRU：超过 8 个水合会话时淘汰最久未访问的几个，并清访问表', () => {
+test('LRU：超过 32 个水合会话时淘汰最久未访问的几个，并清访问表', () => {
     const list = [];
-    for (let i = 1; i <= 10; i += 1) list.push(session('s' + i, {updatedAt: i}));
+    for (let i = 1; i <= 34; i += 1) list.push(session('s' + i, {updatedAt: i}));
     const {mod, calls} = makeEnv({sessions: list});
     mod.evictNow();
     assert.deepEqual(calls.stub.sort(), ['s1', 's2'], '最旧的两个回退成占位');
@@ -193,7 +194,7 @@ test('LRU：超过 8 个水合会话时淘汰最久未访问的几个，并清�
 
 test('LRU：受保护会话永不淘汰，名额顺延给后面的冷会话', () => {
     const list = [];
-    for (let i = 1; i <= 10; i += 1) list.push(session('s' + i, {updatedAt: i}));
+    for (let i = 1; i <= 34; i += 1) list.push(session('s' + i, {updatedAt: i}));
     const {mod, calls} = makeEnv({sessions: list, protectCurrent: 's1', streamIds: ['s2'], reloadingIds: ['s3']});
     mod.evictNow();
     assert.deepEqual(calls.stub, ['s4', 's5'], '超额 2 条从最旧的未保护会话开始');
@@ -201,19 +202,19 @@ test('LRU：受保护会话永不淘汰，名额顺延给后面的冷会话', ()
 
 test('LRU：候选不足时宁可不凑数（保护占掉的名额不转嫁）', () => {
     const list = [];
-    for (let i = 1; i <= 10; i += 1) list.push(session('s' + i, {updatedAt: i}));
+    for (let i = 1; i <= 34; i += 1) list.push(session('s' + i, {updatedAt: i}));
     const {mod, calls} = makeEnv({
         sessions: list,
         protectCurrent: 's1',
-        streamIds: ['s2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'],
+        streamIds: list.slice(1, -1).map(item => item.id),
     });
     mod.evictNow();
-    assert.deepEqual(calls.stub, ['s10'], '只剩一个候选，超额 2 条也只淘汰 1 个');
+    assert.deepEqual(calls.stub, ['s34'], '只剩一个候选，超额 2 条也只淘汰 1 个');
 });
 
 test('LRU：canStub 为 false 的不动（写盘在途 / 读取失败）', () => {
     const list = [];
-    for (let i = 1; i <= 10; i += 1) list.push(session('s' + i, {updatedAt: i}));
+    for (let i = 1; i <= 34; i += 1) list.push(session('s' + i, {updatedAt: i}));
     const {mod, calls} = makeEnv({sessions: list, canStub: (s) => s.id !== 's1'});
     mod.evictNow();
     assert.deepEqual(calls.stub, ['s2', 's3'], '最旧的 s1 不可回退，超额 2 条顺延到 s2 / s3');
@@ -221,7 +222,7 @@ test('LRU：canStub 为 false 的不动（写盘在途 / 读取失败）', () =>
 
 test('LRU：legacy 模式（不走磁盘）完全不淘汰', () => {
     const list = [];
-    for (let i = 1; i <= 10; i += 1) list.push(session('s' + i, {updatedAt: i}));
+    for (let i = 1; i <= 34; i += 1) list.push(session('s' + i, {updatedAt: i}));
     const {mod, calls} = makeEnv({sessions: list, useDisk: false});
     mod.evictNow();
     assert.deepEqual(calls.stub, []);
@@ -230,7 +231,7 @@ test('LRU：legacy 模式（不走磁盘）完全不淘汰', () => {
 test('scheduleEvict：同一拍多次调用只跑一轮', async (t) => {
     t.mock.timers.enable({apis: ['setTimeout']});
     const list = [];
-    for (let i = 1; i <= 10; i += 1) list.push(session('s' + i, {updatedAt: i}));
+    for (let i = 1; i <= 34; i += 1) list.push(session('s' + i, {updatedAt: i}));
     const {mod, calls} = makeEnv({sessions: list});
     mod.scheduleEvict();
     mod.scheduleEvict();
@@ -258,14 +259,14 @@ test('listRefresh：150ms 内多次补水只重绘一次', async (t) => {
 
 // ── 启动补水 ───────────────────────────────────────────────────────────────
 
-test('启动补水：当前会话优先，其余按活动时间取最近的，上限 12', async () => {
+test('启动补水：当前会话优先，其余按活动时间取最近的，上限 8', async () => {
     const list = [];
     for (let i = 1; i <= 20; i += 1) list.push(session('s' + i, {_stub: true, updatedAt: i}));
     const {mod, calls} = makeEnv({sessions: list, activeId: 's3'});
     await mod.hydrateStartup();
     const targets = calls.hydrateSessions[0];
     assert.equal(targets[0].id, 's3', '当前会话排第一');
-    assert.equal(targets.length, 12);
+    assert.equal(targets.length, 8);
     assert.deepEqual(targets.map((s) => s.id).slice(0, 4), ['s3', 's20', 's19', 's18'], '其余按活动时间从新到旧');
 });
 
@@ -329,7 +330,7 @@ test('启动补水：子代理可续记录只重建不自动起轮', async () =>
 test('dispose：清掉两处定时器，之后不再重绘 / 淘汰', async (t) => {
     t.mock.timers.enable({apis: ['setTimeout']});
     const list = [];
-    for (let i = 1; i <= 10; i += 1) list.push(session('s' + i, {updatedAt: i}));
+    for (let i = 1; i <= 34; i += 1) list.push(session('s' + i, {updatedAt: i}));
     const {mod, calls} = makeEnv({sessions: list});
     mod.scheduleEvict();
     mod.scheduleListRefresh();
@@ -374,4 +375,43 @@ test('B28 接线：session-factory 交还淘汰 / 刷新 / 启动目标三处实
     assert.ok(!/hydratedAccess:/.test(src), 'ports.persist.hydratedAccess 必须删掉');
     assert.ok(!/refreshTimer:/.test(src), 'ports.persist.refreshTimer 必须删掉');
     assert.ok(!/evictProtectedIds:/.test(src), 'ports.persist.evictProtectedIds 必须删掉');
+});
+
+test('含媒体的后台会话保持占位，当前会话照常恢复', () => {
+    const a = session('active', {_stub:true, _hasMedia:true});
+    const b = session('other', {_stub:true, _hasMedia:true});
+    const {mod} = makeEnv({sessions:[a,b],activeId:a.id});
+    assert.deepEqual(mod.startupTargets(),[a]);
+});
+
+test('当前和正切入的会话即使超出字节预算也不能被回退', () => {
+    const sessions = ['a','b'].map(id => session(id,{messages:[{videos:[{data:{length:60<<20}}]}]}));
+    const {mod, calls} = makeEnv({sessions,protectCurrent:'a',switchingTo:'b'});
+    mod.evictNow();
+    assert.deepEqual(calls.stub, []);
+});
+
+test('轻量会话超过启动预读数仍保留，工具参数和归档占用增长时才淘汰冷会话', () => {
+    const list = Array.from({length: 20}, (_, i) => session('s' + i, {updatedAt:i+1, messages:[]}));
+    const {mod, calls} = makeEnv({sessions:list, streamIds:['s0'], protectCurrent:'s19'});
+    mod.evictNow();
+    assert.deepEqual(calls.stub, []);
+    Object.assign(list[0], {messages:[{toolCalls:[{arguments:{length:30 << 20}}]}]});
+    Object.assign(list[1], {archived:[{attachments:[{content:{length:20 << 20}}]}]});
+    mod.evictNow();
+    assert.deepEqual(calls.stub, ['s1']);
+});
+
+test('启动批量补水尚未结束时已读完的会话不会被提前回收', async () => {
+    const a = session('a', {_stub:true});
+    const {mod, deps, calls} = makeEnv({sessions:[a]});
+    deps.store.hydrateSessions = async () => {
+        Object.assign(a, {_stub:false, messages:[{images:[{data:{length:100 << 20}}]}]});
+        mod.evictNow();
+    };
+    await mod.hydrateStartup();
+    assert.deepEqual(calls.stub, []);
+    mod.evictNow();
+    assert.deepEqual(calls.stub, ['a']);
+    mod.dispose();
 });

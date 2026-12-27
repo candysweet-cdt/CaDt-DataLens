@@ -248,3 +248,14 @@ test('导出遇到字节上限提前结束的页时，按下一条事件游标�
     assert.deepEqual(calls.map(c => c.offset), [0, 0, 1, 2]);
     assert.equal(result.omitted, 0);
 });
+
+test('等待保存对话框时会话被回收，导出仍含原正文和归档', async () => {
+    const env = makeEnv({session:makeSession({messages:[{role:'user',content:'最近问题'}],
+        archived:[{role:'assistant',content:'历史回答'}]})});
+    env.mod.exportSession();
+    Object.assign(env.session,{messages:[],archived:[],_stub:true});
+    await tick();
+    const content = env.calls.find(call => call.op === 'save').content;
+    assert.match(content, /最近问题/);
+    assert.match(content, /历史回答/);
+});

@@ -45,6 +45,8 @@ export type AISessionUiPort = {
     setPanelView: (view: string) => void;
     inlineEditOf: () => any;
     setInlineEdit: (edit: any) => void;
+    /** 进入会话时把待答的非阻塞提问弹回接管区；没有提问卡的宿主不传。 */
+    reopenPendingAsk?: (session: SessionLike) => void;
 };
 
 export type AISessionNavigationDeps = {
@@ -65,7 +67,7 @@ export type AISessionNavigationDeps = {
     session: AISessionSwitchPort;
     ui: AISessionUiPort;
     /** 支线标签页出口；悬浮窗等宿主没有 openTab 时（undefined）不重定向。 */
-    sideChat: {openTab?: (info: {sessionId: string; title: string; ownerTitle: string; snapAt: number}) => void};
+    sideChat: {openTab?: (info: {sessionId: string; ownerId?: string; title: string; ownerTitle: string; snapAt: number}) => unknown};
     pendingSwitch: {get: () => string; set: (id: string) => void};
     /** 待生效的原地编辑收尾（切会话时清空）。 */
     pendingEdit: {set: (edit: any) => void};
@@ -171,6 +173,8 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         } else if (deps.pendingSwitch.get() === id) {
             deps.pendingSwitch.set('');
         }
+        // 补水完成到正式选中之间，工作区同步可能跨多帧，LRU 仍须保护目标。
+        deps.pendingSwitch.set(id);
         let sync: string;
         try {
             sync = await deps.workspace.syncTo(target);
@@ -179,6 +183,8 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
             const reason = String((e && (e.message || e)) || '未知原因');
             deps.flash('切换工作区失败：' + reason, true);
             return {outcome: 'error', id, reason};
+        } finally {
+            if (deps.seq.isCurrent(seq) && deps.pendingSwitch.get() === id) deps.pendingSwitch.set('');
         }
         // await 期间又触发了别的切换（连点/软切换/新建会话）：以最后那次为准，本半段作废。
         // 工作区切换是 sync 的既成副作用（openFolderWorkspace 已落地），这里按新工作区
@@ -202,6 +208,36 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         // 软切换之后、通知唤醒）全靠这一处收口；母会话已删除时清 sideOf 按普通会话继续。
         // 没有标签页出口（悬浮窗）时不重定向：否则会切回母会话，用户就再也看不到这条支线。
         const sideOfId = aiTextOf(target.sideOf).trim();
+        if (target.sideChatMode === 'work' || target.sideChatMode === 'unsupported') {
+            const owner = deps.sessions.byId(sideOfId);
+            if (!owner && sideOfId && target.sideChatMode === 'work' && deps.sideChat.openTab) {
+                const doc = deps.sideChat.openTab({sessionId:id, ownerId:sideOfId, title:target.title,
+                    ownerTitle:'已删除的主会话', snapAt:Number(target.createdAt) || 0}) as {activation?:Promise<unknown>} | null;
+                if (!doc) return {outcome:'missing',id};
+                await doc.activation;
+                if (!deps.seq.isCurrent(seq) || deps.sessions.byId(id) !== target) return {outcome:'stale',id};
+                return {outcome:'side-tab',id,session:target};
+            }
+            if (!deps.sideChat.openTab || !owner || owner.sideOf || owner.id === id || target.sideChatMode !== 'work') {
+                deps.flash('侧聊来源不可用或版本不受支持，保留原记录', true);
+                return {outcome:'missing',id};
+            }
+            if (deps.sessions.current()?.id !== owner.id || owner._stub || deps.ui.viewOf() !== 'session') {
+                const switched = await runSwitch(owner.id, origin, seq);
+                if (switched.outcome !== 'local') return switched;
+            }
+            if (!deps.seq.isCurrent(seq) || deps.sessions.current()?.id !== owner.id ||
+                deps.sessions.byId(id)?.sideOf !== owner.id) return {outcome:'stale',id};
+            const doc = deps.sideChat.openTab({sessionId:id, ownerId:owner.id, title:target.title, ownerTitle:owner.title,
+                snapAt:Number(target.createdAt) || Date.now()}) as {activation?:Promise<unknown>} | null;
+            if (!doc) return {outcome:'missing',id};
+            await doc.activation;
+            if (!deps.seq.isCurrent(seq) || deps.sessions.current()?.id !== owner.id ||
+                deps.sessions.byId(id)!==target || target.sideOf!==owner.id || target.sideChatMode!=='work' ||
+                ('pane' in doc && !(doc.pane as HTMLElement|null)?.classList.contains('active'))) return {outcome:'stale',id};
+            deps.session.clearUnread(target);
+            return {outcome:'side-tab', id, session:target};
+        }
         if (sideOfId && sideOfId !== id && deps.sideChat.openTab) {
             const owner = deps.sessions.byId(sideOfId);
             if (target.sideChatMode === 'ask') {
@@ -247,6 +283,11 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         if (!sameSession) deps.drafts.load(id, target);
         deps.ui.renderList();
         deps.ui.syncActiveUi();
+        // 真正「进入」一个会话（从别的会话切过来 / 启动参数直接落到它）：有待答的非阻塞提问就弹回接管区，
+        // 点过 × 收起的也算——「稍后再答」要等用户回到这个会话时再提醒一次。同 id 重复切换
+        // （信箱行 / 通知唤醒打在当前会话上）不算进入：停留期间点 × 收起后不再自己弹回。
+        // 启动时默认恢复上次会话不经过这里，由 ai-session-presentation 的 onBootLoaded 另行弹回。
+        if (!sameSession && deps.ui.reopenPendingAsk) deps.ui.reopenPendingAsk(target);
         // 头部弹层（智能体团队 / 后台终端）是「上个会话的」列表：切会话就收起来
         if (deps.chipsPop.kind()) deps.ui.hideChipsPop();
         setTimeout(() => deps.flushMessageQueue(id), 0);

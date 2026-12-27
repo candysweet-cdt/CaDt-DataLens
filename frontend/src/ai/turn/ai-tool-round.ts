@@ -316,7 +316,6 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
         // 消费点 1（§4.4 时机 1）：工具轮边界把信箱里的通知折叠成 user 消息，随收尾请求进入
         // 上下文——此刻流还在跑，不能起新轮，所以只折叠不唤醒。
         deps.foldAgentNotices(session.id);
-        // 轮次轻提醒统一在 startRound 注入；工具循环不再有硬性上限。
         const modelRef = resolveSessionModelRef(session, deps.getConfig());
         const profile = modelRef.profile;
         const assistant = deps.newAssistantMessage(profile, modelRef.entry);

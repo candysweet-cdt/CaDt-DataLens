@@ -66,7 +66,7 @@ export function createAISessionVirgin(deps: AISessionVirginDeps): AISessionVirgi
     // 「完全没动过的空会话」：无消息、无任务/变更/提醒/摘要，标题还是默认。
     // 用于新建会话前的复用判定与加载后的存量去重。
     function isVirgin(session: any): boolean {
-        if (!session || session.archivedAt) return false;
+        if (!session || session.sideOf || session.archivedAt) return false;
         // 懒加载占位不能当「没动过」判：它的 messages 是空的只是因为正文还没读
         if (session._stub) return false;
         if ((session.messages || []).length) return false;

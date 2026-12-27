@@ -11,14 +11,17 @@
 //
 // 写宿主状态只有两处，都走 deps：清 pendingEdit（原地编辑态）、起轮令牌表。
 import {
-    AI_CHAT_INPUT_LIMIT, AI_CTX_SEND_BLOCK_RATIO, AI_DEFAULT_SYSTEM_PROMPT, AI_SCOPES,
+    AI_CHAT_INPUT_LIMIT, AI_DEFAULT_SYSTEM_PROMPT, AI_SCOPES,
     aiEstimateImageTokens, aiEstimateTokens, aiEstimateVideoTokens, aiNormalizeImage, aiNormalizeVideo,
     aiScopeOf, aiTextOf,
 } from '../core/ai-constants.ts';
 import {modelVideoInputEnabled} from '../core/ai-config-model.ts';
+import {clearCompactPause, readCompactPause} from '../chat/ai-compact-pause.ts';
+import {compactLimitsFor} from '../chat/ai-compact-budget.ts';
 import {resolveSessionModelRef, sessionContextWindow} from '../session/ai-session-model-ref.ts';
 import {estimateApiMessagesContext} from '../chat/ai-token-estimate.ts';
 import {checkRequestBudget} from '../tools/ai-image-policy.ts';
+import {workSideAllowed} from '../session/side-work.ts';
 import {canStartTurn, isDiscussionSideChat, isNoWorkspaceSession} from '../session/ai-session-scope.ts';
 import type {BridgeModelAnswer} from '../agent/ai-bridge-mailbox.ts';
 import {emptyTurnContext, sameTurnAuthorityStamp, type TurnAuthorityStamp, type TurnContextSnapshot} from '../core/ai-turn-context.ts';
@@ -135,7 +138,7 @@ export type TurnStartEditStatePort = {
 // resolveModelRef = 组感知的会话解析（跟随组的会话解析轮换运行时当前成员）；
 // followingId = 会话跟随的组 id（'' = 不跟随），随流记录供发送失败时换成员。
 export type TurnStartRequestCfgPort = {
-    forProfile: (profile: any, entry: any) => any;
+    forProfile: (profile: any, entry: any, session?: any) => any;
     pinModel: (session: any, profile: any, entry: any) => void;
     imageLimits: () => any;
     resolveModelRef?: (session: any, config: any) => {profile: any; entry: any; pinned: boolean; fallback: boolean};
@@ -206,6 +209,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         const bridgeAnswer: BridgeModelAnswer | undefined = opts.bridgeAnswer;
         // 后台信箱可取消尚未写入消息的起轮；请求真正发出后不撤回，边界由写消息前的检查保证。
         const isCancelled = () => {
+            if (!workSideAllowed(session, id => deps.sessions.byId(id))) return true;
             if (deps.sessions.turnToken(session && session.id) !== turnToken) return true;
             return typeof opts.isCancelled === 'function' && !!opts.isCancelled();
         };
@@ -325,7 +329,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             const turnBlock = deps.prompt.turnBundle(session, textAttachments).text;
             previewTokens += aiEstimateTokens(aiTextOf(turnBlock));
             previewTokens += deps.scope.toolsTokens(session);
-            if (windowSize > 0 && previewTokens > windowSize * AI_CTX_SEND_BLOCK_RATIO) {
+            if (windowSize > 0 && previewTokens >= compactLimitsFor(session, deps.getConfig(), windowSize).hard) {
                 deps.ui.notify({type: 'context-banner-dirty'});
                 return {ok: false, reason: 'over_budget', tokens: previewTokens, windowSize};
             }
@@ -399,6 +403,10 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             }
             const isNew = !session._logCreated && (!leaseStat || !leaseStat.exists);
             if (!isNew && (!known || !deps.store.sameLogStat(known, leaseStat))) {
+                if (opts.compactProof) {
+                    await deps.lease.releaseNow(session.id);
+                    return {ok: false, reason: 'context_changed'};
+                }
                 try {
                     const ok = await deps.store.reload(session);
                     if (!ok) throw new Error('会话重读失败');
@@ -503,6 +511,11 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             if (aborted) return aborted;
         }
 
+        if (opts.compactProof && readCompactPause(session) !== opts.compactProof) {
+            if (leaseHeld) await deps.lease.releaseNow(session.id);
+            return {ok: false, reason: 'context_changed'};
+        }
+        clearCompactPause(session);
         let frozenTurn: TurnContextSnapshot | undefined;
         let run = null;
         try {
@@ -597,6 +610,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             sessionId: session.id,
             baseRound,
             roundNo: 0,
+            compactPinned: opts.compactProof?.pins,
             roundId: session.id + '#' + baseRound + '-0',
             assistant,
             startedAt: turnStartedAt,
@@ -611,7 +625,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             toolCalls: new Map(),
             tools: bridgeAnswer ? [] : deps.scope.tools(scope, !!session.planMode, session),
             bridgeAnswer,
-            profileCfg: deps.requestCfg.forProfile(profile, entry),
+            profileCfg: deps.requestCfg.forProfile(profile, entry, session),
             // 本轮实际使用的模型条目（对象引用即 config.profiles 里的那条）：
             // 服务端给出 max_tokens 上界时用它精确回写输出窗口，不靠模型名反查。
             modelEntry: entry,
@@ -721,6 +735,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             }
             return {ok: true, run, ended: true};
         }
+        if ('promptForTools' in bundle) Object.assign(run, {promptForTools: bundle.promptForTools});
         run.baseSystemPrompt = bundle.text;
         run.systemPrompt = bundle.text;
         deps.startRound(run);

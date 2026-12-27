@@ -83,41 +83,45 @@ test('推理 token：隐藏的按原值入库，思考文本可见时写 0（与
     assert.equal(JSON.parse(calls[1]).usage.reasoningTokens, 0, '思考可见：耗时已在生成窗口内，再扣会重复');
 });
 
-test('本地估算 usage 带 usageEstimated 标记原样上报', () => {
+test('上游未回或全 0 usage：当场估算直写库带 usageEstimated=true，绝不写回 assistant 消息字段', () => {
     const {backend, calls} = makeBackend();
-    recordUsageFact(backend, 's1', {
-        usage: usage({promptTokens: 50000, totalTokens: 50800}), usageEstimated: true,
-        status: 'done', ts: 1700000000000, model: 'gpt-6.3-astra', modelAccount: 'ChatGPT', statusCode: 200,
-    });
-    assert.equal(calls.length, 1);
-    const payload = JSON.parse(calls[0]);
-    assert.equal(payload.usageEstimated, true);
-    assert.equal(payload.usage.promptTokens, 50000);
+    for (const u of [null, {promptTokens: 0, completionTokens: 0, totalTokens: 0}]) {
+        const assistant: any = {
+            usage: u, status: 'done', ts: 1700000000000, model: 'gpt-6.3-astra',
+            modelAccount: 'ChatGPT', content: '这是一段本地估算用的输出正文', reasoning: '',
+            modelMs: 6000, firstTokenMs: 900, statusCode: 200,
+        };
+        recordUsageFact(backend, 's1', assistant, {promptTokens: 50000, toolCalls: []});
+        assert.equal(assistant.usage, u, 'assistant.usage 不得被估算覆盖');
+        assert.equal('usageEstimated' in assistant, false, 'assistant 消息不得被写上 usageEstimated 落盘标记');
+    }
+    assert.equal(calls.length, 2);
+    for (const raw of calls) {
+        const p = JSON.parse(raw);
+        assert.equal(p.usageEstimated, true);
+        assert.equal(p.usage.promptTokens, 50000);
+        assert.ok(p.usage.totalTokens >= 50000);
+        assert.equal(p.modelMs, 6000);
+    }
 });
 
-test('上游未回 usage 且无估算的正常轮：按 0 token 上报，保住模型与请求数', () => {
+test('上游真实非 0 usage 优先于估算（usageEstimated=false）', () => {
     const {backend, calls} = makeBackend();
-    recordUsageFact(backend, 's1', {
-        usage: null, status: 'done', ts: 1700000000000, model: 'gpt-6.3-astra',
-        modelAccount: 'ChatGPT', modelMs: 6000, firstTokenMs: 900, statusCode: 200,
-    });
+    recordUsageFact(backend, 's1', {usage: usage(), status: 'done', ts: 1}, {promptTokens: 99999});
     assert.equal(calls.length, 1);
-    const payload = JSON.parse(calls[0]);
-    assert.equal(payload.model, 'gpt-6.3-astra');
-    assert.equal(payload.modelMs, 6000);
-    assert.equal(payload.ttftMs, 900);
-    assert.deepEqual(payload.usage, {
-        promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
-    });
+    assert.equal(JSON.parse(calls[0]).usageEstimated, false);
 });
 
-test('报错失败且无 usage / 没有助手消息 / 没有会话 id：一律不调后端', () => {
+test('无 usage 且无输入估算 hint / 报错 / 取消 / 带旧 usageEstimated 字段：一律不调后端', () => {
     const {backend, calls} = makeBackend();
-    recordUsageFact(backend, 's1', {usage: null, status: 'error', error: '401'});
-    recordUsageFact(backend, 's1', {usage: null, error: '网关错误'});
-    recordUsageFact(backend, 's1', {usage: null, status: 'stopped', model: 'm'});
-    recordUsageFact(backend, 's1', {usage: null, status: 'done', model: ''});
-    recordUsageFact(backend, 's1', null);
+    recordUsageFact(backend, 's1', {usage: null, status: 'done', model: 'm', content: 'x'}, {promptTokens: 0});
+    recordUsageFact(backend, 's1', {usage: null, status: 'done', model: 'm', content: 'x'});
+    recordUsageFact(backend, 's1', {usage: null, status: 'error', error: '401'}, {promptTokens: 100});
+    recordUsageFact(backend, 's1', {usage: null, error: '网关错误'}, {promptTokens: 100});
+    recordUsageFact(backend, 's1', {usage: null, status: 'stopped', model: 'm'}, {promptTokens: 100});
+    recordUsageFact(backend, 's1', {usage: null, status: 'done', model: 'm'}, {promptTokens: 100, stopped: true});
+    recordUsageFact(backend, 's1', {usage: usage(), usageEstimated: true, ts: 1});
+    recordUsageFact(backend, 's1', null, {promptTokens: 100});
     recordUsageFact(backend, '', {usage: usage()});
     assert.equal(calls.length, 0);
 });

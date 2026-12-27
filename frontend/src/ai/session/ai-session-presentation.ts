@@ -28,6 +28,8 @@ export type AISessionPresentationDeps = {
         adopt: () => boolean;
         hydrate: () => void;
         replay: () => void;
+        /** 启动恢复的活动会话里若有待答的非阻塞提问，弹回接管区；没有提问卡的宿主不传。 */
+        reopenPendingAsk?: () => void;
     };
 };
 
@@ -39,7 +41,7 @@ export function createAISessionPresentation(deps: AISessionPresentationDeps) {
         const session = sessions.current();
         chrome.syncStreamView();
         ui.renderMessages(keepScroll === true);
-        ui.updateComposerState();
+        ui.updateComposerState({contextUpdated: true});
         chrome.setStreamingUI();
         chrome.syncRemindersUI(session);
         chrome.timers();
@@ -62,6 +64,10 @@ export function createAISessionPresentation(deps: AISessionPresentationDeps) {
         // 回退时必须退出加载态，但不猜工作区，也不预取会话。
         if (outcome.source !== 'fallback') boot.adopt();
         refreshSessionUI();
+        // 启动时恢复上次会话不经过切换（switchTo），待答的非阻塞提问要在这里单独弹回一次：
+        // 卡片记录只在内存里，重启后必然丢，而模型早已按假设在往下做。三种来源都调——
+        // 旧缓存 / 读盘回退时，活动会话里同样可能有没答的问题。
+        boot.reopenPendingAsk?.();
         if (outcome.source === 'disk') {
             boot.hydrate();
             boot.replay();

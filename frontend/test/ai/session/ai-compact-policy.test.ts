@@ -70,93 +70,19 @@ test('关闭、已有流、待用户、已归档、短会话、缺有效模型�
     state.window = 0;
     assert.equal(policy.maybeAutoCompact(), false);
     state.window = 1000;
-    a.messages.splice(6);
+    a.messages.splice(1);
     assert.equal(policy.maybeAutoCompact(), false);
     assert.deepEqual(starts, []);
     assert.deepEqual(budgets, []);
 });
 
-test('实际超窗不依赖自动阈值开关；不多加用户轮、切走仍对原会话重试，60 秒内至多两次', async t => {
-    t.mock.timers.enable({apis: ['Date'], now: 100000});
-    const {a, b, state, starts, notices, policy} = make();
-    state.config.autoCompact = false;
-    const before = JSON.stringify(a);
-    policy.recoverContextOverflow(a);
-    state.active = b;
-    await flush();
-    assert.deepEqual(starts, [{auto: true, force: true, session: a, retryAfter: {
-        mid: 'A6', turnStartedAt: 106, role: 'user', content: 'm6',
-    }}]);
-    policy.recoverContextOverflow(a);
-    await flush();
-    t.mock.timers.tick(59999);
-    policy.recoverContextOverflow(a);
-    await flush();
-    assert.equal(starts.length, 2);
-    assert.match(notices.at(-1)!, /停止自动恢复/);
-    t.mock.timers.tick(1);
-    policy.recoverContextOverflow(a);
-    await flush();
-    assert.equal(starts.length, 3);
-    assert.equal(JSON.stringify(a), before);
-});
-
-test('租约未释放时用户新发/编辑、重载同 id、待审批、归档、销毁、回合成功都会作废恢复', async () => {
-    for (const what of ['new', 'edit', 'replace', 'approval', 'archive', 'dispose', 'done']) {
-        const {a, state, lease, starts, policy} = make();
-        let release!: () => void;
-        lease.status = () => new Promise(resolve => { release = () => resolve({}); });
-        policy.recoverContextOverflow(a);
-        await flush();
-        if (what === 'new') a.messages.push({...a.messages[6], _mid: 'next'});
-        if (what === 'edit') a.messages[6].content = 'edited';
-        if (what === 'replace') state.original = {...a};
-        if (what === 'approval') state.waiting = true;
-        if (what === 'archive') a.archivedAt = 1;
-        if (what === 'dispose') state.disposed = true;
-        if (what === 'done') policy.clearLoopCounts(a.id);
-        release();
-        await flush();
-        assert.equal(starts.length, 0, what);
-    }
-});
-
-test('租约忙、跨窗口占用和本地重新占用都要等；租约轮询与启动重试有界', async t => {
-    t.mock.timers.enable({apis: ['setTimeout']});
-    const {a, state, lease, starts, policy} = make();
-    let polls = 0;
-    lease.status = async () => { polls++; return {acquired: true}; };
-    policy.recoverContextOverflow(a);
-    await flush();
-    for (let i = 0; i < 12; i++) { t.mock.timers.tick(200); await flush(); }
-    assert.equal(polls, 9, '首次探测加 8 次等待');
-    assert.equal(starts.length, 0);
-    lease.status = async () => { state.busy = true; return {}; };
-    state.started = false;
-    policy.recoverContextOverflow(a);
-    await flush();
-    assert.equal(starts.length, 0);
+test('写权忙不触发付费，95% 配置在硬线前检查', () => {
+    const {state, starts, policy} = make();
+    state.busy = true;
+    assert.equal(policy.maybeAutoCompact(), false);
     state.busy = false;
-    lease.status = async () => ({});
-    for (let i = 0; i < 7; i++) { t.mock.timers.tick(400); await flush(); }
-    assert.equal(starts.length, 4, '首次启动加 3 次重试');
-    assert.ok(starts.every(entry => entry.retryAfter.mid === 'A6'));
-});
-
-test('没有用户轮、租约报错或两次恢复重叠时，不能重复压缩', async () => {
-    const {a, lease, starts, policy} = make();
-    const original = a.messages;
-    a.messages = [original[1]];
-    policy.recoverContextOverflow(a);
-    a.messages = original;
-    lease.status = async () => { throw new Error('暂不可用'); };
-    policy.recoverContextOverflow(a);
-    await flush();
-    assert.equal(starts.length, 0);
-    lease.status = async () => ({});
-    policy.clearLoopCounts(a.id);
-    policy.recoverContextOverflow(a);
-    policy.recoverContextOverflow(a);
-    await flush();
+    state.config.autoCompactThreshold = .95;
+    state.used = 880;
+    assert.equal(policy.maybeAutoCompact(), true);
     assert.equal(starts.length, 1);
 });

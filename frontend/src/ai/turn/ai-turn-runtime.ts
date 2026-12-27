@@ -104,7 +104,7 @@ export function createAITurnRuntime(deps: AITurnRuntimeDeps) {
     function byRound(roundId: unknown) {
         if (!roundId) return null;
         for (const candidate of streams.values()) {
-            if (candidate.roundId === roundId && !candidate.finished) return candidate;
+            if (candidate.roundId === roundId && candidate.closedRoundId !== roundId && !candidate.finished) return candidate;
         }
         return null;
     }
@@ -123,6 +123,8 @@ export function createAITurnRuntime(deps: AITurnRuntimeDeps) {
         const current = byRound(payload?.id);
         if (!current || !Object.hasOwn(streamHandlers, name)) return;
         const onScreen = deps.current()?.id === current.sessionId;
+        // 终态处理可能进入长工具批次或等待压缩，先封闭旧 ID，阻止迟到事件再次执行工具。
+        if (name === 'ai-done' || name === 'ai-error') current.closedRoundId = payload.id;
         const handler = streamHandlers[name];
         if (!handler) return;
         const monitor = monitorFor(current);

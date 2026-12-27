@@ -13,10 +13,11 @@
 // 不在这里做 UI：权限胶囊怎么画、要不要弹二次确认，仍归面板。这样本模块能在 node 里
 // 直接跑（无 DOM），跨模块写口也能共用同一条不变量。
 import {AI_SCOPES} from '../core/ai-constants.ts';
+import {CHAT_VISUAL_MODES, normalizeChatVisualMode} from './ai-session-visual-mode.ts';
 
 export type AISessionPermissionChange = {
     sessionId: string;
-    kind: 'scope' | 'plan';
+    kind: 'scope' | 'plan' | 'visual';
     /** 'panel' = 面板自己的写入（它已同步刷新）；'external' = 定时任务 / 后台新建等。 */
     origin: string;
 };
@@ -61,6 +62,21 @@ export function createAISessionPermission(deps: AISessionPermissionDeps) {
         return true;
     }
 
+    /**
+     * 写聊天会话的配图档位。非法档位拒绝（不静默回落），同值不写；非聊天会话拒绝。
+     * 返回是否真的改了。
+     */
+    function setVisualMode(session: any, mode: any, origin = 'external'): boolean {
+        if (!session || !session.id || session.mode !== 'chat') return false;
+        if (!(CHAT_VISUAL_MODES as readonly unknown[]).includes(mode)) return false;
+        const next = normalizeChatVisualMode(mode);
+        if (session.visualMode === next) return false;
+        session.visualMode = next;
+        deps.persist();
+        emit({sessionId: String(session.id), kind: 'visual', origin});
+        return true;
+    }
+
     /** 订阅变更（返回取消订阅）。 */
     function onChange(callback: (change: AISessionPermissionChange) => void): () => boolean {
         if (typeof callback !== 'function') return () => false;
@@ -71,6 +87,7 @@ export function createAISessionPermission(deps: AISessionPermissionDeps) {
     return {
         setScope,
         setPlanMode,
+        setVisualMode,
         onChange,
         /** 诊断/测试用：当前订阅者数量（不交表本身）。 */
         listenerCount: () => listeners.size,

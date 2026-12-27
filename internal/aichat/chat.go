@@ -149,7 +149,8 @@ func (c *Chat) sendPredict(sessionId string, cfg aitransport.Config, messages []
 	if cfg.MaxTokens <= 0 || cfg.MaxTokens > aitransport.PredictMaxTokens {
 		cfg.MaxTokens = aitransport.PredictMaxTokens
 	}
-	// 来源/辅助模型启用了思考也预测：预测请求一律关思考（PredictConfig 清空思考配置）。
+	// 来源/辅助模型启用了思考也预测：预测请求一律关思考（PredictConfig 清空思考偏好字段与
+	// 主轮显式关闭意图位 catalogOffRequested，保留 v2 能力投影 CatalogControl）。
 	// 后面的校验失败都留日志——「用户从来看不到建议」与「根本没发请求」在界面上无法区分，
 	// 诊断只能靠这条线。
 	cfg = aitransport.PredictConfig(cfg)

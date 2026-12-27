@@ -10,7 +10,7 @@
 // 候选池 / 排序 / 切换本体不在本模块：切换走 navigation（唯一写入口），本模块只决定
 // 「要不要动这个会话」与「动完之后回到哪个会话」。
 
-import {normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey} from './ai-session-scope.ts';
+import {isChatSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey} from './ai-session-scope.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
 /**
@@ -25,6 +25,7 @@ import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
  */
 export type AISessionLifecycleDeps = {
     sessions: {
+        draftsOf?: (id:string)=>Array<{id:string;_sending?:boolean}>;
         list: () => SessionLike[];
         current: () => SessionLike | null;
         byId: (id: string) => SessionLike | null;
@@ -51,7 +52,7 @@ export type AISessionLifecycleDeps = {
         flush: () => unknown;
     };
     persist: {
-        sessions: () => void;
+        sessions: (target?: SessionLike) => void;
         saveConfig: () => void;
         queueLog: (session: SessionLike) => void;
     };
@@ -126,7 +127,7 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
             // 用户手动改名 = 钉住：自动标题（首条模式与「随对话更新」）此后不得覆盖它。
             // 随 meta 持久化，重开应用后仍生效。
             session.titleSource = 'user';
-            deps.persist.sessions();
+            deps.persist.sessions(session);
             deps.ui.renderList();
             deps.persist.queueLog(session);
         };
@@ -158,7 +159,7 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
         }
         session.pinned = session.pinned !== true;
         deps.log('ai.session', session.id, {op: session.pinned ? 'pin' : 'unpin', title: session.title || ''}, {actor: 'user', source: 'user'});
-        deps.persist.sessions();
+        deps.persist.sessions(session);
         deps.ui.renderList();
         deps.ui.flash((session.pinned ? '已置顶会话：' : '已取消置顶：') + (session.title || '新会话'));
     }
@@ -168,10 +169,16 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
      * 归档 / 取消归档。生成中 / 压缩中都不许归档（归档会清队列、改指当前会话）；
      * compactStarting 不算——它是目标会话的准备窗口，归档不写会话正文。
      */
+    function childrenOf(id:string) {
+        return deps.sessions.list().filter((s:any) => s.sideOf === id && s.sideChatMode === 'work');
+    }
+    function sideBusy(id:string) {
+        return childrenOf(id).some((s:any) => deps.busy.isBusy(s.id) || deps.busy.turnStarting(s.id) || deps.busy.compactPreparing(s.id));
+    }
     function archiveSession(target: any, archived: boolean): void {
         const session = pick(deps, target);
         if (!session) return;
-        if (deps.busy.isBusy(session.id) || deps.busy.turnStarting(session.id) || deps.busy.compactPreparing(session.id)) {
+        if (sideBusy(session.id) || deps.busy.isBusy(session.id) || deps.busy.turnStarting(session.id) || deps.busy.compactPreparing(session.id)) {
             deps.ui.flash(deps.busy.compactPreparing(session.id)
                 ? '该会话正在压缩上下文，请先停止'
                 : '请先停止当前会话的生成', true);
@@ -193,7 +200,7 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
         const isCurrent = !!(viewed && viewed.id === session.id);
         if (archived && isCurrent) {
             const next = deps.sessions.list()
-                .filter((item: any) => item.id !== session.id && !item.archivedAt)
+                .filter((item: any) => item.id !== session.id && !item.archivedAt && !item.sideOf && item.sideChatMode !== 'unsupported')
                 .sort((a: any, b: any) => deps.sessions.activityOf(b) - deps.sessions.activityOf(a))[0];
             if (!next) {
                 // 兜底新建要跟当前视图根：多工作区下 createSessionData 不猜根，不补的话这条兜底
@@ -219,18 +226,29 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
         const session = pick(deps, target);
         if (!session) return;
         // 与 archiveSession 同一口径：生成中 / 压缩中都不许删。
-        if (deps.busy.isBusy(session.id) || deps.busy.turnStarting(session.id) || deps.busy.compactPreparing(session.id)) {
+        if (sideBusy(session.id) || deps.busy.isBusy(session.id) || deps.busy.turnStarting(session.id) || deps.busy.compactPreparing(session.id)) {
             deps.ui.flash(deps.busy.compactPreparing(session.id)
                 ? '该会话正在压缩上下文，请先停止'
                 : '请先停止当前会话的生成', true);
             return;
         }
-        deps.ui.confirm('删除会话「' + (session.title || '新会话') + '」及其全部消息？', () => {
+        const drafts = () => deps.sessions.draftsOf?.(session.id) || [];
+        const pending = drafts().slice();
+        const discard = pending.length ? ' 同时丢弃 ' + pending.length + ' 个尚未发送的侧聊草稿（含附件）。' : '';
+        const count = childrenOf(session.id).length;
+        const note = count ? ' 将保留 ' + count + ' 条侧聊及其来源摘录，转为独立会话后可继续。' : '';
+        deps.ui.confirm('删除会话「' + (session.title || '新会话') + '」及其全部消息？' + note + discard, () => {
             // 确认框停留期间会话可能开始起轮 / 压缩，落地前必须重新校验。
-            if (deps.busy.isBusy(session.id) || deps.busy.turnStarting(session.id) || deps.busy.compactPreparing(session.id)) {
+            if (sideBusy(session.id) || deps.busy.isBusy(session.id) || deps.busy.turnStarting(session.id) || deps.busy.compactPreparing(session.id)) {
                 deps.ui.flash('会话正在运行或准备发送，已取消删除', true);
                 return;
             }
+            const latest = drafts();
+            if (latest.some(d=>d._sending || !pending.includes(d)) || deps.sessions.byId(session.id)!==session) {
+                deps.ui.flash('会话或侧聊草稿已变化，请重新确认删除',true);
+                return;
+            }
+            for (const draft of latest) deps.cleanup.composerDraft(draft.id);
             deps.registry.removeById(session.id);
             deps.cleanup.approvalRules(session.id);
             deps.cleanup.modelNotes(session.id);
@@ -315,7 +333,7 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
      */
     function branchSessionAt(session: any, index: number): void {
         const source = session || deps.sessions.current();
-        if (!source) return;
+        if (!source || isChatSession(source)) return;
         // 生成中 / 压缩中都不许分支（历史快照与在飞的写入会打架）。口径同 isSessionBusy；
         // compactStarting 不算：分支不写原会话，只是读它当下的消息。
         if (deps.busy.isBusy(source.id)) {

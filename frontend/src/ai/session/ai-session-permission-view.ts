@@ -13,6 +13,7 @@ import {aiScopeOf} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {scopeIcon, scopeLabel} from '../panel/pure-misc.ts';
 import type {SessionLike} from '../core/ai-contract-types.ts';
+import {visualDisabled} from './ai-session-visual-mode.ts';
 
 /**
  * 三个胶囊 / 跑马灯的 DOM 节点表。
@@ -51,6 +52,11 @@ export type AISessionPermissionViewDeps = {
     sessions: {
         current: () => SessionLike | null;
     };
+    /**
+     * 输入区「配图已禁用」提示节点（可缺省：悬浮窗 / 窄档没有）。单独成端口而不是并入上面的节点表：
+     * 节点表是整包转发的 el，宿主侧节点表守卫靠 `el.<键>` 的字面引用来认一个键在不在用。
+     */
+    visualNotice?: () => HTMLElement | null;
     /** 桌面控制域的三个只读判定（动作不在这里）。 */
     desktop: {
         enabledOn: (session: SessionLike) => boolean;
@@ -135,6 +141,13 @@ export function createAISessionPermissionView(deps: AISessionPermissionViewDeps)
             nodes.plan.dataset.tip = plan
                 ? '计划模式已开启：AI 只读探索并给出计划，批准后再执行'
                 : '计划模式：先只读探索并给出计划，批准后执行';
+        }
+        // 「配图已禁用」只在聊天会话的禁用档出现，其它档不出声：免得用户忘了是自己关的
+        const visualNotice = deps.visualNotice ? deps.visualNotice() : null;
+        if (visualNotice) {
+            const off = visualDisabled(session);
+            visualNotice.hidden = !off;
+            visualNotice.textContent = off ? '配图已禁用' : '';
         }
         // 桌面控制没有 composer 胶囊：入口收进权限面板，运行态提示改由标题胶囊 + 跑马灯承担
         syncDesktop();

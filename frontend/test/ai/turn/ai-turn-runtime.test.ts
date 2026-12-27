@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {replaceSessionList,sessionList} from '../../../src/ai/session/ai-session-list-state.ts';
 import assert from 'node:assert/strict';
 import {createAITurnRuntime} from '../../../src/ai/turn/ai-turn-runtime.ts';
 import {createTurnDomain} from '../../../src/ai/compose/turn-factory.ts';
@@ -11,7 +12,7 @@ function gate() {
     return {promise, resolve, reject};
 }
 
-function setup() {
+function setup(side:any={}) {
     const a = {id: 'A', messages: []};
     const b = {id: 'B', messages: []};
     let viewing = a;
@@ -39,7 +40,7 @@ function setup() {
             resizeInput() {}, hideSlash() {}, renderAttachments() {},
         },
         stop: {inbox: () => null, flash: () => {}},
-        ui: {}, actions: {}, compact: {}, round: {}, cards: {},
+        ui: side.ui || {}, actions: {}, compact: {}, round: {}, cards: side.cards || {},
     } as any);
     return {runtime, a, b, view: (session: typeof a) => { viewing = session; }, events, starts, input, drafts, domain};
 }
@@ -185,4 +186,46 @@ test('停止兜底定时器每流一份：正常收尾即清除，晚清理不�
     runtime.scheduleStopFallback(next, () => { settled.push('duplicate'); });
     await new Promise((ok) => setTimeout(ok, 1220));
     assert.deepEqual(settled, ['A#2']);
+});
+
+test('工具和压缩等待期间先封闭终态 ID，拒绝重入及迟到事件', () => {
+    const {runtime} = setup();
+    const stream = runtime.attachStream({sessionId:'A', roundId:'A#1'});
+    const events: string[] = [];
+    const handlers = {
+        'ai-done': () => {
+            assert.equal(runtime.byRound('A#1'), null);
+            events.push('done');
+        },
+        'ai-error': () => events.push('error'),
+        'ai-chunk': () => events.push('chunk'),
+    };
+    for (const name of ['ai-done','ai-done','ai-error','ai-chunk']) runtime.deliver(name,{id:'A#1'},handlers);
+    stream.roundId = 'A#2';
+    runtime.deliver('ai-chunk',{id:'A#2'},handlers);
+    assert.deepEqual(events,['done','chunk']);
+});
+
+test('流式更新只写当前挂载的侧聊卡片，主会话同下标与卸载后的卡片均不受影响', async t=>{
+    const original=sessionList();
+    t.after(()=>replaceSessionList(original));
+    const writes:string[]=[];
+    let mounted=true;
+    const host={querySelector:()=>({id:'child'})};
+    const {runtime,domain,a,b}=setup({
+        cards:{hostOf:(id:string)=>mounted && id==='B'?host:null},
+        ui:{assistant:(wrap:any,_msg:any,_live:boolean,opts:any)=>writes.push(wrap.id+opts.session.id),hostScroll(){}},
+    });
+    const assistant={role:'assistant',content:'stream'};
+    (a.messages as any[]).push({...assistant});
+    (b.messages as any[]).push(assistant);
+    replaceSessionList([a,b]);
+    const stream=runtime.attachStream({sessionId:'B',roundId:'B#1',assistant,toolCalls:new Map()});
+    domain.scheduleStreamRender(stream);
+    await new Promise(r=>setTimeout(r,100));
+    assert.deepEqual(writes,['childB']);
+    domain.scheduleStreamRender(stream);
+    mounted=false;
+    await new Promise(r=>setTimeout(r,100));
+    assert.deepEqual(writes,['childB']);
 });

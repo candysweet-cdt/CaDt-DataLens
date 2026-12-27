@@ -168,7 +168,7 @@ export function isSideChat(session?: any) {
 // 排掉会让列表在懒加载阶段空一片。
 function isCandidate(session?: any) {
     if (!session) return false;
-    return !isArchived(session) && !isSideChat(session);
+    return !isArchived(session) && !isSideChat(session) && session.sideChatMode !== 'unsupported';
 }
 
 // 能进「按工作区挑当前会话」候选池的会话：满足 isCandidate 且确实绑定了工作区。

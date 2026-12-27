@@ -24,6 +24,7 @@ export type SessionLeaseDeps = {
         byId: (id: string) => any;
         /** 把挂起的代理通知投递出去（尽力而为，失败不拦收尾）。 */
         flushNotices: (sessionId: string) => void;
+        onIdle?: () => void;
     };
     /** 面板内联提示。 */
     ui: {
@@ -86,6 +87,7 @@ export function createSessionLease(deps: SessionLeaseDeps): SessionLease {
             for (const callback of callbacks) {
                 try { callback(); } catch (e) { /* 单个恢复回调失败不影响其他回调 */ }
             }
+            sessions.onIdle?.(); // 终态落盘且租约释放后，重新核算缓存。
             try { sessions.flushNotices(id); } catch (e) { /* 投递尽力而为，不拦租约收尾 */ }
         };
         const schedule = () => {

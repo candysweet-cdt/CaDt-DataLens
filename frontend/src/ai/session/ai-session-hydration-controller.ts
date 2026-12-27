@@ -17,9 +17,9 @@ import {pickEvictable} from './ai-session-hydration.ts';
 import {sessionActivityTs} from './ai-session-store.ts';
 
 /** 启动补正文的范围：当前会话 + 最近若干条（正好覆盖列表首页）。 */
-const STARTUP_HYDRATE = 12;
-/** 允许保留的已水合会话上限；超出按最久未访问回退成占位。 */
-const HYDRATED_MAX = 8;
+const STARTUP_HYDRATE = 8;
+/** 常驻数量由正文预算决定；轻量会话另设数量上限，与启动预读解耦。 */
+const HYDRATED_MAX = 32;
 
 export type AISessionHydrationDeps = {
     store: {
@@ -44,6 +44,7 @@ export type AISessionHydrationDeps = {
      */
     protect: {
         current: () => string;
+        switchingTo: () => string;
         forEachStream: (cb: (sessionId: string) => void) => void;
         forEachStartingTurn: (cb: (sessionId: string) => void) => void;
         forEachCompacting: (cb: (sessionId: string) => void) => void;
@@ -77,6 +78,7 @@ export type AISessionHydrationDeps = {
 
 export function createAISessionHydration(deps: AISessionHydrationDeps) {
     const hydrateJobs = new Map<string, Promise<boolean>>();
+    const startupLoading = new Set<any>();
     const hydratedAccess = new Map<string, number>();
     let listRefreshTimer: any = 0;
     let evictTimer: any = 0;
@@ -91,6 +93,9 @@ export function createAISessionHydration(deps: AISessionHydrationDeps) {
         const ids = new Set<string>();
         const add = (value: any) => { if (value) ids.add(String(value)); };
         add(deps.protect.current());
+        add(deps.protect.switchingTo());
+        for (const id of hydrateJobs.keys()) add(id);
+        for (const session of startupLoading) add(session.id);
         deps.protect.forEachStream(add);
         deps.protect.forEachStartingTurn(add);
         deps.protect.forEachCompacting(add);
@@ -110,6 +115,9 @@ export function createAISessionHydration(deps: AISessionHydrationDeps) {
                 // 子代理模块尚未就绪（初始化早期）：判不出就按「不能淘汰」处理，宁可不省内存。
                 add(session.id);
             }
+        }
+        for (const s of deps.sessions.list()) {
+            if (s?.sideChatMode === 'work' && s.sideOf && ids.has(s.id)) add(s.sideOf);
         }
         return ids;
     }
@@ -158,7 +166,7 @@ export function createAISessionHydration(deps: AISessionHydrationDeps) {
         const recent = list.slice().sort((a, b) => sessionActivityTs(b) - sessionActivityTs(a));
         for (const session of recent) {
             if (out.length >= STARTUP_HYDRATE) break;
-            if (session._stub && !prefersPagedHistory(session) && !out.includes(session)) out.push(session);
+            if (session._stub && !session._hasMedia && !prefersPagedHistory(session) && !out.includes(session)) out.push(session);
         }
         return out;
     }
@@ -166,11 +174,15 @@ export function createAISessionHydration(deps: AISessionHydrationDeps) {
     async function hydrateStartup(): Promise<void> {
         const targets = startupTargets();
         if (!targets.length) return;
+        // 批量读期间，早完成的会话仍要等待后续自愈及恢复处理。
+        for (const target of targets) startupLoading.add(target);
         try {
             // store 内部 6 路并发；单条失败只会打 _loadError，不影响其余会话。
             await deps.store.hydrateSessions(targets);
         } catch (e) {
             return;
+        } finally {
+            for (const target of targets) startupLoading.delete(target);
         }
         deps.ui.renderList();
         if (deps.sessions.isOpen()) {
@@ -205,7 +217,7 @@ export function createAISessionHydration(deps: AISessionHydrationDeps) {
             // A 级：会话正文读取失败可能丢历史，需用户回来处理。
             deps.notify.failure('部分会话读取失败', detail + namesSuffix, {key: 'session-load', kind: 'error'});
         }
-        // 启动补水的 12 个里超过上限的部分立刻回落（其余等首次切换 / 重读时再收）。
+        // 启动补水的会话里超过上限的部分立刻回落（其余等首次切换 / 重读时再收）。
         touch(deps.sessions.activeId());
         scheduleEvict();
     }

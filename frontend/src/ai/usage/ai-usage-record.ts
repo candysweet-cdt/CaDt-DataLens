@@ -1,22 +1,38 @@
 // ai-usage-record.ts：把一轮的 usage 事实写进 ai-usage.db（B31b 自 ai-panel.js 迁出）。
 //
-// 幂等键是「会话 + 消息时间戳」：流结束时写一条，后台扫 JSONL 的兜底会补崩溃 / 旧版本
-// 漏掉的部分，两条路径不会重复计数。所以这里**不判重**——去重由后端按幂等键做。
+// 幂等键是「会话 + 消息时间戳」：流结束时写一条，手动刷新时的 JSONL 增量扫描只补上游真实 usage 的漏项，
+// 两条路径按幂等键去重（0 占位不会覆盖估算，实测会覆盖估算）。
 //
 // 失败一律吞掉：用量是旁路统计，任何异常都不能影响流式收尾。
+import {estimateUsageFromPrompt} from '../chat/ai-token-estimate.ts';
+
+/** 上游返回的 usage 是否含有效 token 量（全 0 块视同未返回）。 */
+export function hasUsageTokens(usage: any): boolean {
+    return !!usage && (Number(usage.promptTokens) > 0 || Number(usage.completionTokens) > 0
+        || Number(usage.totalTokens) > 0 || Number(usage.cachedTokens) > 0 || Number(usage.cacheWriteTokens) > 0);
+}
 
 /**
- * 写一条 usage 事实；后端不支持时静默返回。
- * 上游网关没在流里返回 usage 时，assistant.usage 已由流结束侧写入本地估算值并带 usageEstimated=true；
- * 若连估算值也没有且非报错轮，兜底按 0 token 记录请求事实。
+ * 写一条 usage 事实：上游给了真实非 0 usage 就用真实值（usageEstimated=false）；
+ * 没回或全 0 时，非报错/取消轮且有输入估算（estimateHint.promptTokens）当场本地估算直写库（usageEstimated=true）。
+ * **不改 assistant.usage、不写 assistant.usageEstimated**——估算值只进统计库，不污染消息落盘与界面每轮卡片。
  */
-export function recordUsageFact(backend: any, sessionId: any, assistant: any): void {
-    if (!sessionId || !assistant) return;
-    if (!assistant.usage && (assistant.status === 'error' || assistant.status === 'stopped'
-        || assistant.error || !assistant.model)) return;
+export function recordUsageFact(
+    backend: any,
+    sessionId: any,
+    assistant: any,
+    estimateHint?: {promptTokens?: number, toolCalls?: any, stopped?: boolean},
+): void {
+    if (!sessionId || !assistant || assistant.usageEstimated) return;
+    const real = hasUsageTokens(assistant.usage);
+    if (!real && (assistant.status === 'error' || assistant.status === 'stopped' || assistant.error || estimateHint?.stopped)) return;
+    const promptTokens = Math.max(0, Number(estimateHint && estimateHint.promptTokens) || 0);
+    if (!real && promptTokens <= 0) return;
+
     const api = backend && backend.AIUsageStatsRecord;
     if (typeof api !== 'function') return;
-    const usage = assistant.usage || {};
+    const usage = real ? assistant.usage : estimateUsageFromPrompt(promptTokens, assistant, estimateHint && estimateHint.toolCalls);
+    if (!real && !hasUsageTokens(usage)) return;
     let payload = '';
     try {
         payload = JSON.stringify({
@@ -30,7 +46,7 @@ export function recordUsageFact(backend: any, sessionId: any, assistant: any): v
             modelMs: Number(assistant.modelMs) || 0,
             ttftMs: Number(assistant.firstTokenMs) || 0,
             statusCode: Number(assistant.statusCode) || 0,
-            usageEstimated: !!assistant.usageEstimated,
+            usageEstimated: !real,
             usage: {
                 promptTokens: Number(usage.promptTokens) || 0,
                 completionTokens: Number(usage.completionTokens) || 0,
@@ -49,7 +65,9 @@ export function recordUsageFact(backend: any, sessionId: any, assistant: any): v
     try {
         const result = api.call(backend, payload);
         if (result && typeof result.then === 'function') {
-            result.then(() => {}).catch(() => {});
+            result.then(() => {}).catch(() => {
+                // 忽略原因：统计上报是旁路动作，写失败不影响流式收尾
+            });
         }
     } catch (e) {
         // 旁路统计，失败不影响主流程。

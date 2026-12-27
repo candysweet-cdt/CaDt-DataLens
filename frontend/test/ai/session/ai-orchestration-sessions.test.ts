@@ -201,6 +201,28 @@ test('起轮：会话不存在 → 抛错；prompt 归一成字符串', async ()
     assert.ok(env.calls.includes('startTurn:s1:'), 'prompt 缺省为空串');
 });
 
+test('起轮：带 crossSession 来源标记（发起会话 id + 标题）；自指 / 缺失不标', async () => {
+    const captured = [];
+    const startTurn = async (s, prompt, options) => { captured.push([s.id, options.crossSession]); return {ok: true}; };
+    const env = seed(makeEnv({startTurn}), [
+        {id: 'parent', title: '母会话', scope: 'edit'},
+        {id: 'child', orchestration: {id: 'o1', role: 'work', parentSessionId: 'parent'}},
+    ], '');
+    const mod = createAIOrchestrationSessions(env.deps);
+    await mod.startTurnOn('child', '开工');
+    assert.deepEqual(captured[0], ['child', {fromSessionId: 'parent', fromSessionTitle: '母会话'}]);
+
+    const env2 = seed(makeEnv({startTurn}), [
+        {id: 'self', orchestration: {id: 'o2', role: 'arbiter', parentSessionId: 'self'}},
+        {id: 'plain'},
+    ], '');
+    const mod2 = createAIOrchestrationSessions(env2.deps);
+    await mod2.startTurnOn('self', 'x');
+    await mod2.startTurnOn('plain', 'y');
+    assert.equal(captured[1][1], undefined, '自指不算「另一个会话」');
+    assert.equal(captured[2][1], undefined, '没有编排归属的会话不标来源');
+});
+
 // ---------- ④ 批量停 ----------
 
 test('批量停：逐条返回结果，一条失败不影响其它条', () => {

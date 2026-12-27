@@ -598,3 +598,76 @@ test('辅助标题配置抛错也释放在途槽，不改变共享的模型配�
     assert.equal(mod.maybeAutoTitle(s), true);
     assert.deepEqual(shared, {maxTokens: 4000, temperature: 0.7, thinking: true});
 });
+
+// ---------- v2 能力投影下的强制关思考（批次 C 补漏） ----------
+
+test('v2 可关投影：标题请求走 catalogOffRequested，不带非法 reasoning_effort，不改原配置', () => {
+    const base = {
+        provider: 'responses',
+        model: 'deepseek-v4.1-flash',
+        catalogControl: {
+            version: 2, revision: 7, protocol: 'responses', model: 'deepseek-v4.1-flash',
+            effort: 'supported', levels: ['low', 'high', 'max'], off: 'effort.none',
+        },
+        catalogOffRequested: false,
+        thinking: true,
+        reasoningEffort: 'max',
+    };
+    const {deps, calls, sessions} = makeDeps({configForProfile: () => base});
+    const mod = createAIAutoTitle(deps);
+    assert.equal(mod.maybeAutoTitle(put(sessions, makeSession())), true);
+    const cfg = calls.sent[0].cfg;
+    assert.equal(cfg.thinking, false);
+    assert.equal(cfg.reasoningEffort, '', '不再对档位不含 none 的模型发 reasoning_effort=none');
+    assert.equal(cfg.catalogOffRequested, true, '显式关闭由意图位 + 投影编码表达');
+    assert.deepEqual(cfg.catalogControl, base.catalogControl, '能力投影保留给 Go 验证与编码');
+    assert.equal(cfg.maxTokens, AI_TITLE_MAX_TOKENS);
+    assert.equal(base.thinking, true, '不原地改来源配置');
+    assert.equal(base.reasoningEffort, 'max');
+    assert.equal(base.catalogOffRequested, false);
+});
+
+test('v2 不可关投影：有已知档位取最低档；无档位 / 未知则不发思考字段', () => {
+    const lowestBase = {
+        provider: 'openai',
+        model: 'glm-5.3',
+        catalogControl: {
+            version: 2, revision: 2, protocol: 'openai', model: 'glm-5.3',
+            effort: 'supported', levels: ['low', 'high', 'max'], off: 'forbidden',
+        },
+        thinking: false,
+        reasoningEffort: '',
+    };
+    const lowest = makeDeps({configForProfile: () => lowestBase});
+    assert.equal(createAIAutoTitle(lowest.deps).maybeAutoTitle(put(lowest.sessions, makeSession())), true);
+    const lowCfg = lowest.calls.sent[0].cfg;
+    assert.equal(lowCfg.thinking, true);
+    assert.equal(lowCfg.reasoningEffort, 'low', '不可关时取最低已知档，而不是发关闭值');
+    assert.equal(lowCfg.catalogOffRequested, false);
+
+    const unknownBase = {
+        provider: 'openai',
+        model: 'private-model',
+        catalogControl: {version: 2, revision: 2, protocol: 'openai', model: 'private-model', effort: 'unknown'},
+        catalogOffRequested: true,
+        thinking: true,
+        reasoningEffort: 'none',
+    };
+    const unknown = makeDeps({configForProfile: () => unknownBase});
+    assert.equal(createAIAutoTitle(unknown.deps).maybeAutoTitle(put(unknown.sessions, makeSession())), true);
+    const unknownCfg = unknown.calls.sent[0].cfg;
+    assert.equal(unknownCfg.thinking, false);
+    assert.equal(unknownCfg.reasoningEffort, '');
+    assert.equal(unknownCfg.catalogOffRequested, false, 'unknown 不发思考字段也不带关闭意图');
+});
+
+test('v1 回归：无 catalogControl 时标题仍走 thinking=false + reasoningEffort=none', () => {
+    const base = {provider: 'openai', model: 'legacy-model', thinking: true, reasoningEffort: 'high'};
+    const {deps, calls, sessions} = makeDeps({configForProfile: () => base});
+    assert.equal(createAIAutoTitle(deps).maybeAutoTitle(put(sessions, makeSession())), true);
+    const cfg = calls.sent[0].cfg;
+    assert.equal(cfg.thinking, false);
+    assert.equal(cfg.reasoningEffort, 'none');
+    assert.equal(cfg.catalogOffRequested, undefined, 'v1 不引入新字段');
+    assert.equal(base.thinking, true, '不原地改来源配置');
+});

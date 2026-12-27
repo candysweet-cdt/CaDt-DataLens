@@ -42,7 +42,7 @@ function makeNode(children: any = {}): any {
 // 形状随用例变化、只在本文件内约定；不给它 any 的话 `over.session` 会被推成 {} 上的缺属性。
 function makeEnv(over: any = {}): any {
     const iconCalls = [];
-    const nodes = {
+    const nodes: any = {
         permission: makeNode(),
         plan: makeNode(),
         chipDesktop: makeNode({
@@ -51,6 +51,7 @@ function makeEnv(over: any = {}): any {
         }),
         desktopMarquee: makeNode({'.ai-marquee-text': makeNode()}),
         panel: makeNode(),
+        visualNotice: makeNode(),
     };
     const session = over.session === undefined ? {id: 's1', scope: 'read', planMode: false} : over.session;
     const view = createAISessionPermissionView({
@@ -65,6 +66,8 @@ function makeEnv(over: any = {}): any {
             text: (value) => ({text: String(value)}) as any,
         },
         sessions: {current: () => session},
+        // 宿主没注入这个端口的窗口形态（over.noVisualNotice）不传
+        ...(!over.noVisualNotice ? {visualNotice: () => nodes.visualNotice} : {}),
         desktop: {
             enabledOn: () => !!over.desktopEnabled,
             activeOn: () => !!over.desktopActive,
@@ -174,4 +177,30 @@ test('refresh 是幂等的：连续两次得到同样的类名集合', () => {
     const first = nodes.permission.classList.all().sort();
     view.refresh();
     assert.deepEqual(nodes.permission.classList.all().sort(), first);
+});
+
+test('「配图已禁用」提示：只在聊天会话的禁用档出现，其它档与工作会话都不出声', () => {
+    const off = makeEnv({session: {id: 'c1', mode: 'chat', scope: 'edit', visualMode: 'off'}});
+    off.view.refresh();
+    assert.equal(off.nodes.visualNotice.hidden, false);
+    assert.equal(off.nodes.visualNotice.textContent, '配图已禁用');
+
+    const quiet: any[] = [
+        {id: 'c2', mode: 'chat', scope: 'edit', visualMode: 'rich'},
+        {id: 'c3', mode: 'chat', scope: 'edit', visualMode: 'normal'},
+        // 旧聊天会话没有这个字段：默认较多，不该提示
+        {id: 'c4', mode: 'chat', scope: 'edit'},
+        // 工作会话即使带着 off 也不算（这个字段对它没有意义）
+        {id: 'w1', mode: 'work', scope: 'read', visualMode: 'off'},
+    ];
+    for (const session of quiet) {
+        const env = makeEnv({session});
+        env.view.refresh();
+        assert.equal(env.nodes.visualNotice.hidden, true, '不该显示：' + session.id);
+        assert.equal(env.nodes.visualNotice.textContent, '');
+    }
+
+    // 宿主没注入这个端口的窗口形态（悬浮窗 / 窄档）静默跳过，不抛错
+    const bare = makeEnv({noVisualNotice: true});
+    assert.doesNotThrow(() => bare.view.refresh());
 });

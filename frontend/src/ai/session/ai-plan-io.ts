@@ -12,6 +12,7 @@
 
 import {PLAN_DIR_REL, planFileBody, planFileRelPath} from '../core/ai-plan-file.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
+import {visualDisabled} from './ai-session-visual-mode.ts';
 
 export type AIPlanIoDeps = {
     /** 会话查询（打开计划时的兜底目标）。 */
@@ -138,7 +139,10 @@ export function createAIPlanIo(deps: AIPlanIoDeps): AIPlanIo {
             return false;
         }
         // 标题通常自带「计划：」前缀，直接用，避免「计划 · 计划：…」的重复观感
-        deps.open.virtualDoc((plan.title || '计划') + '.md', plan.markdown, {readOnlyFixed: true, viewKind: 'plan'});
+        // planVisualOff：来源会话禁用配图时，计划预览不把可视化围栏渲染成卡片（与 AI 回答同口径）
+        deps.open.virtualDoc((plan.title || '计划') + '.md', plan.markdown, {
+            readOnlyFixed: true, viewKind: 'plan', planVisualOff: visualDisabled(session),
+        });
         return true;
     }
 

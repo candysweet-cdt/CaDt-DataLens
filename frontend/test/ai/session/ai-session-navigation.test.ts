@@ -7,6 +7,7 @@
 // ③ 支线重定向：支线不在面板里显示，要转成「切母会话 + 开标签页」。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 
 import {createAISessionNavigation} from '../../../src/ai/session/ai-session-navigation.ts';
 import {setStickBottom} from '../../../src/ai/chat/ai-scroll-runtime.ts';
@@ -500,6 +501,15 @@ test('工作区副作用已经发生后被抢占：仍按新工作区对齐补�
     assert.ok(calls.includes('refreshUI'));
 });
 
+test('工作侧聊失去父会话后仍可打开历史，不能自动转独立',async()=>{
+    const rows=[makeSession('a'),makeSession('s',{sideOf:'gone',sideChatMode:'work'})];
+    const {nav,calls}=makeEnv({sessions:rows,currentId:'a'});
+    assert.equal((await nav.switchTo('s')).outcome,'side-tab');
+    assert.ok(calls.some(s=>s.startsWith('sideTab:s<')));
+    assert.equal(rows[1].sideOf,'gone');
+    assert.ok(!calls.some(s=>s.startsWith('active:')));
+});
+
 test('新旁问重开不切主面板；母会话删除不能自动把无工具追问升级成执行会话', async () => {
     for (const owner of ['a','gone']) {
         const rows = [makeSession('a'),makeSession('s',{sideOf:owner,sideChatMode:'ask'})];
@@ -509,5 +519,118 @@ test('新旁问重开不切主面板；母会话删除不能自动把无工具�
         assert.ok(calls.some(s=>s.startsWith('sideTab:s<')));
         assert.ok(!calls.some(s=>s.startsWith('active:') || s==='setInlineEdit:null' || s==='panelView:session'));
         assert.equal(rows[1].sideOf,owner);
+    }
+});
+
+// ── 进入会话时把待答的非阻塞提问弹回接管区 ──────────────────
+//
+// 卡片记录只在内存里：重启后必然丢，点过 × 收起的也不会自己回来。所以「真正进入一个会话」
+// （从别的会话切过来 / 启动参数直接落到它）时要主动重开一次；同 id 重复切换不算进入——
+// 停留期间点 × 收起后若再弹就是打扰。启动时默认恢复上次会话不经过切换，
+// 见 ai-session-activation.test.ts 的 onBootLoaded 用例。
+
+test('进入会话：有待答的提问就弹回接管区；带目标的启动切换与手动切换同一处收口', async () => {
+    // 启动参数 / 通知唤醒直接落到某个会话：此时还没有当前会话，落到 b 就是一次进入
+    const boot = makeEnv({sessions: [makeSession('a'), makeSession('b')], currentId: null});
+    boot.deps.ui.reopenPendingAsk = (session) => boot.calls.push('reopenAsk:' + session.id);
+    assert.equal((await boot.nav.switchTo('b', 'startup-target')).outcome, 'local');
+    assert.deepEqual(boot.calls.filter((c) => c.startsWith('reopenAsk')), ['reopenAsk:b']);
+    assert.ok(boot.calls.indexOf('syncUI') < boot.calls.indexOf('reopenAsk:b'), '先按新会话刷完接管区，再把卡弹回');
+
+    // 从别的会话切过来：带的是切换后的会话对象
+    const env = makeEnv({sessions: [makeSession('a'), makeSession('b')], currentId: 'a'});
+    env.deps.ui.reopenPendingAsk = (session) => env.calls.push('reopenAsk:' + session.id);
+    assert.equal((await env.nav.switchTo('b', 'list-click')).outcome, 'local');
+    assert.deepEqual(env.calls.filter((c) => c.startsWith('reopenAsk')), ['reopenAsk:b']);
+    // 停留在 b：通知唤醒打在当前会话上不算进入；列表里再点当前会话连切换都不发生
+    const before = env.calls.length;
+    await env.nav.switchTo('b', 'notify');
+    await env.nav.switchTo('b', 'list-click');
+    assert.ok(!env.calls.slice(before).some((c) => c.startsWith('reopenAsk')), '同 id 重复切换不弹');
+    // 切走再切回：切到 a 是进入 a，切回 b 是进入 b——钩子每次进入都调，
+    // 有没有待答提问由提问适配器判断（导航模块只管「现在进的是哪个会话」）
+    await env.nav.switchTo('a', 'list-click');
+    await env.nav.switchTo('b', 'list-click');
+    assert.deepEqual(env.calls.slice(before).filter((c) => c.startsWith('reopenAsk')), ['reopenAsk:a', 'reopenAsk:b'],
+        '同 id 的两次没弹，之后两次真正的进入各弹一次');
+    setStickBottom(false); // 复位模块级状态，避免影响后续用例
+});
+
+test('没真正进入就不弹：正文读不上来、被更新的切换取代、目标是支线时只弹母会话的', async () => {
+    // 正文读不上来：切换没完成
+    const fail = makeEnv({sessions: [makeSession('a'), makeSession('b', {_stub: true})], currentId: 'a'});
+    fail.deps.ui.reopenPendingAsk = (session) => fail.calls.push('reopenAsk:' + session.id);
+    fail.deps.hydrate = async () => false;
+    assert.equal((await fail.nav.switchTo('b', 'list-click')).outcome, 'hydrate');
+    assert.ok(!fail.calls.some((c) => c.startsWith('reopenAsk')));
+
+    // 补水期间用户点了别的会话：这次切换整体作废，只有最终落定的那次弹
+    const stale = makeEnv({sessions: [makeSession('a'), makeSession('b', {_stub: true}), makeSession('c')], currentId: 'a'});
+    stale.deps.ui.reopenPendingAsk = (session) => stale.calls.push('reopenAsk:' + session.id);
+    const gate = deferred();
+    stale.deps.hydrate = async (target) => { await gate.promise; target._stub = false; return true; };
+    const pending = stale.nav.switchTo('b', 'list-click');
+    await stale.nav.switchTo('c', 'list-click');
+    gate.resolve();
+    assert.equal((await pending).outcome, 'stale');
+    assert.deepEqual(stale.calls.filter((c) => c.startsWith('reopenAsk')), ['reopenAsk:c']);
+
+    // 支线重定向：面板落在母会话上，弹的是母会话的卡
+    const redirect = makeEnv({
+        sessions: [makeSession('a'), makeSession('owner'), makeSession('side', {sideOf: 'owner'})],
+        currentId: 'a',
+    });
+    redirect.deps.ui.reopenPendingAsk = (session) => redirect.calls.push('reopenAsk:' + session.id);
+    assert.equal((await redirect.nav.switchTo('side')).outcome, 'local');
+    assert.deepEqual(redirect.calls.filter((c) => c.startsWith('reopenAsk')), ['reopenAsk:owner']);
+    setStickBottom(false);
+});
+
+test('接线：切换收尾与启动恢复的重开钩子都经组合工厂的 view 端口落到提问适配器', () => {
+    const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+    const factory = read('../../../src/ai/compose/session-factory.ts');
+    assert.match(
+        factory,
+        /reopenPendingAsk: \(session: any\) => ports\.view\.reopenPendingAsk\(session\)/,
+        '导航的 ui 端口接到工厂的 view 端口',
+    );
+    assert.match(
+        factory,
+        /reopenPendingAsk: \(\) => \{\s*const current = ports\.sessions\.current\(\);\s*if \(current\) ports\.view\.reopenPendingAsk\(current\);/,
+        '启动投影的 boot 端口带上恢复出来的活动会话',
+    );
+    assert.match(
+        read('../../../src/ai/ai-panel.ts'),
+        /reopenPendingAsk: \(session: any\) => ensureSessionLoaded\(session\)\s*\.then\(\(ok\) => ok && askFacade\.openLatestAsyncAsk\(session\), \(\) => false\)/,
+        '宿主等正文读上来后再把 view 端口接到提问适配器，读失败不弹',
+    );
+    // 调用条件：只对「真正进入」生效，且排在按新会话刷新接管区之后
+    assert.match(
+        read('../../../src/ai/session/ai-session-navigation.ts'),
+        /deps\.ui\.syncActiveUi\(\);[\s\S]{0,500}if \(!sameSession && deps\.ui\.reopenPendingAsk\) deps\.ui\.reopenPendingAsk\(target\);/,
+    );
+    // 启动恢复不经过切换：onBootLoaded 在刷新完当前会话之后单独弹一次，且不挑启动来源
+    assert.match(
+        read('../../../src/ai/session/ai-session-presentation.ts'),
+        /refreshSessionUI\(\);\s*\/\/[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*boot\.reopenPendingAsk\?\.\(\);\s*if \(outcome\.source === 'disk'\)/,
+    );
+});
+
+test('同步工作区期间保持目标会话保护，提交或失败后释放', async () => {
+    for (const fail of [false, true]) {
+        const {nav, deps, state} = makeEnv();
+        const wait = deferred();
+        deps.workspace.syncTo = async () => {
+            await wait.promise;
+            if (fail) throw Error('sync failed');
+            return 'current';
+        };
+        const task = nav.switchTo('b');
+        const protectedId = state.pendingSwitchId;
+        wait.resolve();
+        const result = await task;
+        assert.equal(result.outcome, fail ? 'error' : 'local');
+        assert.equal(protectedId, 'b');
+        assert.equal(state.pendingSwitchId, '');
     }
 });

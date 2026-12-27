@@ -114,7 +114,7 @@ test('pendingCompact：形状不完整一律当没有（避免半截意图被消
         '缺 requestedAt 就是半截数据');
     assert.equal(normalizeSession(base({pendingCompact: 'yes'}), 0).pendingCompact, null);
     const ok = normalizeSession(base({pendingCompact: {instruction: '压一下', reason: 'r', requestedAt: 123}}), 0);
-    assert.deepEqual(ok.pendingCompact, {instruction: '压一下', reason: 'r', requestedAt: 123, trigger: 'ai'});
+    assert.deepEqual(ok.pendingCompact, {instruction: '压一下', reason: 'r', requestedAt: 123, trigger: 'ai', waitingForSlot: undefined, needsConfirmation: true});
     assert.equal(ok.pendingCompact.trigger, 'ai', '旧数据没有 trigger：当时只有 AI 能登记，认作 ai');
     const manual = normalizeSession(base({pendingCompact: {instruction: '压一下', reason: 'r', requestedAt: 123, trigger: 'manual'}}), 0);
     assert.equal(manual.pendingCompact.trigger, 'manual', '手动排队（按钮 / /compact）的 trigger 要保留，轮末据此不标成 AI 发起');
@@ -128,4 +128,13 @@ test('时间与计数：缺 createdAt 补当前、round/archivedAt 归零', (t) 
     assert.equal(s.updatedAt, s.createdAt, '没有 updatedAt 时跟随 createdAt，否则列表排序乱');
     assert.equal(s.round, 0);
     assert.equal(s.archivedAt, 0);
+});
+
+test('归档已提交而元数据仍保留旧意图时，按日志消费版本', () => {
+    const pendingCompact = {intentId:'i',version:2,requestedAt:123,trigger:'manual'};
+    const summary = {trigger:{intentId:'i',version:2}};
+    assert.equal(normalizeSession(base({pendingCompact,summary}),0).pendingCompact,null);
+    const later = normalizeSession(base({pendingCompact:{...pendingCompact,version:3},summary}),0).pendingCompact;
+    assert.equal(later.version,3);
+    assert.equal(later.needsConfirmation,true);
 });

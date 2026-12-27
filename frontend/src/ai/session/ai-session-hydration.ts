@@ -9,6 +9,37 @@
 // 磁盘 meta 覆盖。ai-session-merge 的 mergeLoadedSessions 也用同一份清单（单一来源）。
 export const BODY_DERIVED_KEYS = new Set(['v', 'messageCount', 'archivedCount', 'turnTs', 'endTs']);
 
+// 每窗口正文软预算。磁盘日志含截断前事件，不能用文件大小代替驻留量。
+// 只读长度，不复制正文、不 stringify。按 UTF-16 估文本，Base64 按单字节计，
+// 每条另估消息对象、索引、指纹等开销；未读媒体与独立的侧车页缓存不重复计入。
+const BODY_BUDGET = 96 * 1024 * 1024;
+
+function retainedMessageBytes(message: any): number {
+    if (!message) return 0;
+    let bytes = 512;
+    for (const text of [message.content, message.reasoning, message.arguments, message.error]) {
+        if (typeof text === 'string') bytes += text.length * 2;
+    }
+    if (Array.isArray(message.toolCalls)) {
+        for (const call of message.toolCalls) bytes += 2 * (call?.arguments?.length || 0);
+    }
+    if (Array.isArray(message.attachments)) {
+        for (const item of message.attachments) bytes += 2 * (item?.content?.length || 0);
+    }
+    for (const media of [message.images, message.videos]) {
+        if (Array.isArray(media)) for (const item of media) bytes += item?.data?.length || 0;
+    }
+    return bytes;
+}
+
+function sessionBodyBytes(session: Record<string, any>): number {
+    let bytes = 0;
+    for (const list of [session.messages, session.archived]) {
+        if (Array.isArray(list)) for (const message of list) bytes += retainedMessageBytes(message);
+    }
+    return bytes;
+}
+
 export type EvictableInput = {
     // 全量会话表（含占位）
     sessions: Array<Record<string, any>>;
@@ -39,13 +70,15 @@ export function pickEvictable(input: EvictableInput): Array<Record<string, any>>
     const canEvict = typeof input.canEvict === 'function' ? input.canEvict : () => false;
 
     const hydrated = sessions.filter((session) => session && session.id && !session._stub);
-    if (hydrated.length <= max) return [];
-
-    const candidates = hydrated.filter((session) => {
-        if (protectedIds.has(String(session.id))) return false;
-        return canEvict(session) === true;
-    });
-    if (!candidates.length) return [];
+    const weights = new Map<Record<string, any>, number>();
+    let bytes = 0;
+    for (const session of hydrated) {
+        const weight = sessionBodyBytes(session);
+        weights.set(session, weight);
+        bytes += weight;
+    }
+    if (hydrated.length <= max && bytes <= BODY_BUDGET) return [];
+    const candidates = hydrated.filter(session => !protectedIds.has(String(session.id)));
 
     // 最冷在前：没有访问记录时回落 updatedAt，再退回 0（老会话先走）。
     const rank = (session: Record<string, any>) => {
@@ -55,7 +88,13 @@ export function pickEvictable(input: EvictableInput): Array<Record<string, any>>
     };
     candidates.sort((a, b) => rank(a) - rank(b));
 
-    // 超额条数按「已水合总数 - 上限」算；受保护会话占掉的名额不转嫁给候选（候选不足就不淘汰）。
-    const overflow = hydrated.length - max;
-    return candidates.slice(0, Math.min(overflow, candidates.length));
+    // 按需核验落盘状态，达到预算后无需再查后续会话的消息指纹。
+    const victims: Record<string, any>[] = [];
+    for (const session of candidates) {
+        if (hydrated.length - victims.length <= max && bytes <= BODY_BUDGET) break;
+        if (canEvict(session) !== true) continue;
+        bytes -= weights.get(session) ?? 0;
+        victims.push(session);
+    }
+    return victims;
 }

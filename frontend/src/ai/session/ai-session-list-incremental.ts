@@ -13,6 +13,7 @@
 // 依赖全走 deps 函数/对象直传（活引用），模块内零写宿主状态；调用点由
 // test/core/ai-panel-deps-contract.test.ts 按类型对账，缺键/拼错即红。
 
+import {isChatSession} from '../session/ai-session-scope.ts';
 import {aiFormatSessionTime} from '../core/ai-constants.ts';
 import {spinPhaseDelayMs} from '../core/ai-spin.ts';
 import {iconSvg} from '../../core/icons.ts';
@@ -26,8 +27,9 @@ import {
     sessionScheduleTasksOf,
     sessionScheduleTip,
 } from './session-list-model.ts';
-import {sessionRunTs} from './ai-session-store.ts';
+import {sessionRunTs, sessionActivityTs} from './ai-session-store.ts';
 import {captureSessionListStructure, itemStructureToken, type SessionSection} from './session-list-structure.ts';
+import {tagBadgePlan} from './ai-session-tags.ts';
 
 /** 条目徽标里与编排相关的父会话汇总（渲染与结构键共用同一份判断）。 */
 type OrchParentSummary = {
@@ -46,8 +48,8 @@ export type SessionListIncrementalDeps = {
     /** 会话集合（活引用，只读）。 */
     sessions: () => any[];
     currentSession: () => any;
-    /** 条目状态判定（running / pending / done / error / ''）：宿主持有 streams / 未读 / 面板开合。 */
-    entryStatus: (session: any, archived: boolean) => string;
+    /** 展示状态与本行实际可停止的任务独立计算。 */
+    entryStatus: (session: any, archived: boolean) => {kind: string; action: string};
     messageCount: (session: any) => number;
     sessionWorkspacePath: (session: any) => string;
     aiWorkspaceKey: (path: string) => string;
@@ -57,6 +59,8 @@ export type SessionListIncrementalDeps = {
     windowWorkspaceKey: () => string;
     focusedWorkspaceKey: () => string;
     sortMode: () => string;
+    /** 自定义顺序表（工作区归一 key 序列）读口；仅排序方式为 'custom' 时参与分组比较。 */
+    workspaceOrder: () => readonly string[];
     filterText: () => string;
     archivedOpen: () => boolean;
     sectionFolded: (section: SessionSection) => boolean;
@@ -129,10 +133,11 @@ export function orchChildrenOf(allSessions: any[], parentId: string): any[] {
  * 只加新不移旧就是两个条目同时高亮（增量更新最容易漏的一步）。
  */
 export function sessionItemClassList(session: any, currentId: string, liveIds: Set<string>, isOrchChild = false,
-    section: 'canonical' | 'recent' = 'canonical', hasCanonicalCurrent = false): string[] {
+    section: 'canonical' | 'recent' | 'tags' = 'canonical', hasCanonicalCurrent = false): string[] {
     const classes = ['ai-session-item'];
     if (currentId && String((session && session.id) || '') === currentId) {
-        classes.push(section === 'recent' && hasCanonicalCurrent ? 'current-reference' : 'active');
+        // 最近 / 标签聚合区的平行入口在正本可见时用弱高亮 current-reference，避免一行正本 + 一行副本双亮
+        classes.push(section !== 'canonical' && hasCanonicalCurrent ? 'current-reference' : 'active');
     }
     if (session && session.archivedAt) classes.push('archived');
     if (section === 'canonical') {
@@ -149,7 +154,8 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
 
     const SESSION_STATUS_TITLE: Record<string, string> = {
         running: '会话运行中',
-        pending: '待确认：需要用户审批或回答',
+        approval: '等待权限审批', question: '等待回答', environment: '等待环境确认',
+        plan: '等待批准计划', job: '后台命令运行中', stopping: '已请求停止生成',
         done: '会话已完成，尚未查看',
         error: '会话出错，尚未查看',
     };
@@ -181,14 +187,22 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
                 status: String((session._orchestrationBatchStatus && session._orchestrationBatchStatus.status) || ''),
             }
             : null;
+        const overLimit = sessionOverLimitOf(session);
+        const activeSchedCount = (sessionScheduleTasksOf(schedTasks, session.id) as any[]).length;
         return {
             pinned: !!(session.pinned && !archived),
             archived: !!archived,
             sideBadge: sideBadgeOn(session, env.liveIds),
-            overLimit: sessionOverLimitOf(session),
+            overLimit,
             schedIds: (sessionScheduleTasksOf(schedTasks, session.id) as any[]).map((task: any) => String((task && task.id) || '')),
             orchParent,
             orchChild,
+            tagsToken: tagBadgePlan(session.tags, (typeof deps.listEl === 'function' ? deps.listEl()?.clientWidth : 0) || 0, {
+                pinned: !!(session.pinned && !archived),
+                schedCount: activeSchedCount,
+                hasOrchBadges: !!(children || orchChild),
+                overLimit,
+            }).token,
         };
     }
 
@@ -205,7 +219,8 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             activity.set(session.id, at || Number(session.updatedAt) || Number(session.createdAt) || 0);
         }
         const at = (session: {id: string}) => activity.get(session.id) || 0;
-        const ordered = orderSessionsWithOrchestration(orderSessionsWithSides(all.slice().sort((a, b) => at(b) - at(a))));
+        const ordered = orderSessionsWithOrchestration(orderSessionsWithSides(all.filter(session => !isChatSession(session) &&
+            !(session.sideChatMode === 'work' && session.sideOf && byId.has(session.sideOf) && !byId.get(session.sideOf)?.sideOf)).sort((a, b) => at(b) - at(a))));
         const orch = buildOrchMaps(ordered, all);
         const liveIds = new Set(all.map((session: any) => session.id));
         const sessions = ordered.map((session: any) => ({
@@ -231,6 +246,7 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             windowWorkspaceKey: deps.windowWorkspaceKey() || '',
             focusedKey: deps.focusedWorkspaceKey(),
             sortMode: deps.sortMode(),
+            workspaceOrder: deps.workspaceOrder(),
             ordered: sessions,
             groupOverrideOf: deps.groupOverrideOf,
             pageCountOf: deps.pageCountOf,
@@ -257,8 +273,10 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             // 相位按全局时钟对齐，重建后的转环接续原相位（见 ai/core/ai-spin.ts）。
             spinner.style.animationDelay = spinPhaseDelayMs(performance.now()) + 'ms';
             badge.appendChild(spinner);
-        } else if (statusKind === 'pending') {
-            badge.innerHTML = iconSvg('info', 14);
+        } else if (statusKind !== 'done' && statusKind !== 'error') {
+            const icons: Record<string, string> = {approval: 'shield', question: 'question',
+                environment: 'env', plan: 'checklist', job: 'terminal', stopping: 'clock'};
+            badge.innerHTML = iconSvg(icons[statusKind] || 'info', 14);
         } else {
             const dot = document.createElement('span');
             dot.className = 'ai-session-status-dot';
@@ -271,10 +289,13 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
     }
 
     /** 后台轮次的停止按钮（hover 才显形；点击由宿主的容器级委托处理）。 */
-    function buildStopButton(): HTMLElement {
-        const stopBtn = IconButton({icon: 'stop', iconSize: 12, accessibleName: '停止会话运行',
-            tip: '停止这个会话的运行', appearance: 'plain', className: 'ai-session-stop'});
+    function buildStopButton(action: string): HTMLElement {
+        const labels: Record<string, string> = {generate: '停止生成', starting: '取消发送',
+            compact: '取消压缩', preparing: '取消准备中的压缩'};
+        const stopBtn = IconButton({icon: 'stop', iconSize: 12, accessibleName: labels[action],
+            tip: labels[action], appearance: 'plain', className: 'ai-session-stop'});
         stopBtn.dataset.aiListFocus = 'stop';
+        stopBtn.dataset.stopAction = action;
         return stopBtn;
     }
 
@@ -282,22 +303,59 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
     function refreshItemSide(itemEl: HTMLElement, session: any, archived: boolean) {
         const side = itemEl.querySelector('.ai-session-side');
         if (!side) return;
-        const statusKind = deps.entryStatus(session, archived);
+        const {kind: statusKind, action} = deps.entryStatus(session, archived);
         const existing = side.querySelector('.ai-session-status');
-        if (existing) existing.remove();
-        if (statusKind) {
+        const keepBadge = existing && statusKind && existing.className === 'ai-session-status ' + statusKind;
+        if (existing && !keepBadge) existing.remove();
+        if (statusKind && !keepBadge) {
             const badge = buildStatusBadge(statusKind);
             const more = side.querySelector('.ai-session-more');
             if (more) side.insertBefore(badge, more);
             else side.appendChild(badge);
         }
         const stop = itemEl.querySelector('.ai-session-stop');
-        const needStop = statusKind === 'running' || statusKind === 'pending';
-        if (needStop && !stop) itemEl.insertBefore(buildStopButton(), side);
-        else if (!needStop && stop) {
+        if (action && !stop) itemEl.insertBefore(buildStopButton(action), side);
+        else if (action && stop && stop.getAttribute('data-stop-action') !== action) {
+            const next = buildStopButton(action);
+            const focused = document.activeElement === stop;
+            stop.replaceWith(next);
+            if (focused) next.focus({preventScroll: true});
+        } else if (!action && stop) {
             if (document.activeElement === stop) itemEl.querySelector<HTMLElement>('.ai-session-open')?.focus({preventScroll: true});
             stop.remove();
         }
+    }
+
+    // 单聊行按已排序的结构键复用。只在行状态变化时写 DOM，保持焦点和转环。
+    let chatKey = '';
+    function refreshChats(host: HTMLElement, active: any[], archived: any[], folded: boolean, expanded: boolean) {
+        const visible = folded ? [] : expanded ? active.concat(archived) : active;
+        const key = JSON.stringify([folded, expanded, archived.length, visible.map(s => [s.id, !!s.pinned, !!s.archivedAt, s.tags || [], tagBadgePlan(s.tags, host.clientWidth || 0, {pinned: !!s.pinned && !s.archivedAt}).token])]);
+        const same = chatKey === key;
+        chatKey = key;
+        if (!same || !host.childElementCount) return false;
+        const rows = host.querySelectorAll<HTMLElement>('.ai-session-item');
+        if (rows.length !== visible.length) return false;
+        const current = deps.currentSession()?.id;
+        for (const [index, session] of visible.entries()) {
+            const row = rows[index];
+            if (row.dataset.aiSessionId !== session.id) return false;
+            const selected = current === session.id;
+            const title = row.querySelector('.ai-session-title');
+            const meta = row.querySelector('.ai-session-meta');
+            if (!title || !meta) return false;
+            if (row.classList.contains('active') !== selected) {
+                row.classList.toggle('active', selected);
+                if (selected) title.setAttribute('aria-current', 'true');
+                else title.removeAttribute('aria-current');
+            }
+            const name = String(session.title || '').trim() || '新会话';
+            if (title.textContent !== name) title.textContent = name;
+            const text = sessionMetaText(deps.messageCount(session), !!session.archivedAt, aiFormatSessionTime(sessionActivityTs(session) || 0));
+            if (meta.textContent !== text) meta.textContent = text;
+            refreshItemSide(row, session, !!session.archivedAt);
+        }
+        return true;
     }
 
     /**
@@ -316,7 +374,8 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             const session = byId.get(id);
             if (!session) continue;
             const archived = !!session.archivedAt;
-            const section = itemEl.dataset.aiListSection === 'recent' ? 'recent' : 'canonical';
+            const rawSection = itemEl.dataset.aiListSection;
+            const section: 'canonical' | 'recent' | 'tags' = rawSection === 'recent' || rawSection === 'tags' ? rawSection : 'canonical';
             const classes = sessionItemClassList(session, currentId, liveIds, orchChildOf.has(session.id), section, hasCanonicalCurrent);
             if (itemEl.className !== classes.join(' ')) itemEl.className = classes.join(' ');
             const titleEl = itemEl.querySelector('.ai-session-title');
@@ -327,7 +386,8 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
                 else titleEl.removeAttribute('aria-current');
             }
             const metaEl = itemEl.querySelector('.ai-session-meta');
-            const metaText = sessionMetaText(deps.messageCount(session), archived, aiFormatSessionTime(activity.get(id) || 0));
+            const originPrefix = itemEl.dataset.aiTagOrigin ? itemEl.dataset.aiTagOrigin + ' · ' : '';
+            const metaText = originPrefix + sessionMetaText(deps.messageCount(session), archived, aiFormatSessionTime(activity.get(id) || 0));
             if (metaEl && metaEl.textContent !== metaText) metaEl.textContent = metaText;
             // 说明类 tooltip 也要跟着刷：它们不进结构键（只改文本），悬停中看到旧说明同样是陈旧状态。
             const overBadge = itemEl.querySelector('.ai-session-badge.over-limit') as HTMLElement | null;
@@ -387,7 +447,7 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
         refreshIfStructureUnchanged,
         buildStatusBadge,
         buildStopButton,
-        refreshItemSide,
+        refreshItemSide, refreshChats,
         activeItemId,
         restoreItemFocus,
     };

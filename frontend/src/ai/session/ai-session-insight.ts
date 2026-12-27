@@ -17,12 +17,16 @@ function textOf(value: unknown): string {
 }
 
 /**
- * 一条待执行的压缩意图（会话上的 `pendingCompact`）：登记后由轮末统一消费。
+ * 一条待执行的压缩意图（会话上的 `pendingCompact`）：登记后在工具组结算或轮末消费。
  *
  * 只有单个槽位——重复请求覆盖合并，不排队列（docs/unfinished-plans/compact-queue.md 的四条决策）。
  * `trigger` 决定轮末执行时 `byAI`：手动压缩不能被标成 AI 发起（压缩记录的状态行按它区分来源）。
  */
+import {setCompactIntent} from './ai-compact-intent.ts';
 export type QueuedCompact = {
+    intentId?: string;
+    version?: number;
+    needsConfirmation?: boolean;
     instruction?: string;
     reason?: string;
     requestedAt: number;
@@ -48,7 +52,7 @@ import {buildActionApprovalSpec} from '../../core/action-approval-spec.ts';
 import type {AIAppConfig, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {aiFormatCompactDuration, aiFormatCompactTokens, sessionUsageTotals} from '../usage/ai-usage-ui.ts';
-import {compactThresholdOf} from '../chat/ai-compact.ts';
+import {compactLimitsFor} from '../chat/ai-compact-budget.ts';
 export function baseURLHost(raw: unknown): string {
     const text = textOf(raw).trim();
     if (!text) return '';
@@ -250,6 +254,7 @@ export type AISessionInsightDeps = {
      */
     getFormatSettings: () => {aiContextSlim?: boolean};
     getUsageSnapshot: (range: string) => Promise<AIUsageSnapshot | null>;
+    isCompacting?: () => boolean;
     isSessionIdle: (session: SessionLike) => boolean;
     logActivity: (action: string, target: string, detail: Record<string, unknown>) => void;
     persistSessions: () => void;
@@ -263,7 +268,7 @@ export type AISessionInsightDeps = {
     sessionById: (id: string) => SessionLike | null;
     sessionScopeRoot: (session: SessionLike) => string;
     setBuildAnchor: (value: unknown) => void;
-    startCompact: (options: {session: SessionLike; instruction: string; byAI: boolean; force: boolean}) => unknown;
+    startCompact: (options: {intent?: QueuedCompact; session: SessionLike; instruction: string; byAI: boolean; force: boolean}) => unknown;
     /** 工具定义占用估算（纯函数）。 */
     toolsTokenEstimate: (session: SessionLike) => number;
 };
@@ -327,9 +332,9 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
             caliber = '口径=纯字符估算（跨会话无实测锚点，通常偏低 10–30%）';
         }
         const percent = windowSize > 0 ? Math.round(tokens / windowSize * 100) : 0;
-        const threshold = compactThresholdOf(deps.getConfig());
-        const thresholdPct = Math.round(threshold * 100);
-        const gap = Math.max(0, Math.round(windowSize * threshold) - tokens);
+        const threshold = Math.max(0, compactLimitsFor(target, deps.getConfig(), windowSize).soft);
+        const thresholdPct = windowSize ? Math.round(threshold / windowSize * 100) : 0;
+        const gap = Math.max(0, threshold - tokens);
         const slim = deps.getFormatSettings().aiContextSlim !== false ? '开' : '关';
         return '上下文：约 ' + fmtTokens(tokens) + ' / ' + fmtTokens(windowSize) + '（' + percent + '%，' + caliber + '）'
             + ' · 自动压缩阈值 ' + thresholdPct + '%（还差 ' + fmtTokens(gap) + '）· 实时瘦身=' + slim;
@@ -428,8 +433,8 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
         if (!isSelf) {
             return '提示：这是别的会话的统计，不能据此推断你自己的剩余上下文；查自己的请不传 sessionId。';
         }
-        const threshold = Math.round(compactThresholdOf(deps.getConfig()) * 100);
-        return '提示：占用 ≥' + threshold + '% 会自动压缩；要立刻压请调 compact_session（本轮结束后执行）。';
+        const status = deps.getConfig().autoCompact ? '达到阈值后在安全点评估自动压缩。' : '预防性自动压缩已关闭。';
+        return '提示：' + status + '可调用 compact_session 登记压缩，工具组结算后尝试执行。';
     }
 
     function identityLine(target: AISessionInsightSubject): string {
@@ -542,34 +547,41 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
         }
         if (session.archivedAt) return {ok: false, message: '该会话已归档，请先取消归档再压缩。'};
         const messageCount = Array.isArray(session.messages) ? session.messages.length : 0;
-        if (messageCount <= 6) return {ok: false, message: '消息太少（当前 ' + messageCount + ' 条，≤6 条无需压缩）。'};
+        if (messageCount < 2) return {ok: false, message: '消息太少（当前 ' + messageCount + ' 条，没有可归档的历史）。'};
         const instruction = textOf(options && options.instruction).slice(0, 500);
         const reason = textOf(options && options.reason).slice(0, 200);
         const trigger = options && options.trigger === 'ai' ? 'ai' : 'manual';
-        const merged = !!queuedCompactOf(session);
-        session.pendingCompact = {instruction, reason, requestedAt: Date.now(), trigger};
+        const previous = queuedCompactOf(session);
+        const merged = !!previous;
+        if (trigger === 'ai' && previous?.trigger === 'manual')
+            return {ok: true, merged, message: '已登记用户指定的压缩重点，保留用户要求。'};
+        const intentId = previous?.intentId || crypto.randomUUID();
+        const same = previous?.intentId && !previous.needsConfirmation && previous.trigger === trigger &&
+            previous.instruction === (instruction || previous.instruction) && previous.reason === reason;
+        const version = (previous?.version || 0) + (same ? 0 : 1);
+        if (!same) setCompactIntent(session, {intentId, version, needsConfirmation: false, waitingForSlot: !!deps.isCompacting?.(), instruction: instruction || previous?.instruction || '', reason, requestedAt: Date.now(), trigger});
         deps.persistSessions();
         logActivity('ai.compact-request', textOf(session.id),
-            {trigger, messages: messageCount, focus: instruction.slice(0, 80), reason: reason.slice(0, 80)});
+            {trigger, messages: messageCount, hasFocus: !!instruction, hasReason: !!reason});
         const focus = instruction ? '（焦点：' + instruction + '）' : '';
         return {
             ok: true,
-            merged,
-            message: '已登记压缩' + focus + '：本轮结束后、会话空闲时执行，结果到下一轮才生效。'
-                + '执行会调用一次模型生成摘要（消耗 token）。',
+            merged, intentId, version, sessionId: session.id,
+            message: '已登记压缩' + focus + '：当前回复或工具组结束后尝试执行。'
+                + '执行会调用模型生成摘要，必要时重试一次（消耗 token）。',
         };
     }
 
     /** 取消已排队的压缩；没有排队项时 ok=false（UI 据此不提示成功）。 */
     function cancelQueuedCompact(session: AISessionInsightSubject | null | undefined): Dict {
         if (!session || !queuedCompactOf(session)) return {ok: false, message: '当前没有排队的压缩。'};
-        session.pendingCompact = null;
+        setCompactIntent(session, null);
         deps.persistSessions();
         logActivity('ai.compact-cancel', textOf(session.id), {});
         return {ok: true, message: '已取消排队的压缩。'};
     }
 
-    // 压缩请求（compact_session）：登记意图，轮末执行——轮内不可能真压（自己的流在跑）。
+    // 压缩请求（compact_session）：只登记意图，当前工具组结算后由回合宿主消费。
     // 生成中不再拒绝：与手动按钮同一套排队语义（登记后不打断在飞流）。
     // 返回给模型的文本；拒绝时给可执行建议，不抛裸错。
     async function requestCompactAction(ctx: Dict | null | undefined, params: Dict | null | undefined): Promise<string> {
@@ -584,7 +596,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
         }
         if (session.archivedAt) return '该会话已归档，请先取消归档再压缩。';
         const messageCount = Array.isArray(session.messages) ? session.messages.length : 0;
-        if (messageCount <= 6) return '消息太少（当前 ' + messageCount + ' 条，≤6 条无需压缩）。';
+        if (messageCount < 2) return '消息太少（当前 ' + messageCount + ' 条，没有可归档的历史）。';
         const instruction = textOf(params && params.instruction).slice(0, 500);
         const reason = textOf(params && params.reason).slice(0, 200);
         // full 档直通；edit / auto 走审批卡（已勾「总是允许」则免问）
@@ -599,6 +611,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
                 return answer && answer.cancelled ? '用户已停止生成，压缩未登记。' : '用户拒绝了本次压缩请求，未登记。';
             }
         }
+        if (deps.currentScopeOf(session) !== scope) return '审批期间权限发生变化，压缩未登记。';
         const queued = queueCompact(session, {instruction, reason, trigger: 'ai'});
         if (!queued.ok) return queued.message;
         return queued.message + '排队期间可在上下文弹层点「已排队 · 点击取消」取消。';
@@ -607,23 +620,27 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
     // 轮末消费：会话空闲才执行；忙则保留标记等下一次轮末（不抢 composer、不打断生成）。
     function runPendingCompact(session: AISessionInsightSubject | null | undefined): boolean {
         const pending = session && session.pendingCompact;
-        if (!pending) return false;
-        if (!deps.isSessionIdle || !deps.isSessionIdle(session)) return false;
-        session.pendingCompact = null;
-        if (!Array.isArray(session.messages) || session.messages.length <= 6) {
+        if (!pending || pending.needsConfirmation) return false;
+        if (!deps.isSessionIdle || !deps.isSessionIdle(session)) {
+            if (deps.isCompacting?.()) pending.waitingForSlot = true;
+            return false;
+        }
+        if (!Array.isArray(session.messages) || session.messages.length < 2 || deps.currentScopeOf(session) === 'read') {
+            setCompactIntent(session, null, pending);
             deps.persistSessions();
             return false;
         }
         const ok = deps.startCompact({
-            session,
+            session, intent: queuedCompactOf(session) || undefined,
             instruction: textOf(pending.instruction).slice(0, 500),
             // 手动登记的压缩不能标成 AI 发起（压缩记录的状态行按 trigger 区分来源）
             byAI: pending.trigger === 'ai',
             force: false,
         });
+        setCompactIntent(session, null, pending);
         deps.persistSessions();
         logActivity('ai.compact-run', textOf(session.id), {ok: !!ok, messages: session.messages.length});
-        if (!ok && deps.flash) deps.flash('AI 请求的压缩未执行（会话状态已变），登记已清除。', true);
+        if (!ok && deps.flash) deps.flash('会话状态已变，压缩未执行。', true);
         return !!ok;
     }
 

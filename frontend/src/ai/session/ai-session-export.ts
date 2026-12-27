@@ -8,6 +8,7 @@
 //   · **先弹保存对话框、后读侧车归档**——取消路径不能排在几十万行分页读回之后；
 //   · 侧车读回失败**退化为内存归档**，导出不因侧车失败整体失败（用 omitted 提示缺了多少行）；
 //   · 懒加载会话（`_stub`）先补水再导出，补水失败给用户可见错误，不许导出空文档。
+import {archiveMediaReaders} from '../core/ai-archive-media.ts';
 import {collectArchiveEvents} from './ai-archive-events.ts';
 import {aiImageSrc, aiSafeFileStem} from '../core/ai-constants.ts';
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
@@ -71,6 +72,8 @@ export function createAISessionExport(deps: AISessionExportDeps): AISessionExpor
             flash('当前版本不支持导出会话', true);
             return;
         }
+        // 持有本次导出的正文引用，等待文件选择期间冷会话可能已退回占位。
+        const source = {...session};
         // 先弹保存对话框再读侧车：事故级侧车（数十万行）的分页读回可能要几秒，
         // 取消路径不能排在全部读回之后。
         Promise.resolve(saveDialog(aiSafeFileStem(session.title) + '.md')).then((path) => {
@@ -79,8 +82,14 @@ export function createAISessionExport(deps: AISessionExportDeps): AISessionExpor
                 return;
             }
             // S1 消费点接线：全量读回侧车归档（vacuum 后归档正文只在 sidecar），再构建文档。
-            return loadAllArchivedForExport(session).then((merged) => {
-                const markdown = buildSessionMarkdown(session, merged.archived, merged.omitted);
+            return loadAllArchivedForExport(source).then(async (merged) => {
+                for (const message of merged.archived) {
+                    for (const image of (message as any).images || []) {
+                        const read = archiveMediaReaders.get(image);
+                        if (read && !image.data) await read();
+                    }
+                }
+                const markdown = buildSessionMarkdown(source, merged.archived, merged.omitted);
                 return Promise.resolve(saveFile(path, markdown, 'lf', false, 'utf-8')).then(() => {
                     flash('已导出会话：' + path);
                 });

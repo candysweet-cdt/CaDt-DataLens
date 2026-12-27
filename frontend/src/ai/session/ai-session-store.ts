@@ -1,10 +1,14 @@
 // AI 会话磁盘存储：JSONL 事件日志（唯一真源）+ 每会话 meta.json。
 // 纯编解码/重放与磁盘适配放在一起，但代码只依赖注入的 backend，不碰 DOM。
+import {reasoningSnapshot} from '../core/ai-session-reasoning.ts';
 
 // ai-session-store 依赖注入式纯编解码模块，但 worktree 归一与 ai-panel 共用单一来源
 //（ai-worktree.js 只 import ai-constants，无环）。
 import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
 import {normalizeActivePlan} from '../core/ai-plan-file.ts';
+import {normalizeSessionTags} from './ai-session-tags.ts';
+
+export {normalizeSessionTags} from './ai-session-tags.ts';
 
 export const AI_SESSION_SCHEMA = 1;
 
@@ -283,6 +287,9 @@ export function encodeSessionHeader(session: any) {
     return {
         v: AI_SESSION_SCHEMA,
         t: 'header',
+        ...(session?.sideChatMode === 'work' ? {sideOf:session.sideOf, sideWorkVersion:1} :
+            String(session?.id || '').startsWith('side-v1-') && !session.sideOf ? {sidePromoted:true} : {}),
+        ...(session?.sideSource ? {sideSource:session.sideSource} : {}),
         id: textOf(session && session.id),
         title: textOf(session && session.title),
         createdAt: Number(session && session.createdAt) || 0,
@@ -515,7 +522,7 @@ export function replaySessionLog(text: any) {
             }
             case 'truncate': {
                 const keep = Math.max(0, Math.min(result.messages.length, Number(event.keep) || 0));
-                result.messages = result.messages.slice(0, keep);
+                result.messages.length = Math.trunc(keep);
                 break;
             }
             case 'archive': {
@@ -523,6 +530,9 @@ export function replaySessionLog(text: any) {
                 const moved = result.messages.slice(0, keep);
                 result.messages = result.messages.slice(keep);
                 result.archived = result.archived.concat(moved);
+                for (const retained of result.messages) {
+                    if (retained.usage && typeof retained.usage === 'object') retained.usage.preCompact = true;
+                }
                 if (event.summary && typeof event.summary === 'object') result.summary = event.summary;
                 break;
             }
@@ -681,6 +691,10 @@ export function buildSessionMeta(session: any) {
         noWorkspace: (session && session.noWorkspace) === true,
         // 会话模式（'chat' = 聊天模式；缺省 'work'）：列表归属与聊天提示词注入的唯一依据。
         mode: session && session.mode === 'chat' ? 'chat' : 'work',
+        // 聊天会话的工作工具开关：随会话持久化（工具表按它决定下发聊天面还是完整工作面）。
+        workTools: (session && session.workTools) === true,
+        // 聊天会话的配图倾向（较多 / 适中 / 较少 / 禁用）：随会话持久化，非聊天会话落空串。
+        visualMode: session && session.mode === 'chat' ? textOf(session.visualMode) : '',
         profileId: textOf(session && session.profileId),
         modelId: textOf(session && session.modelId),
         // 账号分组轮换（docs/unfinished-plans/ai-api-key-rotation.md）：会话跟随的组节点。
@@ -688,6 +702,8 @@ export function buildSessionMeta(session: any) {
         accountGroupId: textOf(session && session.accountGroupId),
         // 本次会话上下文上限（模型选择器档位，0 = 不设限；随会话持久化，子代理派生时继承）
         ctxLimit: Number(session && session.ctxLimit) || 0,
+        // meta 事件按键合并，清除必须显式写 null，否则旧档位会在重放时复活。
+        reasoningOverride: reasoningSnapshot(session?.reasoningOverride).reasoningOverride ?? null,
         systemPrompt: textOf(session && session.systemPrompt),
         promptTemplateId: textOf(session && session.promptTemplateId),
         planMode: !!(session && session.planMode),
@@ -714,6 +730,9 @@ export function buildSessionMeta(session: any) {
         pinned: !!(session && session.pinned),
         // 会话自定义分组（工作区内归类）：随 meta 持久化，与 normalizeSession 同一归一口径
         group: normalizeSessionGroup(session && session.group),
+        // 会话自定义标签（跨工作区多值标记）：同 group 只写 meta、不进 JSONL；归一后为空不落键以省体积
+        ...(normalizeSessionTags(session && session.tags).length
+            ? {tags: normalizeSessionTags(session && session.tags)} : {}),
         // 回合在飞标记：起轮置位、finishStream 清除。进程被外部强杀（重建脚本 / 任务管理器）
         // 时来不及走收尾，标记残留在 meta.json 里——下次读盘据此挂「回合中断」横幅，
         // 把「进程死了」与「用户自己停了」区分开（后者经 stopGeneration→finishStream，标记已清）。
@@ -751,7 +770,11 @@ export function buildSessionMeta(session: any) {
         readRoots: Array.isArray(session && session.readRoots) ? session.readRoots : [],
         // 支线对话：指向母会话 id（普通会话为空）。sideOf 不嵌套——创建时已扁平化到一层。
         sideOf: textOf(session && session.sideOf),
-        ...(session?.sideOf && session.sideChatMode === 'ask' ? {sideChatMode: 'ask'} : {}),
+        ...(session?.sideSource ? {sideSource:session.sideSource} : {}),
+        // 明确清除旧补丁中的版本，防止转独立后重放出工作侧聊。
+        ...(session?.sideChatMode === 'work' ? {sideWorkVersion:1, sideChatMode:'ask'} :
+            session?.sideOf && session.sideChatMode === 'ask' ? {sideChatMode:'ask'} :
+            String(session?.id || '').startsWith('side-v1-') ? {sideWorkVersion:0, sideChatMode:'', sidePromoted:true} : {}),
         // 编排归属：只落稳定元数据（票据在 session._orchestrationToken，不序列化）。
         orchestration: normalizeSessionOrchestration(session && session.orchestration),
         // OpenCode 稳定会话标识：随 meta 持久化，重启后沿用同一 ID（否则每次读盘都会重新生成）。
