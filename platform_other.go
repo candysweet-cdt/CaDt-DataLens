@@ -27,6 +27,10 @@ const appIconID = 0
 
 func prepareIndependentPaint(_ *application.WebviewWindow) {}
 
+func resumeCachedWindowPaint(_ *application.WebviewWindow) {}
+
+func resumeCachedController(_ reflect.Value) error { return nil }
+
 func skipInitialVisibilityPulse(_ reflect.Value) bool { return false }
 
 func showWindowWhenReady(win *application.WebviewWindow, maximised bool) {

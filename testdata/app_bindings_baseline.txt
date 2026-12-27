@@ -37,6 +37,9 @@ AIMemoryList
 AIMemoryRead
 AIMemoryWrite
 AIModelCatalogCached
+AIModelCatalogCachedV2
+AIModelCatalogCommitV2
+AIModelCatalogFetchV2
 AIModelCatalogSync
 AIOAuthQuotaFetch
 AIOAuthQuotaLogin
@@ -68,6 +71,7 @@ AISessionLeaseReleaseByOwner
 AISessionLeaseStatus
 AISessionList
 AISessionMarkPlanCleared
+AISessionObserve
 AISessionPath
 AISessionPlanClearedAt
 AISessionRead
@@ -88,6 +92,7 @@ AISessionVacuum
 AISessionWatch
 AISessionWriteMeta
 AISettingsClassifierStatus
+AISideReviewRead
 AIStop
 AIStopShellRun
 AITestConnection
@@ -119,6 +124,7 @@ AppServiceStart
 AppServiceStatus
 AppServiceStop
 AppServiceSync
+AppStartMarked
 AppWindowActive
 BridgeAck
 BridgeEnabled

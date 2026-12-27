@@ -163,6 +163,49 @@ func TestSettingsWindowEntry(t *testing.T) {
 	}
 }
 
+func TestIndependentPaintModes(t *testing.T) {
+	for _, mode := range []windowreg.Mode{
+		windowreg.ModeSettings, windowreg.ModeFloat, windowreg.ModeMemo,
+		windowreg.ModeTerminal, windowreg.ModeLightEdit, windowreg.ModeOcr,
+		windowreg.ModeLight, windowreg.ModePreview, windowreg.ModeDiff,
+		windowreg.ModeCapture, windowreg.ModePin,
+	} {
+		if !useIndependentPaint(windowSpec{Mode: mode}) || useIndependentPaint(windowSpec{Mode: mode, StartHidden: true}) {
+			t.Errorf("%s 应仅在非托盘隐藏启动时优化首帧", mode)
+		}
+	}
+	if useIndependentPaint(windowSpec{Mode: windowreg.ModeMonitor}) != windowreg.UseStandaloneMonitorEntry() {
+		t.Error("监控窗仅独立入口启用首帧优化")
+	}
+	if useIndependentPaint(windowSpec{Mode: windowreg.ModeMain}) || useIndependentPaint(windowSpec{Mode: windowreg.ModeDebug}) {
+		t.Error("主窗和调试窗应保留各自的显示路径")
+	}
+}
+
+type settingsPaintProbe struct{ calls int }
+
+func (p *settingsPaintProbe) Show() error {
+	p.calls++
+	return nil
+}
+
+func TestResumeCachedController(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows WebView2 only")
+	}
+	host := struct{ chromium *settingsPaintProbe }{&settingsPaintProbe{}}
+	field := reflect.ValueOf(&host).Elem().FieldByName("chromium")
+	if err := resumeCachedController(field); err != nil || host.chromium.calls != 1 {
+		t.Fatalf("恢复隐藏控制器失败：%v，调用 %d 次", err, host.chromium.calls)
+	}
+	host.chromium = nil
+	for _, invalid := range []reflect.Value{field, {}, reflect.ValueOf(new(int))} {
+		if resumeCachedController(invalid) == nil {
+			t.Fatal("控制器缺失或不兼容时应回退到正常显示")
+		}
+	}
+}
+
 // 模拟 Wails 的一次性首帧处理，不需要打开桌面。先记录 runtime/事件分派，
 // 再依据标记决定是否重复显隐。若回调被替换后没有还原，第二次会错误地跳过。
 func TestIndependentPaintNavigation(t *testing.T) {

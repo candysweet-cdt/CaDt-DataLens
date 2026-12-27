@@ -457,6 +457,42 @@ func skipInitialVisibilityPulse(impl reflect.Value) bool {
 	return true
 }
 
+// Wails Hide 同时隐藏 HWND 和控制器，Show 却先露出 HWND。复用设置窗或截图遮罩时先恢复
+// 控制器，让页面在外窗仍隐藏时合成新帧。适配失败则保留正常的 Show 路径。
+func resumeCachedWindowPaint(w *application.WebviewWindow) {
+	if w == nil || !supportsIndependentPaint() {
+		return
+	}
+	application.InvokeSync(func() {
+		if w.NativeWindow() == nil {
+			return
+		}
+		impl := reflect.ValueOf(w).Elem().FieldByName("impl")
+		if impl.Kind() != reflect.Interface || impl.IsNil() {
+			return
+		}
+		browser := impl.Elem()
+		if browser.Kind() != reflect.Pointer || browser.IsNil() || browser.Elem().Kind() != reflect.Struct {
+			return
+		}
+		if err := resumeCachedController(browser.Elem().FieldByName("chromium")); err != nil {
+			writeAppLog("debug", "窗口 %s 恢复绘制失败：%v", w.Name(), err)
+		}
+	})
+}
+
+func resumeCachedController(field reflect.Value) error {
+	if field.Kind() != reflect.Pointer || field.IsNil() || !field.CanAddr() {
+		return fmt.Errorf("WebView2 尚未就绪")
+	}
+	// 调用 Wails 内置 Chromium 自己的 Show，不依赖其内部字段布局。
+	ch, ok := reflect.NewAt(field.Type(), field.Addr().UnsafePointer()).Elem().Interface().(interface{ Show() error })
+	if !ok {
+		return fmt.Errorf("WebView2 不支持恢复显示")
+	}
+	return ch.Show()
+}
+
 // chromiumOf 反射取窗口内部持有的 WebView2 封装。
 // 路径：*application.WebviewWindow → impl 接口 → *windowsWebviewWindow → chromium。
 // Wails 未公开 WebView2 controller，因此由宿主适配层读取 Chromium 实例。

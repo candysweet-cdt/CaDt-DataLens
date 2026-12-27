@@ -40,6 +40,24 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 	return a.createRegisteredWindow(state)
 }
 
+// 仅跳过初次导航时框架的重复显隐，窗口仍按各自的就绪条件显示。
+func useIndependentPaint(spec windowSpec) bool {
+	if spec.StartHidden {
+		return false
+	}
+	switch spec.Mode {
+	case windowreg.ModeSettings, windowreg.ModeFloat, windowreg.ModeMemo,
+		windowreg.ModeTerminal, windowreg.ModeLightEdit, windowreg.ModeOcr,
+		windowreg.ModeLight, windowreg.ModePreview, windowreg.ModeDiff,
+		windowreg.ModeCapture, windowreg.ModePin:
+		return true
+	case windowreg.ModeMonitor:
+		return windowreg.UseStandaloneMonitorEntry()
+	default:
+		return false
+	}
+}
+
 // The terminal factory may already have reserved this registration atomically.
 func (a *App) createRegisteredWindow(st *windowState) *application.WebviewWindow {
 	spec := st.Startup()
@@ -59,7 +77,7 @@ func (a *App) createRegisteredWindow(st *windowState) *application.WebviewWindow
 	// 而应用没有任何依赖浏览器下载的功能。见 platform_windows.go 的 attachDownloadGuard。
 	attachDownloadGuard(win, spec.Name)
 	// 只在动态创建、默认隐藏的独立窗使用。主窗、托盘及复用窗口保留原有显示策略。
-	if !spec.StartHidden && (spec.Mode == windowreg.ModeLight || spec.Mode == windowreg.ModePreview || spec.Mode == windowreg.ModeDiff || spec.Mode == windowreg.ModeCapture || spec.Mode == windowreg.ModePin || (spec.Mode == windowreg.ModeMonitor && windowreg.UseStandaloneMonitorEntry())) {
+	if useIndependentPaint(spec) {
 		prepareIndependentPaint(win)
 	}
 	if spec.StartHidden {

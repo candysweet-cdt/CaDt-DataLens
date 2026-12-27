@@ -247,8 +247,8 @@ func agentConfigSources(dataContainer func(string) (string, error)) agentcli.Con
 		// 工作区数据容器：项目内模式是项目根本身，外置模式是 <应用数据>/workspaces/<id>。
 		// CLI 的工作区技能与记忆索引据此投影到正确的数据根。
 		DataContainer: dataContainer,
-		AppPath:     appconfig.Path,
-		AppDefaults: func() any { return appconfig.Default() },
+		AppPath:       appconfig.Path,
+		AppDefaults:   func() any { return appconfig.Default() },
 		ReadGitGuard: func() *agentcli.ConfigGitGuard {
 			cfg := appconfig.Read().GitGuard
 			if cfg == nil {
@@ -256,11 +256,12 @@ func agentConfigSources(dataContainer func(string) (string, error)) agentcli.Con
 			}
 			return &agentcli.ConfigGitGuard{Roots: cfg.Roots, NodeExe: cfg.NodeExe}
 		},
-		GitGuardPath:     gitguard.ReleasePath,
-		GitGuardScript:   gitguard.EmbeddedScript,
-		AIPath:           aiconfig.Path,
-		ReadAI:           aiconfig.Read,
-		ModelCatalogPath: aicatalog.PathAt,
+		GitGuardPath:       gitguard.ReleasePath,
+		GitGuardScript:     gitguard.EmbeddedScript,
+		AIPath:             aiconfig.Path,
+		ReadAI:             aiconfig.Read,
+		ModelCatalogPath:   aicatalog.PathAt,
+		ModelCatalogV2Path: aicatalog.PathV2At,
 		MCPServerNames: func(root string) ([]string, error) {
 			// v3 真源是 tools.json 的 sources（v1/v2 旧文件只在应用启动时留档，不再读取）。
 			cfg, err := toolconfig.Read(filepath.Join(root, "tools.json"))
@@ -341,6 +342,8 @@ func (a *App) storageLocation(name string) string {
 		return usagestats.Path()
 	case storage.LocModelCatalog:
 		return aicatalog.PathAt(appDataRoot())
+	case storage.LocModelCatalogV2:
+		return aicatalog.PathV2At(appDataRoot())
 	case storage.LocActivity:
 		return activity.Dir()
 	case storage.LocAISessions:

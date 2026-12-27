@@ -1996,6 +1996,11 @@ const mockBackend: any = {
         map[key] = true;
         return true;
     },
+    async AppStartMarked() {
+        if ((window as any).__mockAppStarted) return false;
+        (window as any).__mockAppStarted = true;
+        return true;
+    },
     async UnwatchWorkspace() { return null; },
     async GetConvertRequest() { return null; },
     async FinishConvert() { return null; },
@@ -5351,6 +5356,45 @@ const mockBackend: any = {
         window.__mockModelCatalogAt = Math.floor(Date.now() / 1000);
         return {text, fetchedAt: window.__mockModelCatalogAt};
     },
+    // v2 目录：mock 里也不落盘。revision 用 2（高于内置 revision 1，避免同版字节比对）。
+    async AIModelCatalogCachedV2(url: any) {
+        const slot = window.__mockModelCatalogV2;
+        if (!slot || slot.url !== String(url || '').trim()) return {text: '', fetchedAt: 0, revision: 0};
+        return {text: slot.text, fetchedAt: slot.fetchedAt, revision: slot.revision};
+    },
+    async AIModelCatalogFetchV2(url: any) {
+        const trimmed = String(url || '').trim();
+        if (!/^https?:\/\//i.test(trimmed)) throw new Error('同步地址必须是 http 或 https');
+        const revision = 2;
+        const text = JSON.stringify({
+            schemaVersion: 2,
+            revision,
+            source: 'mock',
+            profiles: {
+                mockChat: {openai: {effort: true, off: 'thinking.disabled'}},
+                mockMessages: {anthropic: {thinking: true}},
+            },
+            models: [
+                {id: 'deepseek-flash', vendor: 'deepseek', profile: 'mockChat', limits: {context: 1048576, output: 393216}, input: {text: true, image: true}},
+                {id: 'deepseek-v4-pro', vendor: 'deepseek', profile: 'mockChat', limits: {context: 1048576, output: 393216}, input: {text: true}},
+                {id: 'claude-sonnet-5-5', vendor: 'anthropic', profile: 'mockMessages', limits: {context: 1048576, output: 131072}, input: {text: true, image: true}},
+            ],
+        }, null, 2) + '\n';
+        const ticket = 'mock-v2-' + Math.random().toString(36).slice(2, 12);
+        window.__mockModelCatalogV2Tickets = window.__mockModelCatalogV2Tickets || {};
+        window.__mockModelCatalogV2Tickets[ticket] = {url: trimmed, text, revision};
+        return {ticket, text, revision};
+    },
+    async AIModelCatalogCommitV2(ticket: any) {
+        const tickets = window.__mockModelCatalogV2Tickets || {};
+        const id = String(ticket || '');
+        const pending = tickets[id];
+        if (!pending) throw new Error('票据无效、已过期或已使用');
+        delete tickets[id];
+        const fetchedAt = Math.floor(Date.now() / 1000);
+        window.__mockModelCatalogV2 = {url: pending.url, text: pending.text, revision: pending.revision, fetchedAt};
+        return {text: pending.text, fetchedAt, revision: pending.revision};
+    },
     async AIAppDir() { return 'mock://appdata/CandySweet/CaDt-DataLens'; },
     // 未绑定工作区会话的沙盒目录：mock 没有真实磁盘，返回空串表示「无 backing」，
     // 前端按 scopeRootOf 第 2 步落空（与真实后端「会话不存在/无根」同一退路）。
@@ -5546,6 +5590,8 @@ const mockBackend: any = {
     async RunningSessionCount() { return 0; },
     async ResolveSessionWorkspace(id: any) { return String((window.__mockSessionWorkspace || '') || ''); },
     async AISessionIndexPath() { return 'mock://appdata/ai-index.db'; },
+    async AISessionObserve(id:string) { return this.AISessionWatch(id); },
+    async AISideReviewRead(_id:string, turn:string, _workspace:string) { return {status:'missing',turn}; },
     async AISessionWatch(id: any) {
         window.__mockSessionWatched = window.__mockSessionWatched || new Set();
         window.__mockSessionWatched.add(id);
@@ -5612,10 +5658,8 @@ const mockBackend: any = {
     async CaptureAppScreenshotRegion(x: any, y: any, width: any, height: any) { return MOCK_PIXEL_PNG; },
     // ---- 屏幕截图（internal/screencap）：dev 没有真实屏幕，握手回固定窗口名、区域恒未命中 ----
     async ScreenCaptureStart() {},
-    // 延迟截图：dev 没有桌面气泡，过一会儿把「遮罩已显示」的 mock 事件派发出去
-    async ScreenCaptureDelay(seconds: any) {
-        setTimeout(() => window.dispatchEvent(new CustomEvent('mock-capture-delay-end', {detail: {seconds}})), Math.min(300, Number(seconds) * 100));
-    },
+    // 延迟截图：dev 没有桌面气泡，调用到此为止
+    async ScreenCaptureDelay(seconds: any) {},
     async ScreenCaptureProgress(stage: any) { return 'capture'; },
     async ScreenCaptureRegionAt(x: any, y: any) { return {found: false, x: 0, y: 0, width: 0, height: 0}; },
     async ScreenCaptureFinish(dataURL: any, action: any) {
@@ -5632,24 +5676,29 @@ const mockBackend: any = {
     async ScreenCapturePinSave() {
         return {ok: false, canceled: true, copied: false, path: '', message: 'dev mock：没有真的保存'};
     },
-    // ---- 文字识别：dev 没有外部工具，过一会儿给一段假结果，让结果窗能在浏览器里调 ----
-    async ScreenCaptureOCR() { setTimeout(() => window.dispatchEvent(new CustomEvent('mock-ocr-ready')), 600); },
+    // ---- 文字识别：dev 没有外部工具，也没有结果窗的事件链；结果窗单独调试时按 token 给一段假结果 ----
+    async ScreenCaptureOCR() {},
     async ScreenCaptureOCRText(token: any) {
         return token ? '这是 dev mock 的识别结果。\n第二行文字：截图文字识别的结果窗。' : '';
     },
     // 记住上次选区：dev 的遮罩页没有真实帧，调用到此为止即可
     async ScreenCaptureRememberSelection() {},
-    // ---- 发给 AI / 应用内打开：dev 用一张 1×1 的 PNG 走完事件链，主窗口的接收端能在浏览器里调 ----
-    async ScreenCaptureToAI() { window.setTimeout(() => window.dispatchEvent(new CustomEvent('mock-capture-to-ai')), 100); },
-    async ScreenCaptureOpenInApp() { window.setTimeout(() => window.dispatchEvent(new CustomEvent('mock-capture-open-image')), 100); },
+    // ---- 发给 AI / 应用内打开：dev 没有 Go 的内存仓，也没有主窗口的事件链，调用到此为止 ----
+    async ScreenCaptureToAI() {},
+    async ScreenCaptureOpenInApp() {},
     async ScreenCaptureReleaseImage() {},
     // 截图设置的内存态：保存绑定改它、读取绑定回它，浏览器里能试设置页的「截图」组。
-    async GetScreenCaptureSettings() { return {...mockCaptureSettings()}; },
-    async SaveScreenCaptureSettings(saveDir: any, copyOnSave: any, includeCursor: any, rememberSelection: any) {
+    // 文字识别的候选是一份假的 ocr 槽（两家）：下拉、选中项与回读都在浏览器里走得通。
+    async GetScreenCaptureSettings() { return mockCaptureSettingsView(); },
+    async SaveScreenCaptureSettings(saveDir: any, copyOnSave: any, includeCursor: any, rememberSelection: any, ocrChoice: any) {
         const state = mockCaptureSettings();
         if (saveDir && !/^[A-Za-z]:[\\/]/.test(String(saveDir))) throw new Error('保存目录必须是绝对路径');
-        Object.assign(state, {saveDir: String(saveDir || '').trim(), copyOnSave: !!copyOnSave, includeCursor: !!includeCursor, rememberSelection: !!rememberSelection});
-        return {...state};
+        const choice = String(ocrChoice || '').trim();
+        if ((state.ocrBackends || []).length > 0 && !(state.ocrBackends as any[]).some((item) => item.name === choice)) {
+            throw new Error('文字识别的后端不在已配置的 OCR 里');
+        }
+        Object.assign(state, {saveDir: String(saveDir || '').trim(), copyOnSave: !!copyOnSave, includeCursor: !!includeCursor, rememberSelection: !!rememberSelection, ocrChoice: choice});
+        return mockCaptureSettingsView();
     },
     // ---- 全局快捷键（internal/hotkeys）：dev mock 维护内存态，模拟改键 / 清除 / 恢复默认 ----
     async GetGlobalHotkeys() { return mockHotkeyView(); },
@@ -5891,9 +5940,18 @@ function mockCaptureSettings() {
     const w = window as any;
     w.__mockCaptureSettings = w.__mockCaptureSettings || {
         supported: true, enabled: true, hotkey: 'Ctrl+Alt+X', hotkeyRegistered: true,
-        saveDir: '', copyOnSave: false, defaultSaveDir: '', includeCursor: false, rememberSelection: true, ocrBackend: 'dev-mock/ocr',
+        saveDir: '', copyOnSave: false, defaultSaveDir: '', includeCursor: false, rememberSelection: false,
+        // 假的 ocr 槽：与外部工具页的真实配置无关（dev 没有真的 tools.json）。
+        ocrChoice: '', ocrBackends: [{name: 'backend-1', label: 'dev-mock · ocr'}, {name: 'backend-2', label: 'local-paddle · ocr_windows'}],
     };
     return w.__mockCaptureSettings;
+}
+/** 截图设置视图：文字识别的选中项按「不在候选里就用第一家」落定（与 Go 侧 capability.Slot 同口径）。 */
+function mockCaptureSettingsView() {
+    const state = mockCaptureSettings();
+    const backends: any[] = state.ocrBackends || [];
+    const chosen = backends.find((item) => item.name === state.ocrChoice) || backends[0] || null;
+    return {...state, ocrChoice: chosen ? chosen.name : '', ocrBackend: chosen ? chosen.label : ''};
 }
 function mockHotkeyState() {
     const w = window as any;

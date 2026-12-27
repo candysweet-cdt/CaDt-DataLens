@@ -671,9 +671,9 @@ func NewApp() *App {
 		PinImage: a.pinCaptureImage,
 		PinShown: a.pinShown,
 		PinZoom:  a.zoomPin,
-		// 文字识别：引擎存结果，临时文件 / 按能力槽调后端 / 开结果窗 / 失败通知回到本壳。
+		// 文字识别：引擎存结果，临时文件 / 按能力槽调后端（设置里选的那家优先）/ 开结果窗 / 失败通知回到本壳。
 		OCR:       a.captureOCR,
-		OCRLabel:  a.captureOCRLabel,
+		OCRInfo:   a.captureOCRInfo,
 		OCRReady:  a.captureOCRReady,
 		OCRFailed: a.captureOCRFailed,
 		// 发给 AI / 应用内打开：选窗口、投事件、把窗口带到前面回到本壳（图在引擎的内存仓）。
@@ -759,6 +759,8 @@ func (a *App) startup(ctx context.Context) {
 	// 运行代码的临时副本 / 编译产物：启动时清一次过期的（7 天），失败不影响启动；
 	// 多窗口可能各跑一次，RemoveAll 幂等所以无害。
 	go func() { _, _ = a.CleanupRunTempStale() }()
+	// 文字识别的临时截图：上次异常退出残留的清一次（截图里可能有隐私）。
+	go cleanupOCRTempStale()
 	// 全局热键与显示器布局看护：与窗口模式无关，进程活着就工作。
 	a.registerGlobalHotkeys()
 	a.startScreenWatch()

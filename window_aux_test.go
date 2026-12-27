@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -17,8 +18,10 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"datalens/internal/appconfig"
+	"datalens/internal/capability"
 	"datalens/internal/hotkeys"
 	"datalens/internal/screencap"
+	"datalens/internal/toolconfig"
 	"datalens/internal/windowreg"
 )
 
@@ -172,6 +175,60 @@ func TestCaptureSettingsReadConfigAndUnifiedHotkey(t *testing.T) {
 	}
 	if captureSettings().Enabled {
 		t.Fatal("关掉开关后不应再启用截图热键")
+	}
+}
+
+// 设置页保存的截图设置（含「文字识别用哪家」）落进 capture 段并能读回；之后改热键不动它们。
+func TestSaveCaptureSettingsRoundTrip(t *testing.T) {
+	t.Setenv("AppData", t.TempDir())
+	if err := saveCaptureSettings(screencap.SaveOptions{SaveDir: `D:\shots`, CopyOnSave: true, OCRChoice: " backend-2 "}); err != nil {
+		t.Fatal(err)
+	}
+	got := captureSettings()
+	if got.SaveDir != `D:\shots` || !got.CopyOnSave || got.RememberSelection || got.OCRChoice != "backend-2" {
+		t.Fatalf("保存后应能读回（后端名已去空白、记住选区缺省关）：%+v", got)
+	}
+	if err := saveGlobalHotkeySettings(hotkeys.Settings{Enabled: true, Bindings: map[string]string{hotkeys.ActionCapture: "Ctrl+Shift+X"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := captureSettings(); got.OCRChoice != "backend-2" || got.SaveDir != `D:\shots` || got.Hotkey != "Ctrl+Shift+X" {
+		t.Fatalf("改热键不该动截图的其它设置：%+v", got)
+	}
+}
+
+// captureOCRInfo：候选与落定的后端来自外部工具的 ocr 槽（指名的那家不在槽里就落到第一家）；
+// 拿不到 MCP 管理器时总开关视为关——可读名为空（工具条不出「文字识别」），候选照列。
+func TestCaptureOCRInfoListsSlotBackends(t *testing.T) {
+	t.Setenv("AppData", t.TempDir())
+	cfg := toolconfig.Default()
+	// 后端指向的来源与工具得是勾选过的，否则配置归一时会被丢掉（与 external tools 页的校验同口径）。
+	cfg.Sources = map[string]toolconfig.Source{
+		"bridge": {Transport: "stdio", Command: "datalens", EnabledTools: []string{"ocr"}},
+		"local":  {Transport: "stdio", Command: "powershell", EnabledTools: []string{"ocr_windows"}},
+	}
+	cfg.Capabilities["ocr"] = toolconfig.CapabilitySlot{Backends: []toolconfig.Backend{
+		{Name: "backend-1", Source: "bridge", Tool: "ocr"}, {Name: "backend-2", Source: "local", Tool: "ocr_windows"}}}
+	a := NewApp()
+	a.capability = capability.New(capability.Deps{
+		Logf:      func(string, ...any) {},
+		ReadConfig: func() (toolconfig.Config, error) { return cfg, nil },
+		Tools:     func() ([]capability.Tool, error) { return nil, nil },
+		Call:      func(context.Context, string, json.RawMessage) (string, error) { return "", nil },
+	})
+	info := a.captureOCRInfo("backend-2")
+	if info.Choice != "backend-2" || len(info.Backends) != 2 || info.Backends[0].Label != "bridge/ocr" || info.Backends[1].Label != "local/ocr_windows" {
+		t.Fatalf("候选与选中项应来自 ocr 槽：%+v", info)
+	}
+	if info.Label != "" {
+		t.Fatalf("拿不到 MCP 管理器时总开关视为关，可读名应为空：%q", info.Label)
+	}
+	for _, prefer := range []string{"", "ghost", "  "} {
+		if got := a.captureOCRInfo(prefer); got.Choice != "backend-1" {
+			t.Fatalf("prefer=%q 应落到槽里的第一家：%+v", prefer, got)
+		}
+	}
+	if got := a.captureOCRInfo("backend-1"); len(got.Backends) != 2 || got.Backends[1].Name != "backend-2" {
+		t.Fatalf("候选顺序应与槽内一致：%+v", got)
 	}
 }
 
@@ -1192,5 +1249,97 @@ func TestCaptureDelaySeconds(t *testing.T) {
 		if got, err := captureDelaySeconds(bad); err == nil || got != 0 {
 			t.Errorf("captureDelaySeconds(%d) = %d, %v；应报错", bad, got, err)
 		}
+	}
+}
+
+// TestBubbleAnchorX 倒计时气泡挂在鼠标所在屏、离光标远的那条竖边（挂在正中会盖住用户正要截的菜单）：
+// 光标在该屏左半边就挂右边，否则挂左边；副屏原点为负时按它自己的坐标算，留白由调用方按缩放比给出。
+func TestBubbleAnchorX(t *testing.T) {
+	const inset = 74
+	main := screencap.Monitor{X: 0, Y: 0, Width: 2560, Height: 1440}
+	left := screencap.Monitor{X: -1920, Y: 100, Width: 1920, Height: 1080}
+	tests := []struct {
+		name    string
+		m       screencap.Monitor
+		cursorX int
+		want    int
+	}{
+		{"主屏左半边 → 挂右边", main, 600, 2560 - inset},
+		{"主屏右半边 → 挂左边", main, 2000, inset},
+		{"主屏正中 → 算右半边，挂左边", main, 1280, inset},
+		{"左边的副屏、光标在其左半边 → 挂该屏右边", left, -1500, -inset},
+		{"左边的副屏、光标在其右半边 → 挂该屏左边", left, -300, -1920 + inset},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := bubbleAnchorX(tt.m, tt.cursorX, inset); got != tt.want {
+				t.Fatalf("bubbleAnchorX = %d, want %d", got, tt.want)
+			}
+			// 落点始终在该屏内，且离光标至少半个屏。
+			if got := bubbleAnchorX(tt.m, tt.cursorX, inset); got < tt.m.X || got >= tt.m.X+tt.m.Width {
+				t.Fatalf("气泡横坐标 %d 落在屏 [%d, %d) 之外", got, tt.m.X, tt.m.X+tt.m.Width)
+			}
+		})
+	}
+}
+
+// TestCaptureDelayGeneration 延迟截图的登记按代数对号：被收掉或被新的延迟取代之后，旧气泡晚到的回调
+// 什么都不能动（不然会平白开一轮截图，或把新一代的登记清掉）；看门狗只收掉自己那一代还在等的东西。
+func TestCaptureDelayGeneration(t *testing.T) {
+	a := &App{}
+	if a.forgetCaptureDelay(1) {
+		t.Fatal("没有在等的延迟时，任何回调都不该对得上号")
+	}
+	if a.watchCaptureDelay(1); a.capture.delayGen.Load() != 0 {
+		t.Fatal("对不上号的看门狗不该动任何东西")
+	}
+
+	// startCaptureDelay 的骨架：起一代，登记兜底计时与看门狗（这里不弹真气泡）。
+	arm := func() int64 {
+		a.closeCaptureDelay()
+		gen := a.capture.delayGen.Add(1)
+		a.capture.delayMu.Lock()
+		a.capture.delayTimer = time.AfterFunc(time.Hour, func() {})
+		a.capture.delayWatch = time.AfterFunc(time.Hour, func() {})
+		a.capture.delayMu.Unlock()
+		return gen
+	}
+	pending := func() bool {
+		a.capture.delayMu.Lock()
+		defer a.capture.delayMu.Unlock()
+		return a.capture.delay != nil || a.capture.delayTimer != nil || a.capture.delayWatch != nil
+	}
+
+	first := arm()
+	second := arm()
+	if a.forgetCaptureDelay(first) {
+		t.Fatal("旧一代的回调不该再被认：它已被新的延迟取代")
+	}
+	if !pending() {
+		t.Fatal("旧回调不该把新一代的登记清掉")
+	}
+	if !a.forgetCaptureDelay(second) {
+		t.Fatal("当前这一代走完了，应当被忘掉")
+	}
+	if pending() {
+		t.Fatal("忘掉之后不该还有在等的东西")
+	}
+
+	// 看门狗：旧一代到点 → 不动；自己那一代到点 → 收掉，且不开截图。
+	gen := arm()
+	a.watchCaptureDelay(gen - 1)
+	if !pending() {
+		t.Fatal("旧一代的看门狗不该收掉新一代的登记")
+	}
+	a.watchCaptureDelay(gen)
+	if pending() {
+		t.Fatal("看门狗到点应把还在等的收掉")
+	}
+
+	// 被收掉（再触发一次截图 / 应用退出）之后：代数前进，晚到的回调对不上号。
+	gen = arm()
+	a.closeCaptureDelay()
+	if pending() || a.forgetCaptureDelay(gen) {
+		t.Fatal("closeCaptureDelay 之后不该再有在等的东西，旧回调也不该对得上号")
 	}
 }

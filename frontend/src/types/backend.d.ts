@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，617 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，623 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 383 / 含 unknown 234 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 385 / 含 unknown 238 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -77,6 +77,10 @@ export interface CaptureFinishResult {
     path: string;
     message: string;
 }
+export interface OCRBackend {
+    name: string;
+    label: string;
+}
 export interface CaptureSettingsView {
     supported: boolean;
     enabled: boolean;
@@ -88,6 +92,8 @@ export interface CaptureSettingsView {
     includeCursor: boolean;
     rememberSelection: boolean;
     ocrBackend: string;
+    ocrChoice: string;
+    ocrBackends: OCRBackend[];
 }
 export interface HotkeyView {
     enabled: boolean;
@@ -152,6 +158,12 @@ export interface Backend {
     AIMemoryWrite(dir: string, name: string, content: string): Promise<string>;
     /** @go AIModelCatalogCached() → (*Blob, error) // 待补: Blob */
     AIModelCatalogCached(): Promise<unknown>;
+    /** @go AIModelCatalogCachedV2(rawURL string) → (*BlobV2, error) // 待补: BlobV2 */
+    AIModelCatalogCachedV2(rawURL: string): Promise<unknown>;
+    /** @go AIModelCatalogCommitV2(ticket string) → (*BlobV2, error) // 待补: BlobV2 */
+    AIModelCatalogCommitV2(ticket: string): Promise<unknown>;
+    /** @go AIModelCatalogFetchV2(rawURL string) → (*TicketV2, error) // 待补: TicketV2 */
+    AIModelCatalogFetchV2(rawURL: string): Promise<unknown>;
     /** @go AIModelCatalogSync(rawURL string) → (*Blob, error) // 待补: Blob */
     AIModelCatalogSync(rawURL: string): Promise<unknown>;
     /** @go AIOAuthQuotaFetch(providerID string, accountID string, rawURL string) → (FetchResult) // 待补: FetchResult */
@@ -198,6 +210,7 @@ export interface Backend {
     AISessionLeaseStatus(id: string): Promise<unknown>;
     AISessionList(): Promise<string[]>;
     AISessionMarkPlanCleared(ids: string[]): Promise<number>;
+    AISessionObserve(id: string): Promise<void>;
     AISessionPath(id: string): Promise<string>;
     AISessionPlanClearedAt(id: string): Promise<number>;
     AISessionRead(id: string): Promise<string>;
@@ -224,6 +237,8 @@ export interface Backend {
     AISessionWriteMeta(id: string, data: string): Promise<void>;
     /** @go AISettingsClassifierStatus(ctx context.Context, generation string) → (SettingsClassifierStatus, error) // 待补: SettingsClassifierStatus */
     AISettingsClassifierStatus(generation: string): Promise<unknown>;
+    /** @go AISideReviewRead(ctx context.Context, id string, turn string, workspace string) → (turnreview.Review, error) // 待补: Review */
+    AISideReviewRead(id: string, turn: string, workspace: string): Promise<unknown>;
     AIStop(sessionId: string): Promise<void>;
     AIStopShellRun(id: string): Promise<void>;
     /** @go AITestConnection(cfg aitransport.Config) → (string, error) // 待补: Config */
@@ -266,6 +281,7 @@ export interface Backend {
     AppServiceStop(id: string): Promise<void>;
     /** @go AppServiceSync(ctx context.Context, specs []appservices.Spec) → (error) // 待补: Spec */
     AppServiceSync(specs: unknown[]): Promise<void>;
+    AppStartMarked(): Promise<boolean>;
     AppWindowActive(): Promise<boolean>;
     BridgeAck(id: string, status: string): Promise<void>;
     BridgeEnabled(): Promise<boolean>;
@@ -743,7 +759,7 @@ export interface Backend {
     SaveFileChecked(path: string, content: string, eol: string, hasBom: boolean, enc: string, expectMtime: string): Promise<unknown>;
     SaveFileDialog(defaultName: string): Promise<string>;
     SaveHttpCollection(payload: string): Promise<string>;
-    SaveScreenCaptureSettings(saveDir: string, copyOnSave: boolean, includeCursor: boolean, rememberSelection: boolean): Promise<CaptureSettingsView | null>;
+    SaveScreenCaptureSettings(saveDir: string, copyOnSave: boolean, includeCursor: boolean, rememberSelection: boolean, ocrChoice: string): Promise<CaptureSettingsView | null>;
     /** @go ScanReadingRoot(root string, opts ReadingScanOptions) → (*ReadingScan, error) // 待补: ReadingScanOptions, ReadingScan */
     ScanReadingRoot(root: string, opts: unknown): Promise<unknown>;
     ScreenCaptureClaim(): Promise<string>;

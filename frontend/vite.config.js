@@ -87,6 +87,26 @@ function settingsStandaloneEntry() {
     };
 }
 
+// 设置页仍在正文就绪后异步装配，但解析 head 时即可并行加载主模块及其静态依赖。
+// 仅预取启动需要的模块，不递归进入 AI 等懒加载分支。
+function preloadSettingsEntry() {
+    return {
+        name: 'cadt-preload-settings',
+        apply: 'build',
+        transformIndexHtml(html, ctx) {
+            if (ctx.path !== '/settings.html' || !ctx.bundle) return html;
+            const main = Object.values(ctx.bundle).find(chunk =>
+                chunk.type === 'chunk' && Object.keys(chunk.modules).some(id => id.replaceAll('\\', '/').endsWith('/src/main.ts')));
+            if (!main) return html;
+            const files = new Set([main.fileName, ...main.imports]);
+            return [...files].filter(file => ctx.bundle[file]?.type === 'chunk').map(file => ({
+                tag: 'link', injectTo: 'head-prepend',
+                attrs: {rel: 'modulepreload', crossorigin: '', href: '/' + file},
+            }));
+        },
+    };
+}
+
 function injectBuiltInThemes() {
     return {
         name: 'cadt-built-in-themes',
@@ -123,7 +143,7 @@ function dropLegacyKatexFonts() {
 }
 
 export default defineConfig({
-    plugins: [guardWindowEntries(windowEntries), settingsEntry(), settingsStandaloneEntry(), injectBuiltInThemes(), dropLegacyKatexFonts()],
+    plugins: [guardWindowEntries(windowEntries), settingsEntry(), settingsStandaloneEntry(), preloadSettingsEntry(), injectBuiltInThemes(), dropLegacyKatexFonts()],
     build: {
         rollupOptions: {
             input: {

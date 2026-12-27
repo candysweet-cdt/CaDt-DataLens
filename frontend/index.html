@@ -426,6 +426,13 @@
                             </div>
                             <div class="set-row">
                                 <div class="set-main">
+                                    <div class="set-title">使用独立设置窗口</div>
+                                    <div class="set-desc" id="settings-window-mode-desc">当前：主窗口内置弹窗打开设置（过渡默认）。切换后下次打开设置生效。</div>
+                                </div>
+                                <div class="set-control" id="settings-window-mode-control"></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main">
                                     <div class="set-title">外部单文件打开方式</div>
                                     <div class="set-desc">从资源管理器或命令行打开单个文件时使用。目录和多文件仍用完整界面。</div>
                                 </div>
@@ -844,23 +851,33 @@
                             </div>
                         </div>
                         <div id="ai-model-list" class="ai-model-list"></div>
-                        <!-- 零散的单项设置（辅助任务模型 / 额度胶囊）合成一张卡的两行：
-                             各自单开一张卡会变成「标题 + 一整张卡只装一行」的重复层级，视觉上碎且占高度 -->
+                        <!-- 辅助任务模型：独立分组；统一模型 / 按任务逐个配置两种形态经 hidden 类切换 -->
+                        <div class="set-group-title">辅助任务模型</div>
                         <div class="set-card">
                             <div class="set-row">
                                 <div class="set-main">
-                                    <div class="set-title">辅助任务模型<button type="button" class="info-tip" data-tip="如果选中的模型失效，将默认回退到默认模型" aria-label="辅助任务模型说明"></button></div>
-                                    <div class="set-desc">用于增强提示词、生成标题、会话摘要、记忆筛选等辅助任务，不影响主对话所用的模型</div>
+                                    <div class="set-title">逐个配置<button type="button" class="info-tip" data-tip="如果选中的模型失效，将默认回退到默认模型" aria-label="辅助任务模型说明"></button></div>
+                                    <div class="set-desc">关闭时所有辅助任务共用一个模型；打开后可分别为每项辅助任务指定模型，不影响主对话所用模型</div>
                                 </div>
+                                <div class="set-control" id="ai-opt-helper-per-task-host"></div>
+                            </div>
+                            <div class="set-row" id="ai-helper-unified-row">
+                                <div class="set-main"><div class="set-title">统一模型</div><div class="set-desc">用于生成标题、会话摘要、输入建议等全部辅助任务</div></div>
                                 <div class="set-control">
                                     <select id="ai-opt-helper-model" data-app-select data-pop-width="1.5" class="opt-select"></select>
                                 </div>
                             </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">显示额度胶囊</div><div class="set-desc">在输入框底部状态栏显示当前账号的额度；需先在上方的账号卡里启用用量查询（每个账号各自配置）</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-show-quota-pill"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
+                            <div class="set-row hidden" id="ai-helper-row-title">
+                                <div class="set-main"><div class="set-title">生成标题</div><div class="set-desc">自动命名会话、随对话更新标题</div></div>
+                                <div class="set-control" id="ai-opt-helper-model-title-host"></div>
+                            </div>
+                            <div class="set-row hidden" id="ai-helper-row-summary">
+                                <div class="set-main"><div class="set-title">会话摘要</div><div class="set-desc">上下文自动压缩与手动压缩时的摘要生成</div></div>
+                                <div class="set-control" id="ai-opt-helper-model-summary-host"></div>
+                            </div>
+                            <div class="set-row hidden" id="ai-helper-row-suggest">
+                                <div class="set-main"><div class="set-title">输入建议</div><div class="set-desc">预测下一句与输入提示，不影响主对话所用模型</div></div>
+                                <div class="set-control" id="ai-opt-helper-model-suggest-host"></div>
                             </div>
                         </div>
                         <div class="set-group-title">模型配置表</div>
@@ -927,6 +944,12 @@
                                 <div class="set-main"><div class="set-title">显示 Token 用量</div><div class="set-desc">对话级指标：本轮消耗的 token</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="ai-opt-show-usage"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">显示额度胶囊</div><div class="set-desc">在输入框底部状态栏显示当前账号的额度；需先在「模型」页账号卡里启用用量查询（每个账号各自配置）</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-show-quota-pill"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
                             </div>
                             <div class="set-row">
@@ -1964,7 +1987,7 @@
                                 </div>
                             </div>
                             <div class="set-row-top">
-                                <div class="set-desc">命令按工作区各自生效，工作目录为该工作区根，继承 设置 → 环境变量；列表顺序即执行顺序。9 个生命周期时机：打开/关闭工作区、会话开始、提交输入、工具前/后/失败、权限请求、停止。新建与编辑走独立弹窗，本页只列摘要。</div>
+                                <div class="set-desc">「软件启动」钩子全局生效（不绑定工作区、无工作目录、每次启动跑一次，多工作区窗口也生效）；其余事件按工作区各自生效，工作目录为该工作区根；均继承 设置 → 环境变量。列表顺序即执行顺序。10 个生命周期时机：软件启动、打开/关闭工作区、会话开始、提交输入、工具前/后/失败、权限请求、停止。新建与编辑走独立弹窗，本页只列摘要。</div>
                             </div>
                             <div class="set-row-top">
                                 <div id="lifecycle-list" class="lifecycle-list"></div>
@@ -2223,238 +2246,237 @@
         <!-- 独立编辑器对话框：模型条目 / 环境变量（带各自的遮罩，可叠在设置之上） -->
         <div id="dlg-model-editor-mask" class="ai-model-editor-mask hidden"></div>
         <div id="dlg-model-editor" class="dialog ai-model-editor hidden" role="dialog" aria-modal="true" aria-labelledby="dlg-model-title" aria-label="模型账号配置">
-            <div class="dialog-head">
-                <span class="dialog-title" id="dlg-model-title">新建模型账号</span>
+            <div class="dialog-head me-dialog-head">
+                <div class="me-head-left">
+                    <span class="dialog-title" id="dlg-model-title">新建模型账号</span>
+                    <div id="ai-model-view-seg-host" class="me-view-seg-host"></div>
+                </div>
                 <button type="button" id="ai-model-editor-close" class="ai-icon-btn" data-tip="关闭" aria-label="关闭">
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
                 </button>
             </div>
             <div class="dialog-body ai-model-editor-body">
-                <section class="mcfg-card">
-                    <header class="mcfg-card-head">
-                        <span class="mcfg-card-title">账号</span>
-                        <span class="mcfg-card-desc">账号级设置，该账号下的模型共用</span>
-                    </header>
-                    <div class="mcfg-row">
-                        <label class="mcfg-label" for="ai-opt-name">账号名称</label>
-                        <div class="mcfg-control">
-                            <input id="ai-opt-name" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="例如 DeepSeek 官方">
+                <div id="me-account-view" class="me-view me-account-view" hidden>
+                    <aside class="me-al-pane">
+                        <div class="me-pane-head">
+                            <span class="me-pane-title">供应商列表</span>
+                            <span class="me-count-pill" id="ai-opt-account-count">0</span>
                         </div>
-                    </div>
-                    <div class="mcfg-row">
-                        <label class="mcfg-label" for="ai-opt-provider">接口协议</label>
-                        <div class="mcfg-control">
-                            <select id="ai-opt-provider" data-app-select class="mcfg-select" aria-label="接口协议">
+                        <div id="ai-account-search-host" class="me-search-slot"></div>
+                        <div id="ai-opt-supplier-list" class="me-list me-supplier-list"></div>
+                        <div class="me-al-foot">
+                            <div id="ai-account-new-host"></div>
+                        </div>
+                    </aside>
+                    <section class="me-detail-pane">
+                        <div class="me-sec-head">
+                            <span class="me-sec-title">账号与连接</span>
+                            <span class="me-sec-desc">该供应商下的模型共用以下参数</span>
+                            <span class="me-flex-spacer"></span>
+                            <div id="ai-goto-models-host"></div>
+                        </div>
+                        <div id="ai-opt-account-fields" class="me-scroll-fields">
+                            <div class="me-field">
+                                <div class="me-f-label"><label class="mcfg-label" for="ai-opt-name">账号名称</label></div>
+                                <input id="ai-opt-name" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="例如 DeepSeek 官方">
+                            </div>
+                            <div class="me-field">
+                                <div class="me-f-label"><label class="mcfg-label" for="ai-opt-provider">接口协议</label><span class="me-f-hint">决定请求路径与鉴权头的写法</span></div>
+                                <select id="ai-opt-provider" data-app-select class="mcfg-select" aria-label="接口协议">
                                 <option value="openai">Chat Completions（/chat/completions）</option>
                                 <option value="anthropic">Anthropic Messages（/v1/messages）</option>
                                 <option value="responses">Responses（/responses）</option>
                             </select>
-                            <p class="mcfg-hint">决定请求路径与鉴权头的写法。</p>
-                        </div>
-                    </div>
-                    <div class="mcfg-row">
-                        <label class="mcfg-label" for="ai-opt-temp">温度</label>
-                        <div class="mcfg-control">
-                            <div class="mcfg-line">
-                                <input type="range" id="ai-opt-temp" class="mcfg-range" min="0" max="2" step="0.1" value="0.7">
-                                <span id="ai-opt-temp-val" class="mcfg-value">0.7</span>
                             </div>
-                            <p class="mcfg-hint">越低越稳定、越高越发散；开启扩展思考时该值不生效。</p>
-                        </div>
-                    </div>
-                </section>
-
-                <section class="mcfg-card">
-                    <header class="mcfg-card-head">
-                        <span class="mcfg-card-title">连接</span>
-                        <span class="mcfg-card-desc">服务商地址与密钥</span>
-                    </header>
-                    <div class="mcfg-row">
-                        <label class="mcfg-label" for="ai-opt-baseurl">请求地址<button type="button" id="ai-opt-baseurl-tip" class="info-tip" data-tip="填写兼容 OpenAI Chat Completions 的服务端点地址，不要以斜杠结尾" aria-label="请求地址说明"></button></label>
-                        <div class="mcfg-control">
-                            <input id="ai-opt-baseurl" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="https://api.example.com/v1">
-                        </div>
-                    </div>
-                    <div class="mcfg-row">
-                        <span class="mcfg-label">完整 URL<button type="button" id="ai-opt-fullurl-tip" class="info-tip" data-tip="端点路径不标准的网关才需要：打开后地址填完整请求地址，原样使用、不再拼接路径" aria-label="完整 URL 说明"></button></span>
-                        <div class="mcfg-control">
-                            <label class="set-switch"><input type="checkbox" id="ai-opt-fullurl"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                        </div>
-                    </div>
-                    <div class="mcfg-row">
-                        <label class="mcfg-label" for="ai-opt-apikey">API Key</label>
-                        <div class="mcfg-control">
-                            <div class="mcfg-field">
-                                <input id="ai-opt-apikey" class="mcfg-input" type="password" spellcheck="false" autocomplete="off" placeholder="请输入 API Key">
-                                <button type="button" id="ai-opt-key-toggle" class="mcfg-inline-btn" data-tip="显示密钥" aria-label="显示密钥" aria-pressed="false">
+                            <div class="me-field">
+                                <div class="me-f-label me-f-label-spread">
+                                    <span class="me-label-inline"><label class="mcfg-label" for="ai-opt-baseurl">请求地址</label><button type="button" id="ai-opt-baseurl-tip" class="info-tip" data-tip="填写兼容 OpenAI Chat Completions 的服务端点地址，不要以斜杠结尾" aria-label="请求地址说明"></button></span>
+                                    <span class="me-inline-check"><span class="me-muted-text">完整 URL</span><button type="button" id="ai-opt-fullurl-tip" class="info-tip" data-tip="端点路径不标准的网关才需要：打开后地址填完整请求地址，原样使用、不再拼接路径" aria-label="完整 URL 说明"></button><label class="set-switch me-switch"><input type="checkbox" id="ai-opt-fullurl"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></span>
+                                </div>
+                                <input id="ai-opt-baseurl" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="https://api.example.com/v1">
+                            </div>
+                            <div class="me-field">
+                                <div class="me-f-label me-f-label-spread">
+                                    <span class="me-label-inline"><label class="mcfg-label" for="ai-opt-apikey">API Key</label></span>
+                                    <span class="me-f-hint">清空输入框并保存即为删除密钥</span>
+                                </div>
+                                <div class="me-key-box">
+                                    <input id="ai-opt-apikey" class="mcfg-input" type="password" spellcheck="false" autocomplete="off" placeholder="请输入 API Key">
+                                    <div class="me-key-tools">
+                                        <div id="ai-key-copy-host"></div>
+                                        <button type="button" id="ai-opt-key-toggle" class="mcfg-inline-btn" data-tip="显示密钥" aria-label="显示密钥" aria-pressed="false">
                                     <svg class="mcfg-eye-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 8S4.2 3.9 8 3.9 14.4 8 14.4 8 11.8 12.1 8 12.1 1.6 8 1.6 8Z" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="8" r="1.9" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
                                     <svg class="mcfg-eye-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 8S4.2 3.9 8 3.9 14.4 8 14.4 8 11.8 12.1 8 12.1 1.6 8 1.6 8Z" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="8" r="1.9" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2.9 2.9 13.1 13.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
                                 </button>
+                                    </div>
+                                </div>
                             </div>
-                        </div>
-                    </div>
-                    <div class="mcfg-row">
-                        <span class="mcfg-label">连通性</span>
-                        <div class="mcfg-control">
-                            <button type="button" id="ai-opt-test" class="dlg-btn">测试连接</button>
-                            <span id="ai-opt-status" class="ai-settings-status">未测试</span>
-                        </div>
-                    </div>
-                    <details class="mcfg-details">
-                        <summary>代理与自定义请求头</summary>
-                        <div class="mcfg-row">
-                            <label class="mcfg-label" for="ai-opt-proxy">代理</label>
-                            <div class="mcfg-control">
-                                <select id="ai-opt-proxy" data-app-select class="mcfg-select" aria-label="代理">
+                            <div class="me-test-row">
+                                <button type="button" id="ai-opt-test" class="dlg-btn">测试连接</button>
+                                <div id="ai-opt-models-acct-host"></div>
+                                <span id="ai-opt-status" class="ai-settings-status">未测试</span>
+                            </div>
+                            <div class="me-field" id="ai-opt-temp-field">
+                                <div class="me-f-label me-f-label-spread">
+                                    <span class="me-label-inline"><label class="mcfg-label" for="ai-opt-temp">温度</label><span class="me-na-tag" id="ai-opt-temp-na" hidden>思考开启时不生效</span></span>
+                                    <span id="ai-opt-temp-val" class="mcfg-value">0.7</span>
+                                </div>
+                                <input type="range" id="ai-opt-temp" class="mcfg-range" min="0" max="2" step="0.1" value="0.7">
+                            </div>
+                            <details class="mcfg-details me-adv" id="ai-opt-adv-details">
+                                <summary><span class="me-adv-title">高级连接设置</span><span class="me-adv-sub">代理 · 请求头 · 请求体</span><span class="me-adv-badge" id="ai-opt-adv-badge" hidden></span></summary>
+                                <div class="me-adv-body">
+                                    <div class="me-grid-2">
+                                        <div class="me-field">
+                                            <div class="me-f-label"><label class="mcfg-label" for="ai-opt-proxy">代理</label></div>
+                                            <select id="ai-opt-proxy" data-app-select class="mcfg-select" aria-label="代理">
                                     <option value="system">跟随系统</option>
                                     <option value="direct">直连</option>
                                     <option value="custom">自定义</option>
                                 </select>
-                            </div>
+                                        </div>
+                                        <div class="me-field">
+                                            <div class="me-f-label"><label class="mcfg-label" for="ai-opt-proxy-url">代理地址</label></div>
+                                            <input id="ai-opt-proxy-url" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7890">
+                                        </div>
+                                    </div>
+                                    <div class="me-field">
+                                        <div class="me-f-label"><label class="mcfg-label" for="ai-opt-headers">自定义请求头</label><span class="me-f-hint">最多 8 条</span></div>
+                                        <textarea id="ai-opt-headers" class="mcfg-input mcfg-textarea" rows="3" spellcheck="false" placeholder="每行一条：Header-Name=value"></textarea>
+                                        <p class="mcfg-hint me-hint">每行一条 Header-Name=value；内容不写入日志。</p>
+                                    </div>
+                                    <div class="me-field">
+                                        <div class="me-f-label"><label class="mcfg-label" for="ai-opt-extrabody">请求体覆盖</label><button type="button" id="ai-opt-extrabody-tip" class="info-tip" data-tip="填 JSON 对象，每轮合并进请求体（顶层字段覆盖默认值）。留空不覆盖。" aria-label="请求体覆盖说明"></button></div>
+                                        <textarea id="ai-opt-extrabody" class="mcfg-input mcfg-textarea" rows="3" spellcheck="false" placeholder='{&#10;  "temperature": 0.2&#10;}'></textarea>
+                                        <p class="mcfg-hint me-hint">JSON 对象；顶层字段覆盖默认请求体，最多 32 个键。</p>
+                                    </div>
+                                </div>
+                            </details>
                         </div>
-                        <div class="mcfg-row">
-                            <label class="mcfg-label" for="ai-opt-proxy-url">代理地址</label>
-                            <div class="mcfg-control">
-                                <input id="ai-opt-proxy-url" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7890">
-                            </div>
-                        </div>
-                        <div class="mcfg-row">
-                            <label class="mcfg-label" for="ai-opt-headers">自定义请求头</label>
-                            <div class="mcfg-control">
-                                <textarea id="ai-opt-headers" class="mcfg-input mcfg-textarea" rows="3" spellcheck="false" placeholder="每行一条：Header-Name=value"></textarea>
-                                <p class="mcfg-hint">支持 http / https / socks5 代理；请求头最多 8 条，内容不写入日志。</p>
-                            </div>
-                        </div>
-                        <div class="mcfg-row">
-                            <label class="mcfg-label" for="ai-opt-extrabody">请求体覆盖<button type="button" id="ai-opt-extrabody-tip" class="info-tip" data-tip="填 JSON 对象，每轮合并进请求体（顶层字段覆盖默认值）。留空不覆盖。" aria-label="请求体覆盖说明"></button></label>
-                            <div class="mcfg-control">
-                                <textarea id="ai-opt-extrabody" class="mcfg-input mcfg-textarea" rows="3" spellcheck="false" placeholder='{&#10;  "temperature": 0.2&#10;}'></textarea>
-                                <p class="mcfg-hint">JSON 对象；顶层字段覆盖默认请求体，最多 32 个键。</p>
-                            </div>
-                        </div>
-                    </details>
-                </section>
+                    </section>
+                </div>
 
-                <section class="mcfg-card" id="ai-opt-model-card">
-                    <header class="mcfg-card-head">
-                        <span class="mcfg-card-title">模型</span>
-                        <span class="mcfg-card-count" id="ai-opt-model-count">1</span>
-                        <span class="mcfg-card-desc">窗口与能力按模型单独生效</span>
-                        <button type="button" id="ai-opt-models" class="dlg-btn mcfg-card-action" data-tip="从服务商的 /models 接口拉取可选模型" aria-label="从服务商的 /models 接口拉取可选模型">拉取模型列表</button>
-                    </header>
-                    <div class="mcfg-model-strip">
-                        <div id="ai-opt-entries" class="ai-entries-strip"></div>
-                        <button type="button" id="ai-opt-entry-add" class="mcfg-add-btn" data-tip="在当前账号下新增一个模型" aria-label="在当前账号下新增一个模型">
+                <div id="me-models-view" class="me-view me-models-view">
+                    <aside class="me-ml-pane">
+                        <div class="me-pane-head">
+                            <span class="me-pane-title">模型列表</span>
+                            <span class="me-count-pill" id="ai-opt-model-count">0</span>
+                        </div>
+                        <div class="me-ml-toolbar" id="ai-opt-models-toolbar">
+                            <button type="button" id="ai-opt-models" class="dlg-btn mcfg-card-action" data-tip="从服务商的 /models 接口拉取可选模型" aria-label="从服务商的 /models 接口拉取可选模型">拉取模型列表</button>
+                            <button type="button" id="ai-opt-entry-add" class="mcfg-add-btn" data-tip="在当前账号下新增一个模型" aria-label="在当前账号下新增一个模型">
                             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
                             新增模型
                         </button>
-                        <div class="mcfg-catalog-note hidden" id="ai-opt-catalog-note">
+                        </div>
+                        <div class="me-group-pill" id="ai-opt-group-toolbar-note" hidden>清单由分组统一维护 · 只读</div>
+                        <div id="ai-model-search-host" class="me-search-slot"></div>
+                        <div id="ai-opt-entries" class="me-list me-model-list"></div>
+                    </aside>
+                    <section class="me-detail-pane me-model-detail">
+                        <div class="me-group-banner" id="ai-opt-group-note" hidden>模型清单由账号分组 <strong id="ai-opt-group-name">账号分组</strong> 统一维护，此处为只读预览；点击左侧模型可查看各自参数。</div>
+                        <div class="me-sec-head">
+                            <span class="me-sec-title">模型参数</span>
+                            <span class="me-def-badge" id="ai-opt-detail-default-tag" hidden>默认</span>
+                            <span class="me-sec-desc" id="ai-opt-detail-sub">窗口与能力按模型单独生效</span>
+                            <span class="me-flex-spacer"></span>
+                            <div id="ai-opt-detail-actions-host"></div>
+                        </div>
+                        <fieldset class="me-fields-fs" id="ai-opt-model-fields-fs">
+                        <div id="ai-opt-model-card" class="me-model-inner">
+                            <div class="me-field">
+                                <div class="me-f-label me-f-label-spread"><label class="mcfg-label" for="ai-opt-model">模型 ID</label></div>
+                                <input id="ai-opt-model" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="例如 qwen3.8-max">
+                                <div class="mcfg-catalog-note hidden" id="ai-opt-catalog-note">
                             <span class="mcfg-catalog-text" id="ai-opt-catalog-text">—</span>
                             <button type="button" id="ai-opt-catalog-fill" class="mcfg-link-btn">按配置表填充</button>
                         </div>
-                    </div>
-                    <div class="mcfg-row">
-                        <label class="mcfg-label" for="ai-opt-model">模型 ID</label>
-                        <div class="mcfg-control">
-                            <input id="ai-opt-model" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="例如 qwen3.8-max">
-                            <p class="mcfg-hint">填服务商文档里对外的模型名，请求时原样作为 model 参数发送。</p>
-                        </div>
-                    </div>
-                    <div class="mcfg-row">
-                        <label class="mcfg-label" for="ai-opt-context">上下文窗口</label>
-                        <div class="mcfg-control">
-                            <div class="mcfg-line">
-                                <input id="ai-opt-context" class="mcfg-input mcfg-input-sm" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="如 256K">
-                                <span class="mcfg-note" id="ai-opt-context-human">—</span>
                             </div>
-                            <p class="mcfg-hint">单次对话可容纳的总 token 数，支持 K / M 单位。</p>
-                        </div>
-                    </div>
-                    <div class="mcfg-row">
-                        <label class="mcfg-label" for="ai-opt-maxtokens">最大输出</label>
-                        <div class="mcfg-control">
-                            <div class="mcfg-line">
-                                <input id="ai-opt-maxtokens" class="mcfg-input mcfg-input-sm" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="如 8K">
-                                <span class="mcfg-note" id="ai-opt-maxtokens-human">—</span>
+                            <div class="me-grid-3">
+                                <div class="me-field">
+                                    <div class="me-f-label"><label class="mcfg-label" for="ai-opt-context">上下文窗口</label></div>
+                                    <input id="ai-opt-context" class="mcfg-input mcfg-input-sm" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="如 256K">
+                                    <div class="me-exact-line"><span class="me-exact-note" id="ai-opt-context-human">—</span></div>
+                                </div>
+                                <div class="me-field">
+                                    <div class="me-f-label"><label class="mcfg-label" for="ai-opt-maxtokens">最大输出</label></div>
+                                    <input id="ai-opt-maxtokens" class="mcfg-input mcfg-input-sm" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="如 8K">
+                                    <div class="me-exact-line"><span class="me-exact-note" id="ai-opt-maxtokens-human">—</span></div>
+                                </div>
+                                <div class="me-field">
+                                    <div class="me-f-label"><label class="mcfg-label" for="ai-opt-rpm">频率上限</label></div>
+                                    <input id="ai-opt-rpm" class="mcfg-input mcfg-input-sm" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="不限">
+                                    <div class="me-exact-line"><span class="me-exact-note">次 / 分钟（留空不限）</span></div>
+                                </div>
                             </div>
-                            <p class="mcfg-hint">单次回复的 token 上限，超出会被服务端截断。</p>
-                        </div>
-                    </div>
-                    <div class="mcfg-row">
-                        <label class="mcfg-label" for="ai-opt-rpm">频率上限</label>
-                        <div class="mcfg-control">
-                            <div class="mcfg-line">
-                                <input id="ai-opt-rpm" class="mcfg-input mcfg-input-sm" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="不限">
-                                <span class="mcfg-note">次 / 分钟</span>
-                            </div>
-                            <p class="mcfg-hint">留空 = 不限。</p>
-                        </div>
-                    </div>
-                    <div class="mcfg-row">
-                        <span class="mcfg-label">输入能力</span>
-                        <div class="mcfg-control">
-                            <div class="mcfg-chips" id="ai-opt-modalities">
+                            <div class="me-field">
+                                <div class="me-f-label"><span class="mcfg-label">输入能力</span></div>
+                                <div class="mcfg-chips me-mod-chips" id="ai-opt-modalities">
                                 <label class="mcfg-chip"><input type="checkbox" data-modality="text"><span class="mcfg-chip-dot"></span>文本</label>
                                 <label class="mcfg-chip"><input type="checkbox" data-modality="image"><span class="mcfg-chip-dot"></span>图像</label>
                                 <label class="mcfg-chip"><input type="checkbox" data-modality="video"><span class="mcfg-chip-dot"></span>视频</label>
                                 <label class="mcfg-chip mcfg-chip-soon" data-tip="暂不能随对话发送，勾选仅记录模型能力" aria-label="暂不能随对话发送，勾选仅记录模型能力"><input type="checkbox" data-modality="audio"><span class="mcfg-chip-dot"></span>音频<span class="mcfg-chip-tag">待支持</span></label>
                             </div>
-                        </div>
-                    </div>
-                    <div id="ai-opt-reasoning-mode-group" class="mcfg-row hidden">
-                        <label class="mcfg-label" for="ai-opt-reasoning-mode">推理模式</label>
-                        <div class="mcfg-control">
-                            <div id="ai-opt-reasoning-mode-host"></div>
-                            <p class="mcfg-hint">决定推理强度如何映射成请求参数；选「自定义 JSON」可直接填写档位映射。</p>
-                        </div>
-                    </div>
-                    <div id="ai-opt-reasoning-group" class="mcfg-row hidden">
-                        <label class="mcfg-label" for="ai-opt-reasoning">推理强度</label>
-                        <div class="mcfg-control">
-                            <select id="ai-opt-reasoning" data-app-select class="mcfg-select" aria-label="推理强度">
+                            </div>
+                            <div id="ai-opt-reasoning-group" class="me-field hidden">
+                                <div class="me-f-label me-f-label-spread">
+                                    <label class="mcfg-label" for="ai-opt-reasoning">推理强度</label>
+                                    <span id="ai-opt-effort-meta" class="me-exact-note"></span>
+                                </div>
+                                <div id="ai-opt-effort-seg-host"></div>
+                                <div id="ai-opt-reasoning-select-wrap" class="me-select-wrap">
+                                    <select id="ai-opt-reasoning" data-app-select class="mcfg-select" aria-label="推理强度">
                                 <option value="">自动（跟随模型默认）</option>
                                 <option value="low">低</option>
                                 <option value="medium">中</option>
                                 <option value="high">高</option>
                             </select>
-                            <p class="mcfg-hint">越高越愿意先推理再回答，简单任务保持「自动」即可。</p>
-                        </div>
-                    </div>
-                    <div id="ai-opt-reasoning-custom-group" class="mcfg-row hidden">
-                        <label class="mcfg-label" for="ai-opt-reasoning-custom">自定义映射</label>
-                        <div class="mcfg-control">
-                            <div id="ai-opt-reasoning-custom-host"></div>
-                            <p class="mcfg-hint" id="ai-opt-reasoning-custom-hint">JSON 需含 levels 数组，每档给出 id / label / body；body 会合并进请求体。</p>
-                        </div>
-                    </div>
-                    <div id="ai-opt-thinking-group" class="mcfg-row hidden">
-                        <span class="mcfg-label" id="ai-opt-thinking-label">扩展思考</span>
-                        <div class="mcfg-control">
-                            <div class="mcfg-line">
-                                <label class="set-switch"><input type="checkbox" id="ai-opt-thinking"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                <span class="mcfg-note" id="ai-opt-budget-note">思考预算</span>
-                                <input id="ai-opt-budget" class="mcfg-input mcfg-input-sm" type="number" min="1024" max="393215" step="256">
-                                <span class="mcfg-unit" id="ai-opt-budget-unit">tokens</span>
+                                </div>
+                                <p class="mcfg-hint me-hint">越高越愿意先推理再回答，简单任务保持「自动」即可。</p>
                             </div>
-                            <p class="mcfg-hint" id="ai-opt-thinking-hint">仅 Anthropic 原生可用；开启后请求省略 temperature，预算须小于最大输出，调整时会自动修正。</p>
+                            <div class="me-mode-grid" id="ai-opt-mode-note-grid">
+                                <div id="ai-opt-reasoning-mode-group" class="me-mode-cell hidden">
+                                    <div class="me-f-label"><label class="mcfg-label" for="ai-opt-reasoning-mode">推理模式</label></div>
+                                    <div id="ai-opt-reasoning-mode-host"></div>
+                                </div>
+                                <div class="me-note-cell" id="ai-opt-note-cell">
+                                    <div class="me-f-label"><label class="mcfg-label" for="ai-opt-note">备注</label></div>
+                                    <input id="ai-opt-note" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="仅自己可见，会显示在模型选择器里">
+                                </div>
+                            </div>
+                            <div id="ai-opt-reasoning-custom-group" class="me-field hidden">
+                                <div class="me-f-label"><label class="mcfg-label" for="ai-opt-reasoning-custom">自定义映射</label></div>
+                                <div id="ai-opt-reasoning-custom-host"></div>
+                                <p class="mcfg-hint me-hint" id="ai-opt-reasoning-custom-hint">JSON 需含 levels 数组，每档给出 id / label / body；body 会合并进请求体。</p>
+                            </div>
+                            <div id="ai-opt-thinking-group" class="me-field hidden">
+                                <div class="me-f-label"><span class="mcfg-label" id="ai-opt-thinking-label">扩展思考</span></div>
+                                <div class="me-thinking-box">
+                                    <div class="me-thinking-line">
+                                        <label class="set-switch me-switch"><input type="checkbox" id="ai-opt-thinking"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                        <span class="me-muted-text">启用</span>
+                                        <span class="mcfg-note" id="ai-opt-budget-note">思考预算</span>
+                                        <input id="ai-opt-budget" class="mcfg-input mcfg-input-sm" type="number" min="1024" max="393215" step="256">
+                                        <span class="mcfg-unit" id="ai-opt-budget-unit">tokens</span>
+                                    </div>
+                                    <p class="mcfg-hint me-hint" id="ai-opt-thinking-hint">仅 Anthropic 原生可用；开启后请求省略 temperature，预算须小于最大输出，调整时会自动修正。</p>
+                                </div>
+                            </div>
                         </div>
-                    </div>
-                    <div class="mcfg-row">
-                        <label class="mcfg-label" for="ai-opt-note">备注</label>
-                        <div class="mcfg-control">
-                            <input id="ai-opt-note" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="仅自己可见，会显示在模型选择器里">
-                        </div>
-                    </div>
-                </section>
+                        </fieldset>
+                    </section>
+                </div>
 
-                <div class="mcfg-foot" id="ai-opt-dir">应用数据目录：—</div>
+                <div class="mcfg-foot me-hidden-dir" id="ai-opt-dir" hidden>应用数据目录：—</div>
             </div>
-            <div class="dialog-footer">
+            <div class="dialog-footer me-dialog-footer">
+                <div id="ai-dir-open-host"></div>
+                <span class="me-foot-spacer"></span>
                 <button type="button" id="ai-model-editor-cancel" class="dlg-btn">取消</button>
                 <button type="button" id="ai-model-editor-save" class="dlg-btn primary">保存</button>
             </div>
         </div>
-        <div id="dlg-env-editor-mask" class="ai-model-editor-mask hidden"></div>
+<div id="dlg-env-editor-mask" class="ai-model-editor-mask hidden"></div>
         <div id="dlg-env-editor" class="dialog ai-model-editor hidden" role="dialog" aria-label="环境变量">
             <div class="dialog-head">
                 <span class="dialog-title" id="dlg-env-title">新增变量</span>
@@ -2887,6 +2909,8 @@
                     </div>
                 </div>
                 <div id="ai-session-list" class="ai-session-list"></div>
+                <!-- 聊天段快捷创建入口：与「会话」段的 #ai-session-actions 对称，按钮由公共 Button 工厂动态创建 -->
+                <div id="ai-chat-actions" class="ai-session-actions hidden"></div>
                 <div id="ai-chat-lists" class="ai-chat-lists hidden">
                     <!-- 聊天段模块一：聊天（由 ai-session-list.ts 渲染分区） -->
                     <div id="ai-chat-section-host"></div>
@@ -3101,7 +3125,11 @@
                         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 4.4c0-.6.5-1.1 1.1-1.1h2.9l1.5 1.7h4.9c.6 0 1.1.5 1.1 1.1v5.9c0 .6-.5 1.1-1.1 1.1H3.3c-.6 0-1.1-.5-1.1-1.1V4.4z"/></svg>
                         <span>隔离</span>
                     </button>
-                    <span id="ai-hint" class="ai-hint"></span>
+                    <span class="ai-session-context">
+                        <span id="ai-scope-notice" hidden></span>
+                        <span id="ai-visual-notice" hidden></span>
+                        <span id="ai-hint" class="ai-hint"></span>
+                    </span>
                     <button type="button" id="ai-model-chip" class="ai-pill ai-model-pill">选择模型</button>
                     <button type="button" id="ai-voice-input" class="ai-pill hidden" aria-label="语音输入"></button>
                     <button type="button" id="ai-stop" class="ai-send-btn ai-stop hidden" data-tip="停止生成" aria-label="停止生成">

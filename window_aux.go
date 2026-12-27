@@ -128,9 +128,13 @@ func (a *App) OpenSettingsWindow(ctx context.Context, pane, row string) error {
 		origin, ws = owner.Name(), owner.Workspace()
 	}
 	if st := a.winReg.Get("settings"); st != nil {
+		wasHidden := st.SettingsHidden()
 		st.SetSettingsRoute(origin, ws, pane, row, a.winReg.Get(origin))
 		a.invalidateSettingsOwnerActions(st, nil, "设置窗口路由已变化，已取消本轮会话操作")
 		if w := st.Window(); w != nil {
+			if wasHidden {
+				resumeCachedWindowPaint(w)
+			}
 			// 不在这里立刻 activateWindow：复用窗的 DOM 可能还带着上次状态或待导航路由，
 			// 先 Show 会先露旧页/空壳；等前端 navigate 渲染完回调 SettingsWindowFirstPaint 再显示。
 			emitWindowEventTo(w, "settings-window-navigate", nil)
@@ -1746,10 +1750,15 @@ type captureKeeper struct {
 	pinMu sync.Mutex
 	pins  map[string]*time.Timer
 	// delay 是延迟截图的在等状态：屏幕上的倒计时气泡，以及气泡没弹出来时的兜底计时。
-	// 两者都为 nil = 没有在等。
+	// delay / delayTimer 都为 nil = 没有在等。delayMu 保护下面三个字段。
 	delayMu    sync.Mutex
 	delay      *winutil.Bubble
 	delayTimer *time.Timer
+	// delayWatch 是看门狗：气泡线程万一没数完，到点把还登记着的这一代收掉，不留孤儿置顶窗。
+	delayWatch *time.Timer
+	// delayGen 是延迟截图的代数：每一次延迟加一。气泡的回调带着自己那一代的号，只有对得上号才生效——
+	// 被取代的那一枚销毁后晚到的回调，不会把新一代的气泡忘掉、也不会多开一轮截图。
+	delayGen atomic.Int64
 	// shareFocus：有一张截图交给了主窗口，等遮罩收起后把它带到前面（见 revealSharedTarget）。
 	shareFocus atomic.Bool
 }
@@ -1775,6 +1784,7 @@ func captureSettings() screencap.Settings {
 		if c.RememberSelection != nil {
 			raw.RememberSelection = *c.RememberSelection
 		}
+		raw.OCRChoice = c.OCRChoice
 		if c.LastSelection != nil {
 			raw.LastSelection = &screencap.CaptureSelection{
 				Device: c.LastSelection.Device, X: c.LastSelection.X, Y: c.LastSelection.Y,
@@ -1805,7 +1815,7 @@ func saveCaptureSelection(sel screencap.CaptureSelection) error {
 	})
 }
 
-// saveCaptureSettings 落盘设置页改的那几项截图设置：只动这四个键，热键与总开关原样留着
+// saveCaptureSettings 落盘设置页改的那几项截图设置：只动这五个键，热键与总开关原样留着
 // （它们由统一的全局快捷键设置管，那边各有自己的注册 / 回滚流程）。
 func saveCaptureSettings(opts screencap.SaveOptions) error {
 	return appconfig.Update(func(cfg *appconfig.Config) {
@@ -1817,6 +1827,7 @@ func saveCaptureSettings(opts screencap.SaveOptions) error {
 		cfg.Capture.IncludeCursor = opts.IncludeCursor
 		remember := opts.RememberSelection
 		cfg.Capture.RememberSelection = &remember
+		cfg.Capture.OCRChoice = opts.OCRChoice
 	})
 }
 
@@ -1872,7 +1883,7 @@ func captureDelaySeconds(raw int) (int, error) {
 	return raw, nil
 }
 
-// ScreenCaptureDelay 延迟 seconds 秒再截一轮：等悬停提示 / 右键菜单摆出来。期间鼠标所在屏的中央有一枚
+// ScreenCaptureDelay 延迟 seconds 秒再截一轮：等悬停提示 / 右键菜单摆出来。期间鼠标所在屏的边上有一枚
 // 不抢焦点的倒计时气泡——点它取消；等不及就再触发一次截图（热键 / 菜单），气泡收起、立刻开始。
 func (a *App) ScreenCaptureDelay(seconds int) error {
 	if a.screenCap == nil || !a.screenCap.Supported() {
@@ -1889,72 +1900,122 @@ func (a *App) ScreenCaptureDelay(seconds int) error {
 	return nil
 }
 
+// captureDelayGrace 是看门狗比倒计时多等的时间：气泡该数完却没数完（定时器没建上 / 窗口线程异常退出）时收掉它。
+const captureDelayGrace = 3 * time.Second
+
+// bubbleAnchorX 给出倒计时气泡中心的横坐标：挂在鼠标所在屏离光标远的那条竖边附近。右键菜单 / 悬停提示 /
+// 自动补全都贴着光标弹，挂在屏幕正中会盖住用户正要截的东西；离光标远的那条边它们够不着。
+func bubbleAnchorX(m screencap.Monitor, cursorX, inset int) int {
+	if cursorX < m.X+m.Width/2 {
+		return m.X + m.Width - inset
+	}
+	return m.X + inset
+}
+
 // startCaptureDelay 起一次延迟截图：先收掉上一次还在等的，再弹气泡。气泡没弹出来（极少见）时退回
 // 纯计时——截还是要截的，只是没有倒计时可看。
 func (a *App) startCaptureDelay(seconds int) {
 	a.closeCaptureDelay()
+	gen := a.capture.delayGen.Add(1)
 	opts := winutil.CountdownOptions{Seconds: seconds, Caption: "点击取消"}
 	if platform := screencap.NativePlatform(); platform != nil {
-		// 气泡挂在鼠标所在屏的正中，按那块屏的缩放比放大。
+		// 气泡挂在鼠标所在屏的竖边中点，按那块屏的缩放比放大。
 		if monitors, err := platform.Monitors(); err == nil {
 			screencap.SortMonitors(monitors)
 			if x, y, err := platform.CursorPosition(); err == nil {
 				if m, idx := screencap.MonitorAt(monitors, x, y); idx >= 0 {
-					opts.X, opts.Y, opts.Scale = m.X+m.Width/2, m.Y+m.Height/2, m.Scale
+					opts.X, opts.Y, opts.Scale = bubbleAnchorX(m, x, winutil.BubbleEdgeInset(m.Scale)), m.Y+m.Height/2, m.Scale
 				}
 			}
 		}
 	}
 	writeAppLog("info", "截图：%d 秒后开始", seconds)
 	opts.OnEnd = func() {
-		a.forgetCaptureDelay()
+		// 对不上号 = 这一枚已经被收掉或被新的延迟取代：它的回调不该再动任何东西。
+		if !a.forgetCaptureDelay(gen) {
+			return
+		}
 		if a.teardownDone.Load() {
 			return // 数到最后应用已经在退出了：别在收尾期再抓屏
 		}
 		a.startScreenCapture()
 	}
 	opts.OnCancel = func() {
-		a.forgetCaptureDelay()
-		writeAppLog("info", "截图：延迟被取消")
+		if a.forgetCaptureDelay(gen) {
+			writeAppLog("info", "截图：延迟被取消")
+		}
 	}
-	bubble, err := winutil.ShowCountdown(opts)
+	// 锁跨越 ShowCountdown：气泡一露出屏幕，closeCaptureDelay 就一定看得到它——不然弹窗到登记之间的
+	// 空档里触发截图，收不掉的置顶气泡会被截进冻结帧。气泡至少 1 秒后才回调，不会在这里跟锁撞上。
 	a.capture.delayMu.Lock()
 	defer a.capture.delayMu.Unlock()
+	bubble, err := winutil.ShowCountdown(opts)
 	if err != nil {
 		writeAppLog("warn", "倒计时气泡没弹出来（%v），改为静默延迟 %d 秒", err, seconds)
 	}
 	if bubble != nil {
 		a.capture.delay = bubble
-		return
+	} else {
+		a.capture.delayTimer = time.AfterFunc(time.Duration(seconds)*time.Second, opts.OnEnd)
 	}
-	a.capture.delayTimer = time.AfterFunc(time.Duration(seconds)*time.Second, opts.OnEnd)
+	a.capture.delayWatch = time.AfterFunc(time.Duration(seconds)*time.Second+captureDelayGrace, func() { a.watchCaptureDelay(gen) })
 }
 
-// closeCaptureDelay 收掉在等的延迟截图：气泡收起、兜底计时停掉。没有在等时无操作。
+// closeCaptureDelay 收掉在等的延迟截图：气泡收起、兜底计时与看门狗停掉。没有在等时无操作。
 func (a *App) closeCaptureDelay() {
 	a.capture.delayMu.Lock()
-	bubble, timer := a.capture.delay, a.capture.delayTimer
-	a.capture.delay, a.capture.delayTimer = nil, nil
+	bubble, timer, watch := a.capture.delay, a.capture.delayTimer, a.capture.delayWatch
+	a.capture.delay, a.capture.delayTimer, a.capture.delayWatch = nil, nil, nil
+	// 代数顺手加一：被收掉的气泡晚到的回调对不上号，不会再去开一轮截图。
+	a.capture.delayGen.Add(1)
 	a.capture.delayMu.Unlock()
 	if timer != nil {
 		timer.Stop()
+	}
+	if watch != nil {
+		watch.Stop()
 	}
 	if bubble != nil {
 		bubble.Close()
 	}
 }
 
-// forgetCaptureDelay 气泡自己走完了（数完或被点掉）：窗口已经不在了，只忘掉它。
-func (a *App) forgetCaptureDelay() {
+// forgetCaptureDelay 气泡（或兜底计时）自己走完了：它还是第 gen 代时才忘掉它，返回是否忘掉了。
+func (a *App) forgetCaptureDelay(gen int64) bool {
 	a.capture.delayMu.Lock()
-	a.capture.delay, a.capture.delayTimer = nil, nil
+	defer a.capture.delayMu.Unlock()
+	if a.capture.delayGen.Load() != gen {
+		return false
+	}
+	if watch := a.capture.delayWatch; watch != nil {
+		watch.Stop()
+	}
+	a.capture.delay, a.capture.delayTimer, a.capture.delayWatch = nil, nil, nil
+	return true
+}
+
+// watchCaptureDelay 看门狗到点：第 gen 代还登记着，说明气泡没数完。只收掉、不开截图——用户没看到
+// 倒计时走完，屏幕不该突然被冻结。
+func (a *App) watchCaptureDelay(gen int64) {
+	a.capture.delayMu.Lock()
+	pending := a.capture.delayGen.Load() == gen && (a.capture.delay != nil || a.capture.delayTimer != nil)
 	a.capture.delayMu.Unlock()
+	if !pending {
+		return
+	}
+	writeAppLog("warn", "延迟截图的倒计时没有走完，已收起")
+	a.closeCaptureDelay()
 }
 
 // startScreenCapture 开始一轮截图：后台先抓帧（遮罩出现之前的屏幕），再同步遮罩窗并投帧。
 // 抓屏与建窗都不占热键回调的线程。
 func (a *App) startScreenCapture() {
 	if a.screenCap == nil {
+		return
+	}
+	// 应用在退出：不再开新一轮（收尾期建出来的置顶遮罩窗没人收）。
+	if a.quitRequested.Load() || a.teardownDone.Load() {
+		writeAppLog("info", "截图触发被忽略：应用正在退出")
 		return
 	}
 	// 倒计时还在等时又触发了截图（热键 / 菜单）= 等不及：收掉气泡，立刻开始这一轮。
@@ -1999,6 +2060,13 @@ func (a *App) startScreenCapture() {
 func (a *App) syncCaptureWindows(res screencap.CaptureBegin) {
 	for _, name := range res.Destroy {
 		a.destroyCaptureWindow(name)
+	}
+	// 此时名册中只剩沿用的遮罩。先恢复控制器，让新帧加载与绘制并行；
+	// 不提前显示 HWND，也不等待动画帧，仍由各屏 painted 回报统一放行。
+	for _, ov := range a.screenCap.Overlays() {
+		if st := a.winReg.Get(ov.Name); ov.Booted && st != nil && st.Startup().Mode == windowreg.ModeCapture {
+			resumeCachedWindowPaint(st.Window())
+		}
 	}
 	for _, m := range res.Create {
 		name := a.winReg.NextName(windowreg.ModeCapture)
@@ -2281,8 +2349,12 @@ func readToolsConfig() (toolconfig.Config, error) {
 }
 
 // mcpCapableTools 列出此刻可调的 MCP 工具（会触发来源的惰性启动），交给能力槽直调器对后端。
+// 外部工具被全局禁用时直接报错：不然直调器会对着一张空清单空等十秒才报「不可用」。
 func (a *App) mcpCapableTools() ([]capability.Tool, error) {
 	snapshot := a.MCPSnapshot()
+	if !snapshot.Enabled {
+		return nil, errors.New("外部工具已被全局禁用（应用页面 → 外部工具）")
+	}
 	var out []capability.Tool
 	for _, server := range snapshot.Servers {
 		for _, tool := range server.Tools {
@@ -2294,12 +2366,14 @@ func (a *App) mcpCapableTools() ([]capability.Tool, error) {
 
 // mcpCallTool 调一个 MCP 工具并把结果折成「文本或错误」。能力级的超时在直调器的 ctx 上：
 // MCPCallTool 自己建 ctx、不继承调用方的，所以这里从 ctx 的截止时间反推出毫秒数交给它。
+// MCPCallTool 把 0 当「沿用来源自己的超时」：截止时间已经过了必须直接报错，不能翻译成 0 去不限时地等。
 func (a *App) mcpCallTool(ctx context.Context, publicName string, args json.RawMessage) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	timeoutMs := 0
 	if deadline, ok := ctx.Deadline(); ok {
-		if left := time.Until(deadline); left > 0 {
-			timeoutMs = int(left / time.Millisecond)
-		}
+		timeoutMs = max(1, int(time.Until(deadline)/time.Millisecond))
 	}
 	result, err := a.MCPCallTool(publicName, string(args), timeoutMs)
 	if err != nil {
@@ -2315,13 +2389,38 @@ func (a *App) mcpCallTool(ctx context.Context, publicName string, args json.RawM
 	return result.Text, nil
 }
 
+// ocrTempPattern 是文字识别临时截图的文件名形状（落在系统临时目录，与沙箱 / 插件等同款）；
+// ocrTempStale 是「肯定是上次异常退出留下的」的门槛。
+const (
+	ocrTempPattern = "cadt-ocr-*.png"
+	ocrTempStale   = time.Hour
+)
+
+// cleanupOCRTempStale 清掉残留在系统临时目录里的文字识别截图（截图里可能有隐私）。正常路径识别完就删，
+// 这里兜的是进程崩溃 / 被强杀；只删修改时间早于门槛的——正在进行的识别用的是刚写的文件，删不到它。
+func cleanupOCRTempStale() {
+	matches, err := filepath.Glob(filepath.Join(os.TempDir(), ocrTempPattern))
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-ocrTempStale)
+	for _, path := range matches {
+		if info, err := os.Stat(path); err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		// 尽力而为的清理：删不掉（被别的实例占着、权限不够）就留给下一次启动。
+		_ = os.Remove(path)
+	}
+}
+
 // captureOCR 把一张截图交给外部工具的 ocr 能力槽识别。OCR 后端的入参契约是本地文件路径（path）：
 // 截图先落一个临时 PNG，识别完（无论成败）立刻删掉——截图里可能有隐私，不在磁盘上多留。
-func (a *App) captureOCR(ctx context.Context, pngData []byte) (string, error) {
+// prefer 是设置里选的后端名（空 = 槽里的第一个），由引擎从截图设置里读出来传进来。
+func (a *App) captureOCR(ctx context.Context, prefer string, pngData []byte) (string, error) {
 	if a.capability == nil {
 		return "", screencap.ErrOCRUnsupported
 	}
-	file, err := os.CreateTemp("", "cadt-ocr-*.png")
+	file, err := os.CreateTemp("", ocrTempPattern)
 	if err != nil {
 		return "", fmt.Errorf("建立临时文件失败: %w", err)
 	}
@@ -2334,19 +2433,29 @@ func (a *App) captureOCR(ctx context.Context, pngData []byte) (string, error) {
 	if err = file.Close(); err != nil {
 		return "", err
 	}
-	result, err := a.capability.Run(ctx, "ocr", map[string]any{"path": path, "purpose": "text_recognition"})
+	result, err := a.capability.RunBackend(ctx, "ocr", prefer, map[string]any{"path": path, "purpose": "text_recognition"})
 	if err != nil {
 		return "", err
 	}
 	return result.Text, nil
 }
 
-// captureOCRLabel 给出 OCR 后端的可读名（「来源/工具」）：工具条据此决定出不出「文字识别」并写明去向。
-func (a *App) captureOCRLabel() string {
+// captureOCRInfo 给出 OCR 后端的现状：可读名（「来源/工具」）决定工具条出不出「文字识别」并写明去向，
+// 候选与选中的那家给设置页的下拉。外部工具被全局禁用时可读名为空——按钮不该出现，免得点了空等；
+// 候选照列（那是外部工具页配好的，与总开关无关），设置页照常可选。
+func (a *App) captureOCRInfo(prefer string) screencap.OCRInfo {
 	if a.capability == nil {
-		return ""
+		return screencap.OCRInfo{}
 	}
-	return a.capability.Label("ocr")
+	slot := a.capability.Slot("ocr", prefer)
+	info := screencap.OCRInfo{Choice: slot.Choice, Backends: nil}
+	for _, backend := range slot.Backends {
+		info.Backends = append(info.Backends, screencap.OCRBackend{Name: backend.Name, Label: backend.Label})
+	}
+	if a.MCPSnapshot().Enabled {
+		info.Label = slot.Label
+	}
+	return info
 }
 
 // captureOCRReady 识别出的文本已入仓：开一扇结果窗，页面按 token 经绑定取文本。

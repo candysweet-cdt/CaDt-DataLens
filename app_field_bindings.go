@@ -28,6 +28,7 @@ import (
 	"datalens/internal/gitinfo"
 	"datalens/internal/memo"
 	"datalens/internal/sessionstore"
+	"datalens/internal/turnreview"
 	"datalens/internal/watch"
 	"datalens/internal/windowreg"
 )
@@ -199,8 +200,39 @@ func (a *App) AISessionWatch(ctx context.Context, id string) error {
 	return err
 }
 
+// AISessionObserve 只登记目录变化，绝不改变窗口审阅选择。
+func (a *App) AISessionObserve(ctx context.Context, id string) error {
+	owner := watchOwnerName(ctx)
+	if owner == "" || !strings.HasPrefix(id, "side-v1-") || a.sessionStore == nil {
+		return errors.New("侧聊窗口或记录不可用")
+	}
+	dir, err := a.sessionStore.SessionDir(id)
+	if err != nil {
+		return err
+	}
+	return a.resources.Watch(owner, "ai-session", id, dir)
+}
+
+func (a *App) AISideReviewRead(ctx context.Context, id, turn, workspace string) (turnreview.Review, error) {
+	w := callerWindow(ctx)
+	if w == nil || wailsApp == nil || a.resources == nil {
+		return turnreview.Review{}, errors.New("请在所属窗口审阅")
+	}
+	live := a.resources.CurrentRegistration(watchOwnerName(ctx), "ai-session", id)
+	return sessionstore.ReadSideReview(ctx, a.Service, id, turn, workspace, live, func(root string) bool {
+		accepted := false
+		d := wailsApp.Dialog.Question().AttachToWindow(w).SetTitle("审阅侧聊差异")
+		d.SetMessage("允许此窗口读取本轮文件差异？\n" + root + "\n" + id + "\n" + turn)
+		d.AddButton("取消").SetAsCancel().SetAsDefault()
+		d.AddButton("仅本次查看").OnClick(func() { accepted = true })
+		d.Show()
+		return accepted
+	})
+}
+
 // AISessionUnwatch 停止调用方窗口的会话目录监听。
 func (a *App) AISessionUnwatch(ctx context.Context, id string) error {
+	sessionstore.UnselectReviewSession(a.Service, watchOwnerName(ctx), id)
 	a.resources.Unwatch(watchOwnerName(ctx), "ai-session", id)
 	return nil
 }

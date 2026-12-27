@@ -2960,11 +2960,11 @@ const {
     sessionPathKey,
 } = sessionRestore;
 
-// 命名标签会话（多快照，与单槽自动恢复并存、互不覆盖）。传上下文工厂函数延迟求值：
 // bridgeUI 的 openXxxTab 在文件更下方才解构，工厂在首次调用时才读，避开 TDZ 且不拍快照。
 const namedSessionStore = createNamedSessionStore((level: any, msg: any) => logFrontend(level, msg));
 const namedSessions = createNamedSessions(() => ({
     store: namedSessionStore,
+    aiPanel,
     backend,
     docs: docSvc.docs,
     file: docSvc.file,
@@ -3624,6 +3624,8 @@ if (!settingsEntry) {
 }
 
 const bridgeUI = createBridgeUI({
+    // 软件启动钩子（app-start，全局一次）：进程级去重与执行都在控制器里（Go AppStartMarked）。
+    get runAppStartHooks() { return () => lifecycleHooksCtl.runForAppStartOnce(); },
     // 应用页面标签页按工作区开多份（认知索引 / 补丁库）要用到当前根（getter：根会随会话切换变化）。
     // 「是否多工作区」不再单独注入：bridge 域直接用 core/root-scope 的唯一实现。
     get currentRoot() { return currentRoot; },
