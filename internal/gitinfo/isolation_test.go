@@ -9,6 +9,79 @@ import (
 	"testing"
 )
 
+func TestIsolationGitIgnored(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("requires git")
+	}
+	for _, tc := range []struct {
+		kind string
+		fail bool
+	}{
+		{"ignored", false}, {"tracked", true}, {"unignored", true}, {"linked", true},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			cfg, root := t.TempDir(), t.TempDir()
+			t.Setenv("APPDATA", cfg)
+			t.Setenv("XDG_CONFIG_HOME", cfg)
+			git := func(args ...string) {
+				if out, code, err := gitRun(root, args, 5000); err != nil || code != 0 {
+					t.Fatalf("%v %s", err, out)
+				}
+			}
+			git("init", "-q")
+			write := func(name, text string) {
+				if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(".gitignore", "*.exe\n!keep.exe\n")
+			write("keep.exe", "source")
+			write("tracked.exe", "source")
+			git("add", "-f", "tracked.exe")
+			name := "构建 文件.exe"
+			if tc.kind == "tracked" {
+				name = "tracked.exe"
+			}
+			if tc.kind == "unignored" {
+				name = "keep.exe"
+			}
+			path := filepath.Join(root, name)
+			if tc.kind == "linked" {
+				if err := os.Link(filepath.Join(root, "tracked.exe"), path); err != nil {
+					t.Skip(err)
+				}
+			} else {
+				write(name, "")
+				if err := os.Truncate(path, 16<<20+1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			info, err := New(Deps{}).IsolationCreate(root, "worker")
+			if tc.fail {
+				code := "[SNAPSHOT_FILE_TOO_LARGE]"
+				if tc.kind == "linked" {
+					code = "[SNAPSHOT_LINK]"
+				}
+				if err == nil || !strings.Contains(err.Error(), code) {
+					t.Fatalf("expected rejection: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = os.Stat(filepath.Join(info.Path, name)); !os.IsNotExist(err) {
+				t.Fatalf("ignored artifact: %v", err)
+			}
+			for _, keep := range []string{"tracked.exe", "keep.exe"} {
+				if got, err := os.ReadFile(filepath.Join(info.Path, keep)); err != nil || string(got) != "source" {
+					t.Fatalf("%s: %v", keep, err)
+				}
+			}
+		})
+	}
+}
+
 // The same methods are embedded on App by Wails. Run in a test process with
 // no discoverable Git; state, workspace and both drafts live in temp folders.
 func TestIsolationServiceNoGit(t *testing.T) {

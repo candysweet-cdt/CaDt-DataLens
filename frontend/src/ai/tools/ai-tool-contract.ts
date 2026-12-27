@@ -16,6 +16,8 @@ const READ_WINDOW_KEYS = Object.freeze(new Set([
 ]));
 
 export type ToolArgumentIssueCode =
+    | 'INVALID_ISOLATION'
+    | 'INVALID_OPTION'
     | 'READ_RANGE_REVERSED'
     | 'READ_WINDOW_CONFLICT'
     | 'READ_LIMIT_INVALID'
@@ -25,6 +27,7 @@ export type ToolArgumentIssueCode =
 
 // 集中登记「执行前参数校验类」错误码：守卫按 code 判可自纠正，诊断页按同一份清单标色。
 export const ARGUMENT_ERROR_CODES = Object.freeze<ToolArgumentIssueCode[]>([
+    'INVALID_ISOLATION', 'INVALID_OPTION',
     'READ_RANGE_REVERSED',
     'READ_WINDOW_CONFLICT',
     'READ_LIMIT_INVALID',
@@ -109,6 +112,45 @@ function browserClickIssue(input: Record<string, unknown>): ToolArgumentIssue | 
     return null;
 }
 
+// 仅校验会改变隔离或写入语义的选项。不要把空字符串、0、false 全局当成缺省。
+const guardedFlags: Record<string, string[]> = {
+    delete_path: ['permanent'], edit_file: ['replaceAll'], propose_patch: ['apply', 'dry_run'],
+    worktree_manage: ['carry'], schedule_toggle: ['enabled'], search_text: ['includeIgnored'],
+};
+
+function optionIssue(tool: string, input: Record<string, unknown>): ToolArgumentIssue | null {
+    const flags = Object.hasOwn(guardedFlags, tool) ? guardedFlags[tool] : [];
+    for (const field of flags) {
+        if (input[field] != null && typeof input[field] !== 'boolean') {
+            return {code: 'INVALID_OPTION', category: 'invalid_arguments', retryable: true,
+                fields: [field], rule: 'boolean_required',
+                message: field + ' 必须是布尔值 true 或 false，不接受字符串或数字。未指定时请省略，工具未执行。'};
+        }
+    }
+    const spawn = tool === 'spawn_agent';
+    if (!spawn && !(tool === 'worktree_manage' && String(input.action).trim() === 'create')) return null;
+    const invalid = (fields: string[], message: string): ToolArgumentIssue => ({
+        code: 'INVALID_ISOLATION', category: 'invalid_arguments', retryable: true,
+        fields, rule: 'isolation_options', message: message + ' 未创建任何任务或隔离区。',
+    });
+    const provider = input.provider ?? 'auto';
+    if (provider !== 'auto' && provider !== 'snapshot') {
+        return invalid(['provider'], 'provider 只支持 auto（自动选择）或 snapshot（目录快照）。');
+    }
+    if (!spawn) {
+        return provider === 'snapshot' && input.carry === true
+            ? invalid(['provider', 'carry'], 'carry=true 仅适用于 Git 工作树，不能和强制目录快照组合。') : null;
+    }
+    const isolation = input.isolation ?? 'none';
+    if (isolation !== 'none' && isolation !== 'worktree') {
+        return invalid(['isolation'], 'isolation 只支持 none 或 worktree。需要隔离时必须使用 worktree。');
+    }
+    if (provider === 'snapshot' && isolation !== 'worktree') {
+        return invalid(['isolation', 'provider'], 'snapshot 必须配合 isolation=worktree。无需隔离时使用 none 和 auto。');
+    }
+    return null;
+}
+
 function readSemanticArgs(input: Record<string, unknown>, window: NormalizedReadWindow): Record<string, unknown> {
     const semantic: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(input)) {
@@ -140,6 +182,8 @@ export function prepareToolCall(name: unknown, args: unknown, def?: unknown): Pr
             return {ok: false, issue: missingRequiredIssue(tool, ['path'])};
         }
     }
+    const issue = optionIssue(tool, input);
+    if (issue) return {ok: false, issue};
     if (tool === 'read_file') {
         const checked = inspectReadWindow(input);
         if (!checked.ok) {
@@ -178,7 +222,7 @@ export function formatToolArgumentMessage(issue: ToolArgumentIssue, previousFail
     const fields = [...new Set(issue.fields)].sort().join(',');
     const lines = [
         issue.message,
-        'code=' + issue.code + ' rule=' + issue.rule + ' fields=' + fields,
+        'stage=validation code=' + issue.code + ' rule=' + issue.rule + ' fields=' + fields,
     ];
     const hints: string[] = [];
     if (issue.removeFields && issue.removeFields.length) {

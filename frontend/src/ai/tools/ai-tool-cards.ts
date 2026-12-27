@@ -1,6 +1,8 @@
 // ai-tool-cards.js：工具卡 / 审批卡渲染（命令审批、写审批、Env、Ask 卡、diff 预览、工具消息壳、助手消息更新）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // 折叠状态 Map 与转录 Map 经 ctx 注入（引用稳定）；dismissedPlanApproval 经 setDismissedPlanApproval 写。
+import {spawnCapabilityText} from './ai-tool-card-text.ts';
+import {blockedToolLabel} from '../chat/ai-tool-failure-guard.ts';
 import {createToolCardParts, planApprovalInstruction, toolIsLive} from './ai-tool-card-parts.ts';
 import {isWorkspaceQualifiedPath} from '../../core/workspace/workspace-profile-path.ts';
 // 限定路径的正向解析（限定名 → 真实目标）与反向查名共用同一内核，避免两套解析实现。
@@ -12,7 +14,7 @@ import {iconSvg} from '../../core/icons.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/render/widget.ts';
 import {createCodeHighlightCache, decodeMermaidSource} from '../../core/render/markdown.ts';
-import {Button, IconButton, createBlockToolbar, createButton, createCopyButton} from '../../core/ui/public.ts';
+import {Button, IconButton, createBlockToolbar, bindBlockToolbarSafeHover, createButton, createCopyButton} from '../../core/ui/public.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
@@ -21,6 +23,7 @@ import {agentLevelText} from '../group/ai-team-model.ts';
 import {formatCommandDuration} from './ai-terminal-tools.ts';
 import {hasSensitiveStepArgs, quoteStepOutcome, quoteStepPrimary} from '../chat/ai-step-trace.ts';
 import {answerThinkingDefaultCollapsed} from '../chat/ai-always-collapse.ts';
+import {revealAnswerTail} from '../chat/ai-answer-reveal.ts';
 import {askQuoteFirstQuestion, askQuoteTail, askQuoteTitle} from '../chat/ai-ask-quote.ts';
 import {aiThinkTickerAppend, aiThinkTickerFlat, aiThinkTickerTrim} from '../panel/pure-format.ts';
 import {CONTINUATION_PROMPT, truncatedNotice} from '../chat/ai-truncation.ts';
@@ -28,6 +31,8 @@ import '../core/ai-plan-file.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {computeLineDiff} from '../chat/ai-diff-view.ts';
 import {parkImagesForRerender, restoreParkedImages} from '../chat/ai-image-view.ts';
+// 禁用配图（聊天会话的禁用档）：主回答里的可视化围栏不生成卡片，按普通代码块显示
+import {visualDisabled} from '../session/ai-session-visual-mode.ts';
 import {toolArgsSummary} from './ai-tool-card-text.ts';
 import type {Backend} from '../../types/backend';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
@@ -783,7 +788,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         // 同一条消息既要驱动 spinner / 「执行中…」文案，又要驱动卡片状态色：
         // 统一走 toolIsLive（interrupted 优先），别再用裸 status === 'running'。
         const live = toolIsLive(message);
-        const cardState = (agentRunning || bgRunning || live) ? 'running' : (message.interrupted ? 'done' : (message.status || 'done'));
+        const cardState = blockedToolLabel(message.content) ? 'error' : (agentRunning || bgRunning || live) ? 'running' : (message.interrupted ? 'done' : (message.status || 'done'));
         card.className = 'ai-tool-card ' + cardState + (approval ? ' has-approval' : '') + (envAsk ? ' has-approval' : '') + (isCommand ? ' command' : '') + (message.name === 'spawn_agent' ? ' agent' : '') + (message.interrupted ? ' interrupted' : '');
         if ((approval && approval.state === 'pending') || (envAsk && envAsk.state === 'pending')) card.classList.add('approval-pending');
         // 引用块样式（aiToolChainStyle='quote'）下可压平成「一行一步」的卡。
@@ -1016,9 +1021,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             // 直接印在卡片上——派单回执原文只回给模型，人看卡片这一行就够了
             const capability = document.createElement('div');
             capability.className = 'ai-agent-meta';
-            const modeText = agent.sandboxMode === 'workspace-write' ? '可写'
-                : (agent.sandboxMode === 'danger-full-access' ? '完全权限' : '只读');
-            capability.textContent = '能力 ' + (agent.preset || 'host.default') + ' · ' + modeText;
+            capability.textContent = spawnCapabilityText(agent);
             body.appendChild(capability);
             // 后台派单：结束时机独立于主回合，卡片上明确「不阻塞、完成才通知」
             if (agent.state === 'running' && agent.mode === 'background') {
@@ -1300,6 +1303,32 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         });
     }
 
+    // 计划文档（虚拟只读标签）的可视化卡片：与主回答同一条 enhanceWidgets，owner 由文档 id 签发
+    // （同一文档跨重渲染稳定，HTML 活卡挂载 / 另存为的归属校验都认它）。modes 与 answerOwner 同口径读设置。
+    function planOwner(planDocId: string) {
+        const workspace = (getScopeRoot?.() || '');
+        const modes = {
+            model: settings.aiWidgetModel !== false,
+            echarts: settings.aiWidgetChart !== false,
+            html: settings.aiWidgetHtml !== false,
+            visual: true,
+        };
+        return {key: JSON.stringify(['plan-doc', planDocId, workspace, modes]), modes, workspace, valid: () => true};
+    }
+    function enhancePlanWidgets(root: any, planDocId: string) {
+        if (!root) return 0;
+        const owner = planOwner(String(planDocId || 'plan-doc'));
+        return enhanceWidgets(root, {
+            owner, modes: owner.modes, notify: flash,
+            copyText,
+            openExternal,
+            saveAs: saveWidgetAs,
+            resolveImages: resolveAIImages,
+            openFullscreen: openWidgetFullscreen,
+            openModelPreview,
+        });
+    }
+
     // 围栏语言：markdown.js 把 info 语言写成 code 的 language-<lang> 类；代码块没有围栏信息时为空。
 
     // 代码块卡片：顶部信息条（左语言 / 右复制图标）+ 下方代码区。
@@ -1404,11 +1433,15 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             table.parentNode.insertBefore(wrap, table);
             wrap.appendChild(toolbar);
             wrap.appendChild(table);
+            // 浮条浮在包层上沿之外，斜向从表左侧移过去会穿过包层外的缝隙；
+            // 绑安全三角悬停防止一离开包层 :hover 丢失、浮条立刻消失。
+            bindBlockToolbarSafeHover(wrap, toolbar);
         }
     }
 
     // 表格全屏查看层：把表格克隆进铺满宿主容器的查看层放大看（宽表横向滚动）。
-    // 宿主 = 表格所在的面板容器（.ai-md 最近的定位祖先）；找不到就退到表格自身父层。
+    // 宿主 = 所在面板（#ai-panel，与图片/卡片灯箱一致）或子代理详情页（.agentview-pane），
+    // 不能挂 .ai-md 父层（单条消息气泡只有一屏不到高，查看层会被压成扁条）。
     // Esc/关闭一律走 overlayStack（lightbox 档，与图片灯箱同档）：本层自带遮罩，
     // 点击空白或关闭钮收口到同一条 dispose 路径，不自挂 window 级 Esc 监听。
     let tableFullscreenHandle: any = null;
@@ -1426,10 +1459,9 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
     function openTableFullscreen(table: any) {
         if (!table) return;
         closeTableFullscreen();
-        const host = (table.closest && table.closest('.ai-md') && table.closest('.ai-md').parentElement) || table.parentElement;
-        if (!host) return;
+        const host = (table.closest && (table.closest('.agentview-pane') || table.closest('#ai-panel'))) || document.body;
         const layer = document.createElement('div');
-        layer.className = 'ai-table-fullscreen hidden';
+        layer.className = 'ai-table-fullscreen hidden' + (host === document.body ? ' ai-table-fullscreen-fixed' : '');
         layer.setAttribute('role', 'dialog');
         layer.setAttribute('aria-modal', 'true');
         layer.setAttribute('aria-label', '表格全屏查看');
@@ -1438,13 +1470,26 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         const title = document.createElement('span');
         title.className = 'ai-table-fullscreen-title';
         title.textContent = '表格';
-        const closeBtn = IconButton({icon: 'close', accessibleName: '关闭表格全屏', appearance: 'plain', className: 'ai-table-fullscreen-close'});
-        head.append(title, closeBtn);
-        const stage = document.createElement('div');
-        stage.className = 'ai-table-fullscreen-stage';
         const clone = table.cloneNode(true);
         clone.removeAttribute('data-md-table');
-        stage.appendChild(clone);
+        const meta = document.createElement('span');
+        meta.className = 'ai-table-fullscreen-meta';
+        const totalRows = clone.querySelectorAll('tr').length;
+        const headRows = clone.querySelectorAll('thead tr').length || (clone.querySelector('th') ? 1 : 0);
+        const firstRow = clone.querySelector('tr');
+        const colCount = firstRow ? firstRow.cells.length : 0;
+        meta.textContent = Math.max(0, totalRows - headRows) + ' 行 × ' + colCount + ' 列';
+        const hint = document.createElement('span');
+        hint.className = 'ai-table-fullscreen-hint';
+        hint.textContent = 'Esc 或点击空白处关闭';
+        const closeBtn = IconButton({icon: 'close', accessibleName: '关闭表格全屏', appearance: 'plain', className: 'ai-table-fullscreen-close'});
+        head.append(title, meta, hint, closeBtn);
+        const stage = document.createElement('div');
+        stage.className = 'ai-table-fullscreen-stage';
+        const card = document.createElement('div');
+        card.className = 'ai-table-fullscreen-card';
+        card.appendChild(clone);
+        stage.appendChild(card);
         layer.append(head, stage);
         host.appendChild(layer);
         tableFullscreenEl = layer;
@@ -1655,7 +1700,9 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         if (!messageKeys.has(message)) messageKeys.set(message, ++nextMessage);
         const workspace = (scopeRootOf ? scopeRootOf(session) : getScopeRoot?.()) || '';
         const modes = {model:settings.aiWidgetModel !== false,
-            echarts:settings.aiWidgetChart !== false, html:settings.aiWidgetHtml !== false};
+            echarts:settings.aiWidgetChart !== false, html:settings.aiWidgetHtml !== false,
+            // 禁用配图也进归属键：切换档位后消息必须重画（卡片 ↔ 源码），否则内容没变就会被跳过
+            visual: !visualDisabled(session)};
         return {
             key: JSON.stringify(['main-answer', session.id, messageKeys.get(message), workspace, modes]), modes,
             workspace, message,
@@ -1823,12 +1870,15 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     // 图片节点跨帧保活：重建前摘出、写回后按源键移植回去，避免每帧重新走后端
                     // 读取（读回前高度为 0）导致图片闪烁与整块上下跳动。
                     const parkedImages = parkImagesForRerender(md);
+                    // 本会话禁用配图：围栏不生成可视化占位，按普通代码块显示（与思考链同一条路，但表格复制照常）
+                    const visualOff = visualDisabled(options?.session || currentSession?.());
+                    const withVisual = (extra: any) => (visualOff ? {...extra, visualOff: true} : extra);
                     if (!streaming && options?.deferCodeHighlight) {
-                        md.innerHTML = ctx.ui.renderMarkdown(content, {deferCodeHighlight: true});
+                        md.innerHTML = ctx.ui.renderMarkdown(content, withVisual({deferCodeHighlight: true}));
                     } else if (highlightCache) {
-                        md.innerHTML = ctx.ui.renderMarkdown(content, {highlightCache});
+                        md.innerHTML = ctx.ui.renderMarkdown(content, withVisual({highlightCache}));
                     } else {
-                        md.innerHTML = ctx.ui.renderMarkdown(content);
+                        md.innerHTML = ctx.ui.renderMarkdown(content, visualOff ? {visualOff: true} : undefined);
                     }
                     enhanceAICodeBlocks(md);
                     enhanceAITables(md, {streaming: !!streaming});
@@ -1841,8 +1891,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     // 重建/重新插入会重置 widget loading 的 CSS 动画对象，按消息起点补负 delay 相位，
                     // 让扫光 / 转环 / 呼吸接着走而不是每帧回弹（用户反馈「转一点又被重置」）。
                     if (streaming) syncWidgetLoadingPhase(md, message);
-                    // svg / html / mermaid / echarts 围栏 → 可视化卡片；流式期间只占位，
-                    // echarts 例外（JSON 解析通过即提前挂载），其余整轮结束后再挂载
+                    // 流式期间 HTML / SVG 渐进预览，完整静态围栏提前挂载；活卡脚本留到收尾。
                     enhanceWidgets(md, {
                         owner, modes: owner?.modes, notify: flash,
                         streaming: !!streaming,
@@ -1860,6 +1909,9 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 } else {
                     md.textContent = '';
                 }
+                const append = previous?.owner === ownerKey && content.startsWith(previous.content)
+                    && message.status !== 'stopped' && message.status !== 'error';
+                revealAnswerTail(md, !!streaming, append ? content.length - previous.content.length : -1);
                 md.dataset.renderSig = mdSig;
                 // 收尾时可读最后一次结果，但不把缓存留在历史消息；切换宿主由 WeakMap 回收。
                 answerRevisions.set(md, {content, owner: ownerKey, highlightCache: streaming ? highlightCache : undefined});
@@ -1979,5 +2031,6 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         enhanceAICodeBlocks,
         enhanceAITables,
         enhanceAnswerBody,
+        enhancePlanWidgets,
     };
 }

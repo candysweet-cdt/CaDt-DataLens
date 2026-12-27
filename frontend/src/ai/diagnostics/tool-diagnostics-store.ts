@@ -14,7 +14,29 @@ export interface DiagnosticIssueSummary {
     retryable?: boolean;
 }
 
+export type ToolContractTrace = {
+    protocol: string; model?: string; fields: string[]; required?: string[] | null; strict?: boolean;
+};
+
+// 只取最终请求的键和协议，不保存 schema 描述、工具参数值或未知键原文。
+function contractSummary(contract: ToolContractTrace | undefined, args: unknown) {
+    if (!contract || !Array.isArray(contract.fields)) return undefined;
+    const safeKeys = (keys: string[]) => keys.filter(k => /^[a-zA-Z_][\w.-]{0,79}$/.test(k)).slice(0, 128).sort();
+    const fields = safeKeys(contract.fields);
+    const required = safeKeys(Array.isArray(contract.required) ? contract.required : []);
+    const keys = args && typeof args === 'object' ? Object.keys(args) : [];
+    const received = fields.filter(key => keys.includes(key));
+    return {
+        protocol: contract.protocol, model: contract.model || '',
+        strict: typeof contract.strict === 'boolean' ? String(contract.strict) : '未指定',
+        fields, required, received, extraCount: keys.length - received.length,
+        missing: required.filter(k => !received.includes(k)),
+        full: fields.some(k => !required.includes(k)) && received.length === fields.length,
+    };
+}
+
 export interface ToolDiagnosticRecord {
+    contract?: ReturnType<typeof contractSummary>;
     seq: number;
     ts: number;
     sessionId: string;
@@ -32,6 +54,7 @@ export interface ToolDiagnosticRecord {
 }
 
 export interface DiagnosticFilter {
+    model?: string;
     tool?: string;
     sessionId?: string;
     onlyFailed?: boolean;
@@ -137,6 +160,7 @@ export function createToolDiagnosticsStore(options?: {cap?: number; now?: () => 
         sessionId?: unknown;
         tool?: unknown;
         args?: unknown;
+        contract?: ToolContractTrace;
         issue: {
             code: string;
             rule: string;
@@ -165,6 +189,7 @@ export function createToolDiagnosticsStore(options?: {cap?: number; now?: () => 
         return append({
             sessionId: String(entry.sessionId == null ? '' : entry.sessionId),
             tool: String(entry.tool == null ? '' : entry.tool),
+            contract: contractSummary(entry.contract, entry.args),
             phase: 'rejected',
             ok: false,
             issue: summary,
@@ -178,21 +203,25 @@ export function createToolDiagnosticsStore(options?: {cap?: number; now?: () => 
         sessionId?: unknown;
         tool?: unknown;
         args?: unknown;
+        contract?: ToolContractTrace;
         semanticArgs?: unknown;
         ok?: boolean;
         failureCode?: string;
+        blocked?: boolean;
         durationMs?: number;
         warnings?: string[];
     }): ToolDiagnosticRecord {
         const record: Omit<ToolDiagnosticRecord, 'seq' | 'ts'> = {
             sessionId: String(entry.sessionId == null ? '' : entry.sessionId),
             tool: String(entry.tool == null ? '' : entry.tool),
+            contract: contractSummary(entry.contract, entry.args),
             phase: 'done',
             ok: entry.ok !== false,
             argsSummary: redactDiagnosticArgs(entry.args == null ? {} : entry.args),
             semanticArgsSummary: redactDiagnosticArgs(
                 entry.semanticArgs == null ? (entry.args == null ? {} : entry.args) : entry.semanticArgs),
         };
+        if (entry.blocked) record.blocked = true;
         if (entry.failureCode) record.failureCode = String(entry.failureCode).slice(0, 120);
         if (entry.durationMs != null && Number.isFinite(Number(entry.durationMs))) {
             record.durationMs = Math.max(0, Math.round(Number(entry.durationMs)));
@@ -225,6 +254,7 @@ export function filterDiagnosticRecords(records: ToolDiagnosticRecord[], filter?
     return (records || []).filter((record) => {
         if (!record) return false;
         if (f.onlyFailed && !(record.phase === 'rejected' || record.ok === false)) return false;
+        if (f.model && record.contract?.model !== f.model) return false;
         if (tool && record.tool !== tool) return false;
         if (sessionId && record.sessionId !== sessionId) return false;
         return true;

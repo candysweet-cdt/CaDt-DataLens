@@ -14,6 +14,7 @@ import {formatCommandDuration} from './ai-terminal-tools.ts';
 import {answerThinkingDefaultCollapsed} from '../chat/ai-always-collapse.ts';
 import {CONTINUATION_PROMPT, truncatedNotice} from '../chat/ai-truncation.ts';
 import {isolationPrefixHint, worktreeModelPrefix} from './ai-worktree.ts';
+import {isChatSession} from '../session/ai-session-scope.ts';
 
 // ── 本文件内容 ──
 // 从宿主文件机器筛选外提：不碰任何可变状态、不调用其他工厂内函数。
@@ -223,10 +224,11 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
     }
 
     function askStateLabel(ask: any) {
-        // 非阻塞提问的两个结局换个说法：用户点的是「不回答」不是「跳过」，cancelled 是模型自己撤回的。
+        // 非阻塞提问的两个结局换个说法：用户点的是「不回答」不是「跳过」，
+        // cancelled 是模型自己撤回的（用户从「待处理」弹层关掉的记 source=user，显示为已关闭）。
         if (ask && ask.async === true) {
             if (ask.state === 'skipped') return '已拒答';
-            if (ask.state === 'cancelled') return '已撤回';
+            if (ask.state === 'cancelled') return ask.source === 'user' ? '已关闭' : '已撤回';
         }
         return ({
             pending: '等待回答',
@@ -241,7 +243,9 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
 
     function askResultText(ask: any) {
         if (ask.async === true && ask.state === 'skipped') return '用户选择不回答';
-        if (ask.async === true && ask.state === 'cancelled') return 'AI 已撤回这个问题';
+        if (ask.async === true && ask.state === 'cancelled') {
+            return ask.source === 'user' ? '用户已关闭这个问题' : 'AI 已撤回这个问题';
+        }
         if (ask.state === 'timeout' && ask.source === 'timeout_recommended') return '超时未回答，已自动采用推荐项';
         if (ask.state === 'timeout') return '超时未回答，已交给 AI 决定并继续';
         if (ask.state === 'timeout_abort') return '超时未回答，已停止本轮';
@@ -332,6 +336,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
             case 'ask_user_async': return {verb: '提问', icon: 'question'};
             case 'app_control': return {verb: '应用操作', icon: 'gear'};
             case 'windows_control_mode': return {verb: '桌面控制', icon: 'cursor'};
+            case 'work_tools': return {verb: '工作工具', icon: 'toolbox'};
             case 'todo_write': return {verb: '任务', icon: 'check'};
             case 'notify_send': return {verb: '消息', icon: 'bell'};
             case 'env_list': return {verb: '环境变量', icon: 'shield'};
@@ -430,6 +435,10 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
                 return {primary: '', dir: ''};
             case 'plan_mode':
                 return {primary: args.enabled === false ? '退出' : '进入', dir: ''};
+            case 'work_tools': {
+                const workAction = aiTextOf(args.action).trim();
+                return {primary: workAction === 'exit' ? '收回' : workAction === 'status' ? '状态' : '进入', dir: ''};
+            }
             case 'submit_plan':
                 // 计划正文很长，卡头只显示标题（缺省「计划文档」），绝不把 plan 参数塞进摘要
                 return {primary: aiTextOf(args.title).trim().slice(0, 60) || '计划文档', dir: ''};
@@ -619,6 +628,9 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
                 }
             }
         }
+        // 聊天会话执行已批准的计划属于工作：工作面随批准一并开启，否则模型拿到计划却没有改文件的工具。
+        const workToolsBefore = session.workTools === true;
+        if (isChatSession(session)) session.workTools = true;
         session.planMode = false;
         setDismissedPlanApproval('');
         persistSessions();
@@ -635,6 +647,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
         });
         if (!ok) {
             session.planMode = true;
+            session.workTools = workToolsBefore;
             persistSessions();
             updateScopeUI();
             updateComposerTakeover(true);

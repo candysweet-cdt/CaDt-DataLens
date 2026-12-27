@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAIWorktree, mainRootWriteVerdict, normalizeWorktreeState, resolveWorktreeTarget} from '../../../src/ai/tools/ai-worktree.ts';
+import {createAIWorktree, mainRootWriteVerdict, normalizeWorktreeState, resolveWorktreeTarget, withRootMergeLock} from '../../../src/ai/tools/ai-worktree.ts';
 import {createAgentIsolation, createIsolation} from '../../../src/ai/tools/isolation-provider.ts';
 import {encodeAgentRun, normalizeAgentRuns} from '../../../src/ai/agent/ai-agent-resume.ts';
 import {emptyPermissionRules} from '../../../src/ai/security/ai-permissions.ts';
@@ -19,8 +19,8 @@ const pending = {
         {relPath:'blocked', kind:'modify', status:'conflict', reason:'冲突'}],
 };
 
-function harness() {
-    const session: any = {id: 'main', scope: 'full', workspace: root, worktree: null};
+function harness(scope: string = 'auto') {
+    const session: any = {id: 'main', scope, workspace: root, worktree: null};
     const calls: string[] = [];
     const subs: any[] = [];
     const backend: any = new Proxy({
@@ -113,7 +113,7 @@ test('deny, empty list, stale root, changed scope and missing copy all fail clos
     await dispatch('create');
     assert.equal(session.worktree,null);
     vote.allow=true;
-    await mod.createForSession(session,'label',{provider:'snapshot'});
+    await mod.createForSession(session,'label',{provider:'snapshot',skipConfirm:true});
     vote.allow=false;
     assert.match(await dispatch('export'), /WORKTREE_DENIED/);
     vote.allow=true;
@@ -174,6 +174,32 @@ test('dirty during approval, editor failure, rule read failure and changed proje
     assert.equal(calls.includes('review'),false);
 });
 
+test('Full 档：主隔离区自动创建、干净回灌、可恢复丢弃；有冲突时不静默应用', async () => {
+    const {backend,vote,dispatch,calls,session}=harness('full');
+    const created=await dispatch('create');
+    assert.ok(created);
+    assert.equal(calls.includes('approval:snapshot:create'),false);
+    assert.ok(calls.includes('create:main'));
+    // 有冲突/受保护文件时不自动应用
+    const blocked=await dispatch('export');
+    assert.match(blocked,/冲突/);
+    assert.equal(calls.includes('review'),false);
+    assert.equal(calls.some(x=>x.startsWith('apply:')),false);
+    // 预检全干净 → 自动应用
+    const clean={...pending,files:[pending.files[0]]};
+    backend.IsolationPreview=async()=>clean;
+    const out=await dispatch('export');
+    assert.match(out,/reviewed/);
+    assert.equal(calls.includes('review'),false);
+    assert.ok(calls.includes('apply:'+main.name));
+    // 可恢复存档成功 → 自动丢弃
+    const dropped=await dispatch('discard');
+    assert.match(dropped,/归档/);
+    assert.equal(calls.some(x=>x.startsWith('approval:snapshot:discard')),false);
+    assert.equal(session.worktree,null);
+    assert.ok(vote.allow);
+});
+
 test('provider failures never substitute Git or main; old hosts retain Git', async () => {
     const {backend,session,calls}=harness();
     backend.IsolationCreate=async()=>{throw Error('limit');};
@@ -183,4 +209,23 @@ test('provider failures never substitute Git or main; old hosts retain Git', asy
     assert.deepEqual(calls,[]);
     const old:any={GitWorktreeAdd:async (...args:any[])=>({name:'g',args})};
     assert.deepEqual(await createIsolation(old,root,'x','main',true),{name:'g',args:[root,'x','main',true]});
+});
+
+test('withRootMergeLock：同一主根串行合并，不同主根互不阻塞', async () => {
+    const order: string[] = [];
+    let releaseFirst!: () => void;
+    let releaseOther!: () => void;
+    const gate = new Promise<void>((r) => { releaseFirst = r; });
+    const p1 = withRootMergeLock('D:/main-a', async () => { order.push('a1-start'); await gate; order.push('a1-end'); return 1; });
+    const p2 = withRootMergeLock('d:/MAIN-A/', async () => { order.push('a2'); return 2; });
+    const p3 = withRootMergeLock('D:/main-b', async () => { order.push('b1-start'); await new Promise<void>((r) => { releaseOther = r; }); order.push('b1-end'); return 3; });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(order, ['a1-start', 'b1-start'], '不同主根并行，同主根第二个必须等待');
+    releaseOther();
+    assert.equal(await p3, 3);
+    assert.equal(order.includes('a2'), false, '前一个合并完成前不得开始第二个');
+    releaseFirst();
+    assert.equal(await p1, 1);
+    assert.equal(await p2, 2);
+    assert.deepEqual(order.filter((x) => x.startsWith('a')), ['a1-start', 'a1-end', 'a2']);
 });

@@ -155,7 +155,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     const openAgentTeamTab = ctx.openAgentTeamTab;
 
     let hudReady = false;             // HUD 块执行完才置真，之前的 ctx.ui.renderSessionList 调用跳过
-    const AGENT_STATE_LABEL: Record<string, any> = {running: '运行中', done: '已完成', error: '失败', stopped: '已停止'};
+    const AGENT_STATE_LABEL: Record<string, any> = {running: '运行中', done: '已完成', error: '失败', stopped: '已停止', interrupted: '已中断'};
 
     // ---- 后台浏览器（hidden_browser_read）在「终端」弹层里的运行态 ----
     // 真源在 Go（BrowserHiddenStatus）：读取中 / 空闲保留 / 已回收都以后端为准。

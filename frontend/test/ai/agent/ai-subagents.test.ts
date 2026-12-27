@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {takeInboxBatch, inboxMessageText, canReviveRecord, isStaleRecord, subReadScopeOf, commandAuditSummary, subTreeOwned, subTreeIdsOf, resolveWaitTimeoutSec, resolveSubAgentRounds, pendingInboxCount, waitWakeText, waitTimeoutText, waitIdleBudgetText, waitIdleCharge, waitJobDoneText, waitJobTimeoutText, waitJobPreemptedText, markJobReported, jobReportedAlready, AI_INBOX_WAIT_IDLE_BUDGET_SEC, agentDescendsFrom, parentSessionIdOf, agentMessageBlocks, agentRecordBlocks, agentTranscriptBlocks, agentBlockSig, agvToolDefaultCollapsed, agentViewTabName, agentViewRuntimeText, agentToolArgBrief, parseTranscriptLines, shouldStopSubOnSessionStop, AI_INBOX_WAIT_MAX_SEC} from '../../../src/ai/agent/ai-subagents.ts';
+import {takeInboxBatch, inboxMessageText, canReviveRecord, isStaleRecord, subReadScopeOf, commandAuditSummary, subTreeOwned, subTreeIdsOf, resolveWaitTimeoutSec, resolveSubAgentRounds, pendingInboxCount, waitWakeText, waitTimeoutText, waitIdleBudgetText, waitIdleCharge, waitJobDoneText, waitJobTimeoutText, waitJobPreemptedText, markJobReported, jobReportedAlready, AI_INBOX_WAIT_IDLE_BUDGET_SEC, agentDescendsFrom, parentSessionIdOf, agentMessageBlocks, agentRecordBlocks, agentTranscriptBlocks, agentBlockSig, agvToolDefaultCollapsed, agentViewRuntimeText, agentToolArgBrief, parseTranscriptLines, shouldStopSubOnSessionStop, AI_INBOX_WAIT_MAX_SEC} from '../../../src/ai/agent/ai-subagents.ts';
 
 // 源码静态守卫：const sub = { ... } 对象字面量求值期间，const sub 尚未初始化，
 // 块内任何 `sub.` 自引用都会抛 TDZ（Cannot access 'sub' before initialization，
@@ -475,19 +475,9 @@ test('agvToolDefaultCollapsed：长输出与噪声工具默认收起，短输出
     assert.equal(agvToolDefaultCollapsed(undefined, undefined), false);
 });
 
-test('agentViewTabName：状态前缀可辨，名字清洗，未知状态不加前缀', () => {
-    assert.equal(agentViewTabName('调研子代理', 'running'), '⟳ 调研子代理');
-    assert.equal(agentViewTabName('调研子代理', 'done'), '✓ 调研子代理');
-    assert.equal(agentViewTabName('调研子代理', 'error'), '✕ 调研子代理');
-    assert.equal(agentViewTabName('调研子代理', 'stopped'), '■ 调研子代理');
-    assert.equal(agentViewTabName('调研子代理', ''), '调研子代理', '无状态不加前缀');
-    assert.equal(agentViewTabName('  调研  子代理 ', 'done'), '✓ 调研 子代理', '空白折叠');
-    assert.equal(agentViewTabName('', 'running'), '⟳ 子代理', '空名回退');
-    assert.equal(agentViewTabName(null, null), '子代理');
-});
-
 test('agentViewRuntimeText：轮次 · 耗时 · token · 状态，缺字段跳过', () => {
     assert.equal(agentViewRuntimeText(null), '');
+    assert.equal(agentViewRuntimeText({state: 'interrupted'}), '已中断');
     assert.equal(agentViewRuntimeText({state: 'running', rounds: 3, ms: 12500, tokens: 55800}),
         '轮次 3 · 13s · 55.8k tok · 运行中');
     assert.equal(agentViewRuntimeText({state: 'done', rounds: 0, ms: 0, tokens: 0}), '已完成', '零值跳过只留状态');

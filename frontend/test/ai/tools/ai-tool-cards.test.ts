@@ -541,6 +541,8 @@ test('表格浮动工具条接线：enhanceAITables 定义、两处挂载、去�
         '复制钮点击必须解码 data-md-table（base64）再复制');
     assert.match(fn, /copyText\(src, '表格'\)/, '必须走 copyText 复制原始 Markdown');
     assert.match(fn, /onClick: \(\) => openTableFullscreen\(table\)/, '全屏钮点击必须打开表格查看层');
+    assert.match(fn, /bindBlockToolbarSafeHover\(wrap, toolbar\)/,
+        '浮条浮在包层外，必须绑安全三角悬停防止斜向移动途中 :hover 丢失');
     assert.match(fn, /function openTableFullscreen\(table: any\)/, '表格查看层函数必须存在');
     assert.match(fn, /overlayStack\.open\(\{[\s\S]*?id: 'ai-table-fullscreen',\s*\n\s*kind: 'lightbox',/,
         '查看层必须经弹层栈注册（lightbox 档），Esc 归栈序分发，不自挂监听');
@@ -574,6 +576,8 @@ test('表格浮动工具条样式：浮在表格上方不占高度、悬停/聚�
         '工具条默认隐藏');
     assert.match(css, /\.ai-table-wrap:hover > \.block-toolbar,\s*\.ai-table-wrap:focus-within > \.block-toolbar \{[^}]*opacity: 1;[^}]*pointer-events: auto;/,
         '悬停整张表或键盘聚焦时必须显形（只走 :hover 会伤键盘用户）');
+    assert.match(css, /\.ai-table-wrap\.block-toolbar-open > \.block-toolbar \{[^}]*opacity: 1;[^}]*pointer-events: auto;/,
+        '安全三角过渡区挂 .block-toolbar-open 时必须显形且可点');
     assert.match(css, /@media \(hover: none\) \{\s*\.ai-table-wrap > \.block-toolbar \{ opacity: \.55;/,
         '触屏无 hover，工具条必须常驻低透明度显形');
     assert.match(css, /\.ai-table-wrap:first-child \{ margin-top: 0; \}/,
@@ -657,6 +661,10 @@ test('异步提问卡（真实 DOM）：待答时列出问题并给「回答」�
         const cancelled = render({state: 'cancelled'});
         check(cancelled.querySelector('.ai-ask-quote-tail').textContent === '已撤回', '撤回的收起行');
         check(cancelled.querySelector('.ai-ask-result').textContent === 'AI 已撤回这个问题', '撤回的结局短句');
+        // 用户在「待处理」弹层里关掉的：source=user，区别于模型撤回
+        const closed = render({state: 'cancelled', source: 'user'});
+        check(closed.querySelector('.ai-ask-quote-tail').textContent === '已关闭', '关闭的收起行');
+        check(closed.querySelector('.ai-ask-result').textContent === '用户已关闭这个问题', '关闭的结局短句');
 
         // ④ 阻塞提问的待答卡不变
         const blocking = document.createElement('div');
@@ -664,5 +672,48 @@ test('异步提问卡（真实 DOM）：待答时列出问题并给「回答」�
             ask: {...ask, async: false, state: 'pending'}}, {}, session);
         check(blocking.textContent.includes('等待在底部输入框回答') && !blocking.querySelector('.ai-approval-actions'),
             '阻塞提问仍是「等待在底部输入框回答…」，没有「回答」入口');
+    });
+});
+
+test('禁用配图（真实 DOM）：聊天会话禁用档下，主回答的渲染请求带上 visualOff；开回来后不带', t => {
+    inBrowser(t, ['src/ai/tools/ai-tool-cards.ts'], async ({createAIToolCards}, check) => {
+        const renderCalls: any[] = [];
+        const session: any = {id: 'c1', mode: 'chat', visualMode: 'off'};
+        const tools = createAIToolCards({
+            settings: {}, toolStateText: () => '完成', currentSession: () => session,
+            getScopeRoot: () => '', appendActions: () => {},
+            assistantName: () => 'AI',
+            aiThinkKey: (m: any, i: any) => 'c1:' + (m.ts || i),
+            aiThinkLabel: () => '已深度思考',
+            thinkFoldState: new Map<string, boolean>(),
+            toggleThink: () => {},
+            resolveAIImages: () => {},
+            ui: {
+                renderThinkBody: () => {},
+                // 思考链的渲染请求带 widgets=false；主回答的在 opts 里，逐次记下来（没传 opts 也要记一笔）
+                renderMarkdown: (_text: any, opts: any) => { renderCalls.push({called: true, ...(opts || {})}); return '<p>正文</p>'; },
+            },
+        } as any);
+        const wrap = document.createElement('div');
+        wrap.className = 'ai-msg assistant';
+        const bubble = document.createElement('div');
+        bubble.className = 'ai-bubble';
+        const md = document.createElement('div');
+        md.className = 'ai-md';
+        bubble.appendChild(md);
+        wrap.appendChild(bubble);
+        const content = '结论\n\n```svg\n<svg viewBox="0 0 10 10"></svg>\n```\n';
+
+        tools.updateAssistantElement(wrap, {role: 'assistant', content, ts: 100, status: 'done'} as any, false, {session});
+        const mainCalls = renderCalls.filter((opts) => opts && opts.widgets === undefined);
+        check(mainCalls.length === 1, '主回答只渲染一次');
+        check(mainCalls[0] && mainCalls[0].visualOff === true, '禁用档：主回答的渲染请求带 visualOff（围栏不出卡片）');
+
+        // 切回较多：同一条消息重画，渲染请求不再带 visualOff
+        session.visualMode = 'rich';
+        tools.updateAssistantElement(wrap, {role: 'assistant', content, ts: 100, status: 'done'} as any, false, {session});
+        const after = renderCalls.filter((opts) => opts && opts.widgets === undefined);
+        check(after.length === 2, '归属键随档位变化，消息必须重画（否则卡片 ↔ 源码不切换）');
+        check(after[1] && after[1].visualOff === undefined, '较多档不带 visualOff');
     });
 });

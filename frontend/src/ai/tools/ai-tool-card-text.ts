@@ -3,6 +3,7 @@
 // 审批态全覆盖）、③ 待审批占位条（完整 diff 与「放弃 / 应用」在 composer 接管区，这里只留一行
 // 提示，避免长 diff 把消息流撑高、按钮被推出视野）、④ 审批来源标签与「谁放行的」尾注。
 // 五个符号都被 ai/tools/ai-tool-cards.ts 经 ctx 取用，本模块不碰 DOM 状态、不读宿主闭包。
+import {blockedToolLabel} from '../chat/ai-tool-failure-guard.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 
 type ToolAgentState = {state?: string} | null | undefined;
@@ -17,6 +18,7 @@ type ToolApproval = {
     remember?: string;
 } | null | undefined;
 type ToolCardMessage = {
+    content?: unknown;
     name?: string;
     status?: string;
     interrupted?: boolean;
@@ -50,12 +52,23 @@ export function toolArgsSummary(value: unknown): string {
     }
 }
 
+export function spawnCapabilityText(agent: {permissionSummary?: string; preset?: string; sandboxMode?: string; state?: string}): string {
+    if (agent.permissionSummary) return '能力 ' + (agent.preset || '预设未知') + ' · ' + agent.permissionSummary;
+    if (!agent.preset && !agent.sandboxMode && agent.state === 'error') return '能力未记录';
+    const mode = agent.sandboxMode === 'workspace-write' ? '可写'
+        : agent.sandboxMode === 'danger-full-access' ? '完全权限（命令不进 OS 沙箱，可写工作区外路径，操作记录不含命令正文和目标路径）'
+        : agent.sandboxMode === 'read-only' ? '只读' : '权限未知';
+    return '能力 ' + (agent.preset || '预设未知') + ' · ' + mode;
+}
+
 export function createAIToolCardText() {
 
     /**
      * 工具消息（含派生状态：子代理 / 后台命令 / 审批）
      */
     function toolStateText(message: ToolCardMessage): string {
+        const blocked = blockedToolLabel(message.content);
+        if (blocked) return blocked;
         if (message.name === 'spawn_agent' && message.agent) {
             if (message.agent.state === 'running') return '运行中…';
             if (message.agent.state === 'stopped') return '已停止';

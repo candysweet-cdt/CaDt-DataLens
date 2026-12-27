@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {emptyPermissionRules} from '../../../src/ai/security/ai-permissions.ts';
 import {
     WORKTREE_REL_DIR,
     WORKTREE_PATCH_LIMIT,
@@ -243,6 +244,7 @@ function makeWorktreeMod({scope = 'full', approval = {approved: true}, backend =
             ...backend,
         } as any,
         getScopeRoot: () => 'D:/repo',
+        snapshotRules: async () => emptyPermissionRules(),
         currentSession: () => session,
         currentScopeOf: () => scope,
         persistSessions,
@@ -274,9 +276,9 @@ function makeWorktreeMod({scope = 'full', approval = {approved: true}, backend =
     return {mod, session};
 }
 
-test('manageTool(create)：AI 主动创建走审批卡（full 档同样）、批准后才建', async () => {
+test('manageTool(create)：非 Full 档创建走审批卡、批准后才建', async () => {
     const calls = [];
-    const {mod, session} = makeWorktreeMod({scope: 'full', calls});
+    const {mod, session} = makeWorktreeMod({scope: 'auto', calls});
     const out = await mod.manageTool({session, toolMessage: {toolCallId: 'c1'}}, {action: 'create', label: 'demo', reason: '测试：隔离试改'});
     // 顺序：先审批卡，后 GitWorktreeAdd
     assert.equal(calls[0].kind, 'approval');
@@ -287,9 +289,9 @@ test('manageTool(create)：AI 主动创建走审批卡（full 档同样）、批
     assert.ok(out.includes('已创建隔离工作区'));
 });
 
-test('manageTool(create)：审批拒绝/取消时不建 worktree', async () => {
+test('manageTool(create)：非 Full 审批拒绝/取消时不建 worktree', async () => {
     const calls = [];
-    const {mod, session} = makeWorktreeMod({approval: {approved: false}, calls});
+    const {mod, session} = makeWorktreeMod({scope: 'auto', approval: {approved: false}, calls});
     const out = await mod.manageTool({session, toolMessage: {toolCallId: 'c2'}}, {action: 'create', label: 'demo', reason: '测试：拒绝路径'});
     assert.equal(calls.length, 1);
     assert.equal(calls[0].kind, 'approval');
@@ -297,9 +299,9 @@ test('manageTool(create)：审批拒绝/取消时不建 worktree', async () => {
     assert.ok(out.includes('取消了隔离工作区创建'));
 });
 
-test('manageTool(discard)：AI 主动丢弃走审批卡并附改动统计，批准后才删', async () => {
+test('manageTool(discard)：非 Full 档丢弃走审批卡并附改动统计，批准后才删', async () => {
     const calls = [];
-    const {mod, session} = makeWorktreeMod({calls});
+    const {mod, session} = makeWorktreeMod({scope: 'auto', calls});
     session.worktree = {name: 'demo-ab12', branch: 'cadt/wt/demo-ab12', path: 'D:/repo/.cadt/worktree/demo-ab12', baseSha: 'abcdef1234', createdAt: 1};
     const out = await mod.manageTool({session, toolMessage: {toolCallId: 'c3'}}, {action: 'discard', reason: '测试：收尾清理'});
     assert.equal(calls[0].kind, 'approval');
@@ -311,9 +313,28 @@ test('manageTool(discard)：AI 主动丢弃走审批卡并附改动统计，批�
     assert.ok(out.includes('已丢弃隔离工作区'));
 });
 
-test('manageTool(create)：审批通过后创建失败要把 approval 落成 failed（不再假成功）', async () => {
+test('manageTool(create)：Full 档不弹审批卡、直接创建', async () => {
+    const calls = [];
+    const {mod, session} = makeWorktreeMod({scope: 'full', calls});
+    const out = await mod.manageTool({session, toolMessage: {toolCallId: 'f1'}}, {action: 'create', label: 'demo', reason: '完整权限自主开发'});
+    assert.equal(calls.some((c) => c.kind === 'approval'), false);
+    assert.equal(calls[0].kind, 'add');
+    assert.ok(out.includes('已创建隔离工作区'));
+});
+
+test('manageTool(discard)：edit 档仍等待人工审批后才删', async () => {
+    const calls = [];
+    const {mod, session} = makeWorktreeMod({scope: 'edit', calls});
+    session.worktree = {name: 'demo-ab12', branch: 'cadt/wt/demo-ab12', path: 'D:/repo/.cadt/worktree/demo-ab12', baseSha: 'abcdef1234', createdAt: 1};
+    const out = await mod.manageTool({session, toolMessage: {toolCallId: 'f2'}}, {action: 'discard', reason: '测试'});
+    assert.equal(calls[0].kind, 'approval');
+    assert.ok(out.includes('已丢弃隔离工作区'));
+});
+
+test('manageTool(create)：非 Full 审批通过后创建失败要把 approval 落成 failed（不再假成功）', async () => {
     const calls = [];
     const {mod, session} = makeWorktreeMod({
+        scope: 'auto',
         calls,
         backend: {
             GitWorktreeAdd: async () => {

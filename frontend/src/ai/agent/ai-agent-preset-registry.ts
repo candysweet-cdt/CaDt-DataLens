@@ -32,6 +32,24 @@ export const HOST_PRESET_FULL_WRITE = 'host.full-write';
 // fs.mode = min(workspace-write, 父档上限)——等价旧「默认封顶 auto」。
 const HOST_PRESETS = [
     {
+        id: 'host.verify', name: '只读验证',
+        tools: [...HOST_READONLY_TOOLS, ...HOST_COMMAND_TOOLS],
+        fs: {mode: 'read-only'}, execution: {command: 'sandboxed'},
+        delegation: {canSpawn: false}, interaction: {askParent: true},
+    },
+    {
+        id: 'host.editor', name: '限定范围编辑',
+        tools: [...HOST_READONLY_TOOLS, ...HOST_WRITE_TOOLS],
+        fs: {mode: 'workspace-write'}, execution: {command: 'denied'},
+        delegation: {canSpawn: false}, interaction: {askParent: true},
+    },
+    {
+        id: 'host.workspace-write', name: '工作区开发',
+        tools: [...HOST_READONLY_TOOLS, ...HOST_WRITE_TOOLS, ...HOST_COMMAND_TOOLS],
+        fs: {mode: 'workspace-write'}, execution: {command: 'sandboxed'},
+        delegation: {canSpawn: false}, interaction: {askParent: true},
+    },
+    {
         id: HOST_PRESET_DEFAULT,
         name: '默认子代理',
         tools: [...HOST_READONLY_TOOLS, ...HOST_COMMAND_TOOLS],

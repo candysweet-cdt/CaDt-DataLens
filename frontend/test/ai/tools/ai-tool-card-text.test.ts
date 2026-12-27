@@ -3,9 +3,18 @@
 // （而不是源码切片），错误文案 / 少一个状态分支都会当场红。
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createAIToolCardText} from '../../../src/ai/tools/ai-tool-card-text.ts';
+import {createAIToolCardText, spawnCapabilityText} from '../../../src/ai/tools/ai-tool-card-text.ts';
 
 const mod = createAIToolCardText();
+
+test('子代理启动失败不虚构权限，旧熔断回执优先于 done', () => {
+    assert.equal(spawnCapabilityText({state: 'error'}), '能力未记录');
+    const full = spawnCapabilityText({preset: 'host.full-write', sandboxMode: 'danger-full-access'});
+    assert.match(full, /完全权限.*不进 OS 沙箱.*工作区外.*不含命令正文和目标路径/);
+    assert.equal(spawnCapabilityText({preset: 'host.full-write', sandboxMode: 'workspace-write'}), '能力 host.full-write · 可写');
+    assert.equal(mod.toolStateText({name: 'spawn_agent', status: 'done', content: '【工具熔断】已停止执行该工具（连续同类失败达上限）'}), '已熔断');
+    assert.equal(mod.toolStateText({status: 'done', content: '【重复调用拦截】同一工具以完全相同的参数已执行 5 次'}), '已拦截');
+});
 
 /** 只够占位条用的 DOM 桩。 */
 function makeContainer() {

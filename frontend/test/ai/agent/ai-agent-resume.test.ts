@@ -35,6 +35,14 @@ function makeSub(over = {}) {
     };
 }
 
+test('思考档位随子代理冷恢复，仅保留模型标识与菜单键', () => {
+    const sub: any = makeSub();
+    sub.session.reasoningOverride = {profileId: 'p1', modelId: 'm1', level: 'high', extra: 'ignore'};
+    const run = encodeAgentRun(sub, 'running');
+    const [restored] = normalizeAgentRuns(JSON.parse(JSON.stringify([run])));
+    assert.deepEqual(restored.run.reasoningOverride, {profileId: 'p1', modelId: 'm1', level: 'high'});
+});
+
 test('encodeAgentRun：v2 快照携带能力快照与授权来源（§8.1）', () => {
     const run = encodeAgentRun(makeSub(), 'running');
     assert.equal(run.v, AI_AGENT_RUN_VERSION);

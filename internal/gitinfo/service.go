@@ -24,8 +24,26 @@ type Service struct {
 
 // New 构造绑定承载类型。
 func New(deps Deps) *Service {
-	return &Service{snapshots: isolation.New(isolation.Deps{DataContainer: deps.DataContainer}), deps: deps,
+	return &Service{snapshots: isolation.New(isolation.Deps{DataContainer: deps.DataContainer, IgnoredFiles: snapshotIgnoredFiles}), deps: deps,
 		status: newStatusCache(), headText: newHeadTextCache(), run: gitRunOut}
+}
+
+// 只把已通过目录检查的相对路径交给 Git。保留索引判断，已跟踪文件即使匹配忽略规则也纳入快照。
+// Git 缺失、非仓库、超时或输出不完整时沿用完整扫描，不依据残缺清单跳过文件。
+func snapshotIgnoredFiles(root string, paths []string) map[string]bool {
+	if len(paths) == 0 {
+		return nil
+	}
+	args := gitReadArgs("check-ignore", "--stdin", "-z")
+	out, code, err := gitRunEnv(root, args, nil, strings.Join(paths, "\x00")+"\x00", 5000)
+	if err != nil || code != 0 || !strings.HasSuffix(out, "\x00") {
+		return nil
+	}
+	ignored := make(map[string]bool)
+	for _, path := range strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") {
+		ignored[path] = true
+	}
+	return ignored
 }
 
 // dataContainer 解析工作区数据容器（追加 .cadt 即工作区数据根）。

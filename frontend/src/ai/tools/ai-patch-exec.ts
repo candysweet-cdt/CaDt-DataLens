@@ -175,13 +175,14 @@ export function createAIPatchExec(deps: AIPatchExecDeps): AIPatchExec {
                 '建议重新 read_file 目标文件后重写对应 hunk；' + (preview.patchPath ? '补丁文件：' + preview.patchPath : ''),
                 true);
         }
-        // 隔离工作区开启时全档必弹：主根只读闸下 propose_patch 是唯一能写主根的通道，
-        // 与 worktree_manage(export) 的回灌卡同一条红线
+        // 隔离工作区开启时全档仍弹卡（人工审批）：propose_patch 是模型自拟的任意主根补丁，
+        // 无法证明来自本会话隔离区的预检结果；自动回灌只走 worktree_manage(export) 的隔离区链路。
+        // 与 worktree_manage(export) 的回灌卡保持同一安全边界。
         const allowApply = patchAllowApply(
             input,
             aiScopeOf(ctx.session),
             lastUserTextOf(ctx.session && ctx.session.messages),
-            !!(ctx.session && !ctx.session.parentSessionId && normalizeWorktreeState(ctx.session.worktree)),
+            !!(ctx.session && normalizeWorktreeState(ctx.session.worktree)),
         );
         if (!allowApply) {
             // 完全权限档默认走到这里：只产出可分享的 .patch，不弹审批卡打断流程

@@ -363,6 +363,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         // 长任务：声明 longRunning 的工具**不套超时**——正因为「超时只丢结果、
         // 不中断插件」，跑满上限时副作用已经发生而结果被静默扔掉，比超时本身更危险。
         // 这类工具立刻返回任务句柄文本，完成后经 ctx.taskDone 投回会话（见 notifyPluginTaskDone）。
+        let completionDelivered = false;
         const pluginCtx = withCtx(pluginCtxBase({
             pluginId: tool.pluginId,
             pluginName: tool.pluginName,
@@ -379,7 +380,10 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
             scope,
             signal: ctx && ctx.signal,
             // 只有长任务工具拿得到：普通工具给 undefined，避免「以为提示发出去了」。
-            taskDone: tool.longRunning ? (text: any) => notifyPluginTaskDone(tool, session, text) : undefined,
+            taskDone: tool.longRunning ? (text: any) => {
+                if (!completionDelivered) completionDelivered = notifyPluginTaskDone(tool, session, text);
+                return completionDelivered;
+            } : undefined,
         });
         if (tool.longRunning) {
             return formatPluginToolResult(await tool.execute(input, pluginCtx));

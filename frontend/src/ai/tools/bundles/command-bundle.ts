@@ -230,7 +230,7 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             if (!deps.backend.AICommandStart) throw new Error('当前版本不支持后台命令');
             const cwd = deps.sandbox.cwdOf(ctx.session, input.cwd);
             // 显式 shell 与 run_command 同参数、同语义（空串 = 自动档）
-            const shell = aiTextOf(input.shell).trim();
+            const shell = input.shell === 'auto' ? '' : aiTextOf(input.shell).trim();
             // 与 run_command 同口径：子代理走沙箱、永不弹审批，只过项目 deny 规则；
             // 主会话审批链不变。
             const sandbox = deps.sandbox.policy(ctx.session, deps.sandbox.scopeRoot(ctx.session));
@@ -395,7 +395,7 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             const timeoutMs = aiClampInt(input.timeoutMs, 1000, deps.shell.timeoutMaxMs, deps.shell.timeoutDefaultMs);
             // 显式 shell（gitbash / pwsh / cmd）：空串 = 按旧优先级自动选择。
             // 合法性由 Go 侧统一判定（不可用直接报错，绝不静默换一个 shell）。
-            const shell = aiTextOf(input.shell).trim();
+            const shell = input.shell === 'auto' ? '' : aiTextOf(input.shell).trim();
             // 子代理：一律走 OS 沙箱，且永不弹审批（没人可答；沙箱即边界，对齐 dsh 的
             // approval pin never）。主会话：审批链照旧，行为零变化。
             const sandbox = deps.sandbox.policy(ctx.session, deps.sandbox.scopeRoot(ctx.session));

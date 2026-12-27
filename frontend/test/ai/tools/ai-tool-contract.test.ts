@@ -11,6 +11,31 @@ import {
 import {AI_TOOL_DEFS} from '../../../src/ai/tools/ai-tool-defs.ts';
 import type {PreparedToolCall, ToolArgumentIssue} from '../../../src/ai/tools/ai-tool-contract.ts';
 
+test('派单默认值与旧版省略等价，非法隔离和矛盾组合在执行前拒绝', () => {
+    const spawn = (args: object) => prepareToolCall('spawn_agent', {name: '调查', task: '阅读', ...args}, AI_TOOL_DEFS.spawn_agent);
+    for (const args of [{}, {isolation: 'none', provider: 'auto'}, {isolation: 'worktree'},
+        {isolation: 'worktree', provider: 'snapshot'}, {isolation: 'worktree', provider: 'auto'}]) {
+        assert.equal(spawn(args).ok, true);
+    }
+    for (const args of [{provider: 'snapshot'}, {isolation: 'none', provider: 'snapshot'},
+        {isolation: 'typo'}, {isolation: false}, {provider: 'git'}]) {
+        assert.equal(issueOf(spawn(args)).code, 'INVALID_ISOLATION');
+    }
+    assert.equal(issueOf(prepareToolCall('worktree_manage', {action: 'create', provider: 'snapshot', carry: true})).code, 'INVALID_ISOLATION');
+    assert.equal(prepareToolCall('worktree_manage', {action: 'list', provider: 'auto'}).ok, true);
+});
+
+test('有副作用的布尔选项不把字符串当真，合法 false、0 和空正文保持原义', () => {
+    for (const [name, field] of [['delete_path', 'permanent'], ['edit_file', 'replaceAll'], ['propose_patch', 'apply'],
+        ['worktree_manage', 'carry'], ['schedule_toggle', 'enabled'], ['search_text', 'includeIgnored']]) {
+        for (const value of [true, false]) assert.ok(prepareToolCall(name, {[field]: value}).ok);
+        assert.equal(issueOf(prepareToolCall(name, {[field]: 'false'})).code, 'INVALID_OPTION');
+    }
+    const args = {name: 'test', task: 'read', mode: 'background', maxRounds: 0, model: ''};
+    const result = prepareToolCall('spawn_agent', args, AI_TOOL_DEFS.spawn_agent);
+    assert.deepEqual(result.ok && result.semanticArgs, args);
+});
+
 function issueOf(checked: PreparedToolCall): ToolArgumentIssue {
     const issue = (checked as {issue?: ToolArgumentIssue}).issue;
     if (!issue) throw new Error('期望返回参数错误，实际通过校验');

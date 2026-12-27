@@ -116,22 +116,62 @@ func backendLabel(b toolconfig.Backend) string {
 // Label 给出某能力槽第一个后端的可读名；没配置后端返回空串。只看配置，不探测服务器是否连着
 // （连没连上要等惰性启动，给界面算可用性时等不起）——调用时连不上会在 Run 里报出来。
 func (r *Runner) Label(capability string) string {
+	return r.Slot(capability, "").Label
+}
+
+// BackendInfo 是能力槽里一个后端的对外描述：Name 是槽内唯一的后端名（设置里用它记「选了哪一家」），
+// Label 是可读名（「来源/工具」或「内置 <名字>」）。
+type BackendInfo struct {
+	Name  string
+	Label string
+}
+
+// SlotInfo 是一个能力槽在「指名了哪一家」之后的现状。
+type SlotInfo struct {
+	// Choice 是落定后的后端名：prefer 在槽里就是它，否则是槽里的第一个；空 = 槽里没有后端。
+	Choice string
+	// Label 是 Choice 的可读名；空 = 槽里没有后端。
+	Label string
+	// Backends 是槽里的全部后端，按槽内顺序（设置页下拉的选项）。
+	Backends []BackendInfo
+}
+
+// Slot 按配置算出一个能力槽的现状：prefer 是界面上选中的后端名（空 = 不指定，用槽里的第一个）。
+// 只看配置，不探测连接。给「用户在设置里挑用哪一家」的功能用（截图的文字识别）。
+func (r *Runner) Slot(capability, prefer string) SlotInfo {
 	cfg, err := r.deps.ReadConfig()
 	if err != nil {
 		r.logf("读外部工具配置失败：%v", err)
-		return ""
+		return SlotInfo{}
 	}
 	backends := cfg.BackendsOf(capability)
 	if len(backends) == 0 {
-		return ""
+		return SlotInfo{}
 	}
-	return backendLabel(backends[0])
+	info := SlotInfo{Choice: backends[0].Name, Label: backendLabel(backends[0])}
+	for _, backend := range backends {
+		if backend.Name == prefer {
+			info.Choice, info.Label = backend.Name, backendLabel(backend)
+			break
+		}
+	}
+	info.Backends = make([]BackendInfo, 0, len(backends))
+	for _, backend := range backends {
+		info.Backends = append(info.Backends, BackendInfo{Name: backend.Name, Label: backendLabel(backend)})
+	}
+	return info
 }
 
 // Run 按槽里的顺序调用后端，返回第一个成功的结果。input 是规范入参（键是规范名；后端配置的
 // rename 把它映射到远端字段，extra 追加固定字段）。单选模式（autoFallback 关，默认）只用第一个
 // 可用的后端，失败直接报错；回退模式失败沿列表往后切，每个后端最多一次。
 func (r *Runner) Run(ctx context.Context, capability string, input map[string]any) (Result, error) {
+	return r.RunBackend(ctx, capability, "", input)
+}
+
+// RunBackend 同 Run，但先试 prefer 指名的后端（槽内的后端名；空 = 不指定）。用户在界面上选了
+// 「用哪一家」时走这条：选中的排在最前，其余保持原顺序——自动回退开着时仍会沿它们往后切。
+func (r *Runner) RunBackend(ctx context.Context, capability, prefer string, input map[string]any) (Result, error) {
 	cfg, err := r.deps.ReadConfig()
 	if err != nil {
 		return Result{}, fmt.Errorf("读外部工具配置失败: %w", err)
@@ -141,7 +181,7 @@ func (r *Runner) Run(ctx context.Context, capability string, input map[string]an
 	if !ok || len(slot.Backends) == 0 {
 		return Result{}, fmt.Errorf("%w：%s", ErrNotConfigured, capabilityName(key))
 	}
-	backends := slot.Backends
+	backends := preferFirst(slot.Backends, strings.TrimSpace(prefer))
 	if len(input) > inputKeyCap {
 		return Result{}, errors.New("调用参数过多")
 	}
@@ -172,7 +212,11 @@ func (r *Runner) Run(ctx context.Context, capability string, input map[string]an
 				r.logf("调用 %s（%s）", capability, backendLabel(backend))
 				text, callErr := r.deps.Call(ctx, tool.PublicName, backendArgs(backend, input))
 				if callErr == nil {
-					return Result{Text: readable(text), Backend: backendLabel(backend)}, nil
+					// 工具桥用 {ok:false, error} 报上游失败（不一定带 isError）：折成错误，别把这段 JSON 当结果。
+					var plain string
+					if plain, callErr = readable(text); callErr == nil {
+						return Result{Text: plain, Backend: backendLabel(backend)}, nil
+					}
 				}
 				failures = append(failures, backendLabel(backend)+"："+callErr.Error())
 			}
@@ -188,6 +232,28 @@ func (r *Runner) Run(ctx context.Context, capability string, input map[string]an
 		errText = failures[0]
 	}
 	return Result{}, errors.New(errText)
+}
+
+// preferFirst 把 prefer 指名的后端挪到最前，其余保持原顺序；prefer 为空、或它本来就是第一个、
+// 或槽里没有这个名字时原样返回（不另分配）。
+func preferFirst(backends []toolconfig.Backend, prefer string) []toolconfig.Backend {
+	if prefer == "" {
+		return backends
+	}
+	index := -1
+	for i, backend := range backends {
+		if backend.Name == prefer {
+			index = i
+			break
+		}
+	}
+	if index <= 0 {
+		return backends
+	}
+	ordered := make([]toolconfig.Backend, 0, len(backends))
+	ordered = append(ordered, backends[index])
+	ordered = append(ordered, backends[:index]...)
+	return append(ordered, backends[index+1:]...)
 }
 
 // timeoutOf 把槽的超时（毫秒，0 = 默认）换成时长。
@@ -241,10 +307,12 @@ func backendArgs(backend toolconfig.Backend, input map[string]any) json.RawMessa
 
 // readable 取工具返回里的可读部分：HTTP 工具桥的 tools/call 返回 JSON 文本（{ok, text, files, jobId}），
 // 取 text 并列出产物文件与任务 id；普通 MCP 工具直接返回文本，原样给。非对象的 JSON 也原样给。
-func readable(text string) string {
+// 桥用 ok:false 报上游失败（错误在 error 里，不一定带 isError）：折成错误，不让调用方把这段 JSON 当结果。
+func readable(text string) (string, error) {
 	trimmed := strings.TrimSpace(text)
 	var parsed struct {
 		OK    *bool  `json:"ok"`
+		Error string `json:"error"`
 		Text  string `json:"text"`
 		JobID string `json:"jobId"`
 		Files []struct {
@@ -252,10 +320,17 @@ func readable(text string) string {
 		} `json:"files"`
 	}
 	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
-		return trimmed
+		return trimmed, nil
+	}
+	if parsed.OK != nil && !*parsed.OK {
+		reason := strings.TrimSpace(parsed.Error)
+		if reason == "" {
+			reason = "外部工具返回失败（ok=false）"
+		}
+		return "", errors.New(reason)
 	}
 	if parsed.OK == nil && parsed.Text == "" && parsed.JobID == "" && parsed.Files == nil {
-		return trimmed
+		return trimmed, nil
 	}
 	out := strings.TrimRight(parsed.Text, "\n")
 	for _, file := range parsed.Files {
@@ -265,9 +340,9 @@ func readable(text string) string {
 		out += "\n任务 id：" + parsed.JobID
 	}
 	if strings.TrimSpace(out) == "" {
-		return trimmed
+		return trimmed, nil
 	}
-	return out
+	return out, nil
 }
 
 // waitTools 等槽里的后端出现在可调工具清单里。首次用某个来源时它才惰性启动，tools/list 要一点时间；

@@ -128,6 +128,131 @@ func TestLabel(t *testing.T) {
 	}
 }
 
+// TestSlot 设置页下拉要的三样：落定后的后端名、它的可读名、槽里的全部候选（只看配置，不探测连接）。
+func TestSlot(t *testing.T) {
+	both := []BackendInfo{{Name: "backend-1", Label: "bridge/ocr"}, {Name: "backend-2", Label: "local/ocr_windows"}}
+	tests := []struct {
+		name   string
+		f      *fake
+		prefer string
+		want   SlotInfo
+	}{
+		{"没配置后端：全空", &fake{cfg: config()}, "", SlotInfo{}},
+		{"没指定：槽里的第一家", &fake{cfg: config(backend("backend-1", "bridge", "ocr"), backend("backend-2", "local", "ocr_windows"))}, "",
+			SlotInfo{Choice: "backend-1", Label: "bridge/ocr", Backends: both}},
+		{"指定第二家", &fake{cfg: config(backend("backend-1", "bridge", "ocr"), backend("backend-2", "local", "ocr_windows"))}, "backend-2",
+			SlotInfo{Choice: "backend-2", Label: "local/ocr_windows", Backends: both}},
+		{"指定的已不在槽里：落到第一家", &fake{cfg: config(backend("backend-1", "bridge", "ocr"), backend("backend-2", "local", "ocr_windows"))}, "ghost",
+			SlotInfo{Choice: "backend-1", Label: "bridge/ocr", Backends: both}},
+		{"读配置失败：全空", &fake{cfgErr: errors.New("boom")}, "", SlotInfo{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.f.runner().Slot("ocr", tt.prefer)
+			if got.Choice != tt.want.Choice || got.Label != tt.want.Label || len(got.Backends) != len(tt.want.Backends) {
+				t.Fatalf("Slot = %+v, want %+v", got, tt.want)
+			}
+			for i, backend := range got.Backends {
+				if backend != tt.want.Backends[i] {
+					t.Fatalf("候选[%d] = %+v, want %+v", i, backend, tt.want.Backends[i])
+				}
+			}
+		})
+	}
+}
+
+// TestPreferFirst 指名的后端挪到最前、其余保持原顺序；不改调用方手里的切片。
+func TestPreferFirst(t *testing.T) {
+	a, b, c := backend("a", "bridge", "ocr"), backend("b", "local", "ocr_windows"), backend("c", "bridge", "ocr_tools")
+	backends := []toolconfig.Backend{a, b, c}
+	tests := []struct {
+		name   string
+		prefer string
+		want   []string
+	}{
+		{"不指定", "", []string{"a", "b", "c"}},
+		{"本来就是第一个", "a", []string{"a", "b", "c"}},
+		{"中间的", "b", []string{"b", "a", "c"}},
+		{"最后一个", "c", []string{"c", "a", "b"}},
+		{"不在槽里", "ghost", []string{"a", "b", "c"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := preferFirst(backends, tt.prefer)
+			names := make([]string, 0, len(got))
+			for _, backend := range got {
+				names = append(names, backend.Name)
+			}
+			if strings.Join(names, ",") != strings.Join(tt.want, ",") {
+				t.Fatalf("顺序 = %v, want %v", names, tt.want)
+			}
+			if backends[0].Name != "a" || backends[1].Name != "b" || backends[2].Name != "c" {
+				t.Fatalf("不该改动原切片：%v / %v", names, backends)
+			}
+		})
+	}
+	if got := preferFirst(nil, "x"); got != nil {
+		t.Fatalf("空槽应原样返回 nil，得到 %+v", got)
+	}
+}
+
+// TestRunBackendPrefersChosen 设置里选了哪家就先调哪家；自动回退开着时，选中的失败后沿其余往后切。
+func TestRunBackendPrefersChosen(t *testing.T) {
+	two := []toolconfig.Backend{backend("backend-1", "bridge", "ocr"), backend("backend-2", "local", "ocr_windows")}
+	input := map[string]any{"path": "a.png"}
+	t.Run("单选模式：只调指名的那家", func(t *testing.T) {
+		f := &fake{cfg: config(two...), tools: bothTools(), replies: map[string]string{localOCR: "本地结果", bridgeOCR: "桥的结果"}}
+		got, err := f.runner().RunBackend(context.Background(), "ocr", " backend-2 ", input)
+		if err != nil || got != (Result{Text: "本地结果", Backend: "local/ocr_windows"}) {
+			t.Fatalf("RunBackend = %+v, %v", got, err)
+		}
+		if len(f.calls) != 1 || f.calls[0].name != localOCR {
+			t.Fatalf("应只调指名的那家：%+v", f.calls)
+		}
+	})
+	t.Run("回退模式：指名的那家失败后改用另一家", func(t *testing.T) {
+		cfg := config(two...)
+		slot := cfg.Capabilities["ocr"]
+		slot.AutoFallback = true
+		cfg.Capabilities["ocr"] = slot
+		f := &fake{cfg: cfg, tools: bothTools(), errors: map[string]error{localOCR: errors.New("引擎退出码 1")}, replies: map[string]string{bridgeOCR: "桥的结果"}}
+		got, err := f.runner().RunBackend(context.Background(), "ocr", "backend-2", input)
+		if err != nil || got != (Result{Text: "桥的结果", Backend: "bridge/ocr"}) {
+			t.Fatalf("RunBackend = %+v, %v", got, err)
+		}
+		if len(f.calls) != 2 || f.calls[0].name != localOCR || f.calls[1].name != bridgeOCR {
+			t.Fatalf("应先调指名的那家、再回退到另一家：%+v", f.calls)
+		}
+	})
+	t.Run("指名的已不在槽里：按槽内顺序", func(t *testing.T) {
+		f := &fake{cfg: config(two...), tools: bothTools(), replies: map[string]string{bridgeOCR: "桥的结果"}}
+		if _, err := f.runner().RunBackend(context.Background(), "ocr", "ghost", input); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.calls) != 1 || f.calls[0].name != bridgeOCR {
+			t.Fatalf("应按槽内顺序调第一家：%+v", f.calls)
+		}
+	})
+	t.Run("不指名与 Run 等价", func(t *testing.T) {
+		f := &fake{cfg: config(two...), tools: bothTools(), replies: map[string]string{bridgeOCR: "桥的结果"}}
+		want, err := f.runner().Run(context.Background(), "ocr", input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.runner().RunBackend(context.Background(), "ocr", "", input)
+		if err != nil || got != want || len(f.calls) != 2 {
+			t.Fatalf("RunBackend(\"\") = %+v, %v；Run = %+v；calls = %+v", got, err, want, f.calls)
+		}
+	})
+	t.Run("没配置后端：与 Run 同一句报错", func(t *testing.T) {
+		f := &fake{cfg: config()}
+		_, err := f.runner().RunBackend(context.Background(), "ocr", "backend-1", input)
+		if err == nil || !errors.Is(err, ErrNotConfigured) {
+			t.Fatalf("应报 ErrNotConfigured，got %v", err)
+		}
+	})
+}
+
 func TestRun(t *testing.T) {
 	bridgeFailed := map[string]error{bridgeOCR: errors.New("HTTP 502 上游不可用")}
 	tests := []struct {
@@ -191,6 +316,20 @@ func TestRun(t *testing.T) {
 			slot:      &toolconfig.CapabilitySlot{AutoFallback: true},
 			wantErr:   "bridge/ocr：HTTP 502 上游不可用；local/ocr_windows：引擎退出码 1",
 			wantCalls: []string{bridgeOCR, localOCR},
+		},
+		{
+			name: "桥用 ok:false 报上游失败（没带 isError）：折成错误，不把这段 JSON 当结果",
+			f: &fake{cfg: config(backend("a", "bridge", "ocr")), tools: bothTools(),
+				replies: map[string]string{bridgeOCR: `{"ok":false,"error":"图片读不出来"}`}},
+			wantErr: "bridge/ocr：图片读不出来", wantCalls: []string{bridgeOCR},
+		},
+		{
+			name: "回退模式：第一个后端回 ok:false，改用第二个",
+			f: &fake{cfg: config(backend("a", "bridge", "ocr"), backend("b", "local", "ocr_windows")), tools: bothTools(),
+				replies: map[string]string{bridgeOCR: `{"ok":false,"error":"上游超时"}`, localOCR: "本地结果"}},
+			slot:       &toolconfig.CapabilitySlot{AutoFallback: true},
+			wantResult: Result{Text: "本地结果", Backend: "local/ocr_windows"},
+			wantCalls:  []string{bridgeOCR, localOCR},
 		},
 		{
 			name:       "内置后端不走这条链",
@@ -287,13 +426,21 @@ func TestReadable(t *testing.T) {
 		"  纯文本\n":                 "纯文本",
 		`{"ok":true,"text":"你好"}`: "你好",
 		`{"ok":true,"text":"结果","files":[{"path":"C:\\a.txt"}],"jobId":"j1"}`: "结果\n- C:\\a.txt\n任务 id：j1",
-		`{"ok":false,"error":"x"}`: `{"ok":false,"error":"x"}`,
 		`[1,2,3]`:                  `[1,2,3]`,
 		`{"ok":true,"text":"   "}`: `{"ok":true,"text":"   "}`,
 	}
 	for in, want := range tests {
-		if got := readable(in); got != want {
-			t.Errorf("readable(%q) = %q, want %q", in, got, want)
+		if got, err := readable(in); err != nil || got != want {
+			t.Errorf("readable(%q) = %q, %v, want %q", in, got, err, want)
+		}
+	}
+	// ok:false 是桥报的上游失败：折成错误，错误文案取 error；没给 error 也有话可说。
+	for in, want := range map[string]string{
+		`{"ok":false,"error":"x"}`: "x",
+		`{"ok":false,"text":"x"}`:  "外部工具返回失败",
+	} {
+		if got, err := readable(in); err == nil || got != "" || !strings.Contains(err.Error(), want) {
+			t.Errorf("readable(%q) = %q, %v；应报含 %q 的错误", in, got, err, want)
 		}
 	}
 }

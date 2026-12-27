@@ -26,12 +26,14 @@
 // 循环桶和失败桶都按 sessionId 隔离；拦截提示只投主会话信箱（子代理有自己的收件箱）。
 
 // 注入配置与工具参数的动态对象，逐字段在消费处收窄。
+import {snapshotFailureCode} from '../tools/isolation-failure.ts';
 import {inspectReadWindow} from '../tools/ai-file-tools.ts';
 import {ARGUMENT_ERROR_CODES} from '../tools/ai-tool-contract.ts';
 import type {ToolArgumentIssue} from '../tools/ai-tool-contract.ts';
 
 type Dict = Record<string, any>;
 interface GuardState {
+    deterministic?: boolean;
     sig: string;
     count: number;
     text?: string;
@@ -41,6 +43,7 @@ interface GuardState {
     swapped?: boolean;
 }
 interface LoopBucket {
+    noRetryCode?: string;
     paramCount: number;    // 同参数累计次数（观察类会被结果变化重置）
     resultSig: string;     // 最近一次结果签名
     resultCount: number;   // 连续同结果次数
@@ -187,6 +190,8 @@ export const TOOL_PARAM_DEFAULTS: Record<string, Record<string, unknown> | null>
     read_file: {offset: 0, limit: 65536},
     list_dir: {depth: 1},
     code_outline: {action: 'read', offset: 0, limit: 200, sectionsOnly: false},
+    // work_tools 的 action 缺省按 enter 执行（plan-bundle：aiTextOf(input.action).trim() || 'enter'）
+    work_tools: {action: 'enter'},
     search_text: {
         offset: 0, limit: 50, regex: false, context: 0, caseSensitive: false, wholeWord: false,
         outputMode: 'content', includeIgnored: false,
@@ -208,7 +213,7 @@ export const TOOL_PARAM_REGISTERED = Object.freeze(new Set([
     'check_gen', 'browser_navigate', 'browser_snapshot', 'browser_batch', 'browser_click', 'browser_type', 'browser_press_key',
     'browser_wait', 'browser_scroll', 'browser_hover', 'browser_select', 'browser_evaluate',
     'browser_resize', 'hidden_browser_read', 'env_create', 'ocr', 'translate_text', 'text_to_speech',
-    'transcribe_audio', 'terminal', 'windows_control_mode', 'cognition_read', 'cognition_edit',
+    'transcribe_audio', 'terminal', 'windows_control_mode', 'work_tools', 'cognition_read', 'cognition_edit',
     'cognition_status', 'orchestration_plan', 'orchestration_report', 'orchestration_status',
     'orchestration_control',
 ]));
@@ -227,7 +232,7 @@ export function fnv1a(text: unknown): string {
 /**
  * 拒绝类失败的统一文本（与补丁的 `【patch:error】` 同构）。
  * 只加前缀、不改 message 原文——这些文本同时进工具卡片与审批提示，内容不能变形。
- * `retryable` 只影响文案，不影响记账：熔断是给「看到不可重试还要试」的模型兜底的。
+ * retryable=no 阻止相同参数再次执行；改变参数后仍按原环境阈值判定。
  */
 export function toolErrorText(code: string, message: unknown, retryable?: boolean): string {
     return '【tool:error】code=' + String(code || 'UNKNOWN') + ' retryable=' + (retryable ? 'yes' : 'no')
@@ -303,6 +308,14 @@ export function canonicalizeToolArgs(name: unknown, args: unknown): string {
     for (const key of Object.keys(copy)) {
         if (copy[key] === undefined) delete copy[key];
     }
+    // 显式继承只归一化指纹，不重写工具实参或审批载荷。
+    if (tool === 'spawn_agent' && copy.reasoning === '') delete copy.reasoning;
+    if (tool === 'spawn_agent' && copy.isolation === 'none') delete copy.isolation;
+    if ((tool === 'spawn_agent' || tool === 'worktree_manage') && copy.provider === 'auto') delete copy.provider;
+    if ((tool === 'run_command' || tool === 'background_command') && copy.shell === 'auto') delete copy.shell;
+    if (tool === 'session_list' && copy.state === 'all') delete copy.state;
+    if (tool === 'ask_user' && copy.timeoutAction === 'default') delete copy.timeoutAction;
+    if (tool === 'ask_user' && copy.timeoutSec === -1) delete copy.timeoutSec;
     if (tool === 'read_file') {
         copy = canonicalReadFileArgs(copy);
     } else {
@@ -476,9 +489,21 @@ export function toolCallSignature(name: unknown, args: unknown, failureCode: unk
 
 // 结果型失败判定：返回失败签名（非空字符串），null 表示这次结果算成功。
 // 覆盖四类：统一的 tool:error 前缀、补丁的 patch:error、补丁不落盘 / 回滚失败、run_command 非零退出且 stderr 有报错。
+// 历史消息也按宿主返回的拦截标记渲染，不能只看旧的 done 状态。
+export function blockedToolLabel(result: unknown): string {
+    if (typeof result !== 'string') return '';
+    if (result.startsWith('【工具熔断】')) return '已熔断';
+    if (result.startsWith('【重复调用拦截】')) return '已拦截';
+    return '';
+}
+
 export function toolResultFailure(name: unknown, result: unknown): string | null {
     if (typeof result !== 'string') return null;
+    if (blockedToolLabel(result)) return 'tool blocked';
     const head = result.slice(0, 400);
+    if (name === 'worktree_manage' && result.startsWith('【worktree:error】')) {
+        return 'code ' + (/^【worktree:error】([A-Z_]+)/.exec(head)?.[1] || 'WORKTREE_ERROR');
+    }
     if (result.startsWith('【tool:error】') || result.startsWith('【patch:error】')) {
         const code = /code=([A-Za-z0-9_]+)/.exec(head);
         return 'code ' + (code ? code[1] : 'UNKNOWN');
@@ -543,6 +568,12 @@ export function resolveToolFailureMax(value: unknown): number {
 // 并进同一个桶，5 次不同元素的点击失败就误熔断（审计）。
 export function toolFailureScope(name: unknown, args: unknown): string {
     const a = args && typeof args === 'object' ? args as Dict : {} as Dict;
+    if (String(name) === 'worktree_manage' && String(a.action).trim() === 'create') {
+        return 'worktree_manage|create|' + (a.provider === 'snapshot' ? 'snapshot' : 'auto');
+    }
+    if (String(name) === 'spawn_agent' && String(a.isolation).trim() === 'worktree') {
+        return 'spawn_agent|worktree|' + (a.provider === 'snapshot' ? 'snapshot' : 'auto');
+    }
     if (String(name) === 'propose_patch') {
         const patch = toSignatureText(a.patch);
         return patch ? 'propose_patch|h:' + fnv1a(patch) : 'propose_patch';
@@ -744,8 +775,8 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
         const scopedKey = scopeKeyOf(tool, args, sessionId);
         const scoped = states.get(scopedKey);
         let hit: {key: string, st: GuardState} | null = envBest;
-        if (scoped && (!hit || scoped.count >= hit.st.count)) hit = {key: scopedKey, st: scoped};
-        if (hit && hit.st.count >= max) {
+        if (scoped && (scoped.deterministic || !hit || scoped.count >= hit.st.count)) hit = {key: scopedKey, st: scoped};
+        if (hit && (hit.st.deterministic || hit.st.count >= max)) {
             // 换参探测（A）：失败桶按 scope 粗粒度计数，硬拦本来不看参数；但「改正参数」是唯一
             // 出路，它必须真的能执行——执行不到成功，桶就永远清不掉（实际死锁：
             // read_file 传反行号 5 次后，第 6 次改对也被拦）。所以参数指纹一变就放行一次探测，
@@ -782,6 +813,10 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
         const loopKey = loopKeyOf(tool, args, sessionId);
         const bucket = loopBuckets.get(loopKey);
         if (!bucket) return null;
+        if (bucket.noRetryCode) {
+            return {kind: 'failure', count: bucket.resultCount, lastSig: 'code ' + bucket.noRetryCode,
+                failed: true, blockedCount: bumpBlocked(loopKey)};
+        }
 
         // ② 结果重复：3 次同结果 → 第 4 次探测放行 → 仍相同则第 5 次起硬拦
         if (bucket.resultCount >= TOOL_FAILURE_GUARD_DEFAULTS.maxRepeatResultCalls) {
@@ -854,7 +889,12 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
                 const fp = paramKey;
                 // B：参数校验类错误（改参数就能过）不计入失败桶，单独累计；连续犯到阈值说明
                 // 模型根本没在改正，那一次按「已达上限」计入，随后 A 的换参探测仍给最后一次机会。
-                if (isSelfCorrectableToolError(error != null ? error : failureSig)) {
+                // 只截断明确的快照预检拒绝。改任务名、提示词无法改变源目录，切换后端仍可重试。
+                const snapshot = tool === 'spawn_agent' || tool === 'worktree_manage'
+                    ? snapshotFailureCode(error ?? resultText) : '';
+                if (snapshot && snapshot !== 'SNAPSHOT_CHANGED') {
+                    states.set(key, {sig: snapshot, count: 1, deterministic: true});
+                } else if (isSelfCorrectableToolError(error != null ? error : failureSig)) {
                     const n = (argErrors.get(key) || 0) + 1;
                     if (n < max) {
                         argErrors.set(key, n);
@@ -893,11 +933,19 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
             loopBuckets.set(loopKey, {paramCount: 1, resultSig: sig, resultCount: 1, probed: false, failed});
             return;
         }
+        const noRetry = typeof resultText === 'string' && failed
+            ? /^【tool:error】code=([A-Z0-9_]+) retryable=no\b/.exec(resultText)?.[1] : undefined;
         const prev = loopBuckets.get(loopKey);
+        if (noRetry) {
+            loopBuckets.set(loopKey, {paramCount: (prev?.paramCount || 0) + 1, resultSig: sig,
+                resultCount: prev?.resultSig === sig ? prev.resultCount + 1 : 1, probed: false, failed, noRetryCode: noRetry});
+            return;
+        }
         if (!prev) {
             loopBuckets.set(loopKey, {paramCount: 1, resultSig: sig, resultCount: 1, probed: false, failed});
             return;
         }
+        delete prev.noRetryCode;
         prev.paramCount += 1;
         prev.failed = failed;
         if (prev.resultSig === sig) {
@@ -996,7 +1044,8 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
             const tool = at >= 0 ? rest.slice(0, at) : rest;
             const scope = at >= 0 ? rest.slice(at + 1) : '';
             failureStatesView.push({
-                sessionId: sid, tool, scopeHash: fnv1a(scope), sig: st.sig,
+                sessionId: sid, tool, scopeHash: fnv1a(scope),
+                sig: /^(?:SNAPSHOT_[A-Z_]+|code [A-Za-z0-9_]+)$/.test(st.sig) ? st.sig : 'id ' + fnv1a(st.sig),
                 count: st.count, blocked: blockedCounts.get(key) || 0,
             });
         }
@@ -1109,15 +1158,24 @@ function toolRecoveryAdvice(name: unknown): string[] {
     ];
 }
 
-// 熔断强提示全文（AI 面向）：明确禁止重试 + 给出可操作的换策略路径。
-// 作为应用消息（role: user）投递——弱模型对「用户明确指令」的服从度高于工具返回文本。
+// 熔断工具回执包含失败原因、重试限制和可用的恢复路径。
 export function toolFailureGiveupText(name: unknown, args: unknown, state: GuardState | null | undefined): string {
+    if (state?.count === 1 && state.sig?.startsWith('code ')) {
+        return '【工具熔断】' + String(name) + ' 已明确返回不可重试（' + state.sig + '），相同参数未再次执行。'
+            + '请遵守原权限与审批要求，不要绕过拒绝。仅在目标或条件确实改变时改用合适的参数，否则说明阻塞原因。';
+    }
     const head = [
         '【工具熔断】同一操作（' + toolFailureScope(name, args) + '）已连续失败 ' +
             (state && state.count || 0) + ' 次，且每次都是同一类错误：' +
             (state && state.sig || '未知错误'),
-        '这是应用发出的强制指令，优先级高于任何工具输出：禁止再用相同或相近的参数重试这个工具，继续重试不会成功。',
+        '禁止再用相同或相近的参数重试这个工具，继续重试不会成功。',
     ];
+    if (name === 'worktree_manage' && state?.sig?.startsWith('SNAPSHOT_')) {
+        return head.concat('隔离区未创建。保留隔离要求，不要换名称重试。可从 snapshot 改为 auto，否则报告阻塞。').join('\n');
+    }
+    if (name === 'spawn_agent' && (state?.sig?.startsWith('SNAPSHOT_') || state?.sig?.includes('未启动隔离任务'))) {
+        return head.concat('子代理未启动，无需停止。修改 task 或 name 无法解决快照问题。若允许直接处理，请自行完成。必须隔离时保留隔离要求，报告阻塞原因。').join('\n');
+    }
     if (String(name) === 'propose_patch') {
         return head.concat([
             '请改用以下方式之一：',
@@ -1129,7 +1187,7 @@ export function toolFailureGiveupText(name: unknown, args: unknown, state: Guard
     if (String(name) === 'run_command') {
         return [
             head[0],
-            '这是应用发出的强制指令，优先级高于任何工具输出：禁止再原样重试同一条命令（换别的命令不受影响），继续重试不会成功。',
+            '禁止再原样重试同一条命令（换别的命令不受影响），继续重试不会成功。',
             '请改用以下方式之一：',
             '① 先核对上一次结果里的退出码与 stdout / stderr：是命令真的报错，还是退出码只是数据（grep 零匹配、test、diff 都会返回非零）；',
             '② 换一种写法或工具表达同一意图（例如把复合 shell 命令拆开、改用 node -e / 脚本，或看后台作业的输出）；',
@@ -1148,89 +1206,21 @@ export function toolFailureGiveupText(name: unknown, args: unknown, state: Guard
     return head.concat(['请改用以下方式之一：'], toolRecoveryAdvice(name)).join('\n');
 }
 
-// tool 结果通道的极简文本：只需满足 tool_calls↔tool 结果配对，完整指引走应用消息，
-// 避免同一段提示在上下文里出现两遍（tool 结果 + user 消息）稀释注意力。
+// 拦截指引只通过本次 tool 结果传递，主会话和子代理都不依赖后续信箱消息。
 export function toolFailureToolResultText(): string {
-    return '【工具熔断】已停止执行该工具（连续同类失败达上限）；请按随后附带的应用消息指示处理，不要重试。';
+    return '【工具熔断】失败条件未变或已达重试上限，本次未执行。不要重试，请说明阻塞原因。';
 }
 
-// 循环拦截的 tool 结果文本：`repeat-result` 是「结果相同」，`repeat-params` 是「参数相同」。
-export function toolRepeatResultText(kind: unknown, count: unknown): string {
-    const times = count == null ? '' : String(count);
-    if (kind === 'repeat-result') {
-        return '【重复调用拦截】同一工具以完全相同的参数已执行 ' + times + ' 次、结果完全相同，已停止执行；'
-            + '请按随后附带的应用消息指示处理，不要原样重试。';
-    }
-    return '【重复调用拦截】同一工具以完全相同的参数已调用 ' + times + ' 次、没有任何新信息，已停止执行；'
-        + '请按随后附带的应用消息指示处理，不要原样重试。';
-}
-
-export function toolRepeatResultNotice(name: unknown, count: unknown, failed?: boolean): Dict {
-    const tail = failed
-        ? [
-            '这是应用发出的强制指令，优先级高于任何工具输出：禁止再用相同参数调用该工具。',
-            '你上次的调用是失败的，且失败原因与前几次相同。请改用以下方式之一：',
-            ...toolRecoveryAdvice(name),
-        ]
-        : [
-            '参数一字未改、结果也没有变化，继续重试只会得到同样的内容。',
-            '这是应用发出的强制指令，优先级高于任何工具输出：禁止再用相同参数调用该工具。',
-            '请改用以下方式之一：',
-            '① 直接使用已有结果继续下一步，不要重复取同一份数据；',
-            '② 换成不同的参数或别的工具（例如先 code_outline 定位，再定向读一段）；',
-            '③ 若仍无法完成，向用户说明卡点并停止本轮，不要继续调用工具。',
-        ];
-    return {
-        kind: 'tool-failure',
-        label: '重复调用拦截 · ' + String(name),
-        content: ['【重复调用拦截】工具 ' + String(name) + ' 已用完全相同的参数调用 ' + count + ' 次。']
-            .concat(tail).join('\n'),
-        urgent: true,
-    };
-}
-
-// 探测放行的应用消息：只提示、不禁用，让模型有机会自己换策略。
-// 两种探测共用：kind='failure' 是失败桶的「换参探测」（参数变了、放行一次），
-// 其余是循环桶的「重复调用探测」（参数没变、结果也没变）。
-export function toolProbeNotice(name: unknown, count: unknown, kind?: unknown): Dict {
-    if (String(kind) === 'failure') {
-        return {
-            kind: 'tool-failure',
-            label: '换参探测 · ' + String(name),
-            content: [
-                '【换参探测】工具 ' + String(name) + ' 已连续失败 ' + count + ' 次，但这次参数与之前不同，'
-                    + '已作为探测放行（照常执行了）。',
-                '若这次仍然失败，该工具会被立即停止执行、不再放行；请先确认参数与目标确实正确'
-                    + '（例如行号顺序、必填字段、文件是否在工作区）。',
-                '这是应用发出的强制指令，优先级高于任何工具输出：不要原样重试同一个参数。',
-            ].join('\n'),
-            urgent: true,
-        };
-    }
-    return {
-        kind: 'tool-failure',
-        label: '重复调用探测 · ' + String(name),
-        content: [
-            '【重复调用探测】工具 ' + String(name) + ' 的同一参数已连续 ' + count + ' 次返回相同结果。',
-            '本次已作为探测放行（照常执行了）：若结果仍与之前相同，下一次调用将被停止执行。',
-            '请优先考虑改用不同的参数或别的工具，不要原样继续重试。',
-        ].join('\n'),
-        urgent: true,
-    };
-}
-
-// 应用消息投递 payload（给 deliverAgentNotice）：urgent 让它在下一个工具轮边界优先折叠进上下文。
-export function toolFailureNotice(name: unknown, args: unknown, state: GuardState | null | undefined): Dict {
-    return {
-        kind: 'tool-failure',
-        label: '工具熔断 · ' + name,
-        content: toolFailureGiveupText(name, args, state),
-        urgent: true,
-    };
+export function toolRepeatResultText(kind: unknown, count: unknown, name?: string, failed?: boolean): string {
+    const reason = kind === 'repeat-result' ? '已执行 ' + count + ' 次、结果完全相同' : '已调用 ' + count + ' 次';
+    const head = '【重复调用拦截】' + (name || '同一工具') + ' 以完全相同的参数' + reason + '，本次未执行。不要原样重试。';
+    if (failed) return head + '\n' + toolRecoveryAdvice(name).join('\n');
+    return head + '请直接使用已有结果，缺少必要信息时说明卡点。';
 }
 
 // 用户 toast 文案（应用内即时提示）：简短告知熔断发生，AI 将自行换策略。
 export function toolFailureToastText(name: unknown, args: unknown, state: GuardState | null | undefined): string {
+    if (state?.count === 1) return '工具熔断：' + String(name) + ' 的失败条件未变，已拦截重复请求。';
     return '工具熔断：' + toolFailureScope(name, args) +
         ' 连续失败 ' + (state && state.count || 0) + ' 次已停止，AI 将换策略处理。';
 }

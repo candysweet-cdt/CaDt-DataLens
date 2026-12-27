@@ -14,6 +14,8 @@ import {SHELL_VALUES} from '../security/ai-command-rules.ts';
 // 不走通用 MCP 注入分支，走下方「会话授权 + 懒加载揭示」双闸（desktop-mcp.md §5.2/§5.4）。
 import {isDesktopToolDef} from './ai-desktop-control.ts';
 import type {SessionLike} from '../core/ai-contract-types.ts';
+// 聊天工具面按会话模式判定（mode=chat）：与提示词注入、列表归属同一个谓词，别处不要再写 session.mode === 'chat'
+import {isChatSession} from '../session/ai-session-scope.ts';
 
 // ask_user / ask_user_async 共用的题组 schema：两个工具的题目结构必须一致（plan-bundle.ts 的
 // assertAskQuestions 按同一口径校验两边入参），各写一份迟早漂移。只读引用，发请求时按值序列化。
@@ -29,7 +31,7 @@ const ASK_QUESTIONS_PARAM = {
             detail: {type: 'string', description: 'Optional extra detail'},
             options: {
                 type: 'array',
-                description: '2–8 options, each {label, description?, recommended?}; the panel always appends a "type your own" option. Omit options (or pass []) only for a genuinely open-ended question — the panel then shows just a free-text input. A choice question without options leaves the user nothing to pick',
+                description: '2–8 options, each {label, description?, recommended?}; the panel appends a "type your own" option by default unless allow_custom=false. Omit options (or pass []) only for a genuinely open-ended question — the panel then shows just a free-text input. A choice question without options leaves the user nothing to pick',
                 items: {
                     type: 'object',
                     properties: {
@@ -61,13 +63,13 @@ export const AI_TOOL_DEFS = {
     },
     read_file: {
         name: 'read_file',
-        description: 'Read a text file, at most 64KB per call. Office/archive binary documents use the built-in extractor (text, headings/rows, or entry list); the same read window applies. Prefer ONE window style: whole file {"path":"path/to/file"}; by line {"path":"path/to/file","startLine":1,"endLine":130} (1-based, inclusive, output has line numbers); by characters {"path":"path/to/file","offset":0,"limit":8000} (offset/limit count CHARACTERS, not lines; limit defaults to 65536). To read N lines use startLine/endLine, not limit. If both startLine and endLine are given, the line window wins and redundant offset/limit are ignored (endLine 0/omitted reads to the end). Omit unused fields rather than filling defaults. Paths follow read_file authorization: outside-workspace paths may ask for approval; app-data paths are refused in read-only scope and may ask in edit/auto scope. Whole small file: pass only path.',
+        description: 'Read text or extracted Office/archive content, up to 65,536 characters per call. Choose ONE form: {"path":"path/to/file"} for a small file; {"path":"file","startLine":1,"endLine":130} for numbered lines; {"path":"file","offset":0,"limit":8000} for characters. To read N lines use startLine/endLine, not limit. Never mix windows. Omit unused fields. Outside paths may need approval; app data is refused in read-only, protected in edit/auto.',
         parameters: {
             type: 'object',
             properties: {
                 path: {type: 'string', description: 'File path relative to the scope root, or an authorized absolute path outside the workspace'},
-                offset: {type: 'integer', description: 'Optional character offset (not a line number), default 0; ignored when startLine and endLine are both given'},
-                limit: {type: 'integer', description: 'Optional maximum characters to return, default 65536; use startLine/endLine to read lines; ignored when startLine and endLine are both given'},
+                offset: {type: 'integer', description: 'Optional character offset (not a line number), default 0; omit in line mode'},
+                limit: {type: 'integer', description: 'Optional maximum characters to return, default 65536; use startLine/endLine to read lines; omit in line mode'},
                 startLine: {type: 'integer', description: 'Optional start line (1-based, inclusive), default 1; endLine omitted reads to the end of the file'},
                 endLine: {type: 'integer', description: 'Optional end line (1-based, inclusive); 0 or omitted reads to the end of the file'},
             },
@@ -82,7 +84,17 @@ export const AI_TOOL_DEFS = {
             properties: {
                 path: {type: 'string', description: 'Source file path relative to the scope root, or an authorized absolute path outside the workspace'},
                 action: {type: 'string', enum: ['read', 'maintain'], description: 'read = outline only (default); maintain = write section comments into the file (needs a write tier, diff preview and approval)'},
-                sections: {type: 'array', description: 'For maintain: an array of 5~10 semantic section plans, each with title and startName (first symbol of that section) or symbolNames; the tool picks comment syntax by language (// for JS/Go/Java, # for Python/Shell/YAML, -- for SQL, <!-- --> for HTML/XML) and inserts each comment before its first symbol'},
+                sections: {
+                    type: 'array', minItems: 1, maxItems: 20,
+                    description: 'For maintain only: typically 5–10 sections. Give each a title and either startName or symbolNames from the outline.',
+                    items: {
+                        type: 'object', required: ['title'], properties: {
+                            title: {type: 'string', description: 'Semantic section heading'},
+                            startName: {type: 'string', description: 'First symbol in this section'},
+                            symbolNames: {type: 'array', items: {type: 'string'}, description: 'Symbols in this section'},
+                        },
+                    },
+                },
                 language: {type: 'string', description: 'Explicit language id (e.g. go/python/java/javascript); omitted means detect from the file extension'},
                 sectionsOnly: {type: 'boolean', description: 'For read: return section navigation only, no symbol index (saves tokens on large files), default false'},
                 offset: {type: 'integer', description: 'For read: paging start for the symbol index, skipping the first N (default 0); the result reports returned/total/offset — continue with offset + returned'},
@@ -138,7 +150,7 @@ export const AI_TOOL_DEFS = {
     },
     glob: {
         name: 'glob',
-        description: 'List files by name/path glob (names and sizes only, no content): pattern supports *, **, ? (e.g. *.go, src/**/*.ts) and is case-insensitive; .git/node_modules and similar are skipped by default, at most 300 entries. path defaults to the current scope root; authorization for directories outside the workspace matches read_file. To find which file contains something use search_text; to list one directory level use list_dir; to see several levels at once use list_dir\'s depth parameter.',
+        description: 'List files by name/path glob (names and sizes only, no content): pattern supports *, **, ? (e.g. *.go, src/**/*.ts) and is case-insensitive; .git/node_modules and similar are skipped by default, 300 entries by default, max 1000. Use separate calls for alternatives; brace expansion is unsupported. path defaults to the current scope root; authorization for directories outside the workspace matches read_file. To find which file contains something use search_text; to list one directory level use list_dir; to see several levels at once use list_dir\'s depth parameter.',
         parameters: {
             type: 'object',
             properties: {
@@ -258,7 +270,7 @@ export const AI_TOOL_DEFS = {
     },
     session_read: {
         name: 'session_read',
-        description: 'Read a session\'s message digest (get the id from session_search or session_list first). Defaults to the last 20 messages; with query it returns the matching messages plus one on each side. A single response has a char budget, and the result states the session\'s workspace (possibly another workspace — check before citing it) and group (if any).',
+        description: 'Read a session\'s message digest (get the id from session_search first). Defaults to the last 20 messages; with query it returns the matching messages plus one on each side. A single response has a char budget, and the result states the session\'s workspace (possibly another workspace — check before citing it) and group (if any).',
         parameters: {
             type: 'object',
             properties: {
@@ -284,7 +296,7 @@ export const AI_TOOL_DEFS = {
     },
     reminder_add: {
         name: 'reminder_add',
-        description: 'Add a 「任务提醒」 to the current session (a title plus optional detail; at most 5 open; completed ones stay as history and free their slot once marked done). Use it for single, scattered items that must survive turns: something the user asked to do later, a constraint to keep, a key id / path / promise. Do not break work into steps — multi-step progress belongs in todo_write. The reminder list is injected at the start of every turn; after finishing one, mark it done with reminder_update or remove it.',
+        description: 'Add a 「任务提醒」 to the current session (a title plus optional detail; at most 5 open; completed ones stay as history and free their slot once marked done). Use it for single, scattered items that must survive turns: something the user asked to do later, a constraint to keep, a key id / path / promise. Use todo_write for multi-step progress, not reminders. The reminder list is injected at the start of every turn; after finishing one, mark it done with reminder_update or remove it.',
         parameters: {
             type: 'object',
             properties: {
@@ -332,7 +344,7 @@ export const AI_TOOL_DEFS = {
     },
     start_timer: {
         name: 'start_timer',
-        description: 'Start a timer (a capsule appears at the top of the panel; the user can stop it and add time markers). Two modes: mode=countdown with seconds required — the app wakes you with a system message when it fires, which suits waits of unknown length such as a build / install / download; do not idle-wait with sleep or repeated polling. mode=countup measures actual elapsed time from the start and reports the duration plus the user\'s marker timeline on stop (stopping it yourself returns them with the tool result; a manual stop or the optional auto-stop also arrives as a system message, no polling needed) — use it to record how long something took. For countup, seconds is an optional auto-stop delay (0 = never auto-stop, the user stops it). Timers do not survive an app restart: waits longer than 24 hours belong in scheduled tasks (schedule_create).',
+        description: 'Use countdown for a specific duration: seconds required; a message wakes you at zero. Never idle-wait with sleep or repeated polling. Use countup to measure elapsed time; seconds sets optional auto-stop (0 = manual). The user can stop either timer or add markers. Stopping returns duration and markers. Timers do not survive restart or support delays over 24 hours.',
         parameters: {
             type: 'object',
             properties: {
@@ -379,19 +391,19 @@ export const AI_TOOL_DEFS = {
     },
     submit_plan: {
         name: 'submit_plan',
-        description: 'In plan mode, submit the plan as a document for the user to approve. Fill sections (each = a heading plus body) and the app assembles a Markdown plan document — that assembled document is what the user reviews and what gets saved. Organize sections by your design logic (e.g. goals and current state / implementation, one subsection per component if needed / steps / verification), and make every body concrete and complete: which files are involved, how each is changed, how it is verified. Thin content is rejected. Before submitting, settle any open intent or approach question with ask_user. Commands you expect to run (e.g. go test / npm test) go in commands — the approval card lists them for the user to pre-authorize, which cuts repeated approvals during execution. After submitting, stop and wait: the user clicks 「执行计划」 or sends follow-up notes.',
+        description: 'In plan mode, resolve open decisions with ask_user, then submit the complete plan in ONE call. Include concrete changes, affected files, steps and verification. Visual fences render in preview unless disabled. Follow the commands parameter for pre-authorization. After submitting, stop and wait for the user to click 「执行计划」 or request a revision.',
         parameters: {
             type: 'object',
             properties: {
                 title: {type: 'string', description: 'Plan title (one sentence)'},
                 sections: {
                     type: 'array',
-                    description: 'The plan sections, 3-6 of them. body is free Markdown; use ### subheadings, lists, and inline code to make the details concrete',
+                    description: 'At least 3 sections (typically 3-6), with at least 300 non-whitespace characters across all Markdown bodies',
                     items: {
                         type: 'object',
                         properties: {
                             heading: {type: 'string', description: 'Section heading (e.g. goals and current state / implementation / verification)'},
-                            body: {type: 'string', description: 'Section content: concrete and complete; list affected files line by line and omit no detail'},
+                            body: {type: 'string', description: 'Markdown body: list affected files, changes and checks. Use ### for nested headings.'},
                         },
                         required: ['heading', 'body'],
                     },
@@ -414,19 +426,19 @@ export const AI_TOOL_DEFS = {
     },
     ask_user: {
         name: 'ask_user',
-        description: 'Ask the user one or more questions and wait for the answers. Use it for key choices, missing information, or decisions the user must make. At most 8 questions; each is single- or multi-select, and the most sensible option can be marked recommended=true; the panel appends a "type your own" option by default (pass allow_custom=false only when free-form input is definitely not wanted), and the user may also skip and let you continue. Do not use it for information you can verify yourself. timeoutSec (seconds, 0 = no limit for this call) and timeoutAction (recommended/wait/abort/ai_decide) customize the wait for this call only and never change user settings. If you can keep working while waiting, use ask_user_async instead: it returns immediately and the answer arrives later as a message.',
+        description: 'Ask the user one or more questions and wait for the answers. Decide reversible engineering choices yourself; do not use it for non-critical preferences that can be asked asynchronously. Use it for key choices, missing information, or decisions the user must make. At most 8 questions; each is single- or multi-select, and the most sensible option can be marked recommended=true; the panel appends a "type your own" option by default (pass allow_custom=false only when free-form input is definitely not wanted), and the user may also skip and let you continue. Do not use it for information you can verify yourself. timeoutSec (seconds, -1 inherits, 0 = no limit for this call) and timeoutAction (default/recommended/wait/abort/ai_decide) customize the wait for this call only and never change user settings. If you can keep working while waiting, use ask_user_async instead: it returns immediately and the answer arrives later as a message.',
         parameters: {
             type: 'object',
             properties: {
                 questions: ASK_QUESTIONS_PARAM,
                 timeoutSec: {
                     type: 'number',
-                    description: 'Wait in seconds for this call only; 0 = no limit for this call; omitted uses the settings default',
+                    description: 'Wait in seconds. Use -1 or omit to inherit settings. 0 means unlimited, only when requested',
                 },
                 timeoutAction: {
                     type: 'string',
-                    enum: ['recommended', 'wait', 'abort', 'ai_decide'],
-                    description: 'How to proceed after this call times out, for this call only; omitted uses the settings default',
+                    enum: ['default', 'recommended', 'wait', 'abort', 'ai_decide'],
+                    description: 'default inherits settings. How to proceed after this call times out, for this call only; omitted uses the settings default',
                 },
             },
             required: ['questions'],
@@ -458,13 +470,13 @@ export const AI_TOOL_DEFS = {
     },
     propose_patch: {
         name: 'propose_patch',
-        description: "Write a set of changes as a standard unified diff patch (.patch) for the user to approve and apply in one click. Use it when the user wants an archivable or shareable patch, when the change spans several files, or when they want to look before applying — it also works under full access (a patch is a shareable deliverable and does not conflict with editing files directly). Under full access it only writes the .patch file and returns its path; the card opens when the user says 「应用」 or otherwise agrees, or when you pass apply:true. With an isolated worktree the card always opens regardless of tier or apply — the main root is read-only during isolation, so merging a patch back always needs human review. In plan mode it only pre-checks (dry_run): nothing is written, no index entry, no card. Re-submitting identical content reuses the existing patch; an empty patch or one where no file applies is not written. Paths are relative to the scope root with --- a/<path> / +++ b/<path> headers and 3 lines of context. Failures return a 【patch:error】 code plus a fix hint — never retry an error marked retryable=no without changing anything. Load the patch-workflow skill with skill_use before writing a patch.",
+        description: "Prepare a shareable unified diff (.patch) for review. Use relative --- a/<path> / +++ b/<path> headers and 3 context lines. In plan mode only pre-check: no file, index entry or card. Identical content reuses the existing patch; empty or wholly inapplicable patches are not saved. Full access normally saves only; apply:true opens review. In isolation, applying to the main root always requires human review; apply:false only saves. Project ask/deny rules still apply. Follow 【patch:error】 hints; never repeat an unchanged retryable=no request.",
         parameters: {
             type: 'object',
             properties: {
                 patch: {type: 'string', description: 'Full unified diff text, may cover several files'},
                 summary: {type: 'string', description: 'One sentence on what changes (used for the file name and the approval-card title)'},
-                apply: {type: 'boolean', description: 'Three-state card control: false = only produce the file, never open a card; true = force the card (use it when the user already agreed without saying 「应用」, or asks to apply right now); omitted = open the card outside full access, and under full access decide by whether the user\'s latest message asks for or agrees to applying'},
+                apply: {type: 'boolean', description: 'Omit to preserve automatic behavior. Three-state card control: false = only produce the file, never open a card; true = force the card (use it when the user already agreed without saying 「应用」, or asks to apply right now); omitted = open the card outside full access, and under full access decide by whether the user\'s latest message asks for or agrees to applying'},
                 dry_run: {type: 'boolean', description: 'Pre-check only: report whether each file applies; no .patch, no index entry, no card (plan mode enables it automatically)'},
             },
             required: ['patch', 'summary'],
@@ -472,12 +484,12 @@ export const AI_TOOL_DEFS = {
     },
     worktree_manage: {
         name: 'worktree_manage',
-        description: "Manage this session's isolated worktree (a disposable copy): changes land in .cadt/worktree/<slug>/ without touching the main root — for risky or uncertain bulk changes. Actions: create (one per session; approval card even under full access; reason required; plain folders or no Git use independent snapshots of current ordinary files excluding internal, dependency and sensitive entries; no Git commands or commits. For Git worktrees only, carry=true includes uncommitted edits), list / stat / conflict_detail (read-only), export (three-way preview, then a patch the user reviews before it merges back; never commit inside the worktree), discard (reason required; archives snapshot directories or removes a Git worktree after patch backup). Use it when the user asks for an isolated worktree (「基于 worktree」「用隔离区」「在 worktree 里开发」 — a development request, not a request to read the plan document): call create first, then write every change under the prefix given in the <worktree> block; in plan mode only write it as a step. Ordinary small edits belong in edit_file / write_file.",
+        description: "Manage this session's isolated worktree (a disposable copy): changes land in .cadt/worktree/<slug>/ without touching the main root — for risky or uncertain bulk changes. Actions: create (one per session; non-full tiers show an approval card, full access creates directly; reason required; plain folders or no Git use independent snapshots of current ordinary files excluding internal, dependency and sensitive entries; no Git commands or commits. For Git worktrees only, carry=true includes uncommitted edits), list / stat / conflict_detail (read-only), export (three-way preview; non-full tiers open a review card, full access auto-applies only when the preview is clean and otherwise returns the report for fixes; never commit inside the worktree), discard (reason required; archives snapshot directories or removes a Git worktree after patch backup; full access auto-discards only when the archive is confirmed). Project permission rules (write/delete ask/deny) and explicit user review requests still override full access. Use it when the user asks for an isolated worktree (「基于 worktree」「用隔离区」「在 worktree 里开发」 — a development request, not a request to read the plan document): call create first, then write every change under the prefix given in the <worktree> block; in plan mode only write it as a step. Ordinary small edits belong in edit_file / write_file.",
         parameters: {
             type: 'object',
             properties: {
                 action: {type: 'string', enum: ['create', 'list', 'stat', 'export', 'discard', 'conflict_detail'], description: 'create = create the isolation area / list = list existing ones with change stats / stat = change stats of this area / export = export a patch and merge back (includes the three-way pre-check) / discard = delete (archives unexported changes) / conflict_detail = diff of a main-root file against the baseline (to understand a conflict)'},
-                provider: {type: 'string', enum: ['snapshot'], description: 'Optional for create: explicitly request a directory snapshot even in Git repositories. Otherwise auto-select.'},
+                provider: {type: 'string', enum: ['auto', 'snapshot'], description: 'For create use auto or omit. Only request snapshot for a directory copy even in Git repositories. Do not combine snapshot with carry=true.'},
                 label: {type: 'string', description: 'Optional for create: a short purpose name (letters / digits / hyphens, e.g. refactor-parser) used for the derived directory and branch name'},
                 carry: {type: 'boolean', description: 'Optional for Git create only: true = bring the main root\'s current uncommitted changes (including the staged split and untracked files) into the isolation area as a snapshot commit baseline — suits a user who has half-finished work and wants to try an AI approach on top; default false = clean checkout from the main root HEAD'},
                 name: {type: 'string', description: 'Optional for export / stat / discard: target isolation slug; default is this session\'s own; you may name an isolation area derived by this session\'s subagent (other sessions are refused)'},
@@ -508,7 +520,7 @@ export const AI_TOOL_DEFS = {
                 path: {type: 'string', description: 'File path relative to the scope root, or an absolute path outside the workspace (an approval card asks first)'},
                 oldString: {type: 'string', description: 'The original text to replace; must be copied verbatim'},
                 newString: {type: 'string', description: 'Replacement text; an empty string deletes the match'},
-                replaceAll: {type: 'boolean', description: 'Replace every match; default false (requires exactly one match)'},
+                replaceAll: {type: 'boolean', description: 'Only use true for an explicitly requested replacement of every match; default false (requires exactly one match)'},
             },
             required: ['path', 'oldString', 'newString'],
         },
@@ -521,7 +533,7 @@ export const AI_TOOL_DEFS = {
             properties: {
                 path: {type: 'string', description: 'Single file or directory path as a plain string (arrays go in paths), relative to the scope root or an absolute path outside the workspace; no glob patterns. Ignored when paths is given'},
                 paths: {type: 'array', items: {type: 'string'}, description: 'Up to 20 explicit paths to delete in one call (relative to the scope root, or absolute outside the workspace); one approval card covers the whole list. No glob patterns — find concrete paths with glob first'},
-                permanent: {type: 'boolean', description: 'Skip the recycle bin and delete irreversibly (shift-delete). Always asks for approval in every non-full tier, never auto-applied; the user can also opt in on the approval card. Only for confirmed garbage like oversized files'},
+                permanent: {type: 'boolean', description: 'Omit or use false by default. Only with explicit user authorization, skip the recycle bin and delete irreversibly (shift-delete). Always asks for approval in every non-full tier, never auto-applied; the user can also opt in on the approval card. Only for confirmed garbage like oversized files'},
             },
             required: [],
         },
@@ -550,27 +562,27 @@ export const AI_TOOL_DEFS = {
     },
     run_command: {
         name: 'run_command',
-        description: "Run one command in the terminal and return the exit code, stdout, and stderr. Default shell priority: Git Bash → PowerShell 7 → Windows PowerShell → cmd; pass shell to force one. Use it for tests, builds, git inspection; interactive or long-lived programs belong in background_command, and waits belong in start_timer countdown (never sleep or ping). Each command runs in its own process with cwd as its working directory (default the scope root; an isolated session defaults inside its isolation area — pass . for the main root); cd does not carry over, so pass cwd instead of probing with cd / pwd / echo. Output is captured already — do not redirect logs into files and read them back (a compound command cannot be analyzed statically and goes to manual approval). Approval: read-only commands and known low-risk command families run directly, dangerous ones (rm -rf, git reset --hard) ask once, the rest follow the project rules per command; a command with an explicit shell is treated as a script (destructive traits ask once, read-only scripts go to the classifier). Full access asks nothing. Git guard: in repositories the user registered in config.json gitGuard.roots, whole-file revert commands (any `git checkout`, `git restore` without --staged) are refused before a process starts — approval does not override it, and if the guard itself cannot run the command is refused too; reach for git switch / git stash -u / git show HEAD:<path> / git restore --staged instead.",
+        description: "Run a short command in a fresh process; returns exit code, stdout and stderr. Use cwd, not cd. Default shell priority: Git Bash → PowerShell 7 → Windows PowerShell → cmd. Use background_command for long jobs, terminal for interaction. Never sleep or ping to wait. Output is already captured. Explicit shells use script policy; approval depends on tier and project rules, including ask/deny exceptions under full access. In guarded repositories git checkout and git restore without --staged are blocked even with approval. Guard failure also blocks execution. Use git switch, git show HEAD:<path> or git restore --staged as appropriate.",
         parameters: {
             type: 'object',
             properties: {
                 command: {type: 'string', description: 'The full command to run'},
                 cwd: {type: 'string', description: 'Working directory, default the scope root (an isolated session defaults to its isolation area; pass . for the main root); may be absolute under full access'},
                 timeoutMs: {type: 'integer', description: 'Timeout in ms, default 60000, max 600000; on expiry the process is killed and captured output returned — use background_command for long tasks'},
-                shell: {type: 'string', enum: SHELL_VALUES, description: 'Shell to run in: gitbash (Git Bash) / pwsh (PowerShell 7) / powershell (Windows PowerShell) / cmd (Command Prompt); omitted picks by priority. When you need PowerShell syntax (cmdlets, $variables, $_), pass pwsh and write the PowerShell statement directly — do not wrap it in powershell -Command "…", because the default Git Bash expands double-quoted $variables first; a shell missing on this machine fails outright without fallback'},
+                shell: {type: 'string', enum: ['auto', ...SHELL_VALUES], description: 'auto or omitted uses the configured priority. Shell to run in: gitbash (Git Bash) / pwsh (PowerShell 7) / powershell (Windows PowerShell) / cmd (Command Prompt); omitted picks by priority. When you need PowerShell syntax (cmdlets, $variables, $_), pass pwsh and write the PowerShell statement directly — do not wrap it in powershell -Command "…", because the default Git Bash expands double-quoted $variables first; a shell missing on this machine fails outright without fallback'},
             },
             required: ['command'],
         },
     },
     background_command: {
         name: 'background_command',
-        description: 'Start a long-running or time-consuming command in the background (builds, watch, local servers, long tests) and return a jobId immediately without blocking the conversation. When the job ends a background notification wakes this session with the exit code; then read the final output with check_command and report it to the user, and you may also poll check_command for progress. Use stop_command to end it early. Short commands that finish quickly belong in run_command; programs that need interaction (REPL, ssh) or should be visible to the user belong in terminal. The working directory comes from cwd (default the scope root; an isolated session defaults to its isolation area — pass cwd=\'\' for the main root), and cd does not carry over; to change directory pass cwd and skip a cd <dir> && prefix. Default shell priority matches run_command (Git Bash first) and shell forces one; for a PowerShell script pass shell=\'pwsh\' and write statements directly instead of wrapping powershell -Command "…" (the default Git Bash would expand the double-quoted $variables first). Approval matches run_command (once at start; status checks and stopping ask nothing). The Git guard applies here too: in a guarded repository a blocked command — or a guard that cannot run — means the job never starts, with no bypass through approval.',
+        description: 'Start a build, long test, watcher or server; returns jobId immediately. Same shell priority, approval and Git guard as run_command. Set cwd directly. Use terminal for interactive programs. Completion wakes the session: read check_command for final output and report the result. To wait for this job use wait_agent with jobId; check_command also shows progress. Use stop_command to end early. Do not start the same job twice.',
         parameters: {
             type: 'object',
             properties: {
                 command: {type: 'string', description: 'The full command to run'},
                 cwd: {type: 'string', description: 'Working directory, default the scope root (an isolated session defaults to its isolation area; pass . for the main root); may be absolute under full access'},
-                shell: {type: 'string', enum: SHELL_VALUES, description: 'Shell to run in: gitbash / pwsh / powershell / cmd; omitted picks by priority. Pass pwsh when you need PowerShell syntax and write the statement directly; a shell missing on this machine fails outright without fallback'},
+                shell: {type: 'string', enum: ['auto', ...SHELL_VALUES], description: 'auto or omitted uses the configured priority. Shell to run in: gitbash / pwsh / powershell / cmd; omitted picks by priority. Pass pwsh when you need PowerShell syntax and write the statement directly; a shell missing on this machine fails outright without fallback'},
             },
             required: ['command'],
         },
@@ -648,13 +660,14 @@ export const AI_TOOL_DEFS = {
     },
     spawn_agent: {
         name: 'spawn_agent',
-        description: "Dispatch a subagent to complete a subtask independently (parallel exploration / multi-angle review / isolating long work). A subagent is a temporary collaborator inside this session's task tree, not a new standalone session — for a fresh panel session use app_control ai_new_session. Blocking by default (waits and returns the conclusion); mode=background returns immediately, notifies you when done, and you can keep working — launch several directions in one turn, then wait_agent for the reports. Capabilities are fixed by the preset at dispatch time (tool surface / write boundary / command sandbox / whether it can dispatch further) and cannot be widened from inside; the preset parameter lists the host roles and how plugin roles work. With isolation=worktree it gets its own directory snapshot or Git worktree — writes land in its .cadt/worktree/<slug>/ prefix and never in the main root; merge back by exporting a patch (worktree_manage export name=<slug>) for review, or discard. Concurrency and depth are limited by 「设置 → AI 助手 → 子代理」 (blocking dispatches wait for a slot; background ones fail and ask you to retry later). When dispatching as a subagent, an omitted maxRounds inherits your own limit. An unregistered preset, or one wider than the current tier, fails at dispatch with the reason.",
+        description: "Prefer direct execution for one focused task. Dispatch a subagent to complete a genuinely independent subtask (parallel exploration / multi-angle review / isolating long work). A subagent is a temporary collaborator inside this session's task tree, not a new standalone session — for a fresh panel session use app_control ai_new_session. Blocking by default (waits and returns the conclusion); mode=background returns immediately, notifies you when done, and you can keep working — launch several directions in one turn, then wait_agent for the reports. Capabilities are fixed by the preset at dispatch time (tool surface / write boundary / command sandbox / whether it can dispatch further) and cannot be widened from inside; the preset parameter lists the host roles and how plugin roles work. Use isolation=none and provider=auto by default. To stop an existing worker call agent_stop, never spawn another worker. With isolation=worktree it gets its own directory snapshot or Git worktree — writes land in its .cadt/worktree/<slug>/ prefix and never in the main root; merge back by exporting a patch (worktree_manage export name=<slug>) for review, or discard. Concurrency and depth are limited by 「设置 → AI 助手 → 子代理」 (blocking dispatches wait for a slot; background ones fail and ask you to retry later). When dispatching as a subagent, an omitted maxRounds inherits your own limit. An unregistered preset, or one wider than the current tier, fails at dispatch with the reason.",
         parameters: {
             type: 'object',
             properties: {
+                reasoning: {type: 'string', description: 'Optional session-only thinking setting. Omit or use an empty string for model defaults. none = off; on only if listed; otherwise choose an exact menu key. Unsupported values fail before launch.'},
                 name: {type: 'string', description: 'Subagent name (2–16 characters, e.g. 「依赖调查」 or 「方案 B 审查」)'},
                 task: {type: 'string', description: 'The complete task description (goal + focus + expected conclusion shape; in isolation mode, spell out the isolation prefix and which files it may change)'},
-                maxRounds: {type: 'integer', description: 'Round limit 3–200, default 200; 0 = unlimited (background only — the call fails in blocking mode). Unlimited runs continue until agent_stop, until auto-compact gives up, or until the message cap forces a wrap-up, and they post a progress notice to your inbox every 200 rounds. For nested dispatch (when you are a subagent yourself) omitting it inherits your own limit. Running out forces a wrap-up (summary of current progress, lower quality): give complex read-only exploration or planning tasks plenty (100–200); 5–10 rounds suffice for tiny questions'},
+                maxRounds: {type: 'integer', description: 'Round limit 3–200, default 200; 0 = unlimited (background only — the call fails in blocking mode). Unlimited runs continue until agent_stop, until auto-compact gives up, or until the message cap forces a wrap-up. Use agent_tree to check progress. For nested dispatch (when you are a subagent yourself) omitting it inherits your own limit. Running out forces a wrap-up (summary of current progress, lower quality): give complex read-only exploration or planning tasks plenty (100–200); 5–10 rounds suffice for tiny questions'},
                 mode: {
                     type: 'string',
                     enum: ['blocking', 'background'],
@@ -662,13 +675,17 @@ export const AI_TOOL_DEFS = {
                 },
                 preset: {
                     type: 'string',
-                    description: 'Subagent capability role (preset id): fixes the tool surface, write boundary, command sandbox, and whether it can dispatch further, all at dispatch time. Omitted uses host.default (read-only exploration + sandboxed commands, no write tools); host.read-only is pure read-only without a command channel; host.full-write is full access (dispatchable only when the current session has full access); plugin-registered roles (e.g. webnovel.drafting for drafting) work within the tool surface and write boundary the plugin declares. An unregistered name fails immediately with the candidate list',
+                    description: 'host.default (omitted): exploration, sandboxed commands subject to parent scope, no file editing tools unless isolated. host.read-only: no commands. host.verify: read-only sandbox commands. host.editor: requires editRoot, no commands. host.workspace-write: workspace editing and sandboxed commands. These last two require auto/full, one dispatch approval, no isolation or delegation. host.full-write: full parent only, unsandboxed unless isolated. Plugin roles require registration. Check actual grants in the receipt; do not retry a denied request.',
                 },
-                provider: {type: 'string', enum: ['snapshot'], description: 'Only with isolation=worktree: use a directory snapshot even inside a Git repository.'},
+                editRoot: {
+                    type: 'string',
+                    description: 'Only for host.editor: one workspace-relative subdirectory to edit after approval. Otherwise omit or pass an empty string.',
+                },
+                provider: {type: 'string', enum: ['auto', 'snapshot'], description: 'auto (default) selects the isolation backend. Only with isolation=worktree, snapshot forces a directory copy excluding Git-ignored untracked files when Git is available.'},
                 isolation: {
                     type: 'string',
-                    enum: ['worktree'],
-                    description: 'worktree = give the subagent its own directory snapshot or Git worktree (write effects land in its prefix only; merging back needs your export for review); omitted = work within the preset\'s write boundary',
+                    enum: ['none', 'worktree'],
+                    description: 'none (default) = no new isolation, keep preset boundaries. worktree = give the subagent its own directory snapshot or Git worktree (write effects land in its prefix only; merging back needs your export for review); omitted = work within the preset\'s write boundary',
                 },
             },
             required: ['name', 'task'],
@@ -718,7 +735,7 @@ export const AI_TOOL_DEFS = {
             type: 'object',
             properties: {
                 allWorkspaces: {type: 'boolean', description: 'true = include sessions from other workspaces (default lists the same workspace only, to avoid title confusion); ignored when workspace is given'},
-                state: {type: 'string', enum: ['idle', 'streaming', 'compacting'], description: 'Only sessions in this state: idle / streaming / compacting; omitted = no filter'},
+                state: {type: 'string', enum: ['all', 'idle', 'streaming', 'compacting'], description: 'all or omitted = no state filter. Only sessions in this state: idle / streaming / compacting; omitted = no filter'},
                 unreadOnly: {type: 'boolean', description: 'true = only sessions with an unread flag; omitted or false = no filter'},
                 titleContains: {type: 'string', description: 'Only sessions whose title contains this keyword (case-insensitive); omitted = no filter'},
                 workspace: {type: 'string', description: 'Only sessions in this workspace: "current" = the calling session\'s workspace, or a workspace path (normalized: backslashes to slashes, trailing slash and case ignored). Takes precedence over allWorkspaces; omitted = use the default same-workspace behavior.'},
@@ -755,7 +772,7 @@ export const AI_TOOL_DEFS = {
     },
     wait_agent: {
         name: 'wait_agent',
-        description: 'Wait for your own next input: a user interjection, a subagent completion notice, or a message from another agent. It does not target a specific agent — whoever messages wakes you. Returns {timedOut}: false = there is input to read (a user interjection is injected at the next round boundary, so keep working and you will see it without ending the turn; an agent notification already arrived with the next turn\'s context); true = timed out or stopped. Merely queued user messages do not disturb the wait and arrive as a normal user message after this turn (the timeout text mentions it; you may end the turn to receive them). Use it to stop and wait for reports after dispatching several directions; skipping it is fine, notifications are injected anyway. You can also use it as an interruptible pause when you have a concrete next check (polling external progress, or waiting for a condition with no notification source): prefer it over sleeping in run_command — it can be cut short by interjections or notices and costs no process or approval. When you have nothing to check, ending the turn is better than idling. Pass jobId to wait for one specific background job: unrelated notices / timers / subagent settlements are ignored until that job exits, while a user interjection, a parent message, or a subagent question still wakes you immediately. A wrap-up turn (round budget exhausted) consumes no new input and returns a timeout immediately.',
+        description: 'Wait for the next inbox event, not a specific agent. Notifications arrive even without waiting. With jobId, ignore unrelated notices, timers and settlements; user interjections, parent messages and subagent questions still interrupt. timedOut=false means input arrives at the next round boundary; true means timeout, stop or wrap-up. Queued user messages wait until the turn ends. Wait only for a concrete event or next check; otherwise end the turn.',
         parameters: {
             type: 'object',
             properties: {
@@ -1092,7 +1109,7 @@ export const AI_TOOL_DEFS = {
     },
     terminal: {
         name: 'terminal',
-        description: "Drive the app's built-in terminal (a persistent ConPTY session — the same one the user sees at the bottom): list / open / send / read / signal / close. Use it for interactive or long-running programs; one-shot commands use run_command, and a long service where you only poll results belongs in background_command. read returns the tail by maxChars, or the last N lines with tail (which takes precedence). Programs inside are not bound by run_command's timeout or by \"stop generating\" — abort with signal or let the user stop it. When a program exits, the shell remains and no notification is sent (read the output); when the shell session itself exits you do get a background notification. A terminal the user popped out into its own window does not appear in list and send / focus on it fails — tell them to operate that window instead of retrying. Never send sleep or ping to fill time; use start_timer countdown to wait.",
+        description: "Drive the app's built-in terminal (a persistent ConPTY session — the same one the user sees at the bottom): list / open / send / read / signal / close. Use it for interactive or long-running programs; one-shot commands use run_command, and a long service where you only poll results belongs in background_command. read returns the tail by maxChars, or the last N lines with tail (which takes precedence). Programs inside are not bound by run_command's timeout or by \"stop generating\" — abort with signal or let the user stop it. When a program exits, the shell remains and no notification is sent (read the output); shell exits notify active turns, and only abnormal or unknown exits wake idle sessions. A terminal the user popped out into its own window does not appear in list and send / focus on it fails — tell them to operate that window instead of retrying. Never send sleep or ping to fill time; use start_timer countdown to wait.",
         parameters: {
             type: 'object',
             properties: {
@@ -1113,11 +1130,11 @@ export const AI_TOOL_DEFS = {
     windows_control_mode: {
         name: 'windows_control_mode',
         description: 'Declare entering / leaving Windows desktop control mode (GUI automation of third-party native windows: accessibility-tree snapshot / click / type / scroll / clipboard).'
-            + 'After entering (action=enter) the whitelisted desktop tools appear in the tool list and the UI shows "AI is controlling your computer".'
-            + 'Call action=exit as soon as the task ends to hand control back — never leave control mode on across tasks. Entering and leaving need no approval.'
-            + 'If it returns "this session has desktop control disabled", request it from the user with app_control request_desktop_control (a dangerous-action approval card appears);'
-            + 'never fall back to run_command with PowerShell / Add-Type / SendKeys / user32 to simulate mouse or keyboard — that bypasses the visible control notice and its authorization.'
-            + 'This app\'s own UI uses app_control, web pages use the browser tools, and only third-party native windows use the desktop tools.',
+            + ' After entering (action=enter) the whitelisted desktop tools appear in the tool list and the UI shows "AI is controlling your computer".'
+            + ' Call action=exit as soon as the task ends to hand control back — never leave control mode on across tasks. Entering and leaving need no approval.'
+            + ' If it returns "this session has desktop control disabled", request it from the user with app_control request_desktop_control (a dangerous-action approval card appears);'
+            + ' never fall back to run_command with PowerShell / Add-Type / SendKeys / user32 to simulate mouse or keyboard — that bypasses the visible control notice and its authorization.'
+            + ' This app\'s own UI uses app_control, web pages use the browser tools, and only third-party native windows use the desktop tools.',
         parameters: {
             type: 'object',
             properties: {
@@ -1128,16 +1145,31 @@ export const AI_TOOL_DEFS = {
             required: ['action'],
         },
     },
+    // 聊天会话的工作面入口：聊天会话默认只下发「聊天面」（见 CHAT_TOOL_SURFACE），改文件 / 跑命令 /
+    // 子代理 / 编排 / MCP 等工作工具要显式进入后才出现——与桌面控制的懒加载揭示同一条路
+    // （工具表每轮重算，enter 后同一回合即可用）。非聊天会话不下发本工具。
+    work_tools: {
+        name: 'work_tools',
+        description: "Chat only. Enter before editing existing files, running commands, batch processing or analyzing a repository. State the task first. This reveals only tools allowed by the current tier, mode and configuration; it never elevates permissions. Full access requires confirmation on entry. Use the next tool list, not an assumed set. Saving a new answer via write_file needs no switch when available.",
+        parameters: {
+            type: 'object',
+            properties: {
+                action: {type: 'string', enum: ['enter', 'exit', 'status'], description: 'enter = reveal the work tools of the current tier / exit = return to conversation tools / status = report the current state'},
+                reason: {type: 'string', description: 'For enter: one sentence on what you are about to do (shown to the user when the switch needs confirmation)'},
+            },
+            required: ['action'],
+        },
+    },
     // 认知索引三件（可选启用，默认关；方案 docs/finished-plans/ai-cognition-index.md）：
     // 卷是 AI 写 AI 读的 FRAS 语义层，grep 给不出的是 R（强关联）与 S（暗约束）。
     // 找代码内容用 search_text / glob（索引不存代码内容）；跨会话聊天记录用 session_search。
     cognition_read: {
         name: 'cognition_read',
         description: 'Read the workspace cognition index (one volume file per directory; a semantic layer with one line per file: F responsibility / R strong relations / A external contract / S latent constraint).'
-            + 'With no filter parameters it returns the path map (paths + labels, no field bodies, cheap on context);'
-            + 'when any of paths / labels / query matches, it returns the matching entries in full (a single response is capped and says how to narrow).'
-            + 'Confirm the entries for the affected files before changing code — R/S are what you must know before touching them, and grep never surfaces that kind of knowledge.'
-            + 'When no index exists it returns the volume-building guide. It stores no code: find concrete code with search_text / glob.',
+            + ' With no filter parameters it returns the path map (paths + labels, no field bodies, cheap on context);'
+            + ' when any of paths / labels / query matches, it returns the matching entries in full (a single response is capped and says how to narrow).'
+            + ' Confirm the entries for the affected files before changing code — R/S are what you must know before touching them, and grep never surfaces that kind of knowledge.'
+            + ' When no index exists it returns the volume-building guide. It stores no code: find concrete code with search_text / glob.',
         parameters: {
             type: 'object',
             properties: {
@@ -1166,10 +1198,10 @@ export const AI_TOOL_DEFS = {
     cognition_status: {
         name: 'cognition_status',
         description: 'Cognition index governance report: drift counts in four states (Missing = the workspace has a file without an entry / Orphan = an entry whose file is gone / Stale = the file changed and the entry did not / Unbaselined = the entry never ran validation),'
-            + 'plus budget headroom and the current volume fingerprint. verbose=true attaches sample paths per state. Call it before a maintenance round: when it reports needsReread, or a fingerprint that disagrees with the session record, read before editing, otherwise CAS refuses the write.'
-            + 'Fix Missing / Stale that concern this task as you go (cognition_edit) and ignore unrelated ones.'
-            + 'Missing does not have to reach zero: patterns in the scope-exclusion file .cadt/cognition/ignore.txt (gitignore-lite syntax) never enter the list and need no entries; when Missing is large and no exclusion file exists yet, the response hint suggests creating one — follow it by passing ignore on the next cognition_edit (full replacement; the backend decides the location), or suggest that the user write the file. Either is fine.'
-            + 'The only side effect: when the index exists but its baseline is missing it is generated on the spot (first-build wrap-up / recovery); every other call writes nothing.',
+            + ' plus budget headroom and the current volume fingerprint. verbose=true attaches sample paths per state. Call it before a maintenance round: when it reports needsReread, or a fingerprint that disagrees with the session record, read before editing, otherwise CAS refuses the write.'
+            + ' Fix Missing / Stale that concern this task as you go (cognition_edit) and ignore unrelated ones.'
+            + ' Missing does not have to reach zero: patterns in the scope-exclusion file .cadt/cognition/ignore.txt (gitignore-lite syntax) never enter the list and need no entries; when Missing is large and no exclusion file exists yet, the response hint suggests creating one — follow it by passing ignore on the next cognition_edit (full replacement; the backend decides the location), or suggest that the user write the file. Either is fine.'
+            + ' The only side effect: when the index exists but its baseline is missing it is generated on the spot (first-build wrap-up / recovery); every other call writes nothing.',
         parameters: {
             type: 'object',
             properties: {
@@ -1250,11 +1282,11 @@ export const AI_TOOL_DEFS = {
     orchestration_report: {
         name: 'orchestration_report',
         description: 'Structured closing report for an orchestration batch. **A batch must end by calling it, otherwise the orchestrator treats the batch as incomplete (no_report) and re-dispatches it.**'
-            + 'status=done means you finished the spec; the orchestrator re-runs verify itself, and when the user enabled the final review it dispatches an independent read-only review after every batch — do not grade yourself as "passed".'
-            + 'status=blocked means a judgment problem blocks you (owns / spec / trade-off must change): blockingIssue is required, and the orchestrator hands it to the arbiter instead of retrying automatically.'
-            + 'status=awaiting_user is only available in collaborative mode and requires question; autonomous mode refuses it.'
-            + 'Generate reportId yourself and reuse the same value when a network or IPC failure is retried (idempotent); never forge batchId (it is ticket-bound, and someone else\'s is refused).'
-            + 'verifySelf is evidence for reviewers, not the acceptance verdict.',
+            + ' status=done means you finished the spec; the orchestrator re-runs verify itself, and when the user enabled the final review it dispatches an independent read-only review after every batch — do not grade yourself as "passed".'
+            + ' status=blocked means a judgment problem blocks you (owns / spec / trade-off must change): blockingIssue is required, and the orchestrator hands it to the arbiter instead of retrying automatically.'
+            + ' status=awaiting_user is only available in collaborative mode and requires question; autonomous mode refuses it.'
+            + ' Generate reportId yourself and reuse the same value when a network or IPC failure is retried (idempotent); never forge batchId (it is ticket-bound, and someone else\'s is refused).'
+            + ' verifySelf is evidence for reviewers, not the acceptance verdict.',
         parameters: {
             type: 'object',
             properties: {
@@ -1313,7 +1345,7 @@ export const AI_TOOL_DEFS = {
     orchestration_status: {
         name: 'orchestration_status',
         description: 'Read-only query of the current workspace\'s orchestration: omitting id lists orchestrations and progress; with an id it returns batch states, attempts, failure classes, the execution / review / final-review session ids with their run state (idle / running / compacting / unread), and recent events.'
-            + 'This is the "session tree" view: work batches list their review children indented, and the final review is grouped separately; to message a batch session, copy the session id it reports instead of using agent_tree (which covers spawn_agent subagents only). Do not use it to advance or change state.',
+            + ' This is the "session tree" view: work batches list their review children indented, and the final review is grouped separately; to message a batch session, copy the session id it reports instead of using agent_tree (which covers spawn_agent subagents only). Do not use it to advance or change state.',
         parameters: {
             type: 'object',
             properties: {
@@ -1324,9 +1356,9 @@ export const AI_TOOL_DEFS = {
     orchestration_control: {
         name: 'orchestration_control',
         description: 'Control actions an arbiter can take on a running orchestration (only the current arbiter can use them). Under full access ordinary control actions run directly; other tiers show a composer confirmation card (stop still confirms once under full access, because it terminates other sessions).'
-            + 'pause/resume/stop act on the whole orchestration; skip skips one batch; retry resets attempts and re-dispatches; update_batch changes only batches not yet dispatched;'
-            + 'answer answers a batch\'s awaiting_user; resolve_arbitration closes a pending arbitration event by eventId.'
-            + 'When unsure, check orchestration_status first; never use it to bypass verify or the scope the user approved.',
+            + ' pause/resume/stop act on the whole orchestration; skip skips one batch; retry resets attempts and re-dispatches; update_batch changes only batches not yet dispatched;'
+            + ' answer answers a batch\'s awaiting_user; resolve_arbitration closes a pending arbitration event by eventId.'
+            + ' When unsure, check orchestration_status first; never use it to bypass verify or the scope the user approved.',
         parameters: {
             type: 'object',
             properties: {
@@ -1360,7 +1392,7 @@ export const AI_TOOL_DEFS = {
 // 自选」污染其它会话与测试。候选为空直接返回同一个常量对象（零分配，请求载荷也不变）。
 // spawn_agent 的 def：两个动态项——自选模型候选（第三个参数位）与默认轮次预算（设置项）。
 // def 是每次组装工具表时新建的（不污染 AI_TOOL_DEFS 常量），模型看到的是当前真实默认值。
-export function buildSpawnAgentDef(choices: any, defaultRounds: any) {
+export function buildSpawnAgentDef(choices: any, defaultRounds: any, planning = false) {
     const list = Array.isArray(choices) ? choices.filter((choice: any) => choice && choice.ref) : [];
     const base = AI_TOOL_DEFS.spawn_agent;
     const rounds = Math.round(Number(defaultRounds));
@@ -1376,16 +1408,18 @@ export function buildSpawnAgentDef(choices: any, defaultRounds: any) {
             description: withRounds(base.parameters.properties.maxRounds.description),
         },
     };
-    let description = withRounds(base.description);
+    const hint = (keys: string[]) => Array.isArray(keys) ? ` [reasoning: ${keys.join('/') || 'omit'}]` : '';
+    const intro = planning ? 'Dispatch independent read-only research for the plan. Do not initiate edits or execution. Use background mode for parallel investigations.' : base.description;
+    let description = withRounds(intro) + (choices?.defaultReasoning ? ' Default model' + hint(choices.defaultReasoning) + '.' : '');
     if (list.length) {
         const options = list
-            .map((choice: any) => (choice.model ? `「${choice.model}」（${choice.label}）` : `「${choice.label}」`))
+            .map((choice: any) => (choice.model ? `「${choice.model}」（${choice.label}）` : `「${choice.label}」`) + hint(choice.reasoning))
             .join(' / ');
         description += ' To pick a model for the subagent, pass one of these candidates — ' + options
             + '; omitted uses the default subagent model from settings, which follows the dispatching session\'s model when unset. '
             + 'Prefer a cheap fast model for read-heavy, short-conclusion work such as searching and summarizing; '
             + 'do not downgrade for review or approach evaluation; a value outside the list fails outright.';
-        (properties as Record<string, any>).model = {type: 'string', description: 'Which model the subagent uses; see the candidate list in the tool description; omitted = the default'};
+        (properties as Record<string, any>).model = {type: 'string', description: 'Which model the subagent uses; see the candidate list in the tool description; omit or use an empty string for the default'};
     }
     return {
         ...base,
@@ -1393,6 +1427,38 @@ export function buildSpawnAgentDef(choices: any, defaultRounds: any) {
         parameters: {...base.parameters, properties},
     };
 }
+
+// ===== 聊天工具面 =====
+// 聊天会话（mode=chat）默认只下发这张表里的工具，原则是「只留一个人在聊天里会请对方做的事」。
+// 这是显式白名单：新工具默认落在工作面，要进聊天面必须在这里登记——漏登记的后果只是聊天会话里
+// 看不到它，不会放宽任何权限。档位与计划模式的裁剪仍由 toolsForScope 的通用逻辑决定，这里只做
+// 最后一道相关性过滤；聊天会话调用 work_tools(action=enter) 后（session.workTools）不再过滤，
+// 拿到的就是当前档位的完整工具表。MCP / 插件 / 桌面 / 认知索引是运行时工具，一律属于工作面。
+export const CHAT_TOOL_SURFACE: ReadonlySet<string> = new Set([
+    // 读材料：用户给的文件 / 文件夹 / 图片 / 视频
+    'list_dir', 'read_file', 'read_image', 'read_video', 'search_text', 'glob',
+    // 联网与外部能力（按能力槽是否可用下发）
+    'web_search', 'web_fetch', 'hidden_browser_read',
+    'ocr', 'transcribe_audio', 'translate_text', 'text_to_speech',
+    'generate_image', 'generate_video', 'check_gen',
+    // 对话辅助：提问、技能、会话内检索与跨会话检索
+    'ask_user', 'ask_user_async', 'skill_use', 'skill_list',
+    'session_history', 'session_search', 'session_read', 'notify_send',
+    // 个人：记忆 / 偏好 / 提醒 / 定时 / 计时（写操作仍按档位与计划模式裁剪）
+    'memory_list', 'memory_read', 'memory_write',
+    'preference_list', 'preference_write', 'preference_remove',
+    'reminder_list', 'reminder_add', 'reminder_update', 'reminder_remove',
+    'schedule_list', 'schedule_create', 'schedule_delete', 'schedule_toggle',
+    'timer_list', 'start_timer', 'stop_timer',
+    // 应用与内置浏览器（整族保留：聊天里请 AI 去网页上查 / 操作是正当请求）
+    'app_control', 'query_app_action',
+    'browser_navigate', 'browser_back', 'browser_forward', 'browser_reload',
+    'browser_snapshot', 'browser_screenshot', 'browser_close', 'browser_wait', 'browser_scroll',
+    'browser_click', 'browser_type', 'browser_press_key', 'browser_hover', 'browser_select',
+    'browser_resize', 'browser_batch', 'browser_evaluate',
+    // 保存 / 导出回答；计划模式沿用原行为
+    'write_file', 'plan_mode', 'submit_plan',
+]);
 
 // 工具目录数据：<tool_catalog> 段的分组归属与一句话调度文案（模型靠目录学调度语义）。
 // 与 AI_TOOL_DEFS 按 name 一一对应，key 顺序即各组内的展示顺序；同组内文案相同的相邻条目
@@ -1462,6 +1528,7 @@ export const AI_TOOL_CATALOG = {
     submit_plan: {group: 'task', blurb: 'After entering plan mode, submit the plan document by sections (rejected outside plan mode)'},
     ask_user: {group: 'task', blurb: 'Key choices the user must make'},
     ask_user_async: {group: 'task', blurb: 'Questions the user can answer later; returns immediately, the answer arrives as a new message'},
+    work_tools: {group: 'task', blurb: 'Chat sessions only: reveal the work tools of the current tier (edits / commands / subagents / MCP), or return to conversation tools'},
     spawn_agent: {group: 'task', blurb: 'Parallel investigation / multi-angle review; capabilities are fixed by the preset at dispatch'},
     agent_send: {group: 'task', blurb: 'Send a subagent extra context (queued) / cut in with a correction / wake a finished subagent to continue'},
     agent_tree: {group: 'task', blurb: 'View the team tree (levels, ids, status, which row is you)'},
@@ -1487,7 +1554,7 @@ export const AI_TOOL_CATALOG = {
     reminder_update: {group: 'session', blurb: 'This session\'s task reminders (injected every turn); mark done with reminder_update when finished'},
     reminder_remove: {group: 'session', blurb: 'This session\'s task reminders (injected every turn); mark done with reminder_update when finished'},
     timer_list: {group: 'session', blurb: 'Read-only snapshot of the main session timers (elapsed count-up / remaining countdown); subagents share the same clock and cannot operate it'},
-    start_timer: {group: 'session', blurb: 'Always use a countdown for waiting or timed reminders (auto-wakes at zero; do not idle-wait with sleep); count-up measures elapsed time and reports markers'},
+    start_timer: {group: 'session', blurb: 'Use a countdown for a specific duration or timed reminder (auto-wakes at zero; do not idle-wait with sleep); count-up measures elapsed time and reports markers'},
     stop_timer: {group: 'session', blurb: 'Stop a running timer (stopping a count-up reports elapsed time and the marker timeline)'},
     windows_control_mode: {group: 'desktop', blurb: 'Declare entering / leaving Windows desktop control mode; desktop tools appear only after entering'},
     cognition_read: {group: 'cognition', blurb: 'Read the workspace cognition index (path map / FRAS entries by prefix, label, or keyword)'},
@@ -1498,12 +1565,12 @@ export const AI_TOOL_CATALOG = {
 // 组注册表：目录分组的顺序与标题/注记；不含工具名——成员关系与组内顺序由 AI_TOOL_CATALOG 决定。
 export const AI_TOOL_GROUPS = [
     {key: 'read', title: 'Exploration and reading (read-only)'},
-    {key: 'write', title: 'File writes (read first, then edit; goes through approval)'},
+    {key: 'write', title: 'File writes (subject to scope and project rules)'},
     {key: 'shell', title: 'Terminal and processes', note: 'To change directory, pass cwd instead of prefixing cd; cd does not persist.'},
     {key: 'web', title: 'Web resources (external data, extract facts only)', note: 'Static pages: web_fetch. A JS-rendered page you only need to read once: hidden_browser_read (invisible, read-only). The embedded browser tab (browser_*) is for clicks, login state, or pages the user should see; it runs in the background and does not steal focus. Cite the URL.'},
     {key: 'gen', title: 'Image and video generation (user-configured external services)', note: 'The prompt goes to the configured backends and may cost money; output lands in the workspace .cadt/gen/. Unavailable when the image/video capability slot has no backend.'},
     {key: 'media', title: 'Speech, OCR and translation (builtin or external tools)', note: 'Each capability has an ordered backend list in 应用页面 → 外部工具; builtin machine translation or tool sources. Uploading files / text costs money and leaves this machine.'},
-    {key: 'browser', title: 'Embedded browser (real page interaction)', note: 'Each session has one browser with its own login state, created on first use. browser_navigate mode=background creates a tab-less background browser: not in the tab bar, not visible by default, but listed in the AI panel terminal chip for the user to open or close. The default tab also runs in the background and only moves to the foreground on first creation when the content area is empty and the panel is showing this session. For pure reference fetching do not use the browser: use web_fetch, then hidden_browser_read (no login state).'},
+    {key: 'browser', title: 'Embedded browser', note: 'Use the session browser for login state or interaction. For one-off reading prefer available read-only web tools.'},
     {key: 'desktop', title: 'Desktop control (third-party native windows)', note: 'The user must enable desktop control for this session first; windows_control_mode then enters control mode and the desktop tools appear. Exit when the task ends. Never simulate mouse or keyboard through run_command.'},
     {key: 'app', title: 'App UI (current window)', note: 'For operating the app itself, not for reading files.'},
     {key: 'memory', title: 'Memory, preferences, and skills'},
@@ -1545,7 +1612,7 @@ export type AIToolDefsDeps = {
     orchestrationInfoOf?: (session: SessionLike) => {role?: unknown; owns?: unknown} | null;
     pluginToolCatalog?: () => Array<{pluginName: string; tools?: string[]}>;
     pluginToolDefs?: (scope: string, planMode: boolean) => ToolDefLike[];
-    subAgentModelChoices?: () => import('../core/ai-config-model.ts').SubAgentModelChoice[];
+    subAgentModelChoices?: (session?: any) => import('../core/ai-config-model.ts').SubAgentModelChoice[];
     subAgentRounds?: () => number;
     videoCapableOf?: (session: SessionLike) => boolean;
 };
@@ -1569,7 +1636,7 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
         : () => null;
     function toolsForScope(scope: any, planMode: any, session: any) {
         if (session?.sideOf && session.sideChatMode === 'ask') return [];
-        const list: ToolDefLike[] = [
+        let list: ToolDefLike[] = [
             AI_TOOL_DEFS.list_dir,
             AI_TOOL_DEFS.read_file,
             AI_TOOL_DEFS.read_image,
@@ -1681,8 +1748,8 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
         // agent_send / agent_stop 与 spawn_agent 同档：能派就能补线索与收回，否则后台派单无法治理。
         if (AI_WRITE_SCOPES.includes(scope) || planMode) {
             // spawn_agent 的 def 按「自选模型候选」动态生成：候选全空时返回同一个常量对象
-            const subAgentChoices = typeof ctx.subAgentModelChoices === 'function' ? ctx.subAgentModelChoices() : [];
-            list.push(buildSpawnAgentDef(subAgentChoices, subAgentRounds()), AI_TOOL_DEFS.agent_tree, AI_TOOL_DEFS.agent_send,
+            const subAgentChoices = typeof ctx.subAgentModelChoices === 'function' ? ctx.subAgentModelChoices(session) : [];
+            list.push(buildSpawnAgentDef(subAgentChoices, subAgentRounds(), planMode), AI_TOOL_DEFS.agent_tree, AI_TOOL_DEFS.agent_send,
                 AI_TOOL_DEFS.agent_stop, AI_TOOL_DEFS.agent_compact);
             // wait_agent 不在此块：已移到上面的全档清单（零副作用，只读档也等得到插话 / 计时器）
             // 会话间投递：跨会话唤醒是编排类重能力，与 spawn_agent 同档
@@ -1754,6 +1821,12 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
             return filterByScopePolicy(list.filter((def: any) => def && allowed.has(def.name)), scope, planMode);
         }
         if (guidedEntry) list.push(guidedEntry);
+        // 聊天会话：默认只下发聊天面 + work_tools 入口（显式白名单见 CHAT_TOOL_SURFACE）；
+        // 进入工作面后不再过滤，就是当前档位的完整工具表。toolCatalogText 从这里反推，自动跟随。
+        if (isChatSession(session)) {
+            if (!session.workTools) list = list.filter((def: any) => CHAT_TOOL_SURFACE.has(def.name));
+            list.push(AI_TOOL_DEFS.work_tools);
+        }
         // read_video 已在上方编排裁剪前注入；这里直接返回完整工具表。
         return filterByScopePolicy(list, scope, planMode);
     }
@@ -1764,21 +1837,41 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
     // 例外：计划模式的 propose_patch 是 dry_run 预检（不生成 .patch、不写索引、不弹卡，
     // 见 executeToolInner 的 dryRun 分支），不属于「写」能力，read 档也要给。
     function filterByScopePolicy(list: any, scope: any, planMode: any) {
-        return list.filter((def: any) => {
+        const filtered = list.filter((def: any) => {
             if (!def || !def.name) return false;
             if (planMode && def.name === 'propose_patch') return true;
             const catalog = (AI_TOOL_CATALOG as Record<string, any>)[def.name];
             const capability = capabilityOfTool(def.name, catalog ? catalog.group : '');
             return resolveScopePolicy(capability, scope) !== 'deny';
         });
+        const names = new Set(filtered.map((d: ToolDefLike) => d.name));
+        return filtered.map((def: ToolDefLike) => {
+            // 只派生当前请求的描述，不能改共享定义或外部服务的工具。
+            const describe = (description: string) => ({...def, description});
+            if (def.name === 'code_outline' && (!names.has('run_command') || !names.has('edit_file'))) {
+                const {path, language, sectionsOnly, section, offset, limit} = AI_TOOL_DEFS.code_outline.parameters.properties;
+                return {...describe('Read source sections and symbol locations only. Use read_file for text.'),
+                    parameters: {type: 'object', required: ['path'], properties: {path, language, sectionsOnly, section, offset, limit,
+                        action: {type: 'string', enum: ['read'], description: 'Read only (default)'}}}};
+            }
+            if (def.name === 'ask_user' && !names.has('ask_user_async')) return describe('Ask up to 8 essential questions and wait. Resolve routine choices yourself. Include concrete options and recommend one when appropriate.');
+            if (def.name === 'env_list' && !names.has('run_command')) return describe('List configured variable names, descriptions and enabled states. Values are never returned.');
+            if (def.name === 'cognition_status' && !names.has('cognition_edit')) return describe('Report drift, budget and fingerprints. A missing baseline may be generated. Report relevant discrepancies without editing.');
+            if (def.name === 'reminder_add' && !names.has('todo_write')) return describe('Add one persistent task reminder, not a multi-step plan. At most 5 open. Mark done with reminder_update when finished.');
+            if (def.name === 'todo_write' && !names.has('app_control')) return describe('Track multi-step work, not personal memos. Keep exactly one item in_progress until done. Mark each step completed immediately.');
+            if (def.name === 'wait_agent' && !names.has('background_command')) return {...describe('Wait for the next inbox event or interjection. Do not idle when there is no concrete next check.'), parameters: {type: 'object', properties: {timeoutSec: AI_TOOL_DEFS.wait_agent.parameters.properties.timeoutSec}}};
+            if (def.name === 'windows_control_mode' && !names.has('app_control')) return describe('Enter before controlling another native app; exit when done. If disabled ask the user to enable desktop control. Never simulate input via shell.');
+            return def;
+        });
     }
 
     // 工具目录：给模型一张「有哪些工具、各自干什么、什么时候用」的分类地图。
     // 从 AI_TOOL_CATALOG + AI_TOOL_GROUPS 推导，按当前权限档过滤；同组内文案相同的相邻工具合并一行。
     // 只描述调度语义；硬约束仍放在 workspace_rules 的守则里。
-    function toolCatalogText(scope: any, planMode: any, session: any) {
+    function toolCatalogText(scope: any, planMode: any, session: any, actualTools?: Array<{name?: string}>) {
         if (session?.sideOf && session.sideChatMode === 'ask') return '';
-        const available = new Set(toolsForScope(scope, planMode, session).map((tool: any) => tool.name));
+        const available = new Set<string>((actualTools ?? toolsForScope(scope, planMode, session)).map((tool: any) => tool.name));
+        const canMaintain = !planMode && available.has('edit_file') && !['work', 'review'].includes(String(orchestrationInfoOf(session)?.role || ''));
         const lines = ['<tool_catalog>', 'Tool groups (tools actually available at the current permission tier):'];
         for (const group of AI_TOOL_GROUPS) {
             const items: any[] = [];
@@ -1791,14 +1884,22 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
             for (const name of Object.keys(AI_TOOL_CATALOG)) {
                 const entry = (AI_TOOL_CATALOG as Record<string, any>)[name];
                 if (entry.group !== group.key || !available.has(name)) continue;
-                if (run.length && entry.blurb !== runBlurb) flushRun();
-                if (!run.length) runBlurb = entry.blurb;
+                const blurb = name === 'code_outline' && !canMaintain ? 'Read sections and symbol locations only'
+                    : name === 'reminder_list' && !available.has('reminder_update') ? 'List current reminders'
+                    : name === 'session_read' && !available.has('session_list') ? 'Read a session by id from session_search'
+                    : name === 'query_app_action' && !available.has('app_control') ? 'Look up app action documentation only'
+                    : name === 'todo_write' && !available.has('app_control') ? 'Track multi-step work in this session'
+                    : group.key === 'memory' && name.startsWith('memory_') && !available.has('memory_write') ? 'Read cross-session facts and conclusions'
+                    : entry.blurb;
+                if (run.length && blurb !== runBlurb) flushRun();
+                if (!run.length) runBlurb = blurb;
                 run.push(name);
             }
             flushRun();
             if (!items.length) continue;
-            lines.push('## ' + group.title, ...items);
-            if (group.note) lines.push('  · ' + group.note);
+            const title = group.key === 'write' && planMode ? 'Patch preview (dry run only)' : group.title;
+            lines.push('## ' + title, ...items);
+            if (group.note && (group.key !== 'web' || available.has('web_fetch'))) lines.push('  · ' + group.note);
         }
         // MCP 工具是运行时数据（用户勾选 + server 提供），不走静态分组：有才列出
         const mcpNames = [...available].filter((name: any) => name.startsWith('mcp__'));
@@ -1827,11 +1928,20 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
         lines.push(
             'Dispatch rules:',
             '- Check before answering: when files, code, or data are involved, read first and then conclude; never invent contents, line numbers, or command output.',
-            '- Parallel calls: independent read-only calls can go in one turn (several files, several keywords); order dependent calls by their results. For multiple changes to one file (or edits to several files), emit the edit_file calls together in one response — calls to the same file apply in order.',
+            // 并发合并只对能就地改文件的会话说：聊天面与只读档没有 edit_file，只留只读并发那半句
+            ...(available.has('edit_file')
+                ? ['- Parallel calls: independent read-only calls can go in one turn (several files, several keywords); order dependent calls by their results. For multiple changes to one file (or edits to several files), emit the edit_file calls together in one response — calls to the same file apply in order.']
+                : ['- Parallel calls: independent read-only calls can go in one turn (several files, several keywords); order dependent calls by their results.']),
             ...(available.has('search_text') ? ['- Use dedicated file tools rather than shelling out to grep; pass regex:true when searching with a pattern.'] : []),
             ...(available.has('app_control') ? ['- Use app_control for this app itself; use the embedded browser for web interaction.'] : []),
-            '- Keep changes minimal and reversible; after finishing, state what changed and how it was verified.',
+            // 「改了什么、怎么验证」是工作会话的收尾：聊天面只能新建文件保存回答，不适用
+            ...(['edit_file', 'run_command', 'delete_path'].some((name) => available.has(name))
+                ? ['- Keep changes minimal and reversible; after finishing, state what changed and how it was verified.']
+                : []),
+            '- Send only required fields and options needed for this task. Prefer documented inherit or auto values if omission is unavailable. Never infer consent from an optional field.',
             '- Read the complete tool error before retrying.',
+            '- Respect retryable=no. Correct the indicated fields or change strategy. Renaming a task or changing its round limit cannot fix an environment failure.',
+            ...(available.has('spawn_agent') ? ['- Delegate independent work only. If startup fails there is no worker to stop. Continue directly if permitted. Keep required isolation and approvals intact, otherwise report the blocker.'] : []),
             '- Invalid arguments: fix the specific cause; an omitted field is not the same as 0, false, "" or null unless the tool says so.',
             '- Mutually exclusive argument groups: remove the unused fields entirely, do not zero them.',
             '- Same validation error twice: change approach or use another tool instead of tweaking values.',
@@ -1843,7 +1953,7 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
         const chains = [
             {need: ['search_text', 'read_file'], text: 'Understand code/data: search_text → read_file → cite path:line'},
             {need: ['code_outline', 'read_file'], text: 'Understand a huge file or cross-language source: code_outline for sections/outline → read_file by startLine/endLine'},
-            {need: ['code_outline'], text: 'Maintain a file outline: code_outline read for symbols → group into 5~10 semantic sections → code_outline maintain writes the section comments (large files only, goes through approval)'},
+            {need: ['code_outline'], enabled: canMaintain, text: 'Maintain a file outline: read symbols first, then use maintain for requested section comments'},
             {need: ['read_image'], text: 'See a picture: screenshots / charts / mockups / photos all go through read_image straight into the conversation (read_file errors on binary); public image URLs too (web_fetch reads text only)'},
             {need: ['read_video'], text: 'Watch a video: to understand a local mp4 (demo / screen recording) attach it with read_video (≤16 MB; use read_image for pictures)'},
             {need: ['read_file', 'edit_file', 'run_command'], text: 'Edit a file: read_file to confirm the text → edit_file for a minimal replacement → run_command to verify'},
@@ -1851,14 +1961,13 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
             {need: ['web_search', 'web_fetch'], text: 'External material: web_search → web_fetch → cite the URL'},
             {need: ['ocr'], text: 'Text from scans / PDF / images: ocr → page text; plain text files still use read_file'},
             {need: ['transcribe_audio'], text: 'Transcribe a recording: transcribe_audio → then summarize'},
-            {need: ['browser_navigate', 'browser_snapshot'], text: 'Web interaction: browser_navigate → browser_wait for rendering (or browser_snapshot to read structure) → click/type/select as needed → snapshot/screenshot to confirm'},
+            {need: ['browser_navigate', 'browser_snapshot', 'browser_click', 'browser_type', 'browser_select'], text: 'Web interaction: browser_navigate → browser_wait or browser_snapshot → click/type/select → verify the result'},
             {need: ['web_fetch', 'hidden_browser_read'], text: 'Reading a web page once: web_fetch → empty shell (scripts render it) → hidden_browser_read (invisible, no tab) → still empty, or needs login state / clicks, or this session\'s tab is already on that site → browser_navigate + browser_snapshot (the session tab works in the background without stealing focus). Only escalate, never the other way'},
-            {need: ['app_control'], text: 'App UI: app_control get_state → screenshot to inspect → change views/settings → get_state to confirm'},
-            {need: ['app_control'], text: 'Configure an MCP server: skill_use cadt-mcp-config → app_control get_mcp_servers → set_mcp_server (the user confirms the local command) → remind the user to tick tools and fill environment variables'},
-            {need: ['app_control'], text: 'Missing local TTS / OCR / ASR: skill_use cadt-mcp-samples → list_mcp_samples → install_mcp_sample (user confirms) → remind the user to bind the capability and fill environment variables'},
+            {need: ['app_control', 'query_app_action'], text: 'App UI: query_app_action → app_control get_state → inspect → verify. Respect action-specific permissions.'},
+            {need: ['app_control', 'query_app_action', 'edit_file'], enabled: !planMode, text: 'MCP setup: query_app_action for external sources or samples → inspect existing settings → confirm local commands with the user; let the user enter secrets.'},
             {need: ['windows_control_mode'], text: 'Operate a third-party native window: windows_control_mode to enter → follow the active desktop guide when available. Find by name when the control is known, else use Observe if available or Snapshot of that window (use_vision=True adds a numbered screenshot that label= refers to) → prefer action feedback and verified steps where supported. Only if needed, use Screenshot or Snapshot to confirm → windows_control_mode to exit'},
-            {need: ['spawn_agent'], text: 'Parallel investigation: spawn_agent(mode=background) for several directions → keep working → wait_agent for reports (it waits on your own inbox)'},
-        ].filter((chain: any) => hasAll(chain.need));
+            {need: ['spawn_agent'], text: 'Optional parallel investigation: spawn_agent(mode=background) for independent directions only → keep working → wait_agent for reports (it waits on your own inbox)'},
+        ].filter((chain: any) => chain.enabled !== false && hasAll(chain.need));
         if (chains.length) {
             lines.push('Typical task → tool chain:', ...chains.map((chain: any) => '- ' + chain.text));
         }

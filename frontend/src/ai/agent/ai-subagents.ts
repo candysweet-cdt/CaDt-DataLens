@@ -1,9 +1,10 @@
 // ai-subagents.js：子代理域宿主（spawn_agent 运行时 / 收件箱 / 压缩 / 提问 / 后台命令桥 + 块模型纯函数）。
-// 详情视图与头部 HUD 已拆至 ai-agent-view.js / ai-head-hud.js（phase3 A4 同域兄弟模块：
-// ctx 同源、extras 注入，函数体逐字搬移）；本文件是三域共享状态的持有者与运行时核心。
+// 详情视图与头部 HUD 已拆至 ai-agent-view.js / ai-head-hud.js。
+import {makeReasoningOverride} from '../core/ai-session-reasoning.ts';
 // 块模型纯函数留守（ai-subagents.test.ts）。详情视图挂载点：主窗口是内容区标签页
 // （bridge-agent-view.js），悬浮窗退回面板内覆盖层 #ai-agent-view。
 import {createAIAgentView} from './ai-agent-view.ts';
+import {createAgentSlotQueue} from './agent-slot-queue.ts';
 import {
     AI_SUB_DEPTH_MAX, AI_SUB_ROUNDS_DEFAULT, resolveSubAgentRounds, resolveSubAgentLaunchRounds,
     resolveSubAgentLaunchDepth, subAgentCapacityAction,
@@ -17,10 +18,13 @@ import {createAIHeadHud} from './ai-head-hud.ts';
 import {createAIBgJobs} from './ai-bg-jobs.ts';
 import {createAITeamView} from '../group/ai-team-view.ts';
 import {agentTreeText} from '../group/ai-team-model.ts';
+import {agentPermissionSummary} from './agent-permission-summary.ts';
+import {snapshotRecovery} from '../tools/isolation-failure.ts';
+import {toolResultFailure} from '../chat/ai-tool-failure-guard.ts';
 import {createAgentIsolation, isSnapshot, snapshotMeta} from '../tools/isolation-provider.ts';
 import {addReadRoot} from '../security/ai-read-roots.ts';
 import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
-import {aiClampInt, aiEstimateToolsTokens, aiNowId, aiTextOf, AI_COMPACT_SYSTEM_PROMPT, AI_SCOPES, AI_SUB_ROUNDS_WARN_EVERY} from '../core/ai-constants.ts';
+import {aiClampInt, aiEstimateToolsTokens, aiNowId, aiTextOf, AI_COMPACT_SYSTEM_PROMPT, AI_SCOPES} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
 import {aiStreamRetryBudget, shouldAutoRetryStream} from '../chat/ai-stream-retry.ts';
 import {encodeAgentEvent} from '../session/ai-session-store.ts';
@@ -35,22 +39,24 @@ import type {SessionLike} from '../session/ai-session-normalize.ts';
 import type {Backend} from '../../types/backend.d.ts';
 import type {createInboxWaiters} from '../chat/ai-inbox-wait.ts';
 import {
-    composeAgentCapabilities, subWriteVerdict, subToolDenyText, READ_ONLY_CAPABILITIES,
+    composeAgentCapabilities, resolveAgentEditRoots, subWriteVerdict, subToolDenyText, READ_ONLY_CAPABILITIES,
 } from './agent-capabilities.ts';
 import {
-    getAgentPreset, listAgentPresetIds, knownAgentToolNames, isHostPresetId,
-    hasPresetGrant, recordPresetGrant, subagentProjectableToolNames,
+    getAgentPreset, listAgentPresetIds, knownAgentToolNames,
+    subagentProjectableToolNames,
     HOST_PRESET_DEFAULT, HOST_PRESET_READ_ONLY,
 } from './ai-agent-preset-registry.ts';
 import {AI_TOOL_DEFS, buildSpawnAgentDef} from '../tools/ai-tool-defs.ts';
-import {buildActionApprovalSpec} from '../../core/action-approval-spec.ts';
+import {requestAgentWriteGrant} from './agent-write-grant.ts';
 import {inspectToolArguments} from '../tools/ai-tool-args.ts';
-import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning, buildRoundWarning, buildBgJobExitNotice, createAIAgentNotices} from './ai-agent-notices.ts';
+import {buildSettlementNotice, buildAskNotice, buildBgJobExitNotice, createAIAgentNotices} from './ai-agent-notices.ts';
 import {compactTranscriptOf,compactRetainBudget,applyCompactToSession,compactThresholdOf,COMPACT_KEEP_TAIL} from '../chat/ai-compact.ts';
 import {prepareCheckpoint,saveCheckpointArchive,invalidSummary,finishCheckpoint,releasesContext} from '../chat/ai-compact-checkpoint.ts';
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateUsageFromPrompt} from '../chat/ai-token-estimate.ts';
+import {hasUsageTokens} from '../usage/ai-usage-record.ts';
+import {trackAuxRequest} from '../usage/ai-aux-usage.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {outputReserveOf} from '../session/ai-session-model-ref.ts';
 
@@ -104,6 +110,8 @@ export function parentSessionIdOf(agentId: any, liveOf: any, recordOf: any) {
 export const AI_INBOX_WAIT_DEFAULT_SEC = 300;
 export const AI_INBOX_WAIT_MIN_SEC = 5;
 export const AI_INBOX_WAIT_MAX_SEC = 1800;
+/** 顶层阻塞式子代理等并发空位的最长排队时间（普通资源等待，不是人工审批）。 */
+export const SUBAGENT_SLOT_QUEUE_TIMEOUT_MS = 300_000;
 // 本轮累计纯超时预算（A 档第三道防自旋，见 docs/unfinished-plans/ai-wait-event.md §3.1 第 3 条）。
 // 取 900s：单次调用最长 1800s，预算必须允许「一次长等待」但不许「三次长等待叠加」；
 // 且 900s < 1800s 意味着真需要等更久的任务必须收轮——而收轮正是排队消息送达的时机。
@@ -427,14 +435,6 @@ export function agvToolDefaultCollapsed(name: any, text: any) {
     return ['run_command', 'background_command', 'search_text', 'list_dir', 'glob', 'check_command'].includes(name);
 }
 
-// 子代理详情标签页标题的状态前缀（导出供单测）：纯文本符号，不上色、控制范围。
-// running 带转圈符号，让一标签栏里一眼看出谁还在跑；终态用对勾/叉/方块区分。
-export function agentViewTabName(name: any, state: any) {
-    const base = String(name || '子代理').replace(/\s+/g, ' ').trim() || '子代理';
-    const prefix = ({running: '⟳ ', done: '✓ ', error: '✕ ', stopped: '■ '} as Record<string,string>)[state] || '';
-    return prefix + base;
-}
-
 // 运行态行文本（标签 tooltip 用）：轮次 · 耗时 · token · 状态，与详情头部同口径。
 export function agentViewRuntimeText(snapshot: any) {
     if (!snapshot) return '';
@@ -442,7 +442,7 @@ export function agentViewRuntimeText(snapshot: any) {
     if (snapshot.rounds) bits.push('轮次 ' + snapshot.rounds);
     if (snapshot.ms) bits.push(Math.max(1, Math.round(snapshot.ms / 1000)) + 's');
     if (snapshot.tokens) bits.push((snapshot.tokens / 1000).toFixed(1) + 'k tok');
-    const stateText = ({running: '运行中', done: '已完成', error: '失败', stopped: '已停止'} as Record<string,string>)[snapshot.state] || snapshot.state || '';
+    const stateText = ({running: '运行中', done: '已完成', error: '失败', stopped: '已停止', interrupted: '已中断'} as Record<string,string>)[snapshot.state] || snapshot.state || '';
     if (stateText) bits.push(stateText);
     return bits.join(' · ');
 }
@@ -553,9 +553,9 @@ export type AISubagentsDeps = {
     /** 工具 ctx 的键（宿主从不注入）。 */
     stream?: unknown;
     /** 子代理请求配置（专用模型档；缺省回落 configForProfile）。第三参 = 派单点已解析的模型档（省略才现场读设置）。 */
-    subAgentConfigFor: (profile: unknown, entry?: unknown, target?: SubAgentModelTarget) => unknown;
-    /** 自选模型候选清单（spawn_agent 的 def 动态生成）。 */
-    subAgentModelChoices: () => import('../core/ai-config-model.ts').SubAgentModelChoice[];
+    subAgentConfigFor: (profile: unknown, entry?: unknown, target?: SubAgentModelTarget, session?: any) => unknown;
+    catalog?: import('../core/ai-config-model.ts').CatalogLookupSource;
+    subAgentModelChoices: (session?: any) => import('../core/ai-config-model.ts').SubAgentModelChoice[];
     /** 本次派单点名的模型（缺省 () => null = 跟随默认）。 */
     subAgentModelPick: (model: unknown) => SubAgentModelTarget | null;
     /** 子代理模型档目标（null = 跟随派出方；缺省 () => null）。 */
@@ -585,6 +585,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 能力确认卡（§6.3）与隔离 worktree 的工作区根：**必须从工厂 deps ctx 解构**——startSubAgent(ctx, input)
     // 的形参 ctx 是工具 ctx（只有 session/toolMessage/stream），会遮蔽工厂 ctx；曾因直接读
     // ctx.requestActionApproval / ctx.getScopeRoot 导致确认卡永不弹、worktree 派单恒抛「没有工作区范围」。
+    const pluginToolDefsForLaunch = ctx.pluginToolDefsForSubagent;
     const requestActionApproval = typeof ctx.requestActionApproval === 'function' ? ctx.requestActionApproval : null;
     const getScopeRoot = typeof ctx.getScopeRoot === 'function' ? ctx.getScopeRoot : null;
     // 详情视图的宿主出口：主窗口在内容区开标签页（bridge-agent-view.js），悬浮窗退回面板覆盖层
@@ -609,7 +610,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const subAgentModelTarget = typeof ctx.subAgentModelTarget === 'function' ? ctx.subAgentModelTarget : () => null;
     // 本次派单点名的模型（白名单校验在 ai-panel 一侧完成；候选外的值直接抛错）。
     const subAgentModelPick = typeof ctx.subAgentModelPick === 'function' ? ctx.subAgentModelPick : () => null;
-    // 自选模型候选清单：孙代理的 spawn_agent 也要看到同一份候选（def 动态生成）。
+    const reasoningCatalog = ctx.catalog;
     const subAgentModelChoices = typeof ctx.subAgentModelChoices === 'function' ? ctx.subAgentModelChoices : () => [];
     const executeTool = ctx.executeTool;
     // read_image 把画面挂成独立 user 消息：必须在工具批次结束后落盘（批次中途 push 会拆开
@@ -680,8 +681,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 提示词承诺工具面没有的能力。commandOn：只读头的「不要执行命令」与
     // 命令通道段落自相矛盾，按 execution.command 联动。
     const AI_SUB_PROMPT_HEADER_READONLY = (commandOn: any) => [
-        '你是主代理派出的只读子代理：独立完成任务后输出最终结论，不与用户直接交互。',
-        '约束：只做只读探索（列目录 / 读文件 / 看图片（本地文件或公网图片 URL）/ 搜索 / 联网检索 / 记忆读取 / 技能加载）'
+        '你是主代理派出的调查子代理，没有文件编辑工具。独立完成任务后输出最终结论，不与用户直接交互。',
+        '约束：只用本轮实际提供的工具做只读探索'
             + (commandOn ? '；命令通道用于只读验证，写效应受沙箱边界限制' : '；无命令通道') + '。',
     ].join('\n');
     const AI_SUB_PROMPT_HEADER_WRITE = (rootsText: any) => [
@@ -690,7 +691,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     ].join('\n');
     const AI_SUB_PROMPT_HEADER_FULL = [
         '你是主代理派出的完全权限子代理：独立完成任务后输出最终结论，不与用户直接交互。',
-        '约束：文件写入没有路径边界（完全授权，可写工作区外任意路径）、命令不进沙箱——只在任务确有必要时动用；操作留痕不记命令正文与目标路径，事后难以追溯。',
+        '约束：文件写入可超出工作区，仍须遵守项目规则。仅在任务确有必要时动用完全权限。',
     ].join('\n');
     const AI_SUB_PROMPT_TAIL = [
         '你的工具范围在派出时已固定，无法从会话内放宽；范围外工具会被直接拒绝。',
@@ -854,9 +855,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
 
     function subSystemPromptFor(depth: any, mode: any, caps: any, hasWorktree: any) {
         const fs = caps && caps.fs ? caps.fs : READ_ONLY_CAPABILITIES.fs;
-        const commandOn = !!(caps && caps.execution && caps.execution.command === 'sandboxed');
-        const allow = new Set(caps && caps.tools && Array.isArray(caps.tools.allow) ? caps.tools.allow : []);
-        const canWriteFiles = allow.has('write_file') || allow.has('edit_file');
+        const allowed = new Set<string>(caps?.tools?.allow || []);
+        for (const name of caps?.tools?.deny || []) allowed.delete(name);
+        const commandOn = caps?.execution?.command === 'sandboxed' && allowed.has('run_command');
+        const canWriteFiles = allowed.has('write_file') || allowed.has('edit_file');
         // 隔离区（worktree）的真实位置：能力快照的 writableRoots 就是本次隔离目录（派单时定死）。
         // 外置模式（工作区数据存应用数据目录）下隔离区不在主根里——提示必须给真实路径，
         // 相对写法会落到主根，等于没隔离。
@@ -874,31 +876,29 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         }
         if (mode === 'background') {
             text += '\n你在后台运行：主代理不会等你结束，完成后由系统把结论通知给它；期间可以安心把探索做完整。';
-            text += '\n关键决策点可以用 ask_user 向主代理提问（由主代理决定答案，或转询用户）：等待回答期间你的轮次暂停，约 2 分钟没有回答就请基于现有上下文自行决定并继续。';
+            if (allowed.has('ask_user') && caps?.interaction?.askParent !== false) text += '\n关键决策点可以用 ask_user 向主代理提问（由主代理决定答案，或转询用户）：等待回答期间你的轮次暂停，约 2 分钟没有回答就请基于现有上下文自行决定并继续。';
         }
         // 再派下层：层级允许 + 快照 delegation.canSpawn 双闸（快照只收窄不放宽，§3）。
-        if (subAgentCanSpawn(depth) && (!caps || caps.delegation.canSpawn !== false)) {
-            text += '\n需要并行 / 隔离调查时可以再用 spawn_agent 派下一层只读子代理（并发数与层级受设置限制）；简单问题直接自己做。'
+        if (subAgentCanSpawn(depth) && allowed.has('spawn_agent') && (!caps?.delegation?.maxDepth || depth + 2 <= caps.delegation.maxDepth)
+            && (!caps || caps.delegation.canSpawn !== false)) {
+            text += '\n需要并行 / 隔离调查时可以再用 spawn_agent 按授权派下一层子代理（并发数与层级受设置限制）；简单问题直接自己做。'
                 + '\n用 mode=\'background\' 派出后可以 wait_agent 等下一步输入：下级的完成通知会进你的收件箱，'
                 + '任一回报到达时 wait 立即返回，你在下一轮开头读到；不 wait 也可以，通知同样会在下一轮注入。'
                 + '\n下级向你提问时（收件箱里的「［子代理提问 · X］… askId=…」）用 agent_send(agentId=…, askId=…, message=…) 作答；'
                 + '也可以 agent_send 给运行中的下级补线索（urgent=true 插队纠正方向）。你只能发给自己派出的下级——'
                 + '要向上汇报请写在最终结论里，主代理会收到。';
         }
-        if (hasWorktree) {
+        if (hasWorktree && !canWriteFiles) text += '\n本次隔离目录为 ' + isoPrefix + '，没有文件编辑工具。';
+        if (hasWorktree && canWriteFiles) {
             text += '\n你有一个隔离工作区（目录快照或 Git worktree）作为草稿工作区：所有文件改动写到 ' + isoPrefix + '…（隔离区的真实路径，可能不在主根内），写操作自动应用（隔离区即审批边界）。'
                 + '\n不要执行 Git 初始化、提交或绕过隔离直接写主目录；完成后在结论里列出你改动的文件清单，由主代理决定是否导出补丁回灌主根。';
         }
         if (commandOn) {
             // 命令通道（沙箱档）：shell 是 PowerShell，模型必须提前知道，否则会照着 bash 习惯写
             // ls / grep / sed 然后一头撞死。命令边界来自快照 fs.mode（§5.4）。
-            text += '\n你可以用 run_command 验证结论（跑测试、git log、查版本、看构建是否还过）。命令在 OS 沙箱里执行：'
-                + (hasWorktree
-                    ? '写效应只允许落在你的隔离 worktree（' + isoPrefix + '）内'
-                    : '写效应只允许落在本次任务的工作区根内')
-                + '，其余写入由系统拒绝。'
-                + '\n**沙箱里的 shell 是 PowerShell，不是 bash**：用 PowerShell 语法（Get-ChildItem / Select-String / Test-Path），不要用 ls / grep / sed / awk；git、go、npm 等外部命令本身不受影响。'
-                + '\n耗时任务（构建、长测试、watch）用 background_command 起、check_command 轮询、stop_command 收尾，别用 run_command 干等。'
+            text += '\n你可以用 run_command 验证结论。命令权限：' + agentPermissionSummary(caps, {isolated: hasWorktree}).command + '。'
+                + '\n**命令 shell 是 PowerShell，不是 bash**：用 PowerShell 语法（Get-ChildItem / Select-String / Test-Path），不要用 ls / grep / sed / awk；git、go、npm 等外部命令本身不受影响。'
+                + (['background_command', 'check_command', 'stop_command'].every(n => allowed.has(n)) ? '\n耗时任务用 background_command 启动，check_command 查进度，stop_command 提前终止。' : '')
                 + '\n被沙箱拒绝或提示「沙箱不可用」时，在结论里如实写「因沙箱限制未验证」。';
         } else {
             text += '\n你没有命令通道（run_command / background_command 未授权）；需要验证的结论在最终结论中写明「未用命令验证」。';
@@ -926,7 +926,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const depth = sub.depth;
         const mode = sub.mode;
         // 再派下层：层级允许 + 快照 delegation.canSpawn 双闸（快照只收窄不放宽，§3）。
-        const canSpawn = subAgentCanSpawn(depth)
+        const canSpawn = subAgentCanSpawn(depth) && has('spawn_agent')
+            && (!caps.delegation?.maxDepth || depth + 2 <= caps.delegation.maxDepth)
             && (!caps.delegation || caps.delegation.canSpawn !== false);
         // 顺序与旧实现一致：read_video 保持 splice(4,0) 位次契约（code_outline 注释同源）。
         const list = [
@@ -953,12 +954,13 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         if (has('ask_user') && mode === 'background'
             && (!caps.interaction || caps.interaction.askParent !== false)) list.push(AI_TOOL_DEFS.ask_user);
         if (canSpawn) {
-            list.push(buildSpawnAgentDef(subAgentModelChoices(), subAgentRoundsDefault()), AI_TOOL_DEFS.wait_agent);
+            list.push(buildSpawnAgentDef(subAgentModelChoices(sub.session), subAgentRoundsDefault()));
+            if (has('wait_agent')) list.push(AI_TOOL_DEFS.wait_agent);
             // agent_send 与 spawn/wait 同批挂：能派单就必须能收回报、也能回答下级的提问。此前只有主代理有它，
             // 于是嵌套提问（层3 问 → 层2 答）在层2 手里没有作答工具，只能等 120s 超时按 ai_decide 放行
             // （方案文档 §5）。只有「还能派单的层」才可能有下级，到层级上限的层给了也没对象；
             // 方向限死为自己的下级。
-            list.push(AI_TOOL_DEFS.agent_send);
+            if (has('agent_send')) list.push(AI_TOOL_DEFS.agent_send);
         }
         // 写工具：只由快照 tools.allow 决定（§5.3）——worktree 是隔离方式，不再是写工具开关；
         // worktree 子代理的快照在派单时已注入 write_file / edit_file 与前缀 writableRoots。
@@ -983,20 +985,43 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         // 插件工具：快照 tools.pluginTools 决定「这类来源要不要」，具体哪些由用户的工具级授权 +
         // 能力快照的只读性共同决定——**不走 allow 白名单**，因为插件工具名是运行期动态注册的，写进 preset 的
         // tools 会触发「未知工具」派单校验失败。deny 里显式点名的仍然拦（deny 表达「我明确不要这个」）。
-        if (caps.tools && caps.tools.pluginTools === true && typeof ctx.pluginToolDefsForSubagent === 'function') {
+        if (caps.tools && caps.tools.pluginTools === true && typeof ctx.pluginToolDefsForSubagent === 'function'
+            && getAgentPreset(caps.preset)?.owner === caps.granted?.pluginId) {
             for (const def of ctx.pluginToolDefsForSubagent(sub)) {
-                if (!def || !def.name || deny.has(def.name)) continue;
+                if (!def || !def.name || deny.has(def.name) || !caps.tools.pluginNames?.includes(def.name)) continue;
                 // 插件工具 def 是运行期动态注册的宽形状（与 AI_TOOL_DEFS 的静态字面量不同构）
                 list.push(def as (typeof list)[number]);
             }
         }
-        return list;
+        return list.map(def => {
+            if (def.name === 'code_outline') return {...def, description: 'Read source sections and symbol locations. Use read_file for text.', parameters: {...def.parameters, properties: {...def.parameters.properties, action: {type: 'string', enum: ['read'], description: 'Read only'}}}};
+            if (def.name !== 'run_command' && def.name !== 'background_command') return def;
+            const properties = {command: {type: 'string', description: 'PowerShell statement, without a shell wrapper'}, cwd: {type: 'string', description: 'Working directory within the granted scope'}};
+            return {...def, description: (def.name === 'run_command' ? 'Run a short PowerShell command. Return exit code and output.' : 'Start a PowerShell job; returns a jobId.')
+                    + ' ' + agentPermissionSummary(caps, {isolated: !!sub.worktree}).command,
+                parameters: {...def.parameters, properties: def.name === 'run_command' ? {...properties, timeoutMs: {type: 'integer', description: 'Time limit in milliseconds'}} : properties}};
+        });
     }
 
     function activeSubCount() {
         let n = 0;
         for (const sub of subAgents.values()) if (sub.state === 'running') n++;
         return n;
+    }
+
+    // 跨调用共享 FIFO 空位队列：并发派单按先到先得预约，不在每次调用里各排各的。
+    let sharedSlotQueue: ReturnType<typeof createAgentSlotQueue> | null = null;
+    function getSlotQueue() {
+        if (!sharedSlotQueue) {
+            sharedSlotQueue = createAgentSlotQueue({
+                limit: subAgentLimit,
+                active: activeSubCount,
+                timeoutMs: SUBAGENT_SLOT_QUEUE_TIMEOUT_MS,
+                pollMs: 300,
+                delay: aiDelay,
+            });
+        }
+        return sharedSlotQueue;
     }
 
     function subTranscriptPush(sub: any, entry: any) {
@@ -1095,7 +1120,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const legacy = aiTextOf(input && input.sandbox).trim();
         if (legacy) {
             throw new Error('spawn_agent 的 sandbox 参数已删除（能力快照方案）：请改用 preset 参数'
-                + '（host.default / host.read-only / host.full-write 或插件角色 id）。本次派单被拒绝，sandbox 值：' + legacy);
+                + '（' + listAgentPresetIds().join(' / ') + '）。本次派单被拒绝，sandbox 值：' + legacy);
         }
     }
 
@@ -1116,43 +1141,17 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             throw new Error('preset「' + requestedPresetId + '」未注册或已卸载。可用 preset：'
                 + listAgentPresetIds().join('、'));
         }
-        return presetEntry;
+        if (forcedReadOnly) return presetEntry;
+        const writableRoots = resolveAgentEditRoots(presetEntry.preset.id, input, parentSession);
+        if (!writableRoots) return presetEntry;
+        return {...presetEntry, preset: {...presetEntry.preset, fs: {...presetEntry.preset.fs, writableRoots}}};
     }
 
-    // 能力确认（§6.3）：涉工作区写入的插件 preset，首次派单时走主会话审批卡一次性确认——不是每次操作弹卡；
-    // 确认记录按「插件 + preset + 工作区 + 声明摘要」保存，插件把 writableRoots 改宽后旧确认自动失效、重新弹卡。
-    // 审批通道读**工厂闭包**的 requestActionApproval（工厂 deps 解构，见上方遮蔽注释）。嵌套派单（父是子代理）
-    // 没有审批通道，未确认一律降级只读。worktree 隔离不受此闸约束：它是隔离车道（改动经 export 人工审批回灌），
-    // 不是 preset 写能力。返回 grantPresetWrite（是否放行 preset 写能力）。
     async function confirmPresetWriteGrant(parentSession: any, parentLiveSub: any, toolMessage: any, presetEntry: any) {
-        if (isHostPresetId(presetEntry.preset.id)) return true;
-        const decl = presetEntry.preset.fs || {};
-        const writeCapable = decl.mode === 'workspace-write'
-            || (Array.isArray(presetEntry.preset.tools)
-                && (presetEntry.preset.tools.includes('write_file') || presetEntry.preset.tools.includes('edit_file')));
-        if (!writeCapable) return true;
-        if (hasPresetGrant(presetEntry.owner, presetEntry.preset.id, parentSession.workspace, decl)) return true;
-        if (parentLiveSub || !requestActionApproval) return false;
-        const rootsText = (decl.writableRoots || []).join('、') || '整个工作区';
-        // 文案与风险在 ai/security/ai-action-specs.js（P4 第 5 步）
-        const answer = await ctx.requestActionApproval(parentSession, toolMessage,
-            buildActionApprovalSpec('agent-preset-grant', {
-                presetName: presetEntry.preset.name || presetEntry.preset.id,
-                owner: presetEntry.owner,
-                rootsText,
-                presetId: presetEntry.preset.id,
-            }));
-        if (answer && answer.approved) {
-            recordPresetGrant(presetEntry.owner, presetEntry.preset.id, parentSession.workspace, decl);
-            return true;
-        }
-        if (answer && answer.cancelled) {
-            // 用户按了停止：整次派单中止——「停止」是本轮语义，不是「拒绝写能力」，
-            // 绝不能带着一个用户没拍板的子代理继续跑。
-            throw new Error('用户已停止生成，派单取消。');
-        }
-        // 显式拒绝：本次子代理按只读降级（§6.3 拒绝后恢复默认只读），派单继续
-        return false;
+        return requestAgentWriteGrant(parentSession, toolMessage, presetEntry, {
+            approve: parentLiveSub ? null : requestActionApproval,
+            check: (roots, path) => backend.WriteBoundaryCheck(roots, path),
+        });
     }
 
     async function startSubAgent(ctx: any, input: any) {
@@ -1174,6 +1173,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             && parentLiveSub.capabilities.delegation && parentLiveSub.capabilities.delegation.canSpawn === false) {
             throw new Error('你的能力快照不允许再派子代理（只读授权）：请自己完成调查并在最终结论中汇报');
         }
+        if (spawnCallerSession?.parentSessionId && !parentLiveSub?.capabilities) throw new Error('无法确认父级能力，拒绝再派');
+        const workspaceAtRequest = parentSession.workspace;
         const presetEntry = resolveSpawnPreset(input, parentSession);
         const maxRounds = resolveSubAgentLaunchRounds({
             mode,
@@ -1190,8 +1191,20 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const depth = resolveSubAgentLaunchDepth(parentDepth, globalMaxDepth, parentCapsMaxDepth);
         // 只统计仍运行的代理。能排队时每次都读活表，不能把初次采样当成剩余名额。
         const limit = subAgentLimit();
-        if (subAgentCapacityAction(mode, depth, activeSubCount(), limit) === 'wait') {
-            while (activeSubCount() >= limit) await aiDelay(300);
+        const capacityAction = subAgentCapacityAction(mode, depth, activeSubCount(), limit);
+        // capacityAction 已在满额时拒绝后台/嵌套派单；此处剩余路径拿空位（含共享 FIFO 等待与预约）。
+        const releaseSlot = await getSlotQueue().wait({
+            isStopped: () => !!(ctx && ctx.stream && (ctx.stream.stopped || ctx.stream.finished)),
+        });
+        let slotReleased = false;
+        const releaseOnce = () => { if (!slotReleased) { slotReleased = true; releaseSlot(); } };
+        try {
+        if (capacityAction === 'wait' && activeSubCount() >= limit) {
+            // 拿到的预约名额本身就是可用空位；此处仅为防御状态异常回退。
+            throw new Error('子代理并发已满，未派发');
+        }
+        if (ctx && ctx.stream && (ctx.stream.stopped || ctx.stream.finished)) {
+            throw new Error('用户已停止生成，未派发子代理');
         }
         // 子代理归属到「根会话」：头部智能体团队 / 后台终端按会话展示时，
         // 嵌套子代理派出的任务也算在最初那个会话名下。
@@ -1208,11 +1221,15 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const profile = modelTarget ? modelTarget.account : profileOf(parentSession);
         const entry = modelTarget ? modelTarget.entry : entryOf(parentSession);
         if (!profile) throw new Error('无可用 AI 配置');
+        const reasoningOverride = makeReasoningOverride(input?.reasoning, profile, entry, reasoningCatalog);
         const toolMessage = ctx.toolMessage;
+        const parentCaps = parentLiveSub?.capabilities;
+        if (workspaceAtRequest !== parentSession.workspace) throw new Error('授权范围已变更，请确认工作区');
+        let preview: any;
         const grantPresetWrite = await confirmPresetWriteGrant(parentSession, parentLiveSub, toolMessage, presetEntry);
-        // id 先落到局部变量：对象字面量里的 id: subId 要用它，若在 sub 初始化期间直接写
-        // sub.id 会触发暂时性死区（Cannot access 'sub' before initialization，
-        // 压缩后变量名形如 ur）——对象字面量求值完成前 const sub 尚未初始化。
+        if (ctx.stream?.stopped || ctx.stream?.finished) throw new Error('用户已停止生成，派单取消。');
+        if (workspaceAtRequest !== parentSession.workspace) throw new Error('授权范围已变更，请确认工作区');
+        let pluginNames: string[] = [];
         const subId = aiNowId('sub-');
         const sub: Record<string, any> = {
             id: subId,
@@ -1267,6 +1284,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const orcWriteToken = String(parentSession._orchestrationToken
             || parentSession._orchestrationWriteToken || '');
         sub.session = {
+            reasoningOverride,
             id: sub.id,
             title: '',
             parentSessionId: parentSession.id,
@@ -1309,22 +1327,22 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         // 磁盘孤儿（sub 未注册，worktree_manage 的 export/discard 都看不见它）。worktree 注入
         // 分支只做收窄、不引入新的失败源，预跑通过则下方正式合成必过。
         try {
-            composeAgentCapabilities({
+            preview = composeAgentCapabilities({
                 preset: presetEntry.preset,
                 owner: presetEntry.owner,
                 parentScope: parentSession.scope,
                 parentSessionId: parentSession.id,
                 workspaceRoot: parentSession.workspace || '',
-                worktreePath: '',
-                parentToolFace: parentLiveSub && parentLiveSub.capabilities
-                    ? parentLiveSub.capabilities.tools.allow
-                    : null,
+                worktreePath: '', parentCaps,
                 knownTools: knownAgentToolNames(),
                 projectableTools: Array.from(subagentProjectableToolNames()),
                 globalMaxDepth,
                 parentCapsMaxDepth,
                 grantPresetWrite,
             });
+            if (preview.tools.pluginTools && typeof pluginToolDefsForLaunch === 'function') {
+                pluginNames = pluginToolDefsForLaunch({capabilities: preview}).map(def => def.name);
+            }
         } catch (e) {
             throw new Error('子代理能力合成失败：' + (((e as Error)?.message) || e));
         }
@@ -1338,7 +1356,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 sub.worktree = await createAgentIsolation(backend, parentSession, () => getScopeRoot?.() || '',
                     sub.name, sub.id, input?.provider === 'snapshot');
             } catch (e) {
-                throw new Error('创建子代理隔离 worktree 失败：' + (((e as Error)?.message) || e));
+                const message = String((e as Error)?.message || e);
+                throw new Error(snapshotRecovery(message, true) || '创建子代理隔离 worktree 失败：' + message);
             }
             sub.session.worktree = sub.worktree;
             // 隔离区读根登记：外置模式下隔离区在应用数据目录内，读侧的应用数据敏感性闸会把它
@@ -1358,10 +1377,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 parentScope: parentSession.scope,
                 parentSessionId: parentSession.id,
                 workspaceRoot: parentSession.workspace || '',
-                worktreePath: sub.worktree ? sub.worktree.path : '',
-                parentToolFace: parentLiveSub && parentLiveSub.capabilities
-                    ? parentLiveSub.capabilities.tools.allow
-                    : null,
+                worktreePath: sub.worktree ? sub.worktree.path : '', parentCaps, pluginNames,
                 knownTools: knownAgentToolNames(),
                 projectableTools: Array.from(subagentProjectableToolNames()),
                 globalMaxDepth,
@@ -1377,12 +1393,19 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         sub.sandboxMode = sandboxPolicy ? sandboxPolicy.mode : '';
         toolMessage.agent.sandboxMode = sub.sandboxMode;
         toolMessage.agent.preset = sub.capabilities.preset;
-        // 完全权限子代理：给发起方投一条非阻塞警告消息（走信箱，忙则排队到下一轮边界，
-        // 不打断当前轮、不阻塞派单）。仅 danger-full-access 触发——唯一入口是宿主内置
-        // host.full-write（仅父档 full 可派），是用户/主代理的知情确认（沿用原逃生舱机制）。
+        const requested = aiTextOf(input.preset).trim() || HOST_PRESET_DEFAULT;
+        const reason = requested !== sub.capabilities.preset ? 'ORCHESTRATION_READ_ONLY 编排强制只读'
+            : !grantPresetWrite && !sub.worktree ? (parentLiveSub || !requestActionApproval ? 'NO_APPROVAL_CHANNEL 无审批通道' : 'USER_DENIED_WRITE 用户未批准写入')
+            : parentCaps && preview.fs.mode !== presetEntry.preset.fs.mode ? '父级限制' : '';
+        const source = sub.worktree ? '隔离策略' : reason ? '派单限制'
+            : ['host.editor', 'host.workspace-write'].includes(sub.capabilities.preset) ? '本次派单审批'
+            : presetEntry.owner === 'host' ? '父会话与内置角色' : '插件角色与用户授权';
+        toolMessage.agent.permissionSummary = agentPermissionSummary(sub.capabilities, {
+            names: subToolsForCapabilities(sub).map(def => def.name), isolated: !!sub.worktree, source, reason,
+        }).text;
+        // 仅提醒用户，卡片按已保存的 sandboxMode 展示风险，不经模型信箱。
         if (sub.sandboxMode === 'danger-full-access') {
-            const hub = noticesLike();
-            if (hub) hub.deliverAgentNotice(parentSession, buildFullScopeWarning({name: sub.name, agentId: sub.id}));
+            flash('子代理「' + sub.name + '」已获得完全权限，命令不进 OS 沙箱，可写工作区外路径。', true);
         }
         sub.flow = {
             sessionId: sub.id,
@@ -1399,7 +1422,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             stopped: false,
             wrapUp: false,
             toolCalls: new Map(),
-            profileCfg: subAgentConfigFor(profile, entry, modelTarget),
+            profileCfg: reasoningOverride ? subAgentConfigFor(profile, entry, modelTarget, sub.session) : subAgentConfigFor(profile, entry, modelTarget),
             systemPrompt: subSystemPromptFor(depth, mode, sub.capabilities, !!sub.worktree),
             usage: null,
         };
@@ -1433,6 +1456,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             try { persistSessions(); } catch { /* 落盘失败不掩盖原始异常 */ }
             throw e;
         }
+        } finally { releaseOnce(); }
     }
 
     // 阻塞模式：派单即等待终态（调用方拿到结论文本作为工具结果）。
@@ -1487,9 +1511,6 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             return;
         }
         s.roundNo += 1;
-        // 不限轮次：每到 AI_SUB_ROUNDS_WARN_EVERY 的整数倍，向发起方投一条应用消息
-        // （非阻塞，忙则排到它下一轮边界）——长任务不能悄无声息地跑到几百轮。
-        if (unlimitedRounds && s.roundNo % AI_SUB_ROUNDS_WARN_EVERY === 0) warnSubRoundMilestone(sub);
         s.roundId = sub.id + '#' + s.baseRound + '-' + s.roundNo;
         s.toolCalls.clear();
         s.thinkStartedAt = 0;
@@ -1508,7 +1529,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         // 收尾轮明确不下发工具（注释承诺的「模型只能输出文本」）。Go 侧三套 body 都是
         // `if len(tools) > 0` 才写 tools 字段，空数组等价于「无工具」，不会让服务商报错。
         const tools = s.wrapUp ? [] : subToolsForCapabilities(sub);
-        // 上游未回 usage 时的输入侧兜底估算（流结束收到真实 usage 时不使用）。
+        // 输入估算只存内存流状态 s，不写 assistant 消息：上游未回 usage 时供流结束当场估算直写库。
         s.estimatedPromptTokens = estimateApiMessagesTokens(apiMessages) + (tools.length ? aiEstimateToolsTokens(tools) : 0);
         try {
             const request = backend.AISendChat(s.roundId, s.profileCfg, apiMessages, tools, getConfig().retryMax);
@@ -1627,11 +1648,13 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 result = await executeTool(call.name, parsed, {session: sub.session, toolMessage, stream: s, agentDepth: sub.depth});
             } catch (e) {
                 toolMessage.status = 'error';
-                toolMessage.content = '工具执行失败：' + (((e as Error)?.message) || e);
+                const detail = String((e as Error)?.message || e);
+                toolMessage.content = '工具执行失败：' + (/沙箱不可用/.test(detail) && !detail.includes('【tool:error】')
+                    ? '【tool:error】code=AGENT_SANDBOX retryable=no\n' : '') + detail;
             }
             if (sub.state !== 'running' || s.stopped) break;
             if (result != null) {
-                toolMessage.status = 'done';
+                toolMessage.status = toolResultFailure(call.name, String(result)) ? 'error' : 'done';
                 toolMessage.content = String(result);
             }
             // 操作留痕：子代理工具执行摘要（不记返回正文）。activityStatus 是工具给出的「留痕状态覆盖」——
@@ -1673,17 +1696,21 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 子代理的 token 用量也计入使用统计：与主会话写同一张事实表，sessionId 用子代理会话 id。
     // 子代理消息只活在内存与 ai-artifacts 转录里（会话 JSONL 只有最后一轮的汇总），
     // 兜底扫描拿不到，所以必须在这里每轮流结束时实时上报。
-    function reportSubUsage(sub: any, assistant: any, usage: any) {
-        if (!sub || !sub.id) return;
+    function reportSubUsage(sub: any, assistant: any, usage: any, estimateHint?: {promptTokens?: number, toolCalls?: any}) {
+        if (!sub || !sub.id || !assistant) return;
+        const real = hasUsageTokens(usage);
+        if (!real) {
+            if (assistant.status === 'error' || assistant.status === 'stopped' || assistant.error || !estimateHint || !(estimateHint.promptTokens! > 0)) return;
+        }
+        const reportUsage = real ? usage : estimateUsageFromPrompt(estimateHint!.promptTokens, assistant, estimateHint!.toolCalls);
         const api = backend && backend.AIUsageStatsRecord;
-        if (typeof api !== 'function') return;
-        usage = usage || {};
+        if (typeof api !== 'function' || !hasUsageTokens(reportUsage)) return;
         let payload = '';
         try {
             payload = JSON.stringify({
                 sessionId: sub.id,
-                ts: Number(assistant && assistant.ts) || Date.now(),
-                usageEstimated: !!(assistant && assistant.usageEstimated),
+                ts: Number(assistant.ts) || Date.now(),
+                usageEstimated: !real,
                 model: (assistant && assistant.model) || '',
                 modelAccount: (assistant && assistant.modelAccount) || '',
                 accountId: (assistant && assistant.modelAccountId) || '',
@@ -1693,15 +1720,15 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 ttftMs: Number(assistant && assistant.firstTokenMs) || 0,
                 statusCode: Number(assistant && assistant.statusCode) || 0,
                 usage: {
-                    promptTokens: Number(usage.promptTokens) || 0,
-                    completionTokens: Number(usage.completionTokens) || 0,
-                    totalTokens: Number(usage.totalTokens) || 0,
-                    cachedTokens: Number(usage.cachedTokens) || 0,
-                    cacheWriteTokens: Number(usage.cacheWriteTokens) || 0,
+                    promptTokens: Number(reportUsage.promptTokens) || 0,
+                    completionTokens: Number(reportUsage.completionTokens) || 0,
+                    totalTokens: Number(reportUsage.totalTokens) || 0,
+                    cachedTokens: Number(reportUsage.cachedTokens) || 0,
+                    cacheWriteTokens: Number(reportUsage.cacheWriteTokens) || 0,
                     // 库里只存「隐藏推理」：思考文本可见时不扣（与主会话 recordUsageFact 同口径）。
                     reasoningTokens: assistant && typeof assistant.reasoning === 'string' && assistant.reasoning
                         ? 0
-                        : Number(usage.reasoningTokens) || 0,
+                        : Number(reportUsage.reasoningTokens) || 0,
                 },
             });
         } catch (e) {
@@ -1767,17 +1794,14 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 }
                 if (payload.callId) call.id = payload.callId;
                 if (payload.name) call.name = payload.name;
+                if (payload.contract) call.contract = payload.contract;
                 if (payload.argsDelta) call.arguments += payload.argsDelta;
                 break;
             }
             case 'ai-done': {
                 if (payload.usage) s.usage = payload.usage;
-                else if (s.assistant) {
-                    s.assistant.usage = estimateUsageFromPrompt(s.estimatedPromptTokens, s.assistant, s.toolCalls);
-                    s.assistant.usageEstimated = true;
-                }
                 // 子代理没有主会话的 finishStream：用本轮起点补请求耗时/首字后再上报；
-                // 上游没回 usage 也要上报（token 记 0），否则这类模型在使用统计里整段失踪。
+                // 上游没回/回 0 usage 时当场估算直写统计库（带 usageEstimated 标记），不写 s.assistant.usage / JSONL。
                 if (s.roundStartedAt && s.assistant) {
                     const finishedAt = Date.now();
                     s.assistant.modelMs = Math.max(0, finishedAt - s.roundStartedAt);
@@ -1785,7 +1809,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     s.assistant.turnMs = s.assistant.modelMs;
                 }
                 if (s.assistant) s.assistant.statusCode = Number(payload.statusCode) || 0;
-                reportSubUsage(sub, s.assistant, payload.usage || (s.assistant && s.assistant.usage));
+                reportSubUsage(sub, s.assistant, payload.usage,
+                    payload.finishReason === 'stopped' ? undefined : {promptTokens: s.estimatedPromptTokens, toolCalls: s.toolCalls});
                 // 结束「进行中」转录条目
                 const list = subAgentTranscripts.get(sub.key);
                 const last = list && list.length ? list[list.length - 1] : null;
@@ -1816,6 +1841,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     return;
                 }
                 const argErrors = new Map();
+                s.toolContracts = new Map();
                 const calls = [...s.toolCalls.values()]
                     .filter((call: any) => call.name)
                     .map((call: any, index) => {
@@ -1824,6 +1850,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                         if (!check.valid && !check.repaired) {
                             argErrors.set(id, toolArgsErrorText(call.name, call.arguments));
                         }
+                        if (call.contract) s.toolContracts.set(id, call.contract);
                         return {id, name: call.name, arguments: check.text};
                     });
                 s.toolCalls.clear();
@@ -1950,19 +1977,6 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         if (!parent) return false;
         const receipt = hub.deliverAgentNotice(parent, notice);
         return !!(receipt && receipt.ok);
-    }
-
-    // 无限轮次的里程碑提醒：每 AI_SUB_ROUNDS_WARN_EVERY 轮向发起方投一条应用消息。
-    // 投递失败只影响这条提醒本身，绝不打断子代理轮次（提醒是尽力而为）。
-    function warnSubRoundMilestone(sub: any) {
-        const rounds = Number(sub.flow && sub.flow.roundNo) || 0;
-        try {
-            deliverToParent(sub, buildRoundWarning({
-                name: sub.name, agentId: sub.id, rounds, every: AI_SUB_ROUNDS_WARN_EVERY,
-            }));
-        } catch (e) {
-            // 忽略原因：信箱是尽力而为通道，投不出去不能影响子代理继续工作
-        }
     }
 
     // 孤儿接管：父代理走到终态**不级联**停运行中的下级（done 的下级结论可能还有
@@ -2280,6 +2294,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 冷唤醒：对 done 且记录仍持有活引用的子代理继续派活（baseRound+1，事件路由照旧）。
     function reviveSubAgent(record: any, text: any, opts: any) {
         if (!record || record.continuable === false || !record.session || !record.profile) return null;
+        // 冷唤醒/续跑同样占用并发名额：同步检查后再登记，避免绕过上限挤压后续派单。
+        if (activeSubCount() >= subAgentLimit()) return null;
         // 唤醒时间戳：新一轮落账前，wait_agent 靠它识别「手上这份是唤醒前的旧结论」，
         // 不把上一轮结果当成本轮结果返回。
         record.revivedAt = Date.now();
@@ -2340,7 +2356,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             stopped: false,
             wrapUp: false,
             toolCalls: new Map(),
-            profileCfg: subAgentConfigFor(record.profile, record.entry),
+            profileCfg: record.session.reasoningOverride ? subAgentConfigFor(record.profile, record.entry, null, record.session) : subAgentConfigFor(record.profile, record.entry),
             // 与上面的 mode 一致：复活即后台语义，系统提示词也必须按 background 生成
             // （想用 record.mode 会让「你是被阻塞等待的子代理，不能提问」那套措辞跟着回来）
             systemPrompt: subSystemPromptFor(record.depth, 'background', (record.session && record.session.capabilities) || null, !!sub.worktree),
@@ -2356,6 +2372,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             // 复活重建（同上注释）：派单卡片的档位与角色名照常回显
             toolMessage.agent.sandboxMode = sub.sandboxMode;
             toolMessage.agent.preset = sub.capabilities ? sub.capabilities.preset : '';
+            toolMessage.agent.permissionSummary = agentPermissionSummary(sub.capabilities, {
+                names: subToolsForCapabilities(sub).map(def => def.name), isolated: !!sub.worktree, source: '原派单快照续跑',
+            }).text;
         }
         const reg = agentRegistry.get(sub.key);
         if (reg) {
@@ -2566,6 +2585,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         if(live)live.compacting=true;
         const job={id,subId:target.id,buffer:'',startedAt:Date.now(),auto:!!opts?.auto,live:!!live,planned,retried:false,send:(reason='')=>{
             const attempt=job.id, messages=reason ? [planned.messages[0],{...planned.messages[1],content:planned.messages[1].content+'\n请重新完整生成摘要：'+reason}] : planned.messages;
+            trackAuxRequest({id:attempt,sessionId:target.id,kind:'compact',model:flowCfg.model||'',modelAccount:profile.name||'',accountId:profile.id||'',provider:profile.provider||''});
             try {Promise.resolve(backend.AISendChat(attempt,{...flowCfg,maxTokens:planned.maxTokens},messages,[],getConfig().retryMax))
                 .catch(e=>failSubCompact(attempt,e?.message||'压缩请求失败'));}catch(e){failSubCompact(attempt,String(e));}
         }};
@@ -3055,6 +3075,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     workspace: detail.workspace,
                     profileId: detail.profileId,
                     modelId: detail.modelId,
+                    reasoningOverride: detail.reasoningOverride,
                     ctxLimit: detail.ctxLimit,
                     systemPrompt: detail.systemPrompt,
                     promptTemplateId: detail.promptTemplateId,

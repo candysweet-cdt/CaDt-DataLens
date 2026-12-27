@@ -282,6 +282,20 @@ function makeRun(opts) {
 // rctx：同 ctx——toolMessage 桩会被用例挂上 toolCallId / interrupted，故返回 any
 const rctx = (): any => ({session: {id: 's1'}, toolMessage: {}});
 
+test('shell=auto 在审批与执行前还原为原自动档，拒绝时不能执行', async () => {
+    for (const shell of ['auto', 'pwsh']) {
+        const {handlers, log} = makeRun({});
+        await handlers.run_command({command: 'echo test', shell}, rctx());
+        const expected = shell === 'auto' ? '' : shell;
+        assert.equal(log.approved[0][5], expected);
+        assert.equal(log.ran[0].shell, expected);
+    }
+    const bg = makeBg({decision: {approved: false, denied: true, rule: 'test'}});
+    await bg.handlers.background_command({command: 'echo test', shell: 'auto'}, rctx());
+    assert.equal(bg.log.approved[0][5], '');
+    assert.equal(bg.log.started.length, 0);
+});
+
 test('run_command：审批通过后执行，runId 用 toolCallId、wipe-guard 前后各一次', async () => {
     const {handlers, log} = makeRun({});
     const c = rctx();

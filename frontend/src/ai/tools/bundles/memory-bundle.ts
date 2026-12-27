@@ -13,6 +13,10 @@
 //   · 其余工具只读文件系统或调用 backend，不持有任何跨调用状态。
 
 import {aiTextOf, aiClampInt, aiNowId, AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT} from '../../core/ai-constants.ts';
+// skill_use 的 inline-visual 分层：聊天会话只给按需层（模板与速查），判定与规范已常驻在 <visual> 块
+import {isChatSession} from '../../session/ai-session-scope.ts';
+import {visualDisabled} from '../../session/ai-session-visual-mode.ts';
+import {VISUAL_RULES} from '../../../core/render/visual-spec.ts';
 
 // C 类纯函数/纯映射：原本经 deps 传入，现直接 import 或内联（依赖倒置 R1）。
 import {aiJoinPath, aiPathDir} from '../../core/ai-path.ts';
@@ -222,9 +226,16 @@ export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
             const skill = all.find((item: any) => item.name.toLowerCase() === name.toLowerCase());
             if (!skill) throw new Error('技能不存在：' + name);
             const baseDir = skill.path ? aiPathDir(skill.path) : '';
+            // 聊天会话常驻了 inline-visual 的判定与规范（系统提示词的 <visual> 块）：加载技能只给模板与
+            // 各图型速查这一层，不与常驻层重复。只认内置技能（用户自建的同名技能照常给全文）。
+            if (skill.builtin && skill.name === 'inline-visual' && visualDisabled(ctx?.session)) {
+                return '本会话已禁用配图，请使用文字、表格或列表。';
+            }
+            const resident = skill.builtin === true && skill.name === 'inline-visual' && isChatSession(ctx && ctx.session);
             return '技能：' + skill.name + '（' + skillSourceLabel(skill.source) + '）' +
                 (baseDir ? '\n技能目录：' + baseDir : '') +
-                '\n\n' + skill.content + '\n\n请遵循该技能指令。';
+                (resident ? '\n（判定与规范已常驻在系统提示词的 <visual> 块，这里只给模板与各图型速查）' : '') +
+                '\n\n' + (resident ? VISUAL_RULES.onDemand : skill.content) + '\n\n请遵循该技能指令。';
         },
 
         skill_list: async (input: any, ctx: any) => {

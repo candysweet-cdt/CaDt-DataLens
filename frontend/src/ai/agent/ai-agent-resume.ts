@@ -1,4 +1,5 @@
 // ai-agent-resume.js：子代理运行态快照与跨进程续跑（纯函数，S6）。
+import {reasoningSnapshot} from '../core/ai-session-reasoning.ts';
 //
 // 要解决的问题：子代理的四个运行态容器（subAgents / transcripts / records / compacts）全在内存，进程退出即失。
 // 原来的兜底是「载入时把 running 收敛成 stopped」——记录还在，但**续不上**：冷唤醒（reviveSubAgent）依赖
@@ -103,6 +104,7 @@ export function encodeAgentRun(sub: any, state?: string) {
             workspace: textOf(session.workspace),
             originSessionId: textOf(session.originSessionId),
             scope: textOf(session.scope) || 'read',
+            ...reasoningSnapshot(session.reasoningOverride),
             ctxLimit: aiClampInt(session.ctxLimit, 0, 100000000, 0),
             systemPrompt: textOf(session.systemPrompt),
             promptTemplateId: textOf(session.promptTemplateId),
@@ -169,6 +171,7 @@ export function normalizeAgentRuns(raw: any): any[] {
                 workspace: textOf(run.workspace),
                 originSessionId: textOf(run.originSessionId),
                 scope: textOf(run.scope) || 'read',
+                ...reasoningSnapshot(run.reasoningOverride),
                 ctxLimit: aiClampInt(run.ctxLimit, 0, 100000000, 0),
                 systemPrompt: textOf(run.systemPrompt),
                 promptTemplateId: textOf(run.promptTemplateId),

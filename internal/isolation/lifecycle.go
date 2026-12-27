@@ -100,7 +100,7 @@ func (m *Manager) Create(dir, owner string) (Info, error) {
 	if e != nil {
 		return Info{}, e
 	}
-	initial, _, e := scan(root, nil, rules)
+	initial, _, e := scan(root, nil, rules, m.deps.IgnoredFiles)
 	if e != nil {
 		return Info{}, fmt.Errorf("未启动隔离任务：%w", e)
 	}
@@ -153,12 +153,12 @@ func (m *Manager) Create(dir, owner string) (Info, error) {
 			return fmt.Errorf("副本校验失败：%s", rel)
 		}
 		return nil
-	}, rules)
+	}, rules, m.deps.IgnoredFiles)
 	if e != nil {
 		return Info{}, fmt.Errorf("未启动隔离任务：%w", e)
 	}
 	if !maps.Equal(base, initial) {
-		return Info{}, errors.New("源目录在创建期间发生变化，请重试")
+		return Info{}, errors.New("未启动隔离任务：[SNAPSHOT_CHANGED] 源目录在创建期间发生变化，请重试")
 	}
 	s := manifest{Schema: 1, ID: id, Root: dir, RootIdentity: ri, DraftIdentity: di, Owner: owner, Base: base, Applied: map[string]version{}, Skipped: excluded}
 	if e = save(data, &s); e != nil {

@@ -15,8 +15,10 @@ function make(opts: any = {}) {
             byId: (id) => (o.inSessions ? {id} : null),
             current: () => o.current || null,
             persist: () => { log.persisted += 1; },
-            scopeOf: () => 'edit',
+            scopeOf: () => o.scope || 'edit',
         },
+        // work_tools 在完全权限档的确认卡：缺省不注入（该档直接进入）
+        approval: o.approval === undefined ? undefined : {request: o.approval},
         ask: {
             sub: async () => { log.subAsked.push(1); return 'sub'; },
             user: async () => { log.asked.push(1); return 'main'; },
@@ -306,4 +308,67 @@ test('windows_control_mode enter：计划模式拦下、键盘钩子闸拦下、
     const ok = make({});
     assert.match(await ok.handlers.windows_control_mode({action: 'enter'}, {session: {}}), /已进入桌面控制模式/);
     await assert.rejects(() => make({}).handlers.windows_control_mode({action: 'nope'}, {session: {}}), /action 必须是 enter \/ exit \/ status/);
+});
+
+test('work_tools：进入 / 收回 / 查询只改会话自己的 workTools 标志并落盘', async () => {
+    const {handlers, log} = make({});
+    // 桩会话：workTools 是执行体挂上去的标志，不在字面量的推断类型里，故标 any
+    const session: any = {id: 'c1', mode: 'chat'};
+    assert.match(await handlers.work_tools({action: 'status'}, {session}), /只有聊天工具/);
+    assert.match(await handlers.work_tools({action: 'enter', reason: '改一个文件'}, {session}), /已开启工作工具/);
+    assert.equal(session.workTools, true);
+    assert.equal(log.persisted, 1, '进入要落盘，重启后仍在工作面');
+    assert.match(await handlers.work_tools({action: 'enter'}, {session}), /无需重复进入/);
+    assert.equal(log.persisted, 1, '重复进入不再落盘');
+    assert.match(await handlers.work_tools({action: 'status'}, {session}), /已开启工作工具/);
+    assert.match(await handlers.work_tools({action: 'exit'}, {session}), /已收回工作工具/);
+    assert.equal(session.workTools, false);
+    assert.match(await handlers.work_tools({action: 'exit'}, {session}), /无需退出/);
+    await assert.rejects(() => handlers.work_tools({action: 'open'}, {session}), /action 必须是 enter \/ exit \/ status/);
+    await assert.rejects(() => handlers.work_tools({action: 'enter'}, {}), /缺少会话上下文/);
+});
+
+test('work_tools：非完全权限档直接进入；完全权限档先弹确认卡，批准才开启', async () => {
+    // edit 档：每个动作仍按档位审批，入口本身不弹卡
+    const direct = make({approval: async () => ({approved: false})});
+    const s1: any = {id: 'c1', mode: 'chat'};
+    assert.match(await direct.handlers.work_tools({action: 'enter'}, {session: s1}), /已开启工作工具/);
+    assert.equal(s1.workTools, true, '非完全权限档不该被审批卡拦住');
+
+    // full 档：拒绝 → 不开启；批准 → 开启
+    const asks: any[] = [];
+    let decision: any = {approved: false};
+    const full = make({scope: 'full', approval: async (session: any, toolMessage: any, spec: any) => {
+        asks.push({session, toolMessage, spec});
+        return decision;
+    }});
+    const s2: any = {id: 'c2', mode: 'chat', title: '整理附件'};
+    const toolMessage = {toolCallId: 't1'};
+    assert.match(await full.handlers.work_tools({action: 'enter', reason: '批量  重命名\n附件'}, {session: s2, toolMessage}),
+        /用户拒绝了开启工作工具/);
+    assert.ok(!s2.workTools, '用户拒绝时不得开启');
+    assert.equal(asks.length, 1);
+    assert.equal(asks[0].toolMessage, toolMessage, '审批卡挂在本条工具消息上');
+    assert.equal(asks[0].spec.action, 'enable_work_tools');
+    assert.equal(asks[0].spec.risk, 'high');
+    assert.equal(asks[0].spec.target, '整理附件（仅本会话生效，随时可收回）');
+    assert.equal(asks[0].spec.source, 'AI 申请理由：批量 重命名 附件', '理由压成一行、保留原意');
+    decision = {approved: false, cancelled: true};
+    assert.match(await full.handlers.work_tools({action: 'enter'}, {session: s2, toolMessage}), /用户已停止生成/);
+    assert.ok(!s2.workTools);
+    decision = {approved: true};
+    assert.match(await full.handlers.work_tools({action: 'enter'}, {session: s2, toolMessage}), /已开启工作工具/);
+    assert.equal(s2.workTools, true);
+    assert.equal(asks.length, 3);
+});
+
+test('work_tools：按 id 取内存里的真身改标志（ctx.session 可能是本轮开始时的副本）', async () => {
+    const live: any = {id: 'c3', mode: 'chat'};
+    const handlers = createPlanToolHandlers({
+        session: {byId: () => live, current: () => null, persist: () => {}, scopeOf: () => 'edit'},
+    } as any);
+    const snapshot: any = {id: 'c3', mode: 'chat'};
+    await handlers.work_tools({action: 'enter'}, {session: snapshot});
+    assert.equal(live.workTools, true, '标志要落在内存里的真身上，下一轮重算工具表才看得到');
+    assert.equal(snapshot.workTools, undefined, '副本不应被改');
 });

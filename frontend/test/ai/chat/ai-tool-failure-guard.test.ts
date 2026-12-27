@@ -28,15 +28,13 @@ import {
     toolCallSignature,
     toolErrorText,
     toolFailureGiveupText,
-    toolFailureNotice,
     toolFailureScope,
     toolFailureToastText,
     toolFailureToolResultText,
-    toolProbeNotice,
-    toolRepeatResultNotice,
     toolRepeatResultText,
     toolResultFailure,
 } from '../../../src/ai/chat/ai-tool-failure-guard.ts';
+import {snapshotRecovery} from '../../../src/ai/tools/isolation-failure.ts';
 import {AI_TOOL_DEFS} from '../../../src/ai/tools/ai-tool-defs.ts';
 import type {ToolArgumentIssue} from '../../../src/ai/tools/ai-tool-contract.ts';
 import {AI_READ_MAX_CHARS} from '../../../src/ai/tools/ai-file-tools.ts';
@@ -104,6 +102,58 @@ test('toolFailureScope: propose_patch 按补丁内容分桶（否则所有补丁
 });
 
 // —— 失败桶状态机 ——
+
+test('稳定错误码区分确定性拒绝和暂时变化，创建工具与子代理分别记账', () => {
+    for (const name of ['spawn_agent', 'worktree_manage']) {
+        const spawn = name === 'spawn_agent';
+        const args = spawn ? {isolation: 'worktree', provider: 'snapshot'} : {action: 'create', provider: 'snapshot'};
+        for (const code of ['SNAPSHOT_FILE_TOO_LARGE', 'SNAPSHOT_LINK', 'SNAPSHOT_SPECIAL_FILE',
+            'SNAPSHOT_READ_DENIED', 'SNAPSHOT_ENTRY_LIMIT', 'SNAPSHOT_TOTAL_LIMIT', 'SNAPSHOT_CHANGED']) {
+            const guard = createToolFailureGuard();
+            const message = snapshotRecovery('未启动隔离任务：[' + code + '] test', spawn);
+            assert.ok(message.includes('stage=snapshot_preflight'));
+            assert.ok(message.includes(code === 'SNAPSHOT_CHANGED' ? 'retryable=yes' : 'retryable=no'));
+            guard.recordCall(name, args, spawn ? null : message, spawn ? new Error(message) : null, 's');
+            assert.equal(!!guard.checkCall(name, {...args, name: 'changed'}, 's'), code !== 'SNAPSHOT_CHANGED');
+            assert.equal(guard.checkCall(name, {...args, provider: 'auto'}, 's'), null);
+            assert.equal(guard.checkCall(name, args, 's2'), null);
+        }
+    }
+    assert.match(snapshotRecovery('工具执行失败：创建子代理隔离 worktree 失败：未启动隔离任务：不支持硬链接、特殊文件或超过 16 MiB 的文件：a.exe', true), /SNAPSHOT_REJECTED/);
+    assert.equal(snapshotRecovery('普通异常 [SNAPSHOT_LINK]', true), '');
+    assert.equal(toolResultFailure('worktree_manage', '【worktree:error】WORKTREE_ADD：创建失败'), 'code WORKTREE_ADD');
+});
+
+test('明确不可重试只拦原参数，切换目标仍可调用，重置不串会话', () => {
+    const guard = createToolFailureGuard();
+    const args = {path: 'a'};
+    guard.recordCall('search_text', args, toolErrorText('DENY', '拒绝', false), null, 's');
+    assert.equal(guard.checkCall('search_text', args, 's')?.blockedCount, 1);
+    assert.equal(guard.checkCall('search_text', {path: 'b'}, 's'), null);
+    assert.equal(guard.checkCall('search_text', args, 't'), null);
+    guard.reset('s');
+    guard.recordCall('search_text', args, toolErrorText('BUSY', '暂时不可用', true), null, 's');
+    assert.equal(guard.checkCall('search_text', args, 's'), null);
+    assert.equal(canonicalizeToolArgs('spawn_agent', {isolation: 'none', provider: 'auto'}), canonicalizeToolArgs('spawn_agent', {}));
+});
+
+test('子代理快照预检失败立即拦同后端重试，换任务无效，允许改后端、普通派单和其他会话', () => {
+    const guard = createToolFailureGuard();
+    const args = {isolation: 'worktree', provider: 'snapshot', task: '菜单'};
+    const err = new Error('创建子代理隔离 worktree 失败：未启动隔离任务：不支持硬链接、特殊文件或超过 16 MiB 的文件：build/bin/test.exe');
+    guard.recordCall('spawn_agent', args, null, err, 's');
+    const hit = guard.checkCall('spawn_agent', {...args, name: '切换', task: '停止'}, 's');
+    assert.equal(hit?.count, 1);
+    assert.equal(hit?.blockedCount, 1);
+    assert.ok(!hit?.probe);
+    assert.equal(guard.checkCall('spawn_agent', {...args, provider: 'auto'}, 's'), null);
+    assert.equal(guard.checkCall('spawn_agent', {isolation: 'none'}, 's'), null);
+    assert.equal(guard.checkCall('spawn_agent', args, 'other'), null);
+    guard.reset('s');
+    guard.recordCall('spawn_agent', args, null, new Error('创建子代理隔离 worktree 失败：未启动隔离任务：文件有变化'), 's');
+    assert.equal(guard.checkCall('spawn_agent', args, 's'), null);
+    assert.ok(toolResultFailure('spawn_agent', toolFailureToolResultText()));
+});
 
 test('同类失败累加到阈值后 checkCall 熔断：换参先给一次探测，再换参一律硬拦', () => {
     const guard = createToolFailureGuard();
@@ -961,11 +1011,11 @@ test('resetBlocked 只清该会话；无参清全部', () => {
 
 // —— 文案 ——
 
-test('toolFailureGiveupText: 含路径、次数、强制指令语气与换策略指引', () => {
+test('toolFailureGiveupText: 含路径、次数、原始原因与换策略指引', () => {
     const text = toolFailureGiveupText('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, {count: 3, sig: '未找到 oldstring'});
     assert.match(text, /frontend\/src\/core\/ui\/tooltip\.ts/);
     assert.match(text, /连续失败 3 次/);
-    assert.match(text, /强制指令/);
+    assert.match(text, /未找到 oldstring/);
     assert.match(text, /禁止再用相同或相近的参数重试/);
     assert.match(text, /read_file/);
     assert.match(text, /write_file/);
@@ -1002,12 +1052,11 @@ test('toolFailureGiveupText: run_command 给命令向出路，不复用 edit_fil
     assert.doesNotMatch(text, /重试这个工具/, 'run_command 熔断按单条命令表述，不能说成封杀整个工具');
 });
 
-test('toolFailureToolResultText: 极简，指向随后的应用消息，不重复完整指引', () => {
-    const text = toolFailureToolResultText();
-    assert.match(text, /不要重试/);
-    assert.match(text, /应用消息/);
-    assert.ok(text.length < 100, 'tool 结果应极简，避免与应用消息重复占上下文');
-    assert.doesNotMatch(text, /read_file|write_file/, '换策略指引只在应用消息里给一次');
+test('熔断回执直接包含恢复策略，不依赖后续应用消息', () => {
+    assert.doesNotMatch(toolFailureToolResultText(), /应用消息/);
+    const text = toolFailureGiveupText('spawn_agent', {}, {count: 3, sig: 'SNAPSHOT_LIMIT'});
+    assert.match(text, /自行完成.*必须隔离.*报告阻塞/);
+    assert.doesNotMatch(text, /isolation=none|强制指令/);
 });
 
 test('toolRepeatResultText: 结果型与参数型分开措辞，都极简', () => {
@@ -1019,43 +1068,13 @@ test('toolRepeatResultText: 结果型与参数型分开措辞，都极简', () =
     assert.ok(resultText.length < 160 && paramText.length < 160);
 });
 
-test('toolRepeatResultNotice: 失败态换成失败三件套，非失败态给换策略路径', () => {
-    const failed = toolRepeatResultNotice('edit_file', 4, true);
-    assert.equal(failed.kind, 'tool-failure');
-    assert.equal(failed.urgent, true);
-    assert.match(failed.content, /完全相同的参数调用 4 次/);
-    assert.match(failed.content, /重读该文件/);
-    assert.match(failed.content, /重新构造 oldString/);
-    // 失败态同样按工具给指引：read_file 不能收到 edit_file 模板
-    const failedRead = toolRepeatResultNotice('read_file', 4, true);
-    assert.match(failedRead.content, /code_outline/);
-    assert.doesNotMatch(failedRead.content, /oldString|write_file/);
-    const plain = toolRepeatResultNotice('read_file', 4, false);
-    assert.match(plain.content, /直接使用已有结果/);
-    assert.doesNotMatch(plain.content, /重新构造 oldString/);
-});
-
-test('toolProbeNotice: 探测文案按类型分（重复调用 / 换参探测）', () => {
-    const notice = toolProbeNotice('read_file', 3);
-    assert.match(notice.content, /本次已作为探测放行/);
-    assert.match(notice.content, /下一次调用将被停止执行/);
-    assert.equal(notice.urgent, true);
-
-    const swap = toolProbeNotice('read_file', 5, 'failure');
-    assert.match(swap.label, /换参探测/);
-    assert.match(swap.content, /参数与之前不同/);
-    assert.match(swap.content, /不再放行/);
-    assert.doesNotMatch(swap.content, /相同参数/, '换参探测不能说「同参数重复」');
-    assert.equal(swap.urgent, true);
-});
-
-test('toolFailureNotice: urgent 应用消息 payload，content 是完整强提示', () => {
-    const state = {count: 3, sig: '未找到 oldstring'};
-    const notice = toolFailureNotice('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, state);
-    assert.equal(notice.kind, 'tool-failure');
-    assert.equal(notice.label, '工具熔断 · edit_file');
-    assert.equal(notice.urgent, true);
-    assert.equal(notice.content, toolFailureGiveupText('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, state));
+test('重复拦截按失败类型和工具提供恢复策略', () => {
+    const failed = toolRepeatResultText('repeat-result', 4, 'edit_file', true);
+    assert.match(failed, /重新构造 oldString/);
+    const read = toolRepeatResultText('repeat-result', 4, 'read_file', true);
+    assert.match(read, /code_outline/);
+    assert.doesNotMatch(read, /oldString|write_file|应用消息/);
+    assert.match(toolRepeatResultText('repeat-params', 4, 'read_file'), /直接使用已有结果/);
 });
 
 test('toolFailureToastText: 简短告知用户熔断与换策略', () => {

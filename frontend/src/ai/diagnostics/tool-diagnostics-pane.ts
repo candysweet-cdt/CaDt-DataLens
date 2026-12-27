@@ -55,7 +55,7 @@ function shortSession(sessionId: string): string {
 export function buildDiagnosticRecordView(record: ToolDiagnosticRecord): DiagnosticRecordView {
     const rejected = record.phase === 'rejected';
     const tone: DiagnosticRecordView['tone'] = rejected ? 'warn' : (record.ok === false ? 'danger' : 'success');
-    const badge = rejected ? '参数被拒' : (record.ok === false ? '失败' : '成功');
+    const badge = rejected ? '参数被拒' : record.blocked ? '已拦截' : (record.ok === false ? '失败' : '成功');
     const code = rejected ? (record.issue && record.issue.code ? record.issue.code : '') : (record.failureCode || '');
     const title = String(record.tool || '') + (code ? ' · ' + code : '');
     const subtitle = formatFullTime(record.ts) + (record.sessionId ? ' · ' + shortSession(record.sessionId) : '');
@@ -87,6 +87,15 @@ export function buildDiagnosticRecordView(record: ToolDiagnosticRecord): Diagnos
     if (!rejected && record.semanticArgsSummary !== undefined) {
         details.push({label: '归一后参数', value: pretty(record.semanticArgsSummary)});
     }
+    if (record.contract) {
+        const c = record.contract;
+        details.push({label: '实际请求', value: [c.protocol, c.model, 'strict=' + c.strict].filter(Boolean).join(' · ')},
+            {label: '声明字段', value: c.fields.join(', ') || '无'},
+            {label: '必填字段', value: c.required.join(', ') || '无'},
+            {label: '返回字段', value: (c.received.join(', ') || '无') + (c.full ? '（可选字段全填）' : '')});
+        if (c.missing.length) details.push({label: '缺失必填', value: c.missing.join(', ')});
+        if (c.extraCount) details.push({label: '未声明字段', value: c.extraCount + ' 个'});
+    }
     return {seq: record.seq, tone, badge, title, subtitle, details};
 }
 
@@ -108,6 +117,16 @@ export function buildGuardLines(guard: any): string[] {
             + (item.blocked ? ' · 已拦 ' + item.blocked + ' 次' : ''));
     }
     return lines;
+}
+
+// 只以确实存在可选字段的请求为分母。旧宿主缺少出站信息时不猜测声明。
+export function toolDiagnosticTotals(rows: ToolDiagnosticRecord[]): string {
+    const comparable = rows.filter(({contract: c}) => c && c.fields.some(k => !c.required.includes(k)));
+    const filled = comparable.filter(r => r.contract?.full).length;
+    const blocked = rows.filter(r => r.blocked).length;
+    const failed = rows.filter(r => r.ok === false && !r.blocked).length;
+    return '当前筛选 ' + rows.length + ' 次 · 失败 ' + failed + ' · 拦截 ' + blocked
+        + (comparable.length ? ' · 可选字段全填 ' + filled + '/' + comparable.length : '');
 }
 
 export function mountToolDiagnosticsPane(root: any, deps: DiagnosticsPaneDeps): () => void {
@@ -158,7 +177,17 @@ export function mountToolDiagnosticsPane(root: any, deps: DiagnosticsPaneDeps): 
             paint();
         },
     });
-    toolbar.append(onlyFailedCtl.element, toolSelect.element, sessionSelect.element);
+    const modelSelect = createSelect({
+        options: [{value: '', label: '全部模型'}],
+        title: '按请求模型筛选',
+        onChange: () => {
+            filter.model = String(modelSelect.control.value || '');
+            paint();
+        },
+    });
+    const totals = document.createElement('div');
+    totals.className = 'td-guard-row';
+    toolbar.append(onlyFailedCtl.element, modelSelect.element, toolSelect.element, sessionSelect.element, totals);
 
     const guardBox = document.createElement('div');
     guardBox.className = 'td-guard';
@@ -244,6 +273,9 @@ export function mountToolDiagnosticsPane(root: any, deps: DiagnosticsPaneDeps): 
         const data = deps.snapshot() || ({} as any);
         const records: ToolDiagnosticRecord[] = Array.isArray(data.records) ? data.records : [];
         const facets = diagnosticFacets(records);
+        const models = [...new Set(records.map(r => r.contract?.model || '').filter(Boolean))];
+        if (filter.model && !models.includes(filter.model)) filter.model = '';
+        modelSelect.setOptions([{value: '', label: '全部模型'}, ...models.map(m => ({value: m, label: m}))], filter.model || '');
         toolSelect.setOptions(
             [{value: '', label: '全部工具'}, ...facets.tools.map((tool) => ({value: tool, label: tool}))],
             filter.tool || '',
@@ -255,6 +287,7 @@ export function mountToolDiagnosticsPane(root: any, deps: DiagnosticsPaneDeps): 
         paintGuard(data.guard);
         listBox.textContent = '';
         const shown = filterDiagnosticRecords(records, filter);
+        totals.textContent = toolDiagnosticTotals(shown);
         if (!shown.length) {
             listBox.appendChild(renderEmptyState({
                 icon: 'diagnose',

@@ -315,6 +315,15 @@ test('插件工具：longRunning 声明后**不套超时**（远超 timeoutMs �
     assert.equal(await exec.executePluginTool('long_tool', {}, {session: {}}), '晚到但成功');
 });
 
+test('长任务重复完成回调只投递一次，独立调用各自投递', async () => {
+    const tool = {name: 'long_tool', pluginId: 'p1', pluginName: 'P', longRunning: true,
+        execute: (_input: unknown, ctx: any) => { ctx.taskDone('完成'); ctx.taskDone('完成'); return 'ok'; }};
+    const {deps, calls} = makeDeps({pluginToolsMod: makePluginTools(tool)});
+    const exec = createExternalToolExec(deps);
+    for (let i = 0; i < 2; i++) await exec.executePluginTool('long_tool', {}, {session: {id: 's1'}});
+    assert.equal(calls.notices.length, 2);
+});
+
 test('插件长任务：完成结果经会话信箱投递，返回回执 ok', () => {
     const {deps, calls} = makeDeps();
     const exec = createExternalToolExec(deps);

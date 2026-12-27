@@ -3,13 +3,44 @@
 // 以及「新增工具必须写进目录」的作者规则（.cadt/memory/ai-tool-catalog-rule.md）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS, buildSpawnAgentDef, createAIToolDefs} from '../../../src/ai/tools/ai-tool-defs.ts';
+import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS, CHAT_TOOL_SURFACE, buildSpawnAgentDef, createAIToolDefs} from '../../../src/ai/tools/ai-tool-defs.ts';
 import {externalCapabilityUsable} from '../../../src/ai/tools/ai-external-tools.ts';
 import {prepareToolCall} from '../../../src/ai/tools/ai-tool-contract.ts';
+
+test('spawn_agent：默认目标与具名模型分别下发思考档位，无候选仍可指定', () => {
+    const choices = Object.assign([{ref: 'p|m', model: 'm', label: 'M', reasoning: ['low', 'high']}], {defaultReasoning: ['none', 'on']});
+    const def = buildSpawnAgentDef(choices, 10);
+    assert.match(def.description, /none\/on/);
+    assert.match(def.description, /low\/high/);
+    assert.equal(buildSpawnAgentDef([], 10).parameters.properties.reasoning.type, 'string');
+});
 
 const {toolsForScope} = createAIToolDefs({appControlOn: () => false});
 // src 把第三个形参 session 定成必填（无会话上下文的调用传 undefined，行为与原来一致）
 const names = (scope, planMode) => toolsForScope(scope, planMode, undefined).map((t) => t.name);
+
+test('内置工具的可选枚举不能只有一个强制选项，数组必须声明元素结构', () => {
+    function visit(schema: any, key: string, required: boolean) {
+        if (!required && schema.enum) assert.ok(schema.enum.length > 1, key);
+        if (schema.type === 'array') {
+            assert.ok(schema.items, key);
+            visit(schema.items, key + '[]', true);
+        }
+        for (const [field, child] of Object.entries(schema.properties || {})) {
+            visit(child, key + '.' + field, schema.required?.includes(field) || false);
+        }
+    }
+    for (const def of Object.values(AI_TOOL_DEFS)) visit(def.parameters, def.name, true);
+    assert.deepEqual(AI_TOOL_DEFS.worktree_manage.parameters.properties.provider.enum, ['auto', 'snapshot']);
+    assert.ok(AI_TOOL_DEFS.session_list.parameters.properties.state.enum.includes('all'));
+});
+
+test('spawn_agent 显式关闭隔离、自动选择后端，旧调用仍可省略', () => {
+    const params = buildSpawnAgentDef([], 10).parameters;
+    assert.deepEqual(params.properties.isolation.enum, ['none', 'worktree']);
+    assert.deepEqual(params.properties.provider.enum, ['auto', 'snapshot']);
+    assert.deepEqual(params.required, ['name', 'task']);
+});
 
 test('buildSpawnAgentDef：默认轮次取自设置，模型看到的是真实值而不是写死的 200', () => {
     // 收到的 def 是「参数表按会话动态拼过」的载荷，model 只在有候选时才有 → any
@@ -134,7 +165,7 @@ test('toolCatalogText：按档位过滤、合并同文案相邻工具、含会�
     assert.ok(!read.includes('- write_file'));
 
     const plan = catalogText('read', true, undefined);
-    assert.ok(plan.includes('## File writes (read first, then edit; goes through approval)'), '计划模式有 propose_patch 预检，写组应出现');
+    assert.ok(plan.includes('## Patch preview (dry run only)'), '计划模式只展示补丁预检');
     assert.ok(plan.includes('- propose_patch:'));
     assert.ok(!plan.includes('- reminder_add'), '计划模式不下发 reminder_add');
     assert.ok(plan.includes('- reminder_list:'), '计划模式保留 reminder_list（只读）单列一行');
@@ -401,4 +432,75 @@ test('read_file 定义：仅 path 必填，描述的三种写法都能通过契�
         assert.equal(prepareToolCall('read_file', args, AI_TOOL_DEFS.read_file).ok, true,
             'docs 示例应通过契约：' + JSON.stringify(args));
     }
+});
+
+test('聊天工具面：聊天会话默认只下发聊天面 + work_tools 入口，工作会话不受影响', () => {
+    const api = createAIToolDefs({appControlOn: () => true, externalToolsOn: () => true});
+    const chat = {id: 'c1', mode: 'chat', noWorkspace: true, scope: 'edit'};
+    const list = api.toolsForScope('edit', false, chat).map((t) => t.name);
+    // 工作态工具在聊天面里一个都不出现
+    for (const tool of ['edit_file', 'delete_path', 'run_command', 'background_command', 'terminal', 'todo_write',
+        'propose_patch', 'worktree_manage', 'spawn_agent', 'agent_tree', 'wait_agent', 'session_list', 'session_send',
+        'code_outline', 'write_worklog', 'env_list', 'env_create', 'orchestration_plan', 'windows_control_mode']) {
+        assert.ok(!list.includes(tool), '聊天面不应下发 ' + tool);
+    }
+    // 聊天里会用到的照常给
+    for (const tool of ['read_file', 'read_image', 'web_search', 'web_fetch', 'generate_image', 'memory_write',
+        'reminder_add', 'app_control', 'browser_click', 'browser_evaluate', 'skill_use', 'write_file', 'plan_mode']) {
+        assert.ok(list.includes(tool), '聊天面应下发 ' + tool);
+    }
+    assert.ok(list.includes('work_tools'), '聊天会话必须有 work_tools 入口');
+    // 聊天面是白名单：除入口外每个下发的名字都在表里；表里每个名字都有对应定义（防手滑写错名字永远不下发）
+    assert.deepEqual(list.filter((name) => name !== 'work_tools' && !CHAT_TOOL_SURFACE.has(name)), []);
+    for (const name of CHAT_TOOL_SURFACE) assert.ok(AI_TOOL_DEFS[name], 'CHAT_TOOL_SURFACE 里的 ' + name + ' 没有对应工具定义');
+    // 档位裁剪照旧：只读档的聊天面没有写文件 / 页面操作工具（记忆、偏好这类会话内写入全档都有）
+    const readOnly = api.toolsForScope('read', false, {...chat, scope: 'read'}).map((t) => t.name);
+    for (const tool of ['write_file', 'browser_click', 'browser_evaluate', 'edit_file']) {
+        assert.ok(!readOnly.includes(tool), '只读档的聊天面不应下发 ' + tool);
+    }
+    // 生图 / 生视频只要能力槽有后端就全档下发（审批按写工具档），聊天面照旧保留
+    assert.ok(readOnly.includes('memory_write') && readOnly.includes('web_search') && readOnly.includes('generate_image'),
+        '只读档的聊天面保留记忆写入、联网与生图');
+    assert.ok(readOnly.includes('work_tools'), '入口全档下发（只读档进入后也拿不到写工具，但拿得到读类工作工具）');
+});
+
+test('聊天工具面：进入工作面后 = 当前档位的完整工具表；目录跟随；工作会话看不到入口', () => {
+    const api = createAIToolDefs({appControlOn: () => true, externalToolsOn: () => true});
+    const chat = {id: 'c1', mode: 'chat', noWorkspace: true, scope: 'edit'};
+    const workNames = api.toolsForScope('edit', false, {id: 'w1', mode: 'work'}).map((t) => t.name);
+    const entered = api.toolsForScope('edit', false, {...chat, workTools: true}).map((t) => t.name);
+    assert.deepEqual(entered.filter((name) => name !== 'work_tools').sort(), workNames.slice().sort(),
+        '聊天会话开启工作工具后应与同档位的工作会话拿到同一张表（只多出入口自身）');
+    assert.ok(!workNames.includes('work_tools'), '工作会话不下发 work_tools 入口');
+    // 旧会话没有 mode 字段：按工作会话处理，不受聊天面影响
+    assert.deepEqual(api.toolsForScope('edit', false, {id: 'legacy'}).map((t) => t.name).sort(), workNames.slice().sort());
+    // 目录从 toolsForScope 反推：工作态的组与工具链整段消失
+    const catalog = api.toolCatalogText('edit', false, chat);
+    for (const gone of ['- edit_file:', '- run_command:', '- orchestration_plan:', '- worktree_manage:', 'Terminal and processes']) {
+        assert.ok(!catalog.includes(gone), '聊天面的目录不应出现：' + gone);
+    }
+    assert.ok(catalog.includes('work_tools'), '目录要列出 work_tools 入口');
+    assert.ok(api.toolCatalogText('edit', false, {...chat, workTools: true}).includes('- edit_file:'), '开启后目录跟随出现 edit_file');
+});
+
+test('每个工具都要归类：聊天面（CHAT_TOOL_SURFACE）或工作面（这里显式登记）', () => {
+    // 新增工具时二选一：进 CHAT_TOOL_SURFACE（聊天会话默认可见），或登记进下面的工作面清单
+    // （聊天会话调用 work_tools 进入后才可见）。两边都不在 → 本测试红，逼一次明确决定，
+    // 而不是悄悄漏进或漏出聊天面。运行时工具（MCP / 插件 / 桌面）不在 AI_TOOL_DEFS 里，一律按工作面处理。
+    const workSurface = [
+        'agent_compact', 'agent_send', 'agent_stop', 'agent_tree', 'background_command', 'check_command',
+        'code_outline', 'cognition_edit', 'cognition_read', 'cognition_status', 'delete_path', 'edit_file',
+        'env_create', 'env_list', 'orchestration_control', 'orchestration_plan', 'orchestration_report',
+        'orchestration_status', 'propose_patch', 'run_command', 'session_list', 'session_send', 'spawn_agent',
+        'stop_command', 'terminal', 'todo_write', 'wait_agent', 'windows_control_mode', 'worktree_manage', 'write_worklog',
+    ].sort();
+    // work_tools 是入口本身：不属于聊天面白名单，对聊天会话始终下发
+    const entry = 'work_tools';
+    assert.ok(!CHAT_TOOL_SURFACE.has(entry));
+    assert.deepEqual(
+        Object.keys(AI_TOOL_DEFS).filter((name) => name !== entry && !CHAT_TOOL_SURFACE.has(name)).sort(),
+        workSurface,
+        '有工具既不在 CHAT_TOOL_SURFACE 也不在工作面清单里：新增工具请归类（进聊天面，或登记到这里）',
+    );
+    for (const name of workSurface) assert.ok(AI_TOOL_DEFS[name], '工作面清单里的 ' + name + ' 不存在（拼写漂移？）');
 });

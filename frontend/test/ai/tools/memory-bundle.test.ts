@@ -9,6 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createMemoryToolHandlers} from '../../../src/ai/tools/bundles/memory-bundle.ts';
+import {VISUAL_RULES} from '../../../src/core/render/visual-spec.ts';
 
 /** 造宿主：内存里的偏好数组 + 记录所有外部调用。 */
 function makeDeps(over = {}) {
@@ -212,6 +213,31 @@ test('skill_use：名称大小写不敏感，命中后带出正文与来源', as
     assert.match(text, /技能：PDF/);
     assert.match(text, /技能目录：\/s/);
     assert.match(text, /正文/);
+});
+
+test('skill_use：聊天会话加载内置 inline-visual 只给按需层；工作会话、自建同名技能、无会话上下文给全文', async () => {
+    const {h} = makeDeps({
+        skills: {list: async () => [
+            {name: 'inline-visual', source: 'builtin', builtin: true, content: '完整技能正文', path: ''},
+            {name: 'PDF', source: 'user', builtin: false, content: 'PDF 正文', path: '/s/PDF.md'},
+        ]},
+    });
+    // 聊天会话：判定与规范已常驻在 <visual> 块，这里只给模板与速查，避免同一份内容进两遍
+    const chat = await h.skill_use({name: 'inline-visual'}, {session: {id: 'c1', mode: 'chat'}});
+    assert.ok(chat.includes(VISUAL_RULES.onDemand), '聊天会话拿到模板与各图型速查');
+    assert.ok(!chat.includes('完整技能正文'), '不再给常驻层已有的判定与规范');
+    assert.match(chat, /已常驻在系统提示词的 <visual> 块/);
+    // 工作会话没有常驻层：给完整技能
+    const work = await h.skill_use({name: 'inline-visual'}, {session: {id: 'w1', mode: 'work'}});
+    assert.ok(work.includes('完整技能正文') && !work.includes(VISUAL_RULES.templates));
+    // 用户自建的同名技能不受分层影响；没有会话上下文（旧宿主）也按全文处理
+    const {h: custom} = makeDeps({
+        skills: {list: async () => [{name: 'inline-visual', source: 'user', builtin: false, content: '自建正文', path: '/s/x.md'}]},
+    });
+    assert.ok((await custom.skill_use({name: 'inline-visual'}, {session: {id: 'c2', mode: 'chat'}})).includes('自建正文'));
+    assert.ok((await h.skill_use({name: 'inline-visual'}, {})).includes('完整技能正文'));
+    // 其它技能在聊天会话里照常给全文
+    assert.ok((await h.skill_use({name: 'pdf'}, {session: {id: 'c1', mode: 'chat'}})).includes('PDF 正文'));
 });
 
 test('query_app_action：未知域抛错并列出可选域', async () => {

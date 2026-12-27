@@ -6,7 +6,7 @@ import {parkImagesForRerender, restoreParkedImages} from '../chat/ai-image-view.
 import {iconSvg} from '../../core/icons.ts';
 import {createTextarea} from '../../core/ui/form-controls.ts';
 import {agentLevelText} from '../group/ai-team-model.ts';
-import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai-scroll-follow.ts';
+import {createScrollGesture, createShrinkBurst, nextStickState, shouldRefollowGrowth, USER_SCROLL_GRACE_MS} from '../chat/ai-scroll-follow.ts';
 import type {AIFlash} from '../core/ai-contract-types.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
@@ -299,14 +299,14 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
             if (!nowCollapsed) refollowAfterToolToggle(toolRowOwner.get(wrap));
         });
         const body = document.createElement('div');
-        body.className = 'ai-think-body';
+        body.className = 'ai-think-body ai-md';
         wrap.append(head, body);
         return wrap;
     }
 
     function createAgentBlockNode(block: any) {
         if (block.kind === 'think') return agentThinkBlock(block);
-        if (block.kind === 'assistant') return agentBlock('ai-agv-msg', '', true);
+        if (block.kind === 'assistant') return agentBlock('ai-agv-msg ai-md', '', true);
         if (block.kind === 'user') return agentBlock('ai-agv-user', '', false);
         if (block.kind === 'tip') return agentBlock('ai-agv-live-tip', '', false);
         if (block.kind === 'label') return agentBlock('ai-agv-summary-title', '', false);
@@ -318,7 +318,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
             title.className = 'ai-agv-summary-title';
             title.textContent = '最终结论';
             const body = document.createElement('div');
-            body.className = 'ai-agv-msg';
+            body.className = 'ai-agv-msg ai-md';
             wrap.append(title, body);
             return wrap;
         }
@@ -416,6 +416,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
                 // 工具行/思考卡记下所属 view：折叠点击据此找滚动状态（多挂载点互不串扰）
                 if (block.kind === 'tool' || block.kind === 'think') toolRowOwner.set(node, view);
                 view.blockNodes.set(block.key, node);
+                view.scrollObserver?.observe(node, {box: 'border-box'});
             }
             // 只在「最后一块且子代理仍在跑」时按生成中处理：可视化卡片先占位不建实例
             const streaming = state.live && index === blocks.length - 1 && block.kind === 'assistant';
@@ -431,6 +432,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
         for (const [key, node] of [...view.blockNodes]) {
             if (seen.has(key)) continue;
             view.blockNodes.delete(key);
+            view.scrollObserver?.unobserve(node);
             node.remove();
         }
         if (!measurable) return;
@@ -450,13 +452,38 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
         view.scrollReady = true;
     }
 
-    // 正文滚动监听：只有用户手势（滚轮 / 触摸 / 滚动条拖拽）里的上滚才解除贴底。
-    // 判定收在 ai-scroll-follow.js，与主消息区同一口径——工具卡展开 / 内容重排导致的
-    // scrollTop 变化不算上翻，避免「展开一个工具卡后再也不跟随触底」。
+    // 滚动容器恢复可见时尺寸从 0 变正。图片 / 图表异步长高则只改变消息块尺寸，
+    // 两者都可能发生在最后一次 render 之后，不能等下条消息才补底。
     function bindAgentScroll(view: any, body: any) {
         if (view.scrollBound) return;
         view.scrollBound = true;
+        let retry = 0;
+        let touching = false;
+        let pending = false;
+        const followLayout = () => {
+            pending = false;
+            if (!body.clientHeight || !view.stick.stickBottom) return;
+            const gap = body.scrollHeight - body.clientHeight - body.scrollTop;
+            if (view.scrollGesture.active()) {
+                // 手指未松开时等 touchend，惯性期内只保留一次延迟复核。
+                pending = true;
+                if (!touching && !retry) retry = window.setTimeout(() => {
+                    retry = 0;
+                    if (pending) followLayout();
+                }, USER_SCROLL_GRACE_MS + 1);
+                return;
+            }
+            if (view.scrollReady && !shouldRefollowGrowth(view.stick.stickBottom, gap, false)) return;
+            body.scrollTop = body.scrollHeight;
+            view.scrollLastTop = body.scrollTop;
+            view.scrollReady = true;
+        };
+        if (typeof ResizeObserver !== 'undefined') {
+            view.scrollObserver = new ResizeObserver(followLayout);
+            view.scrollObserver.observe(body);
+        }
         const onScroll = () => {
+            if (!body.clientHeight) return;
             const top = body.scrollTop;
             const distance = body.scrollHeight - top - body.clientHeight;
             const shrunk = top < view.scrollLastTop - 0.5;
@@ -481,9 +508,13 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
             view.scrollLastTop = body.scrollTop;
         };
         const onWheel = () => view.scrollGesture.note();
-        const onTouchStart = () => view.scrollGesture.begin();
+        const onTouchStart = () => { touching = true; view.scrollGesture.begin(); };
         const onTouchMove = () => view.scrollGesture.note();
-        const onTouchEnd = () => view.scrollGesture.end();
+        const onTouchEnd = () => {
+            touching = false;
+            view.scrollGesture.end();
+            if (pending) followLayout();
+        };
         body.addEventListener('scroll', onScroll, {passive: true});
         body.addEventListener('wheel', onWheel, {passive: true});
         body.addEventListener('touchstart', onTouchStart, {passive: true});
@@ -491,6 +522,9 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
         body.addEventListener('touchend', onTouchEnd, {passive: true});
         body.addEventListener('touchcancel', onTouchEnd, {passive: true});
         view.scrollCleanup = () => {
+            view.scrollObserver?.disconnect();
+            view.scrollObserver = null;
+            if (retry) clearTimeout(retry);
             body.removeEventListener('scroll', onScroll);
             body.removeEventListener('wheel', onWheel);
             body.removeEventListener('touchstart', onTouchStart);
@@ -515,6 +549,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
         if (sub) {
             return {
                 state: 'running',
+                reasoningLevel: sub.session?.reasoningOverride?.level,
                 rounds: sub.flow ? sub.flow.roundNo : 0,
                 ms: Math.max(0, Date.now() - sub.startedAt),
                 tokens: sub.flow && sub.flow.usage ? (Number(sub.flow.usage.totalTokens) || 0) : 0,
@@ -526,6 +561,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
         if (rec) {
             return {
                 state: rec.state,
+                reasoningLevel: rec.session?.reasoningOverride?.level,
                 rounds: rec.rounds,
                 ms: rec.ms,
                 tokens: rec.tokens,
@@ -605,49 +641,59 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
             back.addEventListener('click', closeAgentView);
             head.appendChild(back);
         }
+        const info = document.createElement('div');
+        info.className = 'ai-agent-view-info';
         const nameWrap = document.createElement('span');
         nameWrap.className = 'ai-agent-view-title';
         const nameSpan = document.createElement('span');
         nameSpan.className = 'ai-agent-view-name';
         nameSpan.textContent = view.name;
+        nameSpan.dataset.tip = view.name;
         nameWrap.appendChild(nameSpan);
+        if (meta) nameWrap.appendChild(agentStateBadge(meta.state));
+        const context = document.createElement('span');
+        context.className = 'ai-agent-view-context';
+        info.append(nameWrap, context);
+        head.appendChild(info);
         const parent = agentParentInfo(view);
         if (parent.label) {
             const crumb = document.createElement('span');
             crumb.className = 'ai-agent-view-parent';
-            crumb.dataset.tip = parent.nested ? '父代理' : '所属会话';
+            crumb.dataset.tip = (parent.nested ? '父代理 · ' : '所属会话 · ') + parent.label;
             crumb.textContent = parent.label;
-            nameWrap.appendChild(crumb);
+            context.appendChild(crumb);
         }
         // 层号走 agentLevelText 单一来源（内部 depth 主代理为 0，人读层号 +1）。
-        // 徽标判定与标签 ↳ 记号同一口径：有父级（非主代理）就显示，避免「tooltip 有父级行但标签无 ↳」。
         if (parent.depth >= 1) {
             const lvl = document.createElement('span');
             lvl.className = 'ai-agent-view-depth';
             lvl.dataset.tip = '嵌套层级';
             lvl.textContent = agentLevelText(parent.depth);
-            nameWrap.appendChild(lvl);
+            context.appendChild(lvl);
         }
-        head.appendChild(nameWrap);
-        if (meta) head.appendChild(agentStateBadge(meta.state));
         const liveSub = view.subId ? subAgents.get(view.subId) : null;
         const metaLine = document.createElement('span');
         metaLine.className = 'ai-agent-view-meta';
         const bits: any[] = [];
+        if (meta?.reasoningLevel) bits.push('思考 ' + meta.reasoningLevel);
         if (meta && meta.rounds) bits.push('轮次 ' + meta.rounds);
         if (meta && meta.ms) bits.push(Math.max(1, Math.round(meta.ms / 1000)) + 's');
         if (meta && meta.tokens) bits.push((meta.tokens / 1000).toFixed(1) + 'k tok');
         if (meta && meta.mode === 'background') bits.push('后台');
         if (liveSub && liveSub.compacting) bits.push('压缩中');
         if (meta && meta.continuable === false) bits.push('上下文已回收');
-        metaLine.textContent = bits.join(' · ');
-        head.appendChild(metaLine);
+        if (bits.length) {
+            metaLine.textContent = bits.join(' · ');
+            metaLine.dataset.tip = metaLine.textContent;
+            context.appendChild(metaLine);
+        }
         // 手动压缩入口：运行中 → 请求在下一轮边界执行；done 可续记录 → 立即压缩
         if (liveSub && liveSub.state === 'running' && !liveSub.compacting) {
             const compactBtn = document.createElement('button');
             compactBtn.type = 'button';
             compactBtn.className = 'ai-icon-btn ai-agv-compact';
             compactBtn.setAttribute('aria-label', '压缩上下文');
+            compactBtn.dataset.tip = '压缩上下文';
             compactBtn.innerHTML = iconSvg('eraser', 14);
             compactBtn.addEventListener('click', () => {
                 liveSub.compactRequested = true;
@@ -663,6 +709,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
                 compactBtn.type = 'button';
                 compactBtn.className = 'ai-icon-btn ai-agv-compact';
                 compactBtn.setAttribute('aria-label', '压缩上下文');
+                compactBtn.dataset.tip = '压缩上下文';
                 compactBtn.innerHTML = iconSvg('eraser', 14);
                 compactBtn.addEventListener('click', () => {
                     startSubCompact(record, {auto: false});
@@ -678,6 +725,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
             stopBtn.type = 'button';
             stopBtn.className = 'ai-icon-btn ai-agv-stop';
             stopBtn.setAttribute('aria-label', '停止子代理');
+            stopBtn.dataset.tip = '停止子代理';
             stopBtn.innerHTML = iconSvg('stop', 14);
             stopBtn.addEventListener('click', () => {
                 // 手动停止 = 连同它派出的子代理 / 孙代理递归停掉，避免留下没人收结论的孤儿任务
@@ -738,6 +786,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
             // 表单控件走工厂（docs/frontend-form-controls.md）：className 覆盖默认封装 class，
             // 外观由 .ai-agv-input 自己适配详情视图的紧凑行
             const input = createTextarea({className: 'ai-agv-input', rows: 1, spellcheck: false}).control;
+            input.setAttribute('aria-label', '给子代理发消息');
             const send = document.createElement('button');
             send.type = 'button';
             send.className = 'ai-agv-send';
@@ -791,14 +840,17 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
             input.disabled = !canType;
             input.placeholder = !canType
                 ? (gate.reason === 'recycled'
-                    ? '上下文已回收（终态记录超出上限），无法继续'
-                    : '该子代理已' + (stateText || record.state) + '，不能再接收消息')
-                : (live ? '给子代理补充线索：Enter 排队 · Ctrl+Enter 插队'
+                    ? '上下文已回收，无法继续'
+                    : (stateText || record.state) + '，无法继续')
+                : (live ? '补充指示，Ctrl+Enter 插队'
                     : (record && record.resumeAvailable === true
-                        ? '进程重启，可续跑：点「续跑」接手，或直接输入新指示（Enter 发送会唤醒）'
-                        : '它已完成，发消息会唤醒它继续：Enter 发送'));
+                        ? '输入新指示或续跑'
+                        : '发送消息以唤醒子代理'));
         }
-        if (send) send.disabled = !canType;
+        if (send) {
+            send.disabled = !canType;
+            send.dataset.tip = live ? 'Enter 排队 · Ctrl+Enter 插队' : 'Enter 发送';
+        }
         // 续跑按钮的显隐随记录状态同步（running → done / 恢复态变化都会走到这）
         const resumeBtn = wrap.querySelector('.ai-agv-resume');
         if (resumeBtn) {

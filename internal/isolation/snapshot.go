@@ -71,6 +71,8 @@ type Manager struct {
 
 // Deps 是宿主注入的依赖。
 type Deps struct {
+	// IgnoredFiles 仅在创建源快照时使用，草稿扫描和回灌不接受忽略规则。
+	IgnoredFiles func(root string, paths []string) map[string]bool
 	// DataContainer 解析工作区数据容器（追加 .cadt 即工作区数据根）。
 	// A 类落点（隔离区 / 归档 / 工作区权限规则）按它走；
 	// nil = 保持项目内 .cadt（项目内模式，路径逐字不变）。
@@ -247,8 +249,14 @@ func readVersion(r *os.Root, path string, recovering bool) ([]byte, version, err
 	if e != nil {
 		return nil, version{}, e
 	}
-	if !first.Mode().IsRegular() || unsafeEntry(first) || (!recovering && !singleLink(f)) || first.Size() > maxFile {
-		return nil, version{}, fmt.Errorf("不支持硬链接、特殊文件或超过 16 MiB 的文件：%s", path)
+	if !first.Mode().IsRegular() || unsafeEntry(first) {
+		return nil, version{}, fmt.Errorf("[SNAPSHOT_SPECIAL_FILE] 不支持特殊文件：%s", path)
+	}
+	if !recovering && !singleLink(f) {
+		return nil, version{}, fmt.Errorf("[SNAPSHOT_LINK] 不支持硬链接：%s", path)
+	}
+	if first.Size() > maxFile {
+		return nil, version{}, fmt.Errorf("[SNAPSHOT_FILE_TOO_LARGE] 文件超过 16 MiB（%d 字节）：%s", first.Size(), path)
 	}
 	b, e := io.ReadAll(io.LimitReader(f, maxFile+1))
 	if e != nil {
@@ -256,7 +264,7 @@ func readVersion(r *os.Root, path string, recovering bool) ([]byte, version, err
 	}
 	last, e := r.Lstat(path)
 	if e != nil || !os.SameFile(first, last) || unsafeEntry(last) || last.Size() != int64(len(b)) || last.Size() != first.Size() || !last.ModTime().Equal(first.ModTime()) || len(b) > maxFile {
-		return nil, version{}, fmt.Errorf("读取时文件有变化：%s", path)
+		return nil, version{}, fmt.Errorf("[SNAPSHOT_CHANGED] 读取时文件有变化：%s", path)
 	}
 	return b, version{Hash: digest(b), Mode: first.Mode().Perm()}, nil
 }
@@ -356,9 +364,10 @@ func save(r *os.Root, m *manifest) error {
 
 // scan does not interpret an excluded entry as missing. Links are denied;
 // excluded private directories never enter the baseline or other copies.
-func scan(r *os.Root, visit func(string, []byte, version) error, rules scopeRules) (map[string]version, int, error) {
+func scan(r *os.Root, visit func(string, []byte, version) error, rules scopeRules, ignore func(string, []string) map[string]bool) (map[string]version, int, error) {
 	entries := map[string]version{}
 	keys := map[string]string{}
+	var paths []string
 	total, skips, count := 0, 0, 0
 	e := fs.WalkDir(r.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -369,7 +378,7 @@ func scan(r *os.Root, visit func(string, []byte, version) error, rules scopeRule
 		}
 		count++
 		if count > maxEntries {
-			return errors.New("超过 30000 个目录项，请缩小隔离范围")
+			return errors.New("[SNAPSHOT_ENTRY_LIMIT] 超过 30000 个目录项，请缩小隔离范围")
 		}
 		if privateName(d.Name()) || isRecoveryName(d.Name()) {
 			skips++
@@ -379,42 +388,81 @@ func scan(r *os.Root, visit func(string, []byte, version) error, rules scopeRule
 			return nil
 		}
 		if rules.denied(r.Name(), rel, "read") {
-			return errors.New("快照范围包含项目规则禁止读取的路径，请缩小范围")
+			return errors.New("[SNAPSHOT_READ_DENIED] 快照范围包含项目规则禁止读取的路径，请缩小范围")
 		}
 		fi, err := d.Info()
 		if err != nil {
 			return err
 		}
 		if !validRel(rel) || unsafeEntry(fi) {
-			return fmt.Errorf("不支持的文件名、链接或重解析点：%s", rel)
+			return fmt.Errorf("[SNAPSHOT_UNSAFE_ENTRY] 不支持的文件名、链接或重解析点：%s", rel)
 		}
 		key := strings.ToLower(rel)
 		if alt, ok := keys[key]; ok {
-			return fmt.Errorf("大小写路径别名冲突：%s / %s", alt, rel)
+			return fmt.Errorf("[SNAPSHOT_CASE_CONFLICT] 大小写路径别名冲突：%s / %s", alt, rel)
 		}
 		keys[key] = rel
 		if d.IsDir() {
 			return nil
 		}
 		if !fi.Mode().IsRegular() {
-			return fmt.Errorf("非普通文件：%s", rel)
+			return fmt.Errorf("[SNAPSHOT_SPECIAL_FILE] 非普通文件：%s", rel)
+		}
+		paths = append(paths, rel)
+		return nil
+	})
+	if e != nil {
+		return nil, skips, e
+	}
+	var ignored map[string]bool
+	if ignore != nil {
+		ignored = ignore(r.Name(), paths)
+	}
+	for _, rel := range paths {
+		if ignored[rel] {
+			if err := checkExcludedFile(r, rel); err != nil {
+				return nil, skips, err
+			}
+			skips++
+			continue
 		}
 		b, v, err := read(r, rel)
 		if err != nil {
-			return err
+			return nil, skips, err
 		}
 		if v.Hash == "" {
-			return fmt.Errorf("扫描中文件消失：%s", rel)
+			return nil, skips, fmt.Errorf("[SNAPSHOT_CHANGED] 扫描中文件消失：%s", rel)
 		}
 		total += len(b)
 		if total > maxTotal {
-			return errors.New("快照超过 256 MiB，请选择较小的工作目录")
+			return nil, skips, errors.New("[SNAPSHOT_TOTAL_LIMIT] 快照超过 256 MiB，请选择较小的工作目录")
 		}
 		entries[rel] = v
 		if visit != nil {
-			return visit(rel, b, v)
+			if err := visit(rel, b, v); err != nil {
+				return nil, skips, err
+			}
 		}
-		return nil
-	})
-	return entries, skips, e
+	}
+	return entries, skips, nil
+}
+
+// 忽略项不读内容，仍拒绝链接和特殊文件。
+func checkExcludedFile(r *os.Root, rel string) error {
+	if err := guard(r, rel, false); err != nil {
+		return err
+	}
+	f, err := r.Open(rel)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() || unsafeEntry(fi) || !singleLink(f) {
+		return fmt.Errorf("[SNAPSHOT_LINK] 不支持硬链接或特殊文件：%s", rel)
+	}
+	return nil
 }

@@ -4,36 +4,37 @@
 import test, {mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning, buildRoundWarning, buildBgJobExitNotice, buildTerminalExitNotice, formatBgDuration, createAIAgentNotices, NOTICE_DEPTH_MAX, NOTICE_RETRY_DELAYS} from '../../../src/ai/agent/ai-agent-notices.ts';
+import {buildSettlementNotice, buildAskNotice, buildBgJobExitNotice, buildTerminalExitNotice, formatBgDuration, createAIAgentNotices, NOTICE_DEPTH_MAX, NOTICE_RETRY_DELAYS} from '../../../src/ai/agent/ai-agent-notices.ts';
 import {stripTypes} from '../../_helpers/source-normalize.ts';
 
-test('buildFullScopeWarning：完全权限子代理警告文案带 id 与风险提示，前缀可归类', () => {
-    const notice = buildFullScopeWarning({name: '跨目录调查', agentId: 'sub-123'});
-    assert.equal(notice.kind, 'scope-warning');
-    assert.match(notice.label, /跨目录调查/);
-    assert.match(notice.content, /^［子代理权限警告］/);
-    assert.match(notice.content, /sub-123/);
-    assert.match(notice.content, /不进 OS 沙箱/);
-    assert.match(notice.content, /工作区外/);
-    // 缺省名与无 id 也成立
-    const bare = buildFullScopeWarning({});
-    assert.match(bare.content, /^［子代理权限警告］/);
-    assert.doesNotMatch(bare.content, /id=/);
+test('完全权限子代理只提示用户，不向发起方信箱投递警告', () => {
+    const src = readFileSync(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8');
+    const start = src.indexOf('toolMessage.agent.sandboxMode = sub.sandboxMode');
+    const block = src.slice(start, src.indexOf('sub.flow = {', start));
+    assert.match(block, /sub[.]sandboxMode === 'danger-full-access'[^}]*flash[(]/);
+    assert.doesNotMatch(block, /deliverAgentNotice|startSessionTurn/);
+    assert.doesNotMatch(src, /buildFullScopeWarning/);
 });
 
-test('buildRoundWarning：无限轮次里程碑提醒带 id / 轮次 / 停止指引，前缀可归类', () => {
-    const notice = buildRoundWarning({name: '长跑调查', agentId: 'sub-9', rounds: 400, every: 200});
-    assert.equal(notice.kind, 'subagent-round');
-    assert.match(notice.label, /长跑调查/);
-    assert.match(notice.content, /^［子代理轮次提醒 · 长跑调查］/);
-    assert.match(notice.content, /第 400 轮/);
-    assert.match(notice.content, /sub-9/);
-    assert.match(notice.content, /agent_stop/);
-    // 缺省 every 按 200；轮次非法按 1 兜底，不出现「第 0 轮」
-    const bare = buildRoundWarning({rounds: 0});
-    assert.match(bare.content, /第 1 轮/);
-    assert.match(bare.content, /每 200 轮/);
-    assert.doesNotMatch(bare.content, /id=/);
+test('同一退出事件只投一次，消费后不唤醒，其他任务及用户消息不受影响', () => {
+    const h = makeHarness({busy: true});
+    const send = (jobId: string) => h.notices.deliverAgentNotice(h.session, buildBgJobExitNotice({jobId, code: 0}));
+    const first = send('bg-1');
+    assert.equal(send('bg-1').messageId, first.messageId);
+    assert.equal(h.notices.foldNotices('s1'), 1);
+    h.setBusy(false);
+    assert.equal(send('bg-1').woke, false);
+    assert.equal(h.calls.turns.length, 0);
+    h.setBusy(true);
+    send('bg-2');
+    for (let i = 0; i < 2; i++) h.notices.deliverAgentNotice(h.session, {kind: 'session-user', eventId: 'bg-2', content: '继续'});
+    assert.equal(h.notices.foldNotices('s1'), 3);
+    assert.deepEqual(h.session.messages[1].app.parts.map((p: any) => p.kind), ['bgjob', 'session-user', 'session-user']);
+});
+
+test('子代理不再向发起方派发轮次催促', () => {
+    const src = readFileSync(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8');
+    assert.doesNotMatch(src, /warnSubRoundMilestone|buildRoundWarning/);
 });
 
 function makeHarness(overrides: any = {}) {
@@ -104,7 +105,7 @@ test('buildSettlementNotice：完成通知带固定前缀与完整结论（不�
     assert.ok(notice.content.includes('id=sub-1'));
     // 投递层不截断：原 AI_SUB_SUMMARY_MAX（8000）已移除，长报告必须整段到达
     assert.ok(notice.content.includes(long), '长结论必须完整保留');
-    assert.ok(notice.content.includes('agent_send'), '完成通知要给出后续动作提示');
+    assert.ok(notice.content.endsWith(long), '完成通知不追加操作指引');
 });
 
 test('buildSettlementNotice：失败与停止的文案各自成句', () => {
@@ -198,7 +199,6 @@ test('buildBgJobExitNotice / buildTerminalExitNotice：builder 自带事件身�
     // 其它通知 builder 不宣告事件身份（缺省 undefined → 投递层不写 id，定向等待不会误命中）
     assert.equal((buildSettlementNotice({name: 'x'}) as any).sourceId, undefined);
     assert.equal((buildAskNotice({name: 'x', askId: 'a1', questions: []}) as any).sourceId, undefined);
-    assert.equal((buildFullScopeWarning({name: 'x'}) as any).sourceId, undefined);
 });
 
 test('投递：空闲会话立刻唤醒，忙则排队', async () => {
@@ -1015,17 +1015,16 @@ test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身�
     // 关心的是「重试与分区守卫在不在」，不关心写在哪个文件，所以按新位置读。
     const lease = readFileSync(new URL('../../../src/ai/session/ai-session-lease.ts', import.meta.url), 'utf8');
     const flowMod = readFileSync(new URL('../../../src/ai/session/ai-compact-flow.ts', import.meta.url), 'utf8');
-    assert.match(flowMod, /function finishCompact\(payload\?: any\)[\s\S]{0,5200}finally \{[\s\S]{0,260}settleCompact\(current, \{alreadyCleared: true\}\);/);
-    assert.match(flowMod, /function settleCompact\(current: any, options\?: any\)[\s\S]{0,900}queue\.flush\(current\.sessionId\)/);
+    const finish = flowMod.slice(flowMod.indexOf('async function finishCompact'), flowMod.indexOf('function cancelOneShot'));
+    assert.match(finish, /await deps\.store\.commit\([\s\S]+finally \{\s*current\.committing = false;\s*settleCompact\(current\);/);
+    const settle = flowMod.slice(flowMod.indexOf('function settleCompact('), flowMod.indexOf('function settleCompactPreparation('));
+    assert.match(settle, /function settleCompact\(current: any, options\?: any\)[\s\S]*queue\.flush\(current\.sessionId\)/);
     assert.match(flowMod, /function settleCompactPreparation\(sessionId: any, token\?: any\)[\s\S]{0,700}queue\.flush\(sessionId\)/);
     assert.match(lease, /function releaseLeaseNow\(sessionId: string\)[\s\S]{0,900}releaseTurnLease\(id, \(\) => resolve\(true\)\)/);
-    // 超窗在等待租约之前锁定用户轮；启动和最后真正重发前都要再核对。
-    const policy = readFileSync(new URL('../../../src/ai/session/ai-compact-policy.ts', import.meta.url), 'utf8');
-    const retry = readFileSync(new URL('../../../src/ai/session/ai-compact-retry.ts', import.meta.url), 'utf8');
-    assert.match(src, /recoverOverflow: compactPolicy\.recoverContextOverflow,/);
-    assert.match(policy, /const anchor = compactRetryAnchor\(session\);[\s\S]{0,900}whenSessionLeaseFree\(id,[\s\S]{0,200}!isSameCompactTurn\(session, anchor\)[\s\S]{0,160}retryAfter: anchor/);
-    assert.match(retry, /anchor\.mid && current\.mid !== anchor\.mid[\s\S]{0,280}current\.content === anchor\.content/);
-    assert.match(flowMod, /if \(!isSameCompactTurn\(session, current\.retryAfter\)\) \{[^}]*return;\}\s*deps\.regenerateLast\(session\);/);
+    const runner = readFileSync(new URL('../../../src/ai/turn/ai-round-runner.ts', import.meta.url), 'utf8');
+    assert.match(src, /startBoundary: options => startCompact\(options\)/);
+    assert.match(runner, /!current\.overflowRecovered[\s\S]+current\.roundId \+= '-overflow'/);
+    assert.doesNotMatch(flowMod + runner, /regenerateLast\(|retryAfter:/);
     // B8：ai-done 的 case 体（工具批次异常 → 统一错误收尾）迁进 ai-stream-event-handlers.ts。
     // 断言关心的仍是「工具批次抛错必须走统一收尾，释放流与租约」，所以按新位置读——
     // 留在这里用旧正则就是对主文件的文本锚定失效（见 .cadt/memory/guard-text-scan-vs-di.md）。
@@ -1046,7 +1045,7 @@ test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身�
     assert.match(src, /compactPreparationAborts\(\)/);
     assert.match(readFileSync(new URL('../../../src/ai/session/ai-session-inflight.ts', import.meta.url), 'utf8'),
         /const compactPreparationAbort = new Map/);
-    assert.match(flowMod, /const abortPreparation = \(\) => releasePreparationLease\(\)\.then/);
+    assert.match(flowMod, /const abortPreparation = \(\) => \{[\s\S]{0,300}boundary\.done\(false\)[\s\S]{0,100}return releasePreparationLease\(\)\.then/);
     assert.match(lease, /releaseTurnLease\(id, \(\) => resolve\(true\)\)/);
     // 分区状态与「已有循环只登记回调」的守卫：Map 现在带泛型注解，断言不绑具体写法
     assert.match(lease, /const leaseReleaseStates = new Map/);

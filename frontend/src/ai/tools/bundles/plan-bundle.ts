@@ -1,8 +1,8 @@
-// plan-bundle.ts：计划模式与交互四工具的执行体（T4 自 ai-panel.js 的 executeToolInner switch 抽出）
-// ——ask_user / plan_mode / submit_plan / windows_control_mode。
+// plan-bundle.ts：计划模式与交互工具的执行体（T4 自 ai-panel.js 的 executeToolInner switch 抽出）
+// ——ask_user / plan_mode / submit_plan / windows_control_mode / work_tools。
 //
-// 为什么这四支是一族：它们都在「模型向用户要东西」这条线上——提问、切计划模式、交计划、
-// 申请桌面控制。共同点是**副作用落在会话/UI 契约上**，而不是文件系统。
+// 为什么这几支是一族：它们都在「模型向用户要东西」这条线上——提问、切计划模式、交计划、
+// 申请桌面控制、开启聊天会话的工作工具。共同点是**副作用落在会话/UI 契约上**，而不是文件系统。
 //
 // submit_plan 是本文件最重的一支，三处不能动：
 //   ① 分节提交是唯一路径（sections 至少 3 节、合计 ≥300 字），缺内容最多拒三次——
@@ -25,6 +25,7 @@ import {
 import {normalizePlanDeclaredCommands} from '../../security/ai-command-rules.ts';
 import {controlModeActionOf, desktopAvailabilityMessage} from '../ai-desktop-control.ts';
 import {AI_CHAT_INPUT_LIMIT} from '../../core/ai-constants.ts';
+import {buildActionApprovalSpec} from '../../../core/action-approval-spec.ts';
 
 export type PlanBundleDeps = {
     /** 会话：按 id 查 / 当前会话 / 落盘 / 权限档。 */
@@ -59,6 +60,10 @@ export type PlanBundleDeps = {
             heartbeat?: (id: string) => Promise<boolean>; cancel?: (id: string) => Promise<void>}>;
         refreshAvailability: () => Promise<any>;
         availability: any;
+    };
+    /** 动作审批卡：聊天会话在完全权限档开启工作工具时确认一次。缺省时该档直接进入（测试与无宿主上下文）。 */
+    approval?: {
+        request: (session: any, toolMessage: any, info: any) => Promise<any>;
     };
 };
 
@@ -110,8 +115,8 @@ function assertAskUserInput(input: any): void {
     if (input.timeoutSec !== undefined && (typeof input.timeoutSec !== 'number' || !Number.isFinite(input.timeoutSec))) {
         throw new Error('ask_user.timeoutSec 必须是数字（秒）。' + ASK_SHAPE_HINT);
     }
-    if (input.timeoutAction !== undefined && !ASK_TIMEOUT_ACTIONS.includes(input.timeoutAction)) {
-        throw new Error('ask_user.timeoutAction 必须是 ' + ASK_TIMEOUT_ACTIONS.join(' / ') + ' 之一。' + ASK_SHAPE_HINT);
+    if (input.timeoutAction !== undefined && input.timeoutAction !== 'default' && !ASK_TIMEOUT_ACTIONS.includes(input.timeoutAction)) {
+        throw new Error('ask_user.timeoutAction 必须是 default / ' + ASK_TIMEOUT_ACTIONS.join(' / ') + ' 之一。' + ASK_SHAPE_HINT);
     }
     assertAskQuestions(input.questions, 'ask_user', ASK_SHAPE_HINT);
 }
@@ -383,6 +388,46 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
             const avail = await deps.desktop.refreshAvailability();
             if (avail.kind !== deps.desktop.availability.READY) return desktopAvailabilityMessage(avail);
             return '桌面工具尚未注册到本会话（可能刚要连上）：请稍后重试 windows_control_mode(action=enter)。';
+        },
+        // 聊天会话的工作面入口：只改会话自己的 workTools 标志，工具表下一轮重算时跟随（见 CHAT_TOOL_SURFACE）。
+        work_tools: async (input: any, ctx: any) => {
+            const session = ctx && ctx.session;
+            if (!session) throw new Error('work_tools 缺少会话上下文');
+            const action = aiTextOf(input.action).trim() || 'enter';
+            if (!['enter', 'exit', 'status'].includes(action)) {
+                throw new Error('work_tools 的 action 必须是 enter / exit / status');
+            }
+            // ctx.session 可能是本轮开始时的副本：按 id 取内存里的真身再改，否则下一轮重算工具表时看到的还是旧值
+            // （同桌面控制 B46 的口径）。
+            const live = deps.session.byId(session.id) || session;
+            if (action === 'status') {
+                return live.workTools
+                    ? '本会话已开启工作工具：当前权限档的工具都可以用；回到纯聊天时可 action=exit 收回。'
+                    : '本会话只有聊天工具（读材料 / 联网 / 生图 / 保存回答）。需要改已有文件、跑命令或脚本时先 action=enter。';
+            }
+            if (action === 'exit') {
+                if (!live.workTools) return '当前未开启工作工具（无需退出）。';
+                live.workTools = false;
+                deps.session.persist();
+                return '已收回工作工具：下一轮起只剩聊天工具。';
+            }
+            if (live.workTools) return '工作工具已开启，无需重复进入。';
+            // 完全权限档：进入后改文件、跑命令都不再逐次确认——切入口本身确认一次（全档必弹，同桌面控制申请）。
+            // 其余档位每个动作仍按档位审批，直接进入。
+            if (deps.approval && deps.session.scopeOf(live) === 'full') {
+                const reason = aiTextOf(input.reason).replace(/\s+/g, ' ').trim().slice(0, 300);
+                const answer = await deps.approval.request(live, ctx.toolMessage,
+                    buildActionApprovalSpec('enable_work_tools', {sessionTitle: live.title || '', reason}));
+                if (answer && answer.error) return '开启工作工具失败：' + answer.error;
+                if (!answer || !answer.approved) {
+                    return answer && answer.cancelled
+                        ? '用户已停止生成，工作工具未开启。'
+                        : '用户拒绝了开启工作工具：本会话继续只用聊天工具，请如实告知用户。';
+                }
+            }
+            live.workTools = true;
+            deps.session.persist();
+            return '已开启工作工具。下一轮以实际工具列表为准；权限档、计划模式和审批规则不变。';
         },
     };
 }

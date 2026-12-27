@@ -7,7 +7,7 @@
 // 也不碰上下文预载表。属于依赖面最干净的一批。
 //
 // 语义原样保留：
-//   · 归属工作区一律取 cognitionWorkspace()（按会话根取卷，多工作区下各卷独立）；
+//   · 归属工作区一律取 cognitionWorkspace(ctx.session)（按会话根取卷，多工作区下各卷独立）；
 //   · edit 的 base 由 cognitionMod.baseFor(sessionId) 自动附加，模型不可见（§4.3 CAS 基准）；
 //   · 成功后 noteRead / noteEditSuccess 登记指纹，供下一轮 needsReread 判定；
 //   · 「未建立索引」返回 res.hint（给模型的下一步建议），不是报错。
@@ -23,7 +23,7 @@ export type CognitionBundleDeps = {
     /** 开关 + 后端绑定检查；未启用时抛可读错误（文案含开启路径）。 */
     cognitionToolGate: () => void;
     /** 本会话对应的认知卷工作区。 */
-    cognitionWorkspace: () => any;
+    cognitionWorkspace: (session: any) => any;
     /** 后端调用（CognitionRead / CognitionEdit / CognitionStatus）。 */
     cognitionCall: (...args: any[]) => Promise<any>;
     /** 认知模块实例（noteRead / noteEditSuccess / baseFor）。 */
@@ -44,7 +44,7 @@ export function createCognitionToolHandlers(deps: CognitionBundleDeps) {
     return {
         cognition_read: async (input: any, ctx: any) => {
             deps.cognitionToolGate();
-            const ws = deps.cognitionWorkspace();
+            const ws = deps.cognitionWorkspace(ctx?.session);
             const req = {paths: deps.stringList(input.paths), labels: deps.stringList(input.labels), query: aiTextOf(input.query).trim()};
             const res = await deps.cognitionCall('CognitionRead', ws, req);
             deps.cognition.noteRead(ctx && ctx.session ? ctx.session.id : '', res.fingerprint);
@@ -53,7 +53,7 @@ export function createCognitionToolHandlers(deps: CognitionBundleDeps) {
         },
         cognition_edit: async (input: any, ctx: any) => {
             deps.cognitionToolGate();
-            const ws = deps.cognitionWorkspace();
+            const ws = deps.cognitionWorkspace(ctx?.session);
             const sessionId = ctx && ctx.session ? ctx.session.id : '';
             const entries = (Array.isArray(input.entries) ? input.entries : []).map((e: any) => ({
                 path: aiTextOf(e && e.path).trim(),
@@ -81,7 +81,7 @@ export function createCognitionToolHandlers(deps: CognitionBundleDeps) {
         },
         cognition_status: async (input: any, ctx: any) => {
             deps.cognitionToolGate();
-            const ws = deps.cognitionWorkspace();
+            const ws = deps.cognitionWorkspace(ctx?.session);
             const sessionId = ctx && ctx.session ? ctx.session.id : '';
             const res = await deps.cognitionCall('CognitionStatus', ws, input.verbose === true);
             const needs = resolveNeedsReread(deps.cognition.baseFor(sessionId), res.fingerprint);

@@ -129,7 +129,7 @@ func (t *tree) paths() (map[string]version, error) {
 		return nil, e
 	}
 	t.rules = rules
-	draft, _, e := scan(t.workspace, nil, nil)
+	draft, _, e := scan(t.workspace, nil, nil, nil)
 	if e != nil {
 		return nil, e
 	}

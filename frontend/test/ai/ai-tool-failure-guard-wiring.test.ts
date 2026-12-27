@@ -53,13 +53,13 @@ test('executeTool 包装层：参数契约校验在守卫与钩子前，无效�
         '有效参数先清旧参数账，再进入原有守卫与生命周期');
     assert.match(execBlock, /if \(!prepared\.ok\)[\s\S]*?return toolErrorText\(prepared\.issue\.code/,
         '前 N 次直接返回结构化 tool:error，不执行工具');
-    assert.match(execBlock, /return toolLoopHost\.blockText\(invalid\.hit\)/,
+    assert.match(execBlock, /return toolLoopHost\.blockText\(invalid\.hit, name, args\)/,
         '超过全局阈值后复用现有拦截流程');
     assert.doesNotMatch(execBlock, /assertRequiredToolParams/, '旧抛错校验已迁入契约');
 });
 
-test('executeTool 包装层：硬拦返回极简 tool 结果（不 throw），第 3 次起带「结束本轮」', () => {
-    assert.match(execBlock, /if \(guardHit && !guardHit\.probe\) \{[\s\S]*?return toolLoopHost\.blockText\(guardHit\);/,
+test('executeTool 包装层：硬拦返回完整 tool 结果（不 throw），第 3 次起带「结束本轮」', () => {
+    assert.match(execBlock, /if \(guardHit && !guardHit\.probe\) \{[\s\S]*?return toolLoopHost\.blockText\(guardHit, name, args\);/,
         '硬拦必须返回 tool 结果文本——throw 会被记成工具失败诱发再试');
     assert.doesNotMatch(execBlock, /throw new Error\('【/,
         '拦截不许用 throw');
@@ -69,8 +69,8 @@ test('executeTool 包装层：探测放行分支必须继续执行（不能 retu
     const probeAt = execBlock.indexOf('if (guardHit && guardHit.probe) {');
     assert.ok(probeAt > 0, '必须有探测放行分支');
     const probeBlock = execBlock.slice(probeAt, execBlock.indexOf('const hookCtx', probeAt));
-    assert.match(probeBlock, /deliverAgentNotice\(ctx\.session, toolProbeNotice\(name, guardHit\.count(?:, guardHit\.kind)?\)\)/,
-        '探测要投提示（换参探测要带 kind，文案才不会是「同参数重复」）');
+    assert.match(probeBlock, /flash\(/);
+    assert.doesNotMatch(probeBlock, /deliverAgentNotice/);
     assert.doesNotMatch(probeBlock, /return/, '探测绝不能 return——否则结果层永远学不到「世界变了」');
     assert.ok(execBlock.indexOf('await executeToolInner(name, args, ctx)') > probeAt,
         '探测之后必须继续走到执行体');
@@ -102,9 +102,9 @@ test('executeTool 包装层：浏览器动作的页面状态要进守卫签名�
         '隐藏读取不能采集无关的可见页面或附件');
 });
 
-test('拦截阶梯：第 1 次投通知、第 2 次静默、第 3 次弹卡', () => {
-    assert.match(guardHelpers, /if \(hit\.blockedCount <= 1\) \{[\s\S]*?deps\.deliverNotice\(/,
-        '第 1 次被拦必须投应用消息');
+test('拦截阶梯：只向用户发桌面提示，第 3 次弹卡', () => {
+    assert.doesNotMatch(guardHelpers, /deps\.deliverNotice/);
+    assert.match(guardHelpers, /deps\.notifyDesktop/);
     assert.match(guardHelpers, /if \(hit\.blockedCount >= 3\) await awaitCard\(/,
         '第 3 次被拦必须等接管卡');
     assert.match(guardHelpers, /Number\(ctx && ctx\.agentDepth\) > 0\) return;/,
@@ -120,9 +120,11 @@ test('接管卡：按会话唯一 + 复用并发批次的同一个 promise', () 
         '与思考循环同级');
 });
 
-test('接管卡：超时跟 askTimeout，0 时既不传 timeoutSec 也不传底注', () => {
-    assert.match(guardHelpers, /const timeoutSec = Math\.max\(0, Number\(deps\.askTimeout\(\)\) \|\| 0\);/,
+test('接管卡：超时跟 askTimeout，0 时落 120 秒异常保护兜底', () => {
+    assert.match(guardHelpers, /const asked = Math\.max\(0, Number\(deps\.askTimeout\(\)\) \|\| 0\);/,
         '超时必须来自设置里的「提问超时」（宿主经 getter 交进来）');
+    assert.match(guardHelpers, /const timeoutSec = asked > 0 \? asked : 120;/,
+        '0 = 不限时的提问不能放大成异常循环无限等待');
     assert.match(guardHelpers, /meta: timeoutSec > 0 \? timeoutSec \+ ' s后自动停止本轮' : undefined,/,
         '底注两态：有超时才显示');
     assert.match(guardHelpers, /timeoutSec: timeoutSec \|\| undefined,/,

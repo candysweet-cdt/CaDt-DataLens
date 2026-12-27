@@ -55,8 +55,7 @@ export function buildSettlementNotice(info: any) {
         kind: 'subagent',
         label: '子代理通知 · ' + name,
         content: '［子代理通知 · ' + name + '］后台子代理「' + name + '」已完成' + idBit + '。\n' +
-            '结论：' + (summary || '（无结论）') + '\n' +
-            '如需补充调查可 agent_send 继续；不需要请忽略本条。',
+            '结论：' + (summary || '（无结论）'),
     };
 }
 
@@ -80,42 +79,6 @@ export function buildAskNotice(info: any) {
     return {kind: 'subagent-ask', label: '子代理提问 · ' + name, content: lines.join('\n')};
 }
 
-// 完全权限子代理的警告（非阻塞）：显式给子代理派 full 档时投给发起方的信箱，提醒主代理
-// 该子代理命令不进沙箱、可写工作区外任意路径，且事后留痕不记命令正文 / 目标路径。
-// 首行前缀「［子代理权限警告］」与 detectAppMessage 归类同源约定（改动需同步 ai-app-message.js）。
-export function buildFullScopeWarning(info: any) {
-    const data = info || {};
-    const name = String(data.name || '子代理').trim() || '子代理';
-    const agentId = String(data.agentId || '').trim();
-    const idBit = agentId ? '（id=' + agentId + '）' : '';
-    return {
-        kind: 'scope-warning',
-        label: '子代理权限警告 · ' + name,
-        content: '［子代理权限警告］已派出完全权限子代理「' + name + '」' + idBit + '。\n' +
-            '该子代理的命令不进 OS 沙箱、可写工作区外任意路径，且操作留痕不记命令正文与目标路径，事后难以追溯。\n' +
-            '若非确需跨目录写，建议改用默认（封顶 auto）；不需要请忽略本条。',
-    };
-}
-
-// 无限轮次子代理的里程碑提醒（非阻塞）：每到 N 轮投给发起方一次——长任务不能悄无声息地
-// 跑到几百轮。首行前缀「［子代理轮次提醒 · X］」是 detectAppMessage 的归类依据，改动需同步
-// ai-app-message.ts（否则旧会话重放归不了类）。
-export function buildRoundWarning(info: any) {
-    const data = info || {};
-    const name = String(data.name || '子代理').trim() || '子代理';
-    const agentId = String(data.agentId || '').trim();
-    const rounds = Math.max(1, Math.round(Number(data.rounds) || 0));
-    const every = Math.max(1, Math.round(Number(data.every) || 200));
-    const idBit = agentId ? '（id=' + agentId + '）' : '';
-    return {
-        kind: 'subagent-round',
-        label: '子代理轮次提醒 · ' + name,
-        content: '［子代理轮次提醒 · ' + name + '］后台子代理「' + name + '」' + idBit +
-            '已跑到第 ' + rounds + ' 轮（不限轮次，仍在后台运行；每 ' + every + ' 轮提醒一次）。\n' +
-            '不需要它继续就跑 agent_stop 停止并收取结论；要补线索用 agent_send；看进度用 agent_tree。继续跑可以忽略本条。',
-    };
-}
-
 // 后台命令作业退出通知（background_command 的 cmd-exit 事件驱动，非轮询）：
 // 唤醒发起方读输出、汇报结果。首行前缀「［后台命令 · X］」与 detectAppMessage 的归类
 // 正则同源约定（改动必须同步 ai-app-message.js，否则旧会话重放归不了类）。
@@ -133,10 +96,11 @@ export function buildBgJobExitNotice(info: any) {
         // 事件身份（源 id）：定向等待 wait_agent(jobId=…) 的唯一命中依据。
         // 不能拿 deliverAgentNotice 现场生成的 messageId——那是投递回执身份，合并路径下还会分叉。
         sourceId: jobId,
+        eventId: data.jobId ? jobId : '',
         label: '后台命令 · ' + jobId,
         content: '［后台命令 · ' + jobId + '］后台命令「' + (cmdHead || '（未知命令）') + '」已结束' +
             durationText + '（退出码 ' + codeText + '）。\n' +
-            '用 check_command(jobId=\'' + jobId + '\') 读取输出，向用户汇报结果；不需要处理请忽略本条。',
+            '用 check_command(jobId=\'' + jobId + '\') 读取输出。',
     };
 }
 
@@ -151,6 +115,7 @@ export function buildTerminalExitNotice(info: any) {
     return {
         kind: 'bgterm',
         sourceId: termId,
+        eventId: data.termId ? termId : '',
         label: '后台终端 · ' + termId,
         content: '［后台终端 · ' + termId + '］AI 创建的终端会话已退出（退出码 ' + codeText + '）。\n' +
             '用 terminal read(id=\'' + termId + '\') 读最后输出判断发生了什么；需要重跑就重新 terminal open。' +
@@ -316,8 +281,13 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
     }
 
     function noticeApp(batch: any) {
-        if (batch.length === 1) return normalizeAppMessage({kind: batch[0].kind, label: batch[0].label});
-        return normalizeAppMessage({kind: 'subagent', label: '后台通知 · ' + batch.length + ' 条'});
+        // sender 随卡片落盘（会话消息 / 用户消息的来源 id + 标题）：界面据此把来源做成可点跳回的入口；
+        // normalizeAppMessage 会校验并丢弃空 id / 广播 / 外部来源。合并项有多条来源，不挂 sender。
+        if (batch.length === 1) return normalizeAppMessage({kind: batch[0].kind, label: batch[0].label, sender: batch[0].sender});
+        return normalizeAppMessage({
+            kind: 'subagent', label: '后台通知 · ' + batch.length + ' 条',
+            parts: batch.map((item: any) => ({kind: item.kind, length: item.content.length})),
+        });
     }
 
     // 合并项保留原始分段，拆批时可在分段边界重组，避免把两条合法通知粘成一条超限停泊项。
@@ -325,6 +295,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
         if (!Array.isArray(item.parts) || !item.parts.length) {
             item.parts = [{
                 messageId: item.messageId,
+                kind: item.kind,
                 content: item.content,
                 ts: item.ts,
             }];
@@ -335,10 +306,11 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
     function itemFromPart(item: any, part: any) {
         return Object.assign({}, item, {
             content: part.content,
+            kind: part.kind || item.kind,
             ts: part.ts || item.ts,
             parts: undefined,
             containerId: item.messageId,
-            part: {messageId: part.messageId, content: part.content, ts: part.ts || item.ts},
+            part: {kind: part.kind || item.kind, messageId: part.messageId, content: part.content, ts: part.ts || item.ts},
         });
     }
 
@@ -675,7 +647,28 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
         };
     }
 
+    // 每个活会话只记最近 256 个已受理的异步事件。任务 ID 可能在重启后复用，不跨进程缓存。
+    // 不按正文去重，避免误吞用户指令、协作消息、紧急停止或同名任务。
+    const acceptedEvents = new WeakMap<object, Map<string, string>>();
+    const eventKinds = new Set(['bgjob', 'bgterm', 'gen', 'timer']);
     function deliverAgentNotice(session: any, notice: any) {
+        if (!session || session.archivedAt || !notice.eventId || !eventKinds.has(notice.kind)) {
+            return submitNotice(session, notice);
+        }
+        const key = notice.kind + ':' + notice.eventId;
+        const seen = acceptedEvents.get(session) || new Map<string, string>();
+        const previous = seen.get(key);
+        if (previous) return {ok: true, accepted: true, state: 'duplicate', reason: 'duplicate', blockReason: '', woke: false, messageId: previous};
+        const receipt = submitNotice(session, notice);
+        if (receipt.accepted && receipt.messageId) {
+            seen.set(key, receipt.messageId);
+            if (seen.size > 256) seen.delete(seen.keys().next().value!);
+            acceptedEvents.set(session, seen);
+        }
+        return receipt;
+    }
+
+    function submitNotice(session: any, notice: any) {
         if (!session) return {ok: false, accepted: false, state: 'rejected', reason: 'gone', woke: false};
         if (session.archivedAt) return {ok: false, accepted: false, state: 'rejected', reason: 'archived', woke: false};
         const item: any = {
@@ -712,7 +705,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
             let messageId = item.messageId;
             if (target) {
                 const parts = ensureParts(target);
-                parts.push({messageId: item.messageId, content: item.content, ts: item.ts});
+                parts.push({kind: item.kind, messageId: item.messageId, content: item.content, ts: item.ts});
                 target.content = parts.map((part: any) => part.content).join('\n\n———\n\n');
                 target.merged = (Number(target.merged) || 1) + 1;
                 target.mergedIds = (target.mergedIds || [target.messageId]).concat(item.messageId);
@@ -723,7 +716,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
                 const last = record.pending[index];
                 if (last) {
                     const parts = ensureParts(last).slice().concat({
-                        messageId: item.messageId, content: item.content, ts: item.ts,
+                        kind: item.kind, messageId: item.messageId, content: item.content, ts: item.ts,
                     });
                     const merged = Object.assign({}, last, {
                         messageId: newId('msg-', {sep: '-', suffixLength: 5}),

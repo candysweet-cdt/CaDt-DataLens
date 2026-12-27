@@ -1,11 +1,12 @@
 // ai-worktree.js：AI 隔离工作区（git worktree）域模块——worktree_manage 工具执行、
 // 会话态（session.worktree）、<worktree> 注入块文本、头部状态胶囊。
-// 一会话一个（独占）；回灌 = Go 导出 diff → PatchSave(主根) → patch 审批卡（全档必弹）→ 应用；
+// 一会话一个（独占）；回灌 = Go 导出 diff → PatchSave(主根) → 非 Full 档 patch 审批卡（Full 档全干净时自动应用）→ 应用；
 // 丢弃 = worktree remove --force + 删隔离分支。路径一律显式长路径，不做前缀注入。
 // 存放位置（工作区数据外置，方案 §2.5）：隔离区落在**工作区数据根**的 worktree/ 下——项目模式
 // 是 <主根>/.cadt/worktree/<slug>，外置模式是 <数据根>/worktree/<slug>（数据根在主根之外，
 // 于是「相对范围根=主根」不再成立）。路径解析 / 归属判定 / 越界防护统一走 ai-worktree-paths.ts
 // （数据根由宿主签发，前端不猜、不回落项目目录）。
+import {snapshotRecovery} from './isolation-failure.ts';
 import {createIsolation, isolationMode, isSnapshot, snapshotMeta, snapshotBlock, snapshotStatus, snapshotSummary, protectPreview, type EditorSafety} from './isolation-provider.ts';
 import {
     WORKTREE_DATA_DIR_NAME,
@@ -20,6 +21,7 @@ import {
     worktreePathUnderProject,
 } from './ai-worktree-paths.ts';
 import {addReadRoot, normalizeReadRoots} from '../security/ai-read-roots.ts';
+import {decideIsolationManualReview} from './isolation-decision.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {legacyPathKey} from '../../core/path-key.ts';
@@ -31,6 +33,24 @@ export const WORKTREE_REL_DIR = WORKTREE_PROJECT_REL_DIR;
 export const WORKTREE_PATCH_LIMIT = 256 * 1024;
 // create / discard 的必填原因：会原样显示在审批卡上给用户看，太长反而没人读
 export const WORKTREE_REASON_MAX = 200;
+// 同一主根上的最终合并串行化：两个子代理并发自动回灌时，后一个必须在前一次的
+// 预览/应用/变更完成后再重新核对，避免各自基于旧预检覆盖写入。
+const rootMergeTails = new Map<string, Promise<void>>();
+export async function withRootMergeLock<T>(root: string, fn: () => Promise<T>): Promise<T> {
+    const key = legacyPathKey(root || '');
+    const prev = rootMergeTails.get(key) || Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => { release = resolve; });
+    const tail = prev.then(() => mine);
+    rootMergeTails.set(key, tail);
+    await prev.catch(() => {});
+    try {
+        return await fn();
+    } finally {
+        release();
+        if (rootMergeTails.get(key) === tail) rootMergeTails.delete(key);
+    }
+}
 
 // 归一后的会话 worktree 形状（单一来源 normalizeWorktreeState）。
 type NormalizedWorktree = NonNullable<ReturnType<typeof normalizeWorktreeState>>;
@@ -371,6 +391,8 @@ type WorktreeDeps = EditorSafety & {
     isRunning?: (sessionId: string) => boolean;
     recordToolEvent?: (session: unknown, meta: unknown, summary: string) => void;
     persistApprovalMutation?: (session: unknown, toolMessage: unknown) => void;
+    /** 项目规则或用户明确要求先审阅隔离区动作时返回 true（Full 也不自动执行）。 */
+    isolationReviewRequired?: (session: unknown, action: string, relPath?: string) => boolean;
 };
 
 export function createAIWorktree(deps: WorktreeDeps) {
@@ -385,6 +407,19 @@ export function createAIWorktree(deps: WorktreeDeps) {
     const requestPatchApproval = (...a: Parameters<WorktreeDeps['requestPatchApproval']>) => deps.requestPatchApproval(...a);
     // AI 主动 create / discard 的审批卡（接管 composer；用户手点的开关仍走居中确认弹窗）
     const requestWorktreeApproval = (...a: Parameters<WorktreeDeps['requestWorktreeApproval']>) => deps.requestWorktreeApproval(...a);
+    /** Full 权限下隔离区是已授权工程操作：主会话与派生子代理同策略；项目 ask/deny 与显式审阅要求例外。 */
+    async function isolationNeedsManualReview(session: any, action: string, relPath?: string, altPath?: string): Promise<boolean> {
+        if (currentScopeOf(session) !== 'full') return true;
+        try {
+            const explicitReview = !!(deps.isolationReviewRequired && deps.isolationReviewRequired(session, action, relPath));
+            const rules = deps.snapshotRules ? await deps.snapshotRules(session) : null;
+            return decideIsolationManualReview({
+                scope: currentScopeOf(session), action: action as any, relPath, altPaths: [altPath], explicitReview, rules,
+            });
+        } catch (e) {
+            return true; // 判定失败按人工审核兜底
+        }
+    }
     const patchResultText = (...a: Parameters<WorktreeDeps['patchResultText']>) => deps.patchResultText(...a);
     const recordChange = (...a: Parameters<WorktreeDeps['recordChange']>) => deps.recordChange(...a);
     const notifyFileChanged = (...a: Parameters<WorktreeDeps['notifyFileChanged']>) => deps.notifyFileChanged(...a);
@@ -768,7 +803,9 @@ export function createAIWorktree(deps: WorktreeDeps) {
         try {
             if (isSnapshot(currentSession()?.worktree as any) || await isolationMode(backend, root) === 'snapshot') return;
             await backend.GitWorktreePrune?.(root);
-        } catch (e) {} // 无 git / 非仓库时静默（这是尽力而为的清理）
+        } catch (e) {
+            // 忽略原因：无 git / 非仓库时静默（这是尽力而为的清理）
+        }
     }
 
     // 恢复校验：会话登记的 worktree 目录已确认不存在（被手动删 / prune 过）时清字段，
@@ -887,25 +924,25 @@ export function createAIWorktree(deps: WorktreeDeps) {
         // carry=true：把主根当前未提交改动带入隔离区（binary patch + 未跟踪拷贝，
         // 打快照 commit 推进 baseSha——export 只含 AI 的草稿改动）
         const carry = input && input.carry === true;
-        // 审批卡（接管 composer）：AI 主动创建 = 写盘 + 建分支 + 改变会话工作方式。
-        // 全档必弹（含完全权限）——这是会话级状态变更，不是逐写风险判定；用户手点的「隔离」
-        // 开关仍走居中确认弹窗（用户自己发起的动作）。
+        // 审批卡（接管 composer）：非 Full 档创建走人工确认；Full 档按已授权工程操作自动创建。
         let provider;
         try { provider = await isolationMode(backend, root, input?.provider); }
         catch (e) { return deny('WORKTREE_ENV', '无法确认隔离方式', String(e)); }
-        const decision = await requestWorktreeApproval(session, toolMessage, {
-            action: 'create',
-            provider,
-            label,
-            carry: provider === 'git' && carry,
-            reason,
-            // 卡上给人看真实路径：按同一派生规则预测（同名冲突时 Go 顺延 -2/-3，结果里是实际名）
-            slug: provider === 'snapshot' ? '' : predictWorktreeSlug(label, session.id || ''),
-        });
-        if (!decision.approved) {
-            return decision.cancelled
-                ? '用户已停止生成，隔离工作区未创建。'
-                : '用户取消了隔离工作区创建。如仍有需要，请说明用途后再次请求。';
+        if (await isolationNeedsManualReview(session, 'create', '.cadt/worktree/<new>')) {
+            const decision = await requestWorktreeApproval(session, toolMessage, {
+                action: 'create',
+                provider,
+                label,
+                carry: provider === 'git' && carry,
+                reason,
+                // 卡上给人看真实路径：按同一派生规则预测（同名冲突时 Go 顺延 -2/-3，结果里是实际名）
+                slug: provider === 'snapshot' ? '' : predictWorktreeSlug(label, session.id || ''),
+            });
+            if (!decision.approved) {
+                return decision.cancelled
+                    ? '用户已停止生成，隔离工作区未创建。'
+                    : '用户取消了隔离工作区创建。如仍有需要，请说明用途后再次请求。';
+            }
         }
         // 审批等待期间用户可能已从 /worktree 或权限菜单建了一个：复查，避免第二个覆盖登记
         const raced = normalizeWorktreeState(session.worktree);
@@ -932,7 +969,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
                 return deny('WORKTREE_LOCATION', '隔离区位置校验未通过，已拒绝登记',
                     msg + '\n（隔离区已建在别处，未被登记——需手动清理，可先用 worktree_manage(action=list) 查看）');
             }
-            return deny('WORKTREE_ADD', '创建失败', msg);
+            return snapshotRecovery(msg, false) || deny('WORKTREE_ADD', '创建失败', msg);
         } finally {
             worktreeBusy.delete(session.id);
         }
@@ -948,6 +985,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
         session._worktreeCleared = false;
         persistSessions();
         syncChip(currentSession() === session ? session : null);
+        if (currentScopeOf(session) === 'full') logPermission('worktree', worktreeRelPath(added.name), 'approved', 'full', '全权限自动创建');
         flash('已创建隔离工作区 ' + added.name);
         if (isSnapshot(added)) return snapshotSummary(added, root) + '\n' + snapshotBlock(added, root);
         const prefix = worktreeModelPrefix(added, root);
@@ -1026,7 +1064,8 @@ export function createAIWorktree(deps: WorktreeDeps) {
         const planRoot = layout && layout.ok ? layout.dir : '';
         const planHint = planRoot ? planRoot + '/<slug>/' : WORKTREE_REL_DIR + '/<slug>/';
         let confirmed: any = true;
-        if (scope !== 'full' && !(opts && opts.skipConfirm)) {
+        const manualCreate = await isolationNeedsManualReview(session, 'create', '.cadt/worktree/<new>');
+        if (manualCreate && !(opts && opts.skipConfirm)) {
             confirmed = await confirmDialog({
                 title: '创建隔离工作区',
                 message: provider === 'snapshot'
@@ -1202,8 +1241,25 @@ export function createAIWorktree(deps: WorktreeDeps) {
         if (!preview.files.length) return '没有待回灌的改动。';
         if (!ready.size) return snapshotStatus(preview) + '\n未修改主目录，也不要直接改主目录。';
         if (toolHalted(toolMessage)) return deny('WORKTREE_DENIED', '已停止，未回灌');
-        const decision = await requestPatchApproval(session, toolMessage, preview, true);
-        if (!decision.approved) return deny('WORKTREE_DENIED', '未批准，主目录未修改，目录副本保留。');
+        if (await isolationNeedsManualReview(session, 'export', worktreeRelPath(id), resolveTarget(session, id)?.wt?.path)) {
+            const decision = await requestPatchApproval(session, toolMessage, preview, true);
+            if (!decision.approved) return deny('WORKTREE_DENIED', '未批准，主目录未修改，目录副本保留。');
+        } else {
+            // Full 自动回灌：仍保留预览/内容变化复核，只是不再等人点批准。
+            // 有冲突或受保护文件时不静默部分写入，交回 AI 在副本内处理后重新预览。
+            const blockedFiles = preview.files.filter(f => f.status !== 'ok' && f.status !== 'skipped');
+            if (blockedFiles.length) {
+                return snapshotStatus(preview) + '\n有 ' + blockedFiles.length + ' 个文件存在冲突/受保护状态，未自动回灌主根；'
+                    + '请按报告在隔离区副本内处理后重新 export。';
+            }
+            toolMessage.approval = {
+                kind: 'patch', state: 'pending', auto: true, actor: 'system',
+                summary: preview.summary || ('worktree 回灌：' + id),
+                relPath: preview.summary || '补丁', planId: preview.planId, patchId: (preview as any).patchId,
+                patchPath: (preview as any).patchPath, root: preview.root, mode: 'partial',
+                selected: [...ready], preview, allowApply: true,
+            };
+        }
         const a = toolMessage.approval;
         const selected = a?.selected;
         if (toolHalted(toolMessage) || requireWriteSession(session) || getScopeRoot(session) !== root
@@ -1217,19 +1273,26 @@ export function createAIWorktree(deps: WorktreeDeps) {
         refreshToolWrap(session, toolMessage);
         let result;
         try {
-            const chosen = new Set<string>(selected);
-            const checked = await protectPreview(preview, deps, session, root, copyDir);
-            const eligible = checked.files.filter(f => chosen.has(f.relPath) && f.status === 'ok').map(f => f.relPath);
-            const blocked = checked.files.filter(f => chosen.has(f.relPath) && f.status === 'blocked');
-            if (!eligible.length || toolHalted(toolMessage) || requireWriteSession(session) || getScopeRoot(session) !== root ||
-                resolveTarget(session, id)?.wt?.name !== id || toolMessage.approval !== a) {
-                const reason = blocked[0]?.reason || '审批范围失效';
-                settleWorktreeApproval(session, toolMessage, 'cancelled', reason);
-                return deny('WORKTREE_DENIED', reason);
-            }
-            result = await backend.IsolationApply(root, id, preview.planId, eligible);
-            if (blocked.length) result = {...result, skipped:result.skipped + blocked.length, files:[...result.files, ...blocked]};
+            result = await withRootMergeLock(root, async () => {
+                const chosen = new Set<string>(selected);
+                // 在锁内重新核对：同主根其他回灌刚写完后，旧预览必须失效。
+                const checked = await protectPreview(preview, deps, session, root, copyDir);
+                const eligible = checked.files.filter(f => chosen.has(f.relPath) && f.status === 'ok').map(f => f.relPath);
+                const blocked = checked.files.filter(f => chosen.has(f.relPath) && f.status === 'blocked');
+                if (!eligible.length || toolHalted(toolMessage) || requireWriteSession(session) || getScopeRoot(session) !== root ||
+                    resolveTarget(session, id)?.wt?.name !== id || toolMessage.approval !== a) {
+                    const abort: any = new Error(blocked[0]?.reason || '审批范围失效');
+                    abort.worktreeAbort = true;
+                    throw abort;
+                }
+                const applied = await backend.IsolationApply(root, id, preview.planId, eligible);
+                return blocked.length ? {...applied, skipped: applied.skipped + blocked.length, files: [...applied.files, ...blocked]} : applied;
+            });
         } catch (e) {
+            if (e && (e as any).worktreeAbort) {
+                settleWorktreeApproval(session, toolMessage, 'cancelled', String((e as Error).message));
+                return deny('WORKTREE_DENIED', String((e as Error).message));
+            }
             a.result = {applied: 0, skipped: 0, files: [], message: String(e)};
             settleWorktreeApproval(session, toolMessage, 'failed', String(e));
             return deny('PATCH_APPLY_IO', '回灌未完成，请重新预览', String(e));
@@ -1242,6 +1305,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
             notifyFileChanged(path);
         }
         const failed = result.files.some(f => f.status === 'failed' || f.status === 'notapplied');
+        if ((a as any).auto) logPermission('worktree', worktreeRelPath(id), failed ? 'failed' : 'approved', 'full', '全权限自动回灌');
         settleWorktreeApproval(session, toolMessage, failed ? 'failed' : 'approved', failed ? '部分文件未写入' : '');
         const pending = [...preview.files.filter(f => f.status !== 'ok' && f.status !== 'skipped'),
             ...result.files.filter(f => f.status !== 'applied' && f.status !== 'skipped')];
@@ -1333,18 +1397,38 @@ export function createAIWorktree(deps: WorktreeDeps) {
                     + (first.reason ? '（' + first.reason + '）' : ''),
                 '主根在隔离期间被改过时会如实报错（严格匹配）；可重新导出或人工比对。补丁文件：' + (preview.patchPath || ''));
         }
-        // 回灌闸门：全档必弹（含 full）——人工审阅是本功能的红线
-        const decision = await requestPatchApproval(session, toolMessage, preview, true);
-        if (!decision.approved) {
-            return decision.cancelled
-                ? deny('WORKTREE_DENIED', '用户停止了生成，补丁未应用', '补丁文件已保留：' + (preview.patchPath || ''))
-                : deny('WORKTREE_DENIED', '用户放弃了本次回灌，主根未修改', '补丁文件已保留：' + (preview.patchPath || ''));
+        // 回灌闸门：非 Full 或显式审阅要求走人工卡；Full 仅在预检全干净时自动应用。
+        const gitManual = await isolationNeedsManualReview(session, 'export', worktreeRelPath(wt.name), wt.path);
+        if (gitManual) {
+            const decision = await requestPatchApproval(session, toolMessage, preview, true);
+            if (!decision.approved) {
+                return decision.cancelled
+                    ? deny('WORKTREE_DENIED', '用户停止了生成，补丁未应用', '补丁文件已保留：' + (preview.patchPath || ''))
+                    : deny('WORKTREE_DENIED', '用户放弃了本次回灌，主根未修改', '补丁文件已保留：' + (preview.patchPath || ''));
+            }
+        } else {
+            const conflicted = mp ? (mp.conflicted || []) : [];
+            if (!mp || conflicted.length) {
+                return worktreeExportPreviewText(wt, mp) + '\n隔离区有冲突或缺少可靠预检，未自动回灌主根；请按报告在隔离区处理后重新 export。';
+            }
+            toolMessage.approval = {
+                kind: 'patch', state: 'pending', auto: true, actor: 'system',
+                summary: 'worktree 回灌：' + wt.name, relPath: wt.name, planId: (preview as any).planId,
+                patchId: (preview as any).patchId, patchPath: (preview as any).patchPath, root, mode: 'partial',
+                selected: okFiles.map((f) => f.relPath), preview, allowApply: true,
+            };
         }
         if (toolHalted(toolMessage)) {
             settleWorktreeApproval(session, toolMessage, 'cancelled', '用户已停止生成');
             return deny('WORKTREE_DENIED', '用户停止了生成，补丁未应用', '补丁文件已保留：' + (preview.patchPath || ''));
         }
         const approvalRef = toolMessage.approval || {};
+        // 人工等待或自动判定期间权限/工作区/隔离区可能已变化：应用前与 Snapshot 同口径复核。
+        if (requireWriteSession(session) || getScopeRoot(session) !== root
+            || resolveTarget(session, wt.name)?.wt?.name !== wt.name || toolMessage.approval !== approvalRef) {
+            settleWorktreeApproval(session, toolMessage, 'cancelled', '会话状态已变化');
+            return deny('WORKTREE_CONTEXT', '会话状态已变化，未回灌主根');
+        }
         const mode = approvalRef.mode === 'atomic' ? 'atomic' : 'partial';
         const selected = Array.isArray(approvalRef.selected) && approvalRef.selected.length
             ? approvalRef.selected
@@ -1354,15 +1438,31 @@ export function createAIWorktree(deps: WorktreeDeps) {
         refreshToolWrap(session, toolMessage);
         let result;
         try {
-            if (mp && typeof backend.GitWorktreeMergeApply === 'function') {
-                // S2：应用走 merge-tree 写回（与预检同引擎，应用瞬间重新跑合并保证一致性，
-                // 不碰主根 index）；结果形状对齐 PatchApply，结果卡零适配渲染。
-                // mode 透传：atomic 下 merge-tree 若判存在无法应用项则整体不写（整体成功语义）。
-                result = await backend.GitWorktreeMergeApply(root, wt.name, wt.baseSha, selected, mode);
-            } else {
-                result = await backend.PatchApply(approvalRef.planId, selected, null, mode);
-            }
+            result = await withRootMergeLock(root, async () => {
+                if (toolHalted(toolMessage)) {
+                    const abort: any = new Error('用户已停止生成');
+                    abort.worktreeAbort = true;
+                    throw abort;
+                }
+                if (requireWriteSession(session) || getScopeRoot(session) !== root
+                    || resolveTarget(session, wt.name)?.wt?.name !== wt.name || toolMessage.approval !== approvalRef) {
+                    const abort: any = new Error('会话状态已变化，未回灌主根');
+                    abort.worktreeAbort = true;
+                    throw abort;
+                }
+                if (mp && typeof backend.GitWorktreeMergeApply === 'function') {
+                    // S2：应用走 merge-tree 写回（与预检同引擎，应用瞬间重新跑合并保证一致性，
+                    // 不碰主根 index）；结果形状对齐 PatchApply，结果卡零适配渲染。
+                    // mode 透传：atomic 下 merge-tree 若判存在无法应用项则整体不写（整体成功语义）。
+                    return await backend.GitWorktreeMergeApply(root, wt.name, wt.baseSha, selected, mode);
+                }
+                return await backend.PatchApply(approvalRef.planId, selected, null, mode);
+            });
         } catch (e) {
+            if (e && (e as any).worktreeAbort) {
+                settleWorktreeApproval(session, toolMessage, 'cancelled', String((e as Error).message));
+                return deny('WORKTREE_DENIED', String((e as Error).message));
+            }
             const msg = String(((e as Error)?.message) || e);
             // 补丁卡读 approval.result 判断「正在应用」还是结果；异常不落 failed 会永久转圈
             toolMessage.approval = toolMessage.approval || {};
@@ -1383,6 +1483,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
             }
         }
         // okTotal = 预检可应用数：未勾选（冲突）的文件不在 PatchApply 结果里，让 unselected 写进汇总
+        if (approvalRef.auto) logPermission('worktree', worktreeRelPath(wt.name), applied > 0 ? 'approved' : 'noop', 'full', '全权限自动回灌');
         const lines = [patchResultText(result, {okTotal: okFiles.length, inWorktree: true})];
         if (applied > 0) {
             lines.push('回灌来自隔离区 ' + worktreeRelPath(wt.name) + '（' + applied + ' 个文件）。改动已回主根，worktree 保留；'
@@ -1421,23 +1522,38 @@ export function createAIWorktree(deps: WorktreeDeps) {
             return deny('WORKTREE_TERMINAL', '有 ' + occupying.length + ' 个终端在这个隔离区中运行',
                 '请让用户先关闭这些终端（或等它们退出）后再 discard');
         }
-        // 销毁性动作：接管 composer 的审批卡（全档必弹，含完全权限），卡片里附改动汇总
+        // 销毁性动作：非 Full（或显式要求审阅）走人工卡；Full 只有在可恢复存档已确认时才自动丢弃。
         const checkedRoot = getScopeRoot(session);
         const statText = await statOf(checkedRoot, wt).catch(() => null);
         const stat = statText === null ? '未能读取改动' : (worktreeStatTotals(statText).label || '无改动');
-        const decision = await requestWorktreeApproval(session, toolMessage, {
-            action: 'discard',
-            ...snapshotMeta(wt),
-            name: wt.name,
-            relPath: worktreeRelPath(wt.name),
-            branch: (wt as {branch?: string}).branch || '',
-            stat,
-            reason,
-        });
-        if (!decision.approved) {
-            return decision.cancelled
-                ? '用户已停止生成，隔离工作区保留。'
-                : '用户保留了隔离工作区 ' + wt.name + '。';
+        let preSavedPatch: string | null | undefined;
+        const manual = await isolationNeedsManualReview(session, 'discard', worktreeRelPath(wt.name), wt.path);
+        if (manual) {
+            const decision = await requestWorktreeApproval(session, toolMessage, {
+                action: 'discard',
+                ...snapshotMeta(wt),
+                name: wt.name,
+                relPath: worktreeRelPath(wt.name),
+                branch: (wt as {branch?: string}).branch || '',
+                stat,
+                reason,
+            });
+            if (!decision.approved) {
+                return decision.cancelled
+                    ? '用户已停止生成，隔离工作区保留。'
+                    : '用户保留了隔离工作区 ' + wt.name + '。';
+            }
+        } else if (!isSnapshot(wt)) {
+            // Git 隔离区没有 Snapshot 那样的原子归档移动：删除前先确认未导出改动能完整落盘。
+            // 读不到统计不能当作无改动：按需要存档处理，存档失败即拒绝自动删除。
+            const hasChanges = stat !== '无改动';
+            if (hasChanges) {
+                const saved = await snapshotWorktreePatch(checkedRoot, wt).catch(() => null);
+                if (!saved) {
+                    return deny('WORKTREE_ARCHIVE', '未能确认未导出改动已可靠存档，未自动丢弃隔离区', '隔离区与改动均保留；可稍后重试或由用户在界面手动确认丢弃。');
+                }
+                preSavedPatch = saved;
+            }
         }
         if (toolHalted(toolMessage)) {
             settleWorktreeApproval(session, toolMessage, 'cancelled', '用户已停止生成');
@@ -1453,7 +1569,12 @@ export function createAIWorktree(deps: WorktreeDeps) {
         let snapPath;
         worktreeBusy.add(session.id);
         try {
-            snapPath = await archiveOrRemove(root, wt);
+            if (preSavedPatch) {
+                await backend.GitWorktreeRemove(root, wt.name, true);
+                snapPath = preSavedPatch;
+            } else {
+                snapPath = await archiveOrRemove(root, wt);
+            }
         } catch (e) {
             const msg = String(((e as Error)?.message) || e);
             settleWorktreeApproval(session, toolMessage, 'failed', msg);
@@ -1469,6 +1590,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
             persistSessions();
             syncChip(currentSession() === session ? session : null);
         }
+        if (!manual) logPermission('worktree', worktreeRelPath(wt.name), 'approved', 'full', '全权限自动丢弃（已确认可恢复存档）');
         flash('已丢弃隔离工作区 ' + wt.name);
         if (isSnapshot(wt)) return '目录副本已归档：' + snapPath + '。主目录文件不变。';
         let note = '已丢弃隔离工作区 ' + worktreeRelPath(wt.name) + '（含分支）。主根不受影响；需要时重新 create。';

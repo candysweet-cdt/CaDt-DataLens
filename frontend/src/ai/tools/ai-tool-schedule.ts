@@ -140,6 +140,7 @@ export function isParallelSpawnCall(call?: ToolCallLike | null): boolean {
     if (!args) return false;
     if (String(args.mode || '').toLowerCase() !== 'background') return false;
     const preset = String(args.preset || '').trim();
+    if (preset === 'host.editor' || preset === 'host.workspace-write') return false; // 每次单独审批
     return preset === '' || preset.startsWith('host.');
 }
 

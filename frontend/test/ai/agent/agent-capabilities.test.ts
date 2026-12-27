@@ -6,6 +6,53 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {createAISubagents} from '../../../src/ai/agent/ai-subagents.ts';
+
+function permissionHarness(answer: any, rejectRoot = false) {
+    const noop = () => undefined;
+    const approvals: any[] = [];
+    const checks: string[] = [];
+    const deps: any = {
+        panel: {addEventListener: noop, querySelector: () => null},
+        backend: {
+            AISendChat: () => assert.fail('审批测试禁止联网'),
+            WriteBoundaryCheck: async (_: string, root: string) => {
+                checks.push(root);
+                if (rejectRoot) throw new Error('拒绝链接');
+            },
+        },
+        requestActionApproval: async (_: any, __: any, spec: any) => { approvals.push(spec); return answer; },
+        getConfig: () => ({}), profileOf: () => ({}), entryOf: () => ({}),
+        subAgentConfigFor: () => { throw new Error('测试到达模型请求前'); },
+    };
+    const api = createAISubagents(new Proxy(deps, {get: (obj, key) => obj[key] ?? noop}));
+    const context = {session: {id: 'p', scope: 'full', workspace: 'D:/book'}, toolMessage: {} as any, stream: {}};
+    const launch = (preset: string) => api.startSubAgent(context, {
+        task: '验证', name: '验证', preset, editRoot: preset === 'host.editor' ? 'src' : '',
+    });
+    return {launch, checks, approvals, context, api};
+}
+
+test('新写角色在完全权限主会话也逐次审批，拒绝后只读，取消则中止', async () => {
+    for (const role of ['host.editor', 'host.workspace-write']) {
+        const approved = permissionHarness({approved: true});
+        for (let n = 0; n < 2; n++) await assert.rejects(approved.launch(role), /测试到达模型请求前/);
+        assert.equal(approved.approvals.length, 2);
+        assert.equal(approved.approvals[0].risk, 'high');
+        assert.equal(approved.checks[0], role === 'host.editor' ? 'D:/book/src' : 'D:/book');
+        assert.match(approved.context.toolMessage.agent.permissionSummary, /本次派单审批/);
+        const refused = permissionHarness({approved: false});
+        await assert.rejects(refused.launch(role), /测试到达模型请求前/);
+        assert.equal(refused.context.toolMessage.agent.sandboxMode, 'read-only');
+        assert.match(refused.context.toolMessage.agent.permissionSummary, /编辑工具 禁用.*USER_DENIED_WRITE/);
+        const cancelled = permissionHarness({cancelled: true});
+        await assert.rejects(cancelled.launch(role), /派单取消/);
+        assert.equal(cancelled.api.subAgents.size, 0);
+        const invalid = permissionHarness({approved: true}, true);
+        await assert.rejects(invalid.launch(role), /授权范围检查失败/);
+        assert.equal(invalid.approvals.length, 0);
+    }
+});
 
 import {
     composeAgentCapabilities,
@@ -14,7 +61,7 @@ import {
     subWriteVerdict,
     subToolDenyText,
     pathInWritableRoots,
-    resolveWritableRoots,
+    resolveWritableRoots, resolveAgentEditRoots,
     pathWithin,
     PARENT_FS_CAP,
     READ_ONLY_CAPABILITIES,
@@ -61,6 +108,49 @@ const compose = (over: any = {}): any => composeAgentCapabilities(Object.assign(
     globalMaxDepth: 3,
     grantPresetWrite: true,
 }, over));
+
+test('受限编辑只接受有授权的主会话与工作区子目录，空占位兼容其他模型', () => {
+    const parent = {scope: 'auto', workspace: 'D:/book'};
+    const edit = (editRoot: unknown) => resolveAgentEditRoots('host.editor', {editRoot}, parent);
+    assert.deepEqual(edit('src\\ai/'), ['D:/book/src/ai']);
+    for (const bad of ['', '.', '..', '../other', 'src/..', 'src/.. /a', '/etc', 'C:/root', 42, ['a']]) {
+        assert.throws(() => edit(bad), /editRoot/);
+    }
+    for (const editRoot of [undefined, null, '']) assert.equal(resolveAgentEditRoots('host.default', {editRoot}, parent), null);
+    for (const role of ['host.editor', 'host.workspace-write']) {
+        for (const scope of ['read', 'edit']) assert.throws(() => resolveAgentEditRoots(role, {}, {...parent, scope}), /权限档/);
+        assert.throws(() => resolveAgentEditRoots(role, {}, {...parent, parentSessionId: 'p'}), /权限档/);
+        assert.throws(() => resolveAgentEditRoots(role, {isolation: 'worktree'}, parent), /不支持隔离/);
+    }
+});
+
+test('验证、编辑、开发分别限制命令、写入、再派和拒绝后的能力', () => {
+    for (const id of ['host.verify', 'host.editor', 'host.workspace-write']) {
+        const entry = getAgentPreset(id);
+        const caps = compose(entry);
+        assert.equal(caps.delegation.canSpawn, false);
+        assert.equal(caps.execution.command === 'sandboxed', id !== 'host.editor');
+        assert.equal(caps.tools.allow.includes('edit_file'), id !== 'host.verify');
+        const denied = compose({...entry, grantPresetWrite: false});
+        assert.equal(denied.fs.mode, 'read-only');
+        assert.ok(!denied.tools.allow.includes('write_file') && !denied.tools.allow.includes('edit_file'));
+    }
+});
+
+test('嵌套派单继承范围、命令、网页与插件授权，续跑快照不可扩大', () => {
+    const parentCaps = compose({preset: makePreset({pluginTools: true, execution: {command: 'denied'}}), pluginNames: ['plugin__a']});
+    const child = compose({...getAgentPreset('host.default'), parentCaps});
+    assert.equal(child.fs.mode, 'read-only');
+    assert.equal(child.execution.command, 'denied');
+    assert.ok(!child.tools.allow.includes('web_fetch'));
+    const plugin = compose({parentCaps, preset: makePreset({pluginTools: true}), pluginNames: ['plugin__a', 'plugin__b']});
+    const restored = parseCapabilities(JSON.parse(JSON.stringify(plugin)));
+    assert.deepEqual(restored.tools.pluginNames, ['plugin__a']);
+    assert.ok(Object.isFrozen(restored.tools.pluginNames));
+    const isolated = compose({...getAgentPreset('host.default'), parentCaps: child, worktreePath: 'D:/draft'});
+    assert.ok(!isolated.tools.allow.includes('edit_file'));
+    assert.equal(isolated.execution.command, 'denied');
+});
 
 // ---------- §4.2 非法情形：派单时直接失败 ----------
 

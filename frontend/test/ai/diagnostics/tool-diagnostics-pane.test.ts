@@ -3,8 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {buildDiagnosticRecordView, buildGuardLines} from '../../../src/ai/diagnostics/tool-diagnostics-pane.ts';
-import {createToolDiagnosticsStore} from '../../../src/ai/diagnostics/tool-diagnostics-store.ts';
+import {buildDiagnosticRecordView, buildGuardLines, toolDiagnosticTotals} from '../../../src/ai/diagnostics/tool-diagnostics-pane.ts';
+import {createToolDiagnosticsHost} from '../../../src/ai/diagnostics/tool-diagnostics-host.ts';
+import {createToolDiagnosticsStore, filterDiagnosticRecords} from '../../../src/ai/diagnostics/tool-diagnostics-store.ts';
 import {APP_PAGES} from '../../../src/core/app-pages.ts';
 import {iconSvg} from '../../../src/core/icons.ts';
 import {readAllStyles} from '../../_helpers/css.ts';
@@ -14,6 +15,27 @@ const paneSrc = read('src/ai/diagnostics/tool-diagnostics-pane.ts');
 const hostSrc = read('src/ai/diagnostics/tool-diagnostics-host.ts');
 const panelSrc = read('src/ai/ai-panel.ts');
 const pagesHostSrc = read('src/shell/app-pages-host.ts');
+
+test('诊断对照最终声明和返回键，区分 strict 缺省与 false，不保留参数正文', () => {
+    const host = createToolDiagnosticsHost();
+    const contract = {protocol: 'openai', model: 'example', fields: ['command', 'shell'], required: ['command']};
+    host.recordResult({sessionId: 'a', tool: 'run_command', contract,
+        args: {command: 'secret-value', shell: 'pwsh', privateKeyName: 'other-secret'}, result: 'ok'});
+    host.recordResult({sessionId: 'b', tool: 'run_command', contract: {...contract, strict: false},
+        args: {command: 'no-save'}, blocked: true});
+    const records = host.snapshot().records;
+    assert.doesNotMatch(JSON.stringify(records), /secret-value|privateKeyName|other-secret|no-save|pwsh/);
+    assert.equal(filterDiagnosticRecords(records, {model: 'other'}).length, 0);
+    assert.equal(filterDiagnosticRecords(records, {model: 'example'}).length, 2);
+    assert.match(toolDiagnosticTotals(records), /失败 0 · 拦截 1 · 可选字段全填 1\/2/);
+    assert.equal(records[0].contract?.strict, 'false');
+    assert.equal(records[1].contract?.strict, '未指定');
+    assert.equal(records[1].contract?.full, true);
+    assert.equal(records[1].contract?.extraCount, 1);
+    assert.deepEqual(records[1].contract?.received, ['command', 'shell']);
+    assert.equal(buildDiagnosticRecordView(records[0]).badge, '已拦截');
+    assert.match(JSON.stringify(buildDiagnosticRecordView(records[1])), /可选字段全填/);
+});
 
 test('buildDiagnosticRecordView：被拒记录带规则/删除字段/建议参数/计数，成功与失败分档', () => {
     const store = createToolDiagnosticsStore({now: () => 1766000000000});

@@ -24,6 +24,42 @@ function make(opts: any = {}) {
 
 const ctx = () => ({session: {id: 's'}, toolMessage: {}});
 
+test('阻塞与后台派单保留结构化错误、区分可重试与不可重试', async () => {
+    for (const mode of ['background', 'blocking']) {
+        for (const [message, expected] of [
+            ['并发已达上限', /AGENT_BUSY retryable=yes/],
+            ['父会话权限档不足', /AGENT_PERMISSION retryable=no/],
+            ['子代理层级已达上限', /AGENT_DEPTH retryable=no/],
+            ['【tool:error】code=SNAPSHOT_LINK retryable=no', /code=SNAPSHOT_LINK/],
+            ['用户已停止生成', /^Error: 用户已停止生成$/],
+        ] as const) {
+            const fail = () => { throw new Error(message); };
+            await assert.rejects(createSpawnToolHandlers({start: fail, run: fail}).spawn_agent({mode}, ctx()), expected);
+        }
+    }
+});
+
+test('默认工作区命令与文件编辑工具分别描述，完全权限不宣称沙箱', async () => {
+    for (const mode of ['workspace-write', 'danger-full-access']) {
+        const capabilities = {fs: {mode}, tools: {allow: ['run_command']}, execution: {command: 'sandboxed'}};
+        const {handlers} = make({sub: {capabilities}});
+        const out = await handlers.spawn_agent({mode: 'background'}, ctx());
+        assert.match(out, /编辑工具 禁用/);
+        assert.match(out, mode === 'workspace-write' ? /沙箱仅可写工作区/ : /不进 OS 沙箱/);
+    }
+});
+
+test('派单空思考参数沿用模型默认，原始记录和有效档位不变', async () => {
+    const {handlers, calls} = make();
+    const input = {name: '调查', task: 't', mode: 'background', reasoning: '', isolation: 'worktree'};
+    await handlers.spawn_agent(input, ctx());
+    assert.equal(calls.start[0].reasoning, undefined);
+    assert.equal(calls.start[0].isolation, 'worktree');
+    assert.equal(input.reasoning, '');
+    await handlers.spawn_agent({...input, mode: 'blocking', reasoning: 'none'}, ctx());
+    assert.equal(calls.run[0].reasoning, 'none');
+});
+
 test('background：注册即返回回执，不进入阻塞派单', async () => {
     const {handlers, calls} = make({});
     const out = await handlers.spawn_agent({name: '调查', task: 't', mode: 'BACKGROUND'}, ctx());
@@ -46,7 +82,7 @@ test('background：maxRounds=0 的回执说「不限轮次」而不是「轮次�
     const {handlers} = make({sub});
     const out = await handlers.spawn_agent({name: '长跑', task: 't', mode: 'background', maxRounds: 0}, ctx());
     assert.match(out, /不限轮次/);
-    assert.match(out, /每 200 轮/);
+    assert.doesNotMatch(out, /每 200 轮/);
     assert.equal(/轮次上限 0/.test(out), false);
 });
 

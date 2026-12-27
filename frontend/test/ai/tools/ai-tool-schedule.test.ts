@@ -87,6 +87,8 @@ test('isParallelSpawnCall：仅 background + host preset 可并发，blocking / 
     assert.equal(isParallelSpawnCall(spawnCall('a', 'background', undefined)), true, '默认 preset 的后台派单可并发');
     assert.equal(isParallelSpawnCall(spawnCall('a', 'background', 'host.read-only')), true);
     assert.equal(isParallelSpawnCall(spawnCall('a', 'background', 'host.full-write')), true);
+    assert.equal(isParallelSpawnCall(spawnCall('a', 'background', 'host.verify')), true);
+    for (const role of ['host.editor', 'host.workspace-write']) assert.equal(isParallelSpawnCall(spawnCall('a', 'background', role)), false);
     assert.equal(isParallelSpawnCall(spawnCall('a', 'background', '  host.default  ')), true, 'preset 去空白');
     assert.equal(isParallelSpawnCall(spawnCall('a', 'blocking', undefined)), false, 'blocking 必须串行');
     assert.equal(isParallelSpawnCall(spawnCall('a', undefined, undefined)), false, '未指定 mode 默认 blocking，串行');

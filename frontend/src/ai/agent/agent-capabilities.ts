@@ -119,6 +119,25 @@ export function resolveWritableRoots(roots: string[], workspaceRoot: string): st
     return out;
 }
 
+// 主会话单次写授权。目录先做跨平台词法校验，派单审批前和实际写入前再走宿主边界检查。
+export function resolveAgentEditRoots(role: string, input: any, parent: any) {
+    const root = String(input?.editRoot ?? '').trim();
+    if (role !== 'host.editor' && root) throw new Error('editRoot 仅适用于 host.editor');
+    if (role !== 'host.editor' && role !== 'host.workspace-write') return null;
+    if (String(input?.isolation || '').trim() === 'worktree') throw new Error(role + ' 不支持隔离，请使用 host.default + worktree');
+    const base = parent.workspace;
+    if (!base || parent.parentSessionId || !['auto', 'full'].includes(parent.scope)) {
+        throw new Error('父会话权限档不足，需要有工作区的 auto/full 主会话');
+    }
+    if (role === 'host.workspace-write') return [base];
+    const segments = root.replace(/[\\/]+$/, '').split(/[\\/]/);
+    if (typeof input?.editRoot !== 'string' || segments.some(part =>
+        !part || /[<>:"|?*\x00-\x1f]|[. ]$/.test(part))) throw new Error('editRoot 必须为工作区内的相对子目录');
+    const roots = resolveWritableRoots([root], base);
+    if (!roots.length || pathWithin(base, roots[0])) throw new Error('editRoot 不得覆盖整个工作区');
+    return roots;
+}
+
 // ===== 能力组装与冻结 =====
 /**
  * 合成一份子代理能力快照（§3）。所有非法情形直接抛错（§4.2：派单时失败，错误信息带说明）。
@@ -139,7 +158,7 @@ export function resolveWritableRoots(roots: string[], workspaceRoot: string): st
  *        worktree 写是隔离车道，改动经 export 人工审批回灌，不构成越权写入。
  * DelegatedCapabilities（全部绝对路径，运行期不可变约定由调用方保证）
  */
-export function composeAgentCapabilities(options: { preset: Record<string, any>; owner: string; parentScope: string; parentSessionId?: string; workspaceRoot: string; worktreePath?: string; parentToolFace?: string[] | null; knownTools: Set<string> | string[]; globalMaxDepth?: number; grantPresetWrite?: boolean; projectableTools?: string[] | null; parentCapsMaxDepth?: number }): any {
+export function composeAgentCapabilities(options: { preset: Record<string, any>; owner: string; parentScope: string; parentSessionId?: string; workspaceRoot: string; worktreePath?: string; parentToolFace?: string[] | null; knownTools: Set<string> | string[]; globalMaxDepth?: number; grantPresetWrite?: boolean; projectableTools?: string[] | null; parentCapsMaxDepth?: number; parentCaps?: any; pluginNames?: string[] }): any {
     const opt: typeof options = options && typeof options === 'object' ? options : ({} as typeof options);
     const preset = (opt.preset && typeof opt.preset === 'object' ? opt.preset : {}) as Record<string, any>;
     const owner = textOf(opt.owner) || 'host';
@@ -202,7 +221,17 @@ export function composeAgentCapabilities(options: { preset: Record<string, any>;
 
     // —— 工具面（§10.3 同取交；嵌套派单时父快照 allow 是上限）——
     const face = Array.isArray(opt.parentToolFace) ? new Set(opt.parentToolFace) : null;
-    const allow = declaredTools.filter((name) => !face || face.has(name));
+    const parent = opt.parentCaps;
+    const parentAllows = (name: string) => (!face || face.has(name)) && (!parent ||
+        (parent.tools.allow.includes(name) && !parent.tools.deny.includes(name)));
+    const allow = declaredTools.filter(parentAllows);
+    // 上级只有子目录写权限时，工作区级命令沙箱无法表达该范围，保守关掉命令。
+    const unrestricted = parent?.fs.mode === 'danger-full-access';
+    const parentRoots = parent?.fs.writableRoots || [];
+    if (parent && !unrestricted && !worktreePath && fsMode === 'workspace-write') {
+        writableRoots = writableRoots.filter(root => pathInWritableRoots(root, parentRoots));
+        if (parent.fs.mode !== 'workspace-write' || !writableRoots.length) fsMode = 'read-only';
+    }
 
     // —— 隔离 worktree（§7 / §10.1 语义纯化）：只表达隔离方式——**替换语义**（§11.1「worktree 子代理仍只能写隔离前缀」）：
     // writableRoots 一律收敛为前缀本身——preset 自身声明的根与 host.default 的默认工作区根都不带入（否则 host.default + auto
@@ -214,14 +243,14 @@ export function composeAgentCapabilities(options: { preset: Record<string, any>;
         if (fsDecl.mode !== 'read-only') {
             fsMode = 'workspace-write';
             for (const name of ['write_file', 'edit_file']) {
-                if (known.has(name) && !allow.includes(name)) allow.push(name);
+                if (known.has(name) && !allow.includes(name) && (!parent || parentAllows(name))) allow.push(name);
             }
         }
         // host.read-only（声明只读）+ worktree：preset 声明赢——不挂写工具、fs 保持只读，
         // worktree 只是空隔离区（§10.1「写工具与否由 preset 决定」）。
         writableRoots = [worktreePath];
     }
-    if (!grantWrite && !worktreePath) {
+    if ((!grantWrite || (parent && fsMode === 'read-only')) && !worktreePath) {
         // 未获确认的插件写能力：preset 自身写边界与写工具剥掉（§6.3 撤销后恢复默认只读）。
         // worktree 隔离不受影响——它是隔离车道（改动经 export 人工审批回灌），不是 preset 写能力。
         fsMode = 'read-only';
@@ -237,7 +266,9 @@ export function composeAgentCapabilities(options: { preset: Record<string, any>;
 
     // —— 命令通道 / 再派 / 提问 ——
     const execDecl = preset.execution && typeof preset.execution === 'object' ? preset.execution : {};
-    const command = PRESET_COMMAND_EXECUTIONS.includes(execDecl.command) ? execDecl.command : 'sandboxed';
+    const limitedRoot = fsMode === 'workspace-write' && !pathInWritableRoots(sandboxRoot, writableRoots);
+    const command = limitedRoot || (parent && parent.execution.command !== 'sandboxed') ? 'denied'
+        : PRESET_COMMAND_EXECUTIONS.includes(execDecl.command) ? execDecl.command : 'sandboxed';
     const delegationSource = preset.delegation && typeof preset.delegation === 'object' ? preset.delegation : {};
     const globalMax = Math.max(0, Math.round(Number(opt.globalMaxDepth)) || 0);
     const presetMax = Math.max(0, Math.round(Number(delegationSource.maxDepth)) || 0);
@@ -256,7 +287,9 @@ export function composeAgentCapabilities(options: { preset: Record<string, any>;
         // pluginTools 是「这类来源要不要」的独立维度：插件工具名在运行期动态注册，
         // 不能写进 allow（preset 的 tools 会走「未知工具」派单校验，动态名必然不在 known 里）；
         // 具体哪些工具仍由用户的工具级授权 + 档位在拼装时决定。
-        tools: {allow, deny: [], pluginTools: preset.pluginTools === true},
+        tools: {allow, deny: [], pluginTools: preset.pluginTools === true && (!parent || parent.tools.pluginTools === true),
+            ...(opt.pluginNames ? {pluginNames: opt.pluginNames.filter(name => !parent ||
+                (parent.tools.pluginNames?.includes(name) && !parent.tools.deny.includes(name)))} : {})},
         fs: {
             mode: fsMode,
             workspaceRoot: sandboxRoot,
@@ -296,7 +329,7 @@ export function subToolDenyText(toolName: string, caps: Record<string, any> | nu
     const detail = fs.mode === 'read-only'
         ? '本子代理为只读授权，未获得写工具与写边界。'
         : '本子代理可写范围（writableRoots）：' + (fs.writableRoots || []).join('、') + '；该工具不在授权工具面内。';
-    return '工具 ' + toolName + ' 超出子代理能力快照' + preset + '：工具面在派出时已固定，无法从会话内放宽。'
+    return '【tool:error】code=AGENT_TOOL_DENIED retryable=no\n工具 ' + toolName + ' 超出子代理能力快照' + preset + '：工具面在派出时已固定，无法从会话内放宽。'
         + detail
         + '不要重试或换写法，在最终结论中说明该限制即可，由主代理决定如何处理。';
 }
@@ -337,6 +370,7 @@ export function serializeCapabilities(caps: any) {
             allow: (Array.isArray(tools.allow) ? tools.allow : []).map(textOf).filter(Boolean),
             deny: (Array.isArray(tools.deny) ? tools.deny : []).map(textOf).filter(Boolean),
             pluginTools: tools.pluginTools === true,
+            ...(Array.isArray(tools.pluginNames) ? {pluginNames: tools.pluginNames.map(textOf).filter(Boolean)} : {}),
         },
         fs: {
             mode: fs.mode,
@@ -369,5 +403,5 @@ export function serializeCapabilities(caps: any) {
 export function parseCapabilities(raw: any) {
     const caps = serializeCapabilities(raw);
     if (!caps) return null;
-    return caps;
+    return deepFreezeCapabilities(caps);
 }
