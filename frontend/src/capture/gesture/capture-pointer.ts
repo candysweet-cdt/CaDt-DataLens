@@ -68,8 +68,8 @@ export function pressAt(st: CaptureState, p: Point, ctx: PressContext): PressRes
 		if (st.tool === 'eraser') return same(beginErase(st, p, scale));
 		return same(beginDraw(st, p, scale));
 	}
-	// 选区之外（有选区时在选区外另起一个）或还没有选区：开始拖选。两种情况都记下识别到的窗口——
-	// 松手只是点击就选中它；已有选区时那是「换一个窗口」（持有权不变，不用再认领）。
+	// 选区之外（有选区时在选区外另起一个）或还没有选区：开始拖选。没有选区时记下识别到的窗口——松手只是
+	// 点击就选中它；已有选区时松手只是点击 = 清掉它（见 endSelection），那时不做识别，持有权也不变、不用再认领。
 	if (st.phase === 'idle') return same(beginSelection(st, p, ctx.hovered), {claims: true});
 	if (st.phase === 'selected') return same(beginSelection(st, p, ctx.hovered), {claims: !sel});
 	return same(st);

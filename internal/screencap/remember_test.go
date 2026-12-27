@@ -16,6 +16,7 @@ func nameOf(ctx context.Context) string {
 // 闭环：报上来的选区按调用方遮罩窗记到它那块屏；下一轮只有那块屏的帧带 restore。
 func TestRememberSelectionRoundTrip(t *testing.T) {
 	env := newEnv(t)
+	env.settings.RememberSelection = true // 缺省关（2026-12-27 起）：这里测的是开着时的闭环
 	res, err := env.engine.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +57,7 @@ func TestRememberSelectionRoundTrip(t *testing.T) {
 // 不是遮罩窗的调用方、没有面积的选区、大得离谱的选区：报错，不写配置。开关关着、宿主没给存储：静默。
 func TestRememberSelectionGuards(t *testing.T) {
 	env := newEnv(t)
+	env.settings.RememberSelection = true
 	res, err := env.engine.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +71,9 @@ func TestRememberSelectionGuards(t *testing.T) {
 		{"没有面积", [4]int{1, 1, 0, 20}},
 		{"太窄", [4]int{1, 1, 4, 20}},
 		{"大得离谱", [4]int{1, 1, maxPixels + 1, 20}},
+		// config.json 可以手改：坐标离谱的（远大于任何显示器）也挡在写盘之前。
+		{"坐标离谱", [4]int{1 << 62, 1, 20, 20}},
+		{"负得离谱", [4]int{-(1 << 62), 1, 20, 20}},
 	} {
 		if err := env.service.ScreenCaptureRememberSelection(withName("capture"), tc.rect[0], tc.rect[1], tc.rect[2], tc.rect[3]); err == nil {
 			t.Errorf("%s 的选区应报错", tc.name)

@@ -1,7 +1,8 @@
 // bridge-capture-image-view.ts：内容区「截图」标签页——截图在应用内打开（缩放 / 拖动 / 取色 / 尺寸）。
 //
-// 每张图一个标签页（marker = token）。图来自 Go 的内存仓（与帧同一条 /__capture/ 路由，不落盘）：
-// 视图里的 <img> 按事件带来的 URL 异步取图，标签页关闭时告诉 Go 释放——所以接收端不能提前释放。
+// 每张图一个标签页（marker = token）。图是接收端（shell/windows/capture-share.ts）从 Go 的内存仓取出来后
+// 交给标签页的、页面自己的副本（blob: 地址）：Go 那边取完就释放，标签页开多久都不受影响；标签页关闭时
+// 撤销这个地址。纯逻辑（几何 / 指针手势 / 延迟复制）在 capture-image-model.ts，这里只有事件换算与重画。
 // 对齐桌面控制 / 3D 预览的先例：本模块只负责「建标签页 + 画视图 + 关标签时卸载」，创建点与视图
 // 工厂在一起，editor-groups 经 deps 调用（bridge/ 与 editor/ 互不 import）。
 import {createVirtualTabDoc} from './virtual-tab-doc.ts';
@@ -9,13 +10,17 @@ import {createIconButton} from '../../core/ui/public.ts';
 import {el} from '../../core/dom.ts';
 import {copyTextToClipboard} from '../../core/clipboard.ts';
 import {formatColorHex, formatColorRgb} from '../../core/humanize.ts';
+import {
+    clampScale, createDelayedCopy, createPointerGesture, fitTransform, infoText, isActualSize, pixelAt,
+    placeReadout, wheelZoomFactor, zoomAt, type ViewState,
+} from './capture-image-model.ts';
 import './bridge-capture-image.css';
 
-/** 交给标签页的一张截图（shell/capture-share.ts 解析后的形状）。 */
+/** 交给标签页的一张截图：token 是它在内存仓里的身份（去重用），src 是页面自己的 blob: 地址。 */
 export interface CaptureImageSpec {
     token: string;
     name: string;
-    url: string;
+    src: string;
     width: number;
     height: number;
 }
@@ -33,14 +38,10 @@ export type BridgeCaptureImageViewDeps = {
     activateDoc: (doc: any) => void;
     addDocToFocusedGroup: (doc: any) => void;
     els: {tabsHost: HTMLElement};
-    backend?: {ScreenCaptureReleaseImage: (token: string) => Promise<void>} | null;
 };
 
-/** 缩放范围：一成到 32 倍（够看清单个像素）。 */
-const SCALE_MIN = 0.05;
-const SCALE_MAX = 32;
-/** 拖动超过这么多 CSS 像素才算拖（不算点击取色）。 */
-const CLICK_SLOP = 4;
+/** 图读不出来时工具条右侧的说明（之后缩放也不把它换回尺寸读数）。 */
+const FAILED_TEXT = '这张截图读不出来（数据已失效）';
 
 export function createBridgeCaptureImageView(deps: BridgeCaptureImageViewDeps) {
     function openCaptureImageTab(image: CaptureImageSpec): CaptureImageDoc | null {
@@ -75,7 +76,7 @@ export function createBridgeCaptureImageView(deps: BridgeCaptureImageViewDeps) {
             return;
         }
         // 卸载契约：closeDocNow 只调 doc.tabUnmount 这一条；调完清空，避免重复释放。
-        const unmount = mountCaptureImageView(pane, spec, deps.backend);
+        const unmount = mountCaptureImageView(pane, spec);
         doc.tabUnmount = () => {
             unmount();
             doc.tabUnmount = null;
@@ -89,7 +90,7 @@ export function createBridgeCaptureImageView(deps: BridgeCaptureImageViewDeps) {
  * 画视图：工具条（适应窗口 / 实际大小 / 缩放）+ 画面 + 取色读数。指针停在图上报色值，点一下把 HEX
  * 复制走；滚轮以指针为锚缩放，按住拖动平移，双击在「适应窗口」与「实际大小」之间切换。
  */
-function mountCaptureImageView(pane: HTMLElement, spec: CaptureImageSpec, backend: BridgeCaptureImageViewDeps['backend']): () => void {
+function mountCaptureImageView(pane: HTMLElement, spec: CaptureImageSpec): () => void {
     const bar = el('div', 'capture-image-bar');
     const stage = el('div', 'capture-image-stage');
     const image = document.createElement('img');
@@ -111,56 +112,46 @@ function mountCaptureImageView(pane: HTMLElement, spec: CaptureImageSpec, backen
     picker.height = 1;
     const pickerCtx = picker.getContext('2d');
 
-    let scale = 1, tx = 0, ty = 0, fit = true;
+    let view: ViewState = {scale: 1, tx: 0, ty: 0, fit: true, failed: false};
+    /** 指针当前位置的色值（HEX）；不在图上 / 读不到就是空串——点击时只有它非空才复制。 */
     let hex = '';
     const ac = new AbortController();
     const listen = (target: EventTarget, type: string, handler: EventListener, options?: AddEventListenerOptions): void => {
         target.addEventListener(type, handler, {signal: ac.signal, ...options});
     };
 
-    function infoText(): string {
-        return spec.width + ' × ' + spec.height + '   ' + Math.round(scale * 100) + '%';
+    function apply(): void {
+        image.style.transform = 'translate(' + view.tx + 'px, ' + view.ty + 'px) scale(' + view.scale + ')';
+        image.classList.toggle('is-zoomed', view.scale >= 1);
+        info.textContent = view.failed ? FAILED_TEXT : infoText(view, spec.width, spec.height);
+        fitButton.classList.toggle('is-active', view.fit);
+        actualButton.classList.toggle('is-active', isActualSize(view));
     }
 
-    function apply(): void {
-        image.style.transform = 'translate(' + tx + 'px, ' + ty + 'px) scale(' + scale + ')';
-        image.classList.toggle('is-zoomed', scale >= 1);
-        info.textContent = infoText();
-        fitButton.classList.toggle('is-active', fit);
-        actualButton.classList.toggle('is-active', Math.abs(scale - 1) < 0.005);
+    function update(next: Partial<ViewState>): void {
+        view = {...view, ...next};
+        apply();
     }
 
     function fitToStage(): void {
-        const w = image.naturalWidth || spec.width, h = image.naturalHeight || spec.height;
-        const box = stage.getBoundingClientRect();
-        if (!(w > 0 && h > 0) || !(box.width > 0 && box.height > 0)) return;
-        fit = true;
-        scale = Math.min(1, box.width / w, box.height / h);
-        tx = (box.width - w * scale) / 2;
-        ty = (box.height - h * scale) / 2;
-        apply();
+        const fitted = fitTransform(image.naturalWidth || spec.width, image.naturalHeight || spec.height,
+            stage.clientWidth, stage.clientHeight);
+        if (fitted) update({scale: fitted.scale, tx: fitted.tx, ty: fitted.ty, fit: true});
     }
 
-    /** 以舞台上的 (mx, my) 为锚缩放到 next。 */
-    function zoomAt(next: number, mx: number, my: number): void {
-        const clamped = Math.min(SCALE_MAX, Math.max(SCALE_MIN, next));
-        const k = clamped / scale;
-        fit = false;
-        tx = mx - (mx - tx) * k;
-        ty = my - (my - ty) * k;
-        scale = clamped;
-        apply();
+    /** 以舞台上的 (mx, my) 为锚缩放到 next；从此脱离「适应窗口」。 */
+    function zoomTo(next: number, mx: number, my: number): void {
+        update({...zoomAt(view, next, mx, my), fit: false});
     }
 
     function zoomBy(factor: number): void {
-        const box = stage.getBoundingClientRect();
-        zoomAt(scale * factor, box.width / 2, box.height / 2);
+        zoomTo(view.scale * factor, stage.clientWidth / 2, stage.clientHeight / 2);
     }
 
     const fitButton = createIconButton({icon: 'maximize', accessibleName: '适应窗口', tip: '适应窗口', appearance: 'plain', iconSize: 16,
         className: 'capture-image-btn', onClick: fitToStage});
     const actualButton = createIconButton({icon: 'size-actual', accessibleName: '实际大小', tip: '实际大小（1:1）', appearance: 'plain', iconSize: 16,
-        className: 'capture-image-btn', onClick: () => zoomAt(1, stage.clientWidth / 2, stage.clientHeight / 2)});
+        className: 'capture-image-btn', onClick: () => zoomTo(1, stage.clientWidth / 2, stage.clientHeight / 2)});
     bar.append(
         fitButton,
         actualButton,
@@ -169,15 +160,15 @@ function mountCaptureImageView(pane: HTMLElement, spec: CaptureImageSpec, backen
         info,
     );
 
-    /** 把舞台坐标换算成图上的像素下标；落在图外返回 null。 */
-    function pixelAt(mx: number, my: number): {x: number; y: number} | null {
-        const px = Math.floor((mx - tx) / scale), py = Math.floor((my - ty) / scale);
-        if (px < 0 || py < 0 || px >= image.naturalWidth || py >= image.naturalHeight) return null;
-        return {x: px, y: py};
+    /** 取指针所在的舞台坐标；event 坐标相对视口，舞台可能被滚动或嵌在别处，所以每次都减去舞台的位置。 */
+    function stagePoint(event: MouseEvent): {mx: number; my: number} {
+        const box = stage.getBoundingClientRect();
+        return {mx: event.clientX - box.left, my: event.clientY - box.top};
     }
 
+    /** 在舞台坐标 (mx, my) 处取色并摆读数；落在图外或读不到就收起读数、清掉色值。 */
     function sample(mx: number, my: number): void {
-        const at = pixelAt(mx, my);
+        const at = pixelAt(view, mx, my, image.naturalWidth, image.naturalHeight);
         let color: {r: number; g: number; b: number} | null = null;
         if (at && pickerCtx) {
             try {
@@ -190,81 +181,94 @@ function mountCaptureImageView(pane: HTMLElement, spec: CaptureImageSpec, backen
                 color = null;
             }
         }
-        readout.hidden = !color;
-        if (!color) return;
+        if (!color) {
+            hex = '';
+            readout.hidden = true;
+            return;
+        }
         hex = formatColorHex(color.r, color.g, color.b);
         swatch.style.background = hex;
         colorText.textContent = hex + '  ' + formatColorRgb(color.r, color.g, color.b);
-        readout.style.transform = 'translate(' + Math.min(mx + 14, stage.clientWidth - 150) + 'px, ' + Math.max(4, my - 30) + 'px)';
+        readout.hidden = false;
+        const at2 = placeReadout(mx, my, stage.clientWidth, stage.clientHeight, readout.offsetWidth, readout.offsetHeight);
+        readout.style.transform = 'translate(' + at2.x + 'px, ' + at2.y + 'px)';
     }
+
+    // 单击的复制延迟到双击判定窗之后再做；双击（切换缩放）会把它撤掉。
+    const copy = createDelayedCopy((value: string) => {
+        copyTextToClipboard(value)
+            .then((ok: boolean) => {
+                colorText.textContent = ok ? '已复制 ' + value : '复制失败';
+            })
+            .catch((err: unknown) => console.warn('复制色值失败', err));
+    });
+    const gesture = createPointerGesture();
 
     listen(image, 'load', () => fitToStage());
     listen(image, 'error', () => {
         stage.classList.add('is-missing');
-        info.textContent = '截图已不在内存里（标签页开得太久，或应用重启过）';
+        update({failed: true});
     });
     listen(stage, 'wheel', (e) => {
         const event = e as WheelEvent;
         event.preventDefault();
-        const box = stage.getBoundingClientRect();
-        zoomAt(scale * (event.deltaY < 0 ? 1.1 : 1 / 1.1), event.clientX - box.left, event.clientY - box.top);
+        const next = clampScale(view.scale * wheelZoomFactor(event.deltaY, event.deltaMode));
+        // 钳在边界上时这一下没有变化：什么都不动，别把「适应窗口」白白切出去。
+        if (next === view.scale) return;
+        const {mx, my} = stagePoint(event);
+        zoomTo(next, mx, my);
     }, {passive: false});
     listen(stage, 'dblclick', (e) => {
-        const event = e as MouseEvent;
-        if (fit) {
-            const box = stage.getBoundingClientRect();
-            zoomAt(1, event.clientX - box.left, event.clientY - box.top);
-        } else fitToStage();
+        // 双击的前两下各是一次「点击」：撤掉它们排下的复制，这一下只切换缩放。
+        copy.cancel();
+        const {mx, my} = stagePoint(e as MouseEvent);
+        if (view.fit) zoomTo(1, mx, my);
+        else fitToStage();
     });
 
-    let drag: {id: number; x: number; y: number; tx: number; ty: number; moved: boolean} | null = null;
     listen(stage, 'pointerdown', (e) => {
         const event = e as PointerEvent;
         if (event.button !== 0) return;
-        drag = {id: event.pointerId, x: event.clientX, y: event.clientY, tx, ty, moved: false};
-        stage.setPointerCapture(event.pointerId);
+        gesture.down(event.pointerId, event.clientX, event.clientY, view.tx, view.ty);
+        try {
+            stage.setPointerCapture(event.pointerId);
+        } catch (err) {
+            // 忽略原因：这根指针已经不在了才捕获不到；手势会在下一个事件里自行作废
+        }
     });
     listen(stage, 'pointermove', (e) => {
         const event = e as PointerEvent;
-        const box = stage.getBoundingClientRect();
-        const mx = event.clientX - box.left, my = event.clientY - box.top;
-        if (drag && drag.id === event.pointerId) {
-            const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
-            if (Math.hypot(dx, dy) > CLICK_SLOP) drag.moved = true;
-            if (drag.moved) {
-                fit = false;
-                tx = drag.tx + dx;
-                ty = drag.ty + dy;
-                apply();
-            }
-        }
+        const p = gesture.move(event.pointerId, event.clientX, event.clientY, event.buttons);
+        if (p) update({tx: p.tx, ty: p.ty, fit: false});
+        const {mx, my} = stagePoint(event);
         sample(mx, my);
     });
     listen(stage, 'pointerup', (e) => {
         const event = e as PointerEvent;
-        const wasClick = !!drag && !drag.moved;
-        drag = null;
-        if (!wasClick || !hex) return;
-        copyTextToClipboard(hex)
-            .then(() => {
-                colorText.textContent = '已复制 ' + hex;
-            })
-            .catch((err: unknown) => console.warn('复制色值失败', err));
+        if (gesture.up(event.pointerId) !== 'click') return;
+        // 只按松开那一刻的位置算：点在图外（棋盘底上）就什么都不复制，不会把上一次的色值带出去。
+        const {mx, my} = stagePoint(event);
+        sample(mx, my);
+        if (hex) copy.request(hex);
     });
+    // 手势被系统打断（弹窗抢走指针、触控被识别成滚动手势、捕获丢失）：作废，之后的移动不再跟着平移。
+    listen(stage, 'pointercancel', () => gesture.cancel());
+    listen(stage, 'lostpointercapture', () => gesture.cancel());
     listen(stage, 'pointerleave', () => {
-        if (!drag) readout.hidden = true;
+        if (!gesture.dragging()) readout.hidden = true;
     });
     // 窗口大小变了：处于「适应窗口」就重新适应，否则不动。
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { if (fit) fitToStage(); }) : null;
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { if (view.fit) fitToStage(); }) : null;
     observer?.observe(stage);
 
-    image.src = spec.url;
+    image.src = spec.src;
     apply();
 
     return () => {
         ac.abort();
         observer?.disconnect();
-        // 标签页关了：让 Go 把这张图从内存仓放掉（取不到就只是没有这张图，不影响别的）。
-        backend?.ScreenCaptureReleaseImage(spec.token).catch((err: unknown) => console.warn('释放截图失败', err));
+        copy.dispose();
+        // 标签页关了：撤销这张图自己的地址，页面放掉这份字节。
+        URL.revokeObjectURL(spec.src);
     };
 }

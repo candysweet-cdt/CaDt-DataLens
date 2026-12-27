@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"datalens/internal/keyaccel"
@@ -23,8 +24,12 @@ type Settings struct {
 	CopyOnSave bool
 	// IncludeCursor 为真时抓帧把鼠标指针画进画面（做教程用）。
 	IncludeCursor bool
-	// RememberSelection 为真时，新一轮截图里页面恢复上次的选区（反复截同一块时省事）。
+	// RememberSelection 为真时，新一轮截图里页面恢复上次的选区（反复截同一块时省事）。缺省关：
+	// 一进截图就带着上次的框，在它里面按下拖动成了「移动旧选区」，想换一块得先绕开它（2026-12-27 实机反馈）。
 	RememberSelection bool
+	// OCRChoice 是截图「文字识别」用 ocr 能力槽里的哪个后端（槽内的后端名）；空 = 槽里的第一个。
+	// 槽里配了哪几家归外部工具管（tools.json），这里只记「选了哪一家」。
+	OCRChoice string
 	// LastSelection 是上一次截走的选区（哪块屏 + 该屏本地的物理像素）；nil = 还没截过。
 	LastSelection *CaptureSelection
 }
@@ -40,7 +45,7 @@ type CaptureSelection struct {
 
 // DefaultSettings 是没有配置时的取值。
 func DefaultSettings() Settings {
-	return Settings{Enabled: true, Hotkey: DefaultHotkey, RememberSelection: true}
+	return Settings{Enabled: true, Hotkey: DefaultHotkey}
 }
 
 // NormalizeSettings 归一设置：热键不合法、或与本应用其它全局热键撞车时回落默认值。
@@ -52,6 +57,7 @@ func NormalizeSettings(s Settings, reserved ...string) Settings {
 	out.CopyOnSave = s.CopyOnSave
 	out.IncludeCursor = s.IncludeCursor
 	out.RememberSelection = s.RememberSelection
+	out.OCRChoice = normalizeOCRChoice(s.OCRChoice)
 	out.LastSelection = NormalizeSelection(s.LastSelection)
 	if hotkey := NormalizeHotkey(s.Hotkey); hotkey != "" {
 		clash := false
@@ -71,10 +77,24 @@ type SaveOptions struct {
 	CopyOnSave        bool
 	IncludeCursor     bool
 	RememberSelection bool
+	OCRChoice         string
 }
 
 // saveDirMax 是保存目录的长度上限（字节）：正常路径远短于此，超长的只可能是粘贴错了东西。
 const saveDirMax = 1024
+
+// ocrChoiceMax 是「文字识别用哪家」后端名的长度上限（字节）：槽里的后端名是短标识（backend-1 这类，
+// 或用户在高级设置里起的名字），远短于此。
+const ocrChoiceMax = 128
+
+// normalizeOCRChoice 归一后端名：去掉首尾空白；超长或带控制字符的当没选（config.json 可以手改）。
+func normalizeOCRChoice(choice string) string {
+	choice = strings.TrimSpace(choice)
+	if len(choice) > ocrChoiceMax || strings.ContainsFunc(choice, unicode.IsControl) {
+		return ""
+	}
+	return choice
+}
 
 // ErrSaveDirRelative 保存目录不是绝对路径。
 var ErrSaveDirRelative = errors.New("保存目录必须是绝对路径")
@@ -95,7 +115,7 @@ func (e *Engine) SaveOptions(opts SaveOptions) (*CaptureSettingsView, error) {
 	if err := e.deps.SaveSettings(clean); err != nil {
 		return nil, err
 	}
-	e.logf("info", "截图设置已保存（保存时复制=%v，指针入图=%v，记住选区=%v）", clean.CopyOnSave, clean.IncludeCursor, clean.RememberSelection)
+	e.logf("info", "截图设置已保存（保存时复制=%v，指针入图=%v，记住选区=%v，文字识别后端=%q）", clean.CopyOnSave, clean.IncludeCursor, clean.RememberSelection, clean.OCRChoice)
 	return e.settingsView(), nil
 }
 
@@ -104,6 +124,11 @@ func (e *Engine) SaveOptions(opts SaveOptions) (*CaptureSettingsView, error) {
 func ValidateSaveOptions(opts SaveOptions) (SaveOptions, error) {
 	out := opts
 	out.SaveDir = strings.TrimSpace(opts.SaveDir)
+	choice, err := ValidateOCRChoice(opts.OCRChoice)
+	if err != nil {
+		return out, err
+	}
+	out.OCRChoice = choice
 	if out.SaveDir == "" {
 		return out, nil
 	}
@@ -114,6 +139,18 @@ func ValidateSaveOptions(opts SaveOptions) (SaveOptions, error) {
 		return out, ErrSaveDirRelative
 	}
 	return out, nil
+}
+
+// ValidateOCRChoice 校验设置页下拉选上来的后端名：留空 = 用槽里的第一个；非空时得像个名字。
+// 不检查它是否还在槽里——外部工具那边删了这家时，调用按「没选」落到槽里的第一个，设置页下拉也会回显到第一个。
+func ValidateOCRChoice(choice string) (string, error) {
+	if strings.ContainsFunc(choice, unicode.IsControl) {
+		return "", errors.New("文字识别的后端名不是合法的名字")
+	}
+	if len(strings.TrimSpace(choice)) > ocrChoiceMax {
+		return "", errors.New("文字识别的后端名过长")
+	}
+	return strings.TrimSpace(choice), nil
 }
 
 // minRestore 是选区被记住 / 恢复的最小边长（物理像素）：分辨率变小后钳到屏内只剩一条边的不算选区。

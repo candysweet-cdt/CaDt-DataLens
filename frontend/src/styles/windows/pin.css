@@ -51,5 +51,32 @@ body.pin-only #view-start { display: none; }
     .pin-bar { transition: none; }
 }
 
+/* 结果提示（复制 / 保存 / 缩放）：贴在贴图底边内侧居中，不接指针，停一会儿自己消失。 */
+.pin-status {
+    --wails-draggable: no-drag;
+    position: absolute;
+    left: 50%;
+    bottom: 10px;
+    transform: translateX(-50%);
+    max-width: calc(100% - 12px);
+    padding: 3px var(--sp-2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: color-mix(in srgb, var(--panel) 92%, transparent);
+    box-shadow: var(--elev-2);
+    color: var(--text);
+    font-size: var(--fs-12);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-1) var(--ease-out);
+}
+.pin-status.is-on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+    .pin-status { transition: none; }
+}
+
 .capture-pin-menu { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2); }
 .capture-pin-menu .dlg-btn { justify-content: flex-start; }

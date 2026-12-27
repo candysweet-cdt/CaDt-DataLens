@@ -147,12 +147,18 @@ test('全局只允许一个选区（先起手屏锁定）：起手认领、清�
     // 认领失败（别的屏已起手）→ applyOwner 丢弃本地抢先画出的选区并转被动；不是持有者时不抢占。
     assert.match(overlay, /function applyOwner\(owner: string\): void \{/);
     assert.match(overlay, /if \(state\.selection\) dropLocalSelection\(\);/);
-    // 选区清回无选区（取消 / 撤销到底）时让出持有权。
+    // 持有权跟着选区走：选区清回无选区（取消 / 撤销到底）时让出；有选区却不是持有者（撤销到底让出去之后又重做回来）时重新认领。
     assert.match(overlay, /function syncOwnership\(\): void \{/);
-    assert.match(overlay, /if \(disposed \|\| !sessionId \|\| claimPending \|\| !ownsSelection \|\| state\.selection\) return;/);
+    assert.match(overlay, /if \(state\.selection\) \{\n\s+\/\/[^\n]*\n\s+if \(ownsSelection \|\| lockedByOther \|\| claimFailed\) return;\n\s+claimSelection\(\);\n\s+return;\n\s+\}\n\s+if \(!ownsSelection\) return;/);
     assert.match(overlay, /backend\.ScreenCaptureRelease\(\)/);
-    // 隐藏 / 恢复走 loadFrame / resetPage：新一轮重置持有态、按 sessionId 过滤旧广播。
-    assert.match(overlay, /sessionId = payload\.sessionId;\n\s+lockedByOther = false;\n\s+ownsSelection = false;/);
+    // 迟启动的遮罩页没听过之前的持有者广播：引擎在它回报 booted 时把当前持有者再广播一遍，页面记下最近一次广播、
+    // 帧到了按它恢复被动态（行为见 capture-overlay.test.ts 与 screencap 的 TestLateBootedOverlayHearsCurrentOwner）。
+    const engineSrc = read('internal/screencap/screencap.go');
+    assert.match(engineSrc, /e\.Pump\(\)\n\s+if booted \{\n\s+e\.announceOwner\(\)\n\s+\}/);
+    assert.match(engineSrc, /func \(e \*Engine\) announceOwner\(\) \{[\s\S]{0,300}e\.deps\.EmitOwner\(info\)/);
+    assert.match(overlay, /lastOwner = \{sessionId: parsed\.sessionId, owner: parsed\.owner\};\n\s+if \(!sessionId \|\| parsed\.sessionId !== sessionId\) return;/);
+    // 隐藏 / 恢复走 loadFrame / resetPage：新一轮重置持有态；这一轮的持有者广播比帧先到时按它恢复被动态，按 sessionId 过滤旧广播。
+    assert.match(overlay, /sessionId = payload\.sessionId;\n\s+\/\/[^\n]*\n\s+const ownerNow = lastOwner && lastOwner\.sessionId === sessionId \? lastOwner\.owner : '';\n\s+lockedByOther = !!ownerNow && ownerNow !== myName;\n\s+ownsSelection = false;/);
     assert.match(overlay, /sessionId = '';\n\s+lockedByOther = false;/);
     // 被动屏：指针 / 键盘 / 右键全不响应，压暗整屏、不亮悬停框与放大镜。
     for (const fn of ['onSecondary', 'onPointerDown', 'onPointerMove', 'onPointerUp', 'onKeyDown']) {
@@ -194,6 +200,10 @@ test('绑定税三处一致：绑定基线 ↔ dev mock ↔ 生成的类型声�
     assert.match(types, /ScreenCaptureOpenInApp\(dataURL: string\): Promise<void>;/);
     assert.match(types, /ScreenCaptureReleaseImage\(token: string\): Promise<void>;/);
     assert.match(types, /export interface CaptureSettingsView \{[^}]*ocrBackend: string;/, '设置视图带 OCR 后端名：工具条据此决定出不出「文字识别」');
+    // 文字识别用哪家是设置页的下拉（2026-12-27）：选项是外部工具页给 OCR 配好的后端，选中的记槽内的后端名。
+    assert.match(types, /export interface OCRBackend \{\n\s+name: string;\n\s+label: string;\n\}/);
+    assert.match(types, /export interface CaptureSettingsView \{[^}]*ocrChoice: string;\n\s+ocrBackends: OCRBackend\[\];/);
+    assert.match(types, /SaveScreenCaptureSettings\(saveDir: string, copyOnSave: boolean, includeCursor: boolean, rememberSelection: boolean, ocrChoice: string\): Promise<CaptureSettingsView \| null>;/);
     assert.match(types, /export interface CaptureRegion \{/);
     assert.match(types, /export interface CaptureFinishResult \{/);
 });
@@ -252,9 +262,13 @@ test('与 Go 的握手顺序：先订阅再报 booted 换窗口名；帧解码�
     // 贴图页：图 decode 之后才报就绪，宿主据此显示窗口。
     const pin = read(PIN);
     assert.ok(pin.indexOf('ScreenCapturePinReady()') > pin.indexOf('await image.decode()'), '贴图页必须先把图 decode 再报就绪');
-    // 缩放只有一个出口：滚轮、操作条的放大 / 缩小、还原实际大小都走 zoom()。
-    assert.match(pin, /function zoom\(factor: number\): void \{\n\s+void deps\.backend\.ScreenCapturePinZoom\(factor\)\.catch\(warn\('贴图缩放失败'\)\);\n\s+\}/);
-    assert.match(pin, /else zoom\(zoomFactor\(event\.deltaY\)\);/);
+    // 缩放只有一个出口：滚轮、操作条的放大 / 缩小、还原实际大小都走 zoomBy()——首个请求立刻发、之后的合并，
+    // 同一时刻最多一次在途；倍率按滚动量连续算（行为见 capture-pages.test.ts）。
+    assert.match(pin, /function zoomBy\(factor: number\): void \{[\s\S]{0,260}zoomLog \+= Math\.log\(factor\);\n\s+pumpZoom\(\);/);
+    assert.match(pin, /void Promise\.resolve\(\)\n\s+\.then\(\(\) => deps\.backend\.ScreenCapturePinZoom\(factor\)\)/, '缩放只走这一个绑定');
+    assert.match(pin, /barButton\('minus', '缩小', \(\) => zoomBy\(1 \/ PIN_ZOOM_STEP\)\)/);
+    assert.match(pin, /barButton\('plus', '放大', \(\) => zoomBy\(PIN_ZOOM_STEP\)\)/);
+    assert.match(pin, /else zoomBy\(zoomFactor\(event\.deltaY, event\.deltaMode\)\);/);
 });
 
 test('色值格式化唯一实现在 core/humanize：取色器转调，截图放大镜直接用', () => {
@@ -292,6 +306,16 @@ test('Go 侧窗口形态：截图遮罩与贴图登记为 capture / pin，不自
     assert.match(read('app_window.go'), /st\.SettingsHidden\(\) \|\| isDesktopOverlay\(st\) \{\n\t\t\tcontinue/);
     assert.match(read('app_window.go'), /st\.SettingsHidden\(\) \|\| isDesktopOverlay\(st\) \{\n\t\treturn false, nil/);
     assert.match(read('window_geometry.go'), /if isDesktopOverlay\(st\) \{\n\t\t\tcontinue/);
+});
+
+test('保活遮罩投帧前恢复控制器，不提前显示外窗', () => {
+    const aux = read('window_aux.go');
+    const sync = aux.slice(aux.indexOf('func (a *App) syncCaptureWindows('), aux.indexOf('func (a *App) captureOverlaysReady('));
+    const resume = sync.indexOf('resumeCachedWindowPaint(st.Window())');
+    const create = sync.indexOf('for _, m := range res.Create');
+    assert.ok(sync.indexOf('a.destroyCaptureWindow(name)') >= 0 && sync.indexOf('a.destroyCaptureWindow(name)') < resume);
+    assert.ok(resume < create && create < sync.indexOf('a.screenCap.Pump()'));
+    assert.doesNotMatch(sync, /\.Show\(|showCaptureOverlay\(|activateWindow\(/);
 });
 
 test('全屏先黑：截图类窗口用透明背景，页面底色透明，首帧之前什么都不画', () => {
@@ -369,14 +393,19 @@ test('文字识别：入口只在配置了 OCR 外部工具时出现；点一下
     assert.match(engine, /func \(s \*Service\) ScreenCaptureOCRText\(token string\) \(string, error\) \{/);
     assert.match(ocrGo, /go e\.runOCR\(context\.Background\(\), token, pngData\)\n\treturn nil/, '受理后立即返回，识别在后台');
     assert.match(ocrGo, /e\.deps\.OCRFailed\(err\)/, '失败通知宿主（遮罩已收起，页内提示没人看得见）');
-    // 图落临时文件交给后端（OCR 契约的入参是本地路径），用完立刻删——截图里可能有隐私。
-    assert.match(aux, /os\.CreateTemp\("", "cadt-ocr-\*\.png"\)[\s\S]{0,200}defer os\.Remove\(path\)/);
-    assert.match(aux, /a\.capability\.Run\(ctx, "ocr", map\[string\]any\{"path": path, "purpose": "text_recognition"\}\)/);
-    // 直调器只认槽里配置的后端（tools.json 的 capabilities.ocr），不经 AI 会话与审批卡。
+    // 图落临时文件交给后端（OCR 契约的入参是本地路径），用完立刻删——截图里可能有隐私；
+    // 进程异常退出留下的残片在下次启动时清扫。
+    assert.match(aux, /ocrTempPattern = "cadt-ocr-\*\.png"/);
+    assert.match(aux, /os\.CreateTemp\("", ocrTempPattern\)[\s\S]{0,200}defer os\.Remove\(path\)/);
+    assert.match(aux, /func cleanupOCRTempStale\(\) \{\n\s+matches, err := filepath\.Glob\(filepath\.Join\(os\.TempDir\(\), ocrTempPattern\)\)/);
+    assert.match(read('app_core.go'), /go cleanupOCRTempStale\(\)/, '启动时清扫上次异常退出留下的识别截图');
+    assert.match(aux, /a\.capability\.RunBackend\(ctx, "ocr", prefer, map\[string\]any\{"path": path, "purpose": "text_recognition"\}\)/);
+    // 直调器只认槽里配置的后端（tools.json 的 capabilities.ocr），不经 AI 会话与审批卡；设置里选了哪家就把那家排到最前。
     assert.match(runner, /cfg\.BackendsOf\(capability\)/);
+    assert.match(runner, /backends := preferFirst\(slot\.Backends, strings\.TrimSpace\(prefer\)\)/, '指名的后端排到最前，其余保持原顺序');
     assert.match(runner, /if !slot\.AutoFallback \{\n\t\t\tbreak\n\t\t\}/, '单选模式只用第一个后端；回退模式才沿列表往后切');
     assert.match(read('app_core.go'), /a\.capability = capability\.New\(capability\.Deps\{/);
-    assert.match(read('app_core.go'), /OCR:\s+a\.captureOCR,\n\s+OCRLabel:\s+a\.captureOCRLabel,\n\s+OCRReady:\s+a\.captureOCRReady,\n\s+OCRFailed:\s+a\.captureOCRFailed,/);
+    assert.match(read('app_core.go'), /OCR:\s+a\.captureOCR,\n\s+OCRInfo:\s+a\.captureOCRInfo,\n\s+OCRReady:\s+a\.captureOCRReady,\n\s+OCRFailed:\s+a\.captureOCRFailed,/);
     assert.match(aux, /result, err := a\.MCPCallTool\(publicName, string\(args\), timeoutMs\)/);
     // 结果窗：引擎存文本，宿主开窗，页面按 token 经绑定取。
     assert.match(aux, /a\.createWindow\(windowSpec\{Name: name, Mode: windowreg\.ModeOcr, OcrToken: token\}\)/);
@@ -399,15 +428,24 @@ test('指针事件挂在独立的面层上：工具条自己处理点击；手�
     }
     assert.doesNotMatch(overlay, /on\(root, 'pointer/, '根节点上不许挂指针监听');
     assert.match(overlay, /if \(gestureInProgress\(state\)\) capturePointer\(e\);/, '起了手势才抓指针捕获');
-    assert.match(overlay, /on\(surface, 'lostpointercapture', cancelGesture\)/, '指针捕获丢失要取消手势');
-    assert.match(overlay, /on\(surface, 'pointercancel', cancelGesture\)/, 'pointercancel 不能当成松手处理');
+    // 指针捕获丢失 / pointercancel 不能当成松手处理——但松手后自动释放捕获的那一次 lostpointercapture 除外
+    // （那一下松手可能正在等按下处的识别结果判定，见 onPointerUp）。
+    assert.match(overlay, /on\(surface, 'lostpointercapture', \(\) => \{\n\s+\/\/[^\n]*\n\s+\/\/[^\n]*\n\s+if \(releasePending\) return;\n\s+cancelGesture\(\);/);
+    assert.match(overlay, /on\(surface, 'pointercancel', \(\) => \{\n\s+releasePending = false;\n\s+cancelGesture\(\);/);
     assert.match(overlay, /if \(gestureInProgress\(state\) && e\.buttons === 0\) \{\n\t\t\tcancelGesture\(\)/, '没按键了还在拖：按取消处理');
-    // 单击选窗口：按下时的识别区域要在清掉之前交给状态机（此前先清后传，这条分支永远走不到）。
-    assert.match(overlay, /const hovered = hover;\n\t\thover = null;/);
+    // 单击选窗口：按下时的识别区域要在清掉之前交给状态机（此前先清后传，这条分支永远走不到）；过期的识别结果
+    // （刚从别的窗口移过来就点）不交给状态机，没有选区时这一下可能是「点一下选窗口」，立刻为按下处补发一次识别
+    // （有选区时在选区外按下只有「拖出新选区」与「点一下清掉它」两种结果，用不着识别，不白发 IPC）。
+    assert.match(overlay, /const inside = state\.phase === 'selected' && !!sel && pointInRect\(p, sel\);[\s\S]{0,800}let hovered = hover;\n\s+if \(hovered && !hoverFreshAt\(p\)\) hovered = null;\n\s+hover = null;\n\s+hoverAt = null;\n\s+cancelProbeTimer\(\);\n\s+if \(!hovered && state\.phase === 'idle'\) fireProbe\(p\);/);
+    // 松手时是个点击、而按下处的识别还没回来：最多等一小会儿再判定（lostpointercapture 的安全网不拦它）。
+    assert.match(overlay, /if \(state\.phase === 'dragging' && probeInFlight && !releaseResolvable\(p\)\) \{\n\s+const press = pressSeq;\n\s+releasePending = true;\n\s+void within\(CLICK_PROBE_WAIT_MS, probeInFlight\)/);
+    // 松手判定之后：这一下把选区清掉了（在它外面点一下）就为当前位置补一次识别——有选区时不识别，指针没动就
+    // 不会有悬停框；补上之后框出点到的那个窗口，接着再点一下就是选它。
+    assert.match(overlay, /if \(state\.phase === 'dragging' && hover && hoverFreshAt\(p\) && pointInRect\(p, hover\)\) state = \{\.\.\.state, pressHover: hover\};\n\s+const hadSelection = !!state\.prev\?\.selection;\n\s+state = releaseAt\(state, p\);[\s\S]{0,300}if \(hadSelection && !state\.selection && pointer\) fireProbe\(p\);\n\s+render\(\);/);
     // 遮罩页只做坐标换算：起哪种手势、拖动、松手的判定全在纯函数模块里（行为见 capture-pointer.test.ts）。
     assert.match(overlay, /import \{dragTo, nudgeSelectionBy, pressAt, releaseAt, undoFirstPress\} from '\.\/gesture\/capture-pointer\.ts';/);
     assert.match(overlay, /const pressed = pressAt\(state, p, \{scale, hovered\}\);\n\t\tif \(pressed\.claims\) claimSelection\(\);\n\t\tstate = pressed\.state;/, '按下时的识别区域要在清掉之后交给手势判定');
-    assert.match(overlay, /if \(probeable\(\)\) probe\(\);\n\t\telse \{\n\s+\/\/[^\n]*\n\s+if \(hover\) hover = null;\n\t\t\tstate = dragTo\(state, p, dpr\(\)\);/);
+    assert.match(overlay, /if \(probeable\(\)\) probe\(\);\n\s+else \{\n\s+\/\/[^\n]*\n\s+if \(hover && state\.phase !== 'dragging'\) \{\n\s+hover = null;\n\s+hoverAt = null;\n\s+\}\n\s+state = dragTo\(state, p, dpr\(\)\);/);
     assert.match(overlay, /state = releaseAt\(state, p\);/, '松手位置交给状态机判定「只是点击」');
     const pointer = read(POINTER);
     assert.match(pointer, /case 'dragging': return endSelection\(st, p\);/, '松手位置交给状态机判定「只是点击」');
@@ -431,7 +469,8 @@ test('选区与放大镜的像素对齐：框线用 outline 画（不占布局�
     // 放大镜按整体实测尺寸定位：只按画布算的话贴屏底时色值条被裁掉。
     assert.match(overlay, /magnifierAnchor\(toCss\(pointer, scale\), \{w: magEl\.offsetWidth, h: magEl\.offsetHeight\}, vw, vh\)/);
     // 标注画的是底图 + 标注：遮罩的暂存画布复用同一张（每次重绘都要用）；改已有文字时原文不画（由输入框显示）。
-    assert.match(overlay, /const editing = state\.phase === 'typing' \? state\.editText : null;\n\s+state\.shapes\.forEach\(\(s, index\) => \{\n\s+if \(index !== editing\) drawShape\(ctx, s, scale, scratch\);/);
+    // 画布上的内容没变（指针在选区上滑过）就整块跳过：按对象身份比，状态机是不可变的。
+    assert.match(overlay, /const editing = state\.phase === 'typing' \? state\.editText : null;\n\s+const draft = state\.draft && state\.draft\.type !== 'text' \? state\.draft : null;\n\s+const unchanged = !!painted &&[\s\S]{0,260}&& painted\.editing === editing;\n\s+if \(!unchanged\) \{\n\s+canvas\.width = sel\.w;[\s\S]{0,700}state\.shapes\.forEach\(\(s, index\) => \{\n\s+if \(index !== editing\) drawShape\(ctx, s, scale, scratch\);/);
 });
 
 test('宽高标签贴在选区右上角：不再放右下（那里被工具条压住）', () => {
@@ -492,10 +531,11 @@ test('选区里双击 = 复制：pointerdown 不带连击计数，双击靠「�
     // 手势被打断、右键插在中间、新一轮截图：连击作废。
     const cancelAt = overlay.indexOf('function cancelGesture(): void {');
     assert.match(overlay.slice(cancelAt, cancelAt + 400), /state = cancelOperation\(state\);[\s\S]*?lastPress = null;/);
-    assert.match(overlay, /if \(e\.button === 2\) \{\n\s+\/\/[^\n]*\n\s+lastPress = null;\n\s+onSecondary\(\);/);
-    assert.match(overlay, /toolbar\.hideFlyout\(\);\n\s+lastPress = null;\n\s+render\(\);/, '新一轮截图不接上一轮的点击');
-    // 兜底：自己量的间隔没认出来（系统双击速度调得慢），浏览器按系统设置判成双击时，选择工具下照样复制。
-    assert.match(overlay, /on\(surface, 'dblclick', \(e\) => \{[\s\S]{0,500}state\.tool !== 'move'\) return;\n\s+if \(state\.phase !== 'selected' \|\| !state\.selection \|\| !pointInRect\(p, state\.selection\)\) return;\n\s+lastPress = null;\n\s+void finish\('copy'\);/);
+    assert.match(overlay, /if \(e\.button === 2\) \{\n\s+\/\/[^\n]*\n\s+lastPress = null;\n\s+lastPressAny = null;\n\s+onSecondary\(\);/);
+    assert.match(overlay, /toolbar\.hideFlyout\(\);\n\s+lastPress = null;\n\s+lastPressAny = null;\n\s+render\(\);/, '新一轮截图不接上一轮的点击');
+    // 兜底：自己量的间隔没认出来（系统双击速度调得慢），浏览器按系统设置判成双击时，选择工具下照样复制——
+    // 但两下得落在同一块、双击之前就在那儿的选区里（在选区外双击别的窗口是在换选区，不是复制）。
+    assert.match(overlay, /on\(surface, 'dblclick', \(e\) => \{[\s\S]{0,500}state\.tool !== 'move'\) return;\n\s+if \(state\.phase !== 'selected' \|\| !state\.selection \|\| !pointInRect\(p, state\.selection\)\) return;\n\s+\/\/[^\n]*\n\s+\/\/[^\n]*\n\s+const first = prevPressAny;\n\s+if \(!first \|\| !first\.sel \|\| !first\.released \|\| !sameRect\(first\.sel, state\.selection\)\) return;\n\s+if \(!isDoublePress\(first, p, win\.performance\.now\(\), dpr\(\)\)\) return;\n\s+lastPress = null;\n\s+void finish\('copy'\);/);
     assert.match(read(TOOLBAR), /'复制 \(Enter \/ 选区内双击\)'/, '复制按钮的提示里写明双击');
 });
 
@@ -505,12 +545,19 @@ test('文字工具：起手那一下挡掉默认行为，输入框的焦点才�
     // 就被当成提交 → 空文字被丢弃，看起来就是「点了没反应」。
     assert.match(overlay, /if \(pressed\.startTextEdit\) e\.preventDefault\(\);\n\t\tif \(gestureInProgress\(state\)\) capturePointer\(e\);\n\t\trender\(\);\n\t\tif \(pressed\.startTextEdit\) beginTextEdit\(\);/);
     assert.match(overlay, /claim\(\);\n\s+win\.setTimeout\(claim, 0\);/, '这次事件派发完再补一次焦点');
-    assert.match(read(TOOLBAR), /actions\.setTool\(tool\);\n\s+\/\/[^\n]*\n\s+renderFlyout\(\);/, '点当前工具时状态机不变、宿主不重绘：二级菜单的展开 / 收起得由工具条自己落地');
+    // 点当前工具时状态机不变、宿主不重绘：二级菜单的展开 / 收起得由工具条自己落地；状态机没换成（手势进行中）时展开态不动。
+    assert.match(read(TOOLBAR), /const before = model \? model\.state\.tool : null;\n\s+actions\.setTool\(tool\);\n\s+\/\/[^\n]*\n\s+if \(model && before !== null && model\.state\.tool === before && before !== tool\) return;\n\s+flyoutShown = before === null \|\| before !== tool \|\| !flyoutShown;\n\s+\/\/[^\n]*\n\s+renderFlyout\(\);/);
     // 多行文字：输入框是 textarea（走表单控件工厂），回车换行、Ctrl + 回车提交、Esc 取消。
     assert.match(overlay, /const built = createTextarea\(\{\n\s+className: 'capture-text-input'/);
     assert.match(overlay, /if \(e\.key === 'Enter' && \(e\.ctrlKey \|\| e\.metaKey\)\) \{\n\s+e\.preventDefault\(\);\n\s+commitTextEdit\(\);/);
     assert.doesNotMatch(overlay, /createInput\(/, '文字输入框不再用单行 input');
-    assert.match(overlay, /if \(popovers\.menuClosedRecently\(300\)\) return;/, '右键逐级回退：调色板刚被外点关掉就只认这一件事，别一路退到收起截图');
+    // 调色板刚被外点关掉（弹层栈在 window 捕获阶段关的）：随后的那一下按下 / 右键只认「关菜单」这一件事，
+    // 别在画面上起手（左键会把选区换成点到的窗口）、别一路退到收起截图（右键）。
+    assert.equal((overlay.match(/popovers\.menuClosedRecently\(MENU_CLOSE_SWALLOW_MS\)\) return;/g) || []).length, 2, '左键与右键各有一道守卫');
+    assert.match(read('frontend/src/capture/toolbar/capture-popover.ts'), /if \(!closing\) menuClosedAt = Date\.now\(\);/,
+        '栈直接调到句柄的 close：宿主的账要在这里平（之前 menuClosedRecently 对外点关闭从不生效）');
+    assert.match(read('frontend/src/capture/toolbar/capture-popover.ts'), /if \(menu && menu\.el === node\) \{\n\s+if \(menu\.expanded\) menu\.expanded\.setAttribute\('aria-expanded', 'false'\);\n\s+menu = null;/,
+        '栈关掉的菜单要从宿主的账上划掉，触发器的 aria-expanded 复位');
     assert.match(overlay, /win\.setTimeout\(\(\) => \{\n\s+if \(textEdit && textEdit\.input === input && doc\.activeElement !== input\) commitTextEdit\(\);\n\s+\}, 0\);/,
         '失焦提交晚一拍再判：焦点要是马上还回来了就不算失焦');
     assert.match(overlay, /if \(e\.isComposing \|\| e\.keyCode === 229\) return;/, '输入法组字中的回车不是提交');
@@ -533,9 +580,10 @@ test('工具条：粗细 / 大小 / 颜色只在二级菜单里；工具条可�
     // 选择与橡皮擦没有自己的选项；选择工具下点中标注时出的是那个标注的选项。
     assert.match(flyout, /export function hasFlyout\(tool: Tool\): boolean \{\n\s+return tool !== 'move' && tool !== 'eraser';/);
     assert.match(flyout, /export function flyoutWanted\(st: CaptureState\): boolean \{[\s\S]{0,200}return st\.tool === 'move' && !!selectedShape\(st\);/);
-    assert.match(flyout, /slider: \{label: '大小', \.\.\.FONT_RANGE, value: st\.fontSizeCss\}/);
-    assert.match(flyout, /case 'shape':\n\s+return \{\.\.\.base, kinds: true, lineStyle: true, slider: stroke, color: true\};/);
-    assert.match(flyout, /case 'arrow':\n\s+return \{\.\.\.base, lineStyle: true, heads: true, slider: stroke, color: true\};/);
+    // 滑杆显示的是「动了它会改到谁」的取值：有选中的标注就是它的（物理像素换回 CSS 口径），否则是工具档位。
+    assert.match(flyout, /slider: \{label: '大小', \.\.\.FONT_RANGE, value: dotSize\(p\?\.type === 'text'\) \?\? st\.fontSizeCss\}/);
+    assert.match(flyout, /case 'shape':\n\s+return \{\.\.\.base, kinds: true, lineStyle: true, slider: strokeOf\(p\?\.type === 'rect' \|\| p\?\.type === 'ellipse' \|\| p\?\.type === 'line'\), color: true\};/);
+    assert.match(flyout, /case 'arrow':\n\s+return \{\.\.\.base, lineStyle: true, heads: true, slider: strokeOf\(p\?\.type === 'arrow'\), color: true\};/);
     assert.match(flyout, /label: st\.maskStyle === 'blur' \? '强度' : '像素'/);
     // 选中即出选项：菜单内容跟着选中的标注走；与当前工具不是一类时首行出类型图标，末尾出删除 / 复制。
     assert.match(flyout, /const tool = pickedShape \? toolOfShape\(pickedShape\) : st\.tool;/);
@@ -650,35 +698,46 @@ test('截图入口都接到同一条链路：菜单 / 命令面板 / 托盘 / --
 
 test('延迟截图：同一链路上「等一等」——原生气泡不抢焦点，数完才开一轮；再触发一次立刻截', () => {
     const aux = read('window_aux.go');
-    // 气泡数完：先忘掉它，应用已在退出就不再抓屏，否则走与热键同一个入口。
-    assert.match(aux, /opts\.OnEnd = func\(\) \{\n\s+a\.forgetCaptureDelay\(\)\n\s+if a\.teardownDone\.Load\(\) \{\n\s+return[^\n]*\n\s+\}\n\s+a\.startScreenCapture\(\)\n\t\}/);
-    // 等不及：倒计时期间又触发了截图（热键 / 菜单）→ 先收掉气泡，立刻开始这一轮。
-    assert.match(aux, /func \(a \*App\) startScreenCapture\(\) \{\n\s+if a\.screenCap == nil \{\n\s+return\n\s+\}\n\s+\/\/[^\n]*\n\s+a\.closeCaptureDelay\(\)/);
+    // 气泡数完：按代数对号——对不上（已被收掉或被新的延迟取代）就不动任何东西；对上了，应用已在退出
+    // 就不再抓屏，否则走与热键同一个入口。
+    assert.match(aux, /opts\.OnEnd = func\(\) \{\n\s+\/\/[^\n]*\n\s+if !a\.forgetCaptureDelay\(gen\) \{\n\s+return\n\s+\}\n\s+if a\.teardownDone\.Load\(\) \{\n\s+return[^\n]*\n\s+\}\n\s+a\.startScreenCapture\(\)\n\t\}/);
+    assert.match(aux, /opts\.OnCancel = func\(\) \{\n\s+if a\.forgetCaptureDelay\(gen\) \{/);
+    // 弹窗与登记同在一把锁下：气泡一露出屏幕，closeCaptureDelay 就一定看得到它（弹窗到登记之间的空档里
+    // 触发截图，收不掉的置顶气泡会被截进冻结帧）。
+    assert.match(aux, /a\.capture\.delayMu\.Lock\(\)\n\s+defer a\.capture\.delayMu\.Unlock\(\)\n\s+bubble, err := winutil\.ShowCountdown\(opts\)/);
+    // 看门狗：气泡迟迟不回调（窗口过程卡住、消息循环没了）时由它收尾，延迟截图不会从此按了没反应。
+    assert.match(aux, /a\.capture\.delayWatch = time\.AfterFunc\(time\.Duration\(seconds\)\*time\.Second\+captureDelayGrace, func\(\) \{ a\.watchCaptureDelay\(gen\) \}\)/);
+    // 等不及：倒计时期间又触发了截图（热键 / 菜单）→ 先收掉气泡，立刻开始这一轮。应用在退出时不再开新一轮。
+    assert.match(aux, /func \(a \*App\) startScreenCapture\(\) \{\n\s+if a\.screenCap == nil \{\n\s+return\n\s+\}\n\s+\/\/[^\n]*\n\s+if a\.quitRequested\.Load\(\) \|\| a\.teardownDone\.Load\(\) \{\n\s+writeAppLog\("info", "截图触发被忽略：应用正在退出"\)\n\s+return\n\s+\}\n\s+\/\/[^\n]*\n\s+a\.closeCaptureDelay\(\)/);
     // 气泡弹不出来也不能让延迟截图失效：退回纯计时。
     assert.match(aux, /a\.capture\.delayTimer = time\.AfterFunc\(time\.Duration\(seconds\)\*time\.Second, opts\.OnEnd\)/);
     assert.match(aux, /seconds, err := captureDelaySeconds\(seconds\)\n\s+if err != nil \{\n\s+return err\n\t\}/, '秒数先过范围校验');
-    // 气泡挂在鼠标所在屏的正中，按那块屏的缩放比放大。
-    assert.match(aux, /opts\.X, opts\.Y, opts\.Scale = m\.X\+m\.Width\/2, m\.Y\+m\.Height\/2, m\.Scale/);
+    // 气泡挂在鼠标所在屏、离光标远的那条竖边的中点（不盖住用户正要截的菜单 / 悬停提示），按那块屏的缩放比放大。
+    assert.match(aux, /opts\.X, opts\.Y, opts\.Scale = bubbleAnchorX\(m, x, winutil\.BubbleEdgeInset\(m\.Scale\)\), m\.Y\+m\.Height\/2, m\.Scale/);
     // 气泡是纯 Win32 小窗，不走 Wails 建窗管线（WebView2 冷启动常常一秒以上，三五秒的倒计时等不起）：
     // 置顶 + 不激活，显示时也不激活；鼠标点上去只取消、不抢焦点。
     const bubble = read('internal/winutil/bubble_windows.go');
     assert.match(bubble, /wsExTopmost\|wsExToolWindow\|wsExLayered\|wsExNoActivate,/);
     assert.match(bubble, /swpNoMove\|swpNoSize\|swpNoActivate\|swpShowWindow\)/);
     assert.match(bubble, /case wmMouseActivate:\n\s+return maNoActivate/);
-    assert.match(bubble, /case wmLButtonDown, wmRButtonDown:\n\s+if st := bubbleGet\(hwnd\); st != nil \{\n\s+finishBubble\(hwnd, st, false\)/, '点一下取消');
-    // 数完先把窗口收掉、等合成器出帧，再让调用方去抓屏：气泡不会出现在截图里。
-    assert.match(bubble, /procBubbleDestroyWindow\.Call\(hwnd\)\n\s+if !natural \{/);
-    assert.match(bubble, /time\.Sleep\(bubbleFade\)\n\s+if st\.opts\.OnEnd != nil \{/);
+    assert.match(bubble, /case wmLButtonDown, wmRButtonDown:\n\s+if run := bubbleGet\(hwnd\); run != nil \{\n\s+run\.outcome = bubbleCancelled\n\s+\}\n\s+procBubbleDestroyWindow\.Call\(hwnd\)/, '点一下取消');
+    // 窗口过程只记结局、销毁窗口；通知调用方留在消息循环退出之后、由窗口线程自己发（syscall 回调里的 panic
+    // 是整个进程的 fatal error），数完的那种再等合成器出一帧：气泡不会出现在截图里。
+    assert.match(bubble, /procBubbleDestroyWindow\.Call\(run\.hwnd\)[\s\S]{0,200}case bubbleEnded:\n\s+time\.Sleep\(bubbleFade\)\n\s+if opts\.OnEnd != nil \{/);
+    assert.match(bubble, /func bubbleWndProc\(hwnd, msg, wparam, lparam uintptr\) \(result uintptr\) \{\n\s+\/\/[^\n]*\n\s+\/\/[^\n]*\n\s+defer func\(\) \{\n\s+if recover\(\) != nil \{/);
+    // 建窗半途失败不留窗口、不留 WM_QUIT：这条 OS 线程会回线程池被复用。
+    assert.match(bubble, /func destroyUnshownBubble\(hwnd uintptr\) \{\n\s+procBubbleDestroyWindow\.Call\(hwnd\)\n\s+var msg bubbleMsg\n\s+procBubblePeekMessage\.Call\(uintptr\(unsafe\.Pointer\(&msg\)\), 0, wmQuit, wmQuit, pmRemove\)/);
+    assert.match(bubble, /procBubbleSetWindowRgn\.Call\(hwnd, region, 1\); ok == 0 \{\n\s+procBubbleDeleteObject\.Call\(region\)/, '系统没接管区域句柄时自己删');
     assert.doesNotMatch(bubble, /wailsapp|application\./, '气泡不依赖 Wails');
-    assert.match(bubble, /time\.Sleep\(bubbleFade\)/, '等合成器的间隔是常量，有测试钉住三个 Win32 结构体的尺寸');
-    assert.match(read('internal/winutil/bubble_windows_test.go'), /func TestWin32StructLayout\(t \*testing\.T\)/);
+    assert.match(read('internal/winutil/bubble_windows_test.go'), /func TestWin32StructLayout\(t \*testing\.T\)/, 'Win32 结构体尺寸有测试钉住');
+    assert.match(read('internal/winutil/bubble_windows_test.go'), /func TestBubbleLive\(t \*testing\.T\)/, '实机三条退出路径（数完 / 点一下取消 / Close）有测试钉住');
     assert.match(read('window_close.go'), /a\.closeCaptureDelay\(\)[^\n]*\n\s+a\.stopTray\(\)/, '应用退出时收掉气泡');
     // 前端入口：「工具 → 延迟截图」子菜单给三档；命令面板展开子菜单，子项名自带上位词。
     assert.match(read('frontend/src/shell/titlebar/menu-items.ts'),
         /label: '延迟截图',\n\s+icon: 'clock',\n\s+submenu: \[3, 5, 10\]\.map\(\(seconds\) => \(\{\n\s+label: '延迟 ' \+ seconds \+ ' 秒截图',\n\s+action: \(\) => void deps\.appActions\(\)\.startScreenCaptureDelayed\(seconds\),/);
     assert.match(read('frontend/src/shell/actions/app-actions.ts'), /await deps\.backend\.ScreenCaptureDelay\(seconds\)/);
     assert.match(read('frontend/src/main.ts'), /appActions: \(\) => appActions,/);
-    assert.match(read('frontend/src/dev/mock-backend.ts'), /async ScreenCaptureDelay\(seconds: any\) \{/);
+    assert.match(read('frontend/src/dev/mock-backend.ts'), /async ScreenCaptureDelay\(seconds: any\) \{\}/, 'dev mock 要有同名桩');
 });
 
 test('记住上次选区：截走一块就记一块（按屏 + 物理像素，落在 config.json 的 capture 段），下一轮随帧下发、页面直接框出并认领', () => {
@@ -701,13 +760,16 @@ test('记住上次选区：截走一块就记一块（按屏 + 物理像素，�
     assert.match(overlay, /const restore = payload\.restore;\n\s+if \(restore\) state = restoreSelection\(state, \{x: restore\.x, y: restore\.y, w: restore\.width, h: restore\.height\}\);/);
     assert.match(overlay, /render\(\);\n\t\t\tif \(state\.selection\) claimSelection\(\);/, '恢复出的选区也要认领全局持有权');
     assert.match(read('frontend/src/capture/capture-frame.ts'), /restore: parseRestore\(p\.restore, width, height\),/);
-    // 恢复了上次选区之后，「换一个窗口」得还点得动：有选区时指针在选区外也做自动识别，在那里点一下就换过去。
+    // 有选区时在选区外起手：拖出面积是新选区；只是点击 = 清掉它（2026-12-27 实机反馈，以前是「换成识别到的那个窗口」，
+    // 识别不到就像被忽略），所以那时不做识别、也不用再认领；清掉之后才为当前位置补一次识别。
     assert.match(read(POINTER), /if \(st\.phase === 'selected'\) return same\(beginSelection\(st, p, ctx\.hovered\), \{claims: !sel\}\);/,
-        '有选区时在选区外起手也要带上识别区域（点击 = 换成那个窗口），且不重复认领');
-    assert.match(overlay, /return !!pointer && \(state\.phase === 'idle' \|\| offSelection\(pointer\)\);/);
-    assert.match(overlay, /if \(probeable\(\)\) probe\(\);\n\t\telse \{\n\s+\/\/[^\n]*\n\s+if \(hover\) hover = null;/);
-    assert.match(overlay, /hoverEl\.classList\.toggle\('is-faint', faint\);/);
-    assert.match(read('frontend/src/styles/windows/capture.css'), /\.capture-hover\.is-faint \{\n\s+outline-color: color-mix\(in srgb, var\(--accent\) 50%, transparent\);/);
+        '有选区时在选区外起手不重复认领');
+    assert.match(read('frontend/src/capture/capture-state.ts'), /if \(st\.prev && st\.prev\.selection\) return clearSelection\(st\);\n\s+if \(st\.pressHover && pointInRect\(p, st\.pressHover\)\) return adoptRegion\(st, st\.pressHover\);\n\s+return cancelSelection\(st\);/,
+        '已有选区时在选区外只是点击 = 清掉它；没有选区时点在识别到的窗口上 = 选中它');
+    assert.match(overlay, /return !!pointer && state\.phase === 'idle';/, '只在还没有选区时才问「指针下方是哪扇窗口」');
+    assert.doesNotMatch(overlay, /offSelection|is-faint/, '淡色悬停框（有选区时指针在外面认出的窗口）随「点一下换过去」一起去掉');
+    assert.doesNotMatch(read('frontend/src/styles/windows/capture.css'), /is-faint/);
+    assert.match(overlay, /hoverEl\.hidden = lockedByOther \|\| !hover \|\| state\.phase !== 'idle';/);
 });
 
 test('钉在桌面：悬停浮出操作条；不透明度只在页面上做，不碰窗口的合成方式；实际大小把图还原成 1:1', () => {
@@ -726,7 +788,7 @@ test('钉在桌面：悬停浮出操作条；不透明度只在页面上做，�
     assert.match(pin, /if \(event\.ctrlKey\) setOpacity\(opacity - Math\.sign\(event\.deltaY\) \* OPACITY_STEP\);/);
     assert.match(pin, /opacityButton\.dataset\.tip = label \+ '（Ctrl \+ 滚轮微调）';/);
     // 实际大小：按图像原宽 ÷ 窗口物理宽度算倍率，复用缩放绑定（按下的位置就是锚点）。
-    assert.match(pin, /barButton\('size-actual', '实际大小（1:1）', \(\) => zoom\(actualSizeFactor\(image\.naturalWidth, win\.innerWidth, win\.devicePixelRatio\)\)\)/);
+    assert.match(pin, /barButton\('size-actual', '实际大小（1:1）', \(\) => zoomBy\(actualSizeFactor\(image\.naturalWidth, win\.innerWidth, win\.devicePixelRatio\)\)\)/);
     // 缩放范围两侧一致：Go 侧 screencap.PinZoomMin / Max 与页面模型的 PIN_ZOOM_MIN / MAX。
     assert.match(read('internal/screencap/pins.go'), /PinZoomMin = 0\.2/);
     assert.match(read('internal/screencap/pins.go'), /PinZoomMax = 5/);
@@ -754,7 +816,18 @@ test('鼠标指针入图：设置开着才画，画在抓屏的同一次 GDI 会
     assert.match(draw, /defer procScDeleteObject\.Call\(ii\.Mask\)/, 'GetIconInfo 给出的掩码位图是本调用方该释放的副本');
     assert.match(draw, /defer procScDeleteObject\.Call\(ii\.Color\)/);
     assert.doesNotMatch(draw, /DestroyCursor|DestroyIcon/, '光标句柄是系统的共享句柄，不能销毁');
-    assert.match(draw, /procScDrawIconEx\.Call\(mem, uintptr\(int32\(x\)\), uintptr\(int32\(y\)\), ci\.Cursor, 0, 0, 0, 0, scDI_NORMAL\)/, '按光标自己的像素尺寸画');
+    assert.match(draw, /procScDrawIconEx\.Call\(mem, uintptr\(int32\(x\)\), uintptr\(int32\(y\)\), cursor, 0, 0, 0, 0, scDI_NORMAL\)/, '按光标自己的像素尺寸画（PerMonitorV2 线程上不缩放）');
+    // DPI 感知是线程级状态：平台层每个方法都先把自己锁在 OS 线程上并切到 PerMonitorV2，否则不感知 DPI 的线程上
+    // 枚举到的是逻辑尺寸、光标被虚拟化缩放（实测 150% 下缩成 2/3、热点跟着缩）。
+    const lock = 'defer scLockPerMonitorV2Thread()()';
+    for (const name of ['Monitors', 'grab', 'CursorPosition', 'RegionAt']) {
+        const at = win.indexOf(name === 'grab' ? 'func grab(m Monitor' : ') ' + name + '(');
+        assert.ok(at >= 0, '找不到 ' + name);
+        const body = win.slice(at, win.indexOf('\n}\n', at));
+        assert.ok(body.includes(lock), name + ' 要在 PerMonitorV2 线程段里跑');
+    }
+    assert.match(win, /if err := procScSetThreadDpiContext\.Find\(\); err != nil \{[\s\S]{0,200}return runtime\.UnlockOSThread/, '没有这个 API 的系统上保持线程原样');
+    assert.match(read('internal/screencap/capture_windows_test.go'), /func TestDrawCursorIconPaintsPixels\(t \*testing\.T\)/, '指针画没画上、画在热点上，有不依赖指针方案的像素级测试');
     // 编码时第 4 字节强制不透明：画进来的光标带着 alpha，不能让它把底下的画面抠成透明。
     assert.match(read('internal/screencap/png.go'), /dst\[s\], dst\[s\+1\], dst\[s\+2\], dst\[s\+3\] = src\[s\+2\], src\[s\+1\], src\[s\], 255/);
     // 设置页的开关落盘到同一个键（SaveScreenCaptureSettings 的 includeCursor）。
@@ -776,7 +849,7 @@ test('发给 AI / 在应用内打开：图只存内存仓、经同一条路由�
     assert.match(share, /ImageTokenPrefix = "img"/);
     assert.match(share, /URL: FramePrefix \+ token \+ "\.png", Width: width, Height: height,/);
     assert.match(share, /if err := deliver\(image, pngData\); err != nil \{\n\s+e\.releaseShared\(token\)\n\s+return err/);
-    assert.match(share, /time\.AfterFunc\(shareKeep, func\(\) \{ e\.releaseShared\(token\) \}\)/);
+    assert.match(share, /time\.AfterFunc\(e\.shareKeep, func\(\) \{ e\.releaseShared\(token\) \}\)/);
     assert.doesNotMatch(share, /os\./, '图不落盘');
     assert.match(read('internal/screencap/pins.go'), /!strings\.HasPrefix\(token, PinTokenPrefix\) && !strings\.HasPrefix\(token, AITokenPrefix\) && !strings\.HasPrefix\(token, ImageTokenPrefix\)/,
         '帧路由认得共享图的 token');
@@ -792,23 +865,64 @@ test('发给 AI / 在应用内打开：图只存内存仓、经同一条路由�
     const commands = read('frontend/src/shell/windows/window-events.ts');
     assert.match(commands, /appEvents\.onWindow\('capture-to-ai', payload => deps\.receiveCaptureToAI\?\.\(payload\)\);\n\s+appEvents\.onWindow\('capture-open-image', payload => deps\.receiveCaptureImage\?\.\(payload\)\);/);
     assert.match(read('frontend/src/main.ts'), /\.\.\.captureShareHandlers\(\{backend, flash, attachToAI: attachCaptureToAI,/);
-    // 主窗口接收端：载荷过形状校验（token 与 URL 必须对得上）；发给 AI 的取完就释放，图片标签页的由标签页自己释放。
+    // 主窗口接收端：载荷过形状校验（token 与 URL 必须对得上）；两条入口都是取完就让 Go 释放。
     const shareTs = read('frontend/src/shell/windows/capture-share.ts');
     assert.match(shareTs, /if \(p\.url !== '\/__capture\/' \+ p\.token \+ '\.png'\) return null;/);
     assert.match(shareTs, /\} finally \{\n\s+release\(deps\.backend, image\.token\);/);
-    assert.match(shareTs, /if \(!image \|\| !image\.token\.startsWith\('img'\)\) return;\n\s+if \(!deps\.openImageTab\(image\)\) deps\.flash\(/);
-    // 进 AI 输入区走面板已有的图片附件口（没有元素卡时是独立图片附件，不自动发送）。
-    assert.match(read('frontend/src/shell/ai-panel-host.ts'), /function attachCaptureToAI\(name: string, dataUrl: string\): boolean \{[\s\S]{0,420}void panel\.attachImageDataUrl\(name, dataUrl\);\n\s+return true;/);
-    // 图片标签页：一类视图型虚拟标签页（单一来源 TAB_KINDS），创建点与视图都在 bridge 域，关标签时释放。
+    // 图片标签页用的是页面自己的副本（blob: 地址），所以 Go 那份取完即释放；开不了标签页就撤销副本。
+    assert.match(shareTs, /src = URL\.createObjectURL\(await resp\.blob\(\)\);/);
+    assert.match(shareTs, /if \(deps\.openImageTab\(opened\)\) return;\n\s+deps\.flash\('没有可用的内容区来打开截图', true\);\n\s+\} catch \(err\) \{[\s\S]{0,160}\}\n\s+\/\/[^\n]*\n\s+URL\.revokeObjectURL\(src\);/);
+    // 进 AI 输入区走面板已有的图片附件口；失败原因由宿主给出（悬浮窗 / 群聊视图），接收端统一提示。
+    const host = read('frontend/src/shell/ai-panel-host.ts');
+    assert.match(host, /function attachCaptureToAI\(name: string, dataUrl: string\): string \| null \{[\s\S]{0,700}void panel\.attachImageDataUrl\(name, dataUrl\);\n\s+return null;/);
+    assert.match(host, /classList\.contains\('ai-group-mode'\)\) return '[^']*'/);
+    // 元素卡认领是显式开启的：只有内置浏览器的元素拾取传 elementShot，屏幕截图不会被并进旧元素卡。
+    assert.match(host, /void panel\.attachImageDataUrl\(name \|\| '元素截图', shot, \{elementShot: true\}\)/);
+    assert.match(read('frontend/src/ai/chat/ai-composer.ts'), /if \(elementShot\) \{\n\s+for \(let i = attachments\.length - 1; i >= 0; i--\) \{/);
+    // 图片标签页：一类视图型虚拟标签页（单一来源 TAB_KINDS），创建点与视图都在 bridge 域，关标签时撤销副本。
     assert.match(read('frontend/src/core/tab-kinds.ts'), /\{marker: 'captureImage', kind: 'captureImage', icon: 'image', label: '截图',/);
     const view = read('frontend/src/bridge/views/bridge-capture-image-view.ts');
     assert.match(view, /marker: 'captureImage',\n\s+key: image\.token,/);
     assert.match(view, /doc\.tabUnmount = \(\) => \{\n\s+unmount\(\);\n\s+doc\.tabUnmount = null;/);
-    assert.match(view, /backend\?\.ScreenCaptureReleaseImage\(spec\.token\)/);
+    assert.match(view, /URL\.revokeObjectURL\(spec\.src\)/);
     assert.match(read('frontend/src/bridge/bridge-ui.ts'), /const captureImageMod = createBridgeCaptureImageView\(deps\);/);
     assert.match(read('frontend/src/editor/editor-groups.ts'), /captureImage: \(doc: any\) => deps\.createCaptureImageView\(doc\),/);
     // 截图只活在内存里：命名会话快照不收它（重启后恢复不出来）。
     assert.match(read('frontend/src/shell/sessions/tab-session-codec.ts'), /case 'captureImage':[\s\S]{0,200}return null;/);
+});
+
+test('截图设置页：控件全走工厂与 core/dom；保存失败回到原来的取值，不再拿它拦退出', () => {
+    const pane = read('frontend/src/settings/panes/settings-pane-capture.ts');
+    // 以前这里自己造了一个与 core/dom.ts 同名的 el。
+    assert.doesNotMatch(pane, /function el\(/);
+    assert.match(pane, /import \{el\} from '\.\.\/\.\.\/core\/dom\.ts';/);
+    assert.match(pane, /createPathInput\(\{/, '不写裸输入框');
+    assert.match(pane, /createSwitch\(\{id: IDS\[key\], label, checked: false, onChange: \(\) => void save\(\)\}\)/);
+    // 失败即回滚：页面上不留「看着改了、其实没存上」的控件，所以关闭结算只等在途保存、不拦退出——
+    // 以前一次保存失败会一直投「失败」票，退出 / 更新安装怎么都被取消，页面上却看不出任何没存上的东西。
+    assert.match(pane, /render\(view!\);\n\s+deps\.flash\('截图设置没能保存，已恢复为原来的取值：' \+ String\(error\), true\);/);
+    assert.match(pane, /registerSettingsCloseCheck\('settings-capture', \(\) => saving\.then\(\(\) => true\)\)/);
+    assert.doesNotMatch(pane, /saveFailed/);
+    // 两个跳转按钮带标准外观。appearance: 'plain' 的意思是「不带任何 class、外观由宿主布局给」，
+    // 设置行里没有那样的布局，写了就落回浏览器原生按钮（2026-12-26 实机反馈）。
+    assert.doesNotMatch(pane, /appearance: 'plain'/);
+    assert.match(pane, /const change = createButton\(\{label: '更改', size: 'sm'\}\);\n\s+change\.dataset\.openPane = 'shortcuts';/);
+    // 文字识别是一个下拉（与外部工具页的后端选择同一套控件），选项是外部工具页给 OCR 配好的后端；
+    // 一家都没配时下拉禁用，旁边才出现去外部工具页的入口（2026-12-27 实机反馈：以前是回显 + 一个「配置」按钮）。
+    assert.match(pane, /const ocr = createSelect\(\{\n\s+id: IDS\.ocr, options: \[\{value: '', label: '未配置'\}\],\n\s+attrs: \{'aria-label': '文字识别'\},\n\s+onChange: \(\) => void save\(\),\n\s+\}\);/);
+    assert.match(pane, /const ocrConfigure = createButton\(\{label: '配置', size: 'sm'\}\);\n\s+ocrConfigure\.dataset\.openAppPage = 'external-tools';\n\s+ocrConfigure\.hidden = true;/);
+    assert.match(pane, /controls\.ocrConfigure\.hidden = backends\.length > 0;/);
+    assert.match(pane, /port\.SaveScreenCaptureSettings\(saveDir, copy, cursor, remember, ocrChoice\)/);
+    assert.doesNotMatch(pane, /capture-ocr-name/, '回显文字的那一枚已经换成下拉');
+});
+
+test('设置侧栏的「截图」入口：图标与文字整体替换 createButton 写入的 label，不追加', () => {
+    const ui = read('frontend/src/settings/settings-ui.ts');
+    // createButton 已把 label 写成文本节点；以前是 append，按钮里成了「截图 ⌾ 截图」两遍文字（2026-12-26 实机反馈）。
+    const spec = ui.slice(ui.indexOf('const SETTINGS_NAV_TOP = ['), ui.indexOf('for (const spec of SETTINGS_NAV_GROUPS)'));
+    assert.match(spec, /\{pane: 'capture', label: '截图', icon: 'crop', after: 'integration'\}/);
+    assert.match(spec, /btn\.replaceChildren\(itemIcon, itemText\);\n\s+anchor\.after\(btn\);/);
+    assert.doesNotMatch(spec, /btn\.append\(/);
 });
 
 test('方案文档在位（未实施完在 unfinished-plans，收口后移入 finished-plans）', () => {

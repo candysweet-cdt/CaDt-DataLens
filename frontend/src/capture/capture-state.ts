@@ -154,8 +154,8 @@ const scaleOf = (scale: number): number => (scale > 0 ? scale : 1);
 // ---- 拖选 ----
 
 /** 按下：还没有选区、或按在选区之外 → 开始拖新选区（旧选区与标注先收进 prev）。
- * hover 是按下时光标所在的自动识别区域：松手若只是点击，就选中它——没有选区时点一下选窗口；
- * 已有选区时在选区外点一下换成那个窗口（恢复了上次选区之后，这是换目标最顺手的动作）。 */
+ * hover 是按下时光标所在的自动识别区域：没有选区时松手若只是点击，就选中它（单击选窗口）；
+ * 已有选区时在选区外松手只是点击 = 清掉它（见 endSelection），那种时候不做识别、hover 为空。 */
 export function beginSelection(st: CaptureState, p: Point, hover: Rect | null = null): CaptureState {
 	if (st.phase !== 'idle' && st.phase !== 'selected') return st;
 	const point = clampPoint(p, st.bounds);
@@ -184,8 +184,10 @@ function cancelSelection(st: CaptureState): CaptureState {
 }
 
 /**
- * 松开（p 是松手位置）：选区够大 → selected（把拖选前的快照入历史）；太小视为点击——落在按下时
- * 识别到的窗口上就选中那块区域（单击选窗口），否则回到拖选前。
+ * 松开（p 是松手位置）：选区够大 → selected（把拖选前的快照入历史）；太小视为点击——
+ * 没有选区时落在按下时识别到的窗口上就选中那块区域（单击选窗口）；
+ * 已有选区时在选区外点一下 = 清掉它，回到可以重新选区（2026-12-27 实机反馈：以前是「换成点到的
+ * 那个窗口」，识别不到就像被忽略，用户想的是「点外面就能重选」）。
  */
 export function endSelection(st: CaptureState, p: Point): CaptureState {
 	if (st.phase !== 'dragging') return st;
@@ -196,8 +198,22 @@ export function endSelection(st: CaptureState, p: Point): CaptureState {
 			...recorded(st, st.prev ?? snapshot(st)),
 		};
 	}
+	if (st.prev && st.prev.selection) return clearSelection(st);
 	if (st.pressHover && pointInRect(p, st.pressHover)) return adoptRegion(st, st.pressHover);
 	return cancelSelection(st);
+}
+
+/**
+ * 清掉选区（连同里面的标注）：回到没有选区，可以重新拖选、或点一下选窗口。清之前的样子入历史——
+ * 手滑点到了外面，按 Ctrl+Z 就能连标注一起回来。
+ */
+function clearSelection(st: CaptureState): CaptureState {
+	return {
+		...st, phase: 'idle', selection: null, shapes: [], draft: null, selected: null,
+		anchor: null, anchorLocal: null, handle: null, moveFrom: null, prev: null, pressHover: null,
+		shapeFrom: null, boxFrom: null, styleFrom: null, editText: null, eraseFrom: null,
+		...recorded(st, st.prev ?? snapshot(st)),
+	};
 }
 
 /** 点击落在一个自动识别到的窗口上：直接选中那块区域（单击选窗口）；区域在本屏没有可用面积按取消拖选处理。 */
@@ -213,7 +229,7 @@ export function adoptRegion(st: CaptureState, region: Rect): CaptureState {
 
 /**
  * 新一轮截图恢复上次的选区（帧元数据里的 restore，本屏本地的物理像素）：没有标注、不入历史，
- * 可以直接复制 / 标注，也可以在选区外另起一个。缩到屏内后不够一个选区的，原样返回（= 没有可恢复的）。
+ * 可以直接复制 / 标注，也可以在选区外另起一个、或点一下选区外把它清掉。缩到屏内后不够一个选区的，原样返回（= 没有可恢复的）。
  */
 export function restoreSelection(st: CaptureState, region: Rect): CaptureState {
 	if (st.phase !== 'idle') return st;
@@ -319,8 +335,8 @@ export function endErase(st: CaptureState): CaptureState {
 
 // ---- 文字标注 ----
 
-/** 文字工具在选区内点击：落点作为文字左上角，进入 typing 阶段（输入框由遮罩页接管）。
- * editIndex 给出时是改已有的那段文字（提交时原地替换），与当前工具无关。 */
+/** 文字工具在选区内点击：落点作为文字左上角，进入 typing 阶段（输入框由遮罩页接管）；二级菜单里「底色」
+ * 开着时新落的文字带底色块。editIndex 给出时是改已有的那段文字（提交时原地替换），与当前工具无关。 */
 export function beginText(st: CaptureState, p: Point, scale = 1, editIndex: number | null = null): CaptureState {
 	if (st.phase !== 'selected' || !st.selection || (st.tool !== 'text' && editIndex === null)) return st;
 	if (editIndex !== null) {
@@ -330,9 +346,19 @@ export function beginText(st: CaptureState, p: Point, scale = 1, editIndex: numb
 	}
 	const local = localOf(st, p);
 	return {
-		...commitStyleEdit(st), phase: 'typing', draft: beginTextShape(local, st.color, st.fontSizeCss * scaleOf(scale)),
+		...commitStyleEdit(st), phase: 'typing', draft: beginTextShape(local, st.color, st.fontSizeCss * scaleOf(scale), st.textBg),
 		anchorLocal: local, selected: null, editText: null,
 	};
+}
+
+/**
+ * 输入中挪动草稿的位置（选区坐标，物理像素）。文字块不许伸出选区——提交后它画在只有选区那么大的画布上，
+ * 伸出去的部分会被裁掉：落点靠右 / 靠下时，由遮罩页在文字变宽、变多的同时把左上角往左上挪。
+ */
+export function moveTextDraft(st: CaptureState, x: number, y: number): CaptureState {
+	if (st.phase !== 'typing' || !st.draft || st.draft.type !== 'text' || !st.selection) return st;
+	const next = clampPointToRect({x: Math.round(x), y: Math.round(y)}, selectionFrame(st.selection));
+	return next.x === st.draft.x && next.y === st.draft.y ? st : {...st, draft: {...st.draft, x: next.x, y: next.y}};
 }
 
 /** 输入过程中同步草稿文字（不碰历史）。 */

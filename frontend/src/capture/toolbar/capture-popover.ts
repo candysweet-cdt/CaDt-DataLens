@@ -37,10 +37,16 @@ export interface PopoverHost {
 const POPOVER_GAP = 6;
 /** 浮层离屏幕边缘至少留的距离（CSS px）。 */
 const POPOVER_MARGIN = 8;
+/** 菜单被外点关掉之后，这么久之内到达的画面按下只算「关菜单」这一件事，不接着在画面上起手。
+ *  弹层栈在 window 捕获阶段关菜单、画面的按下处理器在同一次派发里随后就到，两者只差亚毫秒；窗开大了会把
+ *  用户紧接着「真的想在画面上点一下」的第二下也吞掉。 */
+export const MENU_CLOSE_SWALLOW_MS = 80;
 
 export function createPopoverHost(doc: Document, root: HTMLElement): PopoverHost {
 	let menu: (PopoverHandle & {id: string; expanded: HTMLElement | null}) | null = null;
 	let menuClosedAt = -Infinity;
+	// closeMenu 正在收：这一下是程序发起的（选中一项 / 换工具 / 新一轮），不算「刚被外点关掉」。
+	let closing = false;
 	const flyouts: PopoverHandle[] = [];
 
 	/** 建浮层节点（先隐藏着挂上去，量完尺寸、摆好位再显示）。 */
@@ -62,6 +68,14 @@ export function createPopoverHost(doc: Document, root: HTMLElement): PopoverHost
 				if (abort.signal.aborted) return;
 				abort.abort(); // 中止信号一到就出栈
 				node.remove();
+				// 弹层栈关菜单（外点 / Esc）时直接调到这里、不经过 closeMenu：宿主的账要在这里平掉，否则 menu 还指着
+				// 一扇已经没了的菜单（下次点触发器被当成「切换关闭」）、触发器的 aria-expanded 不复位、
+				// menuClosedRecently 也认不出「刚被外点关掉」。
+				if (menu && menu.el === node) {
+					if (menu.expanded) menu.expanded.setAttribute('aria-expanded', 'false');
+					menu = null;
+				}
+				if (!closing) menuClosedAt = Date.now();
 			},
 		};
 		attachDismissibleLayer({id, kind: 'menu', element: node, anchor, outside: true, close: handle.close}, abort.signal);
@@ -108,9 +122,13 @@ export function createPopoverHost(doc: Document, root: HTMLElement): PopoverHost
 			if (!menu) return;
 			const current = menu;
 			menu = null;
-			menuClosedAt = Date.now();
-			if (current.expanded) current.expanded.setAttribute('aria-expanded', 'false');
-			current.close();
+			closing = true;
+			try {
+				if (current.expanded) current.expanded.setAttribute('aria-expanded', 'false');
+				current.close();
+			} finally {
+				closing = false;
+			}
 		},
 		menuClosedRecently: (ms) => Date.now() - menuClosedAt < ms,
 		openFlyout(className, build) {

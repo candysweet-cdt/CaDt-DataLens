@@ -2,9 +2,10 @@
 // token 存在内存里，结果窗经绑定取文本。
 //
 // 引擎不认识外部工具：选哪家后端、怎么调 MCP 是宿主的事（New(Deps) 注入；没注入一律报
-// ErrOCRUnsupported）。受理后立即返回，识别在后台做——要几秒到几十秒，遮罩不该等它。
+// ErrOCRUnsupported）。用哪一家是设置页的下拉选的（Settings.OCRChoice，记的是 ocr 槽里的后端名），宿主据此排先后。
+// 受理后立即返回，识别在后台做——要几秒到几十秒，遮罩不该等它。
 // 开结果窗（OCRReady）与失败通知（OCRFailed）也都交给宿主。用户点「文字识别」就是这一次的授权：
-// 图只会发给 ocr 能力槽里配置的那家，按钮上写明了去向。
+// 图只会发给设置里选的那家（或槽里的第一个），按钮上写明了去向。
 package screencap
 
 import (
@@ -46,9 +47,9 @@ func (e *Engine) OCR(dataURL string) error {
 	return nil
 }
 
-// runOCR 后台识别：成功把文本入仓并通知宿主开结果窗，失败通知宿主。
+// runOCR 后台识别：用设置里选的那家后端（空 = 槽里的第一个）；成功把文本入仓并通知宿主开结果窗，失败通知宿主。
 func (e *Engine) runOCR(ctx context.Context, token string, pngData []byte) {
-	text, err := e.deps.OCR(ctx, pngData)
+	text, err := e.deps.OCR(ctx, e.ocrChoice(), pngData)
 	if err != nil {
 		e.logf("warn", "文字识别失败：%v", err)
 		if e.deps.OCRFailed != nil {
@@ -87,11 +88,37 @@ func (e *Engine) OCRText(token string) (string, error) {
 	return text, nil
 }
 
-// OCRBackend 给出 OCR 外部工具当前后端的可读名（「来源/工具」）；没配置返回空串。工具条据此决定
-// 出不出「文字识别」，提示里写明发往哪家。
-func (e *Engine) OCRBackend() string {
-	if e.deps.OCR == nil || e.deps.OCRLabel == nil {
-		return ""
+// OCRBackend 是文字识别可选的一个后端（设置页下拉的一项）。
+type OCRBackend struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+}
+
+// OCRInfo 是文字识别后端的现状：工具条据 Label 决定出不出「文字识别」并写明去向，设置页据
+// Choice / Backends 回显下拉。
+type OCRInfo struct {
+	// Choice 是落定后的后端名（设置里选的；没选或选的那家已不在槽里 = 槽里的第一个）；空 = 没配置。
+	Choice string `json:"choice"`
+	// Label 是 Choice 的可读名（「来源/工具」）；空 = 没配置。
+	Label string `json:"label"`
+	// Backends 是 ocr 槽里配置的全部后端，按槽内顺序（设置页下拉的选项）。
+	Backends []OCRBackend `json:"backends"`
+}
+
+// OCRInfo 给出文字识别后端的现状：按设置里选的那家（Settings.OCRChoice）问宿主。没注入依赖时全空。
+func (e *Engine) OCRInfo() OCRInfo {
+	if e.deps.OCR == nil || e.deps.OCRInfo == nil {
+		return OCRInfo{}
 	}
-	return strings.TrimSpace(e.deps.OCRLabel())
+	info := e.deps.OCRInfo(e.ocrChoice())
+	info.Label = strings.TrimSpace(info.Label)
+	if info.Label == "" && len(info.Backends) == 0 {
+		return OCRInfo{}
+	}
+	return info
+}
+
+// ocrChoice 是设置里选的后端名（已去空白）。宿主落盘前都归一过，这里再收一次：手改的 config.json 也走这条。
+func (e *Engine) ocrChoice() string {
+	return strings.TrimSpace(e.deps.LoadSettings().OCRChoice)
 }

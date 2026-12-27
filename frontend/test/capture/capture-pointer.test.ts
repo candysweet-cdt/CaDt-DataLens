@@ -59,23 +59,30 @@ test('单击选窗口：按下时光标停在识别到的窗口上，松手只�
     assert.equal(outside.phase, 'idle');
 });
 
-test('已有选区时在选区外单击：换成识别到的那个窗口，不用再认领；恢复的上次选区同样适用', () => {
+test('已有选区时在选区外单击：清掉选区（连同标注），不用再认领，Ctrl+Z 能回来；恢复的上次选区同样适用', () => {
     const window = {x: 440, y: 340, w: 300, h: 220};
-    const down = pressAt(selected(), {x: 500, y: 400}, {scale: 1, hovered: window});
+    const annotated = stroke(setTool(selected(), 'arrow'), {x: 150, y: 150}, {x: 250, y: 250});
+    assert.equal(annotated.shapes.length, 1);
+    const down = pressAt(annotated, {x: 500, y: 400}, {scale: 1, hovered: window});
     assert.equal(down.claims, false, '本页已经持有选区');
-    assert.equal(down.state.pressHover, window, '识别区域照样交给状态机');
     const up = releaseAt(down.state, {x: 501, y: 400});
-    assert.equal(up.phase, 'selected');
-    assert.deepEqual(up.selection, window, '点一下就换成那个窗口');
-    assert.equal(canUndo(up), true, '换之前的选区入历史');
-    assert.deepEqual(undo(up).selection, selected().selection);
-    // 认不出窗口（指针下方没有别的程序的窗口）：回到原选区，而不是留在一条没有面积的拖选上。
-    const none = releaseAt(pressAt(selected(), {x: 500, y: 400}, CTX).state, {x: 500, y: 400});
-    assert.deepEqual(none.selection, selected().selection);
-    assert.equal(none.phase, 'selected');
-    // 拖出面积来就是普通的新选区。
+    // 2026-12-27 实机反馈：以前点一下是「换成识别到的那个窗口」，识别不到就像被忽略；现在一律清掉，回到可以重新选区。
+    assert.equal(up.phase, 'idle');
+    assert.equal(up.selection, null);
+    assert.equal(up.shapes.length, 0);
+    assert.equal(canUndo(up), true, '清之前的选区与标注入历史');
+    const back = undo(up);
+    assert.equal(back.phase, 'selected');
+    assert.deepEqual(back.selection, selected().selection);
+    assert.equal(back.shapes.length, 1, '撤销把标注也带回来');
+    // 认不出窗口（指针下方没有别的程序的窗口）：同样是清掉，不留着旧选区装作没发生。
+    const none = releaseAt(pressAt(annotated, {x: 500, y: 400}, CTX).state, {x: 500, y: 400});
+    assert.equal(none.phase, 'idle');
+    assert.equal(none.selection, null);
+    // 拖出面积来就是普通的新选区（旧选区照样在历史里）。
     const dragged = releaseAt(dragTo(down.state, {x: 780, y: 580}), {x: 780, y: 580});
     assert.deepEqual(dragged.selection, {x: 500, y: 400, w: 280, h: 180});
+    assert.deepEqual(undo(dragged).selection, selected().selection);
 });
 
 test('画矩形：按下起一笔、拖动成形、松手提交并选中；选择工具下同样的操作是移动选区', () => {

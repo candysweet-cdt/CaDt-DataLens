@@ -152,9 +152,10 @@ export function extendPen(shape: Shape, p: Point): Shape {
 	return {...shape, points: [...shape.points, p.x, p.y]};
 }
 
-/** 文字标注的初始草稿：点击落点作为文字左上角，size 是物理像素字号。 */
-export function beginTextShape(p: Point, color: string, size: number): Shape {
-	return {type: 'text', x: p.x, y: p.y, text: '', color, size: Math.max(8, Math.round(size))};
+/** 文字标注的初始草稿：点击落点作为文字左上角，size 是物理像素字号。bg 为真时带上底色块（二级菜单的「底色」开着时新落的文字带底色）。 */
+export function beginTextShape(p: Point, color: string, size: number, bg = false): Shape {
+	// bg 只在开着时写上：默认形状的对象形状与升级前逐字段一致（见上面的类型注释）。
+	return {type: 'text', x: p.x, y: p.y, text: '', color, size: Math.max(8, Math.round(size)), ...(bg ? {bg: true} : {})};
 }
 
 /** 遮罩区域：两点的外接框。level 是物理像素的格子边长或模糊半径。 */

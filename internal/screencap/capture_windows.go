@@ -83,7 +83,32 @@ func (r scRect) toRect() Rect {
 // NativePlatform 返回当前平台的屏幕能力实现。
 func NativePlatform() Platform { return winPlatform{} }
 
+// winPlatform 具备「指针入图」的可选能力：编译期钉住，免得哪天把接收者改成指针、设置里的开关静默失效。
+var _ CursorGrabber = winPlatform{}
+
 type winPlatform struct{}
+
+// scDPIContextPerMonitorV2 是 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2（-4）。
+const scDPIContextPerMonitorV2 = ^uintptr(3)
+
+// scLockPerMonitorV2Thread 把调用方锁在当前 OS 线程上，并把该线程的 DPI 感知上下文切到 PerMonitorV2，
+// 返回的函数把两者都恢复。winPlatform 的每个方法都在这样一段里跑：引擎里的坐标全按「PerMonitorV2 下的
+// 物理像素」约定，而 DPI 感知是**线程级**状态、goroutine 又会在 OS 线程之间迁移——不感知 DPI 的线程上，
+// 枚举到的显示器是逻辑尺寸（实测 2560×1440@150% 报成 1707×960），GetIconInfo 给的光标也是按 DPI
+// 虚拟化缩放过的副本（位图与热点一起缩）。进程清单虽已声明 PerMonitorV2，显式进入之后这条约定才不靠运气；
+// GDI 对象也要求在创建它的线程上用，正好是同一段。
+func scLockPerMonitorV2Thread() (unlock func()) {
+	runtime.LockOSThread()
+	if err := procScSetThreadDpiContext.Find(); err != nil {
+		// 早于 Windows 10 1703 的系统没有这个 API：清单声明的 PerMonitorV2 在那里本就不生效，保持线程原样。
+		return runtime.UnlockOSThread
+	}
+	previous, _, _ := procScSetThreadDpiContext.Call(scDPIContextPerMonitorV2)
+	return func() {
+		procScSetThreadDpiContext.Call(previous)
+		runtime.UnlockOSThread()
+	}
+}
 
 // ---- 显示器枚举 ----
 
@@ -117,6 +142,7 @@ func scEnumMonitorsProc(hmon, _, _, _ uintptr) uintptr {
 }
 
 func (winPlatform) Monitors() ([]Monitor, error) {
+	defer scLockPerMonitorV2Thread()()
 	scEnumMu.Lock()
 	defer scEnumMu.Unlock()
 	scEnumMonitors = scEnumMonitors[:0]
@@ -187,9 +213,8 @@ func grab(m Monitor, buf []byte, withCursor bool) (Frame, error) {
 	}
 	pix = pix[:need]
 
-	// GDI 对象只在创建它的线程上用：同一 OS 线程里建、用、删。
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
+	// GDI 对象只在创建它的线程上用，线程还得是 PerMonitorV2（物理像素 1:1）：建、用、删都在同一段里。
+	defer scLockPerMonitorV2Thread()()
 
 	screen, _, _ := procScGetDC.Call(0)
 	if screen == 0 {
@@ -263,22 +288,30 @@ type scIconInfo struct {
 }
 
 var (
-	procScGetCursorInfo = scUser32.NewProc("GetCursorInfo")
-	procScGetIconInfo   = scUser32.NewProc("GetIconInfo")
-	procScDrawIconEx    = scUser32.NewProc("DrawIconEx")
+	procScGetCursorInfo       = scUser32.NewProc("GetCursorInfo")
+	procScGetIconInfo         = scUser32.NewProc("GetIconInfo")
+	procScDrawIconEx          = scUser32.NewProc("DrawIconEx")
+	procScSetThreadDpiContext = scUser32.NewProc("SetThreadDpiAwarenessContext")
 )
 
-// scDrawCursor 把当前的鼠标指针画进 memDC 里选着的位图（此刻是一块显示器 m 的画面）。任何一步取不到
-// 都直接返回：指针入图是可选的修饰，抓帧本身不能受它牵连。GetIconInfo 给出的两张位图是本调用方
-// 该释放的副本；光标句柄是系统的共享句柄，不能销毁。
+// scDrawCursor 把当前的鼠标指针画进 memDC 里选着的位图（此刻是一块显示器 m 的画面）。指针正被隐藏、
+// 或取不到形状时直接返回：指针入图是可选的修饰，抓帧本身不能受它牵连。
 func scDrawCursor(mem uintptr, m Monitor) {
 	var ci scCursorInfo
 	ci.Size = uint32(unsafe.Sizeof(ci))
 	if r, _, _ := procScGetCursorInfo.Call(uintptr(unsafe.Pointer(&ci))); r == 0 || ci.Flags&scCURSOR_SHOWING == 0 || ci.Cursor == 0 {
 		return
 	}
+	scDrawCursorIcon(mem, m, ci.Cursor, int(ci.X), int(ci.Y))
+}
+
+// scDrawCursorIcon 把光标 cursor 画进 memDC 里选着的位图，它的热点落在虚拟桌面的 (px, py)；整只光标都在
+// 这块屏之外就不画。GetIconInfo 给出的两张位图是本调用方该释放的副本；光标句柄是系统的共享句柄，不能销毁。
+func scDrawCursorIcon(mem uintptr, m Monitor, cursor uintptr, px, py int) {
+	// 调用方已把线程切到 PerMonitorV2（见 scLockPerMonitorV2Thread）：不感知 DPI 的线程上，GetIconInfo 给的
+	// 是按 DPI 虚拟化缩放过的副本（位图与热点一起缩），画出来的指针就不是屏幕上的样子了。
 	var ii scIconInfo
-	if r, _, _ := procScGetIconInfo.Call(ci.Cursor, uintptr(unsafe.Pointer(&ii))); r == 0 {
+	if r, _, _ := procScGetIconInfo.Call(cursor, uintptr(unsafe.Pointer(&ii))); r == 0 {
 		return
 	}
 	if ii.Mask != 0 {
@@ -287,12 +320,13 @@ func scDrawCursor(mem uintptr, m Monitor) {
 	if ii.Color != 0 {
 		defer procScDeleteObject.Call(ii.Color)
 	}
-	x, y, ok := cursorOrigin(m, int(ci.X), int(ci.Y), int32(ii.HotX), int32(ii.HotY))
+	x, y, ok := cursorOrigin(m, px, py, int32(ii.HotX), int32(ii.HotY))
 	if !ok {
 		return
 	}
-	// cx = cy = 0 且不带 DI_DEFAULTSIZE：按光标自己的像素尺寸画（置顶屏上各屏的光标本就按该屏 DPI 加载）。
-	procScDrawIconEx.Call(mem, uintptr(int32(x)), uintptr(int32(y)), ci.Cursor, 0, 0, 0, 0, scDI_NORMAL)
+	// cx = cy = 0：按光标自己的像素尺寸画。光标本就是按它所在那块屏的 DPI 加载的物理像素，1:1 画才是
+	// 用户看到的样子（PerMonitorV2 线程上实测不缩放；缩放只发生在不感知 DPI 的线程上）。
+	procScDrawIconEx.Call(mem, uintptr(int32(x)), uintptr(int32(y)), cursor, 0, 0, 0, 0, scDI_NORMAL)
 }
 
 // cursorOrigin 把指针热点在虚拟桌面里的位置换算成这块屏的位图里的绘制原点：指针尖端落在热点上，
@@ -311,6 +345,7 @@ func cursorOrigin(m Monitor, px, py int, hotX, hotY int32) (x, y int, ok bool) {
 type scPoint struct{ X, Y int32 }
 
 func (winPlatform) CursorPosition() (int, int, error) {
+	defer scLockPerMonitorV2Thread()()
 	var pt scPoint
 	if r, _, err := procScGetCursorPos.Call(uintptr(unsafe.Pointer(&pt))); r == 0 {
 		return 0, 0, fmt.Errorf("获取鼠标位置失败：%v", err)
@@ -393,6 +428,7 @@ func scEnumWindowsProc(hwnd, _ uintptr) uintptr {
 // 只会命中它，所以改按 Z 序枚举并跳过遮罩；isOverlay 用来把「本进程窗口」细分成
 // 「截图遮罩（要跳过）」与「本应用的普通窗口（要照常识别）」。
 func (winPlatform) RegionAt(x, y int, isOverlay func(hwnd uintptr) bool) (Rect, bool) {
+	defer scLockPerMonitorV2Thread()()
 	scScanMu.Lock()
 	defer scScanMu.Unlock()
 	scScan = scRegionScan{x: int32(x), y: int32(y), self: uint32(os.Getpid()), isOverlay: isOverlay}

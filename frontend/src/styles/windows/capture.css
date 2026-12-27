@@ -54,10 +54,6 @@ body.capture-only #view-start a { color: var(--accent); }
     outline-offset: -1px;
     pointer-events: none;
 }
-/* 已有选区时指针落在它外面认出的窗口：更淡的框，不和选区抢视线（在那里点一下就换成它）。 */
-.capture-hover.is-faint {
-    outline-color: color-mix(in srgb, var(--accent) 50%, transparent);
-}
 /* 选区四角的 L 形角标：1px 的细线在复杂画面上不显眼，四个白角一眼就能看出框在哪儿。 */
 .capture-corner {
     position: absolute;

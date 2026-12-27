@@ -33,6 +33,8 @@ export interface CaptureToolbarModel {
 	ocrBusy: boolean;
 	/** 选中标注的选框（CSS px、屏幕坐标）：它成为菜单的锚点时用（选择工具下点中标注出的选项条贴着它）。 */
 	pickBox?: Rect | null;
+	/** 显示器的缩放比：滑杆按 CSS 像素显示选中标注的粗细 / 字号（标注上存的是物理像素）。 */
+	scale?: number;
 }
 
 export interface CaptureToolbarActions {
@@ -125,6 +127,18 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 	grip.insertAdjacentHTML('afterbegin', iconSvg('grip', 14));
 	toolbar.appendChild(grip);
 
+	// model / flyoutShown 等状态必须先于下面建按钮的循环声明：toolLabel 会读 model（暂时性死区里读 let 就是
+	// ReferenceError——曾经因此整个截图页起不来，而只有正则对账的测试对此毫无反应）。
+	let model: CaptureToolbarModel | null = null;
+	let flyoutShown = false;
+	let anchored = false;
+	// 工具条的当前位置、默认位置与用户拖出来的偏移（都是 CSS px）。
+	let position: Point = {x: 0, y: 0};
+	let origin: Point = {x: 0, y: 0};
+	let offset: Point | null = null;
+	let viewport: Bounds = {w: 0, h: 0};
+	let flyoutBuilt = '';
+
 	const toolButtons = new Map<Tool, {button: HTMLButtonElement; chevron: HTMLElement; icon: string}>();
 	for (const meta of TOOL_META) {
 		const button = createIconButton({
@@ -170,16 +184,6 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 	cancelButton.classList.add('capture-tool-close');
 	deps.root.appendChild(toolbar);
 
-	let model: CaptureToolbarModel | null = null;
-	let flyoutShown = false;
-	let anchored = false;
-	// 工具条的当前位置、默认位置与用户拖出来的偏移（都是 CSS px）。
-	let position: Point = {x: 0, y: 0};
-	let origin: Point = {x: 0, y: 0};
-	let offset: Point | null = null;
-	let viewport: Bounds = {w: 0, h: 0};
-	let flyoutBuilt = '';
-
 	/** 工具按钮的无障碍名称：形状工具带上当前档位。 */
 	function toolLabel(tool: Tool, label: string): string {
 		const meta = TOOL_META.find((m) => m.tool === tool);
@@ -197,11 +201,14 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 	}
 
 	function selectTool(tool: Tool): void {
+		host.closeMenu();
 		// 换到别的工具：展开它的二级菜单；点的是当前工具：切换展开 / 收起。显不显示得出来由 renderFlyout
 		// 按状态判（选择工具要有选中的标注才有菜单）。
-		flyoutShown = !model || model.state.tool !== tool || !flyoutShown;
-		host.closeMenu();
+		const before = model ? model.state.tool : null;
 		actions.setTool(tool);
+		// 状态机没换成（手势进行中，这一笔按落笔工具画完）：展开态原样保留，二级菜单不该凭空开或关。
+		if (model && before !== null && model.state.tool === before && before !== tool) return;
+		flyoutShown = before === null || before !== tool || !flyoutShown;
 		// 点的是当前工具时状态机什么都不变、宿主不会重绘：二级菜单的展开 / 收起得自己落地。
 		renderFlyout();
 	}
@@ -265,9 +272,10 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 			if (picked) {
 				const meta = TOOL_META.find((m) => m.tool === fm.tool);
 				const label = meta ? meta.label : '';
-				const index = st.selected;
-				// 点类型图标 = 切到这个标注的工具，并且它还选着（接着调它的选项）。
+				// 点类型图标 = 切到这个标注的工具，并且它还选着（接着调它的选项）。下标点击时才读：菜单是按结构键
+				// 复用的，建菜单时捕获的下标会停在那一刻（点过别的标注之后再点它，选框会跳回旧的标注）。
 				ui.pick = flyoutIcon(row, shapeTypeIcon(picked), '切到' + label, () => {
+					const index = model ? model.state.selected : null;
 					actions.setTool(fm.tool);
 					if (index !== null) actions.selectShape(index);
 					flyoutShown = true;
@@ -323,7 +331,13 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 			ui.colorTrigger = trigger;
 			ui.colorDot = dot;
 		}
-		if (fm.textBg) ui.textBg = segment(options, 'capture-seg-btn capture-text-bg', '底色', st.textBg, () => actions.setTextBg(!st.textBg));
+		if (fm.textBg) {
+			// 取值点击时才读：菜单按结构键复用，这里捕获的 state 会停在建菜单那一刻（以前只能开不能关）。
+			// 显示的是「动了它会改到谁」——选中了文字就是它的底色，否则是工具档位（与 syncFlyout 同一口径）。
+			ui.textBg = segment(options, 'capture-seg-btn capture-text-bg', '底色', textBgShown(st), () => {
+				if (model) actions.setTextBg(!textBgShown(model.state));
+			});
+		}
 		if (fm.mask) {
 			const clear = createButton({label: '清除', size: 'sm', onClick: () => actions.clearMasks()});
 			options.appendChild(clear);
@@ -345,6 +359,12 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 		return node;
 	}
 
+	/** 「底色」开关此刻显示的取值：选中了文字就是它的底色，否则是工具档位。 */
+	function textBgShown(st: CaptureState): boolean {
+		const picked = selectedShape(st);
+		return picked && picked.type === 'text' ? picked.bg === true : st.textBg;
+	}
+
 	/** 同步取值：滑杆正被拖着时只在外部值真的变了的时候才写回，不抢用户的手。线型 / 头数 / 画笔档位按选中的标注显示。 */
 	function syncFlyout(st: CaptureState, fm: FlyoutModel): void {
 		const picked = fm.actions ? selectedShape(st) : null;
@@ -355,7 +375,7 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 		}
 		for (const [style, button] of ui.lineStyles) setPressed(button, (picked ? lineStyleOf(picked) : st.lineStyle) === style);
 		for (const [heads, button] of ui.heads) setPressed(button, (picked && picked.type === 'arrow' ? picked.heads ?? 'single' : st.arrowHeads) === heads);
-		if (ui.textBg) setPressed(ui.textBg, picked && picked.type === 'text' ? picked.bg === true : st.textBg);
+		if (ui.textBg) setPressed(ui.textBg, textBgShown(st));
 		for (const [kind, button] of ui.maskKinds) setPressed(button, st.maskKind === kind);
 		for (const [style, button] of ui.maskStyles) setPressed(button, st.maskStyle === style);
 		if (ui.slider && fm.slider && ui.slider.control.value !== fm.slider.value) ui.slider.control.setValue(fm.slider.value);
@@ -377,7 +397,7 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 			return;
 		}
 		if (!flyout) flyout = host.openFlyout('capture-flyout', () => {});
-		const fm = flyoutModel(st);
+		const fm = flyoutModel(st, model?.scale);
 		if (flyoutStructureKey(fm) !== flyoutBuilt) buildFlyout(fm);
 		syncFlyout(st, fm);
 		placeFlyout();

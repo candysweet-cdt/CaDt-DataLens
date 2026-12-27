@@ -6,7 +6,7 @@ import {
     HISTORY_LIMIT, MIN_SHAPE, TOOL_KEYS, TOOLS,
     adoptRegion, beginDraw, beginErase, beginMove, beginResize, beginSelection, beginShapeMove, beginShapeResize, beginText,
     canRedo, canUndo, cancelOperation, clearMasks, deleteSelectedShape, duplicateSelectedShape, endDraw, endErase, endMove, endResize, endSelection,
-    endShapeMove, endShapeResize, endText, exportSelection, gestureInProgress, initialCaptureState, nextMarkerNumber, nudgeSelectedShape, nudgeSelection,
+    endShapeMove, endShapeResize, endText, exportSelection, gestureInProgress, initialCaptureState, moveTextDraft, nextMarkerNumber, nudgeSelectedShape, nudgeSelection,
     redo, resizeSelectionBy, restoreSelection, selectedBox, selectedShape, selectShape, setArrowHeads, setBrushCss, setColor, setFontSizeCss, setHighlightCss,
     setLineStyle, setMarkerCss, setMaskCss, setMaskKind, setMaskStyle, setPenKind, setShapeKind, setStrokeCss, setTextBg, setTool, shapeAtPoint, undo,
     updateDraw, updateErase, updateMove, updateResize, updateSelection, updateShapeMove, updateShapeResize, updateText,
@@ -78,16 +78,28 @@ test('拖选出屏：选区被钳在本屏内', () => {
     assert.deepEqual(st.selection, {x: 700, y: 0, w: 100, h: 550});
 });
 
-test('已有选区时在选区外重选：旧选区与标注先收起，新选区不成立则还原', () => {
+test('已有选区时在选区外重选：旧选区与标注先收起；拖出面积是新选区，只是点击则清掉，半途取消才还原', () => {
     const withShape = draw(setTool(selected(), 'arrow'), {x: 150, y: 150}, {x: 250, y: 250});
     assert.equal(withShape.shapes.length, 1);
     const begun = beginSelection(withShape, {x: 600, y: 500});
     assert.equal(begun.phase, 'dragging');
     assert.equal(begun.shapes.length, 0);
-    const undone = endSelection(updateSelection(begun, {x: 602, y: 501}), {x: 602, y: 501});
-    assert.equal(undone.phase, 'selected');
-    assert.deepEqual(undone.selection, withShape.selection);
-    assert.equal(undone.shapes.length, 1);
+    // 拖选半途被打断（丢了指针捕获等）：还原到拖选之前，不入历史。
+    const restored = cancelOperation(updateSelection(begun, {x: 650, y: 520}));
+    assert.equal(restored.phase, 'selected');
+    assert.deepEqual(restored.selection, withShape.selection);
+    assert.equal(restored.shapes.length, 1);
+    assert.equal(restored.past.length, withShape.past.length);
+    // 在选区外只是点击 = 清掉选区（2026-12-27 实机反馈）；清之前的样子入历史，撤销连标注一起回来。
+    const cleared = endSelection(updateSelection(begun, {x: 602, y: 501}), {x: 602, y: 501});
+    assert.equal(cleared.phase, 'idle');
+    assert.equal(cleared.selection, null);
+    assert.equal(cleared.shapes.length, 0);
+    assert.equal(canUndo(cleared), true);
+    const back = undo(cleared);
+    assert.equal(back.phase, 'selected');
+    assert.deepEqual(back.selection, withShape.selection);
+    assert.equal(back.shapes.length, 1);
     const reselected = endSelection(updateSelection(begun, {x: 750, y: 580}), {x: 750, y: 580});
     assert.deepEqual(reselected.selection, {x: 600, y: 500, w: 150, h: 80});
     assert.equal(reselected.shapes.length, 0);
@@ -103,17 +115,13 @@ test('单击选窗口：按下时光标停在识别到的窗口上，松手只�
     // 松手落在了那块窗口之外：不算点击选中，回到 idle。
     const missed = endSelection(begun, {x: 700, y: 550});
     assert.equal(missed.phase, 'idle');
-    // 已有选区时在选区外按下也记识别区域：只是点击就换成那个窗口，并把换之前的选区入历史。
+    // 已有选区时在选区外点一下：清掉它，不管指针下认出了哪扇窗口（想换目标就重新选）；撤销回到原选区。
     const swap = beginSelection(selected(), {x: 450, y: 350}, window);
-    assert.deepEqual(swap.pressHover, window);
-    const swapped = endSelection(swap, {x: 451, y: 351});
-    assert.equal(swapped.phase, 'selected');
-    assert.deepEqual(swapped.selection, window);
-    assert.deepEqual(undo(swapped).selection, selected().selection);
-    // 松手的位置不在识别区域内：换不成，回到原选区（标注也在）。
-    const kept = endSelection(beginSelection(selected(), {x: 450, y: 350}, {x: 0, y: 0, w: 100, h: 100}), {x: 451, y: 351});
-    assert.deepEqual(kept.selection, selected().selection);
-    assert.equal(kept.shapes.length, 0);
+    const cleared = endSelection(swap, {x: 451, y: 351});
+    assert.equal(cleared.phase, 'idle');
+    assert.equal(cleared.selection, null);
+    assert.deepEqual(undo(cleared).selection, selected().selection);
+    assert.equal(endSelection(beginSelection(selected(), {x: 450, y: 350}, null), {x: 450, y: 350}).phase, 'idle');
 });
 
 test('restoreSelection：新一轮直接框出上次的选区——没有标注、不入历史，可以直接复制', () => {
@@ -132,10 +140,11 @@ test('restoreSelection：新一轮直接框出上次的选区——没有标注�
     }
     // 只在「还没有选区」时恢复：页面上已经有选区就不动它。
     assert.equal(restoreSelection(st, {x: 0, y: 0, w: 50, h: 50}), st);
-    // 恢复的选区可以照常拖走、缩放、在选区外重选。
+    // 恢复的选区可以照常拖走、缩放、在选区外另起一个；在选区外只是点一下则清掉它（Ctrl+Z 能回来）。
     assert.deepEqual(nudgeSelection(st, 10, -5).selection, {x: 110, y: 115, w: 300, h: 200});
-    const re = beginSelection(st, {x: 600, y: 500}, {x: 600, y: 500, w: 150, h: 80});
-    assert.deepEqual(endSelection(re, {x: 600, y: 500}).selection, {x: 600, y: 500, w: 150, h: 80});
+    const re = beginSelection(st, {x: 600, y: 500});
+    assert.deepEqual(endSelection(updateSelection(re, {x: 750, y: 580}), {x: 750, y: 580}).selection, {x: 600, y: 500, w: 150, h: 80});
+    assert.equal(endSelection(re, {x: 600, y: 500}).phase, 'idle');
 });
 
 test('adoptRegion：直接采用识别到的区域；越出本屏的部分裁掉，没有可用面积按取消拖选处理', () => {
@@ -657,4 +666,32 @@ test('键盘微调选区：方向键整体挪动（标注跟着走）；Shift + 
     assert.equal(grown.shapes.length, 0, '尺寸变了：标注清空');
     assert.deepEqual(undo(grown).shapes, st.shapes, '可撤销');
     assert.equal(resizeSelectionBy(st, 0, 0).past.length, st.past.length);
+});
+
+test('文字底色：开着时新落的文字带底色块；关着时不写 bg（默认形状与升级前逐字段一致）', () => {
+    const on = setTextBg(setTool(selected(), 'text'), true);
+    assert.equal(on.textBg, true);
+    const draft = beginText(on, {x: 150, y: 150}).draft;
+    assert.deepEqual(draft, {type: 'text', x: 50, y: 50, text: '', color: on.color, size: DEFAULT_FONT_CSS, bg: true});
+    const off = beginText(setTool(selected(), 'text'), {x: 150, y: 150}).draft;
+    assert.equal(off && 'bg' in off, false, '底色关着：草稿上没有 bg 字段');
+    // 改已有的一段文字：沿用它自己的底色，不看工具档位。
+    const committed = endText(updateText(beginText(on, {x: 150, y: 150}), '带底色'));
+    const editing = beginText(setTool(selectShape(committed, null), 'move'), {x: 52, y: 52}, 1, 0);
+    assert.equal(editing.draft && editing.draft.type === 'text' && editing.draft.bg, true);
+});
+
+test('输入中挪动文字草稿：选区坐标、取整、钳在选区里；没动返回原对象，不在 typing 时原样返回', () => {
+    const typing = beginText(setTool(selected(), 'text'), {x: 150, y: 150});
+    const at = (st: CaptureState) => (st.draft && st.draft.type === 'text' ? {x: st.draft.x, y: st.draft.y} : null);
+    assert.deepEqual(at(typing), {x: 50, y: 50});
+    assert.deepEqual(at(moveTextDraft(typing, 10.4, 20.6)), {x: 10, y: 21});
+    assert.deepEqual(at(moveTextDraft(typing, -50, 9999)), {x: 0, y: 200}, '钳在选区（300×200）里');
+    assert.deepEqual(at(moveTextDraft(typing, 9999, -1)), {x: 300, y: 0});
+    assert.equal(moveTextDraft(typing, 50, 50), typing, '没动：原对象');
+    assert.equal(moveTextDraft(typing, 50.4, 49.6), typing, '取整后没变：原对象');
+    const same = selected();
+    assert.equal(moveTextDraft(same, 1, 1), same, '不在 typing：原样返回');
+    // 不入历史。
+    assert.deepEqual(moveTextDraft(typing, 10, 10).past, typing.past);
 });

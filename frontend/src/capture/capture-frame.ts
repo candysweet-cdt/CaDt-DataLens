@@ -57,9 +57,18 @@ export function ocrTokenFromSearch(search: string): string | null {
 	return OCR_TOKEN.test(raw) ? raw : null;
 }
 
-/** 贴图窗一次滚轮的缩放倍率：向上放大 10%，向下缩小 10%。 */
-export function zoomFactor(deltaY: number): number {
-	return deltaY < 0 ? 1.1 : 1 / 1.1;
+/** 贴图窗滚轮缩放一格的倍率（操作条上的缩小 / 放大按钮也是它）。 */
+export const PIN_ZOOM_STEP = 1.1;
+
+/**
+ * 贴图窗一次滚轮事件的缩放倍率：向上放大。按 delta 连续算——鼠标一格（像素模式下约 100）是 1.1 倍，
+ * 触控板一次只滚几个像素就只缩一点点。以前只看正负号：触控板上每来一个事件都跳 10%，一秒能翻十几倍。
+ */
+export function zoomFactor(deltaY: number, deltaMode = 0): number {
+	if (!Number.isFinite(deltaY) || deltaY === 0) return 1;
+	// 像素模式按 100 算一格；行模式 3 行一格；页模式一页算三格。
+	const perStep = deltaMode === 1 ? 3 : deltaMode === 2 ? 1 / 3 : 100;
+	return Math.pow(PIN_ZOOM_STEP, -deltaY / perStep);
 }
 
 /** 帧画好后的进度串：带 sessionId，防止上一轮迟到的 painted 把新一轮没画好的窗口标成已画好。 */

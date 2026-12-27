@@ -41,6 +41,11 @@ export async function saveOcrText(backend: Backend, text: string, now: Date): Pr
 	return true;
 }
 
+/** 字数按码点数（「已复制 N 字」）：`.length` 数的是 UTF-16 码元，一个 emoji / 生僻字算两个。 */
+export function charCount(text: string): number {
+	return [...text].length;
+}
+
 export function createCaptureOcrResult(deps: CaptureOcrResultDeps): CaptureOcrResult {
 	const doc = deps.doc;
 	const backend = deps.backend;
@@ -53,7 +58,8 @@ export function createCaptureOcrResult(deps: CaptureOcrResultDeps): CaptureOcrRe
 	source.textContent = deps.backendLabel ?? '';
 	source.hidden = !deps.backendLabel;
 	const actions = el('div', 'ocr-actions');
-	const text = createTextarea({className: 'ocr-text', spellcheck: false, attrs: {'aria-label': '识别结果'}});
+	// data-esc-local：改着文字时 Esc 归输入框（元素级语义），不会把整扇结果窗关掉、改动全丢。
+	const text = createTextarea({className: 'ocr-text', spellcheck: false, attrs: {'aria-label': '识别结果', 'data-esc-local': ''}});
 	const input = text.control as HTMLTextAreaElement;
 	const status = el('span', 'ocr-status');
 	status.setAttribute('role', 'status');
@@ -72,8 +78,13 @@ export function createCaptureOcrResult(deps: CaptureOcrResultDeps): CaptureOcrRe
 			return;
 		}
 		try {
-			await copyTextToClipboard(value);
-			flash('已复制 ' + value.length + ' 字');
+			// copyTextToClipboard 不抛错、只返回有没有写进去：得看返回值，不然写失败了也提示「已复制」。
+			const ok = await copyTextToClipboard(value, {goCopy: (copied) => backend.CopyText(copied)});
+			if (ok) flash('已复制 ' + charCount(value) + ' 字');
+			else {
+				console.warn('复制识别结果失败：剪贴板不可用');
+				flash('复制失败');
+			}
 		} catch (err) {
 			// 忽略原因：个别环境不给写剪贴板，在状态栏说一声即可
 			console.warn('复制识别结果失败', err);
@@ -124,7 +135,7 @@ export function createCaptureOcrResult(deps: CaptureOcrResultDeps): CaptureOcrRe
 		const value = await backend.ScreenCaptureOCRText(deps.token);
 		if (disposed) return;
 		input.value = value;
-		flash(value ? value.length + ' 字' : '没有识别到文字');
+		flash(value ? charCount(value) + ' 字' : '没有识别到文字');
 	}
 
 	return {

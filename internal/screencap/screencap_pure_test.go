@@ -219,9 +219,20 @@ func TestNormalizeSettingsFallsBackOnClash(t *testing.T) {
 			t.Errorf("热键 %q 应回落默认：%+v", hotkey, got)
 		}
 	}
-	// 缺省：记住上次选区是开着的（反复截同一块是常态）；指针入图默认关（教程才需要）。
-	if def := DefaultSettings(); !def.RememberSelection || def.IncludeCursor {
+	// 缺省：记住上次选区与指针入图都关——一进截图就带着上次的框反而挡着重新选区（2026-12-27 实机反馈），指针入图教程才需要。
+	if def := DefaultSettings(); def.RememberSelection || def.IncludeCursor {
 		t.Fatalf("默认值不对：%+v", def)
+	}
+	// 没写这一项（旧配置 / 手写配置）时 ReadSettings 路径给出的也是关：默认值只有 DefaultSettings 一处。
+	if got := NormalizeSettings(Settings{}); got.RememberSelection {
+		t.Fatalf("没写 rememberSelection 时应按默认（关），得到 %+v", got)
+	}
+	// 文字识别的后端名去空白；超长的当没选。
+	if got := NormalizeSettings(Settings{OCRChoice: " backend-2 "}); got.OCRChoice != "backend-2" {
+		t.Fatalf("OCRChoice = %q，应去掉首尾空白", got.OCRChoice)
+	}
+	if got := NormalizeSettings(Settings{OCRChoice: strings.Repeat("a", ocrChoiceMax+1)}); got.OCRChoice != "" {
+		t.Fatalf("超长的 OCRChoice 应归一成空，得到 %q", got.OCRChoice)
 	}
 }
 
@@ -280,7 +291,7 @@ func TestCaptureConfigParity(t *testing.T) {
 	}
 	for _, tag := range []string{
 		`json:"enabled,omitempty"`, `json:"hotkey,omitempty"`, `json:"saveDir,omitempty"`, `json:"copyOnSave,omitempty"`,
-		`json:"includeCursor,omitempty"`, `json:"rememberSelection,omitempty"`, `json:"lastSelection,omitempty"`,
+		`json:"includeCursor,omitempty"`, `json:"rememberSelection,omitempty"`, `json:"ocrChoice,omitempty"`, `json:"lastSelection,omitempty"`,
 	} {
 		if !bytes.Contains(body, []byte(tag)) {
 			t.Errorf("appconfig.Capture 缺 json tag %s（与 screencap.Settings 的键一一对应）", tag)
@@ -294,7 +305,7 @@ func TestCaptureConfigParity(t *testing.T) {
 	}
 }
 
-var captureConfigKeys = []string{"enabled", "hotkey", "saveDir", "copyOnSave", "includeCursor", "rememberSelection", "lastSelection"}
+var captureConfigKeys = []string{"enabled", "hotkey", "saveDir", "copyOnSave", "includeCursor", "rememberSelection", "ocrChoice", "lastSelection"}
 
 // TestRestoreFor 记住的选区只回到它所在的那块屏，并钳到当前屏内：换过分辨率后被裁得太小就不恢复。
 func TestRestoreFor(t *testing.T) {

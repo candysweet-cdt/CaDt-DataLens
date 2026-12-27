@@ -117,6 +117,14 @@ test('选中即出选项：二级菜单跟着选中的标注走，末尾出删�
     const same = flyoutModel(hl);
     assert.deepEqual([same.tool, same.picked, same.actions], ['pen', false, true]);
     assert.deepEqual(same.slider, {label: '笔宽', ...HIGHLIGHT_RANGE, value: hl.highlightCss});
+    // 滑杆显示的是「动了它会改到谁」的取值：选中了一条线宽与工具档位不同的笔迹 / 图形，滑杆停在它的线宽上
+    // （以前一律取工具档位：选中的矩形线宽 10、滑杆停在 4，一拖先跳回滑杆的位置），缩放比大于 1 时换算回 CSS 口径。
+    const thick: CaptureState = {...hl, shapes: [{type: 'pen', points: [0, 0, 10, 10], color: '#000', width: 30, highlight: true}]};
+    assert.equal(flyoutModel(thick).slider?.value, 30);
+    assert.equal(flyoutModel(thick, 1.5).slider?.value, 20, '物理像素 30 ÷ 1.5 = 20 CSS px');
+    const fat: CaptureState = {...setTool(selected, 'shape'), shapes: [{type: 'rect', x: 0, y: 0, w: 100, h: 50, color: '#000', width: 20, fill: false}], selected: 0, strokeCss: 4};
+    assert.deepEqual([flyoutModel(fat).slider?.value, flyoutModel(fat, 2).slider?.value], [20, 10], '选中矩形的线宽，而不是工具档位 4');
+    assert.equal(flyoutModel(selectShape(fat, null)).slider?.value, 4, '取消选中：回到工具档位');
     // 取消选中：回到当前工具自己的选项
     assert.deepEqual([flyoutModel(selectShape(withText, null)).tool, flyoutModel(selectShape(withText, null)).actions], ['pen', false]);
     // 橡皮擦下即使还选着标注，也不出菜单

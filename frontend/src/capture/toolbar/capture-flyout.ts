@@ -141,7 +141,11 @@ export interface FlyoutModel {
 
 const NO_OPTIONS = {kinds: false, penKinds: false, lineStyle: false, heads: false, textBg: false};
 
-export function flyoutModel(st: CaptureState): FlyoutModel {
+/**
+ * 二级菜单的内容清单：工具条据此决定画哪几行、滑杆的范围与当前值。scale 是显示器的缩放比——标注上的
+ * 粗细 / 字号存的是物理像素，滑杆按 CSS 像素显示，要换算回去。
+ */
+export function flyoutModel(st: CaptureState, scale = 1): FlyoutModel {
 	const empty: FlyoutModel = {tool: st.tool, picked: false, actions: false, ...NO_OPTIONS, slider: null, brush: null, color: false, mask: false, canClear: false};
 	if (!flyoutWanted(st)) return empty;
 	const pickedShape = selectedShape(st);
@@ -151,25 +155,36 @@ export function flyoutModel(st: CaptureState): FlyoutModel {
 		picked: !!pickedShape && tool !== st.tool,
 		actions: !!pickedShape,
 	};
+	// 滑杆显示的是「动了它会改到谁」的取值：有选中的标注就是它的，否则是工具档位。以前一律取工具档位——
+	// 选中的矩形线宽是 10、滑杆却停在 4，一拖先跳回滑杆的位置；而同一张菜单里的线型 / 头数 / 底色是按选中标注显示的。
+	const css = (px: number): number => Math.round(px / (scale > 0 ? scale : 1));
+	const p = pickedShape;
+	const lineWidth = (ok: boolean): number | null => (ok && p && 'width' in p ? css(p.width) : null);
+	const dotSize = (ok: boolean): number | null => (ok && p && (p.type === 'marker' || p.type === 'text') ? css(p.size) : null);
 	const stroke = {label: '粗细', ...STROKE_RANGE, value: st.strokeCss};
+	const strokeOf = (ok: boolean): typeof stroke => ({...stroke, value: lineWidth(ok) ?? st.strokeCss});
 	switch (tool) {
 		case 'shape':
-			return {...base, kinds: true, lineStyle: true, slider: stroke, color: true};
+			return {...base, kinds: true, lineStyle: true, slider: strokeOf(p?.type === 'rect' || p?.type === 'ellipse' || p?.type === 'line'), color: true};
 		case 'arrow':
-			return {...base, lineStyle: true, heads: true, slider: stroke, color: true};
+			return {...base, lineStyle: true, heads: true, slider: strokeOf(p?.type === 'arrow'), color: true};
 		case 'pen': {
 			// 荧光笔档位下滑杆调的是笔宽（另一段范围），普通画笔调线宽。
-			const highlighter = pickedShape ? pickedShape.type === 'pen' && pickedShape.highlight === true : st.penKind === 'highlighter';
-			return {...base, penKinds: true, slider: highlighter ? {label: '笔宽', ...HIGHLIGHT_RANGE, value: st.highlightCss} : stroke, color: true};
+			const highlighter = p ? p.type === 'pen' && p.highlight === true : st.penKind === 'highlighter';
+			const mine = p?.type === 'pen';
+			return {...base, penKinds: true, color: true,
+				slider: highlighter
+					? {label: '笔宽', ...HIGHLIGHT_RANGE, value: lineWidth(mine) ?? st.highlightCss}
+					: strokeOf(mine)};
 		}
 		case 'marker':
-			return {...base, slider: {label: '大小', ...MARKER_RANGE, value: st.markerCss}, color: true};
+			return {...base, slider: {label: '大小', ...MARKER_RANGE, value: dotSize(p?.type === 'marker') ?? st.markerCss}, color: true};
 		case 'text':
-			return {...base, slider: {label: '大小', ...FONT_RANGE, value: st.fontSizeCss}, color: true, textBg: true};
+			return {...base, slider: {label: '大小', ...FONT_RANGE, value: dotSize(p?.type === 'text') ?? st.fontSizeCss}, color: true, textBg: true};
 		default:
 			return {
 				...base,
-				slider: {label: st.maskStyle === 'blur' ? '强度' : '像素', ...MASK_RANGE, value: st.maskCss},
+				slider: {label: st.maskStyle === 'blur' ? '强度' : '像素', ...MASK_RANGE, value: p?.type === 'mask' ? css(p.level) : st.maskCss},
 				brush: st.maskKind === 'stroke' ? {label: '笔刷', ...BRUSH_RANGE, value: st.brushCss} : null,
 				color: false, mask: true, canClear: st.shapes.some((s) => s.type === 'mask'),
 			};

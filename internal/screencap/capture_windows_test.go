@@ -11,9 +11,9 @@ package screencap
 import (
 	"os"
 	"runtime"
-	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func skipWithoutDesktop(t *testing.T) {
@@ -25,19 +25,12 @@ func skipWithoutDesktop(t *testing.T) {
 
 // enterPerMonitorV2 把测试线程对齐成主程序的 DPI 感知级别：主程序靠清单是 PerMonitorV2，
 // go test 进程默认不感知——枚举到的显示器是逻辑尺寸、抓到的帧也是系统缩放过的，量出的
-// 耗时偏乐观。DPI 感知上下文是**线程级**的，所以顺手锁住 OS 线程，goroutine 换了线程就对不上了。
+// 耗时偏乐观。用的是抓屏路径自己的那一段（scLockPerMonitorV2Thread）。
+// DPI 感知上下文是**线程级**的，而 t.Run 的子测试跑在另一个 goroutine（另一条 OS 线程）上：
+// 子测试里直接碰 GDI 的，要在子测试里再调一次。
 func enterPerMonitorV2(t *testing.T) {
 	t.Helper()
-	user32 := syscall.NewLazyDLL("user32.dll")
-	get := user32.NewProc("GetThreadDpiAwarenessContext")
-	set := user32.NewProc("SetThreadDpiAwarenessContext")
-	runtime.LockOSThread()
-	previous, _, _ := get.Call()
-	set.Call(^uintptr(3)) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
-	t.Cleanup(func() {
-		set.Call(previous)
-		runtime.UnlockOSThread()
-	})
+	t.Cleanup(scLockPerMonitorV2Thread())
 }
 
 func TestWindowsMonitorsAndGrabEveryScreen(t *testing.T) {
@@ -105,6 +98,191 @@ func TestWindowsGrabRejectsAbsurdSize(t *testing.T) {
 	}
 }
 
+// 造测试光标与铺底色只在这一份测试里用，过程入口就不进生产文件。
+var (
+	procScFillRect           = scUser32.NewProc("FillRect")
+	procScCreateBrush        = scGdi32.NewProc("CreateSolidBrush")
+	procScCreateDIBSection   = scGdi32.NewProc("CreateDIBSection")
+	procScCreateIconIndirect = scUser32.NewProc("CreateIconIndirect")
+	procScDestroyCursor      = scUser32.NewProc("DestroyCursor")
+)
+
+// scPaintFill 是测试位图的底色：COLORREF 是 0x00BBGGRR，即 RGB(10, 20, 30)。
+const scPaintFill = 0x001E140A
+
+// scDPIContextUnaware 是 DPI_AWARENESS_CONTEXT_UNAWARE（-1）。
+const scDPIContextUnaware = ^uintptr(0)
+
+// scBitmapInfo2 是带两项颜色表的 BITMAPINFO（1 位 DIB 段要两项）。
+type scBitmapInfo2 struct {
+	Header scBitmapInfoHeader
+	Colors [2]uint32
+}
+
+// scTestCursor 造一支尺寸与热点都确定的光标：w×h、整张不透明的纯白、热点在 (hotX, hotY)。
+// 不用系统箭头——它的形状、柔边与大小随指针方案、指针大小和 DPI 变，钉不住「画在哪」。
+func scTestCursor(t *testing.T, screen uintptr, w, h int, hotX, hotY uint32) uintptr {
+	t.Helper()
+	var color, mask uintptr
+	t.Cleanup(func() {
+		if color != 0 {
+			procScDeleteObject.Call(color)
+		}
+		if mask != 0 {
+			procScDeleteObject.Call(mask)
+		}
+	})
+	// 颜色层：32 位 DIB 段（带 alpha），整张填成不透明的白。
+	var cbi scBitmapInfo
+	cbi.Header.Size = uint32(unsafe.Sizeof(cbi.Header))
+	cbi.Header.Width, cbi.Header.Height = int32(w), int32(h)
+	cbi.Header.Planes, cbi.Header.BitCount = 1, 32
+	var bits *byte
+	color, _, _ = procScCreateDIBSection.Call(screen, uintptr(unsafe.Pointer(&cbi)), scDIBRGB, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if color == 0 || bits == nil {
+		t.Skip("建不了 32 位 DIB 段")
+	}
+	pix := unsafe.Slice(bits, w*h*4)
+	for i := range pix {
+		pix[i] = 255
+	}
+	// 掩码层：1 位 DIB 段，建出来全是零（像素全看 alpha）。
+	var mbi scBitmapInfo2
+	mbi.Header.Size = uint32(unsafe.Sizeof(mbi.Header))
+	mbi.Header.Width, mbi.Header.Height = int32(w), int32(h)
+	mbi.Header.Planes, mbi.Header.BitCount = 1, 1
+	mbi.Header.ClrUsed = 2
+	bits = nil
+	mask, _, _ = procScCreateDIBSection.Call(screen, uintptr(unsafe.Pointer(&mbi)), scDIBRGB, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if mask == 0 {
+		t.Skip("建不了 1 位 DIB 段")
+	}
+	ii := scIconInfo{HotX: hotX, HotY: hotY, Mask: mask, Color: color}
+	cursor, _, _ := procScCreateIconIndirect.Call(uintptr(unsafe.Pointer(&ii)))
+	if cursor == 0 {
+		t.Skip("造不出测试光标")
+	}
+	t.Cleanup(func() { procScDestroyCursor.Call(cursor) })
+	return cursor
+}
+
+// scPainted 读回 mem 里 bmp 的像素，给出「与底色不同」的像素个数与包围盒（含端点）；一个都没有时 ok 为假。
+func scPainted(t *testing.T, mem, bmp uintptr, w, h int) (count, x0, y0, x1, y1 int, ok bool) {
+	t.Helper()
+	// 读回像素（与 Grab 同款：GetDIBits；行序自下而上、BGRA）。
+	pix := make([]byte, w*h*4)
+	var bi scBitmapInfo
+	bi.Header.Size = uint32(unsafe.Sizeof(bi.Header))
+	bi.Header.Width, bi.Header.Height = int32(w), int32(h)
+	bi.Header.Planes, bi.Header.BitCount = 1, 32
+	if rows, _, _ := procScGetDIBits.Call(mem, bmp, 0, uintptr(h), uintptr(unsafe.Pointer(&pix[0])),
+		uintptr(unsafe.Pointer(&bi)), scDIBRGB); rows == 0 {
+		t.Fatal("读不回位图像素")
+	}
+	x0, y0, x1, y1 = w, h, -1, -1
+	for row := 0; row < h; row++ {
+		y := h - 1 - row
+		for x := 0; x < w; x++ {
+			i := (row*w + x) * 4
+			if pix[i] == 30 && pix[i+1] == 20 && pix[i+2] == 10 { // 底色 RGB(10, 20, 30)
+				continue
+			}
+			count++
+			x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+		}
+	}
+	return count, x0, y0, x1, y1, count > 0
+}
+
+// scOnUnawareThread 在一条「不感知 DPI」的 OS 线程上同步跑 fn：fn 要用抓屏路径自己的那一段
+// （scLockPerMonitorV2Thread）才回到 PerMonitorV2。这样测的是「不管调用方线程原来是什么上下文，
+// 抓屏路径都把它对齐了」，而不是碰巧跑在一条已经对齐好的线程上。
+func scOnUnawareThread(fn func()) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := procScSetThreadDpiContext.Find(); err != nil {
+		fn()
+		return
+	}
+	previous, _, _ := procScSetThreadDpiContext.Call(scDPIContextUnaware)
+	defer procScSetThreadDpiContext.Call(previous)
+	fn()
+}
+
+// TestDrawCursorIconPaintsPixels 指针入图真的把光标画到了热点上：把一支尺寸与热点都确定的光标
+// （24×40、全不透明、热点 (3, 5)）画到一张纯色位图上，读回像素，变色区域必须恰好是
+// 「左上角 = 热点 − 热点偏移、尺寸 = 光标原尺寸」的那块矩形——原点算错、被 DPI 虚拟化缩放、
+// 整只在屏外却画了，都会在这里红。真机用例只验得出「不崩、尺寸对」，验不出指针到底画没画上、画在哪。
+// 不依赖桌面内容与用户的指针方案，所以 -short 也跑。
+func TestDrawCursorIconPaintsPixels(t *testing.T) {
+	enterPerMonitorV2(t)
+	const w, h = 96, 96
+	const cw, ch, hotX, hotY = 24, 40, 3, 5
+	screen, _, _ := procScGetDC.Call(0)
+	if screen == 0 {
+		t.Skip("取不到屏幕 DC（没有交互式桌面）")
+	}
+	defer procScReleaseDC.Call(0, screen)
+	cursor := scTestCursor(t, screen, cw, ch, hotX, hotY)
+
+	tests := []struct {
+		name           string
+		px, py         int // 热点在这块「屏」上的位置
+		wantX0, wantY0 int // 变色区域的包围盒（含端点）
+		wantX1, wantY1 int
+		wantCount      int // 变色像素个数；0 = 整只在屏外，不该画
+	}{
+		{"热点在屏中间：整张落在 热点 − (3, 5) 处", 20, 24, 17, 19, 40, 58, cw * ch},
+		{"热点在屏左上角：露出来的那部分照画，GDI 自己裁", 0, 0, 0, 0, cw - hotX - 1, ch - hotY - 1, (cw - hotX) * (ch - hotY)},
+		{"整只在屏外：不画", w + 300, 24, 0, 0, 0, 0, 0},
+	}
+	// 从一条「不感知 DPI」的线程进入，走抓屏路径自己那一段回到 PerMonitorV2——不这样对齐的话，不感知 DPI 的
+	// 线程上 GetIconInfo 给的是缩放过的副本（实测 150% 下连热点一起缩成 2/3）。GDI 对象在这同一段里建、用、删。
+	scOnUnawareThread(func() {
+		defer scLockPerMonitorV2Thread()()
+		mem, _, _ := procScCreateCompatibleDC.Call(screen)
+		if mem == 0 {
+			t.Skip("建不了内存 DC")
+		}
+		defer procScDeleteDC.Call(mem)
+		bmp, _, _ := procScCreateCompatBitmap.Call(screen, w, h)
+		if bmp == 0 {
+			t.Skip("建不了位图")
+		}
+		defer procScDeleteObject.Call(bmp)
+		brush, _, _ := procScCreateBrush.Call(scPaintFill)
+		if brush == 0 {
+			t.Skip("建不了画刷")
+		}
+		defer procScDeleteObject.Call(brush)
+		previous, _, _ := procScSelectObject.Call(mem, bmp)
+		if previous == 0 {
+			t.Skip("位图选不进内存 DC")
+		}
+		defer procScSelectObject.Call(mem, previous)
+		full := scRect{Right: w, Bottom: h}
+
+		for _, tt := range tests {
+			// 每个用例重新铺底色，再画、读回。
+			procScFillRect.Call(mem, uintptr(unsafe.Pointer(&full)), brush)
+			scDrawCursorIcon(mem, Monitor{Width: w, Height: h}, cursor, tt.px, tt.py)
+			// GetDIBits 的文档要求位图此刻不在任何 DC 里。
+			procScSelectObject.Call(mem, previous)
+			count, x0, y0, x1, y1, ok := scPainted(t, mem, bmp, w, h)
+			procScSelectObject.Call(mem, bmp)
+			switch {
+			case tt.wantCount == 0 && ok:
+				t.Errorf("%s：整只在屏外的光标不该画，实际画了 %d 个像素：(%d, %d)–(%d, %d)", tt.name, count, x0, y0, x1, y1)
+			case tt.wantCount > 0 && !ok:
+				t.Errorf("%s：画了光标之后一个像素都没变——指针根本没画上", tt.name)
+			case tt.wantCount > 0 && (count != tt.wantCount || x0 != tt.wantX0 || y0 != tt.wantY0 || x1 != tt.wantX1 || y1 != tt.wantY1):
+				t.Errorf("%s：画出的区域是 %d 个像素、包围盒 (%d, %d)–(%d, %d)；want %d 个像素、(%d, %d)–(%d, %d)",
+					tt.name, count, x0, y0, x1, y1, tt.wantCount, tt.wantX0, tt.wantY0, tt.wantX1, tt.wantY1)
+			}
+		}
+	})
+}
+
 // TestWindowsGrabWithCursor 带鼠标指针抓真实屏幕：不崩、帧与显示器同尺寸、能编码成 PNG。指针此刻在不在
 // 这块屏上、是不是显示着都不影响——抓不到指针只是画面里没有它。
 func TestWindowsGrabWithCursor(t *testing.T) {
@@ -131,6 +309,28 @@ func TestWindowsGrabWithCursor(t *testing.T) {
 	again, err := p.GrabWithCursor(m, frame.Pix)
 	if err != nil || &again.Pix[0] != &frame.Pix[0] {
 		t.Fatalf("容量合适的缓冲应被原地复用：err %v", err)
+	}
+
+	// DPI 感知是线程级的：调用方落在一条不感知 DPI 的线程上（主程序里靠清单不会，但抓屏路径不为此赌运气）时，
+	// 枚举到的显示器与抓到的帧仍是物理像素——平台层自己把线程对齐到 PerMonitorV2（scLockPerMonitorV2Thread）。
+	var virtual []Monitor
+	var virtualErr error
+	scOnUnawareThread(func() { virtual, virtualErr = p.Monitors() })
+	if virtualErr != nil || len(virtual) != len(monitors) {
+		t.Fatalf("不感知 DPI 的线程上枚举显示器：%v（%d 块，PerMonitorV2 下 %d 块）", virtualErr, len(virtual), len(monitors))
+	}
+	SortMonitors(virtual)
+	for i := range monitors {
+		if virtual[i].Device != monitors[i].Device || virtual[i].Width != monitors[i].Width || virtual[i].Height != monitors[i].Height {
+			t.Fatalf("不感知 DPI 的线程上枚举到的 %s 是 %dx%d，物理尺寸应为 %dx%d", monitors[i].Device, virtual[i].Width, virtual[i].Height, monitors[i].Width, monitors[i].Height)
+		}
+	}
+	var unaware Frame
+	var unawareErr error
+	scOnUnawareThread(func() { unaware, unawareErr = p.GrabWithCursor(m, nil) })
+	if unawareErr != nil || unaware.Width != m.Width || unaware.Height != m.Height || len(unaware.Pix) != m.Width*m.Height*4 {
+		t.Fatalf("不感知 DPI 的线程上抓到的帧应仍是物理尺寸 %dx%d：err %v，帧 %dx%d（%d 字节）",
+			m.Width, m.Height, unawareErr, unaware.Width, unaware.Height, len(unaware.Pix))
 	}
 }
 

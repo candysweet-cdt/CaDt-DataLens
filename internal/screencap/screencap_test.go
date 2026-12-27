@@ -889,21 +889,31 @@ func TestSaveOptions(t *testing.T) {
 		env.settings.CopyOnSave = opts.CopyOnSave
 		env.settings.IncludeCursor = opts.IncludeCursor
 		env.settings.RememberSelection = opts.RememberSelection
+		env.settings.OCRChoice = opts.OCRChoice
 		return nil
 	}
-	view, err := env.engine.SaveOptions(SaveOptions{SaveDir: ` D:\shots `, CopyOnSave: true, RememberSelection: true})
+	view, err := env.engine.SaveOptions(SaveOptions{SaveDir: ` D:\shots `, CopyOnSave: true, RememberSelection: true, OCRChoice: " backend-2 "})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(saved) != 1 || saved[0] != (SaveOptions{SaveDir: `D:\shots`, CopyOnSave: true, RememberSelection: true}) {
+	if len(saved) != 1 || saved[0] != (SaveOptions{SaveDir: `D:\shots`, CopyOnSave: true, RememberSelection: true, OCRChoice: "backend-2"}) {
 		t.Fatalf("交给宿主的取值应已归一：%+v", saved)
 	}
 	if view.SaveDir != `D:\shots` || !view.CopyOnSave || view.IncludeCursor || !view.RememberSelection {
 		t.Fatalf("返回的视图应以重新读到的为准：%+v", view)
 	}
+	if env.settings.OCRChoice != "backend-2" {
+		t.Fatalf("文字识别的后端名应落进设置：%q", env.settings.OCRChoice)
+	}
 	// 校验不过：不碰宿主。
 	if _, err := env.engine.SaveOptions(SaveOptions{SaveDir: `relative\dir`}); !errors.Is(err, ErrSaveDirRelative) {
 		t.Fatalf("相对路径应报 ErrSaveDirRelative，got %v", err)
+	}
+	if _, err := env.engine.SaveOptions(SaveOptions{OCRChoice: "bad\x00name"}); err == nil {
+		t.Fatal("文字识别的后端名带控制字符应被拒绝")
+	}
+	if _, err := env.engine.SaveOptions(SaveOptions{OCRChoice: strings.Repeat("a", ocrChoiceMax+1)}); err == nil {
+		t.Fatal("文字识别的后端名超长应被拒绝")
 	}
 	if len(saved) != 1 {
 		t.Fatalf("校验不过不该落盘：saved = %+v", saved)
@@ -918,7 +928,7 @@ func TestSaveOptions(t *testing.T) {
 	}
 	// 绑定面：没注入保存通道（newEnv 默认没给）报不支持。
 	bare := newEnv(t)
-	if _, err := bare.service.SaveScreenCaptureSettings("", false, false, true); !errors.Is(err, ErrSaveUnsupported) {
+	if _, err := bare.service.SaveScreenCaptureSettings("", false, false, true, "backend-1"); !errors.Is(err, ErrSaveUnsupported) {
 		t.Fatalf("没注入保存通道应报 ErrSaveUnsupported，got %v", err)
 	}
 }
@@ -964,6 +974,42 @@ func TestNewRequiresEveryDependency(t *testing.T) {
 			}()
 			New(deps)
 		}()
+	}
+}
+
+// 迟启动的遮罩页：这一轮已经有人持有选区之后才回报 booted。它没听过之前那次持有者广播，引擎要在它 booted 时
+// 把当前持有者再广播一遍——否则它加载完帧会以为各屏都能起手，直到按下才发现别的屏持有。没人持有时报空持有者。
+func TestLateBootedOverlayHearsCurrentOwner(t *testing.T) {
+	env := newEnv(t)
+	res, err := env.engine.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.attachAll(res)
+	env.bootAll(t, "capture")
+	if len(env.owners) != 1 || env.owners[0].Owner != "" || env.owners[0].SessionID != res.SessionID {
+		t.Fatalf("第一扇 booted 时没人持有，应广播一条空持有者：%+v", env.owners)
+	}
+	if owner, err := env.engine.Claim(withName("capture")); err != nil || owner != "capture" {
+		t.Fatalf("认领失败：owner=%q err=%v", owner, err)
+	}
+	if len(env.owners) != 2 {
+		t.Fatalf("认领后应共两条广播：%+v", env.owners)
+	}
+	// 第二块屏的页面现在才启动：之前的认领广播它没收到。
+	env.bootAll(t, "capture-2")
+	if len(env.owners) != 3 || env.owners[2].Owner != "capture" || env.owners[2].SessionID != res.SessionID {
+		t.Fatalf("迟启动的遮罩页 booted 时应补一条当前持有者的广播：%+v", env.owners)
+	}
+	// 释放之后又有一扇重启：广播的该是空持有者。
+	if err := env.engine.Release(withName("capture")); err != nil {
+		t.Fatal(err)
+	}
+	if _, show, err := env.engine.Progress(withName("capture"), StageBooted); err != nil || show {
+		t.Fatalf("booted(capture) = show %v, err %v", show, err)
+	}
+	if last := env.owners[len(env.owners)-1]; last.Owner != "" || last.SessionID != res.SessionID {
+		t.Fatalf("没人持有时应广播空持有者：%+v", last)
 	}
 }
 

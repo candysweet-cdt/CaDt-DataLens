@@ -147,11 +147,12 @@ type Deps struct {
 	PinShown func(windowName string)
 	// PinZoom 贴图页收到滚轮：宿主以光标为锚按倍率缩放这扇窗。
 	PinZoom func(windowName string, factor float64) error
-	// ---- 文字识别（可选，见 ocr.go）：OCR 与 OCRLabel 都给了才支持。 ----
-	// OCR 把一张 PNG 交给外部工具的 ocr 能力槽识别，返回文本；宿主负责临时文件与后端选择。
-	OCR func(ctx context.Context, pngData []byte) (text string, err error)
-	// OCRLabel 给出 ocr 能力槽当前后端的可读名（空 = 没配置，工具条不出「文字识别」）。
-	OCRLabel func() string
+	// ---- 文字识别（可选，见 ocr.go）：OCR 与 OCRInfo 都给了才支持。 ----
+	// OCR 把一张 PNG 交给外部工具的 ocr 能力槽识别，返回文本；prefer 是设置里选的后端名（空 = 槽里的第一个），
+	// 宿主负责临时文件与后端排序。
+	OCR func(ctx context.Context, prefer string, pngData []byte) (text string, err error)
+	// OCRInfo 给出 ocr 能力槽按 prefer 落定后的现状：可读名为空 = 没配置，工具条不出「文字识别」。
+	OCRInfo func(prefer string) OCRInfo
 	// OCRReady 文本已入仓：宿主开结果窗（可选）。
 	OCRReady func(token string)
 	// OCRFailed 识别失败：宿主发系统通知（可选）。
@@ -233,7 +234,8 @@ func New(deps Deps) (*Service, *Engine) {
 	}
 	e := &Engine{
 		deps: deps, platform: deps.Platform, buffers: map[string][]byte{}, finishGrace: finishGrace,
-		pins: map[string]*pinImage{}, pinWindows: map[string]string{},
+		shareKeep: shareKeep,
+		pins:      map[string]*pinImage{}, pinWindows: map[string]string{},
 		ocrTexts: map[string]string{},
 	}
 	return &Service{engine: e}, e
@@ -271,6 +273,8 @@ type Engine struct {
 	platform Platform
 	// finishGrace 是 Finish 成功后等页面收起的宽限（测试调短）。
 	finishGrace time.Duration
+	// shareKeep 是发给 AI / 应用内打开的图在内存仓里的兜底留存时长（测试调短，见 share.go）。
+	shareKeep time.Duration
 
 	mu      sync.Mutex
 	roster  []*overlay
@@ -528,6 +532,7 @@ func (e *Engine) Progress(ctx context.Context, stage string) (name string, show 
 		e.mu.Unlock()
 		return "", false, errors.New("当前窗口不是截图遮罩")
 	}
+	booted := base == StageBooted
 	switch base {
 	case StageBooted:
 		// 页面在一轮截图进行中重新启动（渲染进程崩溃后恢复）：这一扇按「还没投帧」重新记账，
@@ -565,6 +570,9 @@ func (e *Engine) Progress(ctx context.Context, stage string) (name string, show 
 	}
 	e.mu.Unlock()
 	e.Pump()
+	if booted {
+		e.announceOwner()
+	}
 	e.mu.Lock()
 	ready := false
 	if s := e.session; s != nil && !s.shown && e.allPainted() {
@@ -576,6 +584,22 @@ func (e *Engine) Progress(ctx context.Context, stage string) (name string, show 
 		e.deps.OverlaysReady()
 	}
 	return name, show, nil
+}
+
+// announceOwner 把当前的持有者再广播一遍：刚回报 booted 的遮罩页可能是这一轮开始之后才启动的（冷启动有先有后、
+// 渲染进程恢复），没听过之前那次广播——不补一条，它加载完帧会以为各屏都能起手，放大镜照常跟着指针走，
+// 直到按下才发现别的屏持有。没人持有时也广播（持有者为空），页面据此确认自己可以起手；已经在场的页面收到
+// 重复的快照只是把状态重画一遍。
+func (e *Engine) announceOwner() {
+	e.mu.Lock()
+	var info CaptureOwnerInfo
+	if s := e.session; s != nil {
+		info = CaptureOwnerInfo{SessionID: s.id, Owner: s.owner}
+	}
+	e.mu.Unlock()
+	if info.SessionID != "" {
+		e.deps.EmitOwner(info)
+	}
 }
 
 // Pump 把帧投给「页面已启动、本轮还没投递」的遮罩窗，返回是否全部画好。
@@ -906,15 +930,21 @@ type CaptureSettingsView struct {
 	DefaultSaveDir    string `json:"defaultSaveDir"`
 	IncludeCursor     bool   `json:"includeCursor"`
 	RememberSelection bool   `json:"rememberSelection"`
-	// OcrBackend 是文字识别外部工具当前后端的可读名（「来源/工具」）；空 = 没配置。
+	// OcrBackend 是文字识别实际会用的那家的可读名（「来源/工具」）；空 = 没配置。
 	OcrBackend string `json:"ocrBackend"`
+	// OcrChoice 是设置里选的后端名（ocr 槽内唯一；空 = 槽里的第一个）。设置页下拉回显它。
+	OcrChoice string `json:"ocrChoice"`
+	// OcrBackends 是 ocr 槽里配置的全部后端（设置页下拉的选项）；空 = 没配置。
+	OcrBackends []OCRBackend `json:"ocrBackends"`
 }
 
 func (e *Engine) settingsView() *CaptureSettingsView {
 	s := e.deps.LoadSettings()
+	ocr := e.OCRInfo()
 	view := &CaptureSettingsView{
 		Enabled: s.Enabled, Hotkey: s.Hotkey, SaveDir: s.SaveDir, CopyOnSave: s.CopyOnSave,
-		IncludeCursor: s.IncludeCursor, RememberSelection: s.RememberSelection, OcrBackend: e.OCRBackend(),
+		IncludeCursor: s.IncludeCursor, RememberSelection: s.RememberSelection,
+		OcrBackend: ocr.Label, OcrChoice: ocr.Choice, OcrBackends: ocr.Backends,
 	}
 	if e.platform != nil {
 		view.Supported = true
@@ -992,11 +1022,11 @@ func (s *Service) GetScreenCaptureSettings() (*CaptureSettingsView, error) {
 	return s.engine.settingsView(), nil
 }
 
-// SaveScreenCaptureSettings 保存设置页改的那几项截图设置（保存目录 / 保存时复制 / 鼠标指针入图 / 记住上次选区），
-// 返回落定后的设置视图。热键与总开关不在这里改（走统一的全局快捷键设置）。
-func (s *Service) SaveScreenCaptureSettings(saveDir string, copyOnSave, includeCursor, rememberSelection bool) (*CaptureSettingsView, error) {
+// SaveScreenCaptureSettings 保存设置页改的那几项截图设置（保存目录 / 保存时复制 / 鼠标指针入图 / 记住上次选区 /
+// 文字识别用哪家），返回落定后的设置视图。热键与总开关不在这里改（走统一的全局快捷键设置）。
+func (s *Service) SaveScreenCaptureSettings(saveDir string, copyOnSave, includeCursor, rememberSelection bool, ocrChoice string) (*CaptureSettingsView, error) {
 	return s.engine.SaveOptions(SaveOptions{
-		SaveDir: saveDir, CopyOnSave: copyOnSave, IncludeCursor: includeCursor, RememberSelection: rememberSelection,
+		SaveDir: saveDir, CopyOnSave: copyOnSave, IncludeCursor: includeCursor, RememberSelection: rememberSelection, OCRChoice: ocrChoice,
 	})
 }
 

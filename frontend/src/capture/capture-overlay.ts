@@ -23,14 +23,14 @@ import {formatColorHex, formatColorRgb} from '../core/humanize.ts';
 import {blobToDataURL, canvasToPngBlob} from '../core/image-clipboard.ts';
 import {
 	type Handle, type Point, type PressMark, type Rect,
-	CLICK_SLOP_CSS, HANDLES, SHAPE_HANDLE_RADIUS_CSS, clampRect, cursorForHandle, handleAnchor, handleAt, isDoublePress,
+	CLICK_SLOP_CSS, HANDLES, MIN_SELECTION, SHAPE_HANDLE_RADIUS_CSS, clampRect, cursorForHandle, handleAnchor, handleAt, isDoublePress,
 	magnifierAnchor, pointInRect, scaleOf, sizeLabelAnchor, toCss, toPhysical, withinCss,
 } from './capture-geometry.ts';
-import {captureTextFont, drawShape} from './capture-shapes.ts';
+import {CAPTURE_TEXT_FONT, CAPTURE_TEXT_WEIGHT, TEXT_LINE_HEIGHT, captureTextFont, drawShape, type Shape} from './capture-shapes.ts';
 import {
 	type CaptureState,
 	canRedo, canUndo, cancelOperation, clearMasks, deleteSelectedShape, duplicateSelectedShape, endText, exportSelection, gestureInProgress,
-	initialCaptureState, redo, selectShape, selectedBox, selectedShape, setColor, setArrowHeads, setBrushCss, setFontSizeCss, setHighlightCss,
+	initialCaptureState, moveTextDraft, redo, selectShape, selectedBox, selectedShape, setColor, setArrowHeads, setBrushCss, setFontSizeCss, setHighlightCss,
 	setLineStyle, setMarkerCss, setMaskCss, setMaskKind, setMaskStyle, setPenKind, setShapeKind, setStrokeCss, setTextBg, setTool, shapeAtPoint,
 	restoreSelection,
 	TOOL_KEYS, undo, updateText,
@@ -39,7 +39,7 @@ import {captureFileHint, composeCaptureCanvas} from './capture-export.ts';
 import {type CaptureFramePayload, failedStage, paintedStage, parseCaptureFrame, parseCaptureOwner} from './capture-frame.ts';
 import {MAG_SIZE_CSS, drawMagnifier, samplePixel} from './capture-magnifier.ts';
 import {dragTo, nudgeSelectionBy, pressAt, releaseAt, undoFirstPress} from './gesture/capture-pointer.ts';
-import {createPopoverHost} from './toolbar/capture-popover.ts';
+import {MENU_CLOSE_SWALLOW_MS, createPopoverHost} from './toolbar/capture-popover.ts';
 import {createCaptureToolbar, type CaptureToolbar} from './toolbar/capture-toolbar.ts';
 
 export type FinishAction = 'copy' | 'save' | 'save-as';
@@ -66,6 +66,21 @@ export interface CaptureOverlay {
 
 /** 自动识别的节流间隔（毫秒）：指针移动时每秒最多问 Go 25 次。 */
 const PROBE_INTERVAL_MS = 40;
+
+/** 松手时按下处的窗口识别还没回来，最多等这么久再判定这一下点在了哪扇窗口上（刚移过去就点）。 */
+const CLICK_PROBE_WAIT_MS = 150;
+
+/** 识别结果的新鲜度：按下点离「它是为哪个指针位置识别的」不超过这么多 CSS 像素才算数。 */
+const PROBE_FRESH_CSS = 2;
+
+/** 一次主键按下的记号（双击的兜底要回看两下）：sel 是按下时指针落在的那块选区，落在选区外为 null。 */
+type PressNote = PressMark & {sel: Rect | null};
+
+/** 选区画布上一次画的内容；这些都没变就不用重画。 */
+type Painted = {frame: string; sel: Rect; scale: number; shapes: readonly Shape[]; draft: Shape | null; editing: number | null};
+
+/** 归给焦点所在输入控件的按键：滑杆 / 取色框自己的操作键（无修饰键时）。其余按键照常当截图快捷键。 */
+const CONTROL_KEYS: ReadonlySet<string> = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
 
 /** 导出 data URL 的长度上限（字符）。JS→Go 的调用通道一次最多收 64 MiB，超了只会得到一条英文的
  * 通道错误；在这里先挡下、说人话。4K 全屏选区最坏约 44 MB，碰不到它。 */
@@ -112,7 +127,13 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 	// 本页是否持有（或正在认领）选区：持有者在选区清回无选区时让出。
 	let ownsSelection = false;
 	let claimPending = false;
-	let pendingFrame: CaptureFramePayload | null = null;
+	// 认领失败过：不再反复重试（否则每次重绘都去撞一次）。别的屏真起手了，广播照旧会把本页转被动。
+	let claimFailed = false;
+	// 窗口名还没换回来时收到的帧，按目标窗各记一条——帧事件是全窗口广播，几块屏几乎同时回报 booted 时
+	// 别的屏的帧也会到这里，只记「最后一条」会被它盖掉，本页的帧就再也等不到了。
+	const pendingFrames = new Map<string, CaptureFramePayload>();
+	// 最近一次持有者广播（不论属于哪一轮）：本页的帧比它晚到时，据此恢复「别的屏已先起手」的被动态。
+	let lastOwner: {sessionId: string; owner: string} | null = null;
 	let busy = false;
 	let disposed = false;
 	// frameSeq / frameAbort：帧加载的代次与取消闸。新一轮、resetPage 或 dispose 一到，旧加载立即作废。
@@ -122,7 +143,18 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 	let probeSeq = 0;
 	let lastProbeAt = -Infinity;
 	let probeTimer = 0;
+	// 在途的窗口识别；hover 是为 hoverAt 这个指针位置识别出来的（按下时据此判断它过没过期）。
+	let probeInFlight: Promise<void> | null = null;
+	let hoverAt: Point | null = null;
 	let toastTimer = 0;
+	// 主键按下的记号：lastPress 只记落在选区里的（选区里双击 = 复制，靠它自己量，见 capture-geometry.ts 的
+	// isDoublePress）；lastPress / prevPress 记每一次按下，给浏览器 dblclick 的兜底回看「前两下落在哪」。
+	let lastPress: PressMark | null = null;
+	let lastPressAny: PressNote | null = null;
+	let prevPressAny: PressNote | null = null;
+	let pressSeq = 0;
+	// 松手了、但这一下是不是「点中了某扇窗口」还在等识别结果（见 onPointerUp）：期间不算手势被打断。
+	let releasePending = false;
 	// 遮罩面在弹层栈里的登记：中止信号一到即出栈（窗口卸载时收口）。
 	const layerAbort = new AbortController();
 	let detachLayer: (() => void) | null = null;
@@ -132,8 +164,8 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 	// 遮罩（马赛克 / 模糊）的暂存画布：每次重绘都要用，建一次反复使。
 	const scratch = doc.createElement('canvas');
 	let textEdit: {input: HTMLTextAreaElement} | null = null;
-	// 选区里上一次主键按下的记号：选区里双击 = 复制，靠它自己量（见 capture-geometry.ts 的 isDoublePress）。
-	let lastPress: PressMark | null = null;
+	// 选区画布上一次画的内容：没变就不重画（铺满马赛克的选区整块重画要几十毫秒，指针在选区上滑过不该每次都付）。
+	let painted: Painted | null = null;
 
 	// ---- DOM ----
 	const root = doc.createElement('div');
@@ -257,25 +289,48 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		input.remove();
 	}
 
+	/** 文字块此刻的尺寸（选区坐标下的物理像素）：宽取最长的一行（每行单独量），高按行数 × 行高——与画布上的画法同一口径。 */
+	function textBlockSize(draft: Extract<Shape, {type: 'text'}>): {w: number; h: number} {
+		const lines = draft.text.split('\n');
+		let width = draft.size;
+		if (measureCtx) {
+			measureCtx.font = captureTextFont(draft.size);
+			width = Math.max(draft.size, ...lines.map((line) => measureTextWidth(measureCtx, line)));
+		} else {
+			width = Math.max(draft.size, ...lines.map((line) => [...line].length * draft.size));
+		}
+		return {w: width, h: Math.max(1, lines.length) * draft.size * TEXT_LINE_HEIGHT};
+	}
+
+	/**
+	 * 文字块不许伸出选区：提交后它画在只有选区那么大的画布上，伸出去的部分会被裁掉。落点靠右 / 靠下时，
+	 * 随着文字变宽、变多把草稿的左上角往左上挪，输入框跟着草稿走（以前落点只钳到选区的右 / 下边线，
+	 * 输入框从那里向右下伸出去，贴着屏幕右下角的选区里文字一提交就没了半截）。
+	 */
+	function keepTextInside(): void {
+		const draft = state.draft;
+		if (!state.selection || !draft || draft.type !== 'text') return;
+		const block = textBlockSize(draft);
+		state = moveTextDraft(state, Math.min(draft.x, state.selection.w - block.w), Math.min(draft.y, state.selection.h - block.h));
+	}
+
 	function fitTextInput(): void {
 		if (!textEdit || !state.draft || state.draft.type !== 'text') return;
 		const draft = state.draft;
 		const scale = dpr();
 		const cssSize = Math.max(8, draft.size / scale);
-		// 宽取最长的一行（输入框里回车换行，每行单独量），高按行数 × 行高。
 		const lines = draft.text.split('\n');
-		let width = cssSize;
-		if (measureCtx) {
-			measureCtx.font = captureTextFont(draft.size);
-			width = Math.max(cssSize, ...lines.map((line) => measureTextWidth(measureCtx, line))) / scale + 4;
-		}
+		const width = textBlockSize(draft).w / scale + 4;
 		const input = textEdit.input;
 		input.style.left = draft.x / scale + 'px';
 		input.style.top = draft.y / scale + 'px';
 		input.style.width = Math.ceil(width + 10) + 'px';
-		input.style.height = Math.ceil(cssSize * 1.3 * lines.length + 6) + 'px';
+		input.style.height = Math.ceil(cssSize * TEXT_LINE_HEIGHT * lines.length + 6) + 'px';
 		input.style.fontSize = cssSize + 'px';
 		input.style.color = draft.color;
+		// 与画布同一套字体字重：输入框若跟着界面字体设置走，提交的一瞬间字形会跳一下。
+		input.style.fontFamily = CAPTURE_TEXT_FONT;
+		input.style.fontWeight = String(CAPTURE_TEXT_WEIGHT);
 	}
 
 	/** 量一行文字的宽度（物理像素）；上下文读不到字宽时按一个字宽估。 */
@@ -304,6 +359,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		input.addEventListener('input', () => {
 			if (!textEdit || textEdit.input !== input) return;
 			state = updateText(state, input.value);
+			keepTextInside();
 			fitTextInput();
 			render();
 		});
@@ -328,6 +384,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		});
 		textEdit = {input};
 		selEl.appendChild(input);
+		keepTextInside();
 		fitTextInput();
 		render();
 		focusTextEdit(input);
@@ -439,24 +496,31 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 			}
 		}
 		// 画布的像素尺寸 = 选区的物理尺寸：标注按物理像素画，导出时原样重画。
-		canvas.width = sel.w;
-		canvas.height = sel.h;
+		// 画布上的内容只取决于下面这几样；它们都没变（指针在选区上滑过、悬停框变了）就整块跳过——铺满马赛克 /
+		// 模糊的选区重画一次要几十毫秒，以前每次指针移动都重画一遍。状态机是不可变的，按对象身份比就够。
+		const editing = state.phase === 'typing' ? state.editText : null;
+		const draft = state.draft && state.draft.type !== 'text' ? state.draft : null;
+		const unchanged = !!painted && painted.frame === frameBlobUrl && painted.sel === sel && painted.scale === scale
+			&& painted.shapes === state.shapes && painted.draft === draft && painted.editing === editing;
+		if (!unchanged) {
+			canvas.width = sel.w;
+			canvas.height = sel.h;
+			const ctx = canvas.getContext('2d');
+			if (ctx) {
+				ctx.lineCap = 'round';
+				ctx.lineJoin = 'round';
+				// 底图与标注画在同一张画布上：遮罩才能就地改写底图像素，预览与导出所见一致。
+				if (frame) ctx.drawImage(frame, sel.x, sel.y, sel.w, sel.h, 0, 0, sel.w, sel.h);
+				// 正在改一段已有的文字时，原文由输入框显示，画布上那一份先不画（不然叠成两层）。
+				state.shapes.forEach((s, index) => {
+					if (index !== editing) drawShape(ctx, s, scale, scratch);
+				});
+				if (draft) drawShape(ctx, draft, scale, scratch);
+				painted = {frame: frameBlobUrl, sel, scale, shapes: state.shapes, draft, editing};
+			}
+		}
 		canvas.style.width = w + 'px';
 		canvas.style.height = h + 'px';
-		const ctx = canvas.getContext('2d');
-		if (ctx) {
-			ctx.lineCap = 'round';
-			ctx.lineJoin = 'round';
-			// 底图与标注画在同一张画布上：遮罩才能就地改写底图像素，预览与导出所见一致。
-			if (frame) ctx.drawImage(frame, sel.x, sel.y, sel.w, sel.h, 0, 0, sel.w, sel.h);
-			// 正在改一段已有的文字时，原文由输入框显示，画布上那一份先不画（不然叠成两层）。
-			const editing = state.phase === 'typing' ? state.editText : null;
-			state.shapes.forEach((s, index) => {
-				if (index !== editing) drawShape(ctx, s, scale, scratch);
-			});
-			// 文字编辑中由输入框显示草稿，画布上不重复画一遍。
-			if (state.draft && state.draft.type !== 'text') drawShape(ctx, state.draft, scale, scratch);
-		}
 		sizeEl.textContent = sel.w + ' × ' + sel.h;
 		const sizeW = sizeEl.offsetWidth, sizeH = sizeEl.offsetHeight;
 		// 宽高贴在选区右上角外侧：工具条在选区下方，放右下会被它压住。
@@ -504,10 +568,8 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 			place(dimLeft, 0, 0, 0, 0);
 			place(dimRight, 0, 0, 0, 0);
 		}
-		// 有选区时指针落在它外面也认窗口（在那里点一下就换过去）：那时画一个更淡的框，不和选区抢视线。
-		const faint = offSelection(pointer);
-		hoverEl.hidden = lockedByOther || !hover || !(state.phase === 'idle' || faint);
-		hoverEl.classList.toggle('is-faint', faint);
+		// 悬停框只在还没有选区时出现（单击选窗口的提示）；拖选进行中即使识别结果迟到也不画。
+		hoverEl.hidden = lockedByOther || !hover || state.phase !== 'idle';
 		if (hover && !lockedByOther) place(hoverEl, hover.x / scale, hover.y / scale, hover.w / scale, hover.h / scale);
 		selEl.hidden = !sel;
 		sizeEl.hidden = !sel;
@@ -519,7 +581,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		const picked = selectedShape(state);
 		const local = picked && sel ? selectedBox(state, scale) : null;
 		const pickBox = local && sel ? {x: (sel.x + local.x) / scale, y: (sel.y + local.y) / scale, w: local.w / scale, h: local.h / scale} : null;
-		toolbar.render({state, canUndo: canUndo(state), canRedo: canRedo(state), canExport: exportReady(), ocr: ocrInfo, ocrBusy, pickBox});
+		toolbar.render({state, canUndo: canUndo(state), canRedo: canRedo(state), canExport: exportReady(), ocr: ocrInfo, ocrBusy, pickBox, scale});
 		toolbar.layout(sel && state.phase !== 'dragging' ? css : null, {w: vw, h: vh});
 		root.style.cursor = lockedByOther ? 'default' : cursorNow();
 		renderBrushCursor();
@@ -536,10 +598,25 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		}, ms);
 	}
 
+	function hideToast(): void {
+		if (toastTimer) win.clearTimeout(toastTimer);
+		toastTimer = 0;
+		toastEl.classList.remove('is-on');
+		toastEl.textContent = '';
+	}
+
 	// ---- 全局单选区（先起手屏锁定） ----
-	/** 本页把选区清回无选区（取消 / 撤销到底等）时让出持有权，其它屏恢复可起手。 */
+	/** 持有权跟着选区走：本页把选区清回无选区（取消 / 撤销到底等）时让出，其它屏恢复可起手；
+	 *  有选区却不是持有者（撤销到底让出去之后又重做回来）时重新认领。 */
 	function syncOwnership(): void {
-		if (disposed || !sessionId || claimPending || !ownsSelection || state.selection) return;
+		if (disposed || !sessionId || claimPending) return;
+		if (state.selection) {
+			// 别的屏已经先起手的话，认领的返回值会让本页转被动并丢掉本地选区。
+			if (ownsSelection || lockedByOther || claimFailed) return;
+			claimSelection();
+			return;
+		}
+		if (!ownsSelection) return;
 		ownsSelection = false;
 		void backend.ScreenCaptureRelease().catch((err: unknown) => console.warn('释放截图选区持有权失败', err));
 	}
@@ -563,6 +640,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 			ownsSelection = false;
 			claimPending = false;
 			hover = null;
+			hoverAt = null;
 			pointer = null;
 			if (state.selection) dropLocalSelection();
 		}
@@ -571,7 +649,11 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 
 	function onOwnerEvent(payload: unknown): void {
 		const parsed = parseCaptureOwner(payload);
-		if (!parsed || disposed || !sessionId || parsed.sessionId !== sessionId) return;
+		if (!parsed || disposed) return;
+		// 不论属于哪一轮都先记下：本页的帧可能比这条广播晚到（多屏冷启动时各页回报 booted 有先有后），
+		// 那一轮的持有者广播会被下面的会话号检查挡掉，帧到了再按它恢复「别的屏已先起手」的被动态。
+		lastOwner = {sessionId: parsed.sessionId, owner: parsed.owner};
+		if (!sessionId || parsed.sessionId !== sessionId) return;
 		applyOwner(parsed.owner);
 	}
 
@@ -587,36 +669,49 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 				applyOwner(owner);
 			})
 			.catch((err: unknown) => {
+				if (disposed || sessionId !== sid) return; // 期间换了新一轮：那一轮已经把认领状态重置过
 				claimPending = false;
+				// 本地选区照常能用（复制 / 保存不靠持有权），只是多屏时别的屏也能起选区；记下来，不再反复重试。
+				claimFailed = true;
 				console.warn('认领截图选区失败', err);
 			});
 	}
 
 	// ---- 自动识别 ----
-	/** 指针此刻落在已落定的选区之外：那里的自动识别照做——点一下就换成那个窗口（恢复了上次选区后最顺手的换法）。 */
-	function offSelection(p: Point | null): boolean {
-		return state.phase === 'selected' && !!state.selection && !!p && !pointInRect(p, state.selection);
+	/** 现在这个位置要不要问 Go「指针下方是哪扇窗口」：只在还没有选区时（有选区时在选区外点一下是清掉它、拖动是另起选区，都用不着识别）。 */
+	function probeable(): boolean {
+		return !!pointer && state.phase === 'idle';
 	}
 
-	/** 现在这个位置要不要问 Go「指针下方是哪扇窗口」：没有选区，或有选区但指针在它外面。 */
-	function probeable(): boolean {
-		return !!pointer && (state.phase === 'idle' || offSelection(pointer));
+	/** hover 此刻还算不算数：它得正是为指针所在的这个位置识别的（刚从别的窗口移过来就点，上一次的结果已经过期）。 */
+	function hoverFreshAt(p: Point): boolean {
+		return !!hoverAt && withinCss(p, hoverAt, PROBE_FRESH_CSS, dpr());
 	}
 
 	function fireProbe(p: Point): void {
 		const seq = ++probeSeq;
-		void backend.ScreenCaptureRegionAt(Math.round(monitor.x + p.x), Math.round(monitor.y + p.y))
+		lastProbeAt = win.performance.now();
+		const done = (): void => {
+			if (probeInFlight === settled) probeInFlight = null;
+		};
+		const settled: Promise<void> = backend.ScreenCaptureRegionAt(Math.round(monitor.x + p.x), Math.round(monitor.y + p.y))
 			.then((region: CaptureRegion | null) => {
-				// 迟到的回复（指针已经动了 / 已经开始选了 / 已被别的屏锁定）一律丢弃。
-				if (disposed || seq !== probeSeq || lockedByOther || !probeable()) return;
+				done();
+				// 迟到的回复（之后又发过探测 / 已被别的屏锁定 / 选区已落定且指针在它里面）一律丢弃。拖选刚起头、
+				// 选区还没成形的那一下照常收：「刚移过去就点」时，按下处的窗口识别要靠它，松手时才判得出点在了哪。
+				if (disposed || seq !== probeSeq || lockedByOther) return;
+				if (!probeable() && state.phase !== 'dragging') return;
 				hover = region && region.found
 					? clampRect({x: region.x - monitor.x, y: region.y - monitor.y, w: region.width, h: region.height}, {w: monitor.w, h: monitor.h})
 					: null;
+				hoverAt = p;
 				render();
 			})
 			.catch((err: unknown) => {
+				done();
 				console.warn('截图区域识别失败', err);
 			});
+		probeInFlight = settled;
 	}
 
 	/** 节流：间隔内的移动合并成一次，用最新指针位置补发，停在哪儿就识别到哪儿。 */
@@ -625,22 +720,27 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		const now = win.performance.now();
 		const wait = PROBE_INTERVAL_MS - (now - lastProbeAt);
 		if (wait <= 0) {
-			lastProbeAt = now;
 			if (pointer) fireProbe(pointer);
 		} else if (!probeTimer) {
 			probeTimer = win.setTimeout(() => {
 				probeTimer = 0;
-				lastProbeAt = win.performance.now();
 				if (!disposed && !lockedByOther && probeable()) fireProbe(pointer as Point);
 			}, wait);
 		}
+	}
+
+	/** 停掉节流的补发（按下 / 指针离面 / 收起之后不该再有迟到的探测）。 */
+	function cancelProbeTimer(): void {
+		if (!probeTimer) return;
+		win.clearTimeout(probeTimer);
+		probeTimer = 0;
 	}
 
 	// ---- 帧 ----
 	function onFrameEvent(payload: unknown): void {
 		const parsed = parseCaptureFrame(payload);
 		if (!parsed || disposed) return;
-		if (!myName) pendingFrame = parsed; // 窗口名还没换回来：先记着，booted 返回后再认领
+		if (!myName) pendingFrames.set(parsed.target, parsed); // 窗口名还没换回来：按目标窗各记一条，booted 返回后再认自己的
 		else if (parsed.target === myName) void loadFrame(parsed);
 	}
 
@@ -693,14 +793,21 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 			const restore = payload.restore;
 			if (restore) state = restoreSelection(state, {x: restore.x, y: restore.y, w: restore.width, h: restore.height});
 			hover = null;
+			hoverAt = null;
 			pointer = null;
+			cancelProbeTimer();
 			sessionId = payload.sessionId;
-			lockedByOther = false;
+			// 这一轮的持有者广播要是比这帧先到（别的屏先回报了 booted 并起手），按它恢复被动态；否则各屏都可起手。
+			const ownerNow = lastOwner && lastOwner.sessionId === sessionId ? lastOwner.owner : '';
+			lockedByOther = !!ownerNow && ownerNow !== myName;
 			ownsSelection = false;
 			claimPending = false;
+			claimFailed = false;
+			prevPressAny = null;
 			toolbar.resetOffset();
 			toolbar.hideFlyout();
 			lastPress = null;
+			lastPressAny = null;
 			render();
 			if (state.selection) claimSelection();
 			try {
@@ -736,14 +843,21 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		}
 		popovers.closeAll();
 		removeTextEdit();
+		cancelProbeTimer();
+		// 提示是挂在画面上的：页面清了它还亮着，就会出现在下一轮的截图上。
+		hideToast();
 		state = initialCaptureState({w: monitor.w, h: monitor.h});
 		hover = null;
+		hoverAt = null;
 		pointer = null;
 		sessionId = '';
 		lockedByOther = false;
 		ownsSelection = false;
 		claimPending = false;
+		claimFailed = false;
 		lastPress = null;
+		lastPressAny = null;
+		prevPressAny = null;
 		frame = null;
 		// 保活期间不占着解码后的整屏位图；下一轮的帧到达时重新加载。
 		frameEl.removeAttribute('src');
@@ -890,6 +1004,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		if (!plan) return;
 		busy = true;
 		const label = kind === 'toAI' ? '发给 AI' : '在应用内打开';
+		const failed = kind === 'toAI' ? '发给 AI 失败：' : '在应用内打开失败：';
 		try {
 			const dataURL = await composePlan(plan);
 			if (kind === 'toAI') await backend.ScreenCaptureToAI(dataURL);
@@ -897,7 +1012,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 			await dismiss();
 		} catch (err) {
 			console.warn(label + '失败', err);
-			showToast(label + '失败：' + errorMessage(err), 3000);
+			showToast(failed + errorMessage(err), 3000);
 		} finally {
 			busy = false;
 			render();
@@ -911,8 +1026,9 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		if (!color) return;
 		const hex = formatColorHex(color.r, color.g, color.b);
 		try {
-			await copyTextToClipboard(hex);
-			showToast('已复制 ' + hex, 900);
+			// copyTextToClipboard 不抛错、只返回有没有写进去：得看返回值，不然写失败了也提示「已复制」。
+			const ok = await copyTextToClipboard(hex, {goCopy: (text) => backend.CopyText(text)});
+			showToast(ok ? '已复制 ' + hex : '复制色值失败', ok ? 900 : 1500);
 		} catch (err) {
 			// 忽略原因：个别环境不给写剪贴板，提示一下即可，不影响截图本身
 			console.warn('复制色值失败', err);
@@ -935,8 +1051,12 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		// 右键逐级回退：调色板开着先关它；正在输入文字先取消文字；手势进行中取消这一下；二级菜单开着先收它；
 		// 有选中的标注先取消选中；有步可撤就撤销；否则收起。
 		// 调色板的外点关闭由弹层栈在捕获阶段做，走到这里时它已经关了——按「刚刚关掉」认，别再往下退一步
-		// （一路退到收起截图，这一轮画的标注就全丢了）。
-		if (popovers.menuClosedRecently(300)) return;
+		// （一路退到收起截图，这一轮画的标注就全丢了）。栈没关（没装栈 / 打开的当帧）就自己关。
+		if (popovers.menuClosedRecently(MENU_CLOSE_SWALLOW_MS)) return;
+		if (popovers.openMenuId() !== null) {
+			popovers.closeMenu();
+			return;
+		}
 		if (state.phase === 'typing') {
 			cancelTextEdit();
 			return;
@@ -971,6 +1091,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		if (e.button === 2) {
 			// 右键打断了左键的连击：中间隔着别的按键就不算双击。
 			lastPress = null;
+			lastPressAny = null;
 			onSecondary();
 			return;
 		}
@@ -980,17 +1101,36 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 			commitTextEdit();
 			return;
 		}
-		toolbar.closeMenu();
+		// 这一下只是把开着的调色板点关了：到此为止，别接着在画面上起手——否则在选区外点一下「关调色板」会顺手
+		// 把选区清掉。弹层栈在捕获阶段就关了它时按「刚刚关掉」认；栈没来得及关（或者没装栈）时
+		// 在这里关。与右键的逐级回退同一口径。
+		if (popovers.menuClosedRecently(MENU_CLOSE_SWALLOW_MS)) return;
+		if (popovers.openMenuId() !== null) {
+			popovers.closeMenu();
+			return;
+		}
 		// 上一个手势没等到松手（有 lostpointercapture 兜着，理论上到不了这里）：先还原，别卡在拖拽态。
+		releasePending = false;
 		cancelGesture();
 		const p = toPhysical(e.clientX, e.clientY, dpr());
 		pointer = p;
-		probeSeq += 1;
-		const hovered = hover;
-		hover = null;
+		pressSeq += 1;
 		const sel = state.selection;
 		const scale = dpr();
-		if (state.phase === 'selected' && sel && pointInRect(p, sel)) {
+		const inside = state.phase === 'selected' && !!sel && pointInRect(p, sel);
+		// hover 只在它正是为指针此刻的位置识别出来时才算数：刚从别的窗口移过来就点，上一次的结果已经过期——
+		// 拿它当按下处的窗口，松手时落点不在它里面，这一下就白点了。过期的就丢掉；没有选区时这一下可能是
+		// 「点一下选窗口」（刚移过去就点），立刻为按下处补发一次识别。有选区时在选区外按下只有两种结果——
+		// 拖出新的选区，或者点一下清掉它——都用不着识别，不白发 IPC。
+		let hovered = hover;
+		if (hovered && !hoverFreshAt(p)) hovered = null;
+		hover = null;
+		hoverAt = null;
+		cancelProbeTimer();
+		if (!hovered && state.phase === 'idle') fireProbe(p);
+		prevPressAny = lastPressAny;
+		lastPressAny = {at: win.performance.now(), p, past: state.past.length, released: false, sel: inside ? sel : null};
+		if (inside && sel) {
 			// 选区里双击 = 复制（哪个工具都认）。pointerdown 不带连击计数（Chromium 里 e.detail 恒为 0，
 			// 以前拿 e.detail >= 2 判双击从来没成立过），所以自己量：上一下是选区里的一次「点击」、
 			// 间隔与落点都在双击范围内（isDoublePress）。
@@ -1016,12 +1156,24 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		if (pressed.startTextEdit) beginTextEdit();
 	}
 
+	/** 松手时这一下能不能直接判定：拖出了够大的选区，或者是个点击且按下处的窗口已经认出来了。 */
+	function releaseResolvable(p: Point): boolean {
+		const sel = state.selection;
+		if (!sel || sel.w >= MIN_SELECTION || sel.h >= MIN_SELECTION) return true;
+		return !!state.pressHover && pointInRect(p, state.pressHover);
+	}
+
 	function onPointerMove(e: PointerEvent): void {
 		if (!frame || lockedByOther) return;
 		const p = toPhysical(e.clientX, e.clientY, dpr());
 		pointer = p;
 		// 正在输入文字时移动指针不改选区 / 标注，也避免每次都重画整块选区画布。
 		if (state.phase === 'typing') return;
+		// 这一下已经松手、正在等按下处的识别结果判定（见 onPointerUp）：松手后的零星移动不碰手势。
+		if (releasePending) {
+			render();
+			return;
+		}
 		// 手势进行中却已经没有按键按着：松手事件丢了（切窗、系统打断），按取消处理——
 		// 否则选区会一直跟着没按键的光标走。
 		if (gestureInProgress(state) && e.buttons === 0) {
@@ -1030,11 +1182,41 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		}
 		if (probeable()) probe();
 		else {
-			// 回到选区里（或在拖动 / 缩放中）：认出来的窗口框不再有效。
-			if (hover) hover = null;
+			// 回到选区里（或在拖动 / 缩放中）：认出来的窗口框不再有效。刚按下的那一下除外——松手要靠它判定点在了哪。
+			if (hover && state.phase !== 'dragging') {
+				hover = null;
+				hoverAt = null;
+			}
 			state = dragTo(state, p, dpr());
 		}
 		render();
+	}
+
+	function settleRelease(p: Point): void {
+		releasePending = false;
+		// 这一下是点击，而按下处的窗口识别在按住期间才回来：现在认出来了就按它判（单击选窗口）。
+		if (state.phase === 'dragging' && hover && hoverFreshAt(p) && pointInRect(p, hover)) state = {...state, pressHover: hover};
+		const hadSelection = !!state.prev?.selection;
+		state = releaseAt(state, p);
+		// 选区刚被「在它外面点一下」清掉：有选区时不做识别，指针没动就不会有悬停框。立刻为指针所在处补一次
+		// 识别——框出点到的那个窗口，接着再点一下就是选它。
+		if (hadSelection && !state.selection && pointer) fireProbe(p);
+		render();
+	}
+
+	/** 最多等一件事这么久（毫秒）：对端不回话也不能让页面一直悬着。 */
+	function within(ms: number, promise: Promise<void>): Promise<void> {
+		return new Promise((resolve) => {
+			let done = false;
+			const finish = (): void => {
+				if (!done) {
+					done = true;
+					resolve();
+				}
+			};
+			win.setTimeout(finish, ms);
+			promise.then(finish, finish);
+		});
 	}
 
 	function onPointerUp(e: PointerEvent): void {
@@ -1042,14 +1224,38 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		const p = toPhysical(e.clientX, e.clientY, dpr());
 		// 这一下按下到松开没拖出多远 = 一次「点击」，才有资格当下一双击的第一下（拖动过的不算）。
 		if (lastPress && !lastPress.released) lastPress.released = withinCss(p, lastPress.p, CLICK_SLOP_CSS, dpr());
-		state = releaseAt(state, p);
-		render();
+		if (lastPressAny && !lastPressAny.released) lastPressAny.released = withinCss(p, lastPressAny.p, CLICK_SLOP_CSS, dpr());
+		// 这一下看着是「点一下选窗口」，可按下处的识别还没回来（刚移过去就点）：等它一小会儿再判定，
+		// 不然只能按「没点在任何已识别的窗口上」处理，这一下就白点了。期间又有新的按下，这一下就作废。
+		if (state.phase === 'dragging' && probeInFlight && !releaseResolvable(p)) {
+			const press = pressSeq;
+			releasePending = true;
+			void within(CLICK_PROBE_WAIT_MS, probeInFlight).then(() => {
+				releasePending = false;
+				if (disposed || press !== pressSeq || state.phase !== 'dragging') return;
+				settleRelease(p);
+			});
+			return;
+		}
+		settleRelease(p);
+	}
+
+	/** 按键该不该让给焦点所在的输入控件：只有「无修饰键 + 控件自己的操作键」才让（滑杆 / 取色框的方向键、
+	 *  Home / End / 翻页键；文本类控件的字符键）。其余按键照常当截图快捷键——以前焦点一落到二级菜单的滑杆上
+	 *  就一律让路，拖过一次粗细之后 Ctrl+C / Enter / Ctrl+Z 全都没了反应。 */
+	function keyBelongsToControl(e: KeyboardEvent): boolean {
+		if (e.ctrlKey || e.metaKey || e.altKey) return false;
+		const target = e.target;
+		const control = target instanceof HTMLElement ? target.closest('input, textarea') : null;
+		if (!control) return false;
+		if (control.tagName.toLowerCase() === 'textarea') return true;
+		const type = ((control as HTMLInputElement).type || 'text').toLowerCase();
+		return /^(?:text|search|email|url|tel|password|number)$/.test(type) || CONTROL_KEYS.has(e.key);
 	}
 
 	function onKeyDown(e: KeyboardEvent): void {
 		if (busy || !frame || lockedByOther || e.isComposing || state.phase === 'typing') return;
-		// 焦点在二级菜单的滑杆 / 取色框这类输入控件上时，按键归它们（方向键调滑杆），不当截图快捷键处理。
-		if (e.target instanceof HTMLElement && e.target.closest('input, textarea')) return;
+		if (keyBelongsToControl(e)) return;
 		const key = e.key.toLowerCase();
 		if (e.ctrlKey || e.metaKey) {
 			if (key === 'c') {
@@ -1106,9 +1312,16 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		}
 		const tool = TOOL_KEYS[key];
 		if (tool) {
+			// 手势进行中状态机不换工具（这一笔按落笔工具画完）：二级菜单的展开态也不该跟着翻。
+			if (gestureInProgress(state) && tool !== state.tool) return;
 			toolbar.closeMenu();
 			toolbar.chooseTool(tool);
 		}
+	}
+
+	/** 两块选区是不是同一块（位置与大小都没变）。 */
+	function sameRect(a: Rect, b: Rect): boolean {
+		return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 	}
 
 	/** 方向键 → 位移（选中标注的微移与选区的键盘微调共用）。 */
@@ -1132,8 +1345,26 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		on(surface, 'pointerdown', (e) => onPointerDown(e as PointerEvent));
 		on(surface, 'pointermove', (e) => onPointerMove(e as PointerEvent));
 		on(surface, 'pointerup', (e) => onPointerUp(e as PointerEvent));
-		on(surface, 'pointercancel', cancelGesture);
-		on(surface, 'lostpointercapture', cancelGesture);
+		on(surface, 'pointercancel', () => {
+			releasePending = false;
+			cancelGesture();
+		});
+		on(surface, 'lostpointercapture', () => {
+			// 松手之后捕获自动释放也会来一次 lostpointercapture：这一下松手正在等识别结果判定（见 onPointerUp），
+			// 不算丢捕获，别把手势取消掉。
+			if (releasePending) return;
+			cancelGesture();
+		});
+		on(surface, 'pointerleave', () => {
+			// 指针离开了遮罩面（出了本窗、或者到了工具条上）：放大镜、笔刷圈、识别到的窗口框都不该留在原处。
+			// 拖动中指针被捕获，不会走到这里；保险起见手势进行中什么都不动。
+			if (gestureInProgress(state)) return;
+			pointer = null;
+			hover = null;
+			hoverAt = null;
+			cancelProbeTimer();
+			render();
+		});
 		on(surface, 'contextmenu', (e) => e.preventDefault());
 		// 双击的兜底：自己量的间隔没认出来（系统把双击速度调得比默认慢），但浏览器按系统设置判成了双击——
 		// 选择工具下照样复制。这时第二下按下已经按普通的一下处理过（选择工具下单纯按一下不会留下东西）。
@@ -1143,6 +1374,11 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 			const p = toPhysical(event.clientX, event.clientY, dpr());
 			if (busy || !frame || lockedByOther || state.tool !== 'move') return;
 			if (state.phase !== 'selected' || !state.selection || !pointInRect(p, state.selection)) return;
+		// 两下都得落在同一块、双击之前就在那儿的选区里。在选区外双击是在换选区——第一下清掉了旧选区、第二下
+		// 点中了指针下的窗口——不是复制，不能就这么把截图收起。
+			const first = prevPressAny;
+			if (!first || !first.sel || !first.released || !sameRect(first.sel, state.selection)) return;
+			if (!isDoublePress(first, p, win.performance.now(), dpr())) return;
 			lastPress = null;
 			void finish('copy');
 		});
@@ -1165,9 +1401,9 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		// 先订阅再报 booted：Go 会在处理 booted 时投帧，那一条先于本函数返回到达。
 		myName = await backend.ScreenCaptureProgress('booted');
 		if (disposed) return;
-		const queued = pendingFrame;
-		pendingFrame = null;
-		if (queued && queued.target === myName) void loadFrame(queued);
+		const queued = pendingFrames.get(myName) ?? null;
+		pendingFrames.clear();
+		if (queued) void loadFrame(queued);
 	}
 
 	function dispose(): void {
@@ -1184,7 +1420,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		popovers.closeAll();
 		toolbar.dispose();
 		removeTextEdit();
-		if (probeTimer) win.clearTimeout(probeTimer);
+		cancelProbeTimer();
 		if (toastTimer) win.clearTimeout(toastTimer);
 		for (const off of offs.splice(0)) off();
 		layerAbort.abort();

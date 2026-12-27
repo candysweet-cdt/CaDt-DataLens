@@ -67,7 +67,7 @@ func (e *Engine) share(dataURL, prefix string, deliver func(SharedImage, []byte)
 		return err
 	}
 	e.logf("info", "截图已交给宿主：%s（%dx%d）", prefix, width, height)
-	time.AfterFunc(shareKeep, func() { e.releaseShared(token) })
+	time.AfterFunc(e.shareKeep, func() { e.releaseShared(token) })
 	return nil
 }
 

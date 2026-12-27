@@ -9,7 +9,10 @@ package winutil
 //
 // 线程模型：一枚气泡一条带消息循环的 OS 线程（窗口只在创建它的线程上用）。跨线程的控制只有
 // Close，经 PostMessage 送回窗口线程。窗口过程是包级的 syscall.NewCallback（回调必须是包级写法），
-// 窗口 → 状态的查找走「互斥锁保护的包级表」，不在回调里把 uintptr 还原成指针（go vet 的 unsafeptr）。
+// 它只做三件事——画数字、每秒减一、记下结局并销毁窗口；对调用方的通知（OnEnd / OnCancel）留在
+// 消息循环退出之后由窗口线程自己发：那时窗口已经不在屏幕上，回调也不跑在 syscall 回调里
+// （那里面的 panic 是整个进程的 fatal error）。窗口 → 状态的查找走「互斥锁保护的包级表」，
+// 不在回调里把 uintptr 还原成指针（go vet 的 unsafeptr）。
 
 import (
 	"fmt"
@@ -30,25 +33,12 @@ func (b *Bubble) Close() {
 	procBubblePostMessage.Call(b.hwnd, wmBubbleClose, 0, 0)
 }
 
-// bubbleDIP 是气泡的基准直径（96 dpi 下的逻辑像素）。
-const bubbleDIP = 116
-
-// bubbleFade 是收窗到通知「数完了」之间的间隔：等合成器把窗口的移除画出来，免得气泡被截进画面。
-const bubbleFade = 60 * time.Millisecond
-
-// bubbleScale 归一缩放比（没给、或离谱的按 1 算）。
-func bubbleScale(scale float64) float64 {
-	if scale <= 0 || math.IsNaN(scale) || scale > 8 {
-		return 1
-	}
-	return scale
-}
-
-// bubbleRect 给出气泡的左上角与边长：中心落在 (cx, cy)，边长按缩放比取整。
-func bubbleRect(cx, cy int, scale float64) (x, y, size int) {
-	size = int(math.Round(bubbleDIP * bubbleScale(scale)))
-	return cx - size/2, cy - size/2, size
-}
+const (
+	// bubbleFade 是收窗到通知「数完了」之间的间隔：等合成器把窗口的移除画出来，免得气泡被截进画面。
+	bubbleFade = 60 * time.Millisecond
+	// bubbleTick 是倒计时每格的时长。
+	bubbleTick = 1000
+)
 
 // ShowCountdown 在屏幕上弹一枚倒计时气泡并立即返回：数到 0 调 OnEnd，被点一下调 OnCancel。
 // 弹不出来（系统资源紧张等）时气泡为 nil，err 说明是哪一步——调用方记进日志，再决定没有倒计时
@@ -69,12 +59,12 @@ type bubbleResult struct {
 func runBubble(opts CountdownOptions, ready chan<- bubbleResult) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	hwnd, err := createBubble(opts)
+	run, err := createBubble(opts)
 	if err != nil {
 		ready <- bubbleResult{err: err}
 		return
 	}
-	ready <- bubbleResult{bubble: &Bubble{hwnd: hwnd}}
+	ready <- bubbleResult{bubble: &Bubble{hwnd: run.hwnd}}
 	var msg bubbleMsg
 	for {
 		r, _, _ := procBubbleGetMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
@@ -85,71 +75,109 @@ func runBubble(opts CountdownOptions, ready chan<- bubbleResult) {
 		procBubbleTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
 		procBubbleDispatchMessage.Call(uintptr(unsafe.Pointer(&msg)))
 	}
-}
-
-// createBubble 在调用线程上建窗并显示（不激活）；半途失败时把已建的东西都清掉，错误里带上系统给的缘由。
-func createBubble(opts CountdownOptions) (uintptr, error) {
-	instance, _, err := procBubbleGetModuleHandle.Call(0)
-	if instance == 0 {
-		return 0, fmt.Errorf("取模块句柄失败：%v", err)
-	}
-	class, err := registerBubbleClass(instance)
-	if err != nil {
-		return 0, err
-	}
-	x, y, size := bubbleRect(opts.X, opts.Y, opts.Scale)
-	hwnd, _, err := procBubbleCreateWindow.Call(
-		wsExTopmost|wsExToolWindow|wsExLayered|wsExNoActivate,
-		uintptr(unsafe.Pointer(class)), 0, wsPopup,
-		uintptr(int32(x)), uintptr(int32(y)), uintptr(size), uintptr(size), 0, 0, instance, 0)
-	if hwnd == 0 {
-		return 0, fmt.Errorf("建窗失败：%v", err)
-	}
-	st := newBubbleState(opts, size)
-	if st.brush == 0 || st.numFont == 0 || (st.hasCap && st.capFont == 0) {
-		what := "字体"
-		if st.brush == 0 {
-			what = "画刷"
+	// 出错退出时窗口可能还在：收掉它（WM_DESTROY 里顺带清 GDI 对象）。已经不在了就是一次空调用。
+	procBubbleDestroyWindow.Call(run.hwnd)
+	// 窗口已经从屏幕上消失了，这才通知调用方。数完的那种再等合成器出一帧，免得气泡被截进画面。
+	switch run.outcome {
+	case bubbleEnded:
+		time.Sleep(bubbleFade)
+		if opts.OnEnd != nil {
+			opts.OnEnd()
 		}
-		st.release()
-		procBubbleDestroyWindow.Call(hwnd)
-		return 0, fmt.Errorf("建%s失败", what)
+	case bubbleCancelled:
+		if opts.OnCancel != nil {
+			opts.OnCancel()
+		}
 	}
-	bubblePut(hwnd, st)
-	// 整窗就是一个圆形区域：命中与绘制都按圆来，不用自己算。
-	if region, _, _ := procBubbleCreateEllipticRgn.Call(0, 0, uintptr(size), uintptr(size)); region != 0 {
-		// SetWindowRgn 成功后区域归系统管，这里不用删。
-		procBubbleSetWindowRgn.Call(hwnd, region, 1)
-	}
-	procBubbleSetLayeredAttributes.Call(hwnd, 0, bubbleAlpha, lwaAlpha)
-	procBubbleSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate|swpShowWindow)
-	procBubbleSetTimer.Call(hwnd, 1, 1000, 0)
-	return hwnd, nil
 }
 
-// bubbleState 是一枚气泡在窗口线程上用的东西：剩余秒数与它自己的 GDI 对象。
-type bubbleState struct {
+// bubbleOutcome 是一枚气泡的结局，由窗口过程记下、消息循环退出后照着它通知调用方。
+type bubbleOutcome uint8
+
+const (
+	bubbleStillCounting bubbleOutcome = iota
+	bubbleEnded                       // 数到 0
+	bubbleCancelled                   // 被点了一下
+	bubbleClosed                      // 外面要求收掉（Close）：不通知
+)
+
+// bubbleRun 是一枚气泡在它自己的窗口线程上的全部状态：剩余秒数、它自己的 GDI 对象与结局。
+type bubbleRun struct {
 	opts    CountdownOptions
+	hwnd    uintptr
 	left    int
 	size    int
 	hasCap  bool
 	brush   uintptr
 	numFont uintptr
 	capFont uintptr
+	outcome bubbleOutcome
 }
 
-func newBubbleState(opts CountdownOptions, size int) *bubbleState {
-	scale := bubbleScale(opts.Scale)
-	st := &bubbleState{opts: opts, left: max(opts.Seconds, 1), size: size, hasCap: opts.Caption != ""}
-	st.brush, _, _ = procBubbleCreateBrush.Call(bubbleBackColor)
-	// 字高取负 = 按字符高度的逻辑单位（这里是物理像素）定字号。
-	numPx := int32(-math.Round(46 * scale))
-	capPx := int32(-math.Round(13 * scale))
-	st.numFont = createBubbleFont(numPx, fwSemibold, "Segoe UI")
-	if st.hasCap {
-		st.capFont = createBubbleFont(capPx, fwNormal, "Microsoft YaHei UI")
+// createBubble 在调用线程上建窗并显示（不激活）；半途失败时把已建的东西都清掉，错误里带上系统给的缘由。
+func createBubble(opts CountdownOptions) (*bubbleRun, error) {
+	instance, _, err := procBubbleGetModuleHandle.Call(0)
+	if instance == 0 {
+		return nil, fmt.Errorf("取模块句柄失败：%v", err)
 	}
-	return st
+	class, err := registerBubbleClass(instance)
+	if err != nil {
+		return nil, err
+	}
+	x, y, size := bubbleRect(opts.X, opts.Y, opts.Scale)
+	hwnd, _, callErr := procBubbleCreateWindow.Call(
+		wsExTopmost|wsExToolWindow|wsExLayered|wsExNoActivate,
+		uintptr(unsafe.Pointer(class)), 0, wsPopup,
+		uintptr(int32(x)), uintptr(int32(y)), uintptr(size), uintptr(size), 0, 0, instance, 0)
+	if hwnd == 0 {
+		return nil, fmt.Errorf("建窗失败：%v", callErr)
+	}
+	run := newBubbleRun(opts, hwnd, size)
+	if run.brush == 0 || run.numFont == 0 || (run.hasCap && run.capFont == 0) {
+		what := "字体"
+		if run.brush == 0 {
+			what = "画刷"
+		}
+		run.release()
+		destroyUnshownBubble(hwnd)
+		return nil, fmt.Errorf("建%s失败", what)
+	}
+	bubblePut(hwnd, run)
+	// 整窗就是一个圆形区域：命中与绘制都按圆来，不用自己算。
+	if region, _, _ := procBubbleCreateEllipticRgn.Call(0, 0, uintptr(size), uintptr(size)); region != 0 {
+		if ok, _, _ := procBubbleSetWindowRgn.Call(hwnd, region, 1); ok == 0 {
+			procBubbleDeleteObject.Call(region) // 系统没接管：自己删，别漏一个区域句柄
+		}
+	}
+	procBubbleSetLayeredAttributes.Call(hwnd, 0, bubbleAlpha, lwaAlpha)
+	procBubbleSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate|swpShowWindow)
+	if timer, _, timerErr := procBubbleSetTimer.Call(hwnd, 1, bubbleTick, 0); timer == 0 {
+		// 没有定时器就永远不会倒数：按建窗失败处理，别在屏幕上留一枚不动的气泡。
+		destroyUnshownBubble(hwnd)
+		return nil, fmt.Errorf("设定时器失败：%v", timerErr)
+	}
+	return run, nil
+}
+
+// destroyUnshownBubble 建窗半途失败时用：销毁窗口（WM_DESTROY 里会摘表、释放 GDI 对象），并把
+// WM_DESTROY 顺手投出的 WM_QUIT 从本线程的消息队列里拿掉——这条 OS 线程会回到 Go 的线程池被复用，
+// 留着它，下一个在这条线程上建的窗口一进消息循环就会「收到退出」。
+func destroyUnshownBubble(hwnd uintptr) {
+	procBubbleDestroyWindow.Call(hwnd)
+	var msg bubbleMsg
+	procBubblePeekMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, wmQuit, wmQuit, pmRemove)
+}
+
+func newBubbleRun(opts CountdownOptions, hwnd uintptr, size int) *bubbleRun {
+	scale := bubbleScale(opts.Scale)
+	run := &bubbleRun{opts: opts, hwnd: hwnd, left: max(opts.Seconds, 1), size: size, hasCap: opts.Caption != ""}
+	run.brush, _, _ = procBubbleCreateBrush.Call(bubbleBackColor)
+	// 字高取负 = 按字符高度的逻辑单位（这里是物理像素）定字号。
+	run.numFont = createBubbleFont(int32(-math.Round(46*scale)), fwSemibold, "Segoe UI")
+	if run.hasCap {
+		run.capFont = createBubbleFont(int32(-math.Round(13*scale)), fwNormal, "Microsoft YaHei UI")
+	}
+	return run
 }
 
 func createBubbleFont(height int32, weight uintptr, face string) uintptr {
@@ -164,41 +192,41 @@ func createBubbleFont(height int32, weight uintptr, face string) uintptr {
 }
 
 // release 释放这枚气泡的 GDI 对象（WM_DESTROY 与建窗半途失败共用）。
-func (st *bubbleState) release() {
-	for _, obj := range []uintptr{st.brush, st.numFont, st.capFont} {
+func (run *bubbleRun) release() {
+	for _, obj := range []uintptr{run.brush, run.numFont, run.capFont} {
 		if obj != 0 {
 			procBubbleDeleteObject.Call(obj)
 		}
 	}
-	st.brush, st.numFont, st.capFont = 0, 0, 0
+	run.brush, run.numFont, run.capFont = 0, 0, 0
 }
 
 // ---- 窗口 → 状态 ----
 
 var (
 	bubbleMu  sync.Mutex
-	bubbleLut map[uintptr]*bubbleState
+	bubbleLut map[uintptr]*bubbleRun
 )
 
-func bubblePut(hwnd uintptr, st *bubbleState) {
+func bubblePut(hwnd uintptr, run *bubbleRun) {
 	bubbleMu.Lock()
 	defer bubbleMu.Unlock()
 	if bubbleLut == nil {
-		bubbleLut = map[uintptr]*bubbleState{}
+		bubbleLut = map[uintptr]*bubbleRun{}
 	}
-	bubbleLut[hwnd] = st
+	bubbleLut[hwnd] = run
 }
 
 // bubbleTake 摘掉一枚气泡的状态（窗口正在销毁）。
-func bubbleTake(hwnd uintptr) *bubbleState {
+func bubbleTake(hwnd uintptr) *bubbleRun {
 	bubbleMu.Lock()
 	defer bubbleMu.Unlock()
-	st := bubbleLut[hwnd]
+	run := bubbleLut[hwnd]
 	delete(bubbleLut, hwnd)
-	return st
+	return run
 }
 
-func bubbleGet(hwnd uintptr) *bubbleState {
+func bubbleGet(hwnd uintptr) *bubbleRun {
 	bubbleMu.Lock()
 	defer bubbleMu.Unlock()
 	return bubbleLut[hwnd]
@@ -206,80 +234,78 @@ func bubbleGet(hwnd uintptr) *bubbleState {
 
 // ---- 窗口过程 ----
 
-// bubbleWndProc 气泡的窗口过程：画数字、每秒减一、被点一下取消。所有动作都只在窗口线程上发生。
-func bubbleWndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
+// bubbleWndProc 气泡的窗口过程：画数字、每秒减一、被点一下取消。它只记结局、销毁窗口，不通知调用方
+// （通知在消息循环退出之后由窗口线程自己发）。
+func bubbleWndProc(hwnd, msg, wparam, lparam uintptr) (result uintptr) {
+	// 窗口过程里不能让 panic 穿过 syscall 回调边界（那是运行时的 fatal error，整个进程就没了）：
+	// 兜住，按「这条消息没处理」回去。
+	defer func() {
+		if recover() != nil {
+			result = 0
+		}
+	}()
 	switch msg {
 	case wmPaint:
-		if st := bubbleGet(hwnd); st != nil {
-			paintBubble(hwnd, st)
+		if run := bubbleGet(hwnd); run != nil {
+			paintBubble(hwnd, run)
 		}
 		return 0
 	case wmTimer:
-		if st := bubbleGet(hwnd); st != nil && st.left > 0 {
-			st.left--
-			if st.left <= 0 {
-				finishBubble(hwnd, st, true)
+		if run := bubbleGet(hwnd); run != nil && run.left > 0 {
+			run.left--
+			if run.left <= 0 {
+				run.outcome = bubbleEnded
+				procBubbleDestroyWindow.Call(hwnd)
 			} else {
 				procBubbleInvalidateRect.Call(hwnd, 0, 1)
 			}
 		}
 		return 0
 	case wmLButtonDown, wmRButtonDown:
-		if st := bubbleGet(hwnd); st != nil {
-			finishBubble(hwnd, st, false)
+		if run := bubbleGet(hwnd); run != nil {
+			run.outcome = bubbleCancelled
 		}
+		procBubbleDestroyWindow.Call(hwnd)
 		return 0
 	case wmMouseActivate:
 		return maNoActivate
 	case wmBubbleClose:
+		if run := bubbleGet(hwnd); run != nil {
+			run.outcome = bubbleClosed
+		}
 		procBubbleDestroyWindow.Call(hwnd)
 		return 0
 	case wmDestroy:
-		if st := bubbleTake(hwnd); st != nil {
-			st.release()
+		if run := bubbleTake(hwnd); run != nil {
+			run.release()
 		}
 		procBubblePostQuitMessage.Call(0)
 		return 0
 	}
-	result, _, _ := procBubbleDefWindowProc.Call(hwnd, msg, wparam, lparam)
+	result, _, _ = procBubbleDefWindowProc.Call(hwnd, msg, wparam, lparam)
 	return result
 }
 
-// finishBubble 结束一枚倒计时：先把窗口从屏幕上收掉（WM_DESTROY 里顺带清 GDI 对象），再通知调用方。
-func finishBubble(hwnd uintptr, st *bubbleState, natural bool) {
-	procBubbleDestroyWindow.Call(hwnd)
-	if !natural {
-		if st.opts.OnCancel != nil {
-			st.opts.OnCancel()
-		}
-		return
-	}
-	time.Sleep(bubbleFade)
-	if st.opts.OnEnd != nil {
-		st.opts.OnEnd()
-	}
-}
-
 // paintBubble 画一枚气泡：深色圆底 + 居中的数字 + 可选的一行小字。
-func paintBubble(hwnd uintptr, st *bubbleState) {
+func paintBubble(hwnd uintptr, run *bubbleRun) {
 	var ps bubblePaintStruct
 	hdc, _, _ := procBubbleBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 	if hdc == 0 {
 		return
 	}
 	defer procBubbleEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
-	full := bubbleRectR{Right: int32(st.size), Bottom: int32(st.size)}
-	procBubbleFillRect.Call(hdc, uintptr(unsafe.Pointer(&full)), st.brush)
+	full := bubbleRectR{Right: int32(run.size), Bottom: int32(run.size)}
+	procBubbleFillRect.Call(hdc, uintptr(unsafe.Pointer(&full)), run.brush)
 	procBubbleSetBkMode.Call(hdc, transparentBk)
-	if !st.hasCap {
-		drawBubbleText(hdc, strconv.Itoa(st.left), st.numFont, bubbleNumColor, full)
+	if !run.hasCap {
+		drawBubbleText(hdc, strconv.Itoa(run.left), run.numFont, bubbleNumColor, full)
 		return
 	}
 	// 带小字时数字占上面约六成，小字在它下面那条带子里居中。
-	num := bubbleRectR{Right: int32(st.size), Bottom: int32(float64(st.size) * 0.64)}
-	caption := bubbleRectR{Top: int32(float64(st.size) * 0.64), Right: int32(st.size), Bottom: int32(float64(st.size) * 0.86)}
-	drawBubbleText(hdc, strconv.Itoa(st.left), st.numFont, bubbleNumColor, num)
-	drawBubbleText(hdc, st.opts.Caption, st.capFont, bubbleCapColor, caption)
+	num := bubbleRectR{Right: int32(run.size), Bottom: int32(float64(run.size) * 0.64)}
+	caption := bubbleRectR{Top: int32(float64(run.size) * 0.64), Right: int32(run.size), Bottom: int32(float64(run.size) * 0.86)}
+	drawBubbleText(hdc, strconv.Itoa(run.left), run.numFont, bubbleNumColor, num)
+	drawBubbleText(hdc, run.opts.Caption, run.capFont, bubbleCapColor, caption)
 }
 
 func drawBubbleText(hdc uintptr, text string, font uintptr, color uintptr, rc bubbleRectR) {
@@ -339,6 +365,7 @@ const (
 	wsExLayered    = 0x80000
 	wsExNoActivate = 0x8000000
 
+	wmQuit          = 0x12
 	wmDestroy       = 0x2
 	wmPaint         = 0xF
 	wmMouseActivate = 0x21
@@ -352,6 +379,7 @@ const (
 	swpNoSize        = 0x1
 	swpNoActivate    = 0x10
 	swpShowWindow    = 0x40
+	pmRemove         = 0x1
 	lwaAlpha         = 0x2
 	transparentBk    = 1
 	dtCenter         = 0x1
@@ -368,19 +396,20 @@ const (
 // bubbleRectR 是 RECT；bubbleMsg 是 MSG；bubblePaintStruct 是 PAINTSTRUCT；
 // bubbleWndClass 是 WNDCLASSEXW。字段顺序与对齐按 Win32 的 C 布局来，不手工加填充：
 // x64 下 PAINTSTRUCT 的 rcPaint 紧跟在 fErase 之后（RECT 只要求 4 字节对齐），WNDCLASSEXW 的
-// hInstance 紧跟在两个 int 之后——多塞一个填充就把 cbSize 报大，RegisterClassExW 直接报参数错误。
+// hInstance 紧跟在两个 int 之后——多塞一个填充就把 cbSize 报大，RegisterClassExW 直接报参数错误；
+// MSG 的 wParam 在 x64 下靠编译器自动补的填充对齐到 8，在 32 位下紧跟着 message，手工塞填充反而错位。
 // 尺寸由 TestWin32StructLayout 钉住。
 type bubbleRectR struct{ Left, Top, Right, Bottom int32 }
 
 type bubbleMsg struct {
 	Hwnd    uintptr
 	Message uint32
-	_       uint32
 	Wparam  uintptr
 	Lparam  uintptr
 	Time    uint32
 	Pt      [2]int32
-	_       uint32
+	// lPrivate：只有新一点的 SDK 才有这一格，多留一个字节槽，GetMessage 写不写都行。
+	_ uint32
 }
 
 type bubblePaintStruct struct {
@@ -413,6 +442,7 @@ var (
 	procBubbleRegisterClass        = bubbleUser32.NewProc("RegisterClassExW")
 	procBubbleCreateWindow         = bubbleUser32.NewProc("CreateWindowExW")
 	procBubbleDestroyWindow        = bubbleUser32.NewProc("DestroyWindow")
+	procBubbleIsWindow             = bubbleUser32.NewProc("IsWindow")
 	procBubbleDefWindowProc        = bubbleUser32.NewProc("DefWindowProcW")
 	procBubbleSetWindowRgn         = bubbleUser32.NewProc("SetWindowRgn")
 	procBubbleSetLayeredAttributes = bubbleUser32.NewProc("SetLayeredWindowAttributes")
@@ -420,6 +450,7 @@ var (
 	procBubbleSetTimer             = bubbleUser32.NewProc("SetTimer")
 	procBubbleInvalidateRect       = bubbleUser32.NewProc("InvalidateRect")
 	procBubbleGetMessage           = bubbleUser32.NewProc("GetMessageW")
+	procBubblePeekMessage          = bubbleUser32.NewProc("PeekMessageW")
 	procBubbleTranslateMessage     = bubbleUser32.NewProc("TranslateMessage")
 	procBubbleDispatchMessage      = bubbleUser32.NewProc("DispatchMessageW")
 	procBubblePostMessage          = bubbleUser32.NewProc("PostMessageW")
@@ -428,6 +459,7 @@ var (
 	procBubbleEndPaint             = bubbleUser32.NewProc("EndPaint")
 	procBubbleFillRect             = bubbleUser32.NewProc("FillRect")
 	procBubbleLoadCursor           = bubbleUser32.NewProc("LoadCursorW")
+	procBubbleDrawText             = bubbleUser32.NewProc("DrawTextW")
 	procBubbleSetBkMode            = bubbleGdi32.NewProc("SetBkMode")
 	procBubbleSetTextColor         = bubbleGdi32.NewProc("SetTextColor")
 	procBubbleSelectObject         = bubbleGdi32.NewProc("SelectObject")
@@ -435,6 +467,5 @@ var (
 	procBubbleCreateFont           = bubbleGdi32.NewProc("CreateFontW")
 	procBubbleCreateEllipticRgn    = bubbleGdi32.NewProc("CreateEllipticRgn")
 	procBubbleDeleteObject         = bubbleGdi32.NewProc("DeleteObject")
-	procBubbleDrawText             = bubbleUser32.NewProc("DrawTextW")
 	procBubbleGetModuleHandle      = bubbleKernel.NewProc("GetModuleHandleW")
 )
