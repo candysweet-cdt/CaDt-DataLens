@@ -15,11 +15,14 @@
 // 关标签后订阅与 DOM 泄漏。都不会报错，所以必须有守卫。
 
 import test from 'node:test';
+import {createSideTabState} from '../../src/editor/engine/side-tab-state.ts';
+import {stripTypeScriptTypes} from 'node:module';
 import assert from 'node:assert/strict';
 import {readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {TAB_KINDS} from '../../src/core/tab-kinds.ts';
+import {createBridgeAgentView} from '../../src/bridge/views/bridge-agent-view.ts';
+import {TAB_KINDS, tabIconName} from '../../src/core/tab-kinds.ts';
 import {ICONS} from '../../src/core/icons.ts';
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
@@ -111,7 +114,7 @@ test('虚拟标签页卸载走统一契约 doc.tabUnmount', () => {
     const owners = [
         'bridge-terminal-view.ts', 'bridge-agent-view.ts', 'bridge-team-view.ts',
         'bridge-sidechat-view.ts', 'bridge-group-member-view.ts', 'bridge-memo-view.ts',
-        'bridge-database-view.ts', 'bridge-desktop-ops-view.ts',
+        'bridge-database-view.ts', 'bridge-desktop-ops-view.ts', 'bridge-capture-image-view.ts',
     ];
     const missing = owners.filter((file) => { const name = Object.keys(bridgeFiles).find((k) => k.endsWith('/' + file) || k === file); return !name || !/doc\.tabUnmount\s*=/.test(bridgeFiles[name]); });
     assert.deepEqual(missing, [], '这些域没挂 doc.tabUnmount：关标签后订阅 / 监听 / DOM 会泄漏');
@@ -134,9 +137,26 @@ test('每个虚拟文档的图标名都在 core/icons.js 注册过', () => {
     assert.deepEqual(missing, [], '图标名没注册：iconSvg 会静默返回空串，标签上什么都不显示');
 });
 
+test('子代理标签只显示名称，状态使用注册图标，缺快照回退到团队图标', () => {
+    const bridge = createBridgeAgentView({
+        docs: [], els: {tabsHost: null}, activateDoc() {}, addDocToFocusedGroup() {}, closeDocNow() {},
+    });
+    const doc = bridge.openAgentTab({subId: 'a', name: '  调研  子代理 '});
+    assert.equal(doc.name, '调研 子代理');
+    assert.equal(bridge.openAgentTab({subId: 'b', name: ' '}).name, '子代理');
+    assert.equal(tabIconName(doc), 'agents');
+    for (const [state, icon] of Object.entries({
+        running: 'refresh', done: 'circle-check', error: 'circle-x', stopped: 'stop', interrupted: 'warn', unknown: 'agents',
+    })) {
+        doc.agentViewSpec.state = state;
+        assert.equal(tabIconName(doc), icon);
+        assert.ok(ICONS[icon]);
+    }
+});
+
 test('标签图标走注册表查询，不再手写标记位三元链', () => {
     assert.match(buildTabBody, /tabIconName\(doc\)/, 'buildGroupTab 应经 tabIconName 取图标名');
-    // 只看图标赋值那一行：buildGroupTab 里还有 doc.agentView 的层级标记（↳）等合法用法
+    // 只看图标赋值那一行，图标的状态着色由标签栏处理。
     const iconLine = /const icon = [^\n]*/.exec(buildTabBody);
     assert.ok(iconLine, 'buildGroupTab 里找不到 `const icon = …`（结构变了就更新本守卫）');
     const hardcoded = markers.filter((m) => new RegExp('doc\\.' + m + '\\b').test(iconLine[0]));
@@ -229,4 +249,38 @@ test('空内容区下的后台标签不会让 activateDoc 的快速路径吞掉�
     const layoutBody = sliceTopFunction(groupsSrc, 'function renderEditorLayout() {');
     assert.match(layoutBody, /if \(fd && fd\.pane\)/,
         'renderEditorLayout 的 file 对齐不能采纳没有 pane 的后台标签（会造出「有活动文件却停在欢迎页」的幽灵态）');
+});
+
+test('工作侧聊跨父隐藏，连续标签原序恢复，迟到的自动保存不能切走脏文件', async () => {
+    const file={id:'file',path:'a.txt',dirty:true}, other={id:'other',path:'b.txt'};
+    const unmounted:string[]=[];
+    const side=(id:string)=>({id,sideChat:id,sideChatMeta:{ownerId:'A',initialQuestion:'待发'},
+        tabUnmount:()=>unmounted.push(id),pane:{remove(){}},sideChatBody:{scrollTop:87}});
+    const a=side('a'), b=side('b');
+    const docs=[file,a,b,other];
+    const group={id:'g',docIds:docs.map(d=>d.id),activeId:'file'};
+    const noop=()=>{};
+    let unblock!:()=>void;
+    const saving=new Promise<void>(r=>{unblock=r;});
+    const deps={docs,file,dirty:true,settings:{autoSave:true},cancelAutoSave:noop,save:()=>saving};
+    const env={deps,hiddenSides:createSideTabState(noop).hidden,editorGroups:[group],groupById:()=>group,focusedGroup:()=>group,groupOfDoc:()=>group,
+        pauseVideoInDoc:noop,pauseAudioInDoc:noop,pauseModelInDoc:noop,renderTabs:noop};
+    const src=groupsSrc.slice(groupsSrc.indexOf('let activateToken ='),groupsSrc.indexOf('function visibleExternalDoc'));
+    const api=Function(...Object.keys(env),stripTypeScriptTypes(src)+'\nreturn {syncSideTabs,activateDoc}')( ...Object.values(env));
+    const pending=api.activateDoc(a);
+    api.syncSideTabs('B');
+    assert.deepEqual(docs,[file,other]);
+    assert.deepEqual(group.docIds,['file','other']);
+    assert.deepEqual(unmounted,['a','b']);
+    assert.equal(a.sideChatMeta.initialQuestion,undefined);
+    assert.equal((a.sideChatMeta as any).scroll,87);
+    api.syncSideTabs('A');
+    api.syncSideTabs('A');
+    unblock();
+    await pending;
+    assert.deepEqual(group.docIds,['file','a','b','other']);
+    assert.equal(docs.length,4);
+    assert.equal(deps.file,file);
+    assert.equal(deps.dirty,true);
+    assert.equal(group.activeId,'file');
 });

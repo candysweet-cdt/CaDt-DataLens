@@ -9,6 +9,8 @@ import {iconSvg} from '../../core/icons.ts';
 import {imagePickPoint, formatColorHex, formatColorRgb} from '../tools/image-pick.ts';
 import {formatBytes} from '../../core/humanize.ts';
 import {classifyMarkdownLink, neutralizeLocalLinkTargets, resolveMarkdownLocalPath} from '../../core/render/markdown.ts';
+import {planWidgetEnvOf} from '../../core/render/plan-widgets.ts';
+import {parkWidgetsForRerender, restoreParkedWidgets} from '../../core/render/widget.ts';
 import {mountMarkdownLiveView} from './markdown-live-view.ts';
 import {markdownImageExtOf, markdownImageName, planMarkdownImageSave} from './markdown-image-paste.ts';
 
@@ -19,6 +21,8 @@ interface SplitPreviewDeps {
     backend: any;
     copyText: any;
     currentMode: any;
+    // AI 面板（经 deps 透传）：计划文档预览调它的 enhancePlanWidgets 挂载可视化卡片
+    aiPanel?: any;
     file: any;
     flash: any;
     markdownRenderer: any;
@@ -44,6 +48,12 @@ interface SplitPreviewDeps {
 }
 
 export function createEditorSplitPreview(deps: SplitPreviewDeps) {
+
+// 计划文档预览的可视化卡片挂载：复用 AI 面板的 enhanceWidgets 链路（deps.aiPanel 已由 main 透传，不新增接线）
+function enhancePlanWidgetsOf(root: any, doc: any) {
+    const fn = deps.aiPanel && deps.aiPanel.enhancePlanWidgets;
+    if (typeof fn === 'function') fn(root, String((doc && doc.id) || 'plan-doc'));
+}
 
 function createMarkdownPreview(doc: any) {
     if (doc.previewEl || !doc.pane) return;
@@ -130,12 +140,17 @@ function renderMarkdownPreview(doc: any, opts: any = {}) {
         doc.markdownLive.refresh();
         return;
     }
+    // 计划文档预览开可视化围栏（只认虚拟计划标签，见 core/render/plan-widgets.ts）
+    const widgetEnv = planWidgetEnvOf(doc, deps.settings);
     // doc.previewScrollTop 是预览滚动的持久真源（存 doc 上，不依赖 DOM）。
     // 切标签时 pane 被摘除插回会让 DOM scrollTop 归零，所以恢复要用它，不能读当前 DOM。
     const scrollTop = Number.isFinite(doc.previewScrollTop) ? doc.previewScrollTop : 0;
     try {
         const patched = !!(opts.incremental && deps.patchMarkdownPreview(doc));
-        if (!patched) doc.previewBody.innerHTML = deps.renderMarkdownBlocksHtml(doc.editor.getText());
+        // 整页重建会销毁已挂载的可视化卡（HTML 活卡重挂会重跑脚本）：先摘出，写完按同键移植回去。
+        const parked = widgetEnv && !patched ? parkWidgetsForRerender(doc.previewBody) : [];
+        if (!patched) doc.previewBody.innerHTML = deps.renderMarkdownBlocksHtml(doc.editor.getText(), widgetEnv || undefined);
+        if (parked.length) restoreParkedWidgets(parked, doc.previewBody);
         // 本地文件链接去掉 href（否则 WebView2 把相对地址解析成 http://wails.localhost/…，
         // 悬停 / 右键复制 / 中键都当成网页地址）：原值存 data-md-href，点击时按文档目录解析。
         neutralizeLocalLinkTargets(doc.previewBody);
@@ -147,6 +162,8 @@ function renderMarkdownPreview(doc: any, opts: any = {}) {
     // 分屏时以 Ace 滚动为真源做对齐；纯预览模式保持上面的持久滚动位置。
     if (doc.splitActive && doc.splitKind === 'markdown') mdSyncScrollFromAce(doc);
     deps.renderMermaidBlocks(doc.previewBody);
+    // 计划文档：把 .ai-widget 占位升级成卡片（与 AI 回答同一条 enhanceWidgets）
+    if (widgetEnv) enhancePlanWidgetsOf(doc.previewBody, doc);
 }
 
 // 切标签回来、DOM 布局稳定后恢复预览滚动：纯预览用持久值，分屏用 Ace 滚动对齐。
@@ -186,6 +203,7 @@ function showMarkdownPreview(doc: any) {
                 neutralizeLocalLinkTargets(doc.previewBody);
                 deps.resolveMarkdownImages(doc);
                 deps.renderMermaidBlocks(doc.previewBody);
+                if (planWidgetEnvOf(doc, deps.settings)) enhancePlanWidgetsOf(doc.previewBody, doc);
             },
         });
         return;

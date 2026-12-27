@@ -46,3 +46,54 @@ test('longLineBanner：列出前两行，其余合并成「等 N 行」', () => 
     // 没有超长行时不该产生文案
     assert.equal(longLineBanner([]), '');
 });
+
+test('稀疏超长行保留空行和结尾换行', () => {
+    assert.equal(truncateLongLines('a\n\nxxxx\nxxx\n',2).text,'a\n\nxx\nxx\n');
+});
+
+test('大文档按需读全文，撤销与插件走原比较路径', async () => {
+    const {deferHeavyDocText} = await import('../../src/editor/engine/heavy-edit.ts');
+    let line = 'bc', reads = 0;
+    const doc = {heavy:true, mode:'code', bases:{code:'a\r\nb'},text:'', editor:{
+        aceEditor:{getCursorPosition:()=>({row:1}),session:{getLine:()=>line}},
+        getText:()=>{reads++; return 'a\r\n'+line;},
+    }};
+    assert.equal(deferHeavyDocText(doc),true);
+    assert.equal(reads,0);
+    assert.equal(doc.text,'a\r\nbc');
+    assert.equal(doc.text,'a\r\nbc');
+    assert.equal(reads,1);
+    line = 'b';
+    assert.equal(deferHeavyDocText(doc),false);
+    line = 'changed';
+    assert.equal(deferHeavyDocText({...doc,pluginViewNotify(){}}),false);
+    assert.equal(deferHeavyDocText(doc),true);
+    doc.text = 'saved';
+    assert.equal(doc.text,'saved');
+    assert.equal(reads,1);
+});
+
+test('树预检只复用一次，内容改变后重新解析', async () => {
+    const {createEditorUtil} = await import('../../src/editor/engine/editor-util.ts');
+    const util = createEditorUtil({docSeq:0,getFormatSettings:()=>({}),plainTextExtensions:new Set()});
+    const open = () => util.createDoc({name:'a.json',content:'{"n":1}'}) as any;
+    const doc = open();
+    const changed = open();
+    changed.content = '{"n":2}';
+    assert.equal(util.takeTree(changed).n,2);
+    const parse = doc.format.parse;
+    try {
+        doc.format.parse = () => {throw Error('重复解析')};
+        assert.equal(util.takeTree(doc).n,1);
+        assert.throws(()=>util.takeTree(doc),/重复解析/);
+    } finally { doc.format.parse = parse; }
+});
+
+test('撤销多行粘贴时光标可能仍在已删除行，不能据此判脏', async () => {
+    const {deferHeavyDocText} = await import('../../src/editor/engine/heavy-edit.ts');
+    const doc = {heavy:true, mode:'code', bases:{code:'a\nb'}, text:'a\nb', editor:{
+        aceEditor:{getCursorPosition:()=>({row:3}),session:{getLine:()=>'',getLength:()=>2}},
+        getText:()=> 'a\nb',
+    }};
+    assert.equal(deferHeavyDocText(doc),false);
+});

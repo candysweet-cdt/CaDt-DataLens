@@ -103,10 +103,13 @@ test('取消：页面里按 Esc 后轮询读到 cancelled', async (t) => {
     assert.equal(backend.calls.stop, 1);
     session.stop();
 });
-test('页面刷新：连续 null 超过窗口判定为 lost', async () => {
+test('页面刷新：连续 null 超过窗口判定为 lost', async (t) => {
+    // 用假时钟钉住轮询节奏：真 sleep(120) 在高并发跑 1700+ 测试时可能连两轮 null 都没跑完就到期。
+    t.mock.timers.enable({apis: ['setTimeout', 'Date']});
+    const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
     const backend = fakeBackend(() => 'null');
     let cancelled = '';
-    startBrowserElementPick({
+    const session = startBrowserElementPick({
         docId: 'd4',
         backend,
         liveGraceMs: 1,
@@ -120,9 +123,18 @@ test('页面刷新：连续 null 超过窗口判定为 lost', async () => {
             cancelled = reason;
         },
     });
-    await wait(120);
+    await flush(); // arm 内 BrowserStartPick 完成，登记宽限定时器
+    t.mock.timers.tick(1); // 宽限期结束，schedulePoll(0)
+    t.mock.timers.tick(0); // 触发第一次 runPoll
+    await flush(); // 第一次 BrowserEval 返回 null，记录 nullSince 并排下一轮 5ms 轮询
+    assert.equal(backend.calls.eval, 1);
+    assert.equal(cancelled, '', '尚未超过 nullGiveupMs 窗口不应判 lost');
+
+    t.mock.timers.tick(25); // 推进超过 nullGiveupMs(20) 并触发下一轮轮询定时器
+    await flush(); // 第二次 BrowserEval 仍为 null，判定 lost
     assert.equal(cancelled, 'lost');
     assert.equal(backend.calls.stop, 1);
+    session.stop();
 });
 
 test('超时：一直没选中也不取消', async () => {

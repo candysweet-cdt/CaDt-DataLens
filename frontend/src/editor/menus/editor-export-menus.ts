@@ -10,6 +10,7 @@ import {copyImageBlobToClipboard} from '../../core/image-clipboard.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {MD_PREVIEW_WIDTH_OPTIONS} from '../../core/md-preview-width.ts';
 import {isTabReadOnlyFixed, isTabReadOnlyLocked} from '../../core/readonly.ts';
+import {planWidgetEnvOf} from '../../core/render/plan-widgets.ts';
 
 // 宿主注入的宽 deps 与 doc / 菜单项动态字段，统一用 Dict 承载。
 type Dict = Record<string, any>;
@@ -259,10 +260,11 @@ function showTabMenu(doc: Dict, x: number, y: number): void {
 // ===== Markdown 分块渲染与增量补丁 =====
 // renderMarkdownBlocks 按顶层块渲染 Markdown，并用 data-md-start/end
 // 标注每块对应的源码行区间（0 基，含头不含尾），供预览选区反向取 md 源码。
-function renderMarkdownBlocks(text: string): Dict[] {
+// extraEnv：额外渲染 env（计划文档预览传 {aiWidgets:true} 开可视化围栏，见 core/render/plan-widgets.ts）。
+function renderMarkdownBlocks(text: string, extraEnv?: Dict): Dict[] {
     // 用户文档预览：放行原始 HTML（README 的 <div align="center"> / 徽章 <img>）。
     // 渲染结果仍整页过一遍 DOMPurify，脚本 / 事件属性照旧被剥。
-    const env: Dict = {allowHtml: true};
+    const env: Dict = {allowHtml: true, ...(extraEnv || {})};
     const tokens = deps.markdownRenderer.parse(text || '', env);
     const blocks: Dict[] = [];
     let i = 0;
@@ -309,12 +311,12 @@ function sanitizeMarkdownSegment(html: string): string {
     });
 }
 
-function renderMarkdownBlocksHtml(text: string): string {
+function renderMarkdownBlocksHtml(text: string, extraEnv?: Dict): string {
     let blocks: Dict[];
     try {
-        blocks = renderMarkdownBlocks(text);
+        blocks = renderMarkdownBlocks(text, extraEnv);
     } catch (e) {
-        return deps.renderMarkdownHtml(text, {allowHtml: true});
+        return deps.renderMarkdownHtml(text, {allowHtml: true, ...(extraEnv || {})});
     }
     let html = '';
     for (const block of blocks) {
@@ -343,7 +345,7 @@ function patchMarkdownPreview(doc: Dict): boolean {
     if (!body) return false;
     let blocks;
     try {
-        blocks = renderMarkdownBlocks(doc.editor.getText());
+        blocks = renderMarkdownBlocks(doc.editor.getText(), planWidgetEnvOf(doc, deps.settings) || undefined);
     } catch (e) {
         return false;
     }

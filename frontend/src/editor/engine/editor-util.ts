@@ -319,6 +319,15 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     }
 
 // ===== 新建文档（文件 / 虚拟标签页） =====
+    // 只在同一任务内交接预检结果，后台标签不长期持有解析树。
+    const validatedTrees = new WeakMap<object, {source: string; format: DetectedFormat; value: any}>();
+    function takeTree(doc: any) {
+        const cached = validatedTrees.get(doc);
+        validatedTrees.delete(doc);
+        if (cached && cached.source === doc.content && cached.format === doc.format) return cached.value;
+        return doc.format.parse(doc.content || '');
+    }
+
     function createDoc(data: any) {
     if (data.binary) {        return {
             id: ++deps.docSeq,
@@ -360,12 +369,13 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     const fs = deps.getFormatSettings(format.id);
     // 结构树对中间档/大文件一律不建：解析本身就是最重的那一步
     let treeAvailable = !(data.large || data.heavy || format.rawOnly);
+    let parsed: any;
     let parseError: any = null;
     if (treeAvailable && !String(data.content || '').trim()) {
         treeAvailable = false;
     } else if (treeAvailable) {
         try {
-            format.parse?.(data.content);
+            parsed = format.parse?.(data.content);
         } catch (e) {
             treeAvailable = false;
             parseError = e;
@@ -380,7 +390,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
         : format.table
             ? (['table', 'tree', 'text'].includes(fs.view) ? fs.view : 'table')
             : (fs.view === 'code' || fs.view === 'text' ? fs.view : 'tree');
-    return {
+    const doc = {
         id: ++deps.docSeq,
         path: data.path,
         name: data.name,
@@ -416,6 +426,11 @@ export function createEditorUtil(deps: EditorUtilDeps) {
         patchReview: !!data.patchReview,
         reviewNotes: Array.isArray(data.reviewNotes) ? data.reviewNotes : [],
     };
+    if (treeAvailable && doc.mode === 'tree' && parsed !== undefined) {
+        validatedTrees.set(doc, {source: data.content, format, value: parsed});
+        queueMicrotask(() => validatedTrees.delete(doc));
+    }
+    return doc;
     }
 
     function setFilename(name: any, path: any) {
@@ -513,7 +528,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
         snapshotActiveDoc,
         patchRootPath,
         refreshPatchMarkers,
-        createDoc,
+        createDoc, takeTree,
         setFilename,
         handleAIWorkspaceFileChanged,
         draftTextOf,

@@ -34,8 +34,18 @@ export const TAB_KINDS: readonly TabKind[] = [
     {marker: 'browser', kind: 'browser', icon: 'browser', label: '浏览器'},
     {marker: 'memo', kind: 'memo', icon: 'memo', label: '快捷便签'},
     {marker: 'bgTerm', kind: 'terminal', icon: 'terminal', label: '后台终端'},
-    // 子代理详情与智能体团队共用「协作图」图标，两者是同一族视图
-    {marker: 'agentView', kind: 'agent', icon: 'agents', label: '子代理详情'},
+    // 状态只占一个图标位。没有运行快照时沿用团队图标。
+    {marker: 'agentView', kind: 'agent', icon: 'agents', label: '子代理详情',
+        resolve: (doc) => {
+            switch (doc?.agentViewSpec?.state) {
+                case 'running': return {icon: 'refresh'};
+                case 'done': return {icon: 'circle-check'};
+                case 'error': return {icon: 'circle-x'};
+                case 'stopped': return {icon: 'stop'};
+                case 'interrupted': return {icon: 'warn'};
+                default: return null;
+            }
+        }},
     {marker: 'agentTeam', kind: 'team', icon: 'agents', label: '智能体团队'},
     {marker: 'sideChat', kind: 'sidechat', icon: 'sidechat', label: '支线对话'},
     // 输入区展开编辑：composer 长文的大编辑面，与输入区双向同步（真源仍在 composer）。
@@ -77,9 +87,9 @@ export const TAB_KINDS: readonly TabKind[] = [
     // 段列表与操作流水在 ai/desktop/ai-desktop-ops-view.ts，标签页创建点在 bridge 域。
     {marker: 'desktopOps', kind: 'desktopOps', icon: 'cursor', label: '桌面控制'},
     // 截图（屏幕截图「在应用内打开」）：每张图一个标签页，marker 值 = 内存仓里的 token。
-    // 视图工厂与创建点都在 bridge 域（bridge-capture-image-view.ts），图不落盘、关标签即释放。
+    // 视图工厂与创建点都在 bridge 域（bridge-capture-image-view.ts），图不落盘；标签名就是 doc.name（去扩展名后的截图名）。
     {marker: 'captureImage', kind: 'captureImage', icon: 'image', label: '截图',
-        resolve: (doc) => (doc && doc.captureImageSpec && doc.captureImageSpec.name ? {icon: 'image', label: String(doc.captureImageSpec.name).replace(/\.png$/i, '')} : null)},
+        resolve: (doc) => (doc && doc.captureImageSpec ? {icon: 'image', label: doc.name || '截图'} : null)},
 ];
 
 /**

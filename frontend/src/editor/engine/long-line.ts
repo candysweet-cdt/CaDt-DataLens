@@ -26,7 +26,7 @@ export type LongLineResult = {
 
 /**
  * 按行扫描文本，把超过 maxChars 的行截到 maxChars。
- * 只在必要时才 split：没有超长行时原样返回同样的字符串引用，避免大文件多一次拷贝。
+ * 仅遇到超长行才切片：没有超长行时原样返回同样的字符串引用，避免大文件多一次拷贝。
  */
 export function truncateLongLines(text: string, maxChars: number = MAX_EDIT_LINE_CHARS): LongLineResult {
     const source = String(text == null ? '' : text);
@@ -34,18 +34,22 @@ export function truncateLongLines(text: string, maxChars: number = MAX_EDIT_LINE
     // 快速路径：整体长度都没超过单行上限，不可能有超长行
     if (source.length <= maxChars) return {text: source, rows: [], truncated: false};
 
-    const lines = source.split('\n');
     const rows: TruncatedLine[] = [];
-    let changed = false;
-    for (let i = 0; i < lines.length; i += 1) {
-        const line = lines[i];
-        if (line.length <= maxChars) continue;
-        rows.push({row: i, length: line.length});
-        lines[i] = line.slice(0, maxChars);
-        changed = true;
+    const chunks: string[] = [];
+    let copyFrom = 0;
+    for (let start = 0, row = 0; start < source.length; row++) {
+        const newline = source.indexOf('\n', start);
+        const end = newline < 0 ? source.length : newline;
+        if (end - start > maxChars) {
+            rows.push({row, length: end - start});
+            chunks.push(source.slice(copyFrom, start + maxChars));
+            copyFrom = end;
+        }
+        start = end + 1;
     }
-    if (!changed) return {text: source, rows: [], truncated: false};
-    return {text: lines.join('\n'), rows, truncated: true};
+    if (!rows.length) return {text: source, rows, truncated: false};
+    chunks.push(source.slice(copyFrom));
+    return {text: chunks.join(''), rows, truncated: true};
 }
 
 /**
