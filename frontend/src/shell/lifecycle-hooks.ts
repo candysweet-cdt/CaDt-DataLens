@@ -1,6 +1,7 @@
-// lifecycle-hooks.js：工作区生命周期钩子控制器——9 个事件自动执行 + AI 四动作（审批 / 写入）。
-// 工作区级：workspace-open / workspace-close；AI 级：session-start（原 ai-session-start）
-// / user-prompt-submit / pre-tool-use / post-tool-use / post-tool-use-failure / permission-request / stop。
+// lifecycle-hooks.ts：生命周期钩子控制器——10 个事件自动执行 + AI 四动作（审批 / 写入）。
+// 全局级：app-start（软件启动，不绑定工作区，ws 恒为空串）；工作区级：workspace-open / workspace-close；
+// AI 级：session-start（原 ai-session-start）/ user-prompt-submit / pre-tool-use /
+// post-tool-use / post-tool-use-failure / permission-request / stop。
 // 工具级事件按 matchTools 过滤工具名；阻塞型（session-start / user-prompt-submit /
 // pre-tool-use / permission-request）await 跑完才继续，其余 fire-and-forget。
 // 纯函数在 core/lifecycle-hooks.js；存储在 settings.lifecycleHooks（localStorage，AI 没有任何
@@ -23,6 +24,7 @@ import {
     entriesForWorkspace,
     allEntriesForWorkspace,
     isToolEvent,
+    isGlobalEvent,
     toolMatches,
     countForWorkspace,
     buildLifecycleHookApprovalSpec,
@@ -78,12 +80,18 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
     // ---- AI 动作（app_control）----
 
     function listForAI() {
-        const {ws, key} = requireWorkspace();
+        const ws = String(deps.getWorkspace() || '');
+        const key = ws ? deps.sessionPathKey(ws) : '';
         const all = entriesOf();
+        // 可见范围：全局条目（ws === ''，app-start）任何时候都可见；工作区条目仅当前工作区。
+        const visible = all.filter((e: any) => {
+            const entryWs = String((e && e.ws) || '');
+            return (!entryWs) || (!!key && entryWs === key);
+        });
         return {
             workspace: ws,
-            // 全部事件条目（含停用）：AI 要能看到 9 事件的条目才能 update/remove（审查 P1-3）
-            entries: allEntriesForWorkspace(all, key)
+            // 全部事件条目（含停用）：AI 要能看到全部事件的条目才能 update/remove（审查 P1-3）
+            entries: visible
                 .map((e: any) => ({
                     id: e.id,
                     event: e.event,
@@ -98,7 +106,7 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
                 })),
             totalAll: all.length,
             note: '写动作（add / update / remove）一律要用户在界面审批（完全权限也不例外）；'
-                + 'event 共 9 个：workspace-open 打开 / workspace-close 关闭 / session-start 会话开始 / '
+                + 'event 共 10 个：app-start 软件启动（全局，不绑定工作区）/ workspace-open 打开工作区 / workspace-close 关闭工作区 / session-start 会话开始 / '
                 + 'user-prompt-submit 提交输入 / stop 停止 / pre-tool-use 工具前 / post-tool-use 工具后 / '
                 + 'post-tool-use-failure 工具失败 / permission-request 权限请求。'
                 + '工具级事件用 matchTools（工具名数组，空=全部，mcp__* 通配）。'
@@ -107,16 +115,29 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
     }
 
     async function addLifecycleHook(params: any, requestActionApproval: any) {
-        const {key, name} = requireWorkspace();
         const all = entriesOf();
         if (all.length >= LIFECYCLE_HOOK_MAX_TOTAL) {
             throw new Error('已达全局上限 ' + LIFECYCLE_HOOK_MAX_TOTAL + ' 条，请先删除不用的条目');
         }
-        if (countForWorkspace(all, key) >= LIFECYCLE_HOOK_MAX_PER_WS) {
-            throw new Error('工作区「' + name + '」已达上限 ' + LIFECYCLE_HOOK_MAX_PER_WS + ' 条');
+        // app-start 是全局事件：不绑定工作区，无工作区也能配置；其余事件按当前工作区绑定。
+        const rawEvent = String((params && params.event) != null ? params.event : (LIFECYCLE_HOOK_EVENT || '')).trim();
+        const global = isGlobalEvent(rawEvent === 'ai-session-start' ? 'session-start' : rawEvent);
+        let key = '';
+        let name = '全局';
+        if (global) {
+            if (countForWorkspace(all, '') >= LIFECYCLE_HOOK_MAX_PER_WS) {
+                throw new Error('全局（「软件启动」）已达上限 ' + LIFECYCLE_HOOK_MAX_PER_WS + ' 条');
+            }
+        } else {
+            const scope = requireWorkspace();
+            key = scope.key;
+            name = scope.name;
+            if (countForWorkspace(all, key) >= LIFECYCLE_HOOK_MAX_PER_WS) {
+                throw new Error('工作区「' + name + '」已达上限 ' + LIFECYCLE_HOOK_MAX_PER_WS + ' 条');
+            }
         }
         // id 一律新生成：AI 传 id 可与既有条目撞车（update/remove 只动第一个命中，审查 P2）
-        const norm = normalized({...params, id: '', ws: key, origin: 'ai'}, undefined);
+        const norm = normalized({...params, id: '', ws: global ? '' : key, origin: 'ai'}, undefined);
         if (!norm.ok) throw new Error(norm.error);
         const answer = await requireApproval(requestActionApproval,
             buildLifecycleHookApprovalSpec('add', norm.entry, name, undefined));
@@ -138,7 +159,8 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
     }
 
     async function updateLifecycleHook(params: any, requestActionApproval: any) {
-        const {key, name} = requireWorkspace();
+        const ws = String(deps.getWorkspace() || '');
+        const key = ws ? deps.sessionPathKey(ws) : '';
         const id = String(params.id == null ? '' : params.id).trim();
         const all = entriesOf();
         const idx = all.findIndex((e) => e && e.id === id);
@@ -146,15 +168,25 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
             throw new Error('找不到条目：' + id + '（用 get_lifecycle_hooks 查看当前工作区的条目）');
         }
         const prev = all[idx];
-        if (String(prev.ws || '') !== key) {
+        const prevGlobal = isGlobalEvent(prev.event) || !String(prev.ws || '');
+        // 工作区条目只能由该工作区改；全局条目（ws 为空串）任何窗口都能改（仍必过审批）
+        if (!prevGlobal && (!key || String(prev.ws || '') !== key)) {
             throw new Error('该条目属于其他工作区：AI 只能修改当前工作区的条目');
         }
-        const norm = normalized(params, prev);
+        const norm = normalized({...params, ws: prevGlobal ? '' : key}, prev);
         if (!norm.ok) throw new Error(norm.error);
-        // AI 不能改绑工作区：params.ws 一律忽略，沿用原绑定（= 当前工作区，防跨工作区投毒，审查 P1-1）
-        norm.entry.ws = key;
+        // AI 不能改绑到别的工作区：全局事件 ws 恒空；工作区事件一律落到当前工作区
+        //（把全局条目改成工作区事件时也绑到当前工作区，避免 ws 落在空串上永不触发）。
+        if (isGlobalEvent(norm.entry.event)) {
+            norm.entry.ws = '';
+        } else {
+            if (!key) throw new Error('当前窗口没有打开工作区：工作区事件钩子需要绑定工作区');
+            norm.entry.ws = key;
+        }
         // AI 写入 = 最后写入方，origin 归 'ai'（用户在设置页保存会改回 'user'）
         norm.entry.origin = 'ai';
+        const global = isGlobalEvent(norm.entry.event);
+        const name = global ? '全局' : wsDisplayName(ws);
         const answer = await requireApproval(requestActionApproval,
             buildLifecycleHookApprovalSpec('update', norm.entry, name, prev));
         if (!answer || !answer.approved) {
@@ -167,16 +199,19 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
     }
 
     async function removeLifecycleHook(params: any, requestActionApproval: any) {
-        const {key, name} = requireWorkspace();
+        const ws = String(deps.getWorkspace() || '');
+        const key = ws ? deps.sessionPathKey(ws) : '';
         const id = String(params.id == null ? '' : params.id).trim();
         const all = entriesOf();
         const prev = all.find((e) => e && e.id === id);
         if (!prev) {
             throw new Error('找不到条目：' + id + '（用 get_lifecycle_hooks 查看当前工作区的条目）');
         }
-        if (String(prev.ws || '') !== key) {
+        const prevGlobal = isGlobalEvent(prev.event) || !String(prev.ws || '');
+        if (!prevGlobal && (!key || String(prev.ws || '') !== key)) {
             throw new Error('该条目属于其他工作区：AI 只能删除当前工作区的条目');
         }
+        const name = prevGlobal ? '全局' : wsDisplayName(ws);
         const answer = await requireApproval(requestActionApproval,
             buildLifecycleHookApprovalSpec('remove', prev, name, undefined));
         if (!answer || !answer.approved) {
@@ -189,9 +224,12 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
     }
 
     // 单条执行（设置页「运行」按钮的通路）：结果落 lastRunAt/lastCode +
-    // 消息中心 + 留痕；重入键带 once 前缀，与事件批量执行互不阻塞
+    // 消息中心 + 留痕；重入键带 once 前缀，与事件批量执行互不阻塞。
+    // 全局事件（app-start）cwd 传空串：不绑定工作区，命令要自带绝对路径 / cd。
     async function executeOne(ws: any, name: any, prev: any, guardTag: any) {
-        const key = deps.sessionPathKey(ws);
+        const global = isGlobalEvent(prev.event) || !String(prev.ws || '');
+        const cwd = global ? '' : String(ws || '');
+        const key = global ? '' : deps.sessionPathKey(cwd);
         const runningKey = (guardTag || 'run-once') + '\u0000' + key + '\u0000' + prev.id;
         if (runningByWs.has(runningKey)) {
             return {ran: false, skipped: 'running', note: '该条目正在执行，稍后再试'};
@@ -202,7 +240,7 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
             let error = '';
             try {
                 result = await deps.backend.AIRunShellCommand(
-                    prev.command, ws, prev.timeoutMs, 'lifecycle-' + prev.id, '');
+                    prev.command, cwd, prev.timeoutMs, 'lifecycle-' + prev.id, '');
             } catch (e) {
                 error = String(((e as Error)?.message) || e) || '执行失败';
             }
@@ -210,13 +248,13 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
             prev.lastCode = result ? result.code : null;
             deps.applySettings();
             const failed = error || !result || result.timedOut || result.code !== 0;
-            deps.activityLog.log('lifecycle.run', ws,
+            deps.activityLog.log('lifecycle.run', cwd,
                 {event: prev.event, tool: '', total: 1, failed: failed ? 1 : 0,
                  aiCount: prev.origin === 'ai' ? 1 : 0, runOnce: true},
                 {noRel: true});
             deps.addMessage({
                 kind: failed ? 'error' : 'success',
-                title: '生命周期执行完成（' + eventLabel(prev.event) + ' · ' + name + '）',
+                title: '生命周期执行完成（' + eventLabel(prev.event) + ' · ' + (global ? '全局' : name) + '）',
                 body: summarizeLifecycleHookRuns([{entry: prev, result, error}]),
             }, {toast: !!failed});
             return {ran: true, code: result ? result.code : null, failed};
@@ -226,14 +264,19 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
     }
 
     // 用户入口：设置页列表行「运行」按钮——按条目 id 单条执行一次（无审批，纯用户操作；
-    // 仅用户入口）
+    // 仅用户入口）。全局条目（ws 为空串）无工作区也能单独跑。
     function runOnceForEntry(entryId: any, workspace: any) {
+        const id = String(entryId || '');
+        const all = Array.isArray(deps.settings.lifecycleHooks) ? deps.settings.lifecycleHooks : [];
+        const entry = all.find((e) => e && e.id === id);
+        if (!entry) return Promise.resolve({ran: 0, skipped: 'not-found'});
+        if (isGlobalEvent(entry.event) || !String(entry.ws || '')) {
+            return executeOne('', '全局', entry, 'run-once');
+        }
         const ws = String(workspace || '');
         if (!ws) return Promise.resolve({ran: 0, skipped: 'no-workspace'});
         const key = deps.sessionPathKey(ws);
-        const entry = (Array.isArray(deps.settings.lifecycleHooks) ? deps.settings.lifecycleHooks : [])
-            .find((e) => e && e.id === String(entryId || '') && String(e.ws || '') === key);
-        if (!entry) return Promise.resolve({ran: 0, skipped: 'not-found'});
+        if (String(entry.ws || '') !== key) return Promise.resolve({ran: 0, skipped: 'not-found'});
         return executeOne(ws, wsDisplayName(ws), entry, 'run-once');
     }
 
@@ -270,9 +313,11 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
      */
     async function runEntries(root: any, event: any, toolName?: any, onWillRun?: any) {
         const dir = String(root || '');
-        if (!dir) return {ran: 0};
+        // 全局事件（app-start）不绑定工作区：root 可以为空，条目按 ws === '' 的全局桶匹配。
+        const global = isGlobalEvent(event);
+        if (!global && !dir) return {ran: 0};
         if (deps.settings.lifecycleHooksEnabled === false) return {ran: 0, skipped: 'disabled'};
-        const key = deps.sessionPathKey(dir);
+        const key = global ? '' : deps.sessionPathKey(dir);
         // 事件兼容：老数据的 ai-session-start 等同 session-start
         const matchesEvent = (e: any) => e === event || (event === 'session-start' && e === 'ai-session-start');
         let list = (Array.isArray(deps.settings.lifecycleHooks) ? deps.settings.lifecycleHooks : [])
@@ -318,7 +363,9 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
                 {noRel: true});
             deps.addMessage({
                 kind: failed ? 'error' : 'success',
-                title: '生命周期执行完成（' + (event === LIFECYCLE_HOOK_EVENT ? '' : eventLabel(event) + ' · ') + wsDisplayName(dir) + '）',
+                title: global
+                    ? '生命周期执行完成（' + eventLabel(event) + '）'
+                    : '生命周期执行完成（' + (event === LIFECYCLE_HOOK_EVENT ? '' : eventLabel(event) + ' · ') + wsDisplayName(dir) + '）',
                 body: summarizeLifecycleHookRuns(results),
             }, {toast: failed > 0});
             return {ran: results.length, failed};
@@ -327,7 +374,7 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
         }
     }
 
-    // 通用入口：main.js 把 9 个事件都经此挂到 ai-panel / 工作区生命周期
+    // 通用入口：main.js 把全部事件都经此挂到 ai-panel / 工作区生命周期
     function runForEvent(root: any, event: any, toolName: any) {
         return runEntries(root, event, toolName);
     }
@@ -335,6 +382,23 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
     // 打开工作区（openFolderWorkspace 挂点：对话框 / 启动恢复 / AI open_folder 全走这里）
     function runForWorkspace(dir: any) {
         return runEntries(dir, LIFECYCLE_HOOK_EVENT);
+    }
+
+    // 软件启动（全局，不绑定工作区）：主窗口首次启动时由宿主调一次。
+    // 进程级去重由 Go 绑定 AppStartMarked 兜底（多窗口只跑一次）：缺绑定时退回本窗口直接跑。
+    function runForAppStart() {
+        return runEntries('', 'app-start');
+    }
+    async function runForAppStartOnce() {
+        const mark = (deps.backend as any) && (deps.backend as any).AppStartMarked;
+        if (typeof mark === 'function') {
+            try {
+                if (!(await mark())) return {ran: 0, skipped: 'already-started'};
+            } catch (e) {
+                // 忽略原因：去重账本读不到时按首次处理——宁可多跑一次也不漏跑
+            }
+        }
+        return runForAppStart();
     }
 
     // 关闭工作区（closeFolder 显式关闭 + openFolderWorkspace 切走旧目录）。fire-and-forget：
@@ -351,5 +415,6 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
         return runEntries(ws, 'session-start', '', onWillRun);
     }
 
-    return {runForEvent, runForWorkspace, runForWorkspaceClose, runForAISessionStart, runOnceForEntry, handleAppAction};
+    return {runForEvent, runForWorkspace, runForWorkspaceClose, runForAISessionStart, runOnceForEntry,
+        runForAppStart, runForAppStartOnce, handleAppAction};
 }

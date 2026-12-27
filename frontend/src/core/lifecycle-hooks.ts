@@ -1,8 +1,8 @@
-// lifecycle-hooks.js：工作区生命周期钩子的纯函数——条目归一化 / 上限校验 / 工作区过滤 /
+// lifecycle-hooks.ts：生命周期钩子的纯函数——条目归一化 / 上限校验 / 工作区过滤 /
 // 动作审批规格 / 执行汇总。存储在 settings.lifecycleHooks（localStorage，AI 没有任何
 // 写通道——这是「AI 写入必审批不可绕过」的前提，方案见
 // docs/finished-plans/workspace-lifecycle-hooks.md §5）。
-// 由 precommands.js 改名：旧名 pre-command 只表达「前置命令」，与 9 个事件
+// 由 precommands.js 改名：旧名 pre-command 只表达「前置命令」，与 10 个事件
 // （含 post-tool-use / stop 这类事后钩子）不符。
 
 import {newId as makeId} from './id.ts';
@@ -10,10 +10,11 @@ import {buildActionApprovalSpec} from './action-approval-spec.ts';
 
 export const LIFECYCLE_HOOK_EVENT = 'workspace-open'; // 缺省事件（老数据无 event 字段时沿用）
 
-// 9 个生命周期事件：2 个工作区级 + 7 个 AI 会话/工具级（对齐 ZCode 钩子语义）
+// 10 个生命周期事件：1 个全局 + 2 个工作区级 + 7 个 AI 会话/工具级（对齐 ZCode 钩子语义）
 // 'ai-session-start' 是一期旧名，作为合法别名保留（normalize 时统一改写成 session-start），
 // 让已存盘的老配置继续可读可执行。
 export const LIFECYCLE_HOOK_EVENTS = [
+    'app-start',                   // 软件启动（全局一次，不绑定工作区，主窗口首次启动时触发）
     LIFECYCLE_HOOK_EVENT,          // 打开工作区（打开 / 切回 / 启动恢复）
     'workspace-close',             // 关闭工作区（显式关闭 / 切走）
     'session-start',               // AI 会话开始（空会话第一轮流起前，阻塞）
@@ -28,6 +29,7 @@ export const LIFECYCLE_HOOK_EVENTS = [
 // 设置页下拉只显示规范名（隐藏旧别名，避免用户创建新别名条目）
 export const LIFECYCLE_HOOK_EVENT_OPTIONS = LIFECYCLE_HOOK_EVENTS.filter((e) => e !== 'ai-session-start');
 export const LIFECYCLE_HOOK_EVENT_LABELS = {
+    'app-start': '软件启动',
     'workspace-open': '打开工作区',
     'workspace-close': '关闭工作区',
     'session-start': '会话开始',
@@ -39,6 +41,12 @@ export const LIFECYCLE_HOOK_EVENT_LABELS = {
     'permission-request': '权限请求时',
     'stop': '停止生成时',
 };
+// 全局事件：不绑定工作区（ws 恒为 ''，条目按全局桶计数），在软件级时机对所有工作区生效。
+// app-start 由主窗口启动时触发一次（Go 侧进程级去重，多窗口只跑一次）。
+export const LIFECYCLE_HOOK_GLOBAL_EVENTS = ['app-start'];
+export function isGlobalEvent(event: any) {
+    return LIFECYCLE_HOOK_GLOBAL_EVENTS.includes(String(event || ''));
+}
 // 工具级事件：按工具名匹配（matchTools），其余事件忽略匹配器按工作区过滤
 export const LIFECYCLE_HOOK_TOOL_EVENTS = ['pre-tool-use', 'post-tool-use', 'post-tool-use-failure', 'permission-request'];
 // 阻塞型事件：起轮/工具调用/审批要等命令跑完才继续；其余 fire-and-forget
@@ -136,13 +144,15 @@ export function normalizeLifecycleHook(raw: any, prev?: any) {
         : src.origin === 'user' ? 'user'
         : (prev && prev.origin === 'ai') ? 'ai' : 'user';
     const createdAt = Math.round(numOr(prev ? prev.createdAt : src.createdAt, 0)) || Date.now();
+    // 全局事件不绑定工作区（ws 恒为 ''）；改事件跨到全局时旧 ws 跟着清掉，反之由调用方补 ws。
+    const wsRaw = String(src.ws != null ? src.ws : (prev ? prev.ws : '') || '');
     // 工具匹配器（仅工具级事件有意义）：最多 20 个、每个 ≤60 字符、去重、去空
     const matchRaw = src.matchTools != null ? src.matchTools : (prev ? prev.matchTools : []);
     const matchTools = [...new Set((Array.isArray(matchRaw) ? matchRaw : [])
         .map((t: any) => String(t || '').trim().slice(0, 60)).filter(Boolean))].slice(0, 20);
     const entry = {
         id: String(src.id != null ? src.id : (prev ? prev.id : '') || '').trim() || newId(),
-        ws: String(src.ws != null ? src.ws : (prev ? prev.ws : '') || ''),
+        ws: isGlobalEvent(event) ? '' : wsRaw,
         event,
         command,
         timeoutMs,

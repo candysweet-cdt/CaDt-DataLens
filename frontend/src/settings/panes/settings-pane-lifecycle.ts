@@ -19,6 +19,7 @@ import {
     normalizeLifecycleHook,
     eventLabel,
     isToolEvent,
+    isGlobalEvent,
     wsDisplayName,
     commandDigest,
 } from '../../core/lifecycle-hooks.ts';
@@ -53,6 +54,12 @@ function wsKeyOf() {
     return ws ? deps.sessionPathKey(ws) : '';
 }
 
+// 条目分组键：全局事件（软件启动等）不绑定工作区 → 固定 ''；其余按条目 ws。
+function groupKeyOf(entry: any) {
+    if (isGlobalEvent(entry && entry.event)) return '';
+    return String((entry && entry.ws) || '');
+}
+
 function persist() {
     deps.applySettings();
     renderHookList();
@@ -67,7 +74,7 @@ function setupMasterSwitch() {
     control.addEventListener('change', () => {
         deps.settings.lifecycleHooksEnabled = control.checked;
         deps.applySettings();
-        deps.flash(control.checked ? '已启用：打开工作区时自动执行' : '已停用：打开工作区不再自动执行');
+        deps.flash(control.checked ? '已启用：生命周期事件触发时自动执行' : '已停用：生命周期命令不再自动执行');
     });
 }
 
@@ -89,28 +96,24 @@ function renderHookList() {
     list.textContent = '';
     const wsKey = wsKeyOf();
     const entries = entriesOf();
-    const mine = wsKey ? entries.filter((e: any) => String(e.ws || '') === wsKey) : [];
-    if (!wsKey) {
-        const empty = document.createElement('div');
-        empty.className = 'fmt-hint';
-        empty.textContent = '先打开一个文件夹：钩子绑定工作区，按工作区各自生效。';
-        list.appendChild(empty);
-        return;
-    }
+    // 全局条目（软件启动）任何窗口都列；工作区条目仅当前工作区。
+    const mine = entries.filter((e: any) => groupKeyOf(e) === '' || (!!wsKey && groupKeyOf(e) === wsKey));
     if (!mine.length) {
         const empty = document.createElement('div');
         empty.className = 'fmt-hint';
-        empty.textContent = '当前工作区还没有配置，点「新建命令…」创建。';
+        empty.textContent = wsKey
+            ? '当前工作区还没有配置，点「新建命令…」创建。'
+            : '还没有配置，点「新建命令…」创建（「软件启动」钩子不依赖工作区）。';
         list.appendChild(empty);
         return;
     }
     for (const entry of mine) {
-        list.appendChild(buildHookRow(entry, entries, wsKey));
+        list.appendChild(buildHookRow(entry, entries));
     }
     if (editor && editor.id && !entries.some((e: any) => e && e.id === editor.id)) closeHookEditor();
 }
 
-function buildHookRow(entry: any, entries: any, wsKey: any) {
+function buildHookRow(entry: any, entries: any) {
     const row = document.createElement('div');
     row.className = 'lifecycle-row';
 
@@ -160,10 +163,11 @@ function buildHookRow(entry: any, entries: any, wsKey: any) {
         row.appendChild(danger);
     }
 
-    // 上移 / 下移：只在同工作区条目之间交换（全局数组里跳过别的工作区的条目）
+    // 上移 / 下移：只在同组条目之间交换（全局桶 '' 或同一工作区；全局数组里跳过其他组的条目）
+    const gk = groupKeyOf(entry);
     const siblings = entries
         .map((e: any, i: any) => ({e, i}))
-        .filter((x: any) => String(x.e.ws || '') === wsKey);
+        .filter((x: any) => groupKeyOf(x.e) === gk);
     const pos = siblings.findIndex((x: any) => x.e.id === entry.id);
     row.appendChild(smallButton('↑', '', () => moveHook(siblings, pos, -1),
         pos > 0 ? '上移（执行顺序 = 列表顺序）' : '已经是第一条'));
@@ -178,11 +182,12 @@ function buildHookRow(entry: any, entries: any, wsKey: any) {
 
 // 列表行的单条立即执行（用户入口，不走审批；AI 没有对应的 run 动作）
 function runOnceEntry(entry: any) {
-    if (!deps.getWorkspace()) {
+    const global = isGlobalEvent(entry && entry.event);
+    if (!global && !deps.getWorkspace()) {
         deps.flash('先打开一个文件夹：命令绑定工作区', true);
         return;
     }
-    deps.flash('已触发执行（' + wsDisplayName(deps.getWorkspace()) + '），结果见状态栏消息中心');
+    deps.flash('已触发执行（' + (global ? eventLabel(entry.event) : wsDisplayName(deps.getWorkspace())) + '），结果见状态栏消息中心');
     Promise.resolve(deps.runOnceEntry(entry)).catch((e: any) => {
         console.error('lifecycle: 单条运行失败', e);
     });
@@ -264,7 +269,7 @@ function openHookEditor(entry: any) {
     editor = {id: entry ? entry.id : ''};
     const cmdIn = createInput({
         value: entry ? entry.command : '',
-        placeholder: '例如：npm run dev（工作目录为该工作区根）',
+        placeholder: '例如：npm run dev（工作目录为该工作区根；「软件启动」无工作目录）',
         spellcheck: false, autocomplete: 'off',
     });
     cmdIn.element.style.flex = '1';
@@ -278,7 +283,8 @@ function openHookEditor(entry: any) {
     });
     // 旧名 ai-session-start（一期存量）在下拉里映射到规范名 session-start，
     // 否则没有选项命中会默认选第一项 workspace-open，保存时把用户的命令改错事件（审查 P1）
-    const selectedEvent = entry ? (entry.event === 'ai-session-start' ? 'session-start' : entry.event) : 'workspace-open';
+    const selectedEvent = entry ? (entry.event === 'ai-session-start' ? 'session-start' : entry.event)
+        : (wsKeyOf() ? 'workspace-open' : 'app-start');
     const eventSel = createSelect({
         options: LIFECYCLE_HOOK_EVENT_OPTIONS.map((ev) => ({value: ev, label: eventLabel(ev), selected: ev === selectedEvent})),
     });
@@ -316,7 +322,7 @@ function openHookEditor(entry: any) {
         showClose: false,
         body: [
             editorRow('命令', cmdIn.element, '特定 shell 直接写在命令里').row,
-            editorRow('时机', eventSel.element, '工具级按匹配器过滤；其余按会话/工作区触发').row,
+            editorRow('时机', eventSel.element, '「软件启动」全局生效；工具级按匹配器过滤；其余按会话/工作区触发').row,
             matchRow,
             editorRow('超时（秒）', timeoutIn.element, '1–600 秒，到点强制停止').row,
         ],
@@ -336,9 +342,11 @@ function saveHookEditor(form: any) {
         return;
     }
     const event = LIFECYCLE_HOOK_EVENTS.includes(form.event) ? form.event : 'workspace-open';
+    const global = isGlobalEvent(event);
     const matchTools = String(form.matchTools || '').split(/[,，\n、\s]+/)
         .map((t) => t.trim()).filter(Boolean);
     const entries = entriesOf();
+    const wsKey = wsKeyOf();
     if (form.id) {
         const idx = entries.findIndex((e: any) => e && e.id === form.id);
         if (idx < 0) {
@@ -347,16 +355,27 @@ function saveHookEditor(form: any) {
             renderHookList();
             return;
         }
+        const prev = entries[idx];
+        // 全局事件 ws 恒为 ''；工作区事件绑到当前工作区（从全局条目改成工作区事件时）
+        const targetWs = global ? '' : (wsKey || groupKeyOf(prev));
+        if (!global && (!targetWs || targetWs === '')) {
+            deps.flash('先打开一个文件夹：工作区钩子需要绑定工作区', true);
+            return;
+        }
+        if (targetWs !== groupKeyOf(prev) && targetWs !== '' && countForGroup(entries, targetWs) >= LIFECYCLE_HOOK_MAX_PER_WS) {
+            deps.flash('目标工作区已达上限 ' + LIFECYCLE_HOOK_MAX_PER_WS + ' 条', true);
+            return;
+        }
         // 用户亲手保存 = 最后写入方，origin 归 'user'（AI 配置徽标随之消失）
-        const norm = normalizeLifecycleHook({command, timeoutMs: form.timeoutMs, event, matchTools, origin: 'user'}, entries[idx]);
+        const norm = normalizeLifecycleHook({command, timeoutMs: form.timeoutMs, event, matchTools, ws: targetWs, origin: 'user'}, prev);
         if (!norm.ok) {
             deps.flash(norm.error || '', true);
             return;
         }
         deps.settings.lifecycleHooks = entries.map((e: any, i) => (i === idx ? norm.entry : e));
     } else {
-        const wsKey = wsKeyOf();
-        if (!wsKey) {
+        const targetWs = global ? '' : wsKey;
+        if (!global && !wsKey) {
             deps.flash('先打开一个文件夹：命令绑定工作区', true);
             return;
         }
@@ -364,12 +383,13 @@ function saveHookEditor(form: any) {
             deps.flash('已达全局上限 ' + LIFECYCLE_HOOK_MAX_TOTAL + ' 条，请先删除不用的条目', true);
             return;
         }
-        const mine = entries.filter((e: any) => String(e.ws || '') === wsKey);
-        if (mine.length >= LIFECYCLE_HOOK_MAX_PER_WS) {
-            deps.flash('当前工作区已达上限 ' + LIFECYCLE_HOOK_MAX_PER_WS + ' 条', true);
+        if (countForGroup(entries, targetWs) >= LIFECYCLE_HOOK_MAX_PER_WS) {
+            deps.flash(global
+                ? '全局（「软件启动」）已达上限 ' + LIFECYCLE_HOOK_MAX_PER_WS + ' 条'
+                : '当前工作区已达上限 ' + LIFECYCLE_HOOK_MAX_PER_WS + ' 条', true);
             return;
         }
-        const norm = normalizeLifecycleHook({command, timeoutMs: form.timeoutMs, event, matchTools, ws: wsKey, origin: 'user'});
+        const norm = normalizeLifecycleHook({command, timeoutMs: form.timeoutMs, event, matchTools, ws: targetWs, origin: 'user'});
         if (!norm.ok) {
             deps.flash(norm.error || '', true);
             return;
@@ -380,6 +400,11 @@ function saveHookEditor(form: any) {
     closeHookEditor();
     renderHookList();
     deps.flash(form.id ? '已保存' : '已创建：' + commandDigest(command, 40));
+}
+
+// 同组条目计数（全局桶 '' 或某工作区）：上限校验用
+function countForGroup(entries: any, groupKey: string) {
+    return entries.filter((e: any) => groupKeyOf(e) === groupKey).length;
 }
 
 // ---- 预跑一次（纯用户入口，不走审批；AI 没有对应动作，见 §7 决策 5）----

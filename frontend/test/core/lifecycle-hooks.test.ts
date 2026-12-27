@@ -7,8 +7,10 @@ import {
     LIFECYCLE_HOOK_EVENTS,
     LIFECYCLE_HOOK_EVENT_OPTIONS,
     LIFECYCLE_HOOK_EVENT_LABELS,
+    LIFECYCLE_HOOK_GLOBAL_EVENTS,
     isToolEvent,
     isBlockingEvent,
+    isGlobalEvent,
     toolMatches,
     LIFECYCLE_HOOK_COMMAND_MAX,
     LIFECYCLE_HOOK_TIMEOUT_DEFAULT,
@@ -194,20 +196,30 @@ test('summarizeLifecycleHookRuns：全成功 / 非零退出 / 超时 / 异常四
     assert.match(bad, /stderr: ENOENT: no such file at run \(x.js:1\)/);
 });
 
-// ---- 事件枚举（9 个生命周期 + 旧别名）----
+// ---- 事件枚举（10 个生命周期 + 旧别名）----
 
-test('LIFECYCLE_HOOK_EVENTS 覆盖工作区/会话/工具 9 事件 + 旧别名，标签齐全', () => {
+test('LIFECYCLE_HOOK_EVENTS 覆盖全局/工作区/会话/工具共 10 事件 + 旧别名，标签齐全', () => {
     assert.equal(LIFECYCLE_HOOK_EVENT, 'workspace-open');
-    assert.equal(LIFECYCLE_HOOK_EVENTS.length, 10); // 9 规范 + 1 旧别名
+    assert.equal(LIFECYCLE_HOOK_EVENTS.length, 11); // 10 规范 + 1 旧别名
     for (const ev of LIFECYCLE_HOOK_EVENTS) {
         assert.ok(LIFECYCLE_HOOK_EVENT_LABELS[ev], '缺标签：' + ev);
         assert.equal(eventLabel(ev), LIFECYCLE_HOOK_EVENT_LABELS[ev]);
     }
     assert.equal(eventLabel('unknown'), 'unknown');
     assert.ok(!LIFECYCLE_HOOK_EVENT_OPTIONS.includes('ai-session-start')); // 下拉隐藏旧名
+    assert.ok(LIFECYCLE_HOOK_EVENT_OPTIONS.includes('app-start')); // 软件启动进下拉
+    assert.equal(eventLabel('app-start'), '软件启动');
 });
 
-test('normalizeLifecycleHook：9 事件都接受；旧名 ai-session-start 改写为 session-start', () => {
+test('isGlobalEvent：只认 app-start 等全局事件；其余非全局', () => {
+    assert.deepEqual(LIFECYCLE_HOOK_GLOBAL_EVENTS, ['app-start']);
+    assert.equal(isGlobalEvent('app-start'), true);
+    for (const ev of ['workspace-open', 'workspace-close', 'session-start', 'pre-tool-use', 'stop', '', null]) {
+        assert.equal(isGlobalEvent(ev), false, String(ev));
+    }
+});
+
+test('normalizeLifecycleHook：10 事件都接受；旧名 ai-session-start 改写为 session-start', () => {
     for (const ev of LIFECYCLE_HOOK_EVENTS) {
         const out = normalizeLifecycleHook({command: 'ls', event: ev});
         assert.equal(out.ok, true, ev);
@@ -216,19 +228,32 @@ test('normalizeLifecycleHook：9 事件都接受；旧名 ai-session-start 改�
     assert.equal(normalizeLifecycleHook({command: 'ls', event: 'app-quit'}).ok, false);
 });
 
+test('normalizeLifecycleHook：全局事件（app-start）忽略传入的 ws，恒为空串', () => {
+    const out = normalizeLifecycleHook({command: 'node x.mjs', event: 'app-start', ws: 'd:/ws'});
+    assert.equal(out.ok, true);
+    assert.equal(out.entry.ws, '');
+    // prev 是工作区条目时把事件改成 app-start 也清空 ws
+    const prev = {id: 'lh-a', ws: 'd:/ws', event: 'workspace-open', command: 'old', timeoutMs: 5000,
+        enabled: true, origin: 'user', createdAt: 1};
+    const moved = normalizeLifecycleHook({event: 'app-start'}, prev);
+    assert.equal(moved.ok, true);
+    assert.equal(moved.entry.ws, '');
+    assert.equal(moved.entry.event, 'app-start');
+});
+
 // ---- 工具匹配器 ----
 
 test('isToolEvent / isBlockingEvent 分类正确', () => {
     for (const ev of ['pre-tool-use', 'post-tool-use', 'post-tool-use-failure', 'permission-request']) {
         assert.equal(isToolEvent(ev), true, ev);
     }
-    for (const ev of ['workspace-open', 'workspace-close', 'session-start', 'user-prompt-submit', 'stop']) {
+    for (const ev of ['app-start', 'workspace-open', 'workspace-close', 'session-start', 'user-prompt-submit', 'stop']) {
         assert.equal(isToolEvent(ev), false, ev);
     }
     for (const ev of ['session-start', 'user-prompt-submit', 'pre-tool-use', 'permission-request']) {
         assert.equal(isBlockingEvent(ev), true, ev);
     }
-    for (const ev of ['post-tool-use', 'stop', 'workspace-open']) {
+    for (const ev of ['app-start', 'post-tool-use', 'stop', 'workspace-open']) {
         assert.equal(isBlockingEvent(ev), false, ev);
     }
 });

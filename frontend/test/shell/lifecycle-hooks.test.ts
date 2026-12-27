@@ -298,28 +298,127 @@ test('runForAISessionStart：重入被跳过时不回调 onWillRun（本次并�
     await first;
 });
 
+// ---- app-start（全局软件启动事件）----
+
+test('runForAppStart：只跑全局桶（ws 为空）的 app-start 启用条目，cwd 为空，标题带软件启动', async () => {
+    const h = makeHarness({lifecycleHooks: [
+        entry({id: 'pc-g1', ws: '', event: 'app-start', command: 'global-1', timeoutMs: 60000}),
+        entry({id: 'pc-g2', ws: '', event: 'app-start', command: 'global-off', enabled: false}),
+        entry({id: 'pc-w1', ws: 'd:/ws', event: 'app-start', command: 'wrong-bucket'}),
+        entry({id: 'pc-o', ws: 'd:/ws', event: 'workspace-open', command: 'on-open'}),
+    ]});
+    const ctl = createLifecycleHooks(h.deps);
+    const out = await ctl.runForAppStart();
+    assert.deepEqual(out, {ran: 1, failed: 0});
+    assert.deepEqual(h.calls[0], ['global-1', '', 60000, 'lifecycle-pc-g1', '']);
+    assert.equal(h.messages[0].msg.title, '生命周期执行完成（软件启动）');
+});
+
+test('runForAppStart：总开关关闭 / 无工作区也照样能跑全局条目', async () => {
+    const h = makeHarness({workspace: '', lifecycleHooks: [entry({id: 'pc-g', ws: '', event: 'app-start', command: 'global'})]});
+    const ctl = createLifecycleHooks(h.deps);
+    assert.deepEqual(await ctl.runForAppStart(), {ran: 1, failed: 0});
+    assert.equal(h.calls[0][1], '');
+    const off = makeHarness({enabled: false, lifecycleHooks: [entry({id: 'pc-g', ws: '', event: 'app-start', command: 'global'})]});
+    assert.deepEqual(await createLifecycleHooks(off.deps).runForAppStart(), {ran: 0, skipped: 'disabled'});
+});
+
+test('runForAppStartOnce：Go 侧 AppStartMarked 进程级去重（false 跳过）；缺绑定直接跑', async () => {
+    const h = makeHarness({lifecycleHooks: [entry({id: 'pc-g', ws: '', event: 'app-start', command: 'global'})]});
+    let marked = 0;
+    (h.deps.backend as any).AppStartMarked = async () => { marked += 1; return marked === 1; };
+    const ctl = createLifecycleHooks(h.deps);
+    assert.deepEqual(await ctl.runForAppStartOnce(), {ran: 1, failed: 0});
+    assert.deepEqual(await ctl.runForAppStartOnce(), {ran: 0, skipped: 'already-started'});
+    assert.equal(h.calls.length, 1);
+
+    const legacy = makeHarness({lifecycleHooks: [entry({id: 'pc-g', ws: '', event: 'app-start', command: 'global'})]});
+    assert.deepEqual(await createLifecycleHooks(legacy.deps).runForAppStartOnce(), {ran: 1, failed: 0});
+});
+
+test('add_lifecycle_hook：app-start 全局事件无工作区也能加，ws 落空串、审批卡按全局', async () => {
+    const h = makeHarness({workspace: ''});
+    const ctl = createLifecycleHooks(h.deps);
+    const out: any = await ctl.handleAppAction('add_lifecycle_hook',
+        {command: 'node sync.mjs', event: 'app-start', ws: 'c:/other'}, h.requestActionApproval);
+    assert.equal(out.added, true);
+    assert.equal(out.event, 'app-start');
+    const saved = h.settings.lifecycleHooks[0];
+    assert.equal(saved.ws, '');
+    assert.equal(saved.event, 'app-start');
+    assert.equal(h.approvals[0].risk, 'high');
+    assert.match(h.approvals[0].title, /全局/);
+    assert.match(h.approvals[0].warnings[0], /软件启动/);
+});
+
+test('update / remove_lifecycle_hook：全局条目任何窗口可改可删（仍必审批）', async () => {
+    const h = makeHarness({workspace: '', lifecycleHooks: [entry({id: 'pc-g', ws: '', event: 'app-start', command: 'old'})]});
+    const ctl = createLifecycleHooks(h.deps);
+    const upd: any = await ctl.handleAppAction('update_lifecycle_hook', {id: 'pc-g', command: 'new'}, h.requestActionApproval);
+    assert.equal(upd.updated, true);
+    const saved = h.settings.lifecycleHooks.find((e) => e.id === 'pc-g');
+    assert.equal(saved.command, 'new');
+    assert.equal(saved.ws, '');
+    assert.equal(saved.event, 'app-start');
+    const del: any = await ctl.handleAppAction('remove_lifecycle_hook', {id: 'pc-g'}, h.requestActionApproval);
+    assert.equal(del.removed, true);
+    assert.equal(h.settings.lifecycleHooks.length, 0);
+});
+
+test('update_lifecycle_hook：工作区条目改成 app-start 会脱离工作区；全局条目改成工作区事件绑回当前工作区', async () => {
+    const h = makeHarness({lifecycleHooks: [entry({id: 'pc-1', ws: 'd:/ws', command: 'old'})]});
+    const ctl = createLifecycleHooks(h.deps);
+    const out: any = await ctl.handleAppAction('update_lifecycle_hook', {id: 'pc-1', event: 'app-start'}, h.requestActionApproval);
+    assert.equal(out.updated, true);
+    let saved = h.settings.lifecycleHooks.find((e) => e.id === 'pc-1');
+    assert.equal(saved.ws, '');
+    assert.equal(saved.event, 'app-start');
+
+    const back: any = await ctl.handleAppAction('update_lifecycle_hook', {id: 'pc-1', event: 'workspace-open'}, h.requestActionApproval);
+    assert.equal(back.updated, true);
+    saved = h.settings.lifecycleHooks.find((e) => e.id === 'pc-1');
+    assert.equal(saved.ws, 'd:/ws');
+    assert.equal(saved.event, 'workspace-open');
+});
+
+test('runOnceForEntry：全局条目无工作区也能单条跑，cwd 为空、标题带全局', async () => {
+    const h = makeHarness({workspace: '', lifecycleHooks: [entry({id: 'pc-g', ws: '', event: 'app-start', command: 'global-cmd'})]});
+    const ctl = createLifecycleHooks(h.deps);
+    const out: any = await ctl.runOnceForEntry('pc-g', '');
+    assert.equal(out.ran, true);
+    assert.deepEqual(h.calls[0], ['global-cmd', '', 30000, 'lifecycle-pc-g', '']);
+    assert.equal(h.messages[0].msg.title, '生命周期执行完成（软件启动 · 全局）');
+});
+
 // ---- get_lifecycle_hooks ----
 
-test('get_lifecycle_hooks：返回当前工作区**全部事件**条目（含停用），别的工作区不可见', async () => {
+test('get_lifecycle_hooks：返回当前工作区**全部事件**条目（含停用）与全局条目，别的工作区不可见', async () => {
     const h = makeHarness({lifecycleHooks: [
         entry({id: 'pc-1', command: 'mine-open'}),
         entry({id: 'pc-2', command: 'mine-close', event: 'workspace-close', enabled: false}),
         entry({id: 'pc-3', command: 'mine-start', event: 'ai-session-start'}),
         entry({id: 'pc-4', ws: 'd:/other', command: 'theirs'}),
+        entry({id: 'pc-g', ws: '', event: 'app-start', command: 'global'}),
     ]});
     const ctl = createLifecycleHooks(h.deps);
     // handleAppAction 的返回是按动作分支的联合类型（entries / added / updated / removed 各占一支），
     // 逐条用例只关心自己那一支，故接收变量统一按 any 承接。
     const out: any = await ctl.handleAppAction('get_lifecycle_hooks', {}, null);
-    assert.deepEqual(out.entries.map((e) => e.id), ['pc-1', 'pc-2', 'pc-3']);
+    assert.deepEqual(out.entries.map((e) => e.id), ['pc-1', 'pc-2', 'pc-3', 'pc-g']);
     assert.equal(out.entries[1].enabled, false);
     assert.match(out.note, /run_command/);
 });
 
-test('get_lifecycle_hooks：无工作区报错', async () => {
-    const h = makeHarness({workspace: ''});
+test('get_lifecycle_hooks：无工作区只返回全局条目（app-start）；工作区条目不可见', async () => {
+    const h = makeHarness({workspace: '', lifecycleHooks: [
+        entry({id: 'pc-g', ws: '', event: 'app-start', command: 'global-cmd'}),
+        entry({id: 'pc-w', ws: 'd:/ws', event: 'workspace-open', command: 'mine'}),
+    ]});
     const ctl = createLifecycleHooks(h.deps);
-    await assert.rejects(() => ctl.handleAppAction('get_lifecycle_hooks', {}, null), /没有打开工作区/);
+    const out: any = await ctl.handleAppAction('get_lifecycle_hooks', {}, null);
+    assert.equal(out.workspace, '');
+    assert.deepEqual(out.entries.map((e) => e.id), ['pc-g']);
+    assert.match(out.note, /app-start/);
 });
 
 // ---- add_lifecycle_hook：无条件审批 ----
