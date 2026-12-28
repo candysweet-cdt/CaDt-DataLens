@@ -9,7 +9,7 @@ import type {AIAppConfig} from '../core/ai-contract-types.ts';
 import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';
 import {helperModelRefFor} from '../../core/ai-settings/helper-models.ts';
 
-type Model = Pick<AINextSuggestionDeps, 'getConfig' | 'sendChat' | 'cancelChat' | 'configForProfile'> & {
+type Model = Pick<AINextSuggestionDeps, 'getConfig' | 'sendChat' | 'cancelChat' | 'configForProfile' | 'recordEffect'> & {
     /** 按设置解析辅助任务模型目标：null = 未配置或失效，由本模块结合配置区分。 */
     helperModelTarget: (kind?: string) => {account?: any; entry?: any} | null;
 };

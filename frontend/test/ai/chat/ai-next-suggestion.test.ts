@@ -3,6 +3,8 @@
 // 钉五件事：① 只在自然完成 + 来源可复用 + 会话不忙时发一次；② 同轮去重；
 // ③ 建议按会话常驻：后台会话也发，切过去/清空输入就显示，本会话新一轮才作废，
 //    切模型 / 换账号 / 换端点 / 设置保存都**不作废**；④ 迟到 / 别窗口的事件不能发布或复活预览；⑤ 清洗与 Tab 终检。
+import {clearSuggestionStyle, learnSuggestionStyle, suggestionStyleHint, suggestionStyleSummary} from '../../../src/core/ai-settings/suggestion-style.ts';
+import {AI_STYLE_SAMPLES_KEY} from '../../../src/core/storage-keys.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createAINextSuggestion, AI_SUGGEST_TIMEOUT_MS, AI_SUGGEST_MAX_TOKENS} from '../../../src/ai/chat/ai-next-suggestion.ts';
@@ -63,12 +65,12 @@ function makeHarness(over: any = {}) {
         ui: {show: (text: string) => shown.push(text), clear: () => shown.push('')},
         warn: (text: string) => warns.push(text),
         now: () => state.nowMs,
-        schedule: (fn: () => void, ms: number) => {
+        timer: {schedule: (fn: () => void, ms: number) => {
             state.seq += 1;
             state.timers.set(state.seq, {fn, at: state.nowMs + ms});
             return state.seq;
         },
-        cancelTimer: (id: number) => state.timers.delete(id),
+        cancel: (id: number) => state.timers.delete(id)},
     };
     const suggestion = createAINextSuggestion(deps);
     function fireTimers(until = Number.MAX_SAFE_INTEGER) {
@@ -138,7 +140,7 @@ test('自然完成 + 来源可复用：发一次预测，参数受约束', () =>
     assert.equal(req.retryMax, 0);
     assert.equal(req.cfg.predictNext, true);
     assert.equal(req.cfg.maxTokens, AI_SUGGEST_MAX_TOKENS);
-    assert.equal(req.tools.length, 1);
+    assert.equal(req.tools.length, 0);
     const last = req.messages[req.messages.length - 1];
     assert.equal(last.role, 'user');
     assert.match(last.content, /用户自己的口吻/);
@@ -487,7 +489,7 @@ test('用户口吻：只丢「助手征询」与「原样复述」，用户的�
         '需要我按这个方案实现吗',
         '要不要我按这个方案改',
         '我可以直接改吗',
-        '我来改这段代码',
+        '我来改这段代码', 'Would you like me to run tests?', '1. 补上测试',
     ]) {
         const h = makeHarness();
         publishOnce(h, bad);
@@ -499,7 +501,8 @@ test('用户口吻：只丢「助手征询」与「原样复述」，用户的�
         '按这个方案实现吧',
         '这个方案有什么风险？',
         '为什么不能直接改配置',
-        '能加个快捷键吗',
+        '能加个快捷键吗', '输出一份对比表', '你说的缓存是指哪一层？', '我可以先只看差异吗？',
+        '我来补测试，你先改实现', '「旧名称」改成「新名称」', 'Can you explain why this is slow?',
         '跑一遍测试',
     ]) {
         const h = makeHarness();
@@ -878,4 +881,211 @@ test('迟到完成事件不消费新候选：换轮次后旧 meta 被忽略，�
     h.suggestion.complete(h.meta({roundId: 's1#1-2'}));
     assert.equal(h.sent.length, 1);
     assert.equal(h.sent[0].cfg.temperature, 0.9, '使用新候选的 profileCfg');
+});
+
+test('长确认回答即使与提问高度相似也保留', () => {
+    const h = makeHarness();
+    const answer = '按这个方案实现并补上回归测试';
+    h.suggestion.remember(h.snapshot());
+    h.suggestion.complete(h.meta({assistant: {content: '需要我' + answer + '吗？'}}));
+    const id = h.sent[0].id;
+    h.suggestion.handleStreamEvent('ai-chunk', {id, delta: answer});
+    h.suggestion.handleStreamEvent('ai-done', {id, naturalEnd: true});
+    assert.equal(h.suggestion.adopt(), answer);
+});
+
+test('来源与辅助预测只发近期对话文本，按窗口缩短并保留回复结尾', () => {
+    for (const helper of [null, {account: {id:'a2'}, entry: {model:'m2'}}]) {
+        const h = makeHarness({helper, window: 1600});
+        const size = (ms: any[]) => ms.reduce((n, m) => n + m.content.length, 0);
+        h.deps.estimateTokens = size;
+        h.suggestion.remember(h.snapshot({messages: [
+            {role:'system', content:'SECRET'}, ...Array.from({length:6}, () => ({role:'user', content:'旧'.repeat(300)})),
+            {role:'user', content:'看看差异', images:['SECRET']},
+            {role:'assistant', content:'SECRET', toolCalls:[{}]}, {role:'tool', content:'SECRET'},
+        ]}));
+        h.suggestion.complete(h.meta({assistant:{content:'长'.repeat(8000)+'需要改吗？', reasoning:'SECRET'}}));
+        const req = h.sent[0];
+        assert.deepEqual(req.tools, []);
+        assert.doesNotMatch(JSON.stringify(req.messages), /SECRET/);
+        assert.ok(size(req.messages) <= 1600 - AI_SUGGEST_MAX_TOKENS);
+        assert.equal(req.messages.at(-3).content, '看看差异');
+        assert.match(req.messages.at(-2).content, /需要改吗？$/);
+    }
+});
+
+test('忽略只作用于可见建议，跨视图清除且本轮不再恢复', () => {
+    const h = makeHarness();
+    const events: string[] = [];
+    h.deps.recordEffect = (raw: string) => { events.push(JSON.parse(raw).suggestionEvent); };
+    const side = h.suggestion.mountView('s1', h.deps);
+    publishOnce(h);
+    h.state.input.composing = true;
+    assert.equal(side.dismiss(), false);
+    h.state.input.composing = false;
+    assert.equal(side.dismiss(), true);
+    h.suggestion.sync();
+    assert.equal(h.suggestion.adopt(), null);
+    assert.equal(side.dismiss(), false);
+    assert.deepEqual(events, ['requested', 'shown', 'dismissed']);
+    assert.equal(h.sent.length, 1);
+});
+
+test('按建议去重，成功发送才记录编辑和原样采纳，不上传正文', () => {
+    for (const [text, result] of [['补上测试','direct'], ['再补上测试','edited'], ['看看日志','abandoned']]) {
+        const h = makeHarness();
+        const events: any[] = [];
+        h.deps.recordEffect = (raw: string) => { events.push(JSON.parse(raw)); };
+        publishOnce(h);
+        h.suggestion.adopt();
+        h.suggestion.sync();
+        h.suggestion.adopt();
+        const done = h.suggestion.prepareSend(text);
+        h.suggestion.invalidate('send');
+        assert.equal(events.length, 3);
+        done!();
+        assert.deepEqual(events.map(e => e.suggestionEvent), ['requested', 'shown', 'adopted', result]);
+        assert.equal(events[3].savedChars, result === 'abandoned' ? 0 : 4);
+        assert.doesNotMatch(JSON.stringify(events), /测试|日志/);
+    }
+});
+
+test('后台延迟展示、过滤、超时与取消独立计数', () => {
+    const h = makeHarness({open:false});
+    const events: string[] = [];
+    h.deps.recordEffect = (raw: string) => { events.push(JSON.parse(raw).suggestionEvent); };
+    publishOnce(h);
+    h.state.open = true;
+    h.suggestion.sync();
+    for (const action of ['filtered','failed','cancelled']) {
+        h.suggestion.invalidate('new-round');
+        const roundId = action;
+        h.suggestion.remember(h.snapshot({roundId}));
+        h.suggestion.complete(h.meta({roundId}));
+        const id = h.sent.at(-1).id;
+        if (action === 'filtered') h.suggestion.handleStreamEvent('ai-done',{id,naturalEnd:true});
+        if (action === 'failed') h.fireTimers();
+        if (action === 'cancelled') h.suggestion.invalidate('send');
+    }
+    assert.deepEqual(events, ['requested','hidden','shown','requested','filtered','requested','failed','requested','cancelled']);
+});
+
+test('跨会话学习仅在开启并发送成功后生效，过滤直接采纳和非自然语言，清除即时生效', async t => {
+    const old = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    let data = '';
+    Object.defineProperty(globalThis, 'localStorage', {configurable: true, value: {
+        getItem: () => data || null,
+        setItem: (_: string, text: string) => { data = text; },
+        removeItem: () => { data = ''; },
+    }});
+    t.after(() => {
+        if (old) Object.defineProperty(globalThis, 'localStorage', old);
+        else Reflect.deleteProperty(globalThis, 'localStorage');
+    });
+    const flush = async () => { await globalThis.navigator?.locks?.request(AI_STYLE_SAMPLES_KEY, () => true); };
+    const h = makeHarness({config: {suggestStyle: true}});
+    makeHarness().suggestion.prepareSend('请分析')?.();
+    h.suggestion.prepareSend('未成功发送');
+    publishOnce(h);
+    const adopted = h.suggestion.adopt()!;
+    h.suggestion.prepareSend(adopted)?.();
+    h.suggestion.invalidate('send');
+    for (const text of ['const x = 123', '[INFO] demo', '多行\n粘贴', '长'.repeat(161)]) {
+        h.suggestion.prepareSend(text)?.();
+    }
+    await flush();
+    assert.equal(JSON.parse(data).rows.length, 0);
+    assert.equal(JSON.parse(data).bias[0], 3);
+    await clearSuggestionStyle();
+    for (const text of ['帮我分析秘密', '帮我看看', '帮我检查']) h.suggestion.prepareSend(text)?.();
+    await flush();
+    assert.doesNotMatch(data, /帮我|秘密/);
+    const hint = suggestionStyleHint('other');
+    assert.match(hint, /常用短句、常用请求语气、通常省略句末标点/);
+    assert.match(hint, /帮我/);
+    assert.doesNotMatch(hint, /秘密/);
+    for (const suggestStyle of [undefined, false, true]) {
+        const prompt = sendOnce(makeHarness({config: {suggestStyle}})).messages.at(-1).content;
+        assert.equal(prompt.includes('表达习惯参考'), !!suggestStyle);
+    }
+    for (let i = 0; i < 200; i++) learnSuggestionStyle('old', '请继续');
+    for (let i = 0; i < 8; i++) learnSuggestionStyle('new', '咋做呢？');
+    await flush();
+    assert.equal(JSON.parse(data).rows.length, 200);
+    assert.match(suggestionStyleHint('new'), /偏口语化、常用问句/);
+    assert.match(suggestionStyleHint('other'), /常用请求语气/);
+    assert.equal(await clearSuggestionStyle(), true);
+    assert.equal(suggestionStyleHint('new'), '');
+    assert.deepEqual(suggestionStyleSummary(), {count: 0, habits: [], scenes: [], words: [], feedback: []});
+
+    // 同条消息重复出现只计一次。第三次才保存短语，重叠短语优先保留完整表达。
+    learnSuggestionStyle('a', '先捋一捋先捋一捋');
+    learnSuggestionStyle('b', '先捋一捋方案');
+    await flush();
+    assert.doesNotMatch(data, /先捋/);
+    assert.deepEqual(suggestionStyleSummary().words, []);
+    learnSuggestionStyle('c', '先捋一捋思路');
+    await flush();
+    assert.match(suggestionStyleHint('d'), /“先捋一捋”/);
+    assert.deepEqual(suggestionStyleSummary().words, ['先捋一捋']);
+    assert.equal(suggestionStyleSummary().count, 3);
+    assert.ok(suggestionStyleSummary().habits.includes('常用短句'));
+    assert.doesNotMatch(suggestionStyleHint('d'), /“先捋”/);
+    for (let i = 0; i < 3; i++) learnSuggestionStyle('b', '密码是月亮星星');
+    await flush();
+    assert.doesNotMatch(data, /月亮/);
+    await clearSuggestionStyle();
+
+    for (let i = 0; i < 3; i++) learnSuggestionStyle('s', '咋办呢？', '运行报错');
+    for (let i = 0; i < 7; i++) learnSuggestionStyle('other', '请继续');
+    await flush();
+    assert.match(suggestionStyleHint('new', '运行报错'), /常用问句/);
+    assert.ok(suggestionStyleSummary().scenes.some(s => s.name === '问题排查' && s.count === 3));
+    assert.doesNotMatch(suggestionStyleHint('new', '继续'), /常用问句/);
+    await clearSuggestionStyle();
+
+    for (const [action, expected] of [['dismiss', -2], ['manual', 1], ['edit', 2], ['major', -1], ['rewrite', -2]] as const) {
+        const v = makeHarness({config: {suggestStyle: true}});
+        publishOnce(v, '补上测试');
+        if (action === 'dismiss') v.suggestion.dismiss();
+        else {
+            if (action !== 'manual') v.suggestion.adopt();
+            if (action === 'rewrite') v.suggestion.invalidate('input');
+            v.suggestion.prepareSend(action === 'major' ? '换个方向' : action === 'rewrite' ? '详细说明整个项目的设计方案并且列出所有需要考虑的事项' : '补上测试吧')?.();
+        }
+        await flush();
+        assert.equal(JSON.parse(data).bias[0], expected, action);
+        await clearSuggestionStyle();
+    }
+
+    data = JSON.stringify(Array.from({length: 3}, () => ({session: 'old', flags: 1, phrase: 0})));
+    assert.match(suggestionStyleHint('s'), /按你的建议/);
+    for (let i = 0; i < 60; i++) {
+        const text = Array.from({length: 32}, (_, j) => String.fromCharCode(0x4e00 + Math.floor(i / 3) * 32 + j)).join('');
+        learnSuggestionStyle('s', text);
+    }
+    await flush();
+    assert.equal(JSON.parse(data).rows.length, 63);
+    assert.ok(new TextEncoder().encode(data).length <= 65536);
+    assert.ok(JSON.parse(data).grams.filter((g: any) => g.word).length <= 50);
+    await clearSuggestionStyle();
+});
+
+test('自适应仅开启时连续忽略两次跳过两轮，之后恢复', () => {
+    for (const suggestAdaptive of [undefined, true]) {
+        const h = makeHarness({config: {suggestAdaptive}});
+        for (let i = 0; i < 5; i++) {
+            h.suggestion.invalidate('new-round');
+            const roundId = 'r' + i;
+            h.suggestion.remember(h.snapshot({roundId}));
+            h.suggestion.complete(h.meta({roundId}));
+            if (i < 2) {
+                const id = h.sent[i].id;
+                h.suggestion.handleStreamEvent('ai-chunk', {id, delta: '补上测试'});
+                h.suggestion.handleStreamEvent('ai-done', {id, naturalEnd: true});
+                assert.equal(h.suggestion.dismiss(), true);
+            }
+            assert.equal(h.sent.length, suggestAdaptive ? [1, 2, 2, 2, 3][i] : i + 1);
+        }
+    }
 });

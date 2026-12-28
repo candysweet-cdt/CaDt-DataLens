@@ -16,7 +16,7 @@ import {
 
 export const AI_PAGE_CONFIG_KEYS = [
     'preferences', 'persona', 'outputLanguage', 'memoryMode', 'autoCompact', 'autoCompactThreshold',
-    'autoTitle', 'autoTitleRefresh', 'suggestNext', 'logEnabled', 'worklogEnabled', 'appControlEnabled',
+    'autoTitle', 'autoTitleRefresh', 'suggestNext', 'suggestStyle', 'suggestAdaptive', 'logEnabled', 'worklogEnabled', 'appControlEnabled',
     'retryMax', 'toolFailureMax', 'subAgentMax', 'subAgentMaxDepth', 'subAgentRounds', 'skillIndexMaxUser',
     'askTimeout', 'askTimeoutAction', 'idleTimeoutSec',
     'notifyInApp', 'notifySystem', 'notifyFinish', 'notifyError', 'notifyAsk', 'notifyApprove', 'notifySound',
@@ -137,6 +137,8 @@ export type PageConfigView = {
     autoTitle: boolean;
     autoTitleRefresh: boolean;
     suggestNext: boolean;
+    suggestStyle: boolean;
+    suggestAdaptive: boolean;
     logEnabled: boolean;
     worklogEnabled: boolean;
     appControlEnabled: boolean;
@@ -199,6 +201,8 @@ export function readPageField(view: PageConfigView, key: keyof PageConfigView, r
         case 'autoCompactThreshold': return aiClampNumber(Number(raw?.autoCompactThreshold) || 0.8, 0.5, 0.95, 0.8);
         case 'autoTitle': return pageFlag(raw, 'autoTitle', true);
         case 'autoTitleRefresh': return pageFlag(raw, 'autoTitleRefresh', false, false);
+        case 'suggestStyle': return pageFlag(raw, 'suggestStyle', false, false);
+        case 'suggestAdaptive': return pageFlag(raw, 'suggestAdaptive', false, false);
         case 'suggestNext': return pageFlag(raw, 'suggestNext', true);
         case 'logEnabled': return pageFlag(raw, 'logEnabled', true);
         case 'worklogEnabled': return pageFlag(raw, 'worklogEnabled', true);
@@ -265,6 +269,8 @@ export function writePageField(raw: Record<string, unknown>, key: keyof PageConf
         case 'autoTitle': temp.autoTitle = !!value; break;
         case 'autoTitleRefresh': temp.autoTitleRefresh = !!value; break;
         case 'suggestNext': temp.suggestNext = !!value; break;
+        case 'suggestStyle': temp.suggestStyle = !!value; break;
+        case 'suggestAdaptive': temp.suggestAdaptive = !!value; break;
         case 'logEnabled': temp.logEnabled = !!value; break;
         case 'worklogEnabled': temp.worklogEnabled = !!value; break;
         case 'appControlEnabled': temp.appControlEnabled = !!value; break;
