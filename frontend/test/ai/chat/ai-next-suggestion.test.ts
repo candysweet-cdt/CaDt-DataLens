@@ -5,6 +5,10 @@
 //    切模型 / 换账号 / 换端点 / 设置保存都**不作废**；④ 迟到 / 别窗口的事件不能发布或复活预览；⑤ 清洗与 Tab 终检。
 import {clearSuggestionStyle, learnSuggestionStyle, suggestionStyleHint, suggestionStyleSummary} from '../../../src/core/ai-settings/suggestion-style.ts';
 import {AI_STYLE_SAMPLES_KEY} from '../../../src/core/storage-keys.ts';
+import {AI_BEHAVIOR_SAMPLES_KEY} from '../../../src/core/storage-keys.ts';
+import {behaviorProfileText, clearSuggestionBehavior, learnSuggestionBehavior, suggestionBehaviorHint} from '../../../src/core/ai-settings/suggestion-behavior.ts';
+import {readPageField, writePageField} from '../../../src/core/ai-settings/page-fields.ts';
+import {buildSuggestionContext, captureSuggestionTurns} from '../../../src/ai/chat/ai-suggestion-context.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createAINextSuggestion, AI_SUGGEST_TIMEOUT_MS, AI_SUGGEST_MAX_TOKENS} from '../../../src/ai/chat/ai-next-suggestion.ts';
@@ -912,6 +916,88 @@ test('来源与辅助预测只发近期对话文本，按窗口缩短并保留�
         assert.equal(req.messages.at(-3).content, '看看差异');
         assert.match(req.messages.at(-2).content, /需要改吗？$/);
     }
+});
+
+test('预测按末轮扩到 4/8/16/32K，历史不触发扩容，超窗时才保留首尾', () => {
+    const size = (lines: any[]) => lines.reduce((n, line) => n + line.content.length, 0);
+    const turns = captureSuggestionTurns([{role: 'user', content: '按计划继续'}]);
+    for (const n of [3000, 6000, 12000, 24500]) {
+        const answer = '开头' + '中'.repeat(n) + '关键选项' + '末尾';
+        const lines = buildSuggestionContext(turns, answer, '预测', 32768, size)!;
+        assert.equal(lines.at(-2)?.content, answer);
+    }
+    const full = buildSuggestionContext(turns, '开头' + '中'.repeat(50000) + '末尾', '预测', 100000, size)!;
+    assert.match(full.at(-2)!.content, /^开头.*….+末尾$/);
+    assert.ok(size(full) <= 32768);
+    const many = captureSuggestionTurns(Array.from({length: 12}, (_, i) => ({role:'user', content: String(i) + '文'.repeat(900)})));
+    assert.ok(size(buildSuggestionContext(many, '短回复', '预测', 32000, size)!) <= 4096);
+    assert.equal(buildSuggestionContext(turns, '回答', '预测', 4000, () => NaN), null);
+});
+
+test('历史只取普通问答，过滤工具、重复明细，保留约定和关键结论', () => {
+    const turns = captureSuggestionTurns([
+        {role: 'system', content: 'SECRET'},
+        {role: 'user', content: '约定用 TSV'},
+        {role: 'assistant', content: 'SECRET', toolCalls: [{}]},
+        {role: 'tool', content: 'SECRET'},
+        {role: 'assistant', content: '记录 123 · 明细\n'.repeat(30) + '第二步补齐定位', thinking: 'SECRET'},
+        {role: 'user', content: '下一步？'},
+        {role: 'assistant', content: 'SECRET', toolCalls: [{}]},
+    ]);
+    const lines = buildSuggestionContext(turns, '请确认', '预测', 4096, () => 100)!;
+    assert.deepEqual(lines.map(x => x.content), ['约定用 TSV','第二步补齐定位','下一步？','请确认','预测']);
+});
+
+test('行为实验两项默认关闭，设置页可分别读写', () => {
+    const raw: Record<string, unknown> = {};
+    for (const key of ['suggestBehavior','suggestBehaviorUse'] as const) {
+        assert.equal(readPageField({} as any, key, raw), false);
+        assert.equal(readPageField({} as any, key, {[key]:'true'}), false);
+        writePageField(raw, key, true);
+        assert.equal(readPageField({} as any, key, raw), true);
+    }
+});
+
+test('行为学习只统计成功发送的选择；注入需要独立开启、足够样本及匹配选项', async t => {
+    const old = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const store = new Map<string,string>();
+    Object.defineProperty(globalThis, 'localStorage', {configurable:true,value:{
+        getItem:(k:string)=>store.get(k) ?? null, setItem:(k:string,v:string)=>store.set(k,v), removeItem:(k:string)=>store.delete(k),
+    }});
+    t.after(() => old ? Object.defineProperty(globalThis,'localStorage',old) : Reflect.deleteProperty(globalThis,'localStorage'));
+    const reply = '启动数据已整理。趋势图和表格，先做哪个？';
+    const session = {id:'s1',messages:[{role:'assistant',content:reply}]};
+    const h = makeHarness({session,config:{suggestBehavior:true}});
+    const flush = async () => { await globalThis.navigator?.locks?.request(AI_BEHAVIOR_SAMPLES_KEY, () => true); };
+    makeHarness({session}).suggestion.prepareSend('表格')?.();
+    h.suggestion.prepareSend('表格');
+    await flush();
+    assert.equal(store.size,0);
+    for (let i=0;i<4;i++) h.suggestion.prepareSend('表格，私密正文')?.();
+    await flush();
+    assert.equal(suggestionBehaviorHint('进展如何', reply),'');
+    h.suggestion.prepareSend('表格')?.();
+    await flush();
+    assert.doesNotMatch(store.get(AI_BEHAVIOR_SAMPLES_KEY)!, /私密正文|表格|启动数据|s1/);
+    assert.match(behaviorProfileText().join(''),/5 次/);
+    assert.match(suggestionBehaviorHint('进展如何',reply),/整理成表格/);
+    assert.equal(suggestionBehaviorHint('拿曲线做开场',reply),'');
+    assert.equal(suggestionBehaviorHint('进展如何','数据已整理。按时间还是区域拆分？'),'');
+    assert.equal(suggestionBehaviorHint('进展如何','数据已整理成表格和曲线。按时间还是区域拆分？'),'');
+    assert.match(suggestionBehaviorHint('进展如何','数据已整理。A 趋势图，B 表格。你选哪个？'),/整理成表格/);
+    await learnSuggestionBehavior(reply,'暂时不看表格',false);
+    assert.match(behaviorProfileText().join(''),/5 次/);
+    for (const [learn,use] of [[false,true],[true,false],[true,true]]) {
+        const trial = makeHarness({config:{suggestBehavior:learn,suggestBehaviorUse:use}});
+        trial.suggestion.remember(trial.snapshot({messages:[{role:'user',content:'进展如何'}]}));
+        trial.suggestion.complete(trial.meta({assistant:{content:reply}}));
+        assert.equal(trial.sent[0].messages.at(-1).content.includes('整理成表格'),learn && use);
+    }
+    await learnSuggestionBehavior(reply,'画趋势图',false);
+    await learnSuggestionBehavior(reply,'画趋势图',false);
+    assert.equal(suggestionBehaviorHint('进展如何',reply),'');
+    assert.equal(await clearSuggestionBehavior(),true);
+    assert.equal(store.size,0);
 });
 
 test('忽略只作用于可见建议，跨视图清除且本轮不再恢复', () => {

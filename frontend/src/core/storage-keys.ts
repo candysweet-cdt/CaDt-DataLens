@@ -27,6 +27,7 @@ export const SETTINGS_KEY = 'datalens-settings';
 // ---------------- AI 助手 ----------------
 // 会话真源在磁盘（ai-sessions 目录），下面几个键是「指向 / 迁移状态 / 模式开关」这类索引信息。
 export const AI_STYLE_SAMPLES_KEY = 'cadt.ai.style.v1';
+export const AI_BEHAVIOR_SAMPLES_KEY = 'cadt.ai.suggestion.behavior.v1';
 export const AI_CONFIG_KEY = 'datalens-ai';
 export const AI_SESSIONS_KEY = 'datalens-ai-sessions';
 export const AI_STORAGE_MODE_KEY = 'datalens-ai-storage';

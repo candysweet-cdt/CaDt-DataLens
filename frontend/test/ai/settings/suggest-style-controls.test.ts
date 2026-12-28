@@ -21,7 +21,8 @@ function makeNode(tag: string, all: StubNode[]): StubNode {
     return node;
 }
 
-const CONTROL_IDS = ['ai-opt-view-style', 'ai-opt-clear-style', 'ai-opt-suggest-style', 'ai-opt-suggest-adaptive'];
+const CONTROL_IDS = ['ai-opt-view-style', 'ai-opt-clear-style', 'ai-opt-suggest-style', 'ai-opt-suggest-adaptive',
+    'ai-opt-clear-behavior', 'ai-opt-suggest-behavior', 'ai-opt-suggest-behavior-use'];
 
 test('控件挂到宿主槽位：开关走 set-switch 三段结构、按钮保留文案，重复调用幂等', () => {
     const all: StubNode[] = [];
@@ -48,6 +49,9 @@ test('控件挂到宿主槽位：开关走 set-switch 三段结构、按钮保�
         ['INPUT:', 'SPAN:set-switch-track', 'SPAN:set-switch-thumb']);
     assert.equal(style.attrs['aria-label'], '表达习惯学习');
     assert.equal(byId('ai-opt-suggest-adaptive').attrs['aria-label'], '自适应预测频率');
+    assert.equal(byId('ai-opt-suggest-behavior').attrs['aria-label'], '用户行为学习');
+    assert.equal(byId('ai-opt-suggest-behavior-use').attrs['aria-label'], '预测时参考行为偏好');
+    assert.equal(byId('ai-opt-clear-behavior').textContent, '清除行为统计');
     const view = byId('ai-opt-view-style');
     assert.equal(view.tagName, 'BUTTON');
     assert.equal(view.className, 'dlg-btn');

@@ -6,6 +6,8 @@
 import {createButton, createSwitch} from '../ui/public.ts';
 
 const SWITCH_LABELS: ReadonlyArray<readonly [string, string]> = [
+    ['ai-opt-suggest-behavior', '用户行为学习'],
+    ['ai-opt-suggest-behavior-use', '预测时参考行为偏好'],
     ['ai-opt-suggest-style', '表达习惯学习'],
     ['ai-opt-suggest-adaptive', '自适应预测频率'],
 ];
@@ -13,6 +15,7 @@ const SWITCH_LABELS: ReadonlyArray<readonly [string, string]> = [
 // 按钮只靠可见文案做可访问名称（与静态页原本的「查看习惯 / 清除习惯」一致，不额外写 aria-label 覆盖）。
 const BUTTON_LABELS: ReadonlyArray<readonly [string, string]> = [
     ['ai-opt-view-style', '查看习惯'],
+    ['ai-opt-clear-behavior', '清除行为统计'],
     ['ai-opt-clear-style', '清除习惯'],
 ];
 

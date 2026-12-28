@@ -116,6 +116,8 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             suggestNext: getConfig().suggestNext !== false,
             suggestStyle: getConfig().suggestStyle === true,
             suggestAdaptive: getConfig().suggestAdaptive === true,
+            suggestBehavior: getConfig().suggestBehavior === true,
+            suggestBehaviorUse: getConfig().suggestBehaviorUse === true,
             helperModel: getConfig().helperModel || '',
             helperPerTask: getConfig().helperPerTask === true,
             helperTaskModels: normalizeHelperTaskModels(getConfig().helperTaskModels),
@@ -251,6 +253,8 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             if (typeof data.suggestNext === 'boolean') getConfig().suggestNext = data.suggestNext;
             if (typeof data.suggestStyle === 'boolean') getConfig().suggestStyle = data.suggestStyle;
             if (typeof data.suggestAdaptive === 'boolean') getConfig().suggestAdaptive = data.suggestAdaptive;
+            if (typeof data.suggestBehavior === 'boolean') getConfig().suggestBehavior = data.suggestBehavior;
+            if (typeof data.suggestBehaviorUse === 'boolean') getConfig().suggestBehaviorUse = data.suggestBehaviorUse;
             getConfig().helperModel = resolveModelRef(aiTextOf(data.helperModel), getConfig().profiles, getConfig().profileGroups);
             getConfig().helperPerTask = data.helperPerTask === true;
             const importedHelperTasks = normalizeHelperTaskModels(data.helperTaskModels);

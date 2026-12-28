@@ -1,6 +1,7 @@
 // style-profile-dialog.ts：两个设置入口共用的本机表达习惯只读视图。
 // 每次打开时重新计算，不显示会话标识、消息或低频候选。
 import {createButton, openModal} from '../ui/public.ts';
+import {behaviorProfileText} from './suggestion-behavior.ts';
 import {suggestionStyleSummary} from './suggestion-style.ts';
 
 export function showStyleProfile() {
@@ -26,7 +27,9 @@ export function showStyleProfile() {
         section('对话场景', scenes.map(x => x.name + ' ' + x.count + ' 条').join(' · '));
     }
     if (feedback.length) section('采纳反馈对特征权重的调整（百分点）', feedback.join(' · '));
+    const behavior = behaviorProfileText();
+    section('行为偏好 · 按近期选择加权', behavior.join('；') || '暂无统计。开启用户行为学习后，明确回复选择题才会记录。');
     const close = createButton({label: '关闭', variant: 'primary', onClick: () => dialog.close()});
     const dialog = openModal({id: 'ai-style-profile', mask: 'auto', tier: 'modal'},
-        {title: '已学习的表达习惯', body, footer: [close]});
+        {title: '已学习的表达习惯与行为偏好', body, footer: [close]});
 }

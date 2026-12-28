@@ -16,10 +16,14 @@
 //  ④ 显示是纯函数：当前会话有建议 + 面板打开 + 输入框空（无附件、未组字）就显示，
 //     否则隐藏但**不丢**——打字时藏起来，清空输入区又回来；切到别的会话看到的是它自己的，
 //     切回来还是原来那条。后台会话也照常发请求：切过去就有，不必「正看着」才预测。
+import {captureSuggestionTurns, buildSuggestionContext} from './ai-suggestion-context.ts';
+import {learnSuggestionBehavior, suggestionBehaviorHint} from '../../core/ai-settings/suggestion-behavior.ts';
 import {learnSuggestionStyle, suggestionStyleHint} from '../../core/ai-settings/suggestion-style.ts';
 import type {AIAppConfig} from '../core/ai-contract-types.ts';
 import {catalogProjectionConsistentWithConfig, catalogProtocolOfProvider} from '../core/ai-config-model.ts';
 import {trackAuxRequest} from '../usage/ai-aux-usage.ts';
+import {applyOutboundPrivacy} from '../security/ai-privacy-gateway.ts';
+import {readPrivacyOwner} from '../../core/ai-settings/privacy-policy.ts';
 
 /** 覆盖层文本上限：一句祈使句，超过 80 字的输出直接丢弃（多半是模型答话而不是建议）。 */
 export const AI_SUGGEST_MAX_CHARS = 80;
@@ -278,46 +282,19 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             ? cloned as PredictionProfileConfig : {};
     }
 
-    // 仅截取最近四条用户消息与最终回复，长文本保留首尾，避免切断代理对。
-    function excerpt(value: string, limit: number) {
-        if (value.length <= limit) return value;
-        const half = Math.floor((limit - 1) / 2);
-        return value.slice(0, half).replace(/[\uD800-\uDBFF]$/, '') + '…'
-            + value.slice(-half).replace(/^[\uDC00-\uDFFF]/, '');
-    }
-
-    function recentRequests(messages: any[]) {
-        const recent = [];
-        for (let i = messages.length - 1; i >= 0 && recent.length < 4; i--) {
-            const m = messages[i];
-            if (m?.role !== 'user' || typeof m.content !== 'string' || !m.content.trim()) continue;
-            recent.unshift({role: 'user', content: excerpt(m.content.trim(), 800)});
-        }
-        return recent;
-    }
-
-    function predictionMessages(sessionId: string, history: any[], reply: string, windowSize: number) {
-        const budget = Math.min(4096, windowSize > 0 ? windowSize - AI_SUGGEST_MAX_TOKENS : 4096);
+    function predictionMessages(sessionId: string, history: ReturnType<typeof captureSuggestionTurns>, reply: string, windowSize: number) {
         if (!reply.trim() || !history.length) {
             skip('缺少用户文本或回复正文');
             return null;
         }
-        // 合并相邻用户消息，适配要求角色交替的端点。优先舍弃较早请求，再缩短本轮。
-        const prompt = AI_SUGGEST_PROMPT + (deps.getConfig()?.suggestStyle === true ? suggestionStyleHint(sessionId, reply) : '');
-        let count = history.length;
-        for (let limit = 3200; limit >= 100;) {
-            const messages = [
-                {role: 'user', content: history.slice(-count).map(m => excerpt(m.content, limit)).join('\n\n')},
-                {role: 'assistant', content: excerpt(reply, limit)},
-                {role: 'user', content: prompt},
-            ];
-            const estimate = deps.estimateTokens(messages, []);
-            if (Number.isFinite(estimate) && estimate <= budget) return messages;
-            if (count > 1) count--;
-            else limit /= 2;
-        }
-        skip('上下文窗口不足', String(windowSize));
-        return null;
+        const config = deps.getConfig();
+        const behavior = config?.suggestBehavior === true && config.suggestBehaviorUse === true
+            ? suggestionBehaviorHint(history.at(-1)!.user, reply) : '';
+        const style = config?.suggestStyle === true ? suggestionStyleHint(sessionId, reply) : '';
+        const budget = windowSize > 0 ? windowSize - AI_SUGGEST_MAX_TOKENS : 32768;
+        const result = buildSuggestionContext(history, reply, AI_SUGGEST_PROMPT + behavior + style, budget, deps.estimateTokens);
+        if (!result) skip('上下文窗口不足', String(windowSize));
+        return result;
     }
 
     function newId() {
@@ -436,9 +413,11 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             const record = records.get(id);
             const sent = String(text || '').trim();
             const learning = () => enabled() && deps.getConfig()?.suggestStyle === true;
+            const behaviorLearning = () => enabled() && deps.getConfig()?.suggestBehavior === true;
+            const behavior = id && behaviorLearning();
             const track = id && learning();
-            if (!track && !record?.adopted) return;
-            const history = track ? view.currentSession()?.messages : null;
+            if (!track && !behavior && !record?.adopted) return;
+            const history = (track || behavior) ? view.currentSession()?.messages : null;
             const last = Array.isArray(history) ? history.at(-1) : null;
             const reply = last?.role === 'assistant' && typeof last.content === 'string' ? last.content.slice(-500) : '';
             const direct = record?.text === sent;
@@ -449,6 +428,9 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             const points = !record?.shown ? 0 : !record.adopted ? (similarity >= 0.8 ? 1 : 0)
                 : direct ? 3 : !record.active ? -2 : similarity >= 0.7 ? 2 : -1;
             return () => {
+                if (behavior && behaviorLearning()) {
+                    void learnSuggestionBehavior(reply, sent, !!(direct && record?.adopted));
+                }
                 if (track && learning()) {
                     const feedback = record && points ? {suggestion: record.text, points} : undefined;
                     learnSuggestionStyle(id, direct && record?.adopted ? '' : sent, reply, feedback);
@@ -522,7 +504,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         candidates.set(id, {
             sessionId: id,
             roundId: String(snapshot.roundId),
-            messages: recentRequests(snapshot.messages),
+            messages: captureSuggestionTurns(snapshot.messages),
             tools: [],
             profileCfg: copyPredictionProfileConfig(snapshot.profileCfg),
             source: sourceSignature(session),
@@ -690,7 +672,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             provider: (target.account && target.account.provider) || '',
         });
         try {
-            const result = deps.sendChat(id, cfg, messages, snapshot.tools, 0);
+            const result = deps.sendChat(id, cfg, applyOutboundPrivacy(messages, {source: 'suggest'}, readPrivacyOwner(cfg)).messages, snapshot.tools, 0);
             if (result && typeof result.then === 'function') {
                 result.then(() => {
                     // 绑定层登记流与 Promise 决议之间有窗口：决议前用户开了新一轮会把 job 清掉，
