@@ -31,7 +31,7 @@ import {defaultNewFileMenu, normalizeNewFileMenu} from '../../../explorer/new-fi
 import {keymap} from '../../../core/keymap.ts';
 import {themeRegistry} from '../../../core/theme/theme-registry.ts';
 import {iconSvg} from '../../../core/icons.ts';
-import {createButton, installModalStack, installTooltip, openModal} from '../../../core/ui/public.ts';
+import {createButton, installDialogDrag, installModalStack, installTooltip, openModal} from '../../../core/ui/public.ts';
 import {APP_PAGES} from '../../../core/app-pages.ts';
 import {createSettingsUI} from '../../../settings/settings-ui.ts';
 import {startStandaloneSettings} from '../../../settings/runtime/standalone-host.ts';
@@ -93,6 +93,7 @@ async function boot() {
         settleSettings: () => settleSettingsForClose(),
     });
     installModalStack(window);
+    installDialogDrag(window);
     installTooltip();
 
     const toastEl = document.getElementById('settings-toast');

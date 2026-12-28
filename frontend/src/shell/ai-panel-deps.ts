@@ -149,6 +149,11 @@ export interface AIPanelHost {
  * @returns 参数对象；面板 DOM 不存在时返回 null（调用方据此跳过初始化）
  */
 export function buildAIPanelDeps(host: AIPanelHost) {
+    const contextFile=()=>{
+        const doc=host.docSvc.file;
+        if (!doc?.sideChatMeta?.ownerId) return doc;
+        return host.docSvc.docs.find((d:any)=>d.path && d.id===doc.sideChatMeta.fileId);
+    };
     const pickFolder = () => {
                 if (!host.backend || typeof host.backend.OpenFolderDialog !== 'function') return Promise.resolve('');
                 return Promise.resolve(host.backend.OpenFolderDialog(host.currentRoot() || ''))
@@ -239,6 +244,7 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         openTargets: host.openTargets,
         fonts: {latin: host.uiFonts, cjk: host.cjkFonts, mono: host.editorFonts},
         saveSettings: host.applySettings,
+        persistSettingsLight: () => (host.settingsUI?.persistSettingsLight ? host.settingsUI.persistSettingsLight() : host.applySettings()),
         // 活引用：activityLog 在本文件之后才构造，构造期取值会拍成 undefined 快照
         get activity() { return host.activityLog; },
         // 插件注册的命令分类器（plugins.js 域状态，端侧分类器聚合时读取）
@@ -439,14 +445,19 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         floatWindow: !!window.__aiFloatWindow || (!host.hasWails && host.mockScenario.has('aifloat')),
         mockEmpty: host.mockScenario.has('aiempty'),
         getWorkspaceContext: () => {
-            const caret = host.docSvc.file && !host.docSvc.file.sideChatMeta?.ownerId ? host.appActionDocCaret(host.docSvc.file) : {cursor: null, selection: null};
+            const file=contextFile();
+            const caret = file ? host.appActionDocCaret(file) : {cursor: null, selection: null};
             return {
                 workspaceFolder: host.wsSvc.folder || '',
-                activeFile: host.docSvc.file && !host.docSvc.file.sideChatMeta?.ownerId ? {
-                    path: host.docSvc.file.path || '',
-                    name: host.docSvc.file.name || '',
-                    mode: host.docSvc.file.mode || '',
-                    dirty: !!host.docSvc.file.dirty,
+                // 布局口径（给 AI 面板判 ai-dock-fill）：内容区有没有活动文档——工作侧聊等
+                // 虚拟标签页也算。不能拿下面的 activeFile 判：那份投影刻意排除了工作侧聊
+                // （它们是 AI 的上下文噪音），拿它判会让侧聊标签页一成为活动文档就把编辑区藏掉。
+                hasActiveDoc: !!host.docSvc.file,
+                activeFile: file ? {
+                    path: file.path || '',
+                    name: file.name || '',
+                    mode: file.mode || '',
+                    dirty: !!file.dirty,
                     cursor: caret.cursor,
                     selection: caret.selection ? {
                         start: caret.selection.start,
@@ -619,12 +630,13 @@ export function buildAIPanelDeps(host: AIPanelHost) {
             recent: () => host.readRecentOpen().filter((entry: any) => entry && entry.isDir && entry.path),
         },
         getSelection: () => {
-            const text = host.selectedText();
-            if (!host.docSvc.file || !text) return null;
-            const caret = host.appActionDocCaret(host.docSvc.file);
+            const file=contextFile();
+            const text=file===host.docSvc.file ? host.selectedText() : file?.editor?.getSelectedText?.();
+            if (!file || !text) return null;
+            const caret = host.appActionDocCaret(file);
             return {
-                path: host.docSvc.file.path || '',
-                name: host.docSvc.file.name || '选中内容',
+                path: file.path || '',
+                name: file.name || '选中内容',
                 text,
                 selection: caret.selection,
             };

@@ -57,6 +57,7 @@ import './styles/overlay.css';      // 浮层动画 + AI 群聊 + 辅助独立�
 import './shell/workspace/workspace-profile-dialog.css';
 import './shell/workspace/workspace-repo-ownership.css';
 import './explorer/workspace/workspace-member-tree.css';
+import './styles/ai/summary.css';   // AI 摘要面板（排在 settings.css 之后、theme-light.css 之前）
 import './styles/theme-light.css';  // 浅色主题覆盖（必须最后）
 import './reading.css';
 import DOMPurify from 'dompurify';
@@ -241,7 +242,7 @@ import {presentSettingsOwnerInlinePage} from './settings/runtime/settings-owner-
 import {requestPluginCenterMarket} from './settings/panes/settings-pane-plugins.ts';
 import {requestExternalGenConfig, requestExternalVoiceConfig} from './settings/panes/settings-pane-external-tools.ts';
 import {overlayStack} from './core/ui/overlay-stack.ts';
-import {createDialogDrag} from './core/ui/dialog-drag.ts';
+import {installDialogDrag} from './core/ui/public.ts';
 import {loadWailsRuntime, createRuntimeAdapter, createBackendProxy} from './core/wails-runtime.ts';
 import {createAppEventBridge, setAppEventBridge} from './core/app-events.ts';
 import {isMultiWorkspace, configureMultiProbe} from './core/root-scope.ts';
@@ -266,12 +267,9 @@ installOnboardingInputLock(onboardingRoot, window);
 overlayStack.install(window);
 mountStaticSelects();
 
-// 对话框头部拖动（从 writing-mode.js 抽出）：事件委托覆盖静态 .dialog 族与动态创建的 AI 弹窗。
-// .dialog 靠 translate(-50%,-50%) 居中，按下时需清 transform；AI 弹窗卡片靠 flex 居中，无需清。
-createDialogDrag([
-    {handle: '.dialog-head:not([data-settings-caption])', exclude: '.dialog-close', clearTransform: true},
-    {handle: '.ai-dialog-head', exclude: 'button'},
-]).install(window);
+// 对话框头部拖动（从 writing-mode.js 抽出）：事件委托覆盖静态 .dialog 族与动态创建的 AI 弹窗，
+// 拖动范围按当前窗口可视区夹紧（设置窗等加载 main.ts 的窗口同样生效）。
+installDialogDrag(window);
 
 window.addEventListener('error', (e) => {
     window.__modErr = (e.message || '') + ' @ ' + (e.filename || '').split('/').pop() + ':' + e.lineno + ':' + e.colno;
@@ -1467,7 +1465,6 @@ const sessionBrowser = createSessionBrowserController({
     isFloat: () => !!window.__aiFloatWindow,
     hasFile: () => !!docSvc.file,
     isEditorCollapsed: () => isEditorCollapsed(),
-    getPanel: () => aiPanel,
     findDoc: (id) => docSvc.docs.find((doc: any) => doc.browser && doc.id === id),
     activateDoc: (doc) => activateDoc(doc),
     reveal: (id) => editorGroupsMod?.revealTabById?.(id),
@@ -2931,8 +2928,8 @@ const sessionRestore = createSessionRestore({
     get createGroup() { return createGroup; },
     get currentMode() { return docSvc.currentMode; },
     get docs() { return docSvc.docs; },
-    get editorGroups() { return editorGroupsMod.editorGroups; },
-    get file() { return docSvc.file; },
+    get editorGroups() { return editorGroupsMod.editorGroups; }, get sideLayout(){return editorGroupsMod.sideLayout;},
+    get file() { return docSvc.file; }, get openSideChatTab(){return openSideChatTab;},
     get findDocByPath() { return findDocByPath; },
     get flash() { return flash; },
     get focusedGroupId() { return editorGroupsMod.focusedGroupId; },
@@ -2968,7 +2965,7 @@ const namedSessions = createNamedSessions(() => ({
     backend,
     docs: docSvc.docs,
     file: docSvc.file,
-    editorGroups: editorGroupsMod.editorGroups,
+    editorGroups: editorGroupsMod.editorGroups, sideLayout:editorGroupsMod.sideLayout,
     groupDocs,
     splitRoot: editorGroupsMod.splitRoot,
     folder: wsSvc.folder,

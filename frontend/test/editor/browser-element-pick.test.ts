@@ -137,7 +137,11 @@ test('页面刷新：连续 null 超过窗口判定为 lost', async (t) => {
     session.stop();
 });
 
-test('超时：一直没选中也不取消', async () => {
+test('超时：一直没选中也不取消', async (t) => {
+    // 假时钟钉住 timeoutMs 与轮询节奏：高负载下真实定时器的微任务续体可能晚于 wait() 才注册，
+    // 导致 40ms 超时定时器晚于 120ms 的断言定时器到期（2026-12-28 并发跑全量时偶发）。
+    t.mock.timers.enable({apis: ['setTimeout', 'Date']});
+    const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
     const backend = fakeBackend(() => JSON.stringify({picks: [], cancelled: false}));
     let cancelled = '';
     startBrowserElementPick({
@@ -153,7 +157,11 @@ test('超时：一直没选中也不取消', async () => {
             cancelled = reason;
         },
     });
-    await wait(120);
+    await flush(); // arm 内 BrowserStartPick 完成，登记宽限与超时定时器
+    t.mock.timers.tick(39);
+    await flush();
+    assert.equal(cancelled, '', '未到 timeoutMs 不应取消');
+    t.mock.timers.tick(1);
     assert.equal(cancelled, 'timeout');
     assert.equal(backend.calls.stop, 1);
 });

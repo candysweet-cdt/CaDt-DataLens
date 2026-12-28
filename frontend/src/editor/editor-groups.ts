@@ -2021,6 +2021,7 @@ function syncSideTabs(owner:string) {
     const outgoing = deps.docs.filter((d:any) => d.sideChatMeta?.ownerId && d.sideChatMeta.ownerId !== owner);
     const incoming = hiddenSides.get(owner) || [];
     if (!outgoing.length && !incoming.length) return;
+    const layout={tree:splitRoot,ids:editorGroups.map((g:any)=>g.id)};
     const removed = new Set(outgoing.map((d:any) => d.id));
     const lost = removed.has(deps.file?.id);
     const oldGroup = focusedGroup();
@@ -2033,6 +2034,7 @@ function syncSideTabs(owner:string) {
         const state = deps.aiPanel?.bridgeSideChatState?.(doc.sideChat);
         if (!state || (state.ok && state.work && !state.ownerGone)) hiddenSides.set(parent, rows);
         else rows.pop();
+        doc.sideChatMeta.layout=layout;
         doc.sideChatMeta.generation = (doc.sideChatMeta.generation || 0)+1;
         delete doc.sideChatMeta.initialQuestion; // 延迟挂载的提问保留为草稿，切回时不自动发出。
         doc.sideChatMeta.scroll = doc.sideChatBody?.scrollTop;
@@ -2048,8 +2050,17 @@ function syncSideTabs(owner:string) {
         if (removed.has(g.activeId)) g.activeId = g.docIds[0] || null;
     }
     hiddenSides.delete(owner);
+    // 纯侧聊分组隐藏时从树中移除；其余组未变化时恢复原分屏和比例。
+    const previous=incoming[0]?.doc.sideChatMeta?.layout;
+    if (previous?.tree && editorGroups.every((g:any)=>previous.ids.includes(g.id)) &&
+        previous.ids.every((id:string)=>groupById(id) || incoming.some(row=>row.group===id))) {
+        for (const id of previous.ids) if (!groupById(id)) createGroup().id=id;
+        splitRoot=previous.tree;
+    }
     for (const row of incoming.sort((a,b) => b.index-a.index)) {
         const {doc} = row;
+        const state=deps.aiPanel?.bridgeSideChatState?.(doc.sideChat);
+        if (state && (!state.ok || !state.work || state.ownerId!==owner)) continue;
         if (deps.docs.some((d:any) => d.id === doc.id)) continue;
         const g = groupById(row.group) || focusedGroup() || createGroup();
         const before = g.docIds.indexOf(row.before);
@@ -2120,6 +2131,11 @@ async function activateDoc(doc: any) {
         if (token !== activateToken || generation !== doc.sideChatMeta?.generation || deps.file !== prev || !deps.docs.includes(doc)) return;
         g = groupOfDoc(doc.id);
         if (!g) return;
+    }
+    if (doc.sideChatMeta?.ownerId) {
+        const prior=deps.docs.find((item:any)=>item.id===g.activeId);
+        const ref=prior?.path ? prior.id : prior?.sideChatMeta?.fileId;
+        if (ref!=null) doc.sideChatMeta.fileId=ref;
     }
     g.activeId = doc.id;
     focusedGroupId = g.id;
@@ -2361,5 +2377,13 @@ function closeDocsWithConfirm(list: any, message?: any) {
     function setFocusedGroupId(v: any) { focusedGroupId = v; }
     function setSplitRoot(v: any) { splitRoot = v; }
 
-    return {syncSideTabs, activateDoc, applyDocView, captureDocView, setFocusedGroupId, setSplitRoot, addDocToFocusedGroup, get editorGroups() { return editorGroups; }, applyAceMode, applyCsvTableZoom, applyImageZoom, browserViewportLabel, closeDocNow, closeDocsWithConfirm, closeSqlView, createDoc, createDocEditor, createGroup, dismissBanner, doRedo, doUndo, enterAudioView, enterBinaryView, enterDocumentView, enterModelView, enterPdfView, enterCsvTable, enterHtmlPreview, enterImageView, enterMarkdownPreview, enterPluginView, enterSplitView, enterSqlView, enterSvgRender, enterTextView, enterVideoView, exitSplitView, expandAllWithGuard, flushCsvCellEditor, get focusedGroupId() { return focusedGroupId; }, groupDocs, groupOfDoc, groupSnapshot, focusEditorGroup, moveDocToGroup, splitDocToGroup, mergeEditorGroup, handleAIWorkspaceFileChanged, handleExternalDocChanges, hideAudioView, hideDocumentView, hideModelView, hidePdfView, hideBanner, hideHtmlPreview, hidePluginView, hideSvgRender, hideVideoView, hookCodeFoldRanges, hookMultiCursor, hookAceSmoothScroll, unhookAceSmoothScroll, humanizeCounts, initCodeFoldHover, jumpBookmark, addBookmarkAt, removeBookmarkAt, clearDocBookmarks, leaveCsvTable, leaveHtmlPreview, leaveMarkdownPreview, markDocDirty, mdSyncScrollFromAce, moveTabInGroup, openWithDefaultApp, patchViewContext, refreshPatchMarkers, rememberDocView, renderBookmarks, renderBreadcrumb, renderCsvTableView, renderEditorLayout, renderMarkdownPreview, renderTabs, refreshTabStripSpacers, reopenClosedTab, revealTabById, releaseAudio, releaseDocument, releaseImage, releaseModel, releasePdf, releaseVideo, requestCloseDoc, revertDocToSaved, scheduleGitGutter, setBrowserViewport, setFilename, showBanner, showHtmlPreview, showImageMenu, toggleImageInfo, showMdPreviewMenu, showPathInFolder, showSvgMenu, get splitRoot() { return splitRoot; }, syncAllBrowserTabs, syncBrowserTab, syncSavedTab, syncTabReadOnly, textArea, toggleBookmark, toggleFocusedNode, updateBrowserTitle, updateDocChrome, updateStatus, zoomCsvTable, zoomImageBy, zoomSvgRenderBy};
+    const sideLayout={
+        rows:sideTabs.rows,
+        park:(doc:any,group:string,index:number,active:boolean)=>{
+            sideTabs.bind(deps.aiPanel,syncSideTabs);
+            sideTabs.park(doc,group,index,active);
+        },
+        clear:()=>hiddenSides.clear(),
+    };
+    return {sideLayout,syncSideTabs, activateDoc, applyDocView, captureDocView, setFocusedGroupId, setSplitRoot, addDocToFocusedGroup, get editorGroups() { return editorGroups; }, applyAceMode, applyCsvTableZoom, applyImageZoom, browserViewportLabel, closeDocNow, closeDocsWithConfirm, closeSqlView, createDoc, createDocEditor, createGroup, dismissBanner, doRedo, doUndo, enterAudioView, enterBinaryView, enterDocumentView, enterModelView, enterPdfView, enterCsvTable, enterHtmlPreview, enterImageView, enterMarkdownPreview, enterPluginView, enterSplitView, enterSqlView, enterSvgRender, enterTextView, enterVideoView, exitSplitView, expandAllWithGuard, flushCsvCellEditor, get focusedGroupId() { return focusedGroupId; }, groupDocs, groupOfDoc, groupSnapshot, focusEditorGroup, moveDocToGroup, splitDocToGroup, mergeEditorGroup, handleAIWorkspaceFileChanged, handleExternalDocChanges, hideAudioView, hideDocumentView, hideModelView, hidePdfView, hideBanner, hideHtmlPreview, hidePluginView, hideSvgRender, hideVideoView, hookCodeFoldRanges, hookMultiCursor, hookAceSmoothScroll, unhookAceSmoothScroll, humanizeCounts, initCodeFoldHover, jumpBookmark, addBookmarkAt, removeBookmarkAt, clearDocBookmarks, leaveCsvTable, leaveHtmlPreview, leaveMarkdownPreview, markDocDirty, mdSyncScrollFromAce, moveTabInGroup, openWithDefaultApp, patchViewContext, refreshPatchMarkers, rememberDocView, renderBookmarks, renderBreadcrumb, renderCsvTableView, renderEditorLayout, renderMarkdownPreview, renderTabs, refreshTabStripSpacers, reopenClosedTab, revealTabById, releaseAudio, releaseDocument, releaseImage, releaseModel, releasePdf, releaseVideo, requestCloseDoc, revertDocToSaved, scheduleGitGutter, setBrowserViewport, setFilename, showBanner, showHtmlPreview, showImageMenu, toggleImageInfo, showMdPreviewMenu, showPathInFolder, showSvgMenu, get splitRoot() { return splitRoot; }, syncAllBrowserTabs, syncBrowserTab, syncSavedTab, syncTabReadOnly, textArea, toggleBookmark, toggleFocusedNode, updateBrowserTitle, updateDocChrome, updateStatus, zoomCsvTable, zoomImageBy, zoomSvgRenderBy};
 }

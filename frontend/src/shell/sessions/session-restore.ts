@@ -2,6 +2,7 @@
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
+import {createSideLayoutCodec} from './side-layout.ts';
 import {defaultMediaMode} from '../../core/formats.ts';
 import {kvGetJson, kvRemove, kvSetJson} from '../../core/kv-store.ts';
 import {isMultiWorkspace} from '../../core/root-scope.ts';
@@ -9,6 +10,7 @@ import {WORKSPACE_SESSIONS_KEY, windowSessionKeyOf} from '../../core/storage-key
 
 
 export function createSessionRestore(deps?: any) {
+const sideLayout=createSideLayoutCodec(deps);
 
 
 // ---- 会话恢复：标签页/分组/分屏布局持久化，重启后还原 ----
@@ -55,10 +57,10 @@ function writeWorkspaceSession(sess?: any) {
     };
     const groups: any[] = [];
     let filtered = false;
-    for (const group of (sess.groups || [])) {
+    for (const [index,group] of (sess.groups || []).entries()) {
         const source = group && Array.isArray(group.paths) ? group.paths : [];
         const paths = source.filter(inside);
-        if (!paths.length) {
+        if (!paths.length && !sess.virtuals?.some((v:any)=>v.groupIndex===index)) {
             filtered = true;
             continue;
         }
@@ -79,7 +81,7 @@ function writeWorkspaceSession(sess?: any) {
     const map = readWorkspaceSessions();
     map[key] = {
         workspace: sess.workspace,
-        groups,
+        virtuals:sess.virtuals,groups,
         current: sess.current && inside(sess.current) ? sess.current : '',
         split: filtered ? null : (sess.split || null),
         modes,
@@ -110,19 +112,20 @@ function serializeSplitSession(node?: any, gidToIdx?: any): any {
 
 function serializeSession() {
     // 工作区可以单独持久化：只打开文件夹、没有打开文件时也应在重启后恢复。
-    if (!deps.docs.length && !deps.workspaceFolder) return null;
+    if (!deps.docs.length && !deps.workspaceFolder && !deps.sideLayout?.rows().length) return null;
     const groups: any[] = [];
     const gidToIdx = new Map();
     for (const g of deps.editorGroups) {
         const entries = deps.groupDocs(g).filter((d?: any) => d.path);
-        if (!entries.length) continue;
+        if (!entries.length && !deps.groupDocs(g).some((d:any)=>d.sideChatMeta?.ownerId && deps.aiPanel?.bridgeSideChatState(d.sideChat)?.work && !deps.aiPanel.bridgeSideChatState(d.sideChat)?.draft)) continue;
         gidToIdx.set(g.id, groups.length);
         groups.push({
             paths: entries.map((d?: any) => d.path),
-            active: (deps.docs.find((d?: any) => d.id === g.activeId && d.path) || entries[0]).path,
+            active: (deps.docs.find((d?: any) => d.id === g.activeId && d.path) || entries[0])?.path || '',
         });
     }
-    if (!groups.length && !deps.workspaceFolder) return null;
+    const virtuals=sideLayout.capture(gidToIdx);
+    if (!groups.length && !deps.workspaceFolder && !virtuals.length) return null;
     const modes: Record<string, any> = {};
     for (const d of deps.docs) {
         if (!d.path || !d.mode) continue;
@@ -145,7 +148,7 @@ function serializeSession() {
     }
     return {
         workspace: deps.workspaceFolder || '',
-        groups,
+        ...(virtuals.length?{virtuals}:{}),groups,
         current: deps.file && deps.file.path ? deps.file.path : '',
         split: deps.splitRoot ? serializeSplitSession(deps.splitRoot, gidToIdx) : null,
         modes,
@@ -211,7 +214,7 @@ function saveSessionNow(options?: any) {
 }
 
 function countSessionTabs(sess?: any) {
-    let n = 0;
+    let n = Array.isArray(sess?.virtuals) ? sess.virtuals.length : 0;
     for (const group of (sess && Array.isArray(sess.groups) ? sess.groups : [])) {
         n += group && Array.isArray(group.paths) ? group.paths.length : 0;
     }
@@ -231,7 +234,7 @@ window.addEventListener('pagehide', () => {
 
 function readSession() {
     const sess = kvGetJson(sessionKeyOf(), null);
-    if (sess && (sess.workspace || (Array.isArray(sess.groups) && sess.groups.length))) return sess;
+    if (sess && (sess.workspace || sess.virtuals?.length || (Array.isArray(sess.groups) && sess.groups.length))) return sess;
     return null;
 }
 
@@ -294,17 +297,25 @@ async function restoreSession(sess?: any) {
         // 树/Git/AI 又指向那个已关闭的工作区。
         const pathHidden = (p?: any) => !!(p && typeof deps.isWorkspaceHidden === 'function' && deps.isWorkspaceHidden(p));
         const idxToGid = new Map();
-        for (const gspec of (sess.groups || [])) {
+        const parked:any[]=[];
+        const sides=await sideLayout.readySides(workspaceHidden ? {} : sess,parked);
+        let selected:any;
+        for (const [index,gspec] of (sess.groups || []).entries()) {
+            const rows=sides.get(index) || [];
+            if (!gspec.paths?.length && !rows.length) continue;
             const paths = (gspec.paths || []).filter((p?: any) => !pathHidden(p && p.path ? p.path : p));
             const g = deps.createGroup();
             deps.setFocusedGroupId(g.id);
-            idxToGid.set(idxToGid.size, g.id);
-            await deps.openPathsHere(paths);
-            const activeDoc = pathHidden(gspec.active) ? null : deps.findDocByPath(gspec.active);
+            idxToGid.set(index, g.id);
+            if (paths.length) await deps.openPathsHere(paths);
+            const file=pathHidden(gspec.active) ? null : deps.findDocByPath(gspec.active);
+            const activeDoc=await sideLayout.mount(rows,g,file);
+            if (activeDoc?.sideChat) selected=activeDoc;
             if (activeDoc && deps.groupOfDoc(activeDoc.id) === g && g.activeId !== activeDoc.id) {
                 await deps.activateDoc(activeDoc);
             }
         }
+        if (parked.length) await sideLayout.park(parked,idxToGid);
         if (sess.split && typeof sess.split === 'object') {
             deps.setSplitRoot(deserializeSplitSession(sess.split, idxToGid));
         }
@@ -315,6 +326,8 @@ async function restoreSession(sess?: any) {
             // 持久化的 binary / text——那是备份视图或自动回退的结果，不是默认视图。
             const mode = defaultMediaMode(current) || (sess.modes && sess.modes[current.path]);
             if (mode && mode !== deps.currentMode) deps.switchMode(mode);
+        } else if (selected) {
+            await deps.activateDoc(selected);
         } else if (deps.editorGroups.length) {
             const first = deps.groupDocs(deps.editorGroups[0])[0];
             if (first) await deps.activateDoc(first);

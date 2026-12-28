@@ -1648,8 +1648,10 @@ input[type="range"]:disabled { opacity: .4; cursor: not-allowed; }
 .drag-reorder-after::after { left: 0; right: 0; bottom: -1px; height: 2px; }
 [data-drag-axis="x"] .drag-reorder-before::before { top: 0; bottom: 0; left: -1px; right: auto; width: 2px; height: auto; }
 [data-drag-axis="x"] .drag-reorder-after::after { top: 0; bottom: 0; right: -1px; left: auto; width: 2px; height: auto; }
-/* Pointer Capture 拖拽手柄：不让浏览器抢手势 / 选中文本 */
-[data-drag-pointer="1"] { touch-action: none; user-select: none; }
+/* Pointer Capture 拖拽手柄：属性值 = 拖动主轴（y / x）。触屏要沿主轴放开原生 pan——
+   长按才起拖、按住期间滑动仍是滚动（见 core/ui/drag-reorder-pointer.ts）；非触屏不让浏览器抢手势 / 选中文本 */
+[data-drag-pointer] { touch-action: pan-y; user-select: none; }
+[data-drag-pointer="x"] { touch-action: pan-x; }
 /* 键盘排序播报区（role="status"）：视觉隐藏，只给读屏 */
 .drag-reorder-live {
     position: absolute;
@@ -6534,20 +6536,6 @@ div.jsoneditor-tree button.jsoneditor-button:focus-visible {
 .ai-session-tag-badge:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 .ai-session-tag-badge.is-filtered { border-color: var(--tag-color); outline: 1px solid color-mix(in srgb, var(--tag-color) 55%, transparent); outline-offset: 0; }
 .ai-session-tag-more { flex: none; color: var(--muted); font-size: var(--fs-11); }
-
-/* 条目右侧悬停标签按钮：未运行轮次时与 ⋯ 同一行偏左；有停止按钮时挪到停止按钮左侧同行 */
-.ai-session-tag-edit {
-    /* 上提 12px 与行尾相交：避免像 ⋯ 那样整体溢出到下一行被后一条的点击区盖住 */
-    position: absolute; right: 24px; top: calc(100% - 12px); width: 18px; height: 18px;
-    display: grid; place-items: center; padding: 0; border: none; border-radius: var(--r-xs);
-    background: none; color: var(--muted); cursor: pointer; opacity: 0;
-}
-.ai-session-tag-edit svg { width: 12px; height: 12px; display: block; }
-.ai-session-item:hover .ai-session-tag-edit,
-.ai-session-item:focus-within .ai-session-tag-edit { opacity: 1; }
-.ai-session-tag-edit:hover { background: var(--hover); color: var(--text); }
-.ai-session-tag-edit:focus-visible { opacity: 1; outline: 1px solid var(--accent); }
-.ai-session-item:has(.ai-session-stop) .ai-session-tag-edit { right: 40px; top: 21px; }
 
 /* 「标签 ›」分区内的 chips 过滤条与筛选说明条 */
 .ai-tag-bar { display: flex; flex-direction: column; gap: 4px; padding: 2px 6px 4px; }

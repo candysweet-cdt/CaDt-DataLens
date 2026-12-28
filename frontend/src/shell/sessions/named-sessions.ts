@@ -6,6 +6,7 @@
 // 不自己 splice deps.docs / 不直接 remove pane：关闭一律走 deps.closeDocsWithConfirm → closeDocNow
 // 的 tabUnmount 契约；虚拟标签重建一律走各域 openXxxTab 创建点。
 
+import {createSideLayoutCodec} from './side-layout.ts';
 import {defaultMediaMode} from '../../core/formats.ts';
 import {
     isVirtualRestorable,
@@ -27,6 +28,7 @@ export function createNamedSessions(depsInput: any) {
         ? new Proxy({}, {get(_t: any, key: any) { return depsInput()[key]; }})
         : depsInput;
     /** @param {string} msg */
+    const sideLayout=createSideLayoutCodec(deps);
     const warn = (msg: string) => { if (typeof deps.logFrontend === 'function') deps.logFrontend('warn', msg); };
     /** @param {string} msg */
     const info = (msg: string) => { if (typeof deps.logFrontend === 'function') deps.logFrontend('info', msg); };
@@ -88,13 +90,10 @@ export function createNamedSessions(depsInput: any) {
             const textSpec = serializeTextVirtual(d);
             if (textSpec) { virtuals.push(textSpec); continue; }
             const spec = serializeVirtual(d, warn);
-            if (spec?.kind === 'sidechat' && spec.ownerId) {
-                const g = deps.groupOfDoc(d.id);
-                if (!g || !gidToIdx.has(g.id) || deps.aiPanel?.bridgeSideChatState(d.sideChat)?.draft) continue;
-                Object.assign(spec,{groupIndex:gidToIdx.get(g.id),slot:g.docIds.indexOf(d.id),selected:g.activeId===d.id});
-            }
+            if (spec?.kind === 'sidechat' && spec.ownerId) continue;
             if (spec) virtuals.push(spec);
         }
+        virtuals.push(...sideLayout.capture(gidToIdx));
         const now = Date.now();
         return {
             version: 1,
@@ -125,23 +124,6 @@ export function createNamedSessions(depsInput: any) {
         if (ok) flash('已删除命名会话');
         else flash('删除命名会话失败', true);
         return ok;
-    }
-
-    async function readySides(snap:any) {
-        const groups = new Map<number,any[]>();
-        for (const spec of snap.virtuals || []) {
-            if (spec.kind !== 'sidechat' || !spec.ownerId) continue;
-            try {
-                await deps.aiPanel?.bridgeLoadSide(spec.sessionId);
-                const state = deps.aiPanel?.bridgeSideChatState(spec.sessionId);
-                if (!state?.work || state.stub || state.draft || !state.inPlace || state.ownerId !== spec.ownerId) continue;
-                const index = Number.isInteger(spec.groupIndex) ? spec.groupIndex : 0;
-                const rows = groups.get(index) || [];
-                rows.push(spec);
-                groups.set(index,rows);
-            } catch (e) { warn('侧聊恢复失败 ' + String(e)); }
-        }
-        return groups;
     }
 
     // rebuildVirtual：按 spec.kind 分派到各域创建点。单个失败只记日志，不阻断其余恢复。
@@ -189,14 +171,7 @@ export function createNamedSessions(depsInput: any) {
                 case 'team':
                     if (typeof t.openAgentTeamTab === 'function') t.openAgentTeamTab({sessionId: spec.sessionId, title: spec.title});
                     break;
-                case 'sidechat':
-                    if (typeof t.openSideChatTab === 'function') {
-                        const doc = t.openSideChatTab({sessionId: spec.sessionId, title: spec.title,
-                            ownerId:spec.ownerId, ownerTitle: spec.ownerTitle, snapAt: spec.snapAt});
-                        await doc?.activation;
-                        return doc;
-                    }
-                    break;
+                case 'sidechat': return await sideLayout.rebuildVirtual(spec);
                 case 'composerExpand':
                     if (typeof t.openComposerExpandTab === 'function') t.openComposerExpandTab({sessionId: spec.sessionId, title: spec.title});
                     break;
@@ -283,7 +258,8 @@ export function createNamedSessions(depsInput: any) {
             }
             // 重建文件标签 + 分组：与 restoreSession 同款 createGroup + openPathsHere + activateDoc。
             const idxToGid = new Map();
-            const sides = await readySides(snap);
+            const parked:any[]=[];
+            const sides = await sideLayout.readySides(snap,parked);
             const layout = snap.groups?.length ? snap.groups : (sides.has(0) ? [{paths:[]}] : []);
             for (const [index,gspec] of layout.entries()) {
                 const rows = sides.get(index) || [];
@@ -293,20 +269,12 @@ export function createNamedSessions(depsInput: any) {
                 idxToGid.set(index, g.id);
                 if (gspec.paths?.length) await deps.openPathsHere(gspec.paths);
                 let activeDoc = gspec.active && deps.findDocByPath(gspec.active);
-                for (const spec of rows.sort((a,b)=>a.slot-b.slot)) {
-                    const doc = await rebuildVirtual(spec);
-                    const from = doc && g.docIds.indexOf(doc.id);
-                    if (!doc || from < 0) continue;
-                    if (Number.isInteger(spec.slot) && spec.slot >= 0) {
-                        g.docIds.splice(from,1);
-                        g.docIds.splice(spec.slot,0,doc.id);
-                    }
-                    if (spec.selected) activeDoc = doc;
-                }
+                activeDoc=await sideLayout.mount(rows,g,activeDoc);
                 if (activeDoc && deps.groupOfDoc(activeDoc.id) === g && g.activeId !== activeDoc.id) {
                     await deps.activateDoc(activeDoc);
                 }
             }
+            await sideLayout.park(parked,idxToGid);
             if (snap.split != null && typeof deps.setSplitRoot === 'function') {
                 deps.setSplitRoot(deserializeSplit(snap.split, idxToGid));
             }

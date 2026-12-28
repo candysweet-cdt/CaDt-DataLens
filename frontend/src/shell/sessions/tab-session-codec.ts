@@ -87,7 +87,12 @@ export function serializeVirtual(doc: Record<string, any>, warn?: (msg: string) 
             const s = doc.sideChatMeta || {};
             spec.sessionId = doc.sideChat || s.sessionId || '';
             spec.title = doc.name || '';
-            if (s.ownerId) spec.ownerId = s.ownerId;
+            if (s.ownerId) {
+                spec.ownerId = s.ownerId;
+                if (s.sourceOpen) spec.sourceOpen=true;
+                const scroll=doc.sideChatBody?.scrollTop ?? s.scroll;
+                if (Number.isFinite(scroll)) spec.scroll=scroll;
+            }
             spec.ownerTitle = s.ownerTitle || '';
             spec.snapAt = Number(s.snapAt) || 0;
             break;

@@ -1,4 +1,4 @@
-import {createButton, createInput, createModal, installModalStack} from '../../core/ui/public.ts';
+import {createButton, createInput, createModal, installDialogDrag, installModalStack} from '../../core/ui/public.ts';
 import {createAppEventBridge} from '../../core/app-events.ts';
 import {createRuntimeAdapter, loadWailsRuntime} from '../../core/wails-runtime.ts';
 import {aceModeFor} from '../../core/render/ace-mode.ts';
@@ -38,6 +38,7 @@ type Stage = {surface: HTMLElement; editor?: AceEditor; file: FileInfo; reason: 
 const el = (id: string) => document.getElementById(id)!;
 const nav = document.querySelector('nav')!;
 installModalStack(window);
+installDialogDrag(window);
 let closeQuestion: ((choice: string) => void) | undefined;
 const state = new LightState();
 

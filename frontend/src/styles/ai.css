@@ -25,6 +25,7 @@
     --ai-z-rail: 24;        /* 会话滑轨 / 最大化 / 全屏态面板 */
     --ai-z-bottom: 25;      /* 底部堆叠区（上下文条 / 任务卡 / 输入区 / 统计行） */
     --ai-z-rail-hover: 26;  /* 滑轨刻度悬停放大 */
+    --ai-z-summary: 28;     /* 摘要面板（并排分栏态；抽屉态由弹层栈分配内联层级） */
     --ai-z-ctx-pop: 32;     /* 上下文统计气泡 */
     --ai-z-popover: 40;     /* 面板内 popover / AI 弹窗 */
     --ai-z-float: 90;       /* 本轮用量浮层（面板内最高，仍低于全局弹层栈） */
@@ -708,7 +709,8 @@
 }
 .ai-load-earlier-btn:hover { border-color: var(--accent); color: var(--text); }
 /* 压缩标记行（对齐 DSH：被压缩的对话仍在正文上方，标记只报告「模型从哪一刻起看不到它」）。
-   一行界标：图标 + 「上下文已压缩」+ 摘要条数；点它把会话摘要在只读标签页打开。
+   一行界标：图标 + 「上下文已压缩」；点它把会话摘要在只读标签页打开。
+   不展示条数 / tokens 等具体统计（明细只进会话日志）。
    它不是卡片——不围住历史、不给原文加底色，原文就是普通消息。 */
 .ai-compact-row {
     align-self: stretch;
@@ -2212,6 +2214,35 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 .ai-scroll-btn:hover { border-color: var(--accent); color: var(--accent); }
 .ai-scroll-btn svg { width: 13px; height: 13px; display: block; }
 .ai-scroll-btn.hidden { display: none; }
+/* 运行中（消息区挂出流式状态条）：回到底部按钮外圈跑一道旋转光弧，提示「还在生成」。
+   状态直接从 DOM 取（.ai-streaming-bar 是流式存活期间才存在的节点），不额外挂 JS 类，
+   流结束 / 中断 / 切会话时状态条一消失，光弧自动停掉，不会留下脏状态。 */
+#ai-messages:has(.ai-streaming-bar) ~ #ai-scroll-btn {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+#ai-messages:has(.ai-streaming-bar) ~ #ai-scroll-btn::before {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    pointer-events: none;
+    background: conic-gradient(from 0deg,
+        transparent 0deg 40deg,
+        color-mix(in srgb, var(--accent) 30%, transparent) 90deg,
+        var(--accent) 150deg,
+        color-mix(in srgb, var(--accent) 55%, #fff) 180deg,
+        var(--accent) 210deg,
+        color-mix(in srgb, var(--accent) 30%, transparent) 270deg,
+        transparent 320deg 360deg);
+    /* 径向遮罩抠成软边光环：内缘贴住按钮描边，外缘淡出成光晕（不用 blur，免得被遮罩裁掉） */
+    -webkit-mask: radial-gradient(farthest-side, transparent 62%, #000 82%, transparent 100%);
+    mask: radial-gradient(farthest-side, transparent 62%, #000 82%, transparent 100%);
+    animation: ai-spin 1.1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    #ai-messages:has(.ai-streaming-bar) ~ #ai-scroll-btn::before { animation: none; }
+}
 
 .ai-slash {
     position: absolute;
@@ -2258,6 +2289,12 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 }
 /* 名称不收缩不换行；描述占剩余宽度、超长省略号截断 */
 .ai-slash-item > span:first-child { flex: none; }
+.ai-file-option > span:first-child {
+    max-width: 65%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 500;
+}
 .ai-slash-item.selected { background: var(--accent-weak); color: var(--accent); }
 .ai-slash-item .ai-slash-desc {
     margin-left: auto;
@@ -3515,6 +3552,28 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     background: color-mix(in srgb, var(--warn) 16%, transparent);
 }
 .ai-truncated-continue:disabled { opacity: 0.55; cursor: default; }
+/* 错误中断后的「续写」入口：挂在错误条下方（消息只显示到断点，模型上下文里没有半截正文，
+   点续写才把尾部片段带进下一轮提示）；样式与截断提示条的「继续」按钮同口径，颜色用中性强调。 */
+.ai-error-continue {
+    margin-top: 6px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.ai-error-continue-btn {
+    padding: 1px 9px;
+    border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border));
+    border-radius: var(--r-xs);
+    background: transparent;
+    color: var(--accent);
+    font-size: var(--fs-11);
+    line-height: 1.6;
+    cursor: pointer;
+}
+.ai-error-continue-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.ai-error-continue-btn:disabled { opacity: 0.55; cursor: default; }
 /* 流式中的工具调用占位：与真实工具卡同款外观（实线边框卡片行），内部复用 .ai-tool-* 头部样式 */
 .ai-live-tools {
     margin-top: 6px;
@@ -3537,7 +3596,14 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 .ai-live-tool .ai-tool-state { color: var(--accent); }
 
 /* AI：附加 chips（作用域行的样式见上方 .ai-scope 一组，此处不再重复定义） */
-.ai-attach { display: flex; flex-wrap: wrap; gap: 4px; padding: 1px 0; }
+.ai-attach { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0; }
+.ai-composer > .ai-attach {
+    max-height: min(22vh, 156px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    align-items: center;
+    padding-inline: 2px;
+}
 .ai-attach.hidden { display: none; }
 /* 附件条的 chip 全部收在 .ai-attach 作用域下：settings.css 里还有一个**同名** .ai-chip
    （标题栏入口胶囊：height 21px + 全圆角 + padding 0 7px + label 截断 96px），那份规则在后，
@@ -3588,6 +3654,29 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     cursor: pointer;
 }
 .ai-attach .ai-chip-remove:hover { background: var(--hover); color: var(--text); }
+.ai-attach .ai-file-card {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: min(100%, 240px);
+    gap: 8px;
+    padding: 6px 5px 6px 8px;
+    border-radius: var(--r-sm);
+}
+.ai-file-card .ai-file-badge {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 32px;
+    border-radius: var(--r-xs);
+    background: var(--accent-weak);
+    color: var(--accent);
+    font: 650 var(--fs-11)/1 monospace;
+}
+.ai-file-card .ai-file-body { display: grid; min-width: 0; gap: 2px; line-height: 1.3; }
+.ai-attach .ai-file-card .ai-chip-label { display: block; font-size: var(--fs-12); font-weight: 600; }
+.ai-file-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.ai-attach .ai-file-card .ai-chip-remove { width: 20px; height: 20px; font-size: var(--fs-16); }
 .ai-attach .ai-chip-image {
     position: relative;
     width: 64px;
@@ -6179,38 +6268,27 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 .ai-model-picker-empty { padding: 14px 8px; color: var(--muted); font-size: var(--fs-12); text-align: center; }
 /* 行内展开的档位条：缩进到模型名之下（组头/行内边距对齐） */
 .ai-model-picker-quick { margin: 2px 8px 5px 22px; }
-/* 底部思考强度：右上「自动 / 手动」分段控件；下方大档位读数 + Codex 式连续滑杆（松手才吸附）。 */
+/* 底部思考强度：首行左标签 + 右侧「恢复默认 ↺ / 自动·手动分段」，下方 Codex 式连续滑杆（松手才吸附）+ 底部刻度。 */
 .ai-model-picker-limits {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 10px 14px 12px;
+    gap: 6px;
+    padding: 8px 14px 10px;
     border-top: 1px solid var(--border);
     background: var(--panel2);
 }
-.ai-model-picker-effort-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ai-model-picker-effort-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+.ai-model-picker-effort-title { flex: none; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .ai-model-picker-limits-label { flex: none; color: var(--muted); font-size: var(--fs-12); }
+.ai-model-picker-effort-value { color: var(--accent); font-size: var(--fs-12); font-weight: 500; line-height: 18px; white-space: nowrap; }
+.ai-model-picker-effort-value.is-auto { color: var(--text); font-weight: 400; }
+.ai-model-picker-effort-actions { flex: none; display: inline-flex; align-items: center; gap: 6px; }
 .ai-model-picker-effort-mode { flex: none; }
 .ai-model-picker-effort-body { display: flex; flex-direction: column; gap: 4px; }
-.ai-model-picker-effort-hero {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    min-height: 44px;
-    padding: 0 34px;
-    text-align: center;
-}
-.ai-model-picker-effort-value { color: var(--accent); font-size: var(--fs-20); font-weight: 500; line-height: 24px; }
-.ai-model-picker-effort-body.is-auto .ai-model-picker-effort-value { color: var(--text); }
-.ai-model-picker-effort-sub { color: var(--muted); font-size: var(--fs-11); line-height: 16px; }
 .ai-model-picker-effort-reset {
-    position: absolute;
-    right: 0;
-    top: 4px;
-    width: 28px;
-    height: 28px;
+    flex: none;
+    width: 22px;
+    height: 22px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -6222,11 +6300,12 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     cursor: pointer;
 }
 .ai-model-picker-effort-reset:hover { background: var(--hover); color: var(--accent); }
-.ai-model-picker-effort-reset[hidden] { display: none; }
+/* hidden 只隐藏视觉但保留占位，避免切自动/手动时右侧分段框左右跳动 */
+.ai-model-picker-effort-reset[hidden] { display: inline-flex; visibility: hidden; }
 .ai-model-picker-slider-wrap {
     position: relative;
     height: 38px;
-    margin: 2px 0 0;
+    margin: 0;
     touch-action: none;
 }
 .ai-model-picker-effort-track {
@@ -6241,14 +6320,6 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     background: var(--line);
     pointer-events: none;
 }
-.ai-model-picker-effort-cap {
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    width: 14px;
-    background: var(--accent);
-}
 .ai-model-picker-effort-rail {
     position: absolute;
     left: 14px;
@@ -6257,9 +6328,11 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     bottom: 0;
     pointer-events: none;
 }
+/* 填充条左端回伸 14px 与轨道左圆头完全对齐、右端停在拇指中心（JS width = pct + 14px），
+   单根连续圆头胶囊，不再用 cap 方块拼接（接缝会露出凹口和白点）。 */
 .ai-model-picker-effort-fill {
     position: absolute;
-    left: 0;
+    left: -14px;
     top: 50%;
     height: 20px;
     width: 0;
@@ -6297,7 +6370,6 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     background: var(--on-accent);
     pointer-events: none;
 }
-.ai-model-picker-effort-body.is-auto .ai-model-picker-effort-cap,
 .ai-model-picker-effort-body.is-auto .ai-model-picker-effort-fill { background: var(--border); }
 .ai-model-picker-effort-body.is-auto .ai-model-picker-effort-thumb {
     border-color: var(--muted);
@@ -6336,7 +6408,7 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 .ai-model-picker-slider-wrap.is-snapping .ai-model-picker-effort-fill { transition: width var(--dur-3) var(--ease-out); }
 .ai-model-picker-slider-wrap.is-snapping .ai-model-picker-effort-thumb { transition: left var(--dur-3) var(--ease-out); }
 .ai-model-picker-slider-wrap.is-disabled { opacity: .48; }
-.ai-model-picker-effort-ticks { position: relative; height: 24px; margin: 0 14px; }
+.ai-model-picker-effort-ticks { position: relative; height: 22px; margin: 0 14px; }
 .ai-model-picker-effort-tick {
     position: absolute;
     top: 0;
@@ -6350,14 +6422,14 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     color: var(--muted);
     font: inherit;
     font-size: var(--fs-12);
-    line-height: 16px;
+    line-height: 18px;
     text-align: center;
     text-overflow: ellipsis;
     white-space: nowrap;
     cursor: pointer;
 }
 .ai-model-picker-effort-tick:hover { color: var(--accent); }
-.ai-model-picker-effort-tick.active { background: var(--accent-weak); color: var(--accent); font-weight: 500; }
+.ai-model-picker-effort-tick.active { background: transparent; color: var(--accent); font-weight: 500; }
 .ai-model-picker-effort-tick:disabled { cursor: default; }
 /* 上下文上限滑动条：标题显示当前档位文案，滑杆从左到右窗口递增、最右 = 默认（用满窗口） */
 .ai-ctx-slider { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; padding: 0 2px; }

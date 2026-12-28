@@ -2308,7 +2308,7 @@ fieldset.set-control { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
 /* ⓘ 说明圆点与全局提示气泡（.info-tip / .app-tip）已收进 styles/components/overlays.css：
    提示气泡是 core/ui/tooltip.ts 的全局运行时，任何窗口都该是同一套视觉。 */
 
-/* 停止按钮的「仅停止主会话」浮层（ai-stop-options.js）：z-index 由 overlay-stack 内联分配 */
+/* 停止按钮的「仅停止主会话」浮层（ai-stop-options.ts）：z-index 由 overlay-stack 内联分配 */
 .ai-stop-options {
     position: fixed;
     max-width: 300px; padding: 10px 12px; border-radius: var(--r-md);
@@ -2652,7 +2652,7 @@ body.settings-window .settings-local-hint { display:block; color:var(--muted); m
 .td-row-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; min-width: 0; }
 .td-row-title { font-size: var(--fs-13); font-weight: 600; color: var(--text); white-space: nowrap; }
 .td-row-sub { font-size: var(--fs-11); color: var(--muted); margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.td-toggle { flex: none; }
+.td-toggle, .td-copy { flex: none; }
 .td-detail { border-top: 1px solid var(--border); padding: 6px 8px 8px; display: flex; flex-direction: column; gap: 4px; }
 .td-detail-line { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .td-detail-label { flex: 0 0 72px; font-size: var(--fs-11); color: var(--muted); }
@@ -2662,3 +2662,29 @@ body.settings-window .settings-local-hint { display:block; color:var(--muted); m
 /* 设置 → 截图：热键行是「回显 + 跳转」，回显的组合键是原样字符串，用等宽字体（文字识别行走下拉，外观归公共控件底子）。 */
 .capture-hotkey-accel { margin-right: var(--sp-2); font-family: var(--font-mono); font-size: var(--fs-12); color: var(--text); white-space: nowrap; }
 #capture-save-dir-host .fc-path { width: min(420px, 56vw); }
+
+/* ===== 设置 → AI → 聊天行为 4 个子组（.chat-behavior-groups 作用域隔离，不影响其它设置卡）=====
+   全部颜色/字号/圆角走主题令牌，不新增 style-token / 动效护栏基线。 */
+.chat-behavior-groups > .set-group-title:first-child { margin-top: 2px; }
+.chat-behavior-groups .set-row { gap: 24px; padding: 13px 0; }
+.chat-behavior-groups .set-control .opt-select { width: 256px; flex: none; max-width: 100%; }
+.chat-behavior-groups .cb-ctl-col { flex-direction: column; align-items: flex-end; gap: 4px; flex-wrap: nowrap; }
+.chat-behavior-groups .cb-select-slot { display: flex; width: 256px; max-width: 100%; }
+.chat-behavior-groups .cb-select-slot > .opt-select { width: 100%; flex: 1; }
+.chat-behavior-groups .cb-ctl-hint { font-size: var(--fs-11); line-height: 1.4; color: var(--muted); white-space: nowrap; }
+.chat-behavior-groups kbd {
+    display: inline-block; font-family: var(--font-mono); font-size: var(--fs-11);
+    line-height: 1.5; padding: 0 var(--sp-1); border-radius: var(--r-sm);
+    background: var(--panel2); border: 1px solid var(--border); color: var(--text); white-space: nowrap;
+}
+.chat-behavior-groups .cb-genkeys { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; font-size: var(--fs-12); color: var(--muted); }
+.chat-behavior-groups .cb-genkeys-label, .chat-behavior-groups .cb-dot { color: var(--muted); }
+.chat-behavior-groups .cb-genkeys .cb-dot { margin: 0 2px; opacity: .5; }
+.chat-behavior-groups .cb-tab-hint { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
+
+@media (max-width: 720px) {
+    .chat-behavior-groups .set-row { flex-direction: column; align-items: stretch; gap: var(--sp-2); }
+    .chat-behavior-groups .set-control { max-width: 100%; justify-content: flex-start; }
+    .chat-behavior-groups .cb-ctl-col { align-items: flex-start; }
+    .chat-behavior-groups .cb-select-slot, .chat-behavior-groups .set-control .opt-select { width: 100%; }
+}

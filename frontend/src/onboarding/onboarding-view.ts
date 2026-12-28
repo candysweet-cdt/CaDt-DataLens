@@ -215,7 +215,7 @@ export function createOnboardingView(deps: OnboardingDeps) {
     function modePreview(values: Values, layoutExample = false): string {
         return renderPreview(mode, {
             aiFloat: layoutExample || values.aiFloatMode !== 'fullscreen' ? 'dock' : 'fullscreen',
-            aiSide: values.aiPanelSide === 'left' ? 'left' : 'right',
+            aiSide: values.aiPanelSide === 'right' ? 'right' : 'left',
             thinking: values.aiShowThinking !== false,
             suggestNext: values.suggestNext !== false,
             autoTitle: values.autoTitle !== false,

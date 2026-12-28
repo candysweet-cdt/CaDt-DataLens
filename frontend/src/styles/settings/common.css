@@ -705,19 +705,6 @@ input[type="password"]::-ms-clear { display: none; }
 .mcfg-add-btn svg { width: 11px; height: 11px; }
 .mcfg-add-btn:hover { border-color: var(--accent); color: var(--accent); }
 
-/* 配置表命中的提示行：跟着 chip 条一起换行，不参与卡片分隔线 */
-.mcfg-catalog-note {
-    display: flex;
-    flex: 1 0 100%;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    color: var(--muted);
-    font-size: var(--fs-12);
-    line-height: 1.5;
-}
-.mcfg-catalog-note.hidden { display: none; }
-.mcfg-catalog-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcfg-link-btn {
     flex: none;
     padding: 0;
@@ -1314,18 +1301,6 @@ input[type="password"]::-ms-clear { display: none; }
 #dlg-model-editor .me-grid-3 .mcfg-input-sm { width: 100%; flex: 1 1 auto; }
 #dlg-model-editor .me-exact-line { display: flex; align-items: center; min-height: 14px; }
 #dlg-model-editor .me-exact-note { color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-11); font-variant-numeric: tabular-nums; }
-#dlg-model-editor .mcfg-catalog-note {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 4px 8px;
-    border-radius: var(--r-xs);
-    background: var(--surface-2);
-    font-size: var(--fs-11);
-}
-#dlg-model-editor .mcfg-catalog-text { color: var(--muted); min-width: 0; }
 #dlg-model-editor .mcfg-link-btn { flex: none; font-size: var(--fs-11); }
 
 #dlg-model-editor .me-mod-chips { display: flex; flex-wrap: wrap; gap: 7px; }

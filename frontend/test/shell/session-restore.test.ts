@@ -341,3 +341,36 @@ test('命名会话与自动槽互不串台：命名模块只写新键，恢复�
     assert.ok(/scheduleSessionSave/.test(namedSessions), '恢复后同步一次自动槽');
     assert.ok(/NAMED_TAB_SESSIONS_KEY/.test(namedStore), '命名会话走独立键');
 });
+
+test('自动槽保存可见和隐藏工作侧聊，恢复时校验归属且不发送旧问题',async()=>{
+    (globalThis as any).window={addEventListener(){}};
+    const store=makeStore();
+    (globalThis as any).localStorage=store;
+    const make=(id:string)=>({id,sideChat:id,sideChatMeta:{ownerId:id+'-owner',scroll:27,sourceOpen:true,initialQuestion:'不可重发'}});
+    const a=make('a'),b=make('b');
+    const {deps,restore,state}:any=harness(store,{docs:[a],workspaceFolder:WS});
+    const group={id:'g',docIds:['a'],activeId:'a'};
+    state.editorGroups=[group];
+    deps.groupDocs=()=>state.docs;
+    deps.groupOfDoc=()=>group;
+    deps.aiPanel={bridgeLoadSide:async()=>{},bridgeSideChatState:(id:string)=>({work:true,inPlace:id==='a',ownerId:id+'-owner'})};
+    const hidden:string[]=[],opened:string[]=[];
+    deps.sideLayout={rows:()=>[{doc:b,group:'g',index:0}],park:(d:any)=>hidden.push(d.id),clear:()=>{}};
+    assert.ok(restore.saveSessionNow());
+    const snap=JSON.parse(store.getItem(SESSION_KEY));
+    assert.equal(snap.virtuals.length,2);
+    assert.ok(!JSON.stringify(snap).includes('不可重发'));
+    state.docs=[];
+    deps.createGroup=()=>group;
+    deps.openSideChatTab=(spec:any)=>{
+        assert.equal(spec.scroll,27);
+        assert.ok(spec.sourceOpen);
+        assert.equal(spec.initialQuestion,undefined);
+        opened.push(spec.sessionId);
+        return make(spec.sessionId);
+    };
+    snap.virtuals.push({...snap.virtuals[0],sessionId:'stale'});
+    await restore.restoreSession(snap);
+    assert.deepEqual(opened,['a','b']);
+    assert.deepEqual(hidden,['b']);
+});

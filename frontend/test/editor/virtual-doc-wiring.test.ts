@@ -263,7 +263,7 @@ test('工作侧聊跨父隐藏，连续标签原序恢复，迟到的自动保�
     let unblock!:()=>void;
     const saving=new Promise<void>(r=>{unblock=r;});
     const deps={docs,file,dirty:true,settings:{autoSave:true},cancelAutoSave:noop,save:()=>saving};
-    const env={deps,hiddenSides:createSideTabState(noop).hidden,editorGroups:[group],groupById:()=>group,focusedGroup:()=>group,groupOfDoc:()=>group,
+    const env={deps,splitRoot:null,hiddenSides:createSideTabState(noop).hidden,editorGroups:[group],groupById:()=>group,focusedGroup:()=>group,groupOfDoc:()=>group,
         pauseVideoInDoc:noop,pauseAudioInDoc:noop,pauseModelInDoc:noop,renderTabs:noop};
     const src=groupsSrc.slice(groupsSrc.indexOf('let activateToken ='),groupsSrc.indexOf('function visibleExternalDoc'));
     const api=Function(...Object.keys(env),stripTypeScriptTypes(src)+'\nreturn {syncSideTabs,activateDoc}')( ...Object.values(env));

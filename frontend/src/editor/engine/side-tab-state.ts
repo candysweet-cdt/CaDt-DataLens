@@ -20,5 +20,13 @@ export function createSideTabState(close:(id:string)=>void) {
         const offDetach=panel.bridgeOnSideDetach?.(detach);
         dispose=()=>{offSelection?.();offDetach?.();};
     }
-    return {hidden:hiddenSides,bind};
+    function park(doc:any,group:string,index:number,active:boolean) {
+        const key=doc.sideChatMeta.ownerId;
+        const rows=hiddenSides.get(key) || [];
+        if (rows.some(row=>row.doc.sideChat===doc.sideChat)) return;
+        rows.push({doc,group,index,before:'',active});
+        hiddenSides.set(key,rows);
+    }
+    function rows() {return Array.from(hiddenSides.values()).flat();}
+    return {hidden:hiddenSides,bind,park,rows};
 }

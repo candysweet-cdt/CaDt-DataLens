@@ -15,16 +15,11 @@ export type SessionBrowserDoc = {
     /** 持久化浏览器（工具参数 persist=true）：不占名额、不被自动回收。 */
     browserKeep?: boolean;
 };
-type ActivePanel = {
-    isOpen: () => boolean;
-    bridgeListSessions: () => Array<{id: string; active: boolean}>;
-};
 export type SessionBrowserDeps = {
     backend: Partial<Pick<Backend, 'BrowserOpen' | 'BrowserState' | 'BrowserStow' | 'BrowserClose'>>;
     isFloat: () => boolean;
     hasFile: () => boolean;
     isEditorCollapsed: () => boolean;
-    getPanel: () => ActivePanel | null;
     findDoc: (id: string) => SessionBrowserDoc | undefined;
     activateDoc: (doc: SessionBrowserDoc) => void;
     reveal: (id: string) => void;
@@ -36,17 +31,14 @@ export type SessionBrowserDeps = {
 export function createSessionBrowserController(deps: SessionBrowserDeps) {
     const {backend} = deps;
     // AI 浏览器标签页「首次创建是否切前台」的唯一判定：内容区为空（没有当前文档 / 编辑区收起）
-    // 且 AI 面板正开着发起工具的会话。browser_*（ensureBrowserTab）与 app_control open_browser_tab
-    // 共用它；只在新建标签页时调用一次，之后 AI 操作不再抢焦点。
-    function browserShouldAutoShow(sessionId: string): boolean {
+    // 就切前台——空内容区里把新标签藏进后台等于没开（发起会话不在面板前台、面板没开着时
+    // 也一样，空区域里没有「用户正在看的内容」可抢）。内容区有文档在看着时不抢焦点，
+    // 后台建标签（用户可在标签栏或 AI 面板「终端」胶囊里查看）。browser_*（ensureBrowserTab）
+    // 与 app_control open_browser_tab 共用它；只在新建标签页时调用一次，之后 AI 操作不再抢焦点。
+    function browserShouldAutoShow(_sessionId: string): boolean {
         if (deps.isFloat()) return false;
         try {
-            if (deps.hasFile() && !deps.isEditorCollapsed()) return false;
-            const panel = deps.getPanel();
-            if (!panel || typeof panel.isOpen !== 'function' || !panel.isOpen()) return false;
-            const list = typeof panel.bridgeListSessions === 'function' ? panel.bridgeListSessions() : [];
-            const active = Array.isArray(list) ? list.find((s) => s && s.active) : null;
-            return !!active && String(active.id) === String(sessionId);
+            return !(deps.hasFile() && !deps.isEditorCollapsed());
         } catch (e) {
             return false;
         }

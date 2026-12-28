@@ -427,7 +427,6 @@
                             <div class="set-row">
                                 <div class="set-main">
                                     <div class="set-title">使用独立设置窗口</div>
-                                    <div class="set-desc" id="settings-window-mode-desc">当前：主窗口内置弹窗打开设置（过渡默认）。切换后下次打开设置生效。</div>
                                 </div>
                                 <div class="set-control" id="settings-window-mode-control"></div>
                             </div>
@@ -1020,67 +1019,104 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="set-group-title">聊天行为</div>
-                        <div class="set-card">
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">发送快捷键</div><div class="set-desc">生成中固定：Enter 排队 · Ctrl+Enter 插话（不打断）· Ctrl+Shift+Enter 抢占（停掉重来）</div></div>
-                                <div class="set-control">
-                                    <select id="ai-opt-sendkey" data-app-select class="opt-select">
-                                        <option value="enter">Enter 发送 / Shift+Enter 换行</option>
-                                        <option value="ctrl-enter">Ctrl+Enter 发送 / Enter 换行</option>
-                                    </select>
+                        <!-- 原「聊天行为」单卡拆为 4 个语义子组：沿用 .set-group-title + .set-card 与不画行分隔线约定。
+                             所有控件 id / 动态挂载 host 保持不变；纯展示 kbd 与下拉下方小字不承载逻辑。 -->
+                        <div class="chat-behavior-groups">
+                            <div class="set-group-title">输入与发送</div>
+                            <div class="set-card">
+                                <div class="set-row cb-row-genkeys">
+                                    <div class="set-main">
+                                        <div class="set-title">发送快捷键</div>
+                                        <div class="cb-genkeys">
+                                            <span class="cb-genkeys-label">生成中：</span><kbd>Enter</kbd><span>排队</span><span class="cb-dot">·</span><kbd>Ctrl+Enter</kbd><span>插话</span><span class="cb-dot">·</span><kbd>Ctrl+Shift+Enter</kbd><span>停止重发</span>
+                                        </div>
+                                    </div>
+                                    <div class="set-control">
+                                        <select id="ai-opt-sendkey" data-app-select class="opt-select">
+                                            <option value="enter">Enter 发送 / Shift+Enter 换行</option>
+                                            <option value="ctrl-enter">Ctrl+Enter 发送 / Enter 换行</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="set-row">
+                                    <div class="set-main"><div class="set-title">方向键召回历史输入</div><div class="set-desc">输入框为空时按 <kbd>↑</kbd> 召回上一条、<kbd>↓</kbd> 往回翻，不改聊天记录。</div></div>
+                                    <div class="set-control" id="ai-opt-history-recall-host"></div>
+                                </div>
+                                <div class="set-row">
+                                    <div class="set-main"><div class="set-title">长文本粘贴</div></div>
+                                    <div class="set-control cb-ctl-col">
+                                        <div id="ai-opt-long-paste-host" class="cb-select-slot"></div>
+                                        <div class="cb-ctl-hint" data-tip="原样键入超 8192 字符或正文剩余容量仍转附件；超过 65536 字符的附件保存在工作区临时目录">默认超 1000 字转附件 · 原样上限 8192 字</div>
+                                    </div>
                                 </div>
                             </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">方向键召回历史输入</div><div class="set-desc">输入框为空（或已在翻阅历史）时按 ↑ 填入当前会话上一条已发内容、↓ 往回翻；只填入输入框，不删除聊天记录，不与其他弹层抢按键</div></div>
-                                <div class="set-control" id="ai-opt-history-recall-host"></div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">历史输入键位</div><div class="set-desc">composer 专属绑定（不影响全局）。带修饰键的组合（如 Alt+↑）可在输入框非空时召回并暂存草稿；避免与全局快捷键重复</div></div>
-                                <div class="set-control" id="ai-opt-history-keys-host"></div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">长文本粘贴</div><div class="set-desc">默认超过 1000 字符转为附件。选择原样键入时，超过 8192 字符或正文剩余容量也转为附件，避免输入框卡顿。超过 65536 字符的附件保存在工作区临时目录。</div></div>
-                                <div class="set-control" id="ai-opt-long-paste-host"></div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">默认输出语言</div><div class="set-desc">不改变代码、命令与路径；下一轮生效</div></div>
-                                <div class="set-control">
-                                    <select id="ai-opt-output-lang" data-app-select class="opt-select">
-                                        <option value="zh">中文（简体）</option>
-                                        <option value="en">English</option>
-                                        <option value="auto">跟随用户输入</option>
-                                    </select>
+
+                            <div class="set-group-title">语言与会话标题</div>
+                            <div class="set-card">
+                                <div class="set-row">
+                                    <div class="set-main"><div class="set-title">默认输出语言</div></div>
+                                    <div class="set-control cb-ctl-col">
+                                        <select id="ai-opt-output-lang" data-app-select class="opt-select">
+                                            <option value="zh">中文（简体）</option>
+                                            <option value="en">English</option>
+                                            <option value="auto">跟随用户输入</option>
+                                        </select>
+                                        <div class="cb-ctl-hint">下一轮生效 · 不改代码/命令/路径</div>
+                                    </div>
+                                </div>
+                                <div class="set-row">
+                                    <div class="set-main"><div class="set-title">自动生成会话标题</div><div class="set-desc">根据首条消息命名</div></div>
+                                    <div class="set-control">
+                                        <label class="set-switch"><input type="checkbox" id="ai-opt-auto-title"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                    </div>
+                                </div>
+                                <div class="set-row">
+                                    <div class="set-main"><div class="set-title">随对话更新标题<span class="mi-badge warn">实验性</span></div><div class="set-desc">任务变化时每 5 条消息评估一次；手动改过名的不覆盖。</div></div>
+                                    <div class="set-control">
+                                        <label class="set-switch"><input type="checkbox" id="ai-opt-auto-title-refresh"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                    </div>
                                 </div>
                             </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">自动生成会话标题</div><div class="set-desc">首次回复后用首条消息生成短标题</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-auto-title"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+
+                            <div class="set-group-title">输入建议</div>
+                            <div class="set-card">
+                                <div class="set-row">
+                                    <div class="set-main"><div class="set-title">预测下一句</div><div class="set-desc">空闲时提示下一步建议，会多发一次模型请求。</div></div>
+                                    <div class="set-control">
+                                        <span class="cb-tab-hint"><kbd>Tab</kbd> 采纳</span>
+                                        <label class="set-switch"><input type="checkbox" id="ai-opt-suggest-next"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                    </div>
+                                </div>
+                                <div class="set-row">
+                                    <div class="set-main"><div class="set-title">表达习惯学习<span class="mi-badge warn">实验性</span></div><div class="set-desc">本机最多存 50 个高频短语（关闭后保留），预测时可能发给模型。</div></div>
+                                    <!-- 表达习惯学习一组控件（按钮 / 开关）只留宿主槽位：经 core/ai-settings/suggest-style-controls 装配（表单控件门禁）。 -->
+                                    <div class="set-control">
+                                        <span id="ai-opt-view-style-host"></span>
+                                        <span id="ai-opt-clear-style-host"></span>
+                                        <span id="ai-opt-suggest-style-host"></span>
+                                    </div>
+                                </div>
+                                <div class="set-row">
+                                    <div class="set-main"><div class="set-title">自适应预测频率<span class="mi-badge warn">实验性</span></div><div class="set-desc">连按 2 次 Esc 忽略后跳过 2 次预测；Tab 采纳即恢复。</div></div>
+                                    <div class="set-control">
+                                        <span id="ai-opt-suggest-adaptive-host"></span>
+                                    </div>
                                 </div>
                             </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">随对话更新标题<span class="mi-badge warn">实验性</span></div><div class="set-desc">根据全部用户消息生成标题，只在主要任务变化时更新（每 5 条有信息量的消息评估一次，短追问不计；手动改过名的会话不动）</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-auto-title-refresh"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+
+                            <div class="set-group-title">编辑区与标签页</div>
+                            <div class="set-card">
+                                <div class="set-row">
+                                    <div class="set-main"><div class="set-title">AI 工作时收起编辑区</div><div class="set-desc">结束后自动还原；未保存修改时不收起。</div></div>
+                                    <div class="set-control">
+                                        <label class="set-switch"><input type="checkbox" id="ai-opt-auto-collapse-editor"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                    </div>
                                 </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">预测下一句</div><div class="set-desc">在空闲输入框给出可编辑的下一步建议，符合条件时会多发一次模型请求；按 Tab 采纳</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-suggest-next"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">AI 工作时收起编辑区</div><div class="set-desc">回合开始时把内容区位置让给对话、结束后还原；有未保存修改时不收起</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-auto-collapse-editor"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">打开新标签页时展开编辑区</div><div class="set-desc">停靠分屏下编辑区被收起时，任何新标签页（文件 / 浏览器 / 子代理 / 后台终端）打开都会自动展开，内容不会开在看不见的地方</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-expand-editor-on-tab"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                <div class="set-row">
+                                    <div class="set-main"><div class="set-title">打开新标签页时展开编辑区</div><div class="set-desc">仅分屏且编辑区收起时生效。</div></div>
+                                    <div class="set-control">
+                                        <label class="set-switch"><input type="checkbox" id="ai-opt-expand-editor-on-tab"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -1481,14 +1517,14 @@
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">压缩提示阈值</div><div class="set-desc">上下文占用达到该占比时提示</div></div>
+                                <div class="set-main"><div class="set-title">上下文压缩阈值</div><div class="set-desc">上下文占用达到该比例时提示压缩。自动压缩也使用此阈值。</div></div>
                                 <div class="set-control">
                                     <input id="ai-opt-threshold" class="ai-settings-input" type="number" min="0.5" max="0.95" step="0.05">
                                     <span class="popover-value">占比</span>
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">自动压缩</div><div class="set-desc">达到阈值时自动压缩上下文</div></div>
+                                <div class="set-main"><div class="set-title">自动压缩</div><div class="set-desc">达到阈值后，在发送新消息前或工具调用之间自动压缩，随后继续任务。回合结束时不自动压缩。</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="ai-opt-autocompact"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
@@ -1562,7 +1598,7 @@
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-skills"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">技能索引 · 用户技能上限</div><div class="set-desc">内置技能不受限，超出的用户技能不再注入索引</div></div>
+                                <div class="set-main"><div class="set-title">技能索引 · 用户技能上限</div><div class="set-desc">内置摘要最多 1200 字符，用户和插件摘要合计最多 3000 字符。超出时可用 skill_list 查看</div></div>
                                 <div class="set-control">
                                     <input type="number" id="ai-opt-skill-index-max" class="ai-settings-input ai-font-size-num" min="1" max="100" step="1" value="100">
                                 </div>
@@ -2385,12 +2421,11 @@
                         <fieldset class="me-fields-fs" id="ai-opt-model-fields-fs">
                         <div id="ai-opt-model-card" class="me-model-inner">
                             <div class="me-field">
-                                <div class="me-f-label me-f-label-spread"><label class="mcfg-label" for="ai-opt-model">模型 ID</label></div>
+                                <div class="me-f-label me-f-label-spread">
+                                    <label class="mcfg-label" for="ai-opt-model">模型 ID</label>
+                                    <button type="button" id="ai-opt-catalog-fill" class="mcfg-link-btn">按配置表填充</button>
+                                </div>
                                 <input id="ai-opt-model" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="例如 qwen3.8-max">
-                                <div class="mcfg-catalog-note hidden" id="ai-opt-catalog-note">
-                            <span class="mcfg-catalog-text" id="ai-opt-catalog-text">—</span>
-                            <button type="button" id="ai-opt-catalog-fill" class="mcfg-link-btn">按配置表填充</button>
-                        </div>
                             </div>
                             <div class="me-grid-3">
                                 <div class="me-field">
@@ -3060,7 +3095,6 @@
                         <button type="button" id="ai-side-btn" class="ai-icon-btn" data-tip="AI 面板换到另一侧（停靠分屏时生效）" aria-label="AI 面板换到另一侧（停靠分屏时生效）">
                             <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="3" width="11.2" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M6.2 3v10" stroke="currentColor" stroke-width="1.1"/><path class="ai-side-arrow" d="M9.6 6.6 11.4 8.4 9.6 10.2" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
                         </button>
-                        <button type="button" id="ai-changes" class="ai-chip-btn hidden" data-tip="本会话的工作区文件改动" aria-label="本会话的工作区文件改动">变更 <span id="ai-changes-count">0</span></button>
                         <button type="button" id="ai-more" class="ai-icon-btn" data-tip="更多工具与设置" aria-label="更多工具与设置">
                             <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="8" r="1.15" fill="currentColor"/><circle cx="8" cy="8" r="1.15" fill="currentColor"/><circle cx="12" cy="8" r="1.15" fill="currentColor"/></svg>
                         </button>
@@ -3076,6 +3110,17 @@
                     <span class="ai-marquee-text">AI 正在控制你的电脑</span>
                 </div>
             </div>
+            <!-- 摘要面板按钮（#ai-summary-btn、#ai-summary-close、#ai-changes）由 ai-dom-refs / ai-summary-panel 经 core/ui 工厂创建 -->
+            <aside id="ai-summary-panel" aria-label="摘要" aria-hidden="true">
+                <div class="ai-summary-resizer" role="separator" aria-orientation="vertical" aria-label="拖动调整摘要宽度"></div>
+                <div class="ai-summary-head">
+                    <span class="ai-summary-title">摘要</span>
+                </div>
+                <div class="ai-summary-body"></div>
+                <div class="ai-summary-foot">
+                    <div class="ai-sum-changes-list hidden" id="ai-sum-changes-list"></div>
+                </div>
+            </aside>
             <div id="ai-changes-pop" class="ai-popover hidden"></div>
             <div id="ai-chips-pop" class="ai-popover hidden"></div>
             <div id="ai-agent-view" class="ai-agent-view hidden"></div>

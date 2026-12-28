@@ -115,7 +115,6 @@ function windowHarness(options: {
             BrowserStow: async (id, w, h) => { stowed.push([id, w, h]); },
         },
         isFloat: () => ui.floating, hasFile: () => ui.file, isEditorCollapsed: () => ui.collapsed,
-        getPanel: () => ({isOpen: () => true, bridgeListSessions: () => [{id: ui.active, active: true}]}),
         findDoc: id => docs.get(id), activateDoc: doc => { activated.push(doc.id); },
         reveal: id => { activated.push('reveal:' + id); },
         materialize: (id, info) => {
@@ -173,15 +172,18 @@ test('后台挂出、再次激活、收起与回收由同一控制器协调，�
     assert.deepEqual(closed, [tab.id]);
 });
 
-test('首次前台判定必须读取最新编辑状态和当前会话，浮窗始终不抢焦点', () => {
+test('首次前台判定只看内容区是否空着（含编辑区收起），浮窗始终不抢焦点', () => {
     const {controller: ctl, ui} = windowHarness();
+    // 内容区空着：亮出来（与面板正看着哪个会话无关，空区域没有可抢的焦点）
     assert.equal(ctl.browserShouldAutoShow('normal'), true);
+    assert.equal(ctl.browserShouldAutoShow('other'), true);
+    // 有文档在看着：不抢焦点，后台建标签
     ui.file = true;
     assert.equal(ctl.browserShouldAutoShow('normal'), false);
+    // 编辑区收起（内容区同样空着）：亮出来
     ui.collapsed = true;
     assert.equal(ctl.browserShouldAutoShow('normal'), true);
-    ui.active = 'other';
-    assert.equal(ctl.browserShouldAutoShow('normal'), false);
+    // 浮窗没有内容区：始终不抢
     ui.floating = true;
     assert.equal(ctl.browserShouldAutoShow('other'), false);
 });
