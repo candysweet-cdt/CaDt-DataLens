@@ -217,7 +217,9 @@ const BASELINES = {
     // B40：新会话的数据形状。5 键（配置 / 当前会话模型 / 窗口工作区 / 多工作区 / 桌面已安装数）——
     // 全是宿主活事实的只读查询，模块不写任何状态；渲染回调 0，兄弟域 0。
     // 2026-12-27：+visualModeDefault（可缺省）——新聊天会话取设置里的默认配图档，与上面五个同类的只读查询。5 → 6。
-    'session/ai-session-new-data.ts': {keys: 6, render: 0, sibling: 0},
+    // 2026-12-28：+activeSessionBound（可缺省）——活动会话 id 是否真命中列表；删除当前会话后的兜底新建
+    // 时刻 sessionModelRef() 会退化成「列表第一条」旧会话（os.ReadDir 字母序），必须据此拒掉继承、回落窗口默认。6 → 7。
+    'session/ai-session-new-data.ts': {keys: 7, render: 0, sibling: 0},
     // 2026-12-27：会话记忆目录解析（从 ai-panel 闭包下沉的纯函数）。6 个宿主能力端口（记忆模式 /
     // 项目根 / 工作区记忆目录 / 应用数据目录 / 拼路径 / 归一路径），与 readTextFile 同类直传，不写宿主状态。
     'session/ai-session-memory-dir.ts': {keys: 6, render: 0, sibling: 0},

@@ -40,6 +40,21 @@ test('隐私 DOM 集成：提醒条与 Switch、气泡提示与对照浮层 Esc 
         check(banner.element.nextElementSibling === todos, '提醒条插在 #ai-todos 之前');
         check(banner.element.classList.contains('hidden'), '初始空输入提醒条隐藏');
 
+        // 回归：隐私未开启时胶囊入口也必须常驻可见（ai.css 的 .ai-mode-pill 默认 display:none）
+        const prevSession = currentSession, prevAccount = accountPrivacy;
+        accountPrivacy = {enabled: false, level: 'l2'};
+        currentSession = {id: 'dom-sess-off', privacyMode: 'inherit'};
+        banner.applyView();
+        const modeRule = document.createElement('style');
+        modeRule.textContent = '.ai-mode-pill { display: none; }';
+        document.head.appendChild(modeRule);
+        check(banner.pillElement.isConnected, '隐私胶囊已挂进 DOM');
+        check(!banner.pillElement.classList.contains('ai-mode-pill'), '隐私胶囊不带默认隐藏的 ai-mode-pill 类');
+        check(getComputedStyle(banner.pillElement).display !== 'none', '隐私未开启时胶囊入口仍可见');
+        modeRule.remove();
+        currentSession = prevSession; accountPrivacy = prevAccount;
+        banner.applyView();
+
         input.value = '我的手机号是 13838385438';
         banner.applyView();
         check(!banner.element.classList.contains('hidden'), '输入手机号后提醒条显示');

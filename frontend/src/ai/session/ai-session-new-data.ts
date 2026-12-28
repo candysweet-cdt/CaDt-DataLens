@@ -20,6 +20,13 @@ export type AISessionNewDataDeps = {
     config: () => any;
     /** 当前会话实际在用的模型 ref；取不到时抛错或返回 null 都行，模块负责回落。 */
     sessionModelRef: () => any;
+    /**
+     * 当前活动会话 id 是否真的命中列表里的某条会话。缺省按 true（旧宿主 / 测试）。
+     * 传 false 表示 activeSessionId 指向的会话已不存在（删除当前会话后的兜底新建就是
+     * 这种时刻）：此时 sessionModelRef() 读到的只是 currentSession() 的「列表第一条」
+     * 兜底（列表顺序 = os.ReadDir 字母序，可能是几个月前的旧会话），绝不能当继承源。
+     */
+    activeSessionBound?: () => boolean;
     /** 本窗口工作区路径（单工作区下的默认根）。 */
     workspace: () => string;
     /** 多工作区模式（此时**不猜根**）。 */
@@ -42,12 +49,17 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
     // 编辑器（openModelEditor 会把窗口默认改成该账号），config.active* 都能停在首条目上，于是新会话莫名回到第一个模型。
     function inheritModelRef(): {profileId: string; modelId: string; groupId: string} {
         const config = deps.config();
+        // 活动会话已不在列表里（删除当前会话后的兜底新建）：currentSession() 会退化成
+        // 「列表第一条」这条与用户无关的旧会话，它的模型不能当继承源——直接用窗口默认。
+        const bound = typeof deps.activeSessionBound === 'function' ? deps.activeSessionBound() : true;
         let ref = null;
-        try {
-            ref = deps.sessionModelRef();
-        } catch (e) {
-            // 取不到当前会话的模型时，沿用窗口默认值。
-            ref = null;
+        if (bound) {
+            try {
+                ref = deps.sessionModelRef();
+            } catch (e) {
+                // 取不到当前会话的模型时，沿用窗口默认值。
+                ref = null;
+            }
         }
         return {
             profileId: aiTextOf(ref && ref.profile && ref.profile.id) || aiTextOf(config.activeProfileId),

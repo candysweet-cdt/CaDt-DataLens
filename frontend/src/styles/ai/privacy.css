@@ -61,6 +61,13 @@
     opacity: 0.85;
 }
 
+.ai-privacy-pill {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--sp-1);
+}
+
 .ai-privacy-pill.is-active {
     color: var(--accent);
     border-color: color-mix(in srgb, var(--accent) 45%, var(--border));

@@ -168,7 +168,8 @@ export function createAIPrivacyBanner(deps: PrivacyBannerHost) {
     else root.classList.add('hidden');
 
     // 会话隐私胶囊（放在 #ai-worktree 旁）
-    const pill = createButton({label: '隐私', icon: 'shield', iconSize: 14, appearance: 'plain', className: 'ai-privacy-pill ai-pill ai-mode-pill'});
+    // 绝不能带 ai-mode-pill：该类在 ai.css 中默认 display:none、仅 .active 才显示，会把未开启时的入口藏起来。
+    const pill = createButton({label: '隐私', icon: 'shield', iconSize: 14, appearance: 'plain', className: 'ai-privacy-pill ai-pill'});
     pill.setAttribute('aria-pressed', 'false');
     const worktreeEl = document.getElementById('ai-worktree');
     if (worktreeEl && worktreeEl.parentElement) worktreeEl.after(pill);

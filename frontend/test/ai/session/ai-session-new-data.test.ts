@@ -20,6 +20,7 @@ function makeEnv(overrides = {}) {
         },
         ref: null,
         refThrows: false,
+        bound: true,
         workspace: '/repo/a',
         multi: false,
         installed: 0,
@@ -31,6 +32,7 @@ function makeEnv(overrides = {}) {
             if (state.refThrows) throw new Error('no session');
             return state.ref;
         },
+        activeSessionBound: () => state.bound,
         workspace: () => state.workspace,
         multiWorkspace: () => state.multi,
         desktopInstalled: () => state.installed,
@@ -98,6 +100,21 @@ test('模型继承：当前会话有 ref 时用 ref', () => {
     const session = data.build('x');
     assert.equal(session.profileId, 'p2');
     assert.equal(session.modelId, 'm9');
+});
+
+test('模型继承：活动会话已不在列表（删除后的兜底新建）时不继承兜底 ref，回落窗口默认', () => {
+    // 回归：删除当前会话后 makeWithRoot() 兜底新建时 activeId 指向已删条目，
+    // sessionModelRef() 退化成「列表第一条」旧会话（字母序），曾把 Qwen3.8-27B 传染给新会话。
+    const {data, state} = makeEnv();
+    state.ref = {profile: {id: 'p2'}, entry: {id: 'm9'}};
+    state.config.profiles.push({id: 'p2', models: [{id: 'm9'}]});
+    state.bound = false;
+    const session = data.build('x');
+    assert.equal(session.profileId, 'p1', '未命中活动会话时必须回落窗口默认账号');
+    assert.equal(session.modelId, 'm1', '未命中活动会话时必须回落窗口默认条目');
+    const target = data.inheritModelTarget();
+    assert.equal(target.profile.id, 'p1', 'inheritModelTarget（复用空会话 repin）同口径');
+    assert.equal(target.entry.id, 'm1');
 });
 
 test('模型继承：取不到当前会话模型时回落窗口默认（不抛）', () => {
