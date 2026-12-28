@@ -49,19 +49,24 @@ $appExe = Join-Path $binDir "CaDt-DataLens.exe"
 
 # 安装包文件名带版本号（与 project.nsi 的 OutFile 一致）：旧版客户端按资产名缓存安装包，
 # 资产名跨版本固定会让老客户端永远复用旧缓存。版本号从版本真源（info.json / wails.json）读。
+# 必须显式 -Encoding UTF8：Windows PowerShell 5.1 的 Get-Content 默认按 ANSI（GBK）解码无 BOM 文件，
+# 这两个 JSON 含中文 Comments 字段，GBK 解码会吃掉结束引号导致 ConvertFrom-Json 报「未终止的字符串」。
 $productVersion = ""
+$readErrors = @()
 try {
-    $infoCfg = Get-Content (Join-Path $root "build\windows\info.json") -Raw | ConvertFrom-Json
+    $infoCfg = Get-Content (Join-Path $root "build\windows\info.json") -Raw -Encoding UTF8 | ConvertFrom-Json
     $productVersion = [string]$infoCfg.fixed.product_version
-} catch { }
+} catch { $readErrors += "info.json: $($_.Exception.Message)" }
 if (-not $productVersion) {
     try {
-        $wailsCfg = Get-Content (Join-Path $root "wails.json") -Raw | ConvertFrom-Json
+        $wailsCfg = Get-Content (Join-Path $root "wails.json") -Raw -Encoding UTF8 | ConvertFrom-Json
         $productVersion = [string]$wailsCfg.info.productVersion
-    } catch { }
+    } catch { $readErrors += "wails.json: $($_.Exception.Message)" }
 }
 if (-not $productVersion) {
-    throw "读不到版本号：请先跑 node scripts/sync-version.mjs 同步 build\windows\info.json / wails.json"
+    $detail = ""
+    if ($readErrors.Count -gt 0) { $detail = "（读取报错：" + ($readErrors -join "；") + "）" }
+    throw "读不到版本号：请先跑 node scripts/sync-version.mjs 同步 build\windows\info.json / wails.json$detail"
 }
 $installerExe = Join-Path $binDir "CaDt-DataLens-$productVersion-amd64-installer.exe"
 
@@ -172,6 +177,37 @@ function Build-App {
     }
 }
 
+# 时间戳候选服务器：签名偶发「server could not be reached or returned an invalid response」，
+# 实测 DigiCert 会间歇性这样（同一命令手动重跑就过，2026-12-28 实测 acs 与 globalsign 也可用）。
+# 默认按候选依次尝试（每地址试 2 次，第一个成功即用）；显式传了 -TimestampUrl 时只用该地址。
+# 实际用上的 URL 记在 $script:resolvedTimestampUrl，供后面 makensis 内联签名（NSIS 只能拿一个 URL）。
+$tsaCandidates = @($TimestampUrl)
+if (-not $PSBoundParameters.ContainsKey("TimestampUrl")) {
+    $tsaCandidates += @("http://timestamp.acs.microsoft.com", "http://timestamp.globalsign.com/tsa/r6advanced1")
+}
+$script:resolvedTimestampUrl = $TimestampUrl
+
+function Invoke-SignToolSign {
+    param([string]$SignToolPath, [string[]]$CertArgs, [string]$Target)
+    $tried = @()
+    foreach ($url in $tsaCandidates) {
+        foreach ($attempt in 1..2) {
+            $tried += ($url + " #" + $attempt)
+            if ($url) {
+                & $SignToolPath sign /fd sha256 /tr $url /td sha256 @CertArgs $Target
+            } else {
+                & $SignToolPath sign /fd sha256 @CertArgs $Target
+            }
+            if ($LASTEXITCODE -eq 0) {
+                $script:resolvedTimestampUrl = $url
+                return
+            }
+        }
+        Write-Host ("时间戳服务器失败：" + $url + "，换下一个…") -ForegroundColor Yellow
+    }
+    throw ("签名失败：时间戳服务器均不可用（已试 " + ($tried -join "、") + "）。稍后重试，或用 -TimestampUrl 指定其他地址")
+}
+
 # ---------- 主流程 ----------
 try {
     Write-Host "构建 Windows 安装包：$(Split-Path -Leaf $installerExe)" -ForegroundColor Cyan
@@ -221,15 +257,14 @@ try {
         }
 
         Write-Host "[3/6] 签名程序本体（$signLabel）" -ForegroundColor Cyan
-        & $signToolPath sign /fd sha256 /tr $TimestampUrl /td sha256 @certArgs $appExe
-        if ($LASTEXITCODE -ne 0) { throw "签名程序失败（退出码 $LASTEXITCODE）" }
+        Invoke-SignToolSign -SignToolPath $signToolPath -CertArgs $certArgs -Target $appExe
     } else {
         Write-Host "[3/6] 跳过签名（-SkipSign）" -ForegroundColor DarkGray
     }
 
     $signArgs = ""
     if (-not $SkipSign) {
-        $signArgs = (@("sign", "/fd", "sha256") + ($(if ($TimestampUrl) { @("/tr", $TimestampUrl, "/td", "sha256") } else { @() })) + $certArgs) -join " "
+        $signArgs = (@("sign", "/fd", "sha256") + ($(if ($script:resolvedTimestampUrl) { @("/tr", $script:resolvedTimestampUrl, "/td", "sha256") } else { @() })) + $certArgs) -join " "
     }
 
     Write-Host "[4/6] 生成 WebView2 引导器（裸 Win10 自动安装运行时）" -ForegroundColor Cyan
@@ -281,8 +316,7 @@ try {
     if (-not (Test-Path $installerExe)) { throw "安装包未生成：$installerExe" }
     if (-not $SkipSign -and $certNeedsSecret) {
         Write-Host "[5/6] 签名安装包（口令不进入 makensis 参数）" -ForegroundColor Cyan
-        & $signToolPath sign /fd sha256 /tr $TimestampUrl /td sha256 @certArgs $installerExe
-        if ($LASTEXITCODE -ne 0) { throw "安装包签名失败（退出码 $LASTEXITCODE）" }
+        Invoke-SignToolSign -SignToolPath $signToolPath -CertArgs $certArgs -Target $installerExe
     }
 
     # ---- 收尾：校验签名 + 打印产物清单 ----

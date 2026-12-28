@@ -211,7 +211,8 @@ function Build-AndReplace {
     $version = (Get-Item $target).VersionInfo.ProductVersion
     if (-not $version) {
         try {
-            $wailsJson = Get-Content (Join-Path $root "wails.json") -Raw | ConvertFrom-Json
+            # -Encoding UTF8：PowerShell 5.1 默认按 ANSI 解码无 BOM 文件，中文 comments 字段会撑坏 JSON 解析
+            $wailsJson = Get-Content (Join-Path $root "wails.json") -Raw -Encoding UTF8 | ConvertFrom-Json
             $version = [string]$wailsJson.info.productVersion
         } catch { }
     }
