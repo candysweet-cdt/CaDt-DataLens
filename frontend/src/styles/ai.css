@@ -1929,15 +1929,13 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 .ai-msg.actions-visible .ai-msg-actions { opacity: 1; }
 /* 单聊保留页脚时间与操作，工作入口随当前消息区切换。 */
 #ai-panel:not(.ai-group-mode):has(> #ai-messages.ai-chat-mode) :is(#ai-git, #ai-new-session),
+#ai-panel:not(.ai-group-mode):has(> #ai-messages.ai-chat-tools-off) :is(#ai-chip-agents, #ai-chip-terms),
 #ai-panel:not(.ai-group-mode):has(> #ai-messages.ai-chat-mode) :is(#ai-chip-agents, #ai-chip-terms):has(.ai-chip-count.hidden) .ai-chip-label,
 #ai-messages.ai-chat-mode > .ai-msg.assistant > .ai-msg-meta {
     display: none;
 }
 #ai-panel:not(.ai-group-mode):has(> #ai-messages.ai-chat-mode) :is(.ai-messages, .ai-bottom-stack) {
     --ai-fullscreen-width: 800px;
-}
-#ai-panel:not(.ai-group-mode):has(> #ai-messages.ai-chat-mode) .ai-composer {
-    border-radius: calc(var(--r-xl) + var(--r-sm));
 }
 .ai-chat-mode .ai-msg.user .ai-user-bubble {
     border-radius: calc(var(--r-xl) + var(--r-sm));
@@ -7158,6 +7156,75 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 .ai-pill { flex: 0 1 auto; min-width: 40px; }
 #ai-model-chip.ai-model-pill { flex: 0 1 auto; min-width: 30px; }
 .ai-composer { container-type: inline-size; }
+.ai-chat-greeting { display: none; }
+/* 只在普通空聊天居中。未配置、加载失败、接管卡片都保留自己的布局。 */
+#ai-panel:not(.ai-group-mode) > #ai-messages.ai-chat-mode > .ai-empty:has(> .ai-empty-mascot) { display: none; }
+#ai-panel:not(.ai-group-mode):has(> #ai-messages.ai-chat-mode > .ai-empty > .ai-empty-mascot)
+    > .ai-bottom-stack:not(:has(.ai-takeover-active, .is-archived, #ai-scope:not(.hidden))) {
+    top: var(--ai-head-h, 44px);
+    height: fit-content;
+    margin-block: auto;
+
+    & .ai-chat-greeting {
+        display: block;
+        text-align: center;
+        color: var(--text);
+        font-size: clamp(var(--fs-20), 3vw, calc(2 * var(--fs-16)));
+        line-height: 1.35;
+        margin-bottom: min(3vh, 24px);
+    }
+}
+/* 单行聊天框。保留按钮原有 DOM 与事件，附件、队列与提示独占一行。 */
+#ai-panel:not(.ai-group-mode):has(> #ai-messages.ai-chat-mode) .ai-composer:not(.ai-takeover-active) {
+    --ai-composer-focus-line: var(--ai-composer-line);
+    flex-flow: row wrap;
+    align-items: center;
+    min-height: 54px;
+    padding: 8px 10px;
+    gap: 4px;
+    border-radius: calc(var(--r-xl) + var(--r-lg));
+
+    & > :not(.ai-input-wrap, .ai-composer-bottom) { flex: 1 0 100%; min-width: 0; }
+    & .ai-composer-bottom { display: contents; }
+    & #ai-scope-notice { display: none; }
+    & #ai-permission {
+        flex: none;
+        width: var(--ctl-h-lg);
+        height: var(--ctl-h-lg);
+        padding: 0;
+        justify-content: center;
+    }
+    & #ai-permission :is(.ai-permission-label, .ai-chip-chev) { display: none; }
+    & #ai-permission .ai-permission-icon svg { width: 16px; height: 16px; }
+    & #ai-permission[data-scope="read"] { color: var(--muted); }
+    & #ai-permission[data-scope="auto"] { color: var(--accent); }
+    & .ai-plus-btn { width: 34px; height: 34px; font-size: var(--fs-20); color: var(--text); }
+    & .ai-input-wrap { order: 1; flex: 1 1 100px; min-width: 0; }
+    & .ai-input {
+        display: block;
+        min-height: calc(1.5em + 12px);
+        padding-inline: 4px;
+        field-sizing: content;
+    }
+    /* 支持内容自适应的 WebView2 在切会话、拖宽面板时也会自动重排。 */
+    @supports (field-sizing: content) {
+        & .ai-input { height: auto !important; }
+    }
+    & .ai-session-context { flex: 1 0 100%; order: -1; padding-inline: 10px; }
+    & .ai-session-context:not(:has(#ai-hint:not(:empty), #ai-visual-notice:not([hidden]))) { display: none; }
+    & :is(#ai-model-chip, #ai-voice-input, .ai-send-btn) { order: 2; }
+    & #ai-model-chip { max-width: min(34cqi, 230px); }
+    & .ai-send-btn { width: 34px; height: 34px; }
+    & .ai-send-btn svg { width: 18px; height: 18px; }
+    @container (max-width: 420px) {
+        & .ai-input-wrap { order: 0; flex-basis: 100%; padding-inline: 6px; }
+        & :is(.ai-plus-btn, #ai-permission) { order: 1; }
+        & #ai-model-chip { max-width: 48cqi; }
+    }
+    @container (width > 400px) {
+        & .ai-model-ico { display: none; }
+    }
+}
 /* ① 模型单图标 */
 @container (max-width: 400px) {
     .ai-model-name, .ai-model-effort, .ai-model-cap { display: none; }

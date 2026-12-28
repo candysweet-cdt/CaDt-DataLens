@@ -12,6 +12,7 @@
 //   ③ 「本地」暂时只读：当前只有本机执行，远端 / SSH 是后续能力，不给一个点了没反应的按钮。
 
 import {el} from '../../core/dom.ts';
+import {isChatSession, isNoWorkspaceSession} from '../session/ai-session-scope.ts';
 import {isSnapshot} from '../tools/isolation-provider.ts';
 import {iconSvg} from '../../core/icons.ts';
 
@@ -136,7 +137,8 @@ export function createAIScopeRow(deps: AIScopeRowDeps): AIScopeRow {
     }
 
     function render(visible: boolean): void {
-        const session = visible ? deps.currentSession() : null;
+        const current = visible ? deps.currentSession() : null;
+        const session = isChatSession(current) && isNoWorkspaceSession(current) && !current.workTools ? null : current;
         root.classList.toggle('hidden', !session);
         if (!session) {
             // 失效在飞的探测结果，下次显示重新取

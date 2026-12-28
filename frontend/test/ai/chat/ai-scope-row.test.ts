@@ -139,6 +139,17 @@ test('沙盒会话：工作区位置显示「不设工作区」，不探分支�
     assert.deepEqual(t.events, [['ws', '']]);
 });
 
+test('默认聊天隐藏环境栏，开启工作工具、绑定目录或切回工作会话后恢复', () => {
+    const t = setup();
+    const chat = {id:'chat', mode:'chat', noWorkspace:true};
+    for (const session of [chat, {...chat, workTools:true}, {...chat, noWorkspace:false, workspace:'D:/work'},
+        {...chat, mode:'work'}, chat]) {
+        t.setSession(session);
+        t.mod.render(true);
+        assert.equal(t.dom.root.classList.contains('hidden'), session === chat);
+    }
+});
+
 test('Git 不可用：只隐藏分支段，工作区仍是有效信息', async () => {
     const t = setup({gitStatusFor: async () => ({available: false, reason: '不在 git 仓库内'})});
     t.mod.render(true);

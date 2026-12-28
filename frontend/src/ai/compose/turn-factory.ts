@@ -30,7 +30,7 @@ import {stickBottomOn} from '../chat/ai-scroll-runtime.ts';
 import {getComposerSwitchChecked, setComposerSwitchChecked, computeRawValuesForText} from '../chat/ai-privacy-queue.ts';
 import {createAIPrivacyBanner} from '../chat/ai-privacy-banner.ts';
 import {normalizeAccountPrivacy} from '../../core/ai-settings/privacy-policy.ts';
-import {canSendMessage} from '../session/ai-session-scope.ts';
+import {canSendMessage, isChatSession} from '../session/ai-session-scope.ts';
 import type {createAITurnRuntime} from '../turn/ai-turn-runtime.ts';
 import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from '../chat/ai-layout-motion.ts';
 import {shouldRebuildBeforeToolCard} from '../chat/ai-transcript-incremental.ts';
@@ -547,7 +547,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                 ? '正在压缩上下文：消息将排队'
                 : busy
                     ? '输入消息：Enter 排队 · Ctrl+Enter 插话 · Ctrl+Shift+Enter 抢占'
-                    : '发消息或粘贴图片；/ 调用指令，@ 提及文件';
+                    : idlePlaceholder(viewing);
         }
         updateSendState();
         updateComposerTakeover();
@@ -578,6 +578,10 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
 
     // 归档会话只读态：横幅 + composer 置灰 + 输入框只读，由 updateSendState 统一驱动
     // （切会话 / 归档 / 取消归档都会走它）。横幅自带「取消归档」出口，不必去会话菜单翻。
+    function idlePlaceholder(session: unknown) {
+        return isChatSession(session) ? '随便问点什么' : '发消息或粘贴图片；/ 调用指令，@ 提及文件';
+    }
+
     function syncArchivedBanner(archived: any): void {
         const on = !!archived;
         if (el.archivedBanner) el.archivedBanner.classList.toggle('hidden', !on);
@@ -586,7 +590,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             el.input.readOnly = on;
             el.input.placeholder = on
                 ? '此会话已归档，不能发送消息'
-                : '发消息或粘贴图片；/ 调用指令，@ 提及文件';
+                : idlePlaceholder(currentSession());
         }
     }
 

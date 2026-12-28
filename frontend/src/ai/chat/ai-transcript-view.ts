@@ -218,8 +218,11 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         const session = renderSessionOf();
         // 样式跟随实际渲染的会话，不依赖侧栏当前显示的列表。
         if (forPanel) {
-            if (isChatSession(session)) host.classList.add('ai-chat-mode');
+            const chat = isChatSession(session);
+            if (chat) host.classList.add('ai-chat-mode');
             else host.classList.remove('ai-chat-mode');
+            if (chat && !session?.workTools) host.classList.add('ai-chat-tools-off');
+            else host.classList.remove('ai-chat-tools-off');
         }
         // 会话是否真的换了（相对上次画进面板的）。keepScroll 只对「同一会话的重绘」有意义：程序化改指路径（工作区对齐 /
         // 磁盘重读兜底 / 后台会话事件的兜底重绘）传 keepScroll=true 时若会话已变，旧会话的 scrollTop 会被原样写到新会话的 DOM 上

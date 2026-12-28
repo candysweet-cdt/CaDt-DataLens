@@ -1,6 +1,6 @@
 // 输入栏、展开编辑器和已发送消息的附件使用同一个只读预览入口。
 import {aiTextOf} from '../core/ai-constants.ts';
-import {isChatSession} from '../session/ai-session-scope.ts';
+import {isChatSession, isNoWorkspaceSession} from '../session/ai-session-scope.ts';
 import type {AIComposerDeps, createAIComposer} from './ai-composer.ts';
 
 export function createAttachmentPreview({openVirtualDoc, readTextFile, flash}: Pick<AIComposerDeps,
@@ -46,6 +46,10 @@ export function createAttachmentPreview({openVirtualDoc, readTextFile, flash}: P
 }
 
 type Actions = {
+    chatControls?: {
+        workspace: (anchor: HTMLElement) => void;
+        canRebind: (session: any) => boolean;
+    };
     canExpand: () => boolean;
     createTimer: (target:any) => unknown;
     createReminder: (target:any) => unknown;
@@ -70,6 +74,8 @@ export function createAttachmentMenu(el: AIComposerDeps['el'],
         const chat = isChatSession(target);
         const valid = () => !!target && target === currentSession();
         if (!el.attachBtn || !showContextMenu) return;
+        const anchor = el.attachBtn;
+        const controls = chat && !target?.sideOf && actions.chatControls;
         showContextMenu([
             {label: '附加…', icon: 'file', submenu: [
                 {label: '当前文件', icon: 'doc', action: () => valid() && attachCurrentFile()},
@@ -83,8 +89,13 @@ export function createAttachmentMenu(el: AIComposerDeps['el'],
             {label: '计时器…', icon: 'clock', action: () => valid() && createTimer(target)},
             {label: '任务提醒…', icon: 'bell', action: () => valid() && createReminder(target)},
             {sep: true},
-            // 协作：投递 / 支线都在这里——不进输入框、不改当前会话，先选人再写内容
-            ...(chat ? [] : [
+            // 主聊天收纳环境入口，工作会话保留投递和支线入口。
+            ...(controls ? [
+                {label: isNoWorkspaceSession(target) ? '会话沙盒' : '工作区 · ' + (target?.workspace || '未选择'),
+                    icon: 'folder', disabled: !controls.canRebind(target),
+                    action: () => valid() && controls.canRebind(target) && controls.workspace(anchor)},
+                {sep: true},
+            ] : chat ? [] : [
                 {label: '投递到会话…', icon: 'forward', action: () => valid() && openDeliverComposer(target)},
                 {label: '新建侧边会话', icon: 'bookmark', action: () => valid() && openSideChat(target)},
                 {sep: true},

@@ -4,8 +4,35 @@ import assert from 'node:assert/strict';
 import {createAIInputStack} from '../../../src/ai/chat/ai-input-stack.ts';
 import {createAIInputBindings} from '../../../src/ai/chat/ai-input-bindings.ts';
 import {createPendingInput} from '../../../src/ai/chat/ai-input-takeover.ts';
-import {createAttachmentPreview} from '../../../src/ai/chat/ai-input-attachments.ts';
+import {createAttachmentMenu, createAttachmentPreview} from '../../../src/ai/chat/ai-input-attachments.ts';
 import {createAIComposerExpandDomain} from '../../../src/ai/compose/composer-expand-factory.ts';
+
+test('聊天 + 菜单保留工作区入口，不重复权限按钮，切会话后旧菜单失效', () => {
+    const anchor = {} as HTMLElement;
+    let session: any = {id:'chat', mode:'chat', scope:'full', noWorkspace:true};
+    let items: any[] = [];
+    const opened: unknown[] = [];
+    const show = createAttachmentMenu({attachBtn:anchor} as any, list => { items = list; }, {} as any, {
+        canExpand: () => false,
+        chatControls: {
+            workspace: (button: HTMLElement) => opened.push(button),
+            canRebind: () => !session.started,
+        },
+    } as any, () => session);
+    const find = (label: string) => items.find(item => item?.label === label);
+    show();
+    assert.ok(!find('完全权限'));
+    find('会话沙盒').action();
+    session.started = true;
+    show();
+    assert.equal(find('会话沙盒').disabled, true);
+    session = {id:'work', mode:'work', scope:'full', noWorkspace:true};
+    find('会话沙盒').action();
+    assert.deepEqual(opened, [anchor]);
+    show();
+    assert.ok(find('投递到会话…'));
+    assert.ok(!find('完全权限') && !find('会话沙盒'));
+});
 
 test('待答跟随宿主，A/B/A 切换、旧会话重载和已答不会误拿另一张卡', () => {
     const sessions: any = {A: {id: 'A'}, B: {id: 'B'}};

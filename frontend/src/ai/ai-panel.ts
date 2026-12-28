@@ -927,6 +927,9 @@ export function createAIPanel(options: AIPanelOptions) {
     const sessionNewData = createAISessionNewData({
         config: () => config,
         sessionModelRef: () => sessionModelRef(),
+        // 活动 id 真在列表里才允许继承：删除当前会话后的兜底新建时刻 activeId 指向已删条目，
+        // currentSession() 会退化成「列表第一条」（os.ReadDir 字母序的旧会话），继承它会跳到无关模型。
+        activeSessionBound: () => sessionList().some((s: any) => s.id === activeSessionId()),
         workspace: () => windowWorkspacePath(),
         multiWorkspace: () => isMultiWorkspace(),
         desktopInstalled: () => desktopMod.installedCount(),
@@ -5320,7 +5323,7 @@ export function createAIPanel(options: AIPanelOptions) {
             openDeliverComposer: session => openDeliverComposer({session}), openSideChat: (session,question) => openSideChat({session,question}),
             requestCompact: () => turnDomain.requestCompactSmart(), runInitAgentsMd: session => initAgentsMd.run({session,root:sessionScopeRoot(session),valid:()=>sessionById(session.id)===session && !sideDrafts.has(session.id) && !isSessionBusy(session.id) && !session.archivedAt}),
             showPromptDialog: target => showPromptDialog(target,()=>sessionById(target.id)===target, target.sideOf ? composerDrafts.readItems(target.id) : undefined), showMemoryDialog: () => showMemoryDialog(),
-            showSkillsDialog: () => showSkillsDialog(),
+            showSkillsDialog, chatControls: {workspace: showWorkspacePickerForScope, canRebind: s => sessionVirgin.isVirgin(s) && !isSessionBusy(s.id)},
         },
         expand: {
             openComposerExpandTab: spec => openComposerExpandTabOutlet ? openComposerExpandTabOutlet(spec) : null,

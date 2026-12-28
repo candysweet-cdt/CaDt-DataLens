@@ -77,6 +77,20 @@ function makeEnv(over: any = {}): any {
     return {view, nodes, session, iconCalls};
 }
 
+test('聊天权限图标提示跟随当前档位，切回工作模式时清除', () => {
+    const {view, nodes, session} = makeEnv({session: {id:'chat', mode:'chat', scope:'full'}});
+    view.refresh();
+    assert.match(nodes.permission.dataset.tip, /^完全权限 .*不再询问/);
+    session.scope = 'read';
+    view.refresh();
+    assert.equal(nodes.permission.dataset.scope, 'read');
+    assert.match(nodes.permission.dataset.tip, /^只读访问 .*只能查看/);
+    session.mode = 'work';
+    view.refresh();
+    assert.equal(nodes.permission.dataset.tip, undefined);
+    assert.equal(nodes.permission.dataset.scope, undefined);
+});
+
 test('权限胶囊：四档 → 图标/文案/下拉箭头三件套 + aria 与类名', () => {
     const {view, nodes} = makeEnv({session: {id: 's1', scope: 'full', planMode: false}});
     view.refresh();

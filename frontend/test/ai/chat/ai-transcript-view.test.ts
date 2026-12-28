@@ -161,6 +161,19 @@ function makeEnv(options: any = {}) {
     return {calls, view: createAITranscriptView(deps), panelHost, session, options, forgetsOf: () => forgets};
 }
 
+test('聊天顶部入口跟随工作工具开关，增量刷新及切回工作会话都同步', () => {
+    const {view, panelHost, session} = makeEnv({incremental:true});
+    const classes = new Set<string>();
+    panelHost.classList = {add: (name:string) => classes.add(name), remove: (name:string) => classes.delete(name)};
+    for (const [mode, workTools, hidden] of [
+        ['chat', false, true], ['chat', true, false], ['chat', false, true], ['work', false, false],
+    ] as const) {
+        Object.assign(session, {mode, workTools});
+        view.renderMessages();
+        assert.equal(classes.has('ai-chat-tools-off'), hidden);
+    }
+});
+
 test('长会话只推迟主面板旧轮的代码着色；切换后释放观察器，支线和末轮照常同步', () => {
     const original = globalThis.IntersectionObserver;
     const flags: boolean[] = [];

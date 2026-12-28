@@ -11,7 +11,8 @@
 // `nodes()` 现取（不拍快照），所以整套渲染能在 node 里用假节点跑。
 import {aiScopeOf} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {scopeIcon, scopeLabel} from '../panel/pure-misc.ts';
+import {scopeDescription, scopeIcon, scopeLabel} from '../panel/pure-misc.ts';
+import {isChatSession} from './ai-session-scope.ts';
 import type {SessionLike} from '../core/ai-contract-types.ts';
 import {visualDisabled} from './ai-session-visual-mode.ts';
 
@@ -132,6 +133,13 @@ export function createAISessionPermissionView(deps: AISessionPermissionViewDeps)
             chev.innerHTML = iconSvg('chevron-down', 12);
             nodes.permission.replaceChildren(icon, label, chev);
             nodes.permission.setAttribute('aria-label', '权限：' + scopeLabel(scope));
+            if (isChatSession(session)) {
+                nodes.permission.dataset.tip = scopeLabel(scope) + ' · ' + scopeDescription(scope);
+                nodes.permission.dataset.scope = scope;
+            } else {
+                delete nodes.permission.dataset.tip;
+                delete nodes.permission.dataset.scope;
+            }
             nodes.permission.classList.toggle('active', scope === 'auto' || scope === 'full');
             // 完全权限是高危档：胶囊用警告红（而非 accent 蓝），与权限菜单里的 danger 项一致
             nodes.permission.classList.toggle('danger', scope === 'full');
