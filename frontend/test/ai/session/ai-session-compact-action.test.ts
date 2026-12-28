@@ -315,3 +315,35 @@ test('相同重点保留意图实例，改重点递增版本', () => {
     assert.equal(session.pendingCompact.intentId,first.intentId);
     assert.equal(session.pendingCompact.version,first.version + 1);
 });
+
+test('登记、同重点合并、AI 不覆盖手动、变更、取消和拒绝回执可关联', () => {
+    const s = makeSession({scope:'edit'});
+    const api = createAISessionInsight(makeDeps().deps);
+    const a = api.queueCompact(s,{instruction:'用户重点'});
+    const same = api.queueCompact(s,{instruction:''});
+    const ai = api.queueCompact(s,{trigger:'ai',instruction:'其他'});
+    assert.equal(a.status,'registered');
+    assert.equal(ai.status,'merged');
+    assert.equal(same.version,a.version);
+    assert.equal(s.pendingCompact.instruction,'用户重点');
+    assert.deepEqual(s.pendingCompact.causes,['manual','ai']);
+    const updated = api.queueCompact(s,{instruction:'新重点'});
+    assert.equal(updated.version,a.version+1);
+    const cancel = api.cancelQueuedCompact(s);
+    assert.equal(cancel.status,'cancelled');
+    for (const receipt of [same,ai,updated,cancel]) {
+        assert.equal(receipt.sessionId,s.id);
+        assert.equal(receipt.intentId,a.intentId);
+        assert.ok(receipt.reason);
+    }
+    s.scope = 'read';
+    assert.equal(api.queueCompact(s,{}).status,'rejected');
+});
+
+test('审批等待期间降权禁止登记和执行',async()=>{
+    const s = makeSession({scope:'edit'});
+    const {text,calls} = await run(s,{}, {requestActionApproval:async()=>{s.scope='read';return {approved:true};}});
+    assert.match(text,/权限/);
+    assert.equal(s.pendingCompact,null);
+    assert.equal(calls.compact.length,0);
+});

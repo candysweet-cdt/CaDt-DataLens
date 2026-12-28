@@ -82,7 +82,9 @@ test('写权忙不触发付费，95% 配置在硬线前检查', () => {
     assert.equal(policy.maybeAutoCompact(), false);
     state.busy = false;
     state.config.autoCompactThreshold = .95;
-    state.used = 880;
+    state.used = 949;
+    assert.equal(policy.maybeAutoCompact(), false);
+    state.used = 950;
     assert.equal(policy.maybeAutoCompact(), true);
     assert.equal(starts.length, 1);
 });

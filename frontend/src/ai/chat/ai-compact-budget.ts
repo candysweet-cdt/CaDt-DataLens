@@ -1,4 +1,4 @@
-// 主会话请求与压缩共用的预算。只有模型显式声明共享窗口时才扣除输出。
+// 主会话请求与压缩共用的预算。共享窗口的输出预留只影响提前压缩，不降低发送上限。
 // 辅助请求按会话滚动限额，手动操作不消耗自动额度。
 import {compactThresholdOf} from './ai-compact.ts';
 import {resolveSessionModelRef, outputReserveOf} from '../session/ai-session-model-ref.ts';
@@ -8,8 +8,12 @@ export function compactLimitsFor(session: any, config: any, window: number, outp
     const total = Number(entry?.sharedContextWindow);
     const guard = Math.ceil(window * .02);
     const reserve = Math.max(0, Number(output) || outputReserveOf(session, config));
-    const hard = Math.min(Math.ceil(.9 * window), total > 0 ? total - reserve - guard + 1 : Infinity);
-    const soft = Math.min(Math.ceil(compactThresholdOf(config) * window), hard - guard);
+    const hard = Math.floor(window) + 1; // 首个不可发送的整数 token 数
+    // 用占比复核整数边界，与提醒条一致，避免 0.55 * 100000 向上取整成 55001。
+    const ratio = compactThresholdOf(config);
+    const floor = Math.floor(ratio * window);
+    const threshold = window > 0 && floor / window < ratio ? floor + 1 : floor;
+    const soft = Math.min(threshold, total > 0 ? Math.max(1, total - reserve - guard) : Infinity);
     return {hard, soft, target: Math.min(Math.floor(.6 * window), soft - Math.ceil(.1 * window))};
 }
 

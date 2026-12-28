@@ -9,6 +9,7 @@ import {createAIContextEstimate} from './ai-context-estimate.ts';
 type BuildAnchor = {index: number; usage: unknown} | null;
 type BudgetSession = {id: string; planMode?: boolean};
 type BudgetDeps = {
+    modelOf?: (session: unknown) => string | undefined;
     getSettings: () => {aiContextSlim?: boolean};
     contextWindowOf: (session: unknown) => number;
     tools: (session: BudgetSession | null) => unknown;
@@ -36,6 +37,7 @@ export function createAIContextBudget(deps: BudgetDeps) {
         set: (value: BuildAnchor) => { lastBuildAnchor = value; },
     };
     const {buildApiMessages} = createAIContextEstimate({
+        modelOf: deps.modelOf,
         getSettings: deps.getSettings,
         contextWindowOf: deps.contextWindowOf,
         setAnchor: anchor.set,

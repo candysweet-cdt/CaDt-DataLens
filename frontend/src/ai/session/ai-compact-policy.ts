@@ -40,7 +40,7 @@ export function createAICompactPolicy(deps: PolicyDeps) {
             !sessions.awaitingUser(target);
     }
 
-    // 门禁拦截、轮末和换模型走同一预算。传入显式会话，不把当前编辑框的未发送附件计入。
+    // 门禁拦截和换模型走同一预算。传入显式会话，不把当前编辑框的未发送附件计入。
     function maybeAutoCompact(session?: Session | null) {
         const target = session || sessions.current();
         const config = deps.getConfig();

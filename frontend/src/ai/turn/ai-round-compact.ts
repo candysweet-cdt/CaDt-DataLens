@@ -9,17 +9,24 @@ export function projectCompactHistory(session: any, stream: any) {
     return pinned.length ? {...session, messages: [...pinned, ...session.messages]} : session;
 }
 
-function latestGroup(list: any[]) {
+export function hasCompleteToolPairs(messages: any[]) {
+    return latestGroup(messages, true) >= 0;
+}
+
+function latestGroup(list: any[], wire = false) {
     let last = list.length;
     const open = new Set<string>();
     for (const [index, message] of list.entries()) {
-        if (message.status === 'streaming' || message.status === 'running' || message.agent?.state === 'running' || message.interrupted) return -1;
+        if (!message || (open.size && message.role !== 'tool')) return -1;
+        if (!wire && (message.status === 'streaming' || message.status === 'running' ||
+            message.agent?.state === 'running' || message.interrupted)) return -1;
         const calls = message.toolCalls || message.tool_calls || [];
+        if (!Array.isArray(calls)) return -1;
         if (calls.length) {
-            if (open.size) return -1;
+            if (message.role !== 'assistant' || open.size) return -1;
             last = index;
             for (const call of calls) {
-                if (!call.id || open.has(call.id)) return -1;
+                if (!call?.id || open.has(call.id)) return -1;
                 open.add(call.id);
             }
         }
@@ -45,6 +52,7 @@ export function shrinkOverflowHistory(session: any) {
 }
 
 type Request = {
+    measured?: number;
     stream: any; session: any; config: any; window: number; before: number; force: boolean;
     owns: () => boolean;
     start: (options: any) => boolean;
@@ -55,9 +63,12 @@ type Request = {
 export function prepareRoundCompact(req: Request) {
     const {session, stream, before, window, force, config} = req;
     const pending = session.pendingCompact;
+    const pins = stream.compactPinned || [];
+    const stamp = JSON.stringify(pins);
     if (pending?.needsConfirmation) return false;
     const limits = stream.compactLimits || compactLimitsFor(session, config, window, stream.profileCfg?.maxTokens);
-    if (!force && !pending && (!config.autoCompact || !window || before < limits.soft)) return false;
+    // 上一请求实测可触发压缩，净收益仍用压前、压后两次本地完整估算，避免把估算偏差当作释放量。
+    if (!force && !pending && (!config.autoCompact || !window || (req.measured || before) < limits.soft)) return false;
     const assistant = stream.assistant;
     if (session.messages.at(-1) !== assistant || assistant.status !== 'streaming' || assistant.content || assistant.thinking) return false;
     const list = session.messages.slice(0, -1);
@@ -69,12 +80,14 @@ export function prepareRoundCompact(req: Request) {
     while (origin >= 0 && !isRealUserTurn(list[origin])) origin--;
     let pinned = stream.compactPinned || [];
     let settled = false;
-    const valid = () => session.workspace === workspace && session.planMode === plan && session.scope === scope && req.owns() && !stream.stopped && stream.assistant === assistant &&
+    const valid = () => JSON.stringify(stream.compactPinned || []) === stamp && session.workspace === workspace && session.planMode === plan && session.scope === scope && req.owns() && !stream.stopped && stream.assistant === assistant &&
         session.messages.at(-1) === assistant && session.pendingCompact === pending && !session.archivedAt &&
         (!pending || session.scope !== 'read');
     const boundary = {
         stream, valid, before, after: 0,
         accept(cut: number) {
+            // 首次发送必须完整保留本轮用户消息和附件。
+            if (stream.roundNo === 1 && origin >= 0 && cut > origin) return false;
             if (cut > last || !valid()) return false;
             const extra = list.slice(Math.max(0, origin), cut).filter((m: any) => isRealUserTurn(m) || m.steer);
             if (extra.some((m: any) => m.images?.length || m.videos?.length)) return false;

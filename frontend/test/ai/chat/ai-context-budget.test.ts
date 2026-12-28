@@ -15,6 +15,7 @@ function make(slim = true) {
     const times = new Map<string, number>();
     const cache = new Map<string, string>();
     const budget = createAIContextBudget({
+        modelOf: () => 'current',
         getSettings: () => ({aiContextSlim: slim}),
         contextWindowOf: () => 128000,
         tools: session => [{name: session?.planMode ? 'plan' : 'read'}],
@@ -158,6 +159,16 @@ test('buildApiMessages：compact 后摘要之外回注任务清单（未压缩 /
     const done = budget.buildApiMessages({id: 'A', summary: {text: '摘要'}, todos: [{content: '实现', status: 'completed'}],
         messages: [{role: 'user', content: '继续'}]}, null, 'system');
     assert.equal(done.some((m: any) => String(m.content).includes('<task_todos_reference>')), false);
+});
+
+test('换模型后不沿用旧模型的实测值，也不复活更早的同名模型锚点', () => {
+    const {budget} = make();
+    const messages = ['current','other','current'].map((model, i) =>
+        ({role:'assistant', model, content:'answer', usage:{totalTokens:1000+i}}));
+    budget.buildApiMessages({id:'A',messages},2,'system');
+    assert.equal(budget.anchor.get(),null);
+    budget.buildApiMessages({id:'A',messages},3,'system');
+    assert.equal(budget.anchor.get()?.usage,messages[2].usage);
 });
 
 test('预算：用真实组装器的实测锚点和增量，忽略压缩前 usage，诊断可还原原锚点', () => {

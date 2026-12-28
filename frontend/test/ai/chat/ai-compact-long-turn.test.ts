@@ -4,10 +4,10 @@ import test from 'node:test';
 import {aiEstimateTokens} from '../../../src/ai/core/ai-constants.ts';
 import {compactRetainBudget} from '../../../src/ai/chat/ai-compact.ts';
 import {
-    archiveText, finishCheckpoint, invalidSummary, prepareCheckpoint, releasesContext, summaryBlock,
+    archiveText, finishCheckpoint, invalidSummary, prepareCheckpoint, raisedSummaryMaxTokens, releasesContext, summaryBlock, SUMMARY_TRUNCATED,
 } from '../../../src/ai/chat/ai-compact-checkpoint.ts';
 import {
-    planCompactCutoff, planCompactTranscript, type CompactMessage, type CompactSource,
+    compactSummaryBudgetTokens, planCompactCutoff, planCompactTranscript, type CompactMessage, type CompactSource,
 } from '../../../src/ai/chat/ai-compact-plan.ts';
 import {estimateMessageTokens} from '../../../src/ai/chat/ai-token-estimate.ts';
 import {isRealUserTurn} from '../../../src/ai/chat/ai-context-slim.ts';
@@ -266,4 +266,74 @@ test('空占位不改变切点且允许最后一组超过软预算', () => {
     const pending = {...assistant(''), status:'streaming'};
     assert.equal(before.cutoff, 7);
     assert.deepEqual(planCompactCutoff([...messages, pending], 4480, estimateMessageTokens), before);
+});
+
+import {compactSnapshot} from '../../../src/ai/chat/ai-compact-plan.ts';
+import {turnStartAt, lastUserIndex} from '../../../src/ai/session/ai-session-store.ts';
+
+test('同回合连续归档三次，原问题定位和失败凭据跨代可用，不能误重发', () => {
+    const session: any = {messages: [{...user('目标-17，禁止发布'), _mid:'goal', turnStartedAt:42}]};
+    for (let k = 0; k < 3; k++) {
+        for (let i = 0; i < 4; i++) {
+            const id = String(i);
+            session.messages.push(call(id), {...result(id, 'x'.repeat(25000)), status: !k && !i ? 'error' : 'done',
+                name: !k && !i ? 'run_command' : 'read_file'});
+        }
+        const p = prepareCheckpoint(session, 4480, 32000, 4000, 'system','').ready!;
+        assert.ok(p);
+        assert.equal(p.plan.kind, 'tool-group');
+        session.summary = finishCheckpoint(p, clean, {});
+        session.messages.splice(0, p.plan.cutoff);
+        assert.equal(turnStartAt(session, 0), 42);
+        assert.equal(lastUserIndex(session), -1);
+        assert.deepEqual(session.summary.turnOrigin, {mid:'goal', startedAt:42});
+        assert.match(summaryBlock(session.summary,32000), /工具报错/);
+        assert.equal(session.messages.at(-1).toolCallId, '3');
+    }
+});
+
+test('等长媒体替换、待办变动会作废快照，独立尾部追加仍有效', () => {
+    const s = {messages:[{role:'user',images:['aa'],videos:['xx']}], todos:[{done:false}]};
+    const valid = compactSnapshot(s,1);
+    s.messages.push({...s.messages[0]});
+    assert.ok(valid(s));
+    s.messages[0].images[0] = 'bb';
+    assert.ok(!valid(s));
+    s.messages[0].images[0] = 'aa';
+    s.messages[0].videos[0] = 'yy';
+    assert.ok(!valid(s));
+    s.messages[0].videos[0] = 'xx';
+    s.todos[0].done = true;
+    assert.ok(!valid(s));
+});
+
+test('摘要输出预算对齐 deepseek-harness：默认 64K 上限，按窗口给输入估算留四分之一余量', () => {
+    assert.equal(compactSummaryBudgetTokens(65536, 128_000, 6_000), 65_536, '余量充足时到默认封顶');
+    assert.equal(compactSummaryBudgetTokens(65_536, 0, 999_999), 65_536, '窗口未知直接用硬上限');
+    assert.equal(compactSummaryBudgetTokens(65_536, 20_000, 5_000), 11_250, '小窗口按 room 的四分之一留余量');
+    assert.equal(compactSummaryBudgetTokens(65_536, 1_000, 1_200), 0, '输入占满窗口返回 0，由调用方收缩转录');
+    assert.equal(compactSummaryBudgetTokens(4_096, 128_000, 6_000), 4_096, '配置/模型输出窗口只会往下压');
+});
+
+test('prepareCheckpoint 按新预算给足输出，且不超过模型输出窗口', () => {
+    const source = fixture();
+    const big = prepareCheckpoint(source, 80, 128_000, 0, 'Synthetic compact prompt', '').ready;
+    assert.ok(big);
+    assert.equal(big.maxTokens, 65_536, '大窗口不再是输入估算的零头');
+    const small = prepareCheckpoint(source, 80, 128_000, 8_000, 'Synthetic compact prompt', '').ready;
+    assert.ok(small);
+    assert.equal(small.maxTokens, 8_000, '模型输出窗口 8K 时压到 8K');
+});
+
+test('摘要被 length 截断单独报文案，并给出放大后的重试上限（仍受上限约束）', () => {
+    const source = fixture();
+    const p = prepareCheckpoint(source, 80, 20_000, 0, 'Synthetic compact prompt', '').ready!;
+    assert.ok(p.maxTokens > 0 && p.maxTokens < 65_536, '先构造一个被窗口余量压低的预算：' + p.maxTokens);
+    assert.equal(invalidSummary(clean, {finishReason: 'length', naturalEnd: false}, p), SUMMARY_TRUNCATED);
+    assert.notEqual(SUMMARY_TRUNCATED, '摘要被中断或含工具调用');
+    assert.match(invalidSummary(clean, {finishReason: 'tool_calls', naturalEnd: false}, p), /工具调用|中断/);
+    const raised = raisedSummaryMaxTokens(p, '\n请重新完整生成摘要：' + SUMMARY_TRUNCATED);
+    assert.ok(raised > p.maxTokens, 'length 重试要放大预算：' + p.maxTokens + ' -> ' + raised);
+    assert.ok(raised <= p.maxTokensCap, '放大不超过配置/模型输出上限');
+    assert.ok(raised <= 65_536, '放大不超过默认封顶');
 });

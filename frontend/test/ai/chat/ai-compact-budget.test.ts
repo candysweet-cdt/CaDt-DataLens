@@ -6,13 +6,36 @@ import {compactLimitsFor, createCompactQuota} from '../../../src/ai/chat/ai-comp
 import {normalizeModelEntry} from '../../../src/ai/core/ai-config-model.ts';
 import {prepareCheckpoint, finishCheckpoint, summaryBlock} from '../../../src/ai/chat/ai-compact-checkpoint.ts';
 import {aiEstimateTokens} from '../../../src/ai/core/ai-constants.ts';
+import {sideReferenceText} from '../../../src/ai/session/side-work.ts';
 
-test('显式共享总窗按实际输出留量，未知能力不猜测', () => {
+test('侧聊首次压缩纳入来源，后续只压摘要和本侧历史，失败不丢来源', () => {
+    const session:any={sideOf:'p',sideSource:{version:2,parentId:'p',parts:[{role:'tool',content:'原始工具结果'.repeat(600)}]},
+        messages:[{role:'user',content:'当前问题'}]};
+    const prepare=()=>prepareCheckpoint(session,1000,32000,1024,'system','').ready!;
+    const first=prepare();
+    assert.equal(first.plan.cutoff,0);
+    assert.match(first.messages[1].content,/原始工具结果/);
+    assert.match(sideReferenceText(session),/原始工具结果/);
+    assert.ok(sideReferenceText({...session,summary:finishCheckpoint(first,'无效',{},true)}));
+    session.summary=finishCheckpoint(first,'已提炼背景',{});
+    assert.equal(sideReferenceText(session),'');
+    assert.equal(prepare(),null);
+    session.messages.push({role:'assistant',content:'本侧答复'.repeat(2000)},{role:'user',content:'继续'.repeat(1500)});
+    const second=prepare();
+    assert.match(second.messages[1].content,/已提炼背景/);
+    assert.doesNotMatch(second.messages[1].content,/原始工具结果/);
+    session.summary=finishCheckpoint(second,'二次摘要',{});
+    assert.equal(sideReferenceText(session),'');
+    assert.match(session.sideSource.parts[0].content,/原始工具结果/);
+    assert.equal(first.valid(session),false);
+});
+
+test('共享总窗仅提前压缩，发送允许用满窗口', () => {
     const entry = normalizeModelEntry({id:'m',model:'test',contextWindow:128000,sharedContextWindow:128000,outputWindow:32000});
     const config = {profiles:[{id:'a',models:[entry]}],activeProfileId:'a',activeModelId:'m'};
-    assert.equal(compactLimitsFor({},config,128000).hard, 93441);
-    assert.equal(compactLimitsFor({},config,128000,8192).hard,115200);
-    assert.equal(compactLimitsFor({}, {},128000,32000).hard,115200);
+    assert.equal(compactLimitsFor({},config,128000).soft, 93440);
+    assert.equal(compactLimitsFor({},config,128000,8192).hard,128001);
+    assert.equal(compactLimitsFor({}, {},128000,32000).hard,128001);
 });
 
 test('滚动限额在不同作业间共享，纠偏一次，会话隔离', () => {
@@ -48,4 +71,46 @@ test('并行调用按实例提取状态，回执不携带命令或输出，截�
     const block = summaryBlock(summary,10000);
     assert.match(block,/运行测试/);
     assert.ok(aiEstimateTokens(block) <= 500);
+});
+
+test('50%、80%、95% 软线按配置生效，关闭自动不改变发送硬线',()=>{
+    assert.equal(compactLimitsFor({}, {autoCompactThreshold:.55}, 100000).soft,55000);
+    assert.equal(compactLimitsFor({}, {autoCompactThreshold:.55}, 100001).soft,55001);
+    for (const [threshold,soft] of [[.5,16000],[.8,25600],[.95,30400]]) {
+        for (const autoCompact of [true,false]) {
+            const limits = compactLimitsFor({},{autoCompact,autoCompactThreshold:threshold},32000);
+            assert.equal(limits.soft,soft);
+            assert.equal(limits.hard,32001);
+        }
+    }
+});
+
+import {createAIContextEstimate} from '../../../src/ai/chat/ai-context-estimate.ts';
+import {projectCompactHistory,hasCompleteToolPairs} from '../../../src/ai/turn/ai-round-compact.ts';
+
+test('最终模型包中旧摘要、原始否决、插话、已写入、失败状态和下一步可同时追溯',()=>{
+    const archive = [
+        {role:'user',content:'GOAL-11 禁止部署 NO-DEPLOY'},
+        {role:'assistant',toolCalls:[{id:'op',name:'write_file',arguments:'{"path":"proof.ts"}'}]},
+        {role:'tool',toolCallId:'op',name:'write_file',status:'done',content:'x'.repeat(30000)},
+        {role:'user',steer:true,content:'STEER-33'},
+        {role:'assistant',toolCalls:[{id:'op',name:'run_command'}]},
+        {role:'tool',toolCallId:'op',name:'run_command',status:'error',content:'y'.repeat(30000)},
+    ];
+    const tail=[{role:'assistant',toolCalls:[{id:'op',name:'read_file',arguments:'{}'}]},
+        {role:'tool',name:'read_file',toolCallId:'op',status:'done',content:'TAIL-77'}];
+    const source={messages:[...archive,...tail],summary:{text:'PRIOR-12'}};
+    const plan=prepareCheckpoint(source,8,32000,4000,'system','').ready!;
+    assert.equal(plan.plan.cutoff,archive.length);
+    const summary=finishCheckpoint(plan,'目标与硬约束\n目标\n已决与否决\n见原文\n已完成事实与证据\n见回执\n未完成与下一步\nNEXT-66\n工作流状态\n暂停',{});
+    const view=projectCompactHistory({summary,messages:tail},{compactPinned:[archive[0],archive[3]]});
+    const noop=()=>{};
+    const builder=createAIContextEstimate({contextWindowOf:()=>32000,getSettings:()=>({}),
+        setAnchor:noop,setSavedTokens:noop,setShrinkPressure:noop,setShrinkRatio:noop});
+    const messages=builder.buildApiMessages(view,view.messages.length,'system');
+    const wire=JSON.stringify(messages);
+    for(const sentinel of ['PRIOR-12','GOAL-11','NO-DEPLOY','STEER-33','工具返回成功','工具报错','NEXT-66','TAIL-77'])
+        assert.equal(wire.split(sentinel).length,2,sentinel);
+    assert.ok(hasCompleteToolPairs(messages));
+    assert.equal(source.messages.length,8);
 });

@@ -222,7 +222,12 @@ test('收尾：正常摘要 → 归档 + 裁剪 + 落盘 + 释放租约', async 
     assert.equal(calls.persisted, 1);
     assert.deepEqual(calls.released, ['s1']);
     assert.equal(compactRun(), null);
-    assert.match(calls.notes.at(-1).text, /已压缩上下文/);
+    const noteText = calls.notes.at(-1).text;
+    assert.equal(noteText, '已压缩上下文。', '完成提示只报一句结论，不给用户看任何数字明细');
+    const trig = calls.archives[0].summary.trigger;
+    assert.equal(trig.archived, calls.archives[0].cutoff, '归档条数进 summary.trigger（会话日志可溯源）');
+    assert.equal(trig.requests, 1, '摘要请求次数进 summary.trigger');
+    assert.ok(Number(trig.maxTokens) > 0 && Number(trig.retainBudget) > 0, '摘要上限 / 保留预算进 summary.trigger');
 });
 
 test('收尾：请求失败（reject）→ 自动压缩走 flash、手动走面板提示，都要释放租约', async () => {
@@ -396,4 +401,118 @@ test('自动、AI 和轮内共用额度，显式手动仍可执行', async () =>
         if (compactRun()) w.flow.cancelOneShot();
     }
     assert.equal(w.calls.sent.length,3);
+});
+
+const verifiedSummary = '目标与硬约束\n禁止发布\n已决与否决\n推迟部署\n已完成事实与证据\n已记录\n未完成与下一步\n修复测试\n工作流状态\n待办';
+
+test('同输入空闲与轮内，实际摘要包和切点一致，物理结果不含焦点或草稿',async()=>{
+    const snapshots = [];
+    for (const active of [false,true]) {
+        resetModuleState();
+        const {flow,deps,session,calls} = makeFlow(makeSession());
+        session.draft = {text:'私密草稿'.repeat(100000)};
+        deps.store.ready = ()=>true;
+        const stream = {};
+        deps.streams.get = ()=>active ? stream : null;
+        const boundary = active ? {stream,before:64000,valid:()=>true,accept:()=>true,verify:()=>true,done:()=>{}} : null;
+        assert.ok(flow.startCompact({session,boundary,instruction:'重要约束'}));
+        await tick();
+        const job = compactRun();
+        job.buffer = verifiedSummary;
+        await flow.finishCompact({usage:{totalTokens:777}});
+        assert.equal(job.result.status,'committed');
+        assert.equal(job.result.auxiliaryTokens,777);
+        assert.doesNotMatch(JSON.stringify(job.result),/重要约束|私密草稿/);
+        assert.equal(calls.sent.length,1);
+        assert.equal(calls.archives.length,1);
+        assert.doesNotMatch(JSON.stringify(calls.sent[0].messages),/私密草稿/);
+        snapshots.push({messages:calls.sent[0].messages,cut:calls.archives[0].cutoff});
+    }
+    assert.deepEqual(snapshots[0],snapshots[1]);
+});
+
+test('排空重试失败不生成，模型窗口改变或降权后旧摘要不得提交',async()=>{
+    for (const mode of ['flush','window','permission']) {
+        resetModuleState();
+        const {flow,session,deps,calls} = makeFlow(makeSession());
+        deps.store.ready = ()=>true;
+        if (mode==='flush') deps.store.whenIdle = async()=>({ok:false});
+        assert.ok(flow.startCompact({session}));
+        await tick();
+        if (mode==='flush') assert.equal(calls.sent.length,0);
+        else {
+            const job=compactRun();
+            if(mode==='window') session.ctxLimit=32000;
+            else session.scope='read';
+            job.buffer=verifiedSummary;
+            await flow.finishCompact({});
+            assert.equal(job.result.status,'expired');
+        }
+        assert.equal(calls.archives.length,0);
+        assert.equal(session.messages.length,8);
+    }
+});
+
+test('手动、批准的 AI 和自动阈值同时满足，按用户重点发一次并记录三种来源',async()=>{
+    resetModuleState();
+    const {flow,deps,session,calls}=makeFlow(makeSession());
+    const cfg=deps.getConfig();
+    deps.getConfig=()=>({...cfg,autoCompact:true,autoCompactThreshold:.5});
+    const stream={};
+    deps.streams.get=()=>stream;
+    deps.store.ready=()=>true;
+    let settlements=0;
+    const boundary={stream,before:90000,after:30000,valid:()=>true,accept:()=>true,verify:()=>true,done:()=>settlements++};
+    const intent={intentId:'i',version:1,trigger:'manual',causes:['manual','ai'],instruction:'保留故障 A'};
+    assert.ok(flow.startCompact({session,boundary,intent,instruction:intent.instruction}));
+    const job=compactRun();
+    job.buffer=verifiedSummary;
+    await flow.finishCompact({id:job.id});
+    await flow.finishCompact({id:job.id});
+    assert.equal(calls.sent.length,1);
+    assert.match(calls.sent[0].messages[1].content,/保留故障 A/);
+    assert.equal(calls.archives.length,1);
+    assert.deepEqual(job.result.causes,['manual','ai','threshold']);
+    assert.equal(settlements,1);
+    assert.equal(job.result.released,60000);
+});
+
+test('外窗持有租约时不生成，取消等待不影响另一会话',async()=>{
+    resetModuleState();
+    const {flow,deps,session,calls}=makeFlow(makeSession());
+    deps.store.ready=()=>true;
+    deps.backend.AISessionLeaseAcquire=async()=>({busy:true,acquired:false});
+    const intent={intentId:'pending',version:2,trigger:'manual',requestedAt:3};
+    assert.ok(flow.startCompact({session,intent}));
+    await tick();
+    assert.equal(session.pendingCompact.intentId,intent.intentId);
+    assert.equal(calls.sent.length,0);
+    assert.equal(calls.archives.length,0);
+    assert.equal(compactRun(),null);
+});
+
+test('摘要被 length 截断：重试放大上限并区分文案，二次仍截断才收手且原文未变',async()=>{
+    resetModuleState();
+    const session=makeSession('truncate');
+    const h=makeFlow(session);
+    // 摘要模型窗口 40K：窗口余量把预算压在 64K 封顶之下，重试才有放大空间
+    h.deps.requestCfg.helperTarget=()=>({account:{id:'helper'},entry:{id:'h',contextWindow:40000}});
+    h.flow.startCompact();
+    await tick();
+    const job=compactRun()!;
+    assert.equal(h.calls.sent.length,1);
+    const firstLimit=h.calls.sent[0].cfg.maxTokens;
+    job.buffer='写了一半被截断的摘要';
+    h.flow.finishCompact({id:job.id,finishReason:'length',naturalEnd:false});
+    assert.equal(h.calls.sent.length,2,'length 截断走一次重试');
+    const retry=h.calls.sent[1];
+    assert.match(retry.messages[1].content,/摘要被输出上限截断/);
+    assert.ok(retry.cfg.maxTokens>firstLimit,'重试要放大输出上限：'+firstLimit+' -> '+retry.cfg.maxTokens);
+    assert.match(retry.messages[1].content,new RegExp('本次摘要上限约 '+retry.cfg.maxTokens+' tokens'));
+    const before=JSON.stringify(session.messages);
+    job.buffer='又写了一半被截断的摘要';
+    h.flow.finishCompact({id:job.id,finishReason:'length',naturalEnd:false});
+    assert.equal(compactRun(),null);
+    assert.ok(h.calls.flashes.some(f=>f.text.includes('摘要被输出上限截断')),'错误提示点明输出上限截断');
+    assert.equal(JSON.stringify(session.messages),before,'原文未变更');
 });

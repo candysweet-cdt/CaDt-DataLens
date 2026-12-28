@@ -22,14 +22,20 @@ export type CompactMessage = {
     tool_call_id?: string;
     tool_calls?: CompactCall[];
     images?: unknown[];
+    videos?: unknown[];
+    _mid?: string;
+    ts?: number;
+    turnStartedAt?: number;
     steer?: unknown;
     notice?: unknown;
     systemNote?: unknown;
+    sideInherited?: boolean;
     app?: unknown;
     from?: string;
     artifactPath?: string;
 };
 export type CompactSource = {
+    sideSource?: unknown;
     id?: string;
     rootSessionId?: string;
     parentSessionId?: string;
@@ -38,6 +44,7 @@ export type CompactSource = {
     todos?: unknown;
 };
 export type CompactRecord = {
+    sideSourceCovered?: boolean;
     text?: string;
     upTo?: number;
     createdAt?: number;
@@ -55,6 +62,7 @@ export type CompactRecord = {
     archiveBytes?: number;
     recentFiles?: string[];
     receipts?: string[];
+    turnOrigin?: {mid: string; startedAt: number};
     prev?: {
         text: string;
         upTo?: number;
@@ -62,6 +70,10 @@ export type CompactRecord = {
         archiveKey?: string;
     };
 };
+export function hasCompactHistory(session:CompactSource) {
+    const n = Array.isArray(session.messages) ? session.messages.length : 0;
+    return n >= 2 || (n === 1 && !!session.sideSource && !session.summary?.sideSourceCovered);
+}
 export type CutPlan = {
     cutoff: number;
     kind: 'none' | 'user-turn' | 'tool-group';
@@ -148,7 +160,8 @@ export function compactLine(m: CompactMessage): string {
     if (!data.trim() && !images)
         return '';
     const who = m.role === 'tool' ? '[工具 ' + (m.name || '') + ' 结果]' : m.role === 'user' ? (m.app || m.notice ? '应用消息：' : '用户：') : 'AI：';
-    return who + '\n' + (data || '（仅图片）') + (images ? '\n（附图 ' + images + ' 张）' : '');
+    const origin = m.sideInherited ? '[来源历史，仅作背景，不续做] ' : '';
+    return origin + who + '\n' + (data || '（仅图片）') + (images ? '\n（附图 ' + images + ' 张）' : '');
 }
 const cutMark = '…（较早内容已截断）\n\n';
 export const compactTranscriptCap = (w: number) => w > 0 ? Math.max(8000, Math.min(400000, Math.floor(w * .4 * 3.2))) : 120000;
@@ -171,7 +184,7 @@ export function planCompactTranscript(source: CompactSource, cap = 120000, endIn
         const s = compactLine(m);
         if (!s)
             continue;
-        const p = m.role === 'user' && !m.systemNote && !m.notice && !m.app && m.from !== 'agent';
+        const p = m.role === 'user' && !m.sideInherited && !m.systemNote && !m.notice && !m.app && m.from !== 'agent';
         parts.push({ s, p });
         len += s.length + 2;
         if (p)
@@ -204,15 +217,25 @@ export function planCompactTranscript(source: CompactSource, cap = 120000, endIn
     const text = (head ? head + '\n\n' : '') + cutMark.slice(0, available) + body;
     return { text: text.slice(0, cap), chars: Math.min(cap, text.length), pinnedChars, truncated: true, droppedParts: dropped, pinnedOverflow: pinnedChars > limit + 2 };
 }
-export function compactSummaryBudgetTokens(archived: number, input: number, window: number, maxOut: number): number {
-    return Math.max(1, Math.floor(Math.min(25000, Math.max(1000, archived * .1), input > 0 ? input * .25 : Infinity, window > 0 ? window * .03 : Infinity, maxOut > 0 ? maxOut * .8 : Infinity)));
+// 摘要输出上限对齐 deepseek-harness（compaction-basic）：默认封顶 64K；按摘要模型窗口给输入估算留
+// 1/4 的余量（最多 32K），因为输入只是估算值。截断重试想再放大也超不过这个封顶。
+export const COMPACT_SUMMARY_MAX_TOKENS = 65_536;
+export const COMPACT_SUMMARY_MARGIN_TOKENS = 32_768;
+// maxTokens 是配置/模型输出窗口给的硬上限；window / inputTokens 是摘要模型的上下文窗口与请求输入估算。
+// 窗口未知（0）时不做推导，直接用硬上限；窗口放不下时返回 0，由调用方收缩转录或放弃。
+export function compactSummaryBudgetTokens(maxTokens: number, contextWindow: number, inputTokens: number): number {
+    const cap = maxTokens > 0 ? maxTokens : COMPACT_SUMMARY_MAX_TOKENS;
+    if (!(contextWindow > 0)) return Math.max(0, Math.floor(cap));
+    const room = contextWindow - Math.max(0, Number(inputTokens) || 0);
+    const fitted = room - Math.min(COMPACT_SUMMARY_MARGIN_TOKENS, room / 4);
+    return Math.max(0, Math.floor(Math.min(cap, fitted)));
 }
 // Exact snapshot of only compact-relevant fields. The preview can truncate; validation must not.
-function fingerprint(m: CompactMessage): string { return JSON.stringify([m.role, m.status, m.interrupted, m.agent?.state, typeof m.content === 'string' ? undefined : m.content, m.name, m.toolCallId, m.tool_call_id, m.toolCalls, m.tool_calls, m.steer, m.notice, m.app, m.systemNote, m.from, m.images?.length, m.artifactPath]); }
+function fingerprint(m: CompactMessage): string { return JSON.stringify([m.role, m.status, m.interrupted, m.agent?.state, typeof m.content === 'string' ? undefined : m.content, m.name, m.toolCallId, m.tool_call_id, m.toolCalls, m.tool_calls, m.steer, m.notice, m.app, m.systemNote, m.from, m.images, m.videos, m.artifactPath, m.turnStartedAt, m.ts]); }
 export function compactSnapshot(session: CompactSource, cut: number) {
     const prefix = (session.messages || []).slice(0, cut);
-    const bodies = prefix.map(m => m.content), signature = prefix.map(fingerprint), summary = JSON.stringify(session.summary ?? null);
-    return (now: CompactSource) => now === session && JSON.stringify(now.summary ?? null) === summary && (now.messages || []).length >= cut &&
+    const bodies = prefix.map(m => m.content), signature = prefix.map(fingerprint), summary = JSON.stringify([session.summary, session.todos, session.sideSource]);
+    return (now: CompactSource) => now === session && JSON.stringify([now.summary, now.todos, now.sideSource]) === summary && (now.messages || []).length >= cut &&
         prefix.every((m, i) => now.messages?.[i] === m && m.content === bodies[i] && fingerprint(m) === signature[i]) && safeCutOnLiveTail(now.messages || [], cut);
 }
 function safeCutOnLiveTail(list: CompactMessage[], cut: number) {

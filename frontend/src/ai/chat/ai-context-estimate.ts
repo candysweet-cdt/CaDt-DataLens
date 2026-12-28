@@ -20,6 +20,7 @@ import {
 
 type SavedTokens = {reasoning: number; transient: number; notes: number; toolPrune: number; argsPrune: number};
 type ContextEstimateDeps = {
+    modelOf?: (session: unknown) => string | undefined;
     setAnchor: (anchor: {index: number; usage: unknown} | null) => void;
     getSettings: () => {aiContextSlim?: boolean};
     contextWindowOf: (session: unknown) => number;
@@ -33,6 +34,7 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
         const messages: Array<Record<string, any>> = [{role: 'system', content: systemText || AI_DEFAULT_SYSTEM_PROMPT}];
         deps.setAnchor(null);
         if (!session) return messages;
+        const model = deps.modelOf?.(session);
         if (session.summary && aiTextOf(session.summary.text).trim()) {
             messages.push({
                 role: 'system',
@@ -49,7 +51,7 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
             if (todosReference) messages.push({role: 'system', content: todosReference});
         }
         // 两条请求路径都经此处，使用普通用户级参考资料，不能成为系统指令。
-        const reference = sideReferenceText(session);
+        const reference = session.sideSource ? sideReferenceText(session) : '';
         if (reference) messages.push({role:'user',content:reference});
         const limit = endIndex == null ? session.messages.length : endIndex;
         // 瞬态注入块去重（实时压缩式剔除）：同类 dedupeKey 的注入只保留**最新一条**发
@@ -221,7 +223,9 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
             // 压缩打标的 usage（preCompact）计量的是压缩前上下文，不认——压缩后估算
             // 退回纯字符口径，下一轮响应带回新 usage 后自动恢复「实测 + 增量」
             if (message.role === 'assistant' && isAnchorUsage(message)) {
-                deps.setAnchor({index: messages.length - 1, usage: message.usage});
+                // 切换模型后旧分词用量不能代表新请求，也不能退回更早的旧锚点。
+                deps.setAnchor(model && message.model && model !== message.model
+                    ? null : {index: messages.length - 1, usage: message.usage});
             }
             // 维护「待响应工具调用」集合：assistant 重置为可用 calls，user 清空。
             // 被跳过的 assistant（空内容/错误）不更新集合，其后的孤立 tool 消息自然被跳过。
