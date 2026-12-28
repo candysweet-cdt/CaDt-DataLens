@@ -12,7 +12,8 @@ test('同回合切换工作面与计划模式：复用前缀，目录、技能�
     let reads = 0;
     const ctx = makeCtx({settings: {aiInjectSkills: true}, ctx: {...defs, currentScopeOf: () => 'full',
         effectiveSystemPrompt: () => AI_DEFAULT_SYSTEM_PROMPT,
-        listSkills: async () => { reads++; return [{name: 'only-work', workOnly: true}, {name: 'inline-visual'}]; },
+        listSkills: async () => { reads++; return [{name: 'only-work', workOnly: true}, {name: 'inline-visual'},
+            {name: 'needs-editor', requiredTools: ['edit_file']}, {name: 'missing-tool', requiredTools: ['unavailable']}]; },
     }});
     const s = {id: 'switch', mode: 'chat', workTools: false, planMode: false, visualMode: 'off', todos: []};
     const bundle = await createAISystemContext(ctx).assembleSystemContext(s, []);
@@ -22,9 +23,12 @@ test('同回合切换工作面与计划模式：复用前缀，目录、技能�
     assert.doesNotMatch(bundle.text, /only-work|inline-visual|answer-me-with-html|<visual>|- edit_file:/);
     s.workTools = true;
     assert.match(render(), /only-work/);
+    assert.match(render(), /needs-editor/);
+    assert.doesNotMatch(render(), /missing-tool/);
     assert.match(render(), /- edit_file:/);
     assert.doesNotMatch(render(), /先调用 work_tools|app_control|hidden_browser_read/);
     s.planMode = true;
+    assert.doesNotMatch(render(), /needs-editor/);
     assert.doesNotMatch(render(), /- edit_file:|ask_user_async|memory_write|preference_write|click\/type\/select|code_outline maintain/);
     assert.match(render(), /Patch preview/);
     s.planMode = false;

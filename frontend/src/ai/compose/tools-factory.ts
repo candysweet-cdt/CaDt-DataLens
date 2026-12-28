@@ -67,6 +67,7 @@ export function createMcpModule(ports: McpPorts) {
 // ── 隔离工作区 ────────────────────────────────────────────────────────────────
 export type WorktreePorts = {
     backend: any;
+    onChipSync?: () => void;
     scope: Pick<EditorSafety,'snapshotRules' | 'snapshotDirty'> & {
         rootOf: (session: any) => string;
         current: () => any;
@@ -137,6 +138,7 @@ export function createWorktreeModule(ports: WorktreePorts) {
 
     return createAIWorktree({
         backend,
+        onChipSync: ports.onChipSync,
         // 根按会话取（批次 B）：模块内所有取根都传 ctx.session，后台会话不会串到当前显示的会话
         getScopeRoot: (session) => getScopeRoot(session),
         currentSession,

@@ -100,7 +100,7 @@ export type PanelPorts = {
         | 'desktopEntry' | 'togglePlanMode' | 'showModelPicker' | 'showSessionListMenu'
         | 'startCompact' | 'dismissCtxBanner' | 'archiveSession'> & {showGitMenu: () => void; openExpandEditor?: () => void};
     /** 额度 / 统计 / 上下文 / 变更弹层。 */
-    popovers: Pick<AIPanelPopoverBindingsDeps, 'quota' | 'statsPop' | 'ctxPop' | 'changesPop' | 'closeDialog'>;
+    popovers: Pick<AIPanelPopoverBindingsDeps, 'quota' | 'statsPop' | 'ctxPop' | 'changesPop'>;
     sessionModelRef: (session: any) => any;
     transcript: PanelTranscriptPort;
     /** 可编辑元素的右键菜单（撤销/重做/剪贴…）。 */
@@ -175,7 +175,9 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
     function refreshDockFill(): void {
         if (ports.windowCtl.floatWindow() || !geom.dockParent) return;
         const ctx = geom.workspaceContext() || {};
-        const fill = geom.mode() === 'dock' && geom.isOpen() && !ctx.activeFile;
+        // 「有活动文档」看 hasActiveDoc（含工作侧聊等被 activeFile 投影排除的虚拟标签），
+        // 只看 activeFile 会把「编辑区正显示着侧聊标签页」误判成无文件 → 隐藏编辑区。
+        const fill = geom.mode() === 'dock' && geom.isOpen() && !ctx.activeFile && !ctx.hasActiveDoc;
         geom.dockParent.classList.toggle('ai-dock-fill', fill);
         if (geom.mode() !== 'dock') return;
         if (fill) {
@@ -409,7 +411,8 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         let prestored = false;
         const rect = panel.getBoundingClientRect();
         let startWidth = restore ? 0 : rect.width;
-        if (restore === 'ai' && (geom.workspaceContext() || {}).activeFile) {
+        const wsCtx = geom.workspaceContext() || {};
+        if (restore === 'ai' && (wsCtx.activeFile || wsCtx.hasActiveDoc)) {
             // 无打开文件时展开会进 ai-dock-fill（占满、无分栏），不预开，留给松手点击
             geom.openPanel(true);
             panel.classList.add('ai-squeezing');
@@ -673,7 +676,6 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         statsPop: ports.popovers.statsPop,
         ctxPop: ports.popovers.ctxPop,
         changesPop: ports.popovers.changesPop,
-        closeDialog: ports.popovers.closeDialog,
         startCompact: ports.menus.startCompact,
     });
 

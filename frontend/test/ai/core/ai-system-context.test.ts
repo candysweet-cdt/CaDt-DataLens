@@ -561,7 +561,7 @@ test('技能 / 环境变量在系统提示词，任务清单 / 提醒随环境�
     const session = {todos: [{content: '写测试', status: 'in_progress'}, {content: '跑测试', status: 'pending'}], reminders: [{id: 'r1', title: '别忘发版', detail: ''}]};
     const {text, meta, turnBlock} = await mod.assembleSystemContext(session, []);
     const skills = sectionOf(text, 'skills');
-    assert.ok(skills.includes('- demo-skill：演示技能（内置）'));
+    assert.ok(skills.includes('- demo-skill：演示技能'));
     assert.deepEqual(meta.skills.names, ['demo-skill']);
     assert.equal(sectionOf(text, 'env_vars'), null, '禁用变量不应注入');
     // 清单与提醒随环境块注入，系统提示词里没有
@@ -684,7 +684,23 @@ test('worktree 块：会话持活跃 worktree 时注入，ctx 未提供或无 wo
     assert.ok(res.meta.errors.some((line) => line.includes('worktree 块：boom')));
 });
 
-test('技能索引预算：内置全量必列、用户技能截取上限并报溢出、hidden 过滤', async () => {
+test('技能索引预算：分别限长，禁用、隐藏和同名用户技能不得抢占核心位置', () => {
+    const skills = Array.from({length: 240}, (_, i) => ({
+        name: 'long-' + i, builtin: i % 2 === 0, description: '一\n二'.repeat(100),
+    }));
+    const index = buildSkillsIndexEntries([...skills,
+        {name: 'app-operations', builtin: true, disabled: true},
+        {name: 'inline-visual', builtin: false},
+        {name: 'hidden', hidden: true},
+    ], 100);
+    assert.equal(index.lines.length + index.overflow, 241);
+    assert.ok(index.overflow > 100);
+    assert.ok(index.lines.join('\n').length < 4200);
+    assert.ok(index.lines.every(line => !/[\r\n]|app-operations|hidden/.test(line)));
+    assert.match(index.lines[0], /^- long-0/);
+});
+
+test('技能索引预算：内置独立计数、用户技能截取上限并报溢出、hidden 过滤', async () => {
     const skills = [
         {name: 'b2', description: '内置 B', source: 'builtin', builtin: true},
         {name: 'u1', description: '用户 1', source: 'workspace', builtin: false},
@@ -699,7 +715,7 @@ test('技能索引预算：内置全量必列、用户技能截取上限并报�
     }));
     const {text, meta} = await mod.assembleSystemContext({todos: []}, []);
     const skillsBlock = sectionOf(text, 'skills');
-    assert.ok(skillsBlock.includes('- b2：内置 B（内置）'), '内置技能必须全量列出');
+    assert.ok(skillsBlock.includes('- b2：内置 B'), '内置技能不占用外部名额');
     // skillSourceLabel 已改 import（原经 deps 注入的桩返回原始 source），现在返回中文标签
     assert.ok(skillsBlock.includes('- u1：用户 1（工作区）'));
     assert.ok(!skillsBlock.includes('u3'), 'hidden 技能不应出现在索引');

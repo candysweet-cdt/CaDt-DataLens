@@ -119,9 +119,9 @@ type TurnSystemTakeoverHostRef = {
 
 /** 上下文门禁的两档状态（ai-manage-dialogs 的 ctxGate，宿主 const 引用稳定）。 */
 type TurnCtxGateRef = {
-    /** 估算超窗（≥90%）：发送按钮禁用、起轮预检拒绝。 */
+    /** 估算超窗（>100%）：发送按钮禁用、起轮预检拒绝。 */
     blocked?: unknown;
-    /** 估算 ≥100%：压缩请求也发不出去。 */
+    /** 估算 >100%：压缩请求也发不出去。 */
     compactBlocked?: unknown;
     /** 当前上下文占比（0–100，展示用）。 */
     percent?: unknown;
@@ -203,7 +203,7 @@ export type TurnPorts = {
         cancelOneShot: () => void;
         autoOnGateBlocked: () => void;
         /** 读会话上待执行的压缩意图（纯读，不清除；insight 域的 queuedCompactOf）。 */
-        queuedOf: (session: SessionLike | null) => unknown;
+        queuedOf: (session: SessionLike | null) => {needsConfirmation?: boolean} | null;
         /** 登记排队（insight 域 queueCompact）：{ok, merged, message}。 */
         queue: (session: SessionLike, options?: unknown) => {ok?: boolean; merged?: boolean; message?: string};
         /** 取消排队（insight 域 cancelQueuedCompact）。 */
@@ -443,8 +443,10 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             el.ctxPopCompact.textContent = oneShot.committing ? '正在保存压缩结果' : '取消本次压缩';
             el.ctxPopCompact.dataset.tip = '只取消摘要，不停止主任务';
         } else if (queued) {
-            el.ctxPopCompact.textContent = '已排队 · 点击取消';
-            el.ctxPopCompact.dataset.tip = '当前回复或工具组结束后尝试压缩，点击取消';
+            el.ctxPopCompact.textContent = queued.needsConfirmation ? '待确认 · 点击取消' : '已排队 · 点击取消';
+            el.ctxPopCompact.dataset.tip = queued.needsConfirmation
+                ? '上次请求未执行。输入 /compact 重新确认，或点击取消'
+                : '当前回复或工具组结束后尝试压缩，点击取消';
         } else {
             el.ctxPopCompact.textContent = '压缩上下文';
             delete el.ctxPopCompact.dataset.tip;
@@ -490,14 +492,19 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         if (!session) return false;
         const job = compactOf(session.id);
         if (job) {
+            if (job.committing) {
+                compactNotice(session, '正在保存压缩结果，请完成后再操作。', false);
+                return false;
+            }
             if (opts?.toggle !== false) {
                 cancelOneShot();
                 return true;
             }
             const focus = String((options as any)?.instruction || '').slice(0, 500);
-            if (job.trigger?.kind === 'manual' && job.trigger.instruction === focus) return true;
+            if (job.trigger?.kind === 'manual' && (!focus || job.trigger.instruction === focus)) return true;
             if (!queueManualCompact(options, session)) return false;
-            if (!job.committing) cancelOneShot();
+            cancelOneShot();
+            compactNotice(session, '重点已更新，旧摘要已取消，已发生的模型用量仍计费。', false);
             return true;
         }
         if (queuedCompactOf(session) && opts?.toggle !== false) {
@@ -551,9 +558,9 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         renderMessageQueue();
     }
 
-    // 发送门禁（上下文超过窗口 90% 即禁止发送）：updateCtxBanner 按当前会话估算回写
+    // 发送门禁（上下文超过窗口 100% 即禁止发送）：updateCtxBanner 按当前会话估算回写
     // （ai-manage-dialogs → setCtxGate），本处只消费；percent 一并留存供后续展示。
-    // compactBlocked（估算 ≥100%）：压缩请求也发不出去，UI 各处按档区分出口文案。
+    // compactBlocked（估算 >100%）：压缩请求也发不出去，UI 各处按档区分出口文案。
     // 每次渲染/切会话都会走 updateContextCount → updateCtxBanner 刷新，无会话切换残留。
     function setCtxGate(next: any): void {
         const blocked = !!(next && next.blocked);
@@ -834,6 +841,9 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     const pendingSubmits = new Map<string | null, symbol>();
     async function submitText(text: any, truncateAt?: any, extra?: any): Promise<boolean> {
         let value = String(text == null ? '' : text).trim();
+        // 虚拟宿主已通过同一个 composer 消费快照。禁止读取面板的草稿、编辑态和额度提示。
+        const target=extra?.sessionHost;
+        if (target && (sessionById(target.id)!==target || !Array.isArray(extra.attachments))) return false;
         // extra.attachments（重试重发）：附件由调用方直传，不经输入区附件条——不读 composer 就
         // 不能在收尾时清它，否则会把用户输入区里现有的附件一起吞掉（见下面的清理分支）。
         const directAttachments = extra && Array.isArray(extra.attachments) ? extra.attachments.slice() : null;
@@ -844,19 +854,19 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         if (quoteMarkup) value = value ? quoteMarkup + '\n\n' + value : quoteMarkup;
         // 上下文门禁（斜杠命令不经过这里，/compact 出路不受影响）：提醒条同一口径的快速拒绝，
         // 权威预检仍在 startSessionTurn（按新消息重新估算）
-        if (ctxGate.blocked) {
+        if (!target && ctxGate.blocked) {
             flash(ctxGate.compactBlocked
                 ? '上下文已超过模型上限：可压缩上下文（/compact，摘要略粗），或切换更大上下文的模型'
                 : '上下文已超过发送上限，请先压缩上下文（/compact）或减少附件', true);
             autoCompactOnGateBlocked();
             return false;
         }
-        const session = currentSession();
+        const session = target || currentSession();
         const sessionId = session && session.id;
-        const fromComposer = !!(extra && extra.composerSubmit);
+        const fromComposer = !target && !!(extra && extra.composerSubmit);
         const attachedSnapshot = fromComposer ? attached.slice() : [];
-        const inputSnapshot = el.input ? String(el.input.value || '') : '';
-        const attachmentSeq = ports.editState.attachSeq();
+        const inputSnapshot = el.input && !target ? String(el.input.value || '') : '';
+        const attachmentSeq = target ? 0 : ports.editState.attachSeq();
         // 「输入区还停在提交那一刻」的判定：会话没切、正文没被改、附件序号没动。
         const canClearComposer = () => !!sessionId && String((currentSession() || {}).id || '') === String(sessionId) &&
             (!el.input || String(el.input.value || '') === inputSnapshot) && ports.editState.attachSeq() === attachmentSeq;
@@ -871,7 +881,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         try {
             result = await startSessionTurn(session, value, {
                 truncateAt,
-                allowPendingEdit: true,
+                allowPendingEdit: !target,
                 app: extra && extra.app,
                 // 跨会话来源（ai_new_session 从别的会话发来的消息）：只做标记，不改发送语义
                 crossSession: extra && extra.crossSession,
@@ -883,7 +893,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                 // 非输入区来源沿用旧口径，在这里清输入区。
                 onStarted: () => {
                     // 输入区来源已在提交瞬间消费草稿。此时可能已经切到了别处，旧 id 下是用户的新草稿。
-                    if (fromComposer || !ownsSubmission()) return;
+                    if (target || fromComposer || !ownsSubmission()) return;
                     // 只清理提交时的会话与输入快照；异步起轮期间用户切会话或继续输入时不能误清。
                     if (!canClearComposer()) return;
                     if (el.input) {
@@ -894,6 +904,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                     if (sessionId) dropComposerDraft(sessionId);
                 },
             });
+            if (target) extra.onHostResult?.(result);
             if (!ownsSubmission()) return !!result.ok;
         } catch (e) {
             if (fromComposer && ownsSubmission()) restoreComposerAfterFailure(sessionId, inputSnapshot, attachedSnapshot);
@@ -906,6 +917,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             if (fromComposer) restoreComposerAfterFailure(sessionId, inputSnapshot, attachedSnapshot);
             // 文案与副作用分开：文案统一走 turnStartFailureText（与排队冲刷同一份表），
             // 这里只保留必须就地发生的一次性动作（补丁重绘 / 触发兜底压缩）。
+            if (target) { flashTurnStartFailure(result); return false; }
             if (result.reason === 'no_backend') {
                 showNote('当前版本不支持 AI 对话（后端方法缺失）。', true);
             } else if (result.reason === 'no_profile') {
@@ -1109,6 +1121,20 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             if (message.runId && ports.backend.AIStopShellRun) {
                 try { ports.backend.AIStopShellRun(message.runId); } catch (e) {}
             }
+            // 在跑的 search_text：按 requestId 取消 Go 侧扫描（幂等；旧后端无该绑定则跳过）。
+            if (message.searchRequestId && ports.backend.CancelSearch) {
+                // CancelSearch 返回 Promise：同步 try/catch 接不住 rejection，必须显式挂 catch。
+                // 取消是尽力而为：失败不阻塞停止流程，仅记一条诊断（忽略原因见下行注释）。
+                try {
+                    const pending = ports.backend.CancelSearch(message.searchRequestId);
+                    if (pending && typeof pending.catch === 'function') {
+                        // 忽略原因：取消失败不影响停止流程（旧后端 / 任务已结束 / IPC 异常）
+                        pending.catch((e: any) => { console.warn('CancelSearch 失败', e); });
+                    }
+                } catch (e) {
+                    console.warn('CancelSearch 调用失败', e);
+                }
+            }
             message.status = 'error';
             message.error = message.name === 'wait_agent'
                 ? '等待被停止：用户中断了本轮'
@@ -1144,6 +1170,8 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             current.pauseOnce = true;
             ports.stop.releaseDesktop(sessionId);
             ports.stop.queuePause(sessionId);
+            const targetSession = sessionById(sessionId);
+            if (queuedCompactOf(targetSession)) cancelQueuedCompact(targetSession);
         }
         // Stop：仅 byUser=true（用户主动点停止）才触发；内部守卫/计划/后台停止不算
         if (byUser === true) runLifecycle('stop', {session: sessionById(sessionId)});

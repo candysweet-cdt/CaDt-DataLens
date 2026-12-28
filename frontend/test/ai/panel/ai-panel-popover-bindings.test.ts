@@ -42,7 +42,6 @@ function makeEnv(over: any = {}) {
         ctxBtn: fakeEl(),
         quotaPill: fakeEl(),
         ctxPopCompact: fakeEl(),
-        dialogClose: fakeEl(),
         changesBtn: fakeEl(),
         changesPop: fakeEl(),
     };
@@ -64,8 +63,7 @@ function makeEnv(over: any = {}) {
             openKind: () => over.popKind || '',
         },
         ctxPop: {toggle: () => calls.push('toggleCtx'), hide: () => calls.push('hideCtx')},
-        changesPop: {show: () => calls.push('showChanges'), hide: () => calls.push('hideChanges')},
-        closeDialog: () => calls.push('closeDialog'),
+        changesPop: {hide: () => calls.push('hideChanges')},
         startCompact: () => calls.push('compact'),
     };
     Object.assign(deps, over.deps);
@@ -124,28 +122,12 @@ test('上下文弹层里的压缩按钮：先收起弹层再压缩', () => {
     assert.deepEqual(calls, ['hideCtx', 'compact']);
 });
 
-test('对话框关闭按钮转调', () => {
-    const {calls, el} = makeEnv();
-    el.dialogClose.fire('click');
-    assert.deepEqual(calls, ['closeDialog']);
-});
-
-test('变更按钮：浮层开着就收起，藏着就打开', () => {
-    const open = makeEnv();
-    open.el.changesBtn.fire('click', clickEvent());
-    assert.deepEqual(open.calls, ['showChanges']);
-
-    const closed = makeEnv();
-    closed.el.changesPop.classList.classes.clear(); // 不含 hidden = 已打开
-    closed.el.changesBtn.fire('click', clickEvent());
-    assert.deepEqual(closed.calls, ['hideChanges']);
-});
-
-test('变更按钮也 stopPropagation', () => {
-    const {el} = makeEnv();
+test('变更按钮：点击不再由 popover-bindings 弹旧 changes-pop 浮层（由摘要模块自管底部列表）', () => {
+    const env = makeEnv();
     const ev = clickEvent();
-    el.changesBtn.fire('click', ev);
-    assert.ok(ev.stopped);
+    env.el.changesBtn.fire('click', ev);
+    assert.deepEqual(env.calls, []);
+    assert.equal(ev.stopped, false, 'popover-bindings 不再挂按钮监听');
 });
 
 // ---------- document 级监听 ----------

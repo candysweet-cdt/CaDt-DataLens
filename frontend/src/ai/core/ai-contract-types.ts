@@ -199,6 +199,8 @@ export interface AIAppConfig {
     autoTitleRefresh: boolean;
     /** 预测下一句：空闲输入框给出可编辑建议（符合条件时会多发一次模型请求）；默认开 */
     suggestNext: boolean;
+    suggestStyle: boolean;
+    suggestAdaptive: boolean;
     /** 辅助任务模型（统一模型）：'账号id|模型id'；空串 = 跟随当前会话模型 */
     helperModel: string;
     /** 辅助任务模型是否逐个配置（关 = 全部辅助任务用 helperModel） */

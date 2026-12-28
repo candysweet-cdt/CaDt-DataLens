@@ -140,16 +140,22 @@ export {
 export const AI_BUILTIN_SKILLS = [
     {
         name: 'app-operations',
+        category: '应用',
+        summary: '用 app_control 操作当前窗口、标签页、设置和会话，读取编辑器状态或截图。先用 query_app_action 查参数与权限边界',
         description: '用 app_control 工具像真人一样操作当前应用窗口（标签页/视图/主题/设置/面板/AI 会话/窗口截图）；需要操作软件本身而不是文件时使用。动作完整参数与边界用 query_app_action 查询',
         content: appActionSkillText(),
     },
     {
         name: 'inline-visual',
+        category: '设计',
+        summary: '解释原理、流程、架构或对比时在对话内直接画图。支持 SVG、HTML、Mermaid、ECharts、词云和 3D 卡片，无需写文件',
         description: '在对话里直接用 ```svg / ```html / ```mermaid / ```echarts / ```graph / ```wordcloud / ```model 围栏画出可视化卡片（流程 / 架构 / 时序 / 对比 / 示意 / 图表 / 词云 / 3D 模型），不写文件、不开浏览器；用户说「画个图 / 没看懂 / 讲原理 / 看下结构 / 对比一下」，或答案靠图才讲清时优先使用',
         content: VISUAL_RULES.inlineVisual,
     },
     {
         name: 'orchestrate',
+        category: '编排',
+        summary: '大型改造、分几批做或并行做时主动推荐 /orchestrate 编排与验收',
         description: '把一个大改造交给内置编排生产线：按依赖拆批次、文件所有权隔离、自动验收与独立审查、失败自动返工。'
             + '当任务规模超过单个会话的上下文（大重构 / 多阶段迁移 / 跨几十个文件）、用户说「分几批做」「并行做」「你来指挥」「用编排跑」，'
             + '或你判断手工串行做不完 / 上下文会耗尽时主动推荐；与群聊（讨论）、spawn_agent（临时工）不同，编排是跨会话的生产线。'
@@ -158,6 +164,7 @@ export const AI_BUILTIN_SKILLS = [
         workOnly: true,
         content: [
             '# 编排生产线（orchestrate）',
+            '先估算批次数、依赖关键路径、并发会话数与返工成本；单会话能完成的局部修改直接处理。失败先核对批次证据、所有权与依赖，保留已验收结果，只重派受影响批次。',
             '',
             '用内置编排把一个大改造切成可独立验收的批次，交给多个独立会话按依赖图执行。这是会新建多个会话、烧大量 token、改大量文件、跑很久的动作——'
             + '发起前先与用户把目标和边界聊清，任何权限档都会强制弹审批卡，不要重试绕过。',
@@ -709,9 +716,9 @@ export function aiCtxBannerShow(percent: any, threshold: any, dismissedAt: any) 
     return dismissedAt == null || Math.round(Number(percent) * 100) >= dismissedAt + 5;
 }
 
-// 发送硬门槛（占上下文窗口的比例）：估算占比达到该值即拒绝起轮（startSessionTurn 预检、
+// 发送硬门槛（占上下文窗口的比例）：估算占比超过该值才拒绝起轮（startSessionTurn 预检、
 // 提醒条转红、发送按钮禁用三处共用同一口径，避免 UI 状态与实际拦截不一致）。
-export const AI_CTX_SEND_BLOCK_RATIO = 0.9;
+export const AI_CTX_SEND_BLOCK_RATIO = 1;
 
 // 服务商「上下文超窗」错误识别：命中后强制压缩一次再重试本轮。
 // 六份参照实现都有这条分支（opencode recoverOverflow / pi context_edit / cline
@@ -744,19 +751,18 @@ function aiGroupDigits(value: any) {
 // 上下文提醒条的文案与状态：percent = tokens / windowSize。
 // - 'suggest'：达到压缩阈值、仍有发送余量（琥珀提醒）；
 // - 'over'：达到发送硬门槛（红色门禁；blocked 与显隐无关，updateCtxBanner 据此回写发送门禁）。
-// compactBlocked（估算 ≥100%）：整体压缩请求会把整段会话一起发给模型，直接发不出去；但
+// compactBlocked（估算 >100%）：整体压缩请求会把整段会话一起发给模型，直接发不出去；但
 // startCompact 有超窗兜底（按窗口比例截断转录），此时压缩仍可用、只是摘要略粗。所以这里只
 // 用 compactBlocked 区分文案（提示「摘要略粗」），按钮照常可点，不再禁用、不再指引切模型。
 export function aiCtxBannerState(percent: any, tokens: any, windowSize: any) {
     const ratio = Number(percent) || 0;
     const windowed = Number(windowSize) > 0;
-    const over = windowed && ratio >= AI_CTX_SEND_BLOCK_RATIO;
-    const compactBlocked = windowed && ratio >= 1;
+    const over = windowed && ratio > AI_CTX_SEND_BLOCK_RATIO;
+    const compactBlocked = over;
     const nums = '（约 ' + aiGroupDigits(tokens) + ' / ' + aiGroupDigits(windowSize) + ' tokens，估算）';
     const p = Math.round(ratio * 100);
     let text;
     if (compactBlocked) text = '上下文 ' + p + '%' + nums + '，已超过模型上限：可压缩（摘要略粗）或切换更大上下文的模型';
-    else if (over) text = '上下文 ' + p + '%' + nums + '，接近上限，请先压缩再发送';
     else text = '上下文 ' + p + '%' + nums + '，建议压缩';
     return {state: over ? 'over' : 'suggest', blocked: over, compactBlocked, text};
 }

@@ -648,7 +648,10 @@ export function decideCatalogV2Thinking(input: ThinkingDecisionInput): ThinkingC
         if (id === 'none' || options.some(([option]) => option === id)) continue;
         options.push([id, reasoningLevelLabel(id)]);
     }
-    if (intent === '' && resolution.effort === 'unknown' && !resolution.levels && level
+    // 未知能力模型保留「原有/已选档位」的手动入口：不只是条目自带档位（intent 空），
+    // 会话级覆盖写进来的具体档位（intent=on）同样要出现在菜单里，否则选择器滑块的 stops
+    // 会漏掉当前档、显示回落到默认位（覆盖写入后与显示不一致）。
+    if ((intent === '' || intent === 'on') && resolution.effort === 'unknown' && !resolution.levels && level
         && !options.some(([option]) => option === level)) {
         options.push([level, reasoningLevelLabel(level)]);
     }

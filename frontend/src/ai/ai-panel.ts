@@ -43,7 +43,7 @@ import {assertNotCognitionPath} from './settings/ai-cognition.ts';
 // 纯格式化函数（零依赖）
 import {aiThinkLabel, turnClockLabel, turnStartFailureText} from './panel/pure-format.ts';
 // 纯工具函数（已迁出本文件，零依赖）
-import {appInForeground, appToastPreview, appendModelSwitchNote, attachmentsFromImages, attachmentsFromVideos, normalizeFloatMode, pinSessionModel, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText} from './panel/pure-misc.ts';
+import {appInForeground, appToastPreview, appendModelSwitchNote, normalizeFloatMode, pinSessionModel, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText} from './panel/pure-misc.ts';
 // 纯函数（已迁出本文件，仅依赖少量 import）
 import {aiPathInside, aiRelPath, aiWorkspaceName, askCountdownText, lastUserIndex, paintQueueNote, sessionMetaMatches, sessionsPending} from './panel/pure-imports.ts';
 import {createModelCatalogStore} from './core/model-catalog.ts';
@@ -200,6 +200,7 @@ import {createAIDeleteExec} from './tools/ai-delete-exec.ts';
 import {createAIPatchExec, patchResultText} from './tools/ai-patch-exec.ts';
 // 面板 DOM 引用表（94 个节点，构造搬出后引用点一处未改）
 import {createAIDomRefs, createAISettingsDomRefs} from './panel/ai-dom-refs.ts';
+import {createAiSummaryPanel, type AISummaryPanelHandle} from './panel/ai-summary-panel.ts';
 // 待审批登记簿（登记 / 裁定 / 取消的唯一所有者）+ 提问适配器（状态在窗口提问服务里，B21）
 import {createAIUserQuestions, createApprovalWorkflow} from './approval/index.ts';
 import {createAIPendingAsksView} from './chat/ai-pending-asks-view.ts';
@@ -604,11 +605,12 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 计时器 / 定时任务 / 会话信箱弹层（kind=timers / schedules / mailbox）由各自域提供内容，
     // 这里只做转发。从 createAISubagents 的内联箭头提为模块级函数，供 aiUiPort 复用。
-    const renderChipsPopExtra = (kind: any, host: any) => {
-        if (kind === 'timers') { timerMod.renderPop(host); return true; }
-        if (kind === 'schedules') { scheduleMod.renderSchedulePop(host); return true; }
+    let summaryPanel: AISummaryPanelHandle | null = null;
+    const renderChipsPopExtra = (kind: any, host: any, opts?: {showTitle?: boolean; onNavigate?: () => void}) => {
+        if (kind === 'timers') { timerMod.renderPop(host, opts); return true; }
+        if (kind === 'schedules') { scheduleMod.renderSchedulePop(host, opts); return true; }
         if (kind === 'mailbox') { renderMailboxPopInto(host); return true; }
-        if (kind === 'pending') { pendingAsksView.renderPop(host); return true; }
+        if (kind === 'pending') { pendingAsksView.renderPop(host, opts); return true; }
         return false;
     };
 
@@ -634,6 +636,8 @@ export function createAIPanel(options: AIPanelOptions) {
         renderWindows: (...args: any[]) => (renderWindows as any)(...args),
         updateHeadHud: (...args: Parameters<typeof updateHeadHud>) => updateHeadHud(...args),
         renderChipsPopExtra: (...args: Parameters<typeof renderChipsPopExtra>) => renderChipsPopExtra(...args),
+        onSummaryInvalidate: (kind: string) => { summaryPanel?.invalidate(kind); },
+        openSummarySection: (kind: string) => summaryPanel ? summaryPanel.openFromExternal(kind) : false,
         renderMessageQueue: (...args: Parameters<typeof renderMessageQueue>) => renderMessageQueue(...args),
         updateSendState: (...args: Parameters<typeof updateSendState>) => updateSendState(...args),
         updateComposerState: (...args: Parameters<typeof updateComposerState>) => updateComposerState(...args),
@@ -847,6 +851,7 @@ export function createAIPanel(options: AIPanelOptions) {
         openAsk: (message: any, session: any) => askFacade.openAsyncAsk(message, session),
         jumpToAsk: (index: any) => jumpToSessionMessage(index),
         dismissAsk: (message: any, session: any) => askFacade.dismissAsync(message, session),
+        onChanged: () => summaryPanel?.invalidate('pending'),
     });
     // 提问草稿与在途请求归窗口提问服务（state/ai-user-questions-service.ts）：卡片经 ctx.draftOf 读活引用、
     // 写口走 askFacade。系统接管与 ask / 审批共用 composer 位置，但结算只回调用方、不生成喂回模型的消息。
@@ -1029,7 +1034,7 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 空会话判定 / 存量去重 / 切走即删归 session/ai-session-virgin.ts（三条规则共享同一「没动过」定义与同一份清理清单）。
     const sessionVirgin = createAISessionVirgin({
-        sessions: {
+        sessions: {hasSideDraft:id=>[...sideDrafts.values()].some(s=>s.sideOf===id),
             list: () => sessionList(),
             current: () => currentSession(),
             activeId: () => activeSessionId(),
@@ -1384,7 +1389,10 @@ export function createAIPanel(options: AIPanelOptions) {
     function configForProfile(profile: any, entry: any, session?: any) {
         const isActive = !!profile && profile.id === (activeProfile() && activeProfile().id);
         const fallback = profile && !entry ? fallbackEntryOf(config, profile, isActive) : null;
-        if (session?.reasoningOverride) entry = scopedReasoning(session, profile, entry, catalogHitForRequest(profile, entry, catalogLookupSource), true);
+        // 会话覆盖的 strict 校验要对「实际会用的条目」（含 fallbackEntry）做，不能拿可能为 null
+        // 的原始 entry 比对，否则 fallback 场景下所有带覆盖的会话都会被判成「模型已变更」。
+        const effectiveEntry = entry || fallback;
+        if (session?.reasoningOverride) entry = scopedReasoning(session, profile, effectiveEntry, catalogHitForRequest(profile, effectiveEntry, catalogLookupSource), true);
         let cfg = configForProfileRequest({
             profile, entry, fallbackEntry: fallback, idleTimeoutSec: config.idleTimeoutSec,
             catalog: catalogLookupSource,
@@ -1491,7 +1499,7 @@ export function createAIPanel(options: AIPanelOptions) {
     const messageHosts = createAIMessageHosts({visible: isOpen, current: currentSession, panel:{root:panel, messages: () => el.messages},
         watch: (id,enabled) => enabled ? backend.AISessionObserve(id) : backend.AISessionUnwatch(id)});
     const {hasHost, sideChatHostsOf, hostContainer, stickHostScroll, notifySideChatHosts} = messageHosts;
-    const {showRetryNote, clearRetryNote, showQueueNote, clearQueueNote, showNote} = createAIMessageNotes({
+    const {showRetryNote, clearRetryNote, showQueueNote, clearQueueNote, showNote, clearNoteKind} = createAIMessageNotes({
         messages: () => el.messages, current: currentSession, stickBottomOn, scrollToBottom: smooth => scrollToBottom(smooth),
     });
 
@@ -1697,7 +1705,6 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 变更记录 UI（阶段 3 拆出：ai-changes-ui.js）
     const updateChangesUI = () => changesMod.updateChangesUI();
-    const showChangesPopover = () => changesMod.showChangesPopover();
     const hideChangesPopover = () => changesMod.hideChangesPopover();
     const changesSnapshot = (session: any) => changesMod.changesSnapshot(session);
     const appendChangesSummary = (session: any, mark: any) => changesMod.appendChangesSummary(session, mark);
@@ -1892,6 +1899,7 @@ export function createAIPanel(options: AIPanelOptions) {
             showNote, setFloatCollapsed,
             getFloatCollapsed: () => !!(floatWindow && floatCollapsed),
             onUsageQuotaUpdated: () => renderStats(),
+            onSummaryInvalidate: (kind: string) => summaryPanel?.invalidate(kind),
         },
         persist: {
             saveSettings, readTextFile,
@@ -1943,7 +1951,7 @@ export function createAIPanel(options: AIPanelOptions) {
         modelPicker: pickerMod, manageDialogs: dialogsMod,
         renderApprovedSettings, renderPermissionSettings, renderPreferenceSettings,
         aiAddUnique, commandRulesFor, addProjectRule, setSettingsStatus,
-        clampThinkingBudget, refreshSettingsPane, renderPresetSelect,
+        refreshSettingsPane, renderPresetSelect,
         refreshPromptSettings, renderModelList, refreshUsageLine, closeModelEditor, bindSettingsPane,
         isPathApproved, addCommandApprovalRule, matchCommandApproval, projectRulesPath, hasProjectScope,
         ensureProjectRules, refreshChatSettings, refreshMemoryPath, providerLabelFor,
@@ -1964,6 +1972,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // requestPatchApproval / patchResultText 构造于本模块之后，一律惰性转发。
     const worktreeMod = createWorktreeModule({
         backend,
+        onChipSync: () => summaryPanel?.invalidate('worktree'),
         scope: {
             rootOf: (session: any) => sessionScopeRoot(session),
             current: currentSession,
@@ -1972,7 +1981,7 @@ export function createAIPanel(options: AIPanelOptions) {
             snapshotDirty: opts.isFileDirty,
         },
         session: {
-            list: () => sessionList(),
+            list: () => [...sessionList(), ...sideDrafts.values()],
             // 子代理模块此时尚未构造：惰性箭头
             subWorktrees: (...args: Parameters<typeof subagentsMod.worktreeNamesForSession>) => subagentsMod.worktreeNamesForSession(...args),
         },
@@ -2139,7 +2148,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // 内容区「支线对话」标签页的渲染入口：宿主给容器，面板用自己的渲染函数画进去。
     // 不调 renderMessages 外壳——那会顺手刷新面板的结构面板与大纲，跟这个会话无关。
     function renderSideChatInto(root: any, sessionId: any, keepScroll?: any) {
-        return transcriptView.renderSideChatInto(root, sessionId, keepScroll);
+        return preserveEdit(root, () => transcriptView.renderSideChatInto(root, sessionId, keepScroll));
     }
 
     // ---------- 支线对话标签页的桥（状态 / 发送 / 停止 / 胶囊 / 会话切换通知） ----------
@@ -2150,10 +2159,10 @@ export function createAIPanel(options: AIPanelOptions) {
         currentSession: () => currentSession(),
         streamOf: (id) => streamOf(id),
         compactOf: (id) => compactOf(id),
-        startSessionTurn: (session, text, options: any) => startSessionTurn(session, text, options),
+        submit: (session,text,extra)=>submitText(text,null,extra), onOverBudget:s=>maybeAutoCompact(s),
         stopGeneration: (live: any) => stopGeneration(live, true),
         bgJobEntries: () => subagentsMod.bgJobEntries(),
-        activeSubCount: () => activeSubCount(),
+        activeSubCount: id => activeSubCount(id),
         timerMod: () => timerMod,
         ensureOpen: () => ensureOpen(),
         el: () => el,
@@ -2162,10 +2171,7 @@ export function createAIPanel(options: AIPanelOptions) {
         promoteSideChat: (session: any) => promoteSideChat(session),
         takeoverMod: () => takeoverMod,
         handleMessageClick: (e, session) => handleMessageClick(e, session),
-        isSessionBusy: (id) => isSessionBusy(id),
-        lastUserIndex: (session) => lastUserIndex(session),
-        attachmentsFromImages: (images: any) => attachmentsFromImages(images),
-        attachmentsFromVideos: (videos: any) => attachmentsFromVideos(videos),
+        desktopActive:s=>desktopMod.activeOn(s),
         sessionUsageTotals: (session) => sessionUsageTotals(session),
         estimateCurrentTokens: (session) => estimateCurrentTokens(session),
         // 支线 /compact：生成中登记排队（轮末由同一条收尾消费），否则立即压缩。
@@ -2241,6 +2247,7 @@ export function createAIPanel(options: AIPanelOptions) {
                 try { await sessionStore.whenIdle(id); } catch {}
             }
         }
+        summaryPanel?.dispose();
         inputBindings.dispose();
         composerExpand.dispose();
         settingsControls.dispose();
@@ -2352,7 +2359,7 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 预算锚点由 contextEstimate 唯一持有；附件 / 组装器 / 工具表在后面才初始化，惰性取用。
     const contextEstimate = createAIContextBudget({
-        getSettings: () => settings, contextWindowOf, cache: promptSvc,
+        getSettings: () => settings, contextWindowOf, cache: promptSvc, modelOf: session => entryOf(session)?.model,
         tools: session => toolsForScope(currentScopeOf(session), !!session?.planMode, session),
         sessions: {current: currentSession, byId: sessionById, busy: id => isSessionBusy(id)},
         view: {
@@ -3541,8 +3548,8 @@ export function createAIPanel(options: AIPanelOptions) {
     // ---------- 流式对话 ----------
     // UI 门禁留在面板；单飞令牌、流注册与主回合事件路由由 turnRuntime 持有。
 
-    // 发送门禁（上下文超过窗口 90% 即禁止发送）：updateCtxBanner 按当前会话估算回写（ai-manage-dialogs → setCtxGate），本处只消费；
-    // percent 一并留存供后续展示。compactBlocked（估算 ≥100%）：压缩请求也发不出去，UI 各处按档区分出口文案。
+    // 发送门禁（上下文超过窗口 100% 才禁止发送）：updateCtxBanner 按当前会话估算回写（ai-manage-dialogs → setCtxGate），本处只消费；
+    // percent 一并留存供后续展示。超过 100% 时仍允许裁剪历史后生成摘要。
     // 每次渲染/切会话都会走 updateContextCount → updateCtxBanner 刷新，无会话切换残留。
     const ctxGate = {blocked: false, compactBlocked: false, percent: 0};
 
@@ -3763,7 +3770,7 @@ export function createAIPanel(options: AIPanelOptions) {
     });
 
     nextSuggestion = createPanelSuggestion({
-        model: {
+        model: {recordEffect: payload => backend.AIUsageStatsRecord?.(payload),
             getConfig: () => config,
             sendChat: (id, cfg, messages, tools, retryMax) => backend.AISendChat(id, cfg, messages, tools, retryMax),
             cancelChat: id => backend.AIStop(id),
@@ -3790,7 +3797,7 @@ export function createAIPanel(options: AIPanelOptions) {
         sessionById, currentSession, build: turnBuild,
         queue: createRoundQueue(() => queueMod, id => flushAgentNotices(id)),
         compact: {
-            afterStop: session => startCompact({session, stayPaused: true}), startBoundary: options => startCompact(options), maybeAuto: session => !streamOf(session.id) && maybeAutoCompact(session), clearLoopCounts: compactPolicy.clearLoopCounts,
+            afterStop: session => startCompact({session, stayPaused: true}), startBoundary: options => startCompact(options), clearLoopCounts: compactPolicy.clearLoopCounts,
             runPending: session => insightMod.runPendingCompact(session),
         },
         audit: {
@@ -3876,7 +3883,7 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 常规流与断流重试共用同一组会话、视图端口，不能退回到面板当前会话。
     const streamSessions = {current: currentSession, byId: sessionById, profileOf, entryOf, isOpen};
-    const streamUi = {showNote, noteForSession, renderMessages, setStreaming: setStreamingUI};
+    const streamUi = {showNote, clearNoteKind, noteForSession, renderMessages, setStreaming: setStreamingUI};
     const streamHandlers = createStreamEventHandlers({
         sessions: streamSessions, persistSessions,
         ui: {...streamUi, updateAssistant: (...args) => updateAssistantElement(...args)},
@@ -3901,6 +3908,24 @@ export function createAIPanel(options: AIPanelOptions) {
                 editorOpen: () => document.getElementById('dlg-model-editor')?.classList.contains('hidden') === false,
                 saveAndRefresh: () => { cfgWriter.save(); refreshSettingsPane(); refreshChatSettings(); },
                 flash, showNote,
+                // Anthropic 会话级覆盖的思考预算若超过服务端收紧后的输出窗口，清掉覆盖回到
+                // 模型默认档，避免下一轮 scoped 预算把 max_tokens 抬回去反复触发同一 400。
+                reconcileSessionOverride: (stream: any, entry: any) => {
+                    const session: any = stream && stream.sessionId ? sessionById(stream.sessionId) : null;
+                    const override = session && session.reasoningOverride;
+                    if (!override || !entry) return '';
+                    const profile: any = (config.profiles || []).find((item: any) => item && item.id === override.profileId);
+                    if (!profile || profile.provider !== 'anthropic') return '';
+                    const effective = scopedReasoning(session, profile, entry, null);
+                    const budget = Number(effective && effective.thinkingBudget) || 0;
+                    const windowCap = Number(entry.outputWindow) || 0;
+                    if (!effective || effective.thinking !== true || !(windowCap > 0) || budget < windowCap) return '';
+                    delete session.reasoningOverride;
+                    persistSessions();
+                    refreshChatSettings();
+                    renderModelChip();
+                    return '本会话的思考强度已恢复为跟随模型设置（原档位的思考预算超过模型的最大输出）';
+                },
             }),
             handleThinkLoopGuard: (stream, delta, onScreen) => turnDomain.handleThinkLoopGuard(stream, delta, onScreen),
         },
@@ -3993,7 +4018,7 @@ export function createAIPanel(options: AIPanelOptions) {
         desktop: {
             enabledOn: (session: any) => desktopMod.enabledOn(session),
             activeOn: (session: any) => desktopMod.activeOn(session),
-            activeInfo: (session: any) => desktopMod.activeInfo(session),
+            activeInfo: (session: any) => desktopMod.activeInfo(session), owner:()=>sessionById(desktopMod.ownerId()),
         },
     });
 
@@ -4001,7 +4026,7 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // ---- 桌面控制：会话级启用 + 控制模式提示（跑马灯 / 标题胶囊）----
     // 两处提示只在「本会话已启用」/「正在控制模式」时显示；控制模式是易失状态（ai-desktop-control.ts 只存内存）。
-    function syncDesktopControlUI() { permissionView.syncDesktop(); }
+    function syncDesktopControlUI() { permissionView.syncDesktop(); summaryPanel?.invalidate('desktop'); }
     function broadcastDesktopState(session: any) {
         if (typeof opts.emitAppEvent === 'function' && session && session.id) opts.emitAppEvent('desktop-grant-changed', {sessionId: session.id, enabled: session.desktopEnabled === true});
     }
@@ -4109,7 +4134,6 @@ export function createAIPanel(options: AIPanelOptions) {
         el, getConfig: () => config, appendNote: (session, note) => appendModelSwitchNote(session, note),
         session: {current: () => currentSession(), persist: () => persistence.persist(currentSession() || undefined), isOpen: () => isOpen()},
         saveConfig: () => { void saveAIConfig(); },
-        clampThinkingBudget: (profile, entry, field) => clampThinkingBudget(profile, entry, field),
         maybeAutoCompact: (session: any) => maybeAutoCompact(session),
         catalogMatch: (modelId: string, profile?: any, entry?: any) => catalogHitForRequest(
             profile || null,
@@ -4293,7 +4317,8 @@ export function createAIPanel(options: AIPanelOptions) {
         return sessionRewind.rewind(session, index);
     }
 
-    const {regenerateLast, canInlineEdit, beginInlineEdit, snapshotInlineEdit, restoreInlineEdit} = createAIMessageResubmit({
+    const {regenerateLast, canInlineEdit, beginInlineEdit, snapshotInlineEdit, restoreInlineEdit, preserveEdit,suspendEdit,resumeEdit} = createAIMessageResubmit({
+        repaintHost: (root,id) => transcriptView.renderSideChatInto(root,id,true,true),
         editor: {
             ui: aiUiPort, flash, askConfirm, currentSession, sessionById: id => sessionById(id),
             canStartTurn: (session, opts) => canStartTurn(session, opts), msgHost,
@@ -4309,7 +4334,7 @@ export function createAIPanel(options: AIPanelOptions) {
         },
         busy: (id, opts) => isSessionBusy(id, opts), start: (session, text, opts) => startSessionTurn(session, text, opts),
         submit: (text, index, extra) => submitText(text, index, extra),
-        failure: (result, opts) => flashTurnStartFailure(result, opts), diagnose: result => diagTurnStartFailure(result),
+        failure: (result, opts) => { diagTurnStartFailure(result); flashTurnStartFailure(result, opts); },
     });
 
 
@@ -4346,7 +4371,7 @@ export function createAIPanel(options: AIPanelOptions) {
     const loadComposerDraft = (...args: Parameters<typeof composerDrafts.load>) => composerDrafts.load(...args);
     const dropComposerDraft = (...args: Parameters<typeof composerDrafts.drop>) => composerDrafts.drop(...args);
     const stashWorkspaceDraft = (...args: Parameters<typeof composerDrafts.stashWorkspace>) => composerDrafts.stashWorkspace(...args);
-    const setComposerDraft = (id:string,text:string) => composerDrafts.setDraft(id,text,sideDrafts.has(id));
+    const setComposerDraft = (id:string,text:string,items?:any[]) => composerDrafts.setDraft(id,text,sideDrafts.has(id),items);
 
     // origin 只进操作记录（detail.via）：列表 / 桥 / 补水重试 / 归档兜底同形，不带来源就无法区分用户点与程序切。
     // 切换实现在 session/ai-session-navigation.ts，装配在 compose/session-factory.ts（三个宿主状态走 getter/setter）。
@@ -4482,6 +4507,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // 会话生命周期在 session/ai-session-lifecycle.ts：删会话的十项连带清理收口成 cleanup 端口组（漏一项就是内存残留）；
     const lifecycle = createAISessionLifecycle({
         sessions: {
+            sides:{load:ensureSessionLoaded,detach:id=>sidechatMod.detach(id),failed:id=>sidechatMod.hasFailed(id)},
             draftsOf: id => [...sideDrafts.values()].filter(d=>d.sideOf===id),
             list: () => sessionList(),
             current: () => currentSession(),
@@ -4832,6 +4858,11 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 斜杠命令（阶段 3 拆出：ai-slash.ts；slashState 与输入区共享同一对象）
     const slashMod = createAISlash({
+        workspace: {
+            sessionId: () => currentSession()?.id || '', scopeRoot: currentSessionScopeRoot, joinPath: aiJoinPath,
+            findFiles: (root, pattern) => backend.FindFiles(root, pattern, 16),
+            createWorktree: (label: string, opts?: {provider: 'snapshot'}) => worktreeMod.createForSession(currentSession(), label, opts),
+        },
         ui: {...aiUiPort, openSide: question => {
             if (pendingEdit || groupBridge.getPanelView() === 'group') return false;
             return !!openSideChat({question});
@@ -4839,7 +4870,6 @@ export function createAIPanel(options: AIPanelOptions) {
         el,
         slashState,
         positionOverlays,
-        // 惰性转发：两别名随输入区域构造于本模块之后
         resizeInput: (...args: Parameters<typeof resizeInput>) => resizeInput(...args),
         contextSummaryText,
         // /compact：生成中登记排队；已排队时覆盖合并（toggle:false——命令要的是「压」不是取消）
@@ -4856,13 +4886,10 @@ export function createAIPanel(options: AIPanelOptions) {
         showSkillsDialog,
         handlePlanCommand,
         runInitAgentsMd,
-        // 斜杠技能补全与调用：listSkills（5s 缓存）、来源标签、附件与直发/排队出口
         listSkills: (...args: Parameters<typeof listSkills>) => listSkills(...args),
         addAttachment: (...args: Parameters<typeof addAttachment>) => addAttachment(...args),
-        // 斜杠命令只发正文（第二参 ev 是键盘事件，命令路径没有）——deps 声明也只收 text。
         sendComposerMessage: (text) => composerMod.sendComposerMessage(text),
         sendBridgeMessage: (participant, content, replyTo) => sendBridgeMessageFromSession({backend, session: currentSession(), pending: sessionsPending(), participant, content, replyTo}),
-        createWorktree: (label: string, opts?: {provider: 'snapshot'}) => worktreeMod.createForSession(currentSession(), label, opts),
     });
     const hideSlash = () => slashMod.hideSlash();
     const updateSlash = () => slashMod.updateSlash();
@@ -4896,7 +4923,7 @@ export function createAIPanel(options: AIPanelOptions) {
                 session.browserBackgroundGrant = false;
                 session.browserScriptAllow = [];
                 session.browserActAllowOrigins = [];
-                session.summary = null;
+                session.summary = null; delete session.sideSource;
                 session.archived = [];
                 // 清空会话也要抹掉压缩累计用量，否则统计行残留旧 token（审查 M1）
                 session.archivedUsage = null;
@@ -5105,9 +5132,9 @@ export function createAIPanel(options: AIPanelOptions) {
             openExpandEditor: () => composerMod.openExpandEditor(),
             showPermissionMenu: () => showPermissionMenu(),
             desktopEntry: {
-                toggle: () => toggleDesktopControlForCurrent(),
+                toggle: () => setDesktopControlEnabled(sessionById(desktopMod.ownerId()),false,{}),
                 // 标题胶囊改走这里：打开内容区「桌面控制」标签页（跑马灯仍是立即收回）
-                openTab: () => (desktopOpsView ? desktopOpsView.openTabForCurrent() : null),
+                openTab: () => desktopMod.ownerId() && desktopMod.ownerId() !== currentSession()?.id ? switchSession(desktopMod.ownerId(),'desktop') : desktopOpsView?.openTabForCurrent(),
             },
             togglePlanMode: () => togglePlanMode(),
             showModelPicker: () => showModelPicker(),
@@ -5131,8 +5158,7 @@ export function createAIPanel(options: AIPanelOptions) {
                 openKind: () => usageMod.openStatsPopKind(),
             },
             ctxPop: {toggle: () => toggleCtxPop(), hide: () => hideCtxPop()},
-            changesPop: {show: () => showChangesPopover(), hide: () => hideChangesPopover()},
-            closeDialog: () => closeAIDialog(),
+            changesPop: {hide: () => hideChangesPopover()},
         },
         sessionModelRef: (session: any) => sessionModelRef(session),
         transcript: {
@@ -5178,18 +5204,45 @@ export function createAIPanel(options: AIPanelOptions) {
             isOpen: () => isOpen(),
             workspaceContext: () => getWorkspaceContext(),
             sessionScopeRoot: (...args: Parameters<typeof sessionScopeRoot>) => sessionScopeRoot(...args),
-            side: () => (settings.aiPanelSide === 'left' ? 'left' : 'right'),
+            side: () => (settings.aiPanelSide === 'right' ? 'right' : 'left'),
             setSide: (next) => { settings.aiPanelSide = next; },
         },
     });
     // 窗口形态与几何的出口：上面四个提升转发壳与 init / open 里的调用都指向它。
     const panelWindow = panelDomain.window;
 
+    // 窗口关闭 / 重载（pagehide）：尽力取消本页所有在飞 search_text。
+    // requestId 挂在正在运行的 tool 消息上；取消失败不阻塞卸载（Go 侧应用退出另有
+    // CancelAllSearches 兜底，搜索任务结束/取消后注册表自动清空）。
+    function cancelPageSearchRequests() {
+        try {
+            for (const session of sessionList() as any[]) {
+                for (const msg of ((session && session.messages) || []) as any[]) {
+                    if (!msg || msg.role !== 'tool' || !msg.searchRequestId) continue;
+                    const requestId = String(msg.searchRequestId);
+                    msg.searchRequestId = '';
+                    try {
+                        const pending = backend.CancelSearch ? backend.CancelSearch(requestId) : null;
+                        if (pending && typeof (pending as any).catch === 'function') {
+                            // 忽略原因：窗口正在销毁，取消失败不阻塞卸载
+                            (pending as any).catch((e: any) => { console.warn('取消搜索失败', e); });
+                        }
+                    } catch (e) {
+                        console.warn('取消搜索调用失败', e);
+                    }
+                }
+            }
+        } catch (e) {
+            console.warn('关闭前取消搜索失败', e);
+        }
+    }
+
     function bindPanelInteractions() {
         panelDomain.bind();
         // 关窗 / 重载前把还没落盘的会话再冲一次：工具结果、轮次收尾这些消息都是异步追加的，用户刚看到结果就退出时不能只留在内存里
         // （磁盘模式才有意义，legacy 走 localStorage）。留在主文件而不进 panel 工厂：它读的是存储模式与会话加载状态，属持久化策略而非面板绑定。
         window.addEventListener('pagehide', () => {
+            cancelPageSearchRequests();
             for (const id of desktopMod.snapshot().sessions) releaseDesktopControl({id});
             persistence.flushOnPageHide();
         });
@@ -5263,10 +5316,10 @@ export function createAIPanel(options: AIPanelOptions) {
         },
         menu: {
             canExpand: () => !!openComposerExpandTabOutlet,
-            createTimer: () => timerMod.openCreateDialog(), createReminder: () => remindersMod.openCreateDialog(),
-            openDeliverComposer: () => openDeliverComposer(), openSideChat: () => openSideChat({session: currentSession()}),
-            requestCompact: () => turnDomain.requestCompactSmart(), runInitAgentsMd: () => runInitAgentsMd(),
-            showPromptDialog: () => showPromptDialog(), showMemoryDialog: () => showMemoryDialog(),
+            createTimer: s => timerMod.openCreateDialog(undefined,s.id), createReminder: s => remindersMod.openCreateDialog(s),
+            openDeliverComposer: session => openDeliverComposer({session}), openSideChat: (session,question) => openSideChat({session,question}),
+            requestCompact: () => turnDomain.requestCompactSmart(), runInitAgentsMd: session => initAgentsMd.run({session,root:sessionScopeRoot(session),valid:()=>sessionById(session.id)===session && !sideDrafts.has(session.id) && !isSessionBusy(session.id) && !session.archivedAt}),
+            showPromptDialog: target => showPromptDialog(target,()=>sessionById(target.id)===target, target.sideOf ? composerDrafts.readItems(target.id) : undefined), showMemoryDialog: () => showMemoryDialog(),
             showSkillsDialog: () => showSkillsDialog(),
         },
         expand: {
@@ -5421,7 +5474,7 @@ export function createAIPanel(options: AIPanelOptions) {
 
     const sidechatMod = createAISidechat({
         registry: sessionRegistry,
-        drafts: sideDrafts, busy:isSessionBusy,
+        drafts: sideDrafts, hydrate:ensureSessionLoaded, changingIsolation:worktreeMod.changing, busy:isSessionBusy,
         getSessions: () => sessionList(),
         sessionById,
         currentSession,
@@ -5429,7 +5482,7 @@ export function createAIPanel(options: AIPanelOptions) {
         persistSessions,
         switchSession,
         renderSessionList,
-        setDraft: setComposerDraft,
+        setDraft: setComposerDraft, readItems:composerDrafts.readItems,
         appendParentDraft: (id, text) => {
             const active = currentSession()?.id === id && groupBridge.getPanelView() !== 'group' && !!el.input;
             if (active && pendingEdit) return false;
@@ -5720,6 +5773,29 @@ export function createAIPanel(options: AIPanelOptions) {
     const unmountAgentView = (...args: Parameters<typeof subagentsMod.unmountAgentView>) => subagentsMod.unmountAgentView(...args);
     const mountTeamView = (...args: Parameters<typeof subagentsMod.mountTeamView>) => subagentsMod.mountTeamView(...args);
     const unmountTeamView = (...args: Parameters<typeof subagentsMod.unmountTeamView>) => subagentsMod.unmountTeamView(...args);
+    summaryPanel = createAiSummaryPanel({
+        panel, root: el.summaryPanel || panel, toggleBtn: el.summaryBtn || panel,
+        settings, persistLight: typeof opts.persistSettingsLight === 'function' ? opts.persistSettingsLight : () => saveSettings(),
+        currentSession: () => currentSession(),
+        subagents: {
+            hudSummaryStats: () => subagentsMod.hudSummaryStats(),
+            renderChipsPop: (kind, opts) => subagentsMod.renderChipsPop(kind, opts),
+            prepareSummaryTerms: () => subagentsMod.prepareSummaryTerms(),
+            hideChipsPop: () => subagentsMod.hideChipsPop(),
+        },
+        timers: {renderPop: (h, o) => timerMod.renderPop(h, o), unmountPop: h => timerMod.unmountPop(h), summaryState: () => timerMod.summaryState()},
+        schedules: {renderSchedulePop: (h, o) => scheduleMod.renderSchedulePop(h, o), summaryState: () => scheduleMod.summaryState(), renderChip: () => scheduleMod.renderChip()},
+        mailbox: {count: () => inputStack.mailboxView.count(), renderInto: host => renderMailboxPopInto(host)},
+        pending: {list: () => pendingAsksView.list(), renderPop: (h, o) => pendingAsksView.renderPop(h, o)},
+        changes: {updateChangesUI: () => changesMod.updateChangesUI(), renderChangesListInto: h => changesMod.renderChangesListInto(h), setChangesViewListener: fn => changesMod.setChangesViewListener(fn)},
+        worktree: {openChipDialog: () => worktreeMod.openChipDialog()},
+        desktop: {
+            enabledOn: s => desktopMod.enabledOn(s), activeOn: s => desktopMod.activeOn(s),
+            openTab: () => desktopMod.ownerId() && desktopMod.ownerId() !== currentSession()?.id ? switchSession(desktopMod.ownerId(),'desktop') : desktopOpsView?.openTabForCurrent(),
+            toggle: () => toggleDesktopControlForCurrent(),
+        },
+        hideLegacyOverlays: () => { subagentsMod.hideChipsPop(); hideStatsPops(); hideCtxPop(); hideSlash(); hideChangesPopover(); },
+    });
     // 团队详情标签页的主代理信息：标题 / 模型标签 / 权限档 / 生成状态（流注册表在面板闭包）
     function mainAgentInfoOf(sessionId: any) {
         const session = sessionById(String(sessionId || ''));
@@ -5872,7 +5948,7 @@ export function createAIPanel(options: AIPanelOptions) {
         formatSearchAnswer: (result: any, opts: any, ctx: any) => formatSearchAnswer(result, opts, ctx),
         normalizePath: (path: any) => aiNormalizePath(path),
     });
-    const execMemberTool = (name: any, argsJson: any, workspace: any) => groupMemberTools.execMemberTool(name, argsJson, workspace);
+    const execMemberTool = (name: any, argsJson: any, workspace: any, owner?: any) => groupMemberTools.execMemberTool(name, argsJson, workspace, owner);
 
     // 桌面执行器急停 / 异常停止：立即退出控制模式、给会话投递应用消息、通知用户（去重在模块内）。
     const desktopEmergency = createDesktopEmergencyNotifier({
@@ -6043,7 +6119,7 @@ export function createAIPanel(options: AIPanelOptions) {
             deliverToSessions: (...args: Parameters<typeof noticesMod.deliverToSessions>) => noticesMod.deliverToSessions(...args),
             resolveModel: (ref: any) => resolveChatModelRef(ref),
             // 群成员只读工具执行体（G5 落地）：路径钳在群工作区内，无审批无提权
-            execMemberTool: (name: any, argsJson: any, workspace: any) => execMemberTool(name, argsJson, workspace),
+            execMemberTool: (name: any, argsJson: any, workspace: any, owner?: any) => execMemberTool(name, argsJson, workspace, owner),
             openDialog: (...args: Parameters<typeof openAIDialog>) => openAIDialog(...args),
             closeDialog: () => closeAIDialog(),
             node: (tag: any, className: any, text: any) => dialogNode(tag, className, text),
@@ -6275,31 +6351,31 @@ export function createAIPanel(options: AIPanelOptions) {
         bridgeRefreshAgents: () => settingsMod.refreshAgentsPane(),
         bridgeSideQueue: queueMod.queueSide,
         bridgeRenderSideChat: (root: any, sessionId: any) => renderSideChatInto(root, sessionId),
-        bridgeLoadSide: (id:string) => sessionById(id)?._stub ? ensureSessionLoaded(sessionById(id)) : undefined,
+        bridgeSessionListReady:sessionListReady, bridgeLoadSide: (id:string) => sessionById(id)?._stub ? ensureSessionLoaded(sessionById(id)) : undefined,
         bridgeSideChatState: (id: any) => ({...sideChatBridge.sideChatState(id), draft:sideDrafts.has(id), stub:!!sessionById(id)?._stub,
             starting:startingTurns.has(id), scopeLabel:scopeLabel(sessionById(id)?.scope || 'read'), ctrlEnter:settings.aiSendKey === 'ctrl-enter', queued:queueMod.itemsForSession(id).length, paused:queueMod.isQueuePaused(id)}),
         bridgeSideChatDraft: (id: string) => composerDrafts.readText(id),
-        bridgeSaveSideChatDraft: (id: string, text: string) => { if (sessionById(id)) setComposerDraft(id, text); },
+        bridgeSaveSideChatDraft: sidechatMod.saveDraft,
         bridgeSideChatSend: (id: string, text: string, options: any) =>
             sidechatMod.submitSide(id, text, () => sideChatBridge.sendSideChatMessage(id, text, options)),
         bridgeSideInput: (id:string, host:any) => sidechatMod.mountInput(id,host,
-            {inputStack, nextSuggestion, pickerMod, showPermissionMenu, slashMod, composerExpand, cancelStartingTurn, cancelOneShot, sessionScopeRoot, runningBackgroundCountOf: subagentsMod.runningBackgroundCountOf}),
+            {inputStack, modelActions,persist:persistSessions,createWorktree:(s,label,opts)=>worktreeMod.createForSession(s,label,opts), exportSession, handlePlanCommand:permissionActions.handlePlanCommand, nextSuggestion, pickerMod, showPermissionMenu, slashMod, composerExpand, cancelStartingTurn, cancelOneShot, sessionScopeRoot, runningBackgroundCountOf: subagentsMod.runningBackgroundCountOf}),
         bridgeSideOptions: (id: string, key?: string, value?: string) =>
-            sidechatMod.settings(id, key, value, {config, permissionActions, pinSessionModel, isSessionBusy, host:hostContainer, refresh:notifySideChatHosts}),
+            sidechatMod.settings(id, key, value, {permissionActions, isSessionBusy, host:hostContainer, refresh:notifySideChatHosts}),
         bridgeSideDraftClosed: (id: string) => sidechatMod.closeDraft(id, composerDrafts.readText(id)),
         bridgeSideChatStop: (id: any) => sideChatBridge.stopSideChatMessage(id),
         bridgeSideChatChips: (id: any) => sideChatBridge.sideChatChipsOf(id),
         bridgeSideChatChip: (kind: any) => sideChatBridge.openSideChatChip(kind),
         bridgeSideChatReturnToOwner: (id: any) => sideChatBridge.returnToSideChatOwner(id),
-        bridgeSideChatPromote: (id: any) => sideChatBridge.promoteSideChatFromTab(id),
+        bridgeSideUpgrade:sidechatMod.upgrade, bridgeSideChatPromote: (id: any) => sideChatBridge.promoteSideChatFromTab(id),
         bridgeSideChatTakeover: (root: any, id: any) => sideChatBridge.renderSideChatTakeover(root, id),
         bridgeSideChatClick: (e: any, id: any) => sideChatBridge.sideChatClick(e, id),
         // 宿主登记（viewHosts 真表）：增量更新（工具卡 / ask 倒计时）与数据改动通知按此路由
-        bridgeSideChatHostRegister: (id: any, host: any) => messageHosts.registerSideChatHost(id, host),
+        bridgeSuspendEdit:suspendEdit, bridgeResumeEdit:resumeEdit, bridgeSideChatHostRegister: (id: any, host: any) => messageHosts.registerSideChatHost(id, host),
         bridgeSideChatHostUnregister: (id: any, host: any) => messageHosts.unregisterSideChatHost(id, host),
-        // 统计行与 slash 子集（/compact /clear /context /help）——面板外壳命令不进支线
+        // 工作侧聊由共享命令控制器分派；旧问答仅使用桥的只读命令。
         bridgeSideChatStats: (id: any) => sideChatBridge.sideChatStatsOf(id),
-        bridgeSideChatSlash: (id: any, name: any) => sideDrafts.has(id) && ['/clear','/compact'].includes(name) ? {message:'首次发送后可使用此命令'} : sideChatBridge.sideChatSlash(id, name),
+        bridgeSideChatSlash: (id: any, name: any) => sideDrafts.has(id) && /^\/(clear|compact)(?:\s|$)/i.test(name.trim()) ? {message:'首次发送后可使用此命令'} : sideChatBridge.sideChatSlash(id, name),
         // 输入区展开编辑标签页（转发表在 compose/composer-expand-factory.ts）
         ...composerExpand.bridgeMethods,
         // 桌面控制标签页（正文视图在 desktop/ai-desktop-ops-view.ts）

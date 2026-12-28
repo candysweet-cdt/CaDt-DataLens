@@ -98,6 +98,7 @@ export type SettingsPorts = {
         getFloatCollapsed: () => boolean;
         /** 额度查询完成后刷新 composer 胶囊（自动 sweep 批次结束时回调）。 */
         onUsageQuotaUpdated: () => void;
+        onSummaryInvalidate?: (kind: string) => void;
     };
     /** 持久化出口。 */
     persist: {
@@ -395,6 +396,7 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
             return session ? session.id : '';
         },
         onSchedulesChanged: () => {
+            ports.ui.onSummaryInvalidate?.('schedules');
             if (ports.cross.chipsPopKind() === 'schedules') ports.cross.renderChipsPop('schedules');
         },
     }) as any;
@@ -416,6 +418,7 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         // 弹层复用 chips-pop 机制（kind=timers），内容经 renderChipsPopExtra 钩子由本域提供
         togglePop: (chip) => ports.cross.toggleChipsPop('timers', chip),
         onTimersChanged: () => {
+            ports.ui.onSummaryInvalidate?.('timers');
             if (ports.cross.chipsPopKind() === 'timers') ports.cross.renderChipsPop('timers');
         },
         onFire: (payload: any) => {

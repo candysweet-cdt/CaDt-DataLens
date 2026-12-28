@@ -54,6 +54,10 @@ export interface AIUiPort {
     updateHeadHud: (...args: any[]) => void;
     /** 重绘 HUD 的胶囊溢出弹层。 */
     renderChipsPopExtra: (...args: any[]) => void;
+    /** 摘要面板分区状态失效通知（kind 为分区名或 'hud' / 'changes' / 'timers-meta'）；摘要未打开时为空操作。 */
+    onSummaryInvalidate?: (kind: string) => void;
+    /** 摘要打开期间拦截胶囊浮层请求：返回 true 表示已转为展开并定位摘要对应分区。 */
+    openSummarySection?: (kind: string) => boolean;
 
     // ---- 输入区 ----
     /** 重绘排队消息条。 */

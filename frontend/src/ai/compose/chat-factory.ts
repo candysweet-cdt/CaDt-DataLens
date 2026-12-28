@@ -679,7 +679,17 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         btn.type = 'button';
         btn.className = 'ai-load-earlier-btn';
         btn.textContent = '↑ 上方还有 ' + start + ' 条更早消息';
-        btn.addEventListener('click', () => loadEarlierMessages());
+        const host = msgHost();
+        const session = transcriptView.renderSessionOf();
+        btn.addEventListener('click', () => {
+            if (host === el.messages) return loadEarlierMessages();
+            if (!session || !host.isConnected) return;
+            const state = renderWindowState(session);
+            const height = host.scrollHeight, top = host.scrollTop;
+            state.start = windowStartFrom(session, start);
+            transcriptView.renderSideChatInto(host, session.id, true, true);
+            host.scrollTop = top + host.scrollHeight - height;
+        });
         row.appendChild(btn);
         msgHost().appendChild(row);
     }

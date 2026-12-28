@@ -32,14 +32,21 @@ export function formatWebFetchOutput(result: any) {
     return lines.join('\n');
 }
 
-export function formatWebSearchOutput(query: any, result: any) {
+export function formatWebSearchOutput(query: any, result: any, backend?: any) {
     const results = (result && Array.isArray(result.results)) ? result.results : [];
     if (!results.length) {
         return '搜索「' + query + '」没有找到结果。换更短的关键词，或直接用 web_fetch 打开已知 URL。';
     }
     const engine = String((result && result.engine) || 'bing');
     const engineLabel = engine === 'bing' ? '内置 Bing' : (engine === 'mcp' ? '本地 MCP' : '外部来源');
-    const lines = ['搜索「' + query + '」（' + engineLabel + '）：共 ' + results.length + ' 条', ''];
+    // 回显实际后端名（model 参数按它点名）；内置实现名与后端名不同时两个都写，免得模型照着
+    // 「内置 Bing」去点名却撞上后端名 backend-2 报「未找到后端」。
+    const backendName = String((backend && backend.name) || '').trim();
+    const builtinName = String((backend && backend.builtin) || '').trim();
+    const via = backendName && backendName.toLowerCase() !== builtinName.toLowerCase()
+        ? '后端 ' + backendName + ' · ' + engineLabel
+        : engineLabel;
+    const lines = ['搜索「' + query + '」（' + via + '）：共 ' + results.length + ' 条', ''];
     results.forEach((item: any, index: any) => {
         lines.push((index + 1) + '. ' + (item.title || '（无标题）'));
         if (item.url) lines.push('   ' + item.url);

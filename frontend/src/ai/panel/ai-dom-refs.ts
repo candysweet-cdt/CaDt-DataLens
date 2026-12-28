@@ -17,8 +17,9 @@
 // 而不是运行时状态——判空只会把问题从「渲染异常」变成「某处静默无反应」。保持 null
 // 原样传给调用方，谁用谁决定（与搬出前逐字一致）。
 
-import {createSelect, createSwitch, createTextarea} from '../../core/ui/public.ts';
+import {createButton, createIconButton, createSelect, createSwitch, createTextarea} from '../../core/ui/public.ts';
 import {REASONING_MODES} from '../../core/reasoning/levels.ts';
+import {ensureSuggestStyleControls} from '../../core/ai-settings/suggest-style-controls.ts';
 
 /** 面板 DOM 引用表。键名即宿主的 `el.<key>`，选择器即元素来源。 */
 export type AIDomRefs = ReturnType<typeof createAIDomRefs>;
@@ -31,6 +32,8 @@ export type AIDomRefs = ReturnType<typeof createAIDomRefs>;
  * 仍然是构造期读一次、之后只读（节点身份不变），所以调用点 `opt.xxx` 一处未改。
  */
 export function createAISettingsDomRefs() {
+    // 表达习惯学习的一组控件：静态页只留宿主槽位，经公共工厂挂载（表单控件门禁）。
+    ensureSuggestStyleControls();
     // 浮窗未必挂载设置页；重复创建面板时保留原控件、选中值和已绑定的监听器。
     const host = document.getElementById('ai-opt-long-paste-host');
     if (host && !document.getElementById('ai-opt-long-paste')) {
@@ -98,8 +101,6 @@ export function createAISettingsDomRefs() {
         modelEntries: document.getElementById('ai-opt-entries'),
         modelCard: document.getElementById('ai-opt-model-card'),
         modelCount: document.getElementById('ai-opt-model-count'),
-        catalogNote: document.getElementById('ai-opt-catalog-note'),
-        catalogText: document.getElementById('ai-opt-catalog-text'),
         catalogFill: document.getElementById('ai-opt-catalog-fill'),
         catalogSync: document.getElementById('ai-catalog-sync'),
         catalogAuto: document.getElementById('ai-catalog-auto'),
@@ -173,7 +174,6 @@ export function createAISettingsDomRefs() {
         // 开关本体由 JS 动态创建后回填到 historyRecall（构造期 DOM 里尚无该 input，初值为 null）
         historyRecall: document.getElementById('ai-opt-history-recall'),
         historyRecallHost: document.getElementById('ai-opt-history-recall-host'),
-        historyKeysHost: document.getElementById('ai-opt-history-keys-host'),
         // 「新聊天默认配图」下拉同理：由 AI 设置页动态创建后回填（构造期初值为 null）
         chatVisualMode: document.getElementById('ai-opt-chat-visual-mode'),
         longPaste: document.getElementById('ai-opt-long-paste'),
@@ -201,6 +201,8 @@ export function createAISettingsDomRefs() {
         autoTitle: document.getElementById('ai-opt-auto-title'),
         autoTitleRefresh: document.getElementById('ai-opt-auto-title-refresh'),
         suggestNext: document.getElementById('ai-opt-suggest-next'),
+        suggestStyle: document.getElementById('ai-opt-suggest-style'),
+        suggestAdaptive: document.getElementById('ai-opt-suggest-adaptive'),
         defaultScope: document.getElementById('ai-opt-default-scope'),
         defaultDesktop: document.getElementById('ai-opt-default-desktop'),
         // 桌面控制未安装时的「去安装…」按钮容器：按钮由 createButton 工厂生成（UI 边界），
@@ -305,6 +307,40 @@ export function createAIDomRefs(panel: HTMLElement) {
         if (!element) throw new Error('AI 面板缺少必需节点：' + selector);
         return element;
     };
+    // 摘要开关与底部「变更」按钮经 core/ui 工厂创建（UI 边界禁裸 button）：插入标题栏与摘要底部。
+    const summaryBtn = createIconButton({icon: 'layout-dock', accessibleName: '摘要 · 查看任务与变更', tip: '摘要 · 查看任务与变更', appearance: 'plain', className: 'ai-icon-btn'});
+    summaryBtn.id = 'ai-summary-btn';
+    summaryBtn.setAttribute('aria-controls', 'ai-summary-panel');
+    summaryBtn.setAttribute('aria-expanded', 'false');
+    panel.querySelector<HTMLButtonElement>('#ai-side-btn')?.after(summaryBtn);
+
+    const changesBtn = createButton({
+        label: '变更', appearance: 'plain', className: 'ai-sum-changes-btn',
+    });
+    changesBtn.id = 'ai-changes';
+    changesBtn.textContent = '';
+    changesBtn.disabled = true;
+    changesBtn.setAttribute('aria-disabled', 'true');
+    changesBtn.setAttribute('aria-expanded', 'false');
+    changesBtn.setAttribute('aria-controls', 'ai-sum-changes-list');
+    const changesIco = document.createElement('span');
+    changesIco.className = 'ai-sum-changes-ico';
+    changesIco.setAttribute('aria-hidden', 'true');
+    const changesLabel = document.createElement('span');
+    changesLabel.className = 'ai-sum-changes-label';
+    changesLabel.textContent = '变更';
+    const changesCount = document.createElement('span');
+    changesCount.id = 'ai-changes-count';
+    changesCount.textContent = '0';
+    const changesStat = document.createElement('span');
+    changesStat.className = 'ai-sum-changes-stat';
+    changesStat.setAttribute('aria-hidden', 'true');
+    const changesChev = document.createElement('span');
+    changesChev.className = 'ai-sum-changes-chev';
+    changesChev.setAttribute('aria-hidden', 'true');
+    changesBtn.append(changesIco, changesLabel, changesCount, changesStat, changesChev);
+    panel.querySelector('.ai-summary-foot')?.appendChild(changesBtn);
+
     return {
         panel,
         head: panel.querySelector<HTMLDivElement>('#ai-head'),
@@ -322,11 +358,13 @@ export function createAIDomRefs(panel: HTMLElement) {
         close: panel.querySelector<HTMLButtonElement>('#ai-close'),
         newBtn: panel.querySelector<HTMLButtonElement>('#ai-new-session'),
         gitBtn: panel.querySelector<HTMLButtonElement>('#ai-git'),
-        changesBtn: panel.querySelector<HTMLButtonElement>('#ai-changes'),
-        changesCount: panel.querySelector<HTMLSpanElement>('#ai-changes-count'),
+        changesBtn,
+        changesCount,
         moreBtn: panel.querySelector<HTMLButtonElement>('#ai-more'),
         changesPop: panel.querySelector<HTMLDivElement>('#ai-changes-pop'),
         sideBtn: panel.querySelector<HTMLButtonElement>('#ai-side-btn'),
+        summaryBtn,
+        summaryPanel: panel.querySelector<HTMLElement>('#ai-summary-panel'),
         floatFullscreen: panel.querySelector<HTMLButtonElement>('#ai-float-fullscreen'),
         floatCollapse: panel.querySelector<HTMLButtonElement>('#ai-float-collapse'),
         todos: panel.querySelector<HTMLDivElement>('#ai-todos'),
@@ -342,7 +380,6 @@ export function createAIDomRefs(panel: HTMLElement) {
         dialogTitle: panel.querySelector<HTMLSpanElement>('#ai-dialog-title'),
         dialogBody: panel.querySelector<HTMLDivElement>('#ai-dialog-body'),
         dialogFoot: panel.querySelector<HTMLDivElement>('#ai-dialog-foot'),
-        dialogClose: panel.querySelector<HTMLButtonElement>('#ai-dialog-close'),
         dialogCard: panel.querySelector<HTMLElement>('.ai-dialog-card'),
         composer: panel.querySelector<HTMLElement>('.ai-composer'),
         archivedBanner: panel.querySelector<HTMLDivElement>('#ai-archived-banner'),

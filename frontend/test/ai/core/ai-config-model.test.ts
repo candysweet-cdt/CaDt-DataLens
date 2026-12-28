@@ -1,4 +1,4 @@
-import {makeReasoningOverride, scopedReasoning, reasoningMenuKeys} from '../../../src/ai/core/ai-session-reasoning.ts';
+import {makeReasoningOverride, reasoningFieldsFor, scopedReasoning, reasoningMenuKeys} from '../../../src/ai/core/ai-session-reasoning.ts';
 import test from 'node:test';
 
 test('派单思考：同模型并行关与高档走不同请求，旧配置不变，恢复后重验', async () => {
@@ -19,6 +19,18 @@ test('派单思考：同模型并行关与高档走不同请求，旧配置不�
     for (const invalid of ['on', 'max', '', null, false]) assert.throws(() => makeReasoningOverride(invalid, account, entry, catalog), /可选.*high/);
     const session = {reasoningOverride: makeReasoningOverride('high', account, entry, catalog)};
     assert.throws(() => scopedReasoning(session, account, entry, v2Source('openai', {effort: ['low']}), true), /不再支持/);
+});
+
+test('reasoningFieldsFor：Anthropic none 视同关，预算抬高输出窗口有上限', () => {
+    const anthropic = {provider: 'anthropic'};
+    const entry = {model: 'claude-sonnet-4-6', outputWindow: 4096};
+    assert.equal(reasoningFieldsFor(anthropic, entry, 'none', null).thinking, false, 'none 直接调用也按关处理');
+    assert.equal(reasoningFieldsFor(anthropic, entry, 'off', null).thinking, false);
+    const high: any = reasoningFieldsFor(anthropic, entry, 'high', null);
+    assert.equal(high.thinking, true);
+    assert.equal(high.thinkingBudget, 16000);
+    assert.equal(high.outputWindow, 20096, '预算大于输出窗口时抬到预算上方');
+    assert.ok(high.outputWindow <= OUTPUT_WINDOW_MAX, '抬升后的输出窗口不超客户端上限');
 });
 
 test('派单思考：独立开关、自动、Anthropic 预算及自定义键', () => {
@@ -61,6 +73,7 @@ import {
     modelEntryOf,
     modelRefLabel,
     modelVideoInputEnabled,
+    OUTPUT_WINDOW_MAX,
     newOpencodeSessionId,
     normalizeCtxLimit,
     normalizeModalities,

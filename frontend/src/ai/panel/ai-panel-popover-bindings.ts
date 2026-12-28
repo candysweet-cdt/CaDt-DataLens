@@ -38,8 +38,7 @@ export type AIPanelPopoverBindingsDeps = {
     };
     /** 上下文弹层。 */
     ctxPop: {toggle: () => void; hide: () => void};
-    changesPop: {show: () => void; hide: () => void};
-    closeDialog: () => void;
+    changesPop: {hide: () => void};
     startCompact: () => void;
 };
 
@@ -80,14 +79,8 @@ export function createAIPanelPopoverBindings(deps: AIPanelPopoverBindingsDeps): 
             deps.ctxPop.hide();
             deps.startCompact();
         });
-        if (el.dialogClose) el.dialogClose.addEventListener('click', () => deps.closeDialog());
-        if (el.changesBtn) {
-            el.changesBtn.addEventListener('click', (e: any) => {
-                e.stopPropagation();
-                if (el.changesPop && el.changesPop.classList.contains('hidden')) deps.changesPop.show();
-                else deps.changesPop.hide();
-            });
-        }
+        // #ai-changes 已移入摘要底部，其点击（切换内嵌列表 + stopPropagation）由 ai-summary-panel.ts 自管，
+        // 这里不再绑定按钮点击，只保留旧浮层残余态的外点 / Esc 清理（见下方监听）。
 
         // ---- 外点关闭这三个面板内浮层（共用一次监听，见文件头说明） ----
         doc.addEventListener('pointerdown', (e: any) => {

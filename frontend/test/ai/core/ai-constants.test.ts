@@ -137,25 +137,25 @@ test('aiCtxBannerState: 三档文案与门禁状态', () => {
     assert.equal(suggest.blocked, false);
     assert.equal(suggest.compactBlocked, false);
     assert.equal(suggest.text, '上下文 85%（约 222,822 / 262,144 tokens，估算），建议压缩');
-    // over 档（≥发送硬门槛 0.9、未达 100%）：红色门禁态，整体压缩仍可行
+    // 接近上限时仍可发送
     const near = aiCtxBannerState(0.95, 249036, 262144);
-    assert.equal(near.state, 'over');
-    assert.equal(near.blocked, true);
+    assert.equal(near.state, 'suggest');
+    assert.equal(near.blocked, false);
     assert.equal(near.compactBlocked, false);
-    assert.equal(near.text, '上下文 95%（约 249,036 / 262,144 tokens，估算），接近上限，请先压缩再发送');
-    // ≥100%：整体压缩请求发不出去（compactBlocked 为 true），但 startCompact 有超窗兜底，
+    assert.equal(near.text, '上下文 95%（约 249,036 / 262,144 tokens，估算），建议压缩');
+    // >100%：整体压缩请求发不出去（compactBlocked 为 true），但 startCompact 有超窗兜底，
     // 压缩仍可用——文案提示「摘要略粗」而不是禁用按钮/只让切模型
     const beyond = aiCtxBannerState(1.21, 317645, 262144);
     assert.equal(beyond.state, 'over');
     assert.equal(beyond.blocked, true);
     assert.equal(beyond.compactBlocked, true);
     assert.equal(beyond.text, '上下文 121%（约 317,645 / 262,144 tokens，估算），已超过模型上限：可压缩（摘要略粗）或切换更大上下文的模型');
-    // 边界：正好 90% 即发送门禁；正好 100% 即压缩门禁
-    assert.equal(aiCtxBannerState(0.9, 1000, 1000).blocked, true);
+    // 边界：恰好 100% 仍允许发送
+    assert.equal(aiCtxBannerState(0.9, 900, 1000).blocked, false);
     assert.equal(aiCtxBannerState(0.899, 899, 1000).blocked, false);
     const at = aiCtxBannerState(1, 1000, 1000);
-    assert.equal(at.compactBlocked, true);
-    assert.equal(at.text.includes('已超过模型上限'), true);
+    assert.equal(at.compactBlocked, false);
+    assert.equal(at.blocked, false);
     // windowSize 缺失不判门禁（估算兜底路径）
     const noWindow = aiCtxBannerState(1.5, 1000, 0);
     assert.equal(noWindow.blocked, false);
