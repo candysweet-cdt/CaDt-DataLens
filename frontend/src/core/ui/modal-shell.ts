@@ -370,6 +370,8 @@ export function createModal(opts: ModalOptions): ModalShell {
             els.card.style.position = '';
             els.card.style.left = '';
             els.card.style.top = '';
+            els.card.style.right = '';
+            els.card.style.bottom = '';
             els.card.style.transform = '';
         }
 

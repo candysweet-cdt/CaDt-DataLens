@@ -92,6 +92,8 @@ export interface DragReorderOptions {
     /**
      * Pointer Capture 驱动（可选，默认关闭）：从按下位置移动超过阈值后才开始排序并捕获指针；
      * 单击不受影响。Esc / pointercancel / 捕获丢失 / 窗口失焦取消。
+     * 触屏（pointerType=touch）改为长按约 450ms 才起拖、按住期间滑动留给原生滚动
+     * （手柄的 touch-action 按 axis 放开 pan，见 drag-reorder-pointer.ts）。
      * 仅用于单容器内排序——开启后容器内不再设 draggable，跨容器外部拖动仍用 HTML5（不要同时开）。
      */
     pointer?: boolean;
@@ -744,6 +746,18 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         if (ghostEl) ghostEl.style.transform = `translate3d(${x - ghostGrabX}px, ${y - ghostGrabY}px, 0)`;
     }
 
+    // 拖影克隆带着原项的类（.ab-btn / .ai-model-card / .tab …），原项样式里的 position / margin /
+    // transition 可能在层叠上压掉 .drag-reorder-ghost 的规则（例：.ab-btn { position: relative } 写在
+    // 拖影规则之后、同优先级即胜出），拖影就掉回文档流底部（视口外）、看着像「手上没有拖影」。
+    // 定位与去动画必须内联写死：内联样式压过一切类规则。
+    function pinGhost(ghost: HTMLElement, left: string): void {
+        ghost.style.position = 'fixed';
+        ghost.style.left = left;
+        ghost.style.top = '0';
+        ghost.style.margin = '0';
+        ghost.style.transition = 'none';
+    }
+
     function showPointerPreview(item: HTMLElement, box: DOMRect, x: number, y: number): void {
         const ghost = item.cloneNode(true) as HTMLElement;
         ghost.classList.remove(draggingClass);
@@ -756,6 +770,7 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         ghost.setAttribute('aria-hidden', 'true');
         ghost.style.width = box.width + 'px';
         ghost.style.height = box.height + 'px';
+        pinGhost(ghost, '0');
         ghostGrabX = Math.max(0, Math.min(box.width, x - box.left));
         ghostGrabY = Math.max(0, Math.min(box.height, y - box.top));
         ghostEl = ghost;
@@ -895,6 +910,7 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
             ghost.classList.add('drag-reorder-ghost');
             ghost.style.width = box.width + 'px';
             ghost.style.height = box.height + 'px';
+            pinGhost(ghost, '-10000px');
             document.body.appendChild(ghost);
             ghostEl = ghost;
             try {
@@ -1057,6 +1073,7 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         pointer = bindPointerReorder({
             container,
             selector: handleSelector || itemSelector,
+            axis,
             isBusy: () => !!draggingId || !!externalId,
             locate: (target) => {
                 if (!(target instanceof Element)) return null;

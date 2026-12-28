@@ -114,3 +114,85 @@ test('install 把三个监听挂到目标上', () => {
     });
     assert.deepEqual(registered, ['mousedown', 'mousemove', 'mouseup']);
 });
+
+// 视口桩：install 传入的窗口对象带 innerWidth/innerHeight，拖动按它夹紧。
+function viewportWindow(width, height): any {
+    return {innerWidth: width, innerHeight: height, addEventListener() {}};
+}
+
+test('拖动时夹紧在窗口内：左/上不越过 0，右/下不越过可视区边缘', () => {
+    const drag = createDialogDrag(DEFAULT_RULES);
+    drag.install(viewportWindow(800, 600));
+    const head = fakeEl(['dialog-head']);
+    const dlg = fakeEl(); // 卡片 400x300
+    head.parentElement = dlg;
+
+    drag.onMouseDown(event(head, {clientX: 150, clientY: 250}));
+    // 向左上拖出窗口：位移 (-500,-600)
+    drag.onMouseMove(event(null, {clientX: -350, clientY: -350}));
+    assert.equal(dlg.style.left, '0px');
+    assert.equal(dlg.style.top, '0px');
+
+    // 向右下拖出窗口：位移 (+1000,+1000) → 右下极限 = 800-400 / 600-300
+    drag.onMouseMove(event(null, {clientX: 1150, clientY: 1250}));
+    assert.equal(dlg.style.left, '400px');
+    assert.equal(dlg.style.top, '300px');
+});
+
+test('卡片比窗口大时贴左上角（0,0），不出现负定位', () => {
+    const drag = createDialogDrag(DEFAULT_RULES);
+    drag.install(viewportWindow(800, 600));
+    const head = fakeEl(['dialog-head']);
+    const big = fakeEl();
+    big.getBoundingClientRect = () => ({left: 100, top: 200, width: 1000, height: 800});
+    head.parentElement = big;
+
+    drag.onMouseDown(event(head, {clientX: 150, clientY: 250}));
+    drag.onMouseMove(event(null, {clientX: 180, clientY: 290}));
+    assert.equal(big.style.left, '0px');
+    assert.equal(big.style.top, '0px');
+});
+
+test('独立窗口按自身视口夹紧，不复用主窗口尺寸', () => {
+    const drag = createDialogDrag(DEFAULT_RULES);
+    drag.install(viewportWindow(500, 400));
+    const head = fakeEl(['dialog-head']);
+    const dlg = fakeEl(); // 卡片 400x300 → 右下极限 100x100
+    head.parentElement = dlg;
+
+    drag.onMouseDown(event(head, {clientX: 150, clientY: 250}));
+    drag.onMouseMove(event(null, {clientX: 180, clientY: 290}));
+    assert.equal(dlg.style.left, '100px');
+    assert.equal(dlg.style.top, '100px');
+});
+
+test('按下时清掉内联 right/bottom，避免与 left/top 冲突导致右/下边夹紧失效', () => {
+    const drag = createDialogDrag(DEFAULT_RULES);
+    drag.install(viewportWindow(800, 600));
+    const head = fakeEl(['dialog-head']);
+    const dlg = fakeEl();
+    dlg.style.right = '12px';
+    dlg.style.bottom = '24px';
+    head.parentElement = dlg;
+
+    drag.onMouseDown(event(head, {clientX: 150, clientY: 250}));
+    assert.equal(dlg.style.right, 'auto');
+    assert.equal(dlg.style.bottom, 'auto');
+});
+
+test('优先用 clientWidth/clientHeight 作为可视区（扣掉滚动条），right/bottom 边不压到滚动条下', () => {
+    const drag = createDialogDrag(DEFAULT_RULES);
+    drag.install({
+        innerWidth: 800, innerHeight: 600,
+        document: {documentElement: {clientWidth: 785, clientHeight: 585}},
+        addEventListener() {},
+    } as any);
+    const head = fakeEl(['dialog-head']);
+    const dlg = fakeEl(); // 卡片 400x300 → 右下极限 385x285
+    head.parentElement = dlg;
+
+    drag.onMouseDown(event(head, {clientX: 150, clientY: 250}));
+    drag.onMouseMove(event(null, {clientX: 1150, clientY: 1250}));
+    assert.equal(dlg.style.left, '385px');
+    assert.equal(dlg.style.top, '285px');
+});

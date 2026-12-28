@@ -179,6 +179,21 @@ test('拖影用克隆节点：原位可以隐藏，手上那份保持可见（�
     assert.ok(src.includes('ghostEl.remove()'), 'dragend 要清理拖影克隆（留在文档里直到快照取完）');
 });
 
+test('拖影定位必须内联写死：克隆带着原项类，类样式会压掉 .drag-reorder-ghost 的 fixed', () => {
+    // 事故：.ab-btn { position: relative } 写在 .drag-reorder-ghost { position: fixed } 之后、同优先级 →
+    // 活动栏拖影掉回文档流底部（视口外），拖的时候手上什么都没有。内联样式压过一切类规则。
+    const pin = src.slice(src.indexOf('function pinGhost'), src.indexOf('function showPointerPreview'));
+    assert.ok(pin.includes("ghost.style.position = 'fixed'"), '内联 position: fixed');
+    assert.ok(pin.includes("ghost.style.left = left"), '内联 left（指针拖影 0、HTML5 拖影 -10000px）');
+    assert.ok(pin.includes("ghost.style.top = '0'"), '内联 top: 0');
+    assert.ok(pin.includes("ghost.style.margin = '0'"), '内联 margin: 0（克隆项自己的 margin 不再带入）');
+    assert.ok(pin.includes("ghost.style.transition = 'none'"), '内联 transition: none（不让克隆项的过渡拖慢跟手）');
+    const preview = src.slice(src.indexOf('function showPointerPreview'), src.indexOf('function beginPointerDrag'));
+    assert.ok(preview.includes("pinGhost(ghost, '0')"), '指针预览拖影内联定位到 (0,0) 再靠 transform 跟手');
+    const dragStart = src.slice(src.indexOf('function handleDragStart'), src.indexOf('function handleDragOver'));
+    assert.ok(dragStart.includes("pinGhost(ghost, '-10000px')"), 'HTML5 拖影内联挪出视口');
+});
+
 test('slot 模式：落点插空内容占位框，源位置收起（不复制拖动项内容）', () => {
     assert.ok(src.includes("mode?: 'shift' | 'line' | 'slot'"), 'mode 类型包含 slot');
     const slot = src.slice(src.indexOf('function ensureSlot'), src.indexOf('function removeSlot'));

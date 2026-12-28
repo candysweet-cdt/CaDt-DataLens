@@ -22,6 +22,7 @@ export type {ProgressBar} from './progress.ts';
 export {renderEmptyState} from './empty-state.ts';
 export {createBadge} from './badge.ts';
 export {createModal, openModal, installModalStack} from './modal-shell.ts';
+export {installDialogDrag} from './dialog-drag.ts';
 export type {ModalEls, ModalInstance, ModalOpenArgs, ModalOptions, ModalShell} from './modal-shell.ts';
 export {openActionMenu} from './action-menu.ts';
 export type {ActionMenuItem} from './action-menu.ts';

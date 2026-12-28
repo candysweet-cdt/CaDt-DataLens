@@ -801,3 +801,66 @@ test('活动栏：单击/微抖只开面板，拖影跟手，Esc/越界不落盘
     await page.waitFor('!document.documentElement.classList.contains("app-booting")');
     assert.equal((await order())[0], 'ab-chats', '重启页面仍按保存的顺序显示');
 });
+
+test('活动栏：触屏长按才起拖，轻滑不变成拖动', async () => {
+    const page = state.page;
+    const ghost = '.drag-reorder-pointer-ghost';
+    const noDrag = `!document.querySelector('${ghost}, #activity-bar .drag-reorder-slot')`;
+    const order = () => page.evaluate("[...document.querySelectorAll('#activity-bar .ab-top .ab-btn')].map(n=>n.id)");
+    const center = (selector: string) => page.evaluate(`(() => {
+        const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+        return {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)};
+    })()`);
+    const touch = (type: string, xy: {x: number; y: number}) => page.cdp.send('Input.dispatchTouchEvent', {
+        type, touchPoints: type === 'touchEnd' ? [] : [{x: xy.x, y: xy.y, id: 1}],
+    });
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+    await page.navigate(state.server.url + '?jsonl&touchReorder');
+    await page.waitFor('!document.documentElement.classList.contains("app-booting")');
+    if (await page.evaluate("!!document.querySelector('#onboarding-view:not(.hidden) [data-ob-skip]')")) {
+        await page.click('#onboarding-view [data-ob-skip]');
+    }
+    await page.waitFor("document.querySelector('#activity-bar').clientWidth > 0");
+    await page.cdp.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
+    assert.equal(await page.evaluate("document.querySelector('#ab-chats').getAttribute('data-drag-pointer')"), 'y',
+        '手柄标记值是拖动主轴');
+    assert.equal(await page.evaluate("getComputedStyle(document.querySelector('#ab-chats')).touchAction"), 'pan-y',
+        '触屏上沿主轴放开原生滚动，不能是 none');
+
+    // 轻滑（没长按）：不起拖、不改顺序——手势留给浏览器
+    const original = await order();
+    const start = await center('#ab-chats');
+    await touch('touchStart', start);
+    for (const dy of [6, 12, 25, 45]) { await sleep(14); await touch('touchMove', {x: start.x, y: start.y + dy}); }
+    await sleep(60);
+    assert.equal(await page.evaluate(noDrag), true, '轻滑不显示拖影和占位');
+    await touch('touchEnd', start);
+    await sleep(200);
+    assert.deepEqual(await order(), original, '轻滑不改顺序');
+
+    // 长按 ≥450ms 后再移动：进入拖动，把末尾的「更多」拖到最上，顺序真实变化
+    const source = await center('#ab-more');
+    const top = await center('#ab-files');
+    await touch('touchStart', source);
+    await sleep(650);
+    await page.waitFor(`!!document.querySelector('${ghost}')`, {timeoutMs: 3000});
+    const ghostBox = await page.evaluate(`(() => {
+        const g = document.querySelector(${JSON.stringify(ghost)});
+        const r = g.getBoundingClientRect();
+        return {x: r.x, y: r.y, w: r.width, h: r.height, pos: getComputedStyle(g).position};
+    })()`);
+    assert.equal(ghostBox.pos, 'fixed', '拖影 fixed（不被克隆项的 position 类压掉）');
+    assert.ok(ghostBox.x <= source.x && source.x <= ghostBox.x + ghostBox.w
+        && ghostBox.y <= source.y && source.y <= ghostBox.y + ghostBox.h, '拖影压在手指位置上');
+    for (const y of [source.y - 10, source.y - 30, top.y - 7]) {
+        await sleep(24);
+        await touch('touchMove', {x: source.x, y});
+    }
+    await sleep(80);
+    assert.equal(await page.evaluate(`!!document.querySelector('${ghost}')`), true, '长按拖动中拖影不被 pointercancel 打断');
+    await touch('touchEnd', {x: source.x, y: top.y - 7});
+    await page.waitFor(noDrag);
+    assert.equal((await order())[0], 'ab-more', '长按拖动可落到新位置');
+    await page.cdp.send('Emulation.setTouchEmulationEnabled', {enabled: false});
+});

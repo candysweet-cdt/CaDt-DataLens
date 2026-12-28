@@ -18,8 +18,8 @@ test('modal-shell 的复用路径清掉拖拽残留的内联定位', () => {
     assert.match(shellSrc, /if \(reuse && els\.card\.style\)/,
         '清残留必须限定在复用路径（动态外壳每次新建，不需要）');
     const at = shellSrc.indexOf('if (reuse && els.card.style)');
-    const block = shellSrc.slice(at, at + 200);
-    for (const prop of ['left', 'top', 'transform']) {
+    const block = shellSrc.slice(at, at + 320);
+    for (const prop of ['left', 'top', 'right', 'bottom', 'transform']) {
         assert.match(block, new RegExp(`els\\.card\\.style\\.${prop}\\s*=\\s*''`),
             `复用打开前必须清空内联 style.${prop}（防拖拽残留导致入场跳位）`);
     }
