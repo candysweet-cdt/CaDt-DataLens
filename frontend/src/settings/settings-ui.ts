@@ -375,10 +375,9 @@ const activityLog = createActivityLog({
 });
 ensureSettingsNavGroups();
 
-// 「使用独立设置窗口」开关（过渡默认关 = 主窗口内置设置弹窗）：控件工厂挂载，远端同步后随 applySettings 刷新。
+// 「使用独立设置窗口」开关（默认开 = 独立设置窗口）：控件工厂挂载，远端同步后随 applySettings 刷新。
 const syncSettingsWindowModeSwitch = mountSettingsWindowModeSwitch({
     host: document.getElementById('settings-window-mode-control'),
-    desc: document.getElementById('settings-window-mode-desc'),
     getSettings: () => deps.settings.value,
     save: () => persistSettingsLight(),
     flash: msg => deps.notify.flash(msg),
@@ -803,7 +802,7 @@ function selectSettingsPane(pane: string) {
 
 /** @param {string} [pane='general'] @param {string} [preset] */
 function routeToSettingsWindow(pane: string, row: string, fallback: () => void) {
-    // useSeparateSettingsWindow 默认 false（过渡期主窗口内置弹窗），用户在常规设置里开启后才路由独立设置窗；
+    // useSeparateSettingsWindow 默认 true（独立设置窗），用户在常规设置里关掉才走主窗口内置弹窗；
     // openSettings 与 openSettingsAtRow 两个应用内入口统一走这里判定。
     if (pane === 'plugins' || inSettingsWindow() || !useSeparateSettingsWindow(deps.settings.value) || !deps.nativeWindow || !deps.backend.OpenSettingsWindow) return false;
     return Promise.resolve(deps.backend.OpenSettingsWindow(pane, row)).catch(() => fallback());

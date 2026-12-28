@@ -11,7 +11,6 @@ export type AIModelSelectionDeps = {
     session: Model['session'];
     appendNote: Notes['appendNote'];
     saveConfig: Model['saveConfig'];
-    clampThinkingBudget: Model['clampThinkingBudget'];
     maybeAutoCompact: Model['maybeAutoCompact'];
     ui: Model['ui'];
     /** 模型配置表命中（读 reasoningLevels）：传给留痕与动作两处。 */
@@ -19,7 +18,7 @@ export type AIModelSelectionDeps = {
 };
 
 export function createAIModelSelection(deps: AIModelSelectionDeps) {
-    const {el, session, appendNote, getConfig, saveConfig, clampThinkingBudget, maybeAutoCompact, ui, catalogMatch} = deps;
+    const {el, session, appendNote, getConfig, saveConfig, maybeAutoCompact, ui, catalogMatch} = deps;
     const modelNotes = createAIModelSwitchNotes({current: session.current, appendNote, catalogMatch});
     const modelActions = createAIModelActions({
         el, config: getConfig, session, catalogMatch,
@@ -39,7 +38,7 @@ export function createAIModelSelection(deps: AIModelSelectionDeps) {
             const account = (config.profiles || []).find(item => item.id === accountId);
             if (account) rememberEffectiveModelId(config, account, entryId);
         },
-        saveConfig, notes: modelNotes, clampThinkingBudget, maybeAutoCompact, ui,
+        saveConfig, notes: modelNotes, maybeAutoCompact, ui,
     });
     function flushModelSwitchNote(session: SessionLike | null, profile?: AISettingsProfile | null, entry?: AISettingsModelEntry | null, autonomous?: boolean) {
         return modelNotes.flush(session, profile ? {profile, entry, autonomous: !!autonomous} : undefined);

@@ -96,6 +96,12 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
         if (s.uiFont === 'inter') s.uiFont = 'system';
         s.uiFontSegoeDefaultMigrated = true;
     }
+    // 设置窗口形态出厂默认从「主窗口内置弹窗（过渡期 false）」改为「独立设置窗口（true）」：
+    // 存量配置里由旧默认落盘的 false 跟着迁一次；迁移只跑一次（flag 落进配置），之后用户在开关里显式关闭不再被干预。
+    if (s.settingsWindowDefaultMigrated !== true) {
+        if (s.useSeparateSettingsWindow === false) s.useSeparateSettingsWindow = true;
+        s.settingsWindowDefaultMigrated = true;
+    }
     // 快捷键风格：非法值回落默认，并把运行时索引切到生效风格（按键链查表用）。
     if (!isValidKeyStyleId(s.keyStyle)) s.keyStyle = DEFAULT_KEY_STYLE;
     deps.setKeyStyle(s.keyStyle);
@@ -184,20 +190,21 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     s.aiPanelOpen = !!s.aiPanelOpen;
     // 上限不写死：大屏分屏用 AI 面板常要拖到半屏宽（视口 60%，至少 640）
     s.aiPanelWidth = Math.min(Math.max(640, Math.round(deps.viewportWidth * 0.6)), Math.max(280, Number(s.aiPanelWidth) || 380));
+    s.aiSummaryOpen = !!s.aiSummaryOpen;
+    s.aiSummaryWidth = Math.min(440, Math.max(250, Number(s.aiSummaryWidth) || 300));
     s.aiFloatMode = ['dock', 'fullscreen'].includes(s.aiFloatMode) ? s.aiFloatMode : 'dock';
-    // AI 面板停靠侧（dock 分屏模式下与内容区互换左右）
-    s.aiPanelSide = s.aiPanelSide === 'left' ? 'left' : 'right';
-    s.aiSendKey = s.aiSendKey === 'ctrl-enter' ? 'ctrl-enter' : 'enter';
-    // composer 历史输入召回键位（自包含归一，不跨区 import ai 域；精确按键合法性由消费侧 normalizeHistoryCombo 再校）
-    s.aiComposerHistory = s.aiComposerHistory !== false;
-    const hkPrev = typeof s.aiComposerHistoryPrevKey === 'string' ? s.aiComposerHistoryPrevKey.trim() : 'ArrowUp';
-    let hkNext = typeof s.aiComposerHistoryNextKey === 'string' ? s.aiComposerHistoryNextKey.trim() : 'ArrowDown';
-    if (hkNext && hkNext === hkPrev) {
-        hkNext = 'ArrowDown';
-        if (hkNext === hkPrev) hkNext = '';
+    // AI 面板停靠侧（dock 分屏模式下与内容区互换左右）：出厂默认 右 → 左（2026-12-28）。
+    // 停在旧出厂值 right 的存量配置跟一次，迁移 flag 只跑一次；之后用户手动选右侧不被覆盖。
+    if (s.aiPanelSideLeftDefaultMigrated !== true) {
+        if (s.aiPanelSide !== 'left') s.aiPanelSide = 'left';
+        s.aiPanelSideLeftDefaultMigrated = true;
     }
-    s.aiComposerHistoryPrevKey = hkPrev;
-    s.aiComposerHistoryNextKey = hkNext;
+    s.aiPanelSide = s.aiPanelSide === 'right' ? 'right' : 'left';
+    s.aiSendKey = s.aiSendKey === 'ctrl-enter' ? 'ctrl-enter' : 'enter';
+    // composer 历史输入召回：只保留启停开关，键位固定 ↑/↓（2026-12-28 移除键位自定义；强制归一回默认，清掉存量自定义值防残留）
+    s.aiComposerHistory = s.aiComposerHistory !== false;
+    s.aiComposerHistoryPrevKey = 'ArrowUp';
+    s.aiComposerHistoryNextKey = 'ArrowDown';
     // 长文本粘贴模式（两档，非法值含存量 collapse 回落 attachment）
     s.aiLongPaste = s.aiLongPaste === 'off' ? 'off' : 'attachment';
     // 出厂字号调整（编辑器 13 → 15、聊天 13 → 14）：存量配置里仍停在旧出厂值的各跟一次，

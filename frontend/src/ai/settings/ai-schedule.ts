@@ -455,6 +455,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
             countEl.textContent = String(mine.length);
             countEl.classList.toggle('hidden', !mine.length);
         }
+        ctx.ui.onSummaryInvalidate?.('schedules');
         // querySelector 给的是 Element（没有 dataset），这里要的是带 dataset 的 HTMLElement
         const iconEl = chip.querySelector<HTMLElement>('.ai-chip-icon');
         if (iconEl && !iconEl.dataset.ready) {
@@ -514,20 +515,24 @@ export function createAISchedule(ctx: AIScheduleDeps) {
 
     // 弹层（胶囊点开）：只列绑定**当前会话**的启用任务（与胶囊口径一致）；
     // 其他任务在「自动化」对话框与设置页。行点击进编辑器，底部新建与全部管理入口。
-    function renderSchedulePop(host: any) {
+    function renderSchedulePop(host: any, opts?: {showTitle?: boolean; currentSessionOnly?: boolean}) {
         if (!host) return;
         host.textContent = '';
-        const title = document.createElement('div');
-        title.className = 'ai-chips-pop-title';
-        // 会话列表胶囊点进来时标题带上会话名，避免和「当前会话」口径混淆。
-        const popSession = popSessionId ? getSessions().find((s: any) => s.id === popSessionId) : null;
-        title.textContent = popSession
-            ? '会话「' + (popSession.title || '新会话') + '」的定时任务'
-            : '本会话的定时任务';
-        host.appendChild(title);
+        // currentSessionOnly：摘要分区固定跟随当前会话，不受会话列表弹层残留的 popSessionId 串扰。
+        const usePopSession = !!popSessionId && !(opts && opts.currentSessionOnly);
+        if (!opts || opts.showTitle !== false) {
+            const title = document.createElement('div');
+            title.className = 'ai-chips-pop-title';
+            // 会话列表胶囊点进来时标题带上会话名，避免和「当前会话」口径混淆。
+            const popSession = usePopSession ? getSessions().find((s: any) => s.id === popSessionId) : null;
+            title.textContent = popSession
+                ? '会话「' + (popSession.title || '新会话') + '」的定时任务'
+                : '本会话的定时任务';
+            host.appendChild(title);
+        }
         // 纯渲染：只读 scheduleListCache，不发后端请求。刷新由胶囊点击处负责，
         // 数据回来经 onSchedulesChanged → renderChipsPop 重绘，避免递归重建打断点击。
-        const sorted = popSessionId ? tasksOfSession(popSessionId) : currentSessionTasks();
+        const sorted = usePopSession ? tasksOfSession(popSessionId) : currentSessionTasks();
         for (const s of sorted) {
             const row = document.createElement('button');
             row.type = 'button';
@@ -1223,5 +1228,10 @@ export function createAISchedule(ctx: AIScheduleDeps) {
         if (typeof ctx.togglePop === 'function') ctx.togglePop(anchor || chipEl());
     }
 
-    return {renderScheduleSettings, mountSchedules, renderScheduleRow, renderSchedulePop, renderChip, syncChip, openScheduleEditor, openAutomationDialog, openPopForSession, tasksOf, aiDelay, handleScheduleFire, runScheduledTurn};
+    function summaryState() {
+        const mine = currentSessionTasks();
+        return {visible: mine.length > 0, count: mine.length, text: mine.length ? String(mine.length) : ''};
+    }
+
+    return {renderScheduleSettings, mountSchedules, renderScheduleRow, renderSchedulePop, renderChip, syncChip, summaryState, openScheduleEditor, openAutomationDialog, openPopForSession, tasksOf, aiDelay, handleScheduleFire, runScheduledTurn};
 }

@@ -53,7 +53,8 @@ test('定时胶囊显隐与角标都是「绑定当前会话」口径', () => {
 });
 
 test('renderSchedulePop 必须是纯渲染，不得在内部调 refreshSchedulesUI（防递归重建打断点击）', () => {
-    const start = scheduleSrc.indexOf('function renderSchedulePop(host: any) {');
+    const sig = /function renderSchedulePop\(host: any[^)]*\) \{/.exec(scheduleSrc);
+    const start = sig ? sig.index : -1;
     assert.ok(start > 0, '找不到 renderSchedulePop');
     // 取函数体到下一个顶层函数定义为止
     const end = scheduleSrc.indexOf('\n    function renderScheduleRow', start);

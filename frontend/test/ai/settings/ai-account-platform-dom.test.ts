@@ -46,7 +46,7 @@ function modalEditorFixture(): string {
         + '<span id="ai-opt-detail-default-tag" hidden>默认</span><span id="ai-opt-detail-sub"></span><div id="ai-opt-detail-actions-host"></div>'
         + '<fieldset id="ai-opt-model-fields-fs"><section id="ai-opt-model-card" class="mcfg-card">'
         + '<input id="ai-opt-model" class="mcfg-input">'
-        + '<div id="ai-opt-catalog-note" class="hidden"><span id="ai-opt-catalog-text"></span><button type="button" id="ai-opt-catalog-fill"></button></div>'
+        + '<button type="button" id="ai-opt-catalog-fill" class="hidden"></button>'
         + '<input id="ai-opt-context" class="mcfg-input mcfg-input-sm"><span id="ai-opt-context-human"></span>'
         + '<input id="ai-opt-maxtokens" class="mcfg-input mcfg-input-sm"><span id="ai-opt-maxtokens-human"></span>'
         + '<input id="ai-opt-rpm" class="mcfg-input mcfg-input-sm">'

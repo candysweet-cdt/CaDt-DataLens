@@ -6,6 +6,8 @@
 //   - 需要会话运行态、密钥/账号编辑、文件读写、插件/分类器运行时、危险动作的控件明确禁用并给出原因；
 //   - 设置快照字段（显示 / 上下文注入开关等）写 settings 对象后调用既有 applySettings（复用 settings-snapshot 持久化与广播）；
 //   - 清空全部 AI 会话（ai-opt-clear-sessions）恒禁用；清除本会话授权（ai-opt-perm-session-clear）仅在来源代次与委托能力就绪时启用。
+import {showStyleProfile} from '../../core/ai-settings/style-profile-dialog.ts';
+import {clearSuggestionStyle} from '../../core/ai-settings/suggestion-style.ts';
 import {createButton, createCheckbox, createInput, createSelect, createSwitch, createTextarea, openModal, setSelectOptions} from '../../core/ui/public.ts';
 import {OWNER_CONTROLS, type OwnerControlPane} from './settings-owner-controls.ts';
 import {formatBytes} from '../../core/humanize.ts';
@@ -16,6 +18,7 @@ import type {AIPageConfigStore} from '../../core/ai-settings/page-config-store.t
 import {AI_ACCOUNT_PROVIDERS} from '../../core/ai-settings/page-fields.ts';
 import {inheritHelperTaskModels, normalizeHelperTaskModels} from '../../core/ai-settings/helper-models.ts';
 import {ensureHelperModelControls} from '../../core/ai-settings/helper-model-controls.ts';
+import {ensureSuggestStyleControls} from '../../core/ai-settings/suggest-style-controls.ts';
 import {
     MODEL_CATALOG_V2_READ_ENABLED,
     catalogSummaryFromText,
@@ -26,7 +29,7 @@ import {planCatalogSync, syncCatalogV2WithValidation, toCatalogMs} from '../../c
 import {createStandaloneAIPageStore} from './ai-settings-standalone.ts';
 import {createAIAccountEditor} from './ai-account-editor.ts';
 import {createAIModelListView} from './ai-model-list.ts';
-import {mountKeyPairRecorder, refreshKeyPairRecorder, refreshSelect, configureSelectSearch} from '../../core/ui/public.ts';
+import {refreshSelect, configureSelectSearch} from '../../core/ui/public.ts';
 
 type BackendLike = {
     AIConfigRead?: () => Promise<unknown> | unknown;
@@ -168,7 +171,6 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
     let rulesReadSeq = 0;
     let classifierSeq = 0;
     let pendingOwnerAction = '';
-    let disposeHistoryKeyControls: (() => void) | null = null;
     let flashToast: (message: string, isError?: boolean) => void = deps.flash;
 
     const view = () => store.getPageConfig();
@@ -502,6 +504,9 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         setCheck('ai-opt-auto-title', v.autoTitle);
         setCheck('ai-opt-auto-title-refresh', v.autoTitleRefresh);
         setCheck('ai-opt-suggest-next', v.suggestNext);
+        ensureSuggestStyleControls();
+        setCheck('ai-opt-suggest-style', v.suggestStyle);
+        setCheck('ai-opt-suggest-adaptive', v.suggestAdaptive);
         setCheck('ai-opt-log-enabled', v.logEnabled);
         ensureToolExecSwitch();
         setCheck('ai-opt-tool-exec-enabled', v.toolExecEnabled !== false);
@@ -568,7 +573,6 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             setSettingCheck('ai-opt-cognition', 'aiCognition', false);
             ensureHistorySwitch();
             setSettingCheck('ai-opt-history-recall', 'aiComposerHistory', true);
-            refreshKeyPairRecorder(byId('ai-opt-history-keys-host'));
             setSettingCheck('ai-opt-auto-collapse-editor', 'aiAutoCollapseEditor', false);
             setSettingCheck('ai-opt-expand-editor-on-tab', 'editorExpandOnNewTab', true);
             const chain = byId<HTMLSelectElement>('ai-opt-tool-chain-style');
@@ -1525,6 +1529,14 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         bindConfigCheck('ai-opt-auto-title', 'autoTitle');
         bindConfigCheck('ai-opt-auto-title-refresh', 'autoTitleRefresh');
         bindConfigCheck('ai-opt-suggest-next', 'suggestNext');
+        ensureSuggestStyleControls();
+        byId<HTMLButtonElement>('ai-opt-view-style')?.addEventListener('click', showStyleProfile);
+        byId<HTMLButtonElement>('ai-opt-clear-style')?.addEventListener('click', async () => {
+            const ok = await clearSuggestionStyle();
+            flash(ok ? '已清除本机所有会话的表达习惯' : '表达习惯清除失败', !ok);
+        });
+        bindConfigCheck('ai-opt-suggest-style', 'suggestStyle');
+        bindConfigCheck('ai-opt-suggest-adaptive', 'suggestAdaptive');
         bindConfigCheck('ai-opt-log-enabled', 'logEnabled');
         ensureToolExecSwitch();
         bindConfigCheck('ai-opt-tool-exec-enabled', 'toolExecEnabled');
@@ -1563,27 +1575,6 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         bindSettingSelect('ai-opt-sendkey', 'aiSendKey');
         ensureHistorySwitch();
         bindSettingCheck('ai-opt-history-recall', 'aiComposerHistory');
-        disposeHistoryKeyControls = mountKeyPairRecorder({
-            host: document.getElementById('ai-opt-history-keys-host'),
-            labels: {prev: '上一条', next: '下一条'},
-            defaults: {prev: 'ArrowUp', next: 'ArrowDown'},
-            resetAllLabel: '恢复默认 ↑↓',
-            read: () => {
-                const s = (settings() || {}) as Record<string, unknown>;
-                return {
-                    prev: typeof s.aiComposerHistoryPrevKey === 'string' ? s.aiComposerHistoryPrevKey : 'ArrowUp',
-                    next: typeof s.aiComposerHistoryNextKey === 'string' ? s.aiComposerHistoryNextKey : 'ArrowDown',
-                };
-            },
-            write: (patch) => {
-                const s = (settings() || null) as Record<string, unknown> | null;
-                if (!s) return;
-                if (patch.prev !== undefined) s.aiComposerHistoryPrevKey = patch.prev;
-                if (patch.next !== undefined) s.aiComposerHistoryNextKey = patch.next;
-                if (deps.applySettings) deps.applySettings();
-            },
-            notify: (msg) => flash(msg, true),
-        }).dispose;
         bindSettingCheck('ai-opt-auto-collapse-editor', 'aiAutoCollapseEditor');
         bindSettingCheck('ai-opt-expand-editor-on-tab', 'editorExpandOnNewTab');
         const fontRange = byId<HTMLInputElement>('ai-opt-chatfont');
@@ -1821,10 +1812,6 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             disposed = true;
             accountEditor.close();
             clearTimeout(personaTimer);
-            if (disposeHistoryKeyControls) {
-                disposeHistoryKeyControls();
-                disposeHistoryKeyControls = null;
-            }
         },
         store: () => store,
     };

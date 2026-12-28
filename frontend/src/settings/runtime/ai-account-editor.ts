@@ -663,8 +663,9 @@ export function createAIAccountEditor(deps: Deps) {
         if (extraBody) extraBody.value = d.extraBodyText;
         const modelCard = byId('ai-opt-model-card');
         if (modelCard) modelCard.style.display = '';
-        const catalogNote = byId('ai-opt-catalog-note');
-        showNode(catalogNote, false);
+        // 独立设置窗不提供「按配置表填充」入口（主窗口设置页才挂），进表单先收起来
+        const catalogFill = byId('ai-opt-catalog-fill');
+        showNode(catalogFill, false);
         setStatus('未测试');
         setViewTab(viewTab);
         syncModelFields();

@@ -196,12 +196,29 @@ export function createAITimer(ctx: AITimerDeps) {
     const manualCountups = new Set<string>(); // 手动秒表保留会话归属，但结束时不唤醒模型。
     let styleInjected = false;
     let tickTimer: ReturnType<typeof setTimeout> | 0 = 0;
-    let detailId = '';          // 弹层当前展示的详情计时器 id（空 = 列表视图）
+    // 详情计时器与已挂载宿主按容器隔离：原浮层和摘要可同时挂载，互不抢 detailId、各走秒各的读数。
+    const detailIds = new Map<HTMLElement, string>();
+    const popHosts = new Map<HTMLElement, {showTitle?: boolean}>();
 
     // 当前会话可见的计时器（显示隔离的统一口径，见文件头 filterTimersForSession 注释）
     function visibleTimers() {
         const sid = ctx.getSessionId ? ctx.getSessionId() : '';
         return filterTimersForSession(timers, (id?: any) => sessions.get(id) || '', sid);
+    }
+
+    /** 摘要分区头只读状态（与原胶囊同一口径：当前会话可见计时器与焦点计时读数）。 */
+    function summaryState() {
+        const list = visibleTimers();
+        const focus = focusTimer();
+        return {visible: list.length > 0, count: list.length, timeText: focus ? liveTime(focus) : ''};
+    }
+
+    /** 分区收起 / 摘要关闭时注销宿主：计时循环不再刷新隐藏宿主，重开回列表视图。 */
+    function unmountPop(host?: HTMLElement | null) {
+        if (host) {
+            popHosts.delete(host);
+            detailIds.delete(host);
+        }
     }
 
 // ===== 胶囊与格式化 =====
@@ -342,9 +359,12 @@ export function createAITimer(ctx: AITimerDeps) {
                 const current = chipEl();
                 if (current && !current.classList.contains('hidden')) updateChipTime(current);
                 // 弹层行/详情读数原位刷新，不整层重建（避免打断悬停/点击）
-                const pop = document.getElementById('ai-chips-pop');
-                if (pop) {
-                    for (const timeEl of pop.querySelectorAll<HTMLElement>('.ai-timer-row-time[data-timer-id], .ai-timer-detail-time[data-timer-id]')) {
+                for (const [hostEl] of [...popHosts.entries()]) {
+                    if (!hostEl.isConnected) {
+                        popHosts.delete(hostEl);
+                        continue;
+                    }
+                    for (const timeEl of hostEl.querySelectorAll<HTMLElement>('.ai-timer-row-time[data-timer-id], .ai-timer-detail-time[data-timer-id]')) {
                         const info = timers.get(timeEl.dataset.timerId);
                         if (info) timeEl.textContent = liveTime(info);
                     }
@@ -359,19 +379,25 @@ export function createAITimer(ctx: AITimerDeps) {
 
 // ===== 弹层渲染 =====
     // chips-pop 的 timers 内容：列表视图（行点击进详情，行尾【x】停止）与详情视图两种形态
-    function renderPop(host?: any) {
+    function renderPop(host?: HTMLElement | null, opts?: {showTitle?: boolean}) {
         if (!host) return;
+        popHosts.set(host, opts || {});
         ensureStyle();
         host.textContent = '';
-        const info = timers.get(detailId);
+        const detailId = detailIds.get(host) || '';
+        // 校验详情计时器仍在当前会话可见集内：被停止或切会话后自动回列表。
+        const info = detailId ? visibleTimers().find((item: any) => item.id === detailId) : null;
         if (info) {
             renderPopDetail(host, info);
             return;
         }
-        const title = document.createElement('div');
-        title.className = 'ai-chips-pop-title';
-        title.textContent = '计时器';
-        host.appendChild(title);
+        if (detailId) detailIds.delete(host);
+        if (!opts || opts.showTitle !== false) {
+            const title = document.createElement('div');
+            title.className = 'ai-chips-pop-title';
+            title.textContent = '计时器';
+            host.appendChild(title);
+        }
         const list = visibleTimers().sort((a?: any, b?: any) => {
             if ((a.mode === 'countdown') !== (b.mode === 'countdown')) return a.mode === 'countdown' ? -1 : 1;
             return a.mode === 'countdown' ? (a.endMs - b.endMs) : ((b.startMs || 0) - (a.startMs || 0));
@@ -411,7 +437,8 @@ export function createAITimer(ctx: AITimerDeps) {
             });
             row.append(badge, main, stopBtn);
             row.addEventListener('click', () => {
-                detailId = item.id;
+                detailIds.set(host, item.id);
+                renderPop(host, popHosts.get(host));
                 refreshPop();
             });
             host.appendChild(row);
@@ -438,7 +465,8 @@ export function createAITimer(ctx: AITimerDeps) {
         backLabel.textContent = '返回列表';
         back.append(backIco, backLabel);
         back.addEventListener('click', () => {
-            detailId = '';
+            detailIds.delete(host);
+            renderPop(host, popHosts.get(host));
             refreshPop();
         });
         host.appendChild(back);
@@ -533,7 +561,7 @@ export function createAITimer(ctx: AITimerDeps) {
 
     // 「+」菜单的创建对话框（居中弹层）：顶部分段切换倒计时/正计时，复用定时任务的行式布局
     // 与自绘日期时间选择器。Go 侧按 duration 计时，到点时刻在此换算成秒。
-    function openCreateDialog(initialMode?: any) {
+    function openCreateDialog(initialMode?: any, ownerId?: string) {
         if (typeof ctx.openDialog !== 'function') {
             flash('当前版本不支持创建对话框', true);
             return;
@@ -646,7 +674,7 @@ export function createAITimer(ctx: AITimerDeps) {
                 }
             }
             try {
-                const created = await start(mode, seconds, label);
+                const created = await start(mode, seconds, label, ownerId, true);
                 close();
                 flash((mode === 'countdown' ? '倒计时「' : '正计时「') + created.label + '」已启动' +
                     (mode === 'countdown' ? '，' + fmtClock(created.endMs) + ' 到点'
@@ -693,7 +721,7 @@ export function createAITimer(ctx: AITimerDeps) {
     // ownerSessionId 是发起这次创建的会话（AI 工具传正在执行的 ctx.session.id）；缺省才回落到
     // 面板当前打开的会话（手动创建）。后台会话运行中前台可能已切走，不能拿可见会话记归属——
     // 否则到点唤醒与会话内上限都会算到错误会话上。
-    async function start(mode?: any, seconds?: any, label?: any, ownerSessionId?: any) {
+    async function start(mode?: any, seconds?: any, label?: any, ownerSessionId?: any, manual=false) {
         const backend = ctx.getBackend();
         if (!backend || typeof backend.StartTimer !== 'function') throw new Error('当前版本不支持计时工具');
         // 会话内上限（done 不计入——注册表里只有运行中的）：AI 工具与手动创建同走这里
@@ -707,7 +735,7 @@ export function createAITimer(ctx: AITimerDeps) {
         const list = (result && result.list) || [];
         const created = (result && result.created) || {};
         sessions.set(created.id, sid);
-        if (mode === 'countup' && !ownerSessionId && created.id) manualCountups.add(created.id);
+        if (mode === 'countup' && (manual || !ownerSessionId) && created.id) manualCountups.add(created.id);
         sync(list);
         return created;
     }
@@ -808,5 +836,5 @@ export function createAITimer(ctx: AITimerDeps) {
 
     // render 必须导出：ai-panel 的 switchSession 会调它按目标会话重绘头部胶囊
     // （漏导出会让每次切会话抛 "timerMod.render is not a function"，定时任务跨会话唤醒随之失败）。
-    return {start, stop, sync, syncFromBackend, snapshot, hasSessionTimer, onFired, onStopped, render, renderPop, openCreateDialog, closeCreateDialog};
+    return {start, stop, sync, syncFromBackend, snapshot, hasSessionTimer, summaryState, unmountPop, onFired, onStopped, render, renderPop, openCreateDialog, closeCreateDialog};
 }

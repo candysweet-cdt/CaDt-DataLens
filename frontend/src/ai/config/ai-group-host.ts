@@ -83,7 +83,16 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
     // 组感知的会话模型解析（起轮器用）：跟随组 → 当前成员；不跟随 → 原纯函数口径
     function resolveModelRef(session: GroupSession | null | undefined, config: SessionModelRefConfig): SessionModelRef {
         const memberRef = sessionMemberRef(session);
-        if (memberRef) return {profile: memberRef.profile, entry: memberRef.entry, pinned: true, fallback: false};
+        if (memberRef) {
+            // 会员选择落到另一个成员（pin 的成员失效 / 不在组内）时，旧覆盖的 profileId/modelId
+            // 对不上解析结果：留着会让请求侧 strict 校验抛「模型已变更」，这里丢掉覆盖回模型默认档。
+            if (session && session.reasoningOverride
+                && (session.reasoningOverride.profileId !== aiTextOf(memberRef.profile.id)
+                    || session.reasoningOverride.modelId !== aiTextOf(memberRef.entry && memberRef.entry.id))) {
+                delete session.reasoningOverride;
+            }
+            return {profile: memberRef.profile, entry: memberRef.entry, pinned: true, fallback: false};
+        }
         return resolveSessionModelRef(session, config);
     }
 
@@ -125,15 +134,24 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
         deps.flash('账号「' + failedLabel + '」本次运行中失效，已切换到「' + nextLabel + '」');
         // 会话级 pin 跟着切到新成员：本次运行内该会话就粘在这个成员上，
         // 不受其他会话 / 分组默认成员影响（项目符号：成员选择是会话级的）。
+        const nextEntry = memberEntryRef(session, next);
         if (session) {
             session.profileId = aiTextOf(next.id);
-            if (session.reasoningOverride) session.reasoningOverride = {...session.reasoningOverride, profileId: session.profileId};
+            // 思考覆盖键含 profileId+modelId：换成员时模型一致才改挂 profileId，条目对不上就丢掉，
+            // 否则随后的 strict 校验会把这一轮重试打成「模型已变更」。
+            if (session.reasoningOverride) {
+                if (nextEntry && session.reasoningOverride.modelId === nextEntry.id) {
+                    session.reasoningOverride = {...session.reasoningOverride, profileId: session.profileId};
+                } else {
+                    delete session.reasoningOverride;
+                }
+            }
             session.accountGroupId = gid;
             deps.persistSessions();
         }
         // 组内当前成员（currentMemberId）已由 switchFrom 改写：落盘让下次启动保留
         if (typeof deps.saveConfig === 'function') deps.saveConfig();
-        return deps.configForProfile(next, memberEntryRef(session, next), session);
+        return deps.configForProfile(next, nextEntry, session);
     }
 
     // 一轮自然完成：清当前成员的 429 连击（「连续」以成功为界，§3.2）

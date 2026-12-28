@@ -7,7 +7,7 @@ import {SETTINGS_KEY} from '../../core/storage-keys.ts';
 import {migrateLegacyTheme} from '../../core/theme/theme-model.ts';
 import {themeRegistry} from '../../core/theme/theme-registry.ts';
 import {applyThemeSnapshotStyle, readThemeSnapshot} from '../../core/theme/theme-snapshot.ts';
-import {installModalStack, installTooltip} from '../../core/ui/public.ts';
+import {installDialogDrag, installModalStack, installTooltip} from '../../core/ui/public.ts';
 import {createRemoteSettingsSync} from './settings-sync.ts';
 import {cjkFonts, editorFonts, uiFonts} from '../controls/settings-fonts.ts';
 import {createWindowLifetime} from '../../core/window/window-lifetime.ts';
@@ -97,6 +97,7 @@ export async function startWindowHost(onRuntime: (rt: Runtime) => void, readOnly
     lifetime.appEvents.onApp('settings-changed', event => sync.applyRemoteSettings(event?.values));
     repaint();
     installModalStack(window);
+    installDialogDrag(window);
     installTooltip();
     return {backend: api, rt, lifetime, settings, windowName, bridge};
 }

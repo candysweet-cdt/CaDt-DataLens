@@ -16,12 +16,12 @@ import {createDefaultSettings} from '../../src/core/format-settings.ts';
 import {voiceInputPreferences} from '../../src/settings/panes/voice-input-settings.ts';
 import {SETTINGS_WINDOW_MODE_KEY, useSeparateSettingsWindow} from '../../src/settings/runtime/settings-window-mode.ts';
 
-test('使用独立设置窗口开关：过渡期默认关（主窗口内置），显式 true 才走独立窗', () => {
-    assert.equal(useSeparateSettingsWindow(undefined), false);
-    assert.equal(useSeparateSettingsWindow({}), false);
+test('使用独立设置窗口开关：默认开（独立设置窗），显式 false 才走主窗口内置弹窗', () => {
+    assert.equal(useSeparateSettingsWindow(undefined), true);
+    assert.equal(useSeparateSettingsWindow({}), true);
     assert.equal(useSeparateSettingsWindow({[SETTINGS_WINDOW_MODE_KEY]: true}), true);
     assert.equal(useSeparateSettingsWindow({[SETTINGS_WINDOW_MODE_KEY]: false}), false);
-    assert.equal(useSeparateSettingsWindow({[SETTINGS_WINDOW_MODE_KEY]: 'true'}), false, '只认严格布尔 true');
+    assert.equal(useSeparateSettingsWindow({[SETTINGS_WINDOW_MODE_KEY]: 'false'}), true, '只认严格布尔 false 才关');
 
     // openSettings 与 openSettingsAtRow 共用的 routeToSettingsWindow 必须受该开关控制
     const readSrc = (rel: string) => readFileSync(new URL('../../src/' + rel, import.meta.url), 'utf8');
@@ -37,6 +37,22 @@ test('使用独立设置窗口开关：过渡期默认关（主窗口内置）�
     assert.ok(rowAt >= 0, '常规设置页应有开关挂载宿主');
     const rowHtml = html.slice(html.lastIndexOf('<div class="set-row"', rowAt), rowAt + 'id="settings-window-mode-control"></div>'.length);
     assert.ok(!rowHtml.includes('<input'), '开关由 createSwitch 工厂挂载，静态 HTML 行内不应放裸 input');
+});
+
+test('使用独立设置窗口：旧版过渡期默认落盘的 false 一次性迁回新默认 true', () => {
+    const {deps} = makeDeps({
+        defaults: {
+            formatSettings: {}, newFileMenu: {items: [], hidden: []}, theme: 'dark', codeStyle: 'dark',
+            useSeparateSettingsWindow: true,
+        },
+        stored: {useSeparateSettingsWindow: false},
+    });
+    const first = normalizeSettings(deps);
+    assert.equal(first.useSeparateSettingsWindow, true);
+    assert.equal(first.settingsWindowDefaultMigrated, true);
+    // 迁移只跑一次：用户之后显式关掉不再被干预
+    const second = normalizeSettings({...deps, stored: {...first, useSeparateSettingsWindow: false}});
+    assert.equal(second.useSeparateSettingsWindow, false);
 });
 
 test('语音输入对旧版设置使用离线默认值，保留用户关闭的选项', () => {
@@ -193,6 +209,25 @@ test('AI 面板字号出厂默认迁移：14 → 15 只跑一次，显式选别�
     // 缺键回落新默认
     const {deps: d3} = makeDeps({stored: {}});
     assert.equal(normalizeSettings(d3).aiChatFont, 15);
+});
+
+test('AI 面板停靠侧：出厂默认左侧，存量 right 迁一次，之后手动选右不被覆盖', () => {
+    assert.equal(createDefaultSettings({defaultNewFileMenu: () => ({})}).aiPanelSide, 'left', '出厂默认左侧');
+    assert.equal(normalizeSettings(makeDeps().deps).aiPanelSide, 'left', '旧配置缺该键 → 左侧');
+
+    // 停在旧出厂值 right 的存量配置跟一次
+    const {deps} = makeDeps({stored: {aiPanelSide: 'right'}});
+    const s = normalizeSettings(deps);
+    assert.equal(s.aiPanelSide, 'left', '停在旧默认 right 的配置应跟到新默认 left');
+    assert.equal(s.aiPanelSideLeftDefaultMigrated, true);
+
+    // 迁移过的配置里用户显式选回 right：不得再被翻回 left
+    const again = normalizeSettings({...deps, stored: {...s, aiPanelSide: 'right'}});
+    assert.equal(again.aiPanelSide, 'right', '迁移只一次，用户显式选择必须保留');
+
+    // 脏值回落新默认
+    const {deps: d2} = makeDeps({stored: {aiPanelSide: 'bogus'}});
+    assert.equal(normalizeSettings(d2).aiPanelSide, 'left');
 });
 
 test('formatSettings：保留用户自定义并补齐每个格式的默认键', () => {

@@ -101,6 +101,8 @@ function openDialogEl(dlg: HTMLElement, options?: { keepSettings?: boolean; } | 
     dlg.dataset.parentSettings = keepSettings ? '1' : '';
     dlg.style.left = '';
     dlg.style.top = '';
+    dlg.style.right = '';
+    dlg.style.bottom = '';
     dlg.style.transform = '';
     dlg.classList.remove('hidden');
     deps.host?.syncAllBrowserTabs?.();

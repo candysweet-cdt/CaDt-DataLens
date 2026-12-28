@@ -95,6 +95,15 @@ test('底部思考强度：自动/手动分段 + 连续滑杆松手吸附，不�
     assert.match(js, /icon: 'refresh'/, '带恢复默认档位按钮');
     const applyBlock = js.slice(js.indexOf('function applyLevel(level: string)'), js.indexOf('function paintStop('));
     assert.doesNotMatch(applyBlock, /renderLimits\(\)/, '提交档位只原地更新视觉与列表，不重建滑杆中断吸附动画');
+    assert.match(js, /headRight\.appendChild\(resetBtn\)/, '恢复默认按钮挂在首行右侧动作组，与自动/手动分段并列');
+    assert.doesNotMatch(js, /ai-model-picker-effort-hero/, '去掉首行与滑杆之间的大号重复读数区');
+    assert.doesNotMatch(css, /\.ai-model-picker-effort-hero\b/, '旧大号读数 hero 样式已清理');
+    assert.match(js, /headLeft\.append\(label, valueLabel\)/, '当前档位小读数紧贴「思考强度」右侧');
+    assert.match(js, /valueLabel\.textContent = autoMode \? model\.autoLabel : model\.stops\[idx\]\.label/, '首行读数在自动态显示自动/不设文案，手动显示档位文案');
+    assert.doesNotMatch(js, /ai-model-picker-effort-cap/, '不再用 cap 方块补左端，避免与 fill 圆角拼接出凹口');
+    assert.doesNotMatch(css, /\.ai-model-picker-effort-cap\b/, '旧 cap 方块样式已清理');
+    assert.match(css, /\.ai-model-picker-effort-fill \{[^}]*left:\s*-14px/s, 'fill 左端回伸 14px 与轨道左圆头齐平');
+    assert.match(js, /fillEl\.style\.width = 'calc\(' \+ pct \+ ' \+ 14px\)'/, 'fill 右端精确停在拇指中心');
     assert.match(css, /\.ai-model-picker-effort-thumb \{[^}]*width:\s*28px/s, 'Codex 风格大圆钮');
     assert.match(css, /\.ai-model-picker-slider-wrap\.is-snapping \.ai-model-picker-effort-thumb \{[^}]*transition:\s*left var\(--dur-3\)/s, '松手吸附有过渡动画');
     assert.doesNotMatch(css, /\.ai-model-picker-auto\b/, '旧自动开关胶囊样式已清理');

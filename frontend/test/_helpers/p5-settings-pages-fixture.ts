@@ -114,7 +114,7 @@ function fillPagesFixture() {
         + button('ai-opt-open-memory') + button('ai-opt-open-skills')
         + select('ai-opt-sendkey', ['enter', 'ctrl-enter']) + '<div id="ai-opt-long-paste-host"></div>'
         + select('ai-opt-output-lang', ['zh', 'en', 'auto'])
-        + checkbox('ai-opt-auto-title') + checkbox('ai-opt-auto-title-refresh') + checkbox('ai-opt-suggest-next')
+        + checkbox('ai-opt-auto-title') + checkbox('ai-opt-auto-title-refresh') + checkbox('ai-opt-suggest-next') + '<button id="ai-opt-view-style"></button>'
         + checkbox('ai-opt-auto-collapse-editor') + checkbox('ai-opt-expand-editor-on-tab')
         + checkbox('ai-opt-log-enabled') + '<span id="ai-opt-log-path"></span>' + button('ai-opt-open-logs')
         + checkbox('ai-opt-tool-exec-enabled') + select('ai-opt-tool-failure-max', ['0', '3', '5', '10', '20'])
@@ -216,7 +216,7 @@ function modalEditorFixture(): string {
         + '<span id="ai-opt-detail-default-tag" hidden>默认</span><span id="ai-opt-detail-sub"></span><div id="ai-opt-detail-actions-host"></div>'
         + '<fieldset id="ai-opt-model-fields-fs"><section id="ai-opt-model-card" class="mcfg-card">'
         + '<input id="ai-opt-model" class="mcfg-input">'
-        + '<div id="ai-opt-catalog-note" class="hidden"><span id="ai-opt-catalog-text"></span><button type="button" id="ai-opt-catalog-fill"></button></div>'
+        + '<button type="button" id="ai-opt-catalog-fill" class="hidden"></button>'
         + '<input id="ai-opt-context" class="mcfg-input mcfg-input-sm"><span id="ai-opt-context-human"></span>'
         + '<input id="ai-opt-maxtokens" class="mcfg-input mcfg-input-sm"><span id="ai-opt-maxtokens-human"></span>'
         + '<input id="ai-opt-rpm" class="mcfg-input mcfg-input-sm">'
@@ -284,6 +284,11 @@ export async function verifyAIPagesPersonaAndContext(check: Check) {
         id: (() => { let n = 0; return (prefix: string) => prefix + (++n); })(),
     });
     await host.open('persona');
+    el<HTMLButtonElement>('ai-opt-view-style').click();
+    check(document.body.textContent!.includes('本机样本'), '应能查看表达习惯');
+    const closeProfile = Array.from(document.querySelectorAll('button')).find(b => b.textContent === '关闭' && b.closest('[role="dialog"]'));
+    check(!!closeProfile, '表达习惯应能关闭');
+    closeProfile?.click();
     await tick(5);
     check(el<HTMLInputElement>('ai-persona-user-label').value === '原称呼', '个性化页应读回已有称呼');
     check(el<HTMLSelectElement>('ai-persona-style').value === 'professional', '个性化页应读回已有回复风格');

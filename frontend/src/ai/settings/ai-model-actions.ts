@@ -17,7 +17,7 @@ import {
     effectiveContextWindow, formatTokenAmount, modelEntryOf, normalizeCtxLimit, reasoningLevelInfo,
 } from '../core/ai-config-model.ts';
 import type {CatalogLookup} from '../core/ai-config-model.ts';
-import {reasoningFieldsFor, scopedReasoning} from '../core/ai-session-reasoning.ts';
+import {scopedReasoning} from '../core/ai-session-reasoning.ts';
 import {appendModelSwitchNote, pinSessionModel} from '../panel/pure-misc.ts';
 import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';
 import {effectiveLastModelIdOf, effectiveModelsOf} from '../config/ai-account-groups.ts';
@@ -57,8 +57,7 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
     /** 唤醒对账已经补过的「会话 + 起点 → 终点」：同一次换模型不重复写（起轮失败重试也不写两遍）。 */
     const reconciledWakes = new Set<string>();
 
-    function record(fromProfile: AISettingsProfile | null, fromEntry: AISettingsModelEntry | null, toProfile: AISettingsProfile | null, toEntry: AISettingsModelEntry | null): void {
-        const session = deps.current();
+    function record(fromProfile: AISettingsProfile | null, fromEntry: AISettingsModelEntry | null, toProfile: AISettingsProfile | null, toEntry: AISettingsModelEntry | null, session = deps.current()): void {
         // 归档 / 读取失败 / 还没消息的会话不记：那里没有「对话中途换模型」这回事。
         // _loadError 是宿主读盘失败时的临时标记，normalizeSession 不产出它（故按可选读）
         const loadError = session?._loadError;
@@ -157,9 +156,7 @@ export type AIModelActionsDeps = {
     rememberModel: (accountId: string, entryId: string) => void;
     saveConfig: () => void;
     /** 切换留痕（模型 / 账号切换时记「起点 → 最终选择」）。 */
-    notes: {record: (fromProfile: AISettingsProfile | null, fromEntry: AISettingsModelEntry | null, toProfile: AISettingsProfile | null, toEntry: AISettingsModelEntry | null) => void};
-    /** 思考预算与输出窗口的互校（editedField 是触发字段名）。 */
-    clampThinkingBudget: (profile: AISettingsProfile, entry: AISettingsModelEntry, editedField: string) => void;
+    notes: {record: (fromProfile: AISettingsProfile | null, fromEntry: AISettingsModelEntry | null, toProfile: AISettingsProfile | null, toEntry: AISettingsModelEntry | null, session?:SessionLike|null) => void};
     /** 换模型后按阈值决定是否自动压缩上下文。 */
     maybeAutoCompact: (session: SessionLike) => void;
     /** 模型配置表命中：决定 chip 上的档位标签（模型 ID 后带账号与条目上下文，同菜单/留痕）。 */
@@ -321,27 +318,49 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
     }
 
     /**
-     * 写入指定模型条目的思考等级（选择器行内档位条）：非 Anthropic 写 reasoningEffort；
-     * Anthropic 把档位换算成思考预算。弹层内改档不关闭选择器，提示由调用方带模型名给出。
-     * 同步写 thinkingIntent（新选择优先于旧字段）：关 → 'off'，具体档位 → 'on'，自动/不设 → 'auto'，
-     * 避免导入/手改配置里残留的旧意图把用户新选的档位盖掉（decideCatalogV2Thinking intent 优先）。
+     * 写入当前会话的思考等级（模型选择器底部档位条）：只写会话级覆盖 session.reasoningOverride，
+     * 不动共享模型条目（其他会话 / 新会话不受影响）。弹层内改档不关闭选择器，提示由调用方带模型名给出。
+     * 档位按该模型当前可用菜单校验，'off' 规整成 'none'（与 makeReasoningOverride 同一份存储口径，
+     * 请求侧 scopedReasoning 会按菜单键再换回）；空串或不在菜单里的值都按「跟随模型设置」清掉覆盖。
      */
     function setReasoningLevelFor(profile: AISettingsProfile, entry: AISettingsModelEntry, level: string): void {
         if (!profile || !entry) return;
         const session = deps.session.current();
-        const override = session?.reasoningOverride;
-        if (override && override.profileId === profile.id && override.modelId === entry.id) {
-            if (level === '') delete session.reasoningOverride;
-            else session.reasoningOverride = {...override, level: level === 'off' ? 'none' : level};
-            deps.session.persist();
-            renderModelChip();
+        if (!session) return;
+        // 会话绑定的账号/条目已失效时，选择器展示的是回落值（resolveSessionModelRef 的 fallback）：
+        // 回落值按约定不得写回会话，覆盖也不能键在它上面——否则窗口默认或组内成员一换，
+        // 请求侧 strict 校验就会报「模型已变更」。旧会话只有账号没有条目（modelId 空）时不是
+        // 回落：先把它 pin 到这次选择，覆盖才不会在首次发送时被 pinSessionModel 当成换模型清掉。
+        if (String(session.profileId || '') !== profile.id || String(session.modelId || '') !== entry.id) {
+            const ref = resolveSessionModelRef(session, deps.config());
+            if (ref.fallback || ref.profile?.id !== profile.id || ref.entry?.id !== entry.id) {
+                deps.ui.flash('当前会话绑定的模型已失效，请先重新选择模型', true);
+                return;
+            }
+            pinSessionModel(session, profile, entry);
+        }
+        const hit = deps.catalogMatch(entry.model || '', profile, entry);
+        const menuKeys = reasoningLevelInfo(profile, entry, hit).options
+            .map(([key]) => (String(key) === 'off' ? 'none' : String(key)));
+        const raw = String(level == null ? '' : level);
+        const canonical = raw === 'off' ? 'none' : raw;
+        if (!canonical) {
+            // 空串 = 「跟随模型设置」：清掉本会话覆盖（本来就没有覆盖时不写盘）。
+            if (session.reasoningOverride) {
+                delete session.reasoningOverride;
+                deps.session.persist();
+                renderModelChip();
+            }
             return;
         }
-        if (!level) return;
-        Object.assign(entry, reasoningFieldsFor(profile, entry, level, deps.catalogMatch(entry.model || '', profile, entry)));
-        if (profile.provider === 'anthropic' && entry.thinking) deps.clampThinkingBudget(profile, entry, 'thinking');
-        deps.saveConfig();
-        deps.ui.settingsPane();
+        if (!menuKeys.includes(canonical)) {
+            // 非法档位保留原覆盖并明确报错，而不是把用户已选的档位悄悄清成全默认。
+            deps.ui.flash('模型 ' + (entry.model || '未命名模型') + ' 不支持该思考强度，可选：'
+                + (menuKeys.join(' / ') || '无'), true);
+            return;
+        }
+        session.reasoningOverride = {profileId: profile.id, modelId: entry.id, level: canonical};
+        deps.session.persist();
         renderModelChip();
     }
 
@@ -369,5 +388,17 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         }
     }
 
-    return {renderModelChip, switchProfile, switchModel, switchGroupMember, setReasoningLevelFor, applyCtxLimit};
+    const actions = {renderModelChip, switchProfile, switchModel, switchGroupMember, setReasoningLevelFor, applyCtxLimit};
+    function forSession(chip:HTMLButtonElement, session:AIModelActionsDeps['session'], refresh:()=>void):typeof actions {
+        // 虚拟页只写自己的模型选择，不修改新会话默认值。
+        const unchanged = () => {};
+        return createAIModelActions({...deps, session, el:{...deps.el,modelChip:chip},
+            applyWindowGroup:unchanged, applyWindowModel:unchanged, setGroupMember:unchanged,
+            rememberModel:unchanged,saveConfig:unchanged,
+            notes:{record:(a,b,c,d)=>deps.notes.record(a,b,c,d,session.current())},
+            ui:{...deps.ui,composer:refresh,stats:refresh,ctxBanner:refresh,
+                settingsPane:unchanged,modelList:unchanged,closePicker:unchanged},
+        });
+    }
+    return {...actions,forSession};
 }

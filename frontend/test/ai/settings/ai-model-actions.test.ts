@@ -10,7 +10,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createAIModelActions, createAIModelSwitchNotes} from '../../../src/ai/settings/ai-model-actions.ts';
-import {configForModel} from '../../../src/ai/core/ai-config-model.ts';
+import {configForModel, reasoningLevelInfo} from '../../../src/ai/core/ai-config-model.ts';
+import {scopedReasoning} from '../../../src/ai/core/ai-session-reasoning.ts';
 import {stripTypes} from '../../_helpers/source-normalize.ts';
 
 // document 桩只实现 createElement / append / dataset：被测代码只用这几处，
@@ -67,7 +68,7 @@ function makeNotes(over: any = {}) {
 
 // over：逐用例覆盖桩（config / session / el / isOpen），同上按 any 处理。
 function makeActions(over: any = {}) {
-    const calls = {window: [], windowGroup: '', remember: [], save: 0, profileSelect: 0, settingsPane: 0, composer: 0, modelList: 0, messages: [], stats: 0, ctxBanner: 0, closePicker: 0, flash: [], compact: [], clamp: [], record: []};
+    const calls = {window: [], windowGroup: '', remember: [], save: 0, persist: 0, profileSelect: 0, settingsPane: 0, composer: 0, modelList: 0, messages: [], stats: 0, ctxBanner: 0, closePicker: 0, flash: [], compact: [], record: []};
     const config = over.config || makeConfig();
     const session = over.session === undefined ? makeSession('s1') : over.session;
     const doc = makeDoc();
@@ -75,10 +76,10 @@ function makeActions(over: any = {}) {
     const deps = {
         el,
         config: () => config,
-        catalogMatch: () => null,
+        catalogMatch: over.catalogMatch || (() => null),
         session: {
             current: () => session,
-            persist: () => { calls.save += 0; },
+            persist: () => { calls.persist += 1; },
             isOpen: () => over.isOpen !== false,
         },
         applyWindowModel: (profileId, modelId) => {
@@ -106,7 +107,6 @@ function makeActions(over: any = {}) {
         },
         saveConfig: () => { calls.save += 1; },
         notes: {record: (...args) => calls.record.push(args)},
-        clampThinkingBudget: (...args) => calls.clamp.push(args),
         maybeAutoCompact: (s) => calls.compact.push(s),
         ui: {
             profileSelect: () => { calls.profileSelect += 1; },
@@ -427,79 +427,142 @@ test('切模型：条目不存在时不写任何状态', () => {
 
 // ── 推理档与上下文上限 ─────────────────────────────────────────────────────
 
-test('推理档：非 Anthropic 写 reasoningEffort，非法值清空', () => {
+test('推理档：写会话级覆盖，不变更共享模型条目', () => {
     globalThis.document = makeDoc();
-    const {mod, calls} = makeActions();
-    const profile = makeConfig().profiles[0];
+    const {mod, calls, session, config} = makeActions();
+    const profile = config.profiles[0];
     const entry = profile.models[0];
     mod.setReasoningLevelFor(profile, entry, 'high');
-    assert.equal(entry.reasoningEffort, 'high');
-    mod.setReasoningLevelFor(profile, entry, 'xhigh');
-    assert.equal(entry.reasoningEffort, 'xhigh', '极高也是合法档位');
+    assert.deepEqual(session.reasoningOverride, {profileId: 'a1', modelId: 'm1', level: 'high'});
+    assert.equal(entry.reasoningEffort, undefined, '共享模型条目不动（其他会话不受影响）');
+    assert.equal(calls.save, 0, '不写 ai-config.json（不会跨窗口广播）');
+    assert.equal(calls.persist, 1, '只随当前会话持久化');
+    mod.setReasoningLevelFor(profile, entry, 'medium');
+    assert.equal(session.reasoningOverride.level, 'medium');
     mod.setReasoningLevelFor(profile, entry, 'bogus');
-    assert.equal(entry.reasoningEffort, '');
-    assert.equal(calls.clamp.length, 0, '非 Anthropic 不碰思考预算');
+    assert.equal(session.reasoningOverride.level, 'medium', '非法档位保留原覆盖，不悄悄清成全默认');
+    assert.equal(calls.persist, 2);
+    assert.equal(calls.flash.length, 1);
+    assert.equal(calls.flash[0].isError, true);
+    assert.match(calls.flash[0].message, /不支持该思考强度/);
+    mod.setReasoningLevelFor(profile, entry, 'high');
+    assert.equal(session.reasoningOverride.level, 'high');
+    assert.equal(calls.persist, 3);
+    mod.setReasoningLevelFor(profile, entry, '');
+    assert.equal(session.reasoningOverride, undefined, '空串 = 跟随模型设置');
+    assert.equal(calls.persist, 4);
+    mod.setReasoningLevelFor(profile, entry, '');
+    assert.equal(calls.persist, 4, '本来就没有覆盖时不再多写一次');
 });
 
-test('推理档：openai 预设与自定义 JSON 模式按各自档位校验', () => {
+test('推理档：没有当前会话时什么都不写', () => {
     globalThis.document = makeDoc();
-    const {mod} = makeActions();
+    const {mod, calls, config} = makeActions({session: null});
+    const profile = config.profiles[0];
+    mod.setReasoningLevelFor(profile, profile.models[0], 'high');
+    assert.equal(profile.models[0].reasoningEffort, undefined);
+    assert.equal(calls.save, 0);
+    assert.equal(calls.persist, 0);
+});
+
+test('推理档：会话绑定的模型已失效（选择器给回落值）时拒绝写覆盖并提示重新选择', () => {
+    globalThis.document = makeDoc();
+    for (const stale of [{profileId: 'gone', modelId: 'm1'}, {profileId: 'a1', modelId: 'nope'}]) {
+        const session = makeSession('s1', stale);
+        const {mod, calls, config} = makeActions({session});
+        const profile = config.profiles[0];
+        mod.setReasoningLevelFor(profile, profile.models[0], 'high');
+        assert.equal(session.reasoningOverride, undefined, '回落值不得成为覆盖键：' + JSON.stringify(stale));
+        assert.equal(calls.persist, 0);
+        assert.equal(calls.flash.length, 1);
+        assert.equal(calls.flash[0].isError, true);
+        assert.match(calls.flash[0].message, /重新选择模型/);
+    }
+});
+
+test('推理档：旧会话只有账号没有条目时先 pin 到本次选择再写覆盖', () => {
+    globalThis.document = makeDoc();
+    const session = makeSession('s1', {profileId: 'a1', modelId: ''});
+    const {mod, config} = makeActions({session});
+    const profile = config.profiles[0];
+    mod.setReasoningLevelFor(profile, profile.models[0], 'medium');
+    assert.equal(session.modelId, 'm1', '覆盖要键在会话真正绑定的条目上，否则首次发送会被 pin 清掉');
+    assert.deepEqual(session.reasoningOverride, {profileId: 'a1', modelId: 'm1', level: 'medium'});
+});
+
+test('推理档：openai 预设与自定义 JSON 模式按各自档位校验（非法档位保留原覆盖并报错）', () => {
+    globalThis.document = makeDoc();
+    const {mod, calls, session} = makeActions();
     const profile = makeConfig().profiles[0];
     const entry = profile.models[0];
     entry.reasoningMode = 'openai';
     mod.setReasoningLevelFor(profile, entry, 'minimal');
-    assert.equal(entry.reasoningEffort, 'minimal');
+    assert.equal(session.reasoningOverride.level, 'minimal');
     mod.setReasoningLevelFor(profile, entry, 'xhigh');
-    assert.equal(entry.reasoningEffort, 'xhigh');
+    assert.equal(session.reasoningOverride.level, 'xhigh');
     mod.setReasoningLevelFor(profile, entry, 'deep');
-    assert.equal(entry.reasoningEffort, '', 'openai 模式不接受自定义档位');
+    assert.equal(session.reasoningOverride.level, 'xhigh', 'openai 模式不接受自定义档位，原覆盖保留');
+    assert.match(calls.flash.at(-1).message, /不支持该思考强度/);
     entry.reasoningMode = 'custom';
     entry.reasoningCustom = JSON.stringify({levels: [{id: 'deep', label: '深'}, {id: 'fast', label: '快'}]});
     mod.setReasoningLevelFor(profile, entry, 'deep');
-    assert.equal(entry.reasoningEffort, 'deep');
+    assert.equal(session.reasoningOverride.level, 'deep');
     mod.setReasoningLevelFor(profile, entry, 'high');
-    assert.equal(entry.reasoningEffort, '', '自定义模式只接受 JSON 声明的档位');
+    assert.equal(session.reasoningOverride.level, 'deep', '自定义模式只接受 JSON 声明的档位，原覆盖保留');
 });
 
-test('推理档：写回同步 thinkingIntent，导入条目残留的旧意图不再盖住新选择', () => {
+test('推理档：v2 未知能力模型写入覆盖后 scoped 解析不抛错、菜单仍含所选档', () => {
     globalThis.document = makeDoc();
-    const {mod} = makeActions();
-    const profile = makeConfig().profiles[0];
+    const source = {version: 2 as const, revision: 1, protocol: 'openai' as const, control: {off: 'forbidden'}};
+    const config = makeConfig();
+    const profile = config.profiles[0];
+    profile.provider = 'openai';
     const entry = profile.models[0];
+    entry.model = 'some-private-model';
+    const {mod, session} = makeActions({config, catalogMatch: () => source});
+    mod.setReasoningLevelFor(profile, entry, 'high');
+    assert.equal(session.reasoningOverride.level, 'high');
+    const effective = scopedReasoning(session, profile, entry, source, true);
+    const info = reasoningLevelInfo(profile, effective, source);
+    assert.equal(info.value, 'high');
+    assert.ok(info.options.some(([key]) => key === 'high'), '菜单要含会话覆盖选中的档位');
+    // 能力未知模型原本的手动档位（族默认之外）在写覆盖后也仍留在菜单里
+    entry.reasoningEffort = 'minimal';
+    const entryInfo = reasoningLevelInfo(profile, {model: entry.model, reasoningEffort: 'minimal', thinkingIntent: 'on'}, source);
+    assert.equal(entryInfo.value, 'minimal');
+    assert.ok(entryInfo.options.some(([key]) => key === 'minimal'));
+});
+
+test('推理档：会话覆盖在请求侧盖过条目残留的旧 thinkingIntent', () => {
+    globalThis.document = makeDoc();
     const source = {version: 2 as const, revision: 1, protocol: 'openai', control: {effort: ['low', 'high'], off: 'thinking.disabled'}};
-    const account = {provider: 'openai', baseURL: '', apiKey: ''};
+    const config = makeConfig();
+    const profile = config.profiles[0];
+    const entry = profile.models[0];
     // 复现：导入/手改配置留着 thinkingIntent:'off'，即使选了 high 也会被旧意图盖成关
     entry.reasoningEffort = 'high';
     entry.thinkingIntent = 'off';
+    const {mod, session} = makeActions({config, catalogMatch: () => source});
+    const account = {provider: 'openai', baseURL: '', apiKey: ''};
     assert.equal(configForModel(account, entry, undefined, source).catalogOffRequested, true, '旧意图优先（问题复现）');
+    const effective = () => scopedReasoning(session, profile, entry, source, true);
 
     mod.setReasoningLevelFor(profile, entry, 'high');
-    assert.equal(entry.thinkingIntent, 'on', '具体档位 → on');
-    const cfgHigh = configForModel(account, entry, undefined, source);
+    assert.equal(effective().thinkingIntent, 'on', '具体档位 → on');
+    const cfgHigh = configForModel(account, effective(), undefined, source);
     assert.equal(cfgHigh.reasoningEffort, 'high');
     assert.equal(cfgHigh.catalogOffRequested, false, '新档位不再被旧意图覆盖');
 
     mod.setReasoningLevelFor(profile, entry, 'none');
-    assert.equal(entry.reasoningEffort, 'none');
-    assert.equal(entry.thinkingIntent, 'off', '关 → off');
-    assert.equal(configForModel(account, entry, undefined, source).catalogOffRequested, true);
+    assert.equal(effective().thinkingIntent, 'off', '关 → off');
+    assert.equal(configForModel(account, effective(), undefined, source).catalogOffRequested, true);
 
     mod.setReasoningLevelFor(profile, entry, 'auto');
-    assert.equal(entry.thinkingIntent, 'auto', '自动 → auto');
-    const cfgAuto = configForModel(account, entry, undefined, source);
+    assert.equal(effective().thinkingIntent, 'auto', '自动 → auto');
+    const cfgAuto = configForModel(account, effective(), undefined, source);
     assert.equal(cfgAuto.catalogOffRequested, false);
     assert.equal(cfgAuto.reasoningEffort, '');
-
-    // Anthropic：off → off；具体档位 → on（预算照旧换算）
-    const anth = makeConfig().profiles[1];
-    const anthEntry = anth.models[0];
-    anthEntry.thinkingIntent = 'off';
-    mod.setReasoningLevelFor(anth, anthEntry, 'high');
-    assert.equal(anthEntry.thinking, true);
-    assert.equal(anthEntry.thinkingIntent, 'on');
-    mod.setReasoningLevelFor(anth, anthEntry, 'off');
-    assert.equal(anthEntry.thinking, false);
-    assert.equal(anthEntry.thinkingIntent, 'off');
+    assert.equal(entry.thinkingIntent, 'off', '共享条目自始至终没被改');
 });
 
 test('设置对话框写回同样同步 thinkingIntent（reasoning / thinking / mode 三处）', () => {
@@ -509,19 +572,22 @@ test('设置对话框写回同样同步 thinkingIntent（reasoning / thinking / 
     assert.match(dialogSrc, /entry\.reasoningEffort = '';\s*\n\s*entry\.thinkingIntent = 'auto';/, '切模式回到自动时清旧意图');
 });
 
-test('推理档：Anthropic off 关思考，low / high 换算预算并过夹取', () => {
+test('推理档：Anthropic off 关思考，low / high 换算预算（会话覆盖就地生效，不改条目）', () => {
     globalThis.document = makeDoc();
-    const {mod, calls} = makeActions();
-    const profile = makeConfig().profiles[1];
+    const session = makeSession('s1', {profileId: 'a2', modelId: 'x1'});
+    const {mod, config} = makeActions({session});
+    const profile = config.profiles[1];
     const entry = profile.models[0];
     mod.setReasoningLevelFor(profile, entry, 'off');
-    assert.equal(entry.thinking, false);
+    assert.deepEqual(session.reasoningOverride, {profileId: 'a2', modelId: 'x1', level: 'none'}, 'off 规整成 none');
+    assert.equal(scopedReasoning(session, profile, entry, null, true).thinking, false);
     mod.setReasoningLevelFor(profile, entry, 'low');
-    assert.equal(entry.thinking, true);
-    assert.equal(entry.thinkingBudget, 1024);
+    const low = scopedReasoning(session, profile, entry, null, true);
+    assert.equal(low.thinking, true);
+    assert.equal(low.thinkingBudget, 1024);
     mod.setReasoningLevelFor(profile, entry, 'high');
-    assert.equal(entry.thinkingBudget, 16000);
-    assert.equal(calls.clamp.length, 2, '两次都要走 clampThinkingBudget');
+    assert.equal(scopedReasoning(session, profile, entry, null, true).thinkingBudget, 16000);
+    assert.equal(entry.thinkingBudget, undefined, '共享条目自始至终没被改');
 });
 
 test('上下文上限：写入会话并持久化，低于窗口时提示并尝试压缩', () => {

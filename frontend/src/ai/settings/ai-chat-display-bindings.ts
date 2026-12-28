@@ -1,7 +1,6 @@
 // ai-chat-display-bindings.ts：聊天显示与输入控件的绑定生命周期。
 // 不持有 settings 或会话对象。修改只经宿主保存，字体缩放始终取当前值。
 import {aiClampInt} from '../core/ai-constants.ts';
-import {mountKeyPairRecorder, type KeyPairRecorderPair} from '../../core/ui/public.ts';
 import {CHAT_VISUAL_MODES, CHAT_VISUAL_MODE_LABELS, normalizeChatVisualMode} from '../../core/ai-settings/chat-visual-mode.ts';
 
 type ChatDisplayValues = {
@@ -27,8 +26,7 @@ type ToggleName = 'showThinking' | 'alwaysCollapse' | 'showUsage' | 'sessionRail
     | 'autoCollapseEditor' | 'expandEditorOnTab';
 type ChatControls = Partial<Record<ControlName, HTMLSelectElement | null>>
     & Partial<Record<ToggleName | 'chatFont' | 'chatFontVal', HTMLInputElement | null>>
-    & {historyRecallHost?: HTMLElement | null; historyKeysHost?: HTMLElement | null;
-        historyKeys?: {read: () => KeyPairRecorderPair; write: (patch: Partial<KeyPairRecorderPair>) => void}};
+    & {historyRecallHost?: HTMLElement | null};
 
 export type ChatDisplayBindingsDeps = {
     controls: ChatControls;
@@ -111,18 +109,6 @@ export function installChatDisplayBindings(deps: ChatDisplayBindingsDeps) {
     toggle(opt.showUsage, 'aiShowUsage');
     toggle(opt.sessionRail, 'aiSessionRail');
     toggle(opt.historyRecall, 'aiComposerHistory');
-    if (opt.historyKeysHost && opt.historyKeys) {
-        mountKeyPairRecorder({
-            host: opt.historyKeysHost,
-            labels: {prev: '上一条', next: '下一条'},
-            defaults: {prev: 'ArrowUp', next: 'ArrowDown'},
-            resetAllLabel: '恢复默认 ↑↓',
-            read: opt.historyKeys.read,
-            write: opt.historyKeys.write,
-            signal,
-            notify: (message) => deps.status(message, 'ok'),
-        });
-    }
     toggle(opt.showQuotaPill, 'aiShowQuotaPill');
     toggle(opt.turnMetaAll, 'aiShowEveryTurnMeta', () => {
         deps.apply();

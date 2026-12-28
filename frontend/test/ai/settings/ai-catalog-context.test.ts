@@ -443,7 +443,7 @@ test('留痕与 chip 同源：catalogMatch 收到账号 + 条目上下文，标�
             catalogMatch: (modelId: string, profile?: any, entry?: any) => catalogLookupFor(port, profile, entry),
             session: {current: () => ({id: 's1', profileId: 'p-alpha', modelId: 'm1'}) as any, persist: () => {}, isOpen: () => true},
             applyWindowModel: () => {}, applyWindowGroup: () => {}, setGroupMember: () => {}, rememberModel: () => {},
-            saveConfig: () => {}, notes: {record: () => {}}, clampThinkingBudget: () => {}, maybeAutoCompact: () => {},
+            saveConfig: () => {}, notes: {record: () => {}}, maybeAutoCompact: () => {},
             ui: {profileSelect: () => {}, settingsPane: () => {}, composer: () => {}, modelList: () => {}, messages: () => {}, stats: () => {}, ctxBanner: () => {}, closePicker: () => {}, flash: () => {}},
         });
         actions.renderModelChip();

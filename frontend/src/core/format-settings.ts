@@ -86,9 +86,8 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         mdPreviewWidth: 'auto',
         aiFullscreenWidth: 'auto',
         autoCheckUpdate: true,
-        // 过渡期默认在主窗口内置设置弹窗打开（原生弹层宿主未落地前回退非独立设置窗）；
-        // 设置 → 通用 → 常规「使用独立设置窗口」可打开（显式 true 走独立窗）。
-        useSeparateSettingsWindow: false,
+        // 默认使用独立设置窗口；设置 → 通用 → 常规「使用独立设置窗口」可关掉（显式 false 走主窗口内置弹窗）。
+        useSeparateSettingsWindow: true,
         structureExportLineNums: false,
         langEnv: {},
         // 运行代码（docs/finished-plans/run-code.md）
@@ -122,7 +121,11 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         splitRatio: 0.5,
         aiPanelOpen: false,
         aiPanelWidth: 380,
+        aiSummaryOpen: false,
+        aiSummaryWidth: 300,
         aiFloatMode: 'dock',
+        // AI 面板停靠位置（dock 分屏左右互换）：出厂默认左侧（2026-12-28 由右侧改左侧）
+        aiPanelSide: 'left',
         // 会话消息导航滑轨：面板够宽时显示用户消息刻度（默认开启，用户可在设置 → AI → 界面关闭）
         aiSessionRail: true,
         aiSendKey: 'enter',

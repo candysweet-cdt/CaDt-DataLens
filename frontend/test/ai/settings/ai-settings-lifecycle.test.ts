@@ -52,7 +52,7 @@ function harness() {
         const {modelActions} = createAIModelSelection({
             el: {} as any, getConfig: get, saveConfig: lifecycle.saveAIConfig, appendNote: noop, catalogMatch: () => null,
             session: {current: () => current, persist: () => { calls.persist++; }, isOpen: () => true},
-            clampThinkingBudget: noop, maybeAutoCompact: noop,
+            maybeAutoCompact: noop,
             ui: {profileSelect: noop, settingsPane: noop, composer: noop, modelList: noop,
                 messages: noop, stats: noop, ctxBanner: noop, closePicker: noop, flash: noop},
         });
@@ -61,7 +61,7 @@ function harness() {
     return {open, calls, a, b, events, get, disk: () => JSON.parse(disk), select: id => { current = id === 'B' ? b : a; }};
 }
 
-test('启动去重；切模型只持久化当前会话并写一次配置；普通默认、推理强度重开恢复', async () => {
+test('启动去重；切模型只持久化当前会话并写一次配置；普通默认、思考强度只写会话覆盖', async () => {
     const h = harness(), {lifecycle, modelActions} = h.open();
     await Promise.all([lifecycle.whenConfigReady(), lifecycle.whenConfigReady()]);
     assert.equal(h.calls.read, 1);
@@ -74,17 +74,20 @@ test('启动去重；切模型只持久化当前会话并写一次配置；普�
     assert.equal(h.disk().profiles.some(item => item.pluginAI), false);
     h.select('B');
     const profile = h.get().profiles[0];
-    modelActions.setReasoningLevelFor(profile, profile.models[1], 'high');
+    modelActions.setReasoningLevelFor(profile, profile.models[0], 'high');
     await lifecycle.cfgWriter.waitForWrites();
-    assert.deepEqual([h.calls.write, h.calls.saved, h.calls.persist], [2, 2, 1]);
+    assert.deepEqual([h.calls.write, h.calls.saved, h.calls.persist], [1, 1, 2]);
     assert.deepEqual([h.a.modelId, h.b.modelId], ['two', 'one']);
+    assert.deepEqual(h.b.reasoningOverride, {profileId: 'a', modelId: 'one', level: 'high'}, '思考强度只写当前会话');
+    assert.equal(h.a.reasoningOverride, undefined, '另一会话不受影响');
     lifecycle.dispose();
     h.get().activeModelId = 'one';
     const reopened = h.open();
     await reopened.lifecycle.whenConfigReady();
     assert.equal(h.get().activeModelId, 'two');
-    assert.equal(h.get().profiles[0].models[1].reasoningEffort, 'high');
-    assert.equal(h.calls.write, 2);
+    assert.equal(h.get().profiles[0].models[0].reasoningEffort, '');
+    assert.equal(h.disk().profiles[0].models[0].reasoningEffort, '', '共享模型条目没落档位');
+    assert.equal(h.calls.write, 1);
     reopened.lifecycle.dispose();
 });
 

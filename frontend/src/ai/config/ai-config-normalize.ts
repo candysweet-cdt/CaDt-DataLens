@@ -159,7 +159,7 @@ export function normalizeAIConfig(rawStored: unknown, env?: {isMock?: boolean; m
         disabledSkills: Array.isArray(stored.disabledSkills) ? stored.disabledSkills : [],
         // hiddenSkills：仅「不在 AI 索引」的技能名单（仍可被输入框附加与 skill_use 加载）；与 disabledSkills 同按名小写匹配
         hiddenSkills: Array.isArray(stored.hiddenSkills) ? stored.hiddenSkills : [],
-        // 技能索引的用户技能上限（内置技能不受限）：1–100，默认 100；溢出走 skill_list 查询
+        // 用户技能数量上限 1–100，默认 100。内置与外部各有字符预算，溢出走 skill_list 查询。
         skillIndexMaxUser: aiClampInt(stored.skillIndexMaxUser, 1, 100, 100),
         prompts: [],
         preferences: [],
@@ -172,6 +172,8 @@ export function normalizeAIConfig(rawStored: unknown, env?: {isMock?: boolean; m
         autoTitleRefresh: stored.autoTitleRefresh === true,
         // 预测下一句（主动推荐）：默认开启；关闭时协调器立即取消在途预测并清预览
         suggestNext: stored.suggestNext !== false,
+        suggestStyle: stored.suggestStyle === true,
+        suggestAdaptive: stored.suggestAdaptive === true,
         // 辅助任务模型（设置 → AI → 辅助任务模型）：'账号id|模型id'；空串 = 跟随当前会话模型。
         // 用于自动标题、上下文摘要等后台小任务；失效引用在归一化末尾按账号表回收为空（回退默认）
         helperModel: aiTextOf(stored.helperModel),

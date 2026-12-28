@@ -1,5 +1,5 @@
 // ai-model-picker.ts：模型选择器（搜索 + 全部/收藏/最近使用筛选 + 供应商紧凑吸顶折叠分组
-// + 原始模型 ID 行（默认自动不外显）+ 会话上下文上限 + 底部「自动/手动分段 + 松手吸附滑杆」）。
+// + 原始模型 ID 行（默认自动不外显）+ 会话上下文上限 + 底部「紧凑头行 + 松手吸附滑杆 + 底部刻度」）。
 // 方案 M1 从 ai-panel.js 逐字搬入（docs/finished-plans/side-chat-tab.md §7.4）。
 // 状态自持（弹层节点与文档监听器）；配置 / 会话 / 动作经 ctx 注入，档位与窗口计算
 // 直接复用 ai-config-model.ts 与 ai-model-picker-state.ts 的纯函数（单一来源）。
@@ -47,7 +47,7 @@ export type AIModelPickerDeps = {
     openSettings: (page?: string) => void;
     /** 会话的模型引用：{profile, entry}（两者都可能为 null）。 */
     sessionModelRef: (session: SessionLike | null) => {profile: AISettingsProfile | null; entry: AISettingsModelEntry | null};
-    /** 给某条模型设置推理强度档位。 */
+    /** 给当前会话设置模型的思考强度档位（写会话级覆盖，不动共享模型条目）。 */
     setReasoningLevelFor: (profile: AISettingsProfile, entry: AISettingsModelEntry, level: string) => void;
     /** 切到指定账号下的指定模型条目。 */
     switchModel: (accountId: string, entryId: string) => unknown;
@@ -648,7 +648,8 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         }
 
         // 底部思考强度：「自动 / 手动」分段控件切模式；滑杆按像素连续跟手，松手才吸附并写回。
-        // 默认自动（不发送推理参数），由 reasoningLevelInfo 归一；写回仍走 setReasoningLevelFor。
+        // 默认自动（不发送推理参数），由 reasoningLevelInfo 归一；写回仍走 setReasoningLevelFor
+        // （会话级覆盖：各会话独立，悬浮的「跟随模型设置」清掉覆盖回到模型条目默认档）。
         function renderLimits() {
             effortModeControl?.destroy();
             effortModeControl = null;
@@ -677,7 +678,9 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             }));
             const model = effortBarModel(info, lastEffortIdx);
             if (!model.stops.length) {
-                limitRow.style.display = 'none';
+                // 没有可选档位的模型（effort 不可用且不可关）通常整行隐藏；但会话带着旧覆盖时
+                // 仍要露出「跟随模型设置」按钮，否则过期覆盖没有清除入口。
+                limitRow.style.display = session.reasoningOverride ? '' : 'none';
                 return;
             }
             limitRow.style.display = '';
@@ -694,16 +697,15 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             const label = document.createElement('span');
             label.className = 'ai-model-picker-limits-label';
             label.textContent = '思考强度';
+            const valueLabel = document.createElement('span');
+            valueLabel.className = 'ai-model-picker-effort-value';
+            const headLeft = document.createElement('div');
+            headLeft.className = 'ai-model-picker-effort-title';
+            headLeft.append(label, valueLabel);
 
+            // 当前档位由首行「思考强度」右侧小读数与底部高亮刻度共同提示，不再放中间大号读数区。
             const body = document.createElement('div');
             body.className = 'ai-model-picker-effort-body' + (model.isAuto ? ' is-auto' : '');
-            const hero = document.createElement('div');
-            hero.className = 'ai-model-picker-effort-hero';
-            const valueEl = document.createElement('div');
-            valueEl.className = 'ai-model-picker-effort-value';
-            valueEl.textContent = model.currentLabel;
-            const subEl = document.createElement('div');
-            subEl.className = 'ai-model-picker-effort-sub';
             const defaultStop = model.stops[model.defaultIndex] || model.stops[0];
             const resetBtn = createIconButton({
                 icon: 'refresh',
@@ -714,16 +716,15 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 className: 'ai-model-picker-effort-reset',
                 onClick: () => commitStopIndex(model.defaultIndex),
             });
-            hero.append(valueEl, subEl, resetBtn);
+            const headRight = document.createElement('div');
+            headRight.className = 'ai-model-picker-effort-actions';
+            headRight.appendChild(resetBtn);
 
             const sliderWrap = document.createElement('div');
             sliderWrap.className = 'ai-model-picker-slider-wrap' + (model.stops.length <= 1 ? ' is-disabled' : '');
             const trackEl = document.createElement('div');
             trackEl.className = 'ai-model-picker-effort-track';
             trackEl.setAttribute('aria-hidden', 'true');
-            const capEl = document.createElement('span');
-            capEl.className = 'ai-model-picker-effort-cap';
-            trackEl.appendChild(capEl);
             const railEl = document.createElement('div');
             railEl.className = 'ai-model-picker-effort-rail';
             const fillEl = document.createElement('span');
@@ -752,10 +753,11 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 const pct = (effortPositionRatio(pos, len) * 100).toFixed(3) + '%';
                 sliderWrap.classList.remove('is-snapping');
                 body.classList.remove('is-auto');
-                fillEl.style.width = pct;
+                fillEl.style.width = 'calc(' + pct + ' + 14px)';
                 thumbEl.style.left = pct;
-                valueEl.textContent = model.stops[idx].label;
-                subEl.textContent = '松手吸附到「' + model.stops[idx].label + '」';
+                valueLabel.textContent = model.stops[idx].label;
+                valueLabel.classList.remove('is-auto');
+                headLeft.dataset.tip = '松手吸附到「' + model.stops[idx].label + '」（档位 ' + (idx + 1) + ' / ' + len + '）';
                 resetBtn.hidden = false;
                 modeControl?.setValue('manual');
                 dotNodes.forEach((dot, i) => dot.classList.toggle('passed', i <= idx));
@@ -809,7 +811,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 ticks.appendChild(tick);
                 tickNodes.push(tick);
             });
-            body.append(hero, sliderWrap, ticks);
+            body.append(sliderWrap, ticks);
 
             function applyLevel(level: string) {
                 const current = readInfo();
@@ -832,12 +834,13 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 slider.setValue(idx);
                 body.classList.toggle('is-auto', autoMode);
                 const pct = (effortPositionRatio(idx, len) * 100).toFixed(3) + '%';
-                fillEl.style.width = pct;
+                fillEl.style.width = 'calc(' + pct + ' + 14px)';
                 thumbEl.style.left = pct;
-                valueEl.textContent = autoMode ? model.autoLabel : model.stops[idx].label;
-                subEl.textContent = autoMode
+                valueLabel.textContent = autoMode ? model.autoLabel : model.stops[idx].label;
+                valueLabel.classList.toggle('is-auto', autoMode);
+                headLeft.dataset.tip = autoMode
                     ? '按任务自动匹配，不固定档位'
-                    : ('档位 ' + (idx + 1) + ' / ' + len);
+                    : (model.stops[idx].label + ' · 档位 ' + (idx + 1) + ' / ' + len);
                 resetBtn.hidden = autoMode;
                 modeControl?.setValue(autoMode ? 'auto' : 'manual');
                 dotNodes.forEach((dot, i) => dot.classList.toggle('passed', !autoMode && i <= idx));
@@ -888,11 +891,10 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                         else commitStopIndex(currentIndex);
                     },
                 });
-                head.append(label, modeControl.element);
+                headRight.appendChild(modeControl.element);
                 effortModeControl = modeControl;
-            } else {
-                head.appendChild(label);
             }
+            head.append(headLeft, headRight);
 
             slider.control.addEventListener('pointerdown', (e) => {
                 if (slider.control.disabled || e.button !== 0) return;

@@ -182,6 +182,11 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
             beforeOpen: () => { if (getFloatCollapsed && getFloatCollapsed()) setFloatCollapsed(false); },
             onClose: () => { closeAIDialog(); return true; },
         });
+        // 静态复用外壳不会重建 head，X 按钮的 click 必须由外壳自持：设置窗走 bootSettings()
+        // 而不跑 bindPanelInteractions()，早先把 X 挂在那里导致设置窗内的 AI 弹窗（用量查询 /
+        // 记忆 / 技能管理等）点击关闭无反应。按外壳单例绑一次，与 onClose 同收口到 closeAIDialog。
+        const closeBtn = el.dialog.querySelector<HTMLButtonElement>('#ai-dialog-close');
+        if (closeBtn) closeBtn.addEventListener('click', () => closeAIDialog());
         return aiDialogShell;
     }
     let activeDialogCardClass = '';
@@ -234,8 +239,9 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         return Button({label, className: classes.join(' '), onClick});
     }
 
-    async function showPromptDialog() {
-        const session = currentSession();
+    async function showPromptDialog(target?: SessionLike,valid?:()=>boolean,items?:any[]) {
+        const session = target || currentSession();
+        const stale=()=>{if (!valid || valid()) return false; closeAIDialog(); showNote('会话已变化，请重新打开提示词设置'); return true;};
         if (!session) return;
         const status = dialogNode('div', 'ai-dialog-hint', '注入状态：统计中…');
         const {element: templateDropdown, control: select} = createSelect({attrs: {'aria-label': '模板'}});
@@ -264,6 +270,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         textRow.append(dialogNode('span', '', '系统提示词'), textarea);
         const footer = [
             dialogButton('清除会话覆盖', 'dlg-btn', () => {
+                if(stale()) return;
                 session.systemPrompt = '';
                 session.promptTemplateId = '';
                 persistSessions();
@@ -272,6 +279,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
             }),
             dialogButton('取消', 'dlg-btn', closeAIDialog),
             dialogButton('保存到本会话', 'dlg-btn primary', () => {
+                if(stale()) return;
                 const value = String(textarea.value || '').trim();
                 const prompt = promptById(select.value);
                 if (!value) {
@@ -292,7 +300,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         ];
         openAIDialog('会话提示词', [selectRow, textRow, status], footer);
         try {
-            const bundle = await assembleSystemContext(session, getAttachments());
+            const bundle = await assembleSystemContext(session, items || getAttachments());
             status.textContent = injectionStatusText(bundle.meta);
         } catch (e) {
             status.textContent = '注入状态统计失败：' + ((e as Error)?.message || e);
@@ -516,7 +524,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
     async function showSkillsDialog(options: any) {
         const top = !!(options && options.top);
         const list = dialogNode('div', 'ai-mgr-list ai-skills-list');
-        const status = dialogNode('div', 'ai-dialog-hint', '技能来源（优先级从高到低）：工作区 .cadt/skills > 工作区 .agents/skills > 应用数据 ai-skills > 用户 ~/.agents/skills > 内置（随应用分发，版本更新后自动刷新）；同名时低 rank 覆盖高 rank。列表按「用户 / 自定义技能」与「内置技能」分组，点组名可折叠；组内滚动。');
+        const status = dialogNode('div', 'ai-dialog-hint', '同名技能按以下顺序优先使用。工作区 .cadt/skills > 工作区 .agents/skills > 插件 > 应用数据 ai-skills > 用户 ~/.agents/skills > 内置。自动索引只列短摘要，使用时再加载正文。');
         const newRow = dialogNode('div', 'ai-dialog-field');
         const {control: nameInput} = createInput({
             className: 'dlg-input ai-settings-input',
@@ -609,11 +617,13 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
                 const sourceLabel = skillSourceLabel(skill.source);
                 const nameRow = dialogNode('div', 'ai-mgr-name');
                 nameRow.appendChild(document.createTextNode(skill.name));
+                if (skill.category) nameRow.appendChild(dialogNode('span', 'ai-mgr-tag', skill.category));
                 nameRow.appendChild(dialogNode('span', 'ai-mgr-tag' + (isBuiltin ? ' ai-mgr-tag-builtin' : ''), sourceLabel));
                 main.appendChild(nameRow);
                 main.appendChild(dialogNode('div', 'ai-mgr-meta', skill.description));
+                if (skill.dependencies) main.appendChild(dialogNode('div', 'ai-mgr-meta', '可选环境 · ' + skill.dependencies));
                 const actions = dialogNode('div', 'ai-mgr-actions');
-                if (!skill.builtin && skill.path) {
+                if (skill.path) {
                     actions.appendChild(dialogButton('打开', 'dlg-btn', () => openPath(skill.path)));
                     actions.appendChild(dialogButton('目录', 'dlg-btn', () => {
                         const dir = aiPathDir(skill.path);
@@ -681,7 +691,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
             else if (item.kind === 'video') tokens += aiEstimateVideoTokens();
             else tokens += aiEstimateTokens(aiTextOf(item.content));
         }
-        tokens += toolsTokenEstimate(session);
+        if (!built.measured) tokens += toolsTokenEstimate(session);
         const windowSize = contextWindowOf(session);
         return {tokens, windowSize, percent: windowSize > 0 ? tokens / windowSize : 0};
     }
@@ -701,7 +711,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         // 状态与文案单一来源 aiCtxBannerState；blocked 与显隐无关（× 关闭后发送门禁仍在）
         const view = aiCtxBannerState(percent, tokens, windowSize);
         if (setCtxGate) setCtxGate({blocked: view.blocked, compactBlocked: view.compactBlocked, percent});
-        // ≥100% 时整体压缩请求发不出去，但 startCompact 有超窗兜底（按窗口比例截断转录），
+        // 超过 100% 时整体压缩请求发不出去，但 startCompact 有超窗兜底（按窗口比例截断转录），
         // 压缩仍可用、只是摘要略粗。按钮保持「压缩上下文」可点，仅补一句预期说明。
         // 已排队优先：生成中点过压缩后，banner 与弹层按钮保持同一个可见态（再点 = 取消）。
         if (el.ctxCompact) {

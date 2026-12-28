@@ -5,6 +5,8 @@
 // config 为重赋值 let（经 getConfig() 读）；modelEditorState 与
 // settingsStatusTimer 为本域私有 let 随域迁入；skillsCache/permissionAudit 经访问器触达。
 
+import {showStyleProfile} from '../../core/ai-settings/style-profile-dialog.ts';
+import {clearSuggestionStyle} from '../../core/ai-settings/suggestion-style.ts';
 import {createAIAgentSettings} from '../agent/ai-agent-settings.ts';
 import {createAIModelSettings} from './ai-model-settings.ts';
 import {createAIPermissionSettings} from '../security/ai-permission-settings.ts';
@@ -13,11 +15,12 @@ import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.ts';
 import {createAIPreferenceSettings} from '../../core/ai-settings/preference-pane.ts';
 import {inheritHelperTaskModels, normalizeHelperTaskModels} from '../../core/ai-settings/helper-models.ts';
 import {ensureHelperModelControls} from '../../core/ai-settings/helper-model-controls.ts';
+import {ensureSuggestStyleControls} from '../../core/ai-settings/suggest-style-controls.ts';
 import {relativeTime} from '../../core/humanize.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {isComposingKey} from '../../core/keymap.ts';
 // 程序化改写原生 select 的值后同步自绘下拉触发器显示（refreshSelect 走批准入口 core/ui/public.ts）
-import {createButton, createMultiSelect, createNumber, createSelect, createSwitch, refreshKeyPairRecorder, refreshSelect, setSelectOptions} from '../../core/ui/public.ts';
+import {createButton, createMultiSelect, createNumber, createSelect, createSwitch, refreshSelect, setSelectOptions} from '../../core/ui/public.ts';
 import {
     createEffortControl, createPullModelsButton, mountKeyCopyButton,
 } from '../../core/ai-settings/account-editor-view.ts';
@@ -316,6 +319,10 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     if (helperControls.title) opt.helperModelTitle = helperControls.title;
     if (helperControls.summary) opt.helperModelSummary = helperControls.summary;
     if (helperControls.suggest) opt.helperModelSuggest = helperControls.suggest;
+    // 表达习惯学习一组控件同理（宿主槽位在 index.html，异步挂载也能补上 opt.suggestStyle / suggestAdaptive）
+    ensureSuggestStyleControls();
+    if (!opt.suggestStyle) opt.suggestStyle = document.getElementById('ai-opt-suggest-style');
+    if (!opt.suggestAdaptive) opt.suggestAdaptive = document.getElementById('ai-opt-suggest-adaptive');
     const settings = ctx.settings;
     // 主开关决定是否渲染围栏。三个子开关独立决定是否允许主回答提供交互。
     const dynamicControls = [
@@ -920,32 +927,15 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
 
 
 
-    // 编辑器里的命中提示：这些窗口/能力是不是配置表给的，以及一个「按表重填」的出口。
-    // 账号 + 条目一起查：v2 开启时跨平台同 ID 命中各自的条目。
+    // 模型 ID 行最右侧的「按配置表填充」出口：只有配置表命中、且窗口/能力已被手动调整
+    // （autoFilled 被清掉）时才显示，其余情况不打扰。账号 + 条目一起查：v2 开启时跨平台同 ID 命中各自的条目。
     function renderCatalogNote() {
-        if (!opt.catalogNote) return;
+        if (!opt.catalogFill) return;
         const profile = activeProfile();
         const entry = modelMod.editorEntryOf(profile);
         const hit = catalogHintFor(modelCatalog, profile, entry);
-        if (!hit) {
-            opt.catalogNote.classList.add('hidden');
-            return;
-        }
-        const label = hit.label;
-        const preview = hit.preview === true ? '（预发布，按同族型号预置）' : '';
-        const summary = [
-            hit.contextWindow ? '上下文 ' + formatTokenAmount(hit.contextWindow) : '',
-            hit.outputWindow ? '输出 ' + formatTokenAmount(hit.outputWindow) : '',
-        ].filter(Boolean).join(' · ');
-        const suffix = summary ? '（' + summary + '）' : '';
-        if (canAutoFill(entry)) {
-            if (opt.catalogText) opt.catalogText.textContent = '窗口与能力按配置表填充：' + label + preview + suffix;
-            if (opt.catalogFill) opt.catalogFill.classList.add('hidden');
-        } else {
-            if (opt.catalogText) opt.catalogText.textContent = '窗口或能力已手动调整，配置表有 ' + label + preview + suffix;
-            if (opt.catalogFill) opt.catalogFill.classList.remove('hidden');
-        }
-        opt.catalogNote.classList.remove('hidden');
+        const show = !!hit && !canAutoFill(entry);
+        opt.catalogFill.classList.toggle('hidden', !show);
     }
 
     // 设置页「模型配置表」状态行
@@ -1243,7 +1233,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.showUsage) opt.showUsage.checked = settings.aiShowUsage === true;
         if (opt.sessionRail) opt.sessionRail.checked = settings.aiSessionRail !== false; // 默认开启
         if (opt.historyRecall) opt.historyRecall.checked = settings.aiComposerHistory !== false;
-        refreshKeyPairRecorder(opt.historyKeysHost);
         if (opt.showQuotaPill) opt.showQuotaPill.checked = settings.aiShowQuotaPill === true;
         if (opt.turnMetaAll) opt.turnMetaAll.checked = settings.aiShowEveryTurnMeta === true;
         if (opt.contextSlim) opt.contextSlim.checked = settings.aiContextSlim !== false;
@@ -1263,6 +1252,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.autoTitle) opt.autoTitle.checked = getConfig().autoTitle !== false;
         if (opt.autoTitleRefresh) opt.autoTitleRefresh.checked = getConfig().autoTitleRefresh === true;
         if (opt.suggestNext) opt.suggestNext.checked = getConfig().suggestNext !== false;
+        if (opt.suggestStyle) opt.suggestStyle.checked = getConfig().suggestStyle === true;
+        if (opt.suggestAdaptive) opt.suggestAdaptive.checked = getConfig().suggestAdaptive === true;
         reviewOptions.refresh();
         if (opt.defaultScope) opt.defaultScope.value = normalizeDefaultScope(getConfig().defaultScope);
         // 新会话默认桌面控制：未安装（MCP 快照里没有 windows 工具）时该项不可选
@@ -1773,20 +1764,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             opt.historyRecall = sw.control;
         }
         disposeDisplayBindings = installChatDisplayBindings({
-            controls: {
-                ...opt,
-                historyKeys: {
-                    read: () => ({
-                        prev: typeof settings.aiComposerHistoryPrevKey === 'string' ? settings.aiComposerHistoryPrevKey : 'ArrowUp',
-                        next: typeof settings.aiComposerHistoryNextKey === 'string' ? settings.aiComposerHistoryNextKey : 'ArrowDown',
-                    }),
-                    write: (patch: {prev?: string; next?: string}) => {
-                        if (patch.prev !== undefined) settings.aiComposerHistoryPrevKey = patch.prev;
-                        if (patch.next !== undefined) settings.aiComposerHistoryNextKey = patch.next;
-                        saveSettings();
-                    },
-                },
-            },
+            controls: {...opt},
             panel,
             save: (key, value) => {
                 settings[key] = value;
@@ -1817,6 +1795,17 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             saveAIConfig();
             setSettingsStatus('预测下一句：' + (opt.suggestNext.checked ? '已开启' : '已关闭'), 'ok');
         });
+        document.getElementById('ai-opt-view-style')?.addEventListener('click', showStyleProfile);
+        document.getElementById('ai-opt-clear-style')?.addEventListener('click', async () => {
+            const ok = await clearSuggestionStyle();
+            setSettingsStatus(ok ? '已清除本机所有会话的表达习惯' : '表达习惯清除失败', ok ? 'ok' : 'error');
+        });
+        for (const key of ['suggestStyle', 'suggestAdaptive'] as const) {
+            opt[key]?.addEventListener('change', () => {
+                getConfig()[key] = !!opt[key].checked;
+                saveAIConfig();
+            });
+        }
         if (opt.logEnabled) opt.logEnabled.addEventListener('change', () => {
             getConfig().logEnabled = !!opt.logEnabled.checked;
             saveAIConfig();
@@ -2012,7 +2001,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             saveAIConfig();
             ctx.ui.updateContextCount();
             refreshInjectPreview();
-            setSettingsStatus('技能索引 · 用户技能上限：' + getConfig().skillIndexMaxUser + '（内置技能不受限，下一轮生效）', 'ok');
+            setSettingsStatus('技能索引 · 用户技能上限：' + getConfig().skillIndexMaxUser + '（内置技能单独计入字符预算，下一轮生效）', 'ok');
         });
         if (opt.askTimeout) opt.askTimeout.addEventListener('change', () => {
             getConfig().askTimeout = aiClampInt(opt.askTimeout.value, 0, 3600, 300);
