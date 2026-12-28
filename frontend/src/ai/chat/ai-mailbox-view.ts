@@ -39,6 +39,8 @@ export type AIMailboxViewDeps = {
     renderPop: (kind: string) => void;
     hidePop: () => void;
     switchSession: (sessionId: string, reason: string) => void;
+    /** 信箱数量/列表变化后通知外部视图（如摘要面板）。 */
+    onChanged?: () => void;
 };
 
 export function createAIMailboxView(deps: AIMailboxViewDeps) {
@@ -57,9 +59,10 @@ export function createAIMailboxView(deps: AIMailboxViewDeps) {
     }
 
     function updateChip(): void {
+        const total = count();
+        if (typeof deps.onChanged === 'function') deps.onChanged();
         const chip = deps.el && deps.el.chipQueue;
         if (!chip) return;
-        const total = count();
         // setChipCount 只管角标数字，胶囊自身显隐要在这里摘：初始是 hidden，
         // 漏了这行胶囊就永远看不见（信箱有数据也藏着）。
         chip.classList.toggle('hidden', total <= 0);

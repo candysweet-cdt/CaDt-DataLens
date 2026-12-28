@@ -41,6 +41,8 @@ export type AIPendingAsksViewDeps = {
     jumpToAsk: (index: number) => void;
     /** 关掉问题：不再待处理。 */
     dismissAsk: (message: any, session: any) => void;
+    /** 待答列表或角标刷新后通知外部视图（如摘要面板），原胶囊显隐不受影响。 */
+    onChanged?: () => void;
 };
 
 export function createAIPendingAsksView(deps: AIPendingAsksViewDeps) {
@@ -93,8 +95,9 @@ export function createAIPendingAsksView(deps: AIPendingAsksViewDeps) {
 
     /** 胶囊显隐 / 角标 + 弹层开着时原位刷新；列表变空时顺手收起弹层。 */
     function updateChip(): void {
-        if (!chip) return;
         const items = list();
+        if (typeof deps.onChanged === 'function') deps.onChanged();
+        if (!chip) return;
         chip.classList.toggle('hidden', !items.length);
         if (countEl) {
             countEl.textContent = String(items.length);
@@ -107,15 +110,17 @@ export function createAIPendingAsksView(deps: AIPendingAsksViewDeps) {
     }
 
     /** 弹层内容：当前会话的待处理提问列表；主按钮回到底部提问卡并跳到原消息，行尾按钮关掉问题。 */
-    function renderPop(hostEl: HTMLElement): void {
+    function renderPop(hostEl: HTMLElement, opts?: { showTitle?: boolean; onNavigate?: () => void }): void {
         const session = deps.currentSession();
         const items = list();
-        const title = document.createElement('div');
-        title.className = 'ai-chips-pop-title';
-        const titleText = document.createElement('span');
-        titleText.textContent = '待处理提问';
-        title.appendChild(titleText);
-        hostEl.appendChild(title);
+        if (!opts || opts.showTitle !== false) {
+            const title = document.createElement('div');
+            title.className = 'ai-chips-pop-title';
+            const titleText = document.createElement('span');
+            titleText.textContent = '待处理提问';
+            title.appendChild(titleText);
+            hostEl.appendChild(title);
+        }
         if (!items.length) {
             const empty = document.createElement('div');
             empty.className = 'ai-chips-empty';
@@ -157,7 +162,8 @@ export function createAIPendingAsksView(deps: AIPendingAsksViewDeps) {
             go.innerHTML = iconSvg('chevron-right', 12);
             main.appendChild(go);
             main.addEventListener('click', () => {
-                deps.hidePop();
+                if (opts && typeof opts.onNavigate === 'function') opts.onNavigate();
+                else deps.hidePop();
                 deps.openAsk(item.message, session);
                 deps.jumpToAsk(item.index);
             });

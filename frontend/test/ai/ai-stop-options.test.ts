@@ -14,15 +14,15 @@ const panel = stripTypes(read('../../src/ai/ai-panel.ts'));
 const turn = read('../../src/ai/compose/turn-factory.ts');
 const subagents = read('../../src/ai/agent/ai-subagents.ts');
 
-test('ai-stop-options.js：有流才显示，存在后台代理时隐藏停止并压缩', () => {
+test('ai-stop-options.ts：有流且存在后台子代理才弹层，无后台子代理不弹（「停止并压缩」选项已删）', () => {
     const fn = mod.match(/function tryOpen\(\) \{[\s\S]*?\n    \}/);
     assert.ok(fn, 'tryOpen 应存在');
     assert.match(fn[0], /runningBackgroundCountOf\(currentSessionId\(\)\)/, '按当前会话查后台子代理数');
-    assert.match(fn[0], /if \(!hasLiveStream\(\)\) return/);
-    assert.match(fn[0], /compact.hidden = count > 0/);
-    assert.match(mod, /targetId === currentSessionId\(\) && hasLiveStream\(\)/);
-    assert.match(mod, /compactAfterStop: true/);
+    assert.match(fn[0], /if \(!hasLiveStream\(\) \|\| count <= 0\) return/, '无在飞流或无后台子代理时不弹层');
     assert.match(fn[0], /if \(handle\) return;/, '已打开时不重复 open');
+    assert.doesNotMatch(mod, /compactAfterStop/, '不再透传「停止并压缩」选项');
+    assert.doesNotMatch(mod, /停止并压缩/, '选项文案已删除');
+    assert.doesNotMatch(mod, /停止后等待安全收尾/, '无后台子代理时的说明文案已删除');
 });
 
 test('ai-stop-options.js：按钮点击只停主会话，透传 keepBackground:true', () => {
@@ -51,6 +51,13 @@ test('ai-stop-options.js：弹层注册进 overlay-stack，定位走 placePopove
 test('ai-stop-options.js：悬浮期间摘掉 data-tip，关闭后恢复（避免双气泡）', () => {
     assert.match(mod, /stopBtn\.removeAttribute\('data-tip'\)/, '打开时摘掉原生 tooltip');
     assert.match(mod, /stopBtn\.setAttribute\('data-tip', savedTip\)/, '关闭后恢复');
+});
+
+test('ai-stop-options：hover 延时打开（不在点发送后原地立刻弹）', () => {
+    assert.match(mod, /OPEN_DELAY_MS = \d+/, '打开延时常量');
+    assert.match(mod, /stopBtn\.addEventListener\('mouseenter', scheduleOpen\)/, 'mouseenter 走延时打开');
+    assert.match(mod, /stopBtn\.removeEventListener\('mouseenter', scheduleOpen\)/);
+    assert.match(mod, /cancelOpen\(\);/, '离开时取消待打开的弹层');
 });
 
 test('ai-panel.ts：停止按钮默认点击行为零变化 + 创建悬浮选项（依赖走 getter）', () => {

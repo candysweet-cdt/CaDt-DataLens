@@ -12,6 +12,7 @@ import {inspectToolArguments} from '../tools/ai-tool-args.ts';
 import {toolArgsErrorText} from '../panel/pure-format.ts';
 import {commitRoundTiming, commitThinkTime, markFirstToken} from '../panel/pure-metrics.ts';
 import {resolveTruncation, truncatedNotice} from './ai-truncation.ts';
+import {STREAM_RECOVERY_NOTE_KIND} from './ai-stream-retry.ts';
 
 // 重试 / 排队提示条：**归属轮次由宿主在分发前写进 noteRouteTarget**（handleEvent 里那行
 // `noteRouteTarget = current`），模块只下指令，所以 show / clear 一律针对那条流而不是当前会话。
@@ -34,7 +35,8 @@ export type StreamSessionsPort = {
 
 // 宿主渲染点：模块只报「该刷什么」，画到哪个节点由宿主决定。
 export type StreamUiPort = {
-    showNote: (text: string, isError?: boolean) => void;
+    showNote: (text: string, isError?: boolean, ttlMs?: number, kind?: string) => void;
+    clearNoteKind: (kind: string) => void;
     noteForSession: (sessionId: string, text: string, isError?: boolean) => void;
     updateAssistant: (wrap: any, assistant: any, streaming: boolean, opts: any) => void;
     renderMessages: (keepScroll?: boolean) => void;
@@ -73,6 +75,12 @@ export type StreamEventHandler = (current: any, payload: any, onScreen: boolean)
 export type StreamEventHandlers = Record<string, StreamEventHandler>;
 
 export function createStreamEventHandlers(deps: StreamEventHandlersDeps): StreamEventHandlers {
+    // 断流自动重试胶囊只画在当前查看会话的消息区（后台会话本就不画）；恢复出数据 / 本轮结束 /
+    // 再次报错时按 kind 权威摘掉，避免「已经连回来了还挂着正在自动重试」。
+    function clearRecoveryNote(onScreen: boolean) {
+        if (onScreen) deps.ui.clearNoteKind(STREAM_RECOVERY_NOTE_KIND);
+    }
+
     function onRetry(current: any, payload: any) {
         deps.notes.showRetry(current, payload);
     }
@@ -85,9 +93,10 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         deps.turn.handleParamAdjust(current, payload, onScreen);
     }
 
-    function onChunk(current: any, payload: any) {
+    function onChunk(current: any, payload: any, onScreen: boolean) {
         if (!payload.delta) return;
         deps.notes.clearRetry(current); deps.notes.clearQueue(current);
+        clearRecoveryNote(onScreen);
         markFirstToken(current);
         current.assistant.content += payload.delta;
         deps.turn.scheduleRender(current);
@@ -96,6 +105,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
     function onThink(current: any, payload: any, onScreen: boolean) {
         if (!payload.delta) return;
         deps.notes.clearRetry(current); deps.notes.clearQueue(current);
+        clearRecoveryNote(onScreen);
         markFirstToken(current);
         if (!current.thinkStartedAt) current.thinkStartedAt = Date.now();
         current.assistant.reasoning += payload.delta;
@@ -103,7 +113,8 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         deps.turn.scheduleRender(current);
     }
 
-    function onToolCall(current: any, payload: any) {
+    function onToolCall(current: any, payload: any, onScreen: boolean) {
+        clearRecoveryNote(onScreen);
         markFirstToken(current);
         const index = Number(payload.index) || 0;
         let call = current.toolCalls.get(index);
@@ -121,6 +132,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
 
     function onDone(current: any, payload: any, onScreen: boolean) {
         deps.notes.clearRetry(current); deps.notes.clearQueue(current);
+        clearRecoveryNote(onScreen);
         // 本轮思考已结束：挂起的循环确认卡没有继续等待的意义。
         deps.turn.cancelLoopGuard(current, 'round-ended');
         if (current.renderTimer) {
@@ -252,8 +264,9 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         }
     }
 
-    function onError(current: any, payload: any) {
+    function onError(current: any, payload: any, onScreen: boolean) {
         deps.notes.clearRetry(current); deps.notes.clearQueue(current);
+        clearRecoveryNote(onScreen);
         if (deps.turn.retryTruncated(current, payload)) return;
         deps.turn.finishError(payload.message || '请求失败', current);
     }

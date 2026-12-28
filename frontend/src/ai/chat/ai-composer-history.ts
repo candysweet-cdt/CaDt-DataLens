@@ -2,8 +2,8 @@
 //
 // 需求拍板（2026-12-25）：
 //   ① 只召回文本到输入框，**不删除 / 不截断任何会话消息**（真删消息走 ai-session-rewind）；
-//   ② 裸 ↑↓ 默认只在「输入框为空或已在浏览历史中」触发；带修饰键的组合（如 Alt+↑）
-//      可在非空输入时直接召回，首次召回前会把当前草稿文本暂存，按 ↓ 越过最新一条即恢复；
+//   ② 键位固定为裸 ↑↓（2026-12-28 起移除自定义键位），只在「输入框为空或已在浏览历史中」
+//      触发，按 ↓ 越过最新一条即恢复进入前状态；
 //   ③ 历史范围 = 当前会话已发消息（直接读 session.messages，零新增存储）。
 //
 // 弹层与输入法边界由 ai-composer.ts 的 handleComposerHistoryKey 统一收口（slash 补全、
@@ -72,17 +72,11 @@ export function isValidHistoryCombo(combo: string): boolean {
     return spec.key !== 'Enter' && spec.key !== 'Escape' && spec.key !== 'Tab';
 }
 
-/** 把历史召回的三个设置键原地归一（供 settings-normalize 调用，保证 prev 与 next 永不撞车）。 */
+/** 把历史召回设置原地归一：只归一开关，prev/next 固定回 ↑↓，清除旧版自定义键位残留。 */
 export function normalizeComposerHistorySettings(s: Record<string, any>): void {
     s.aiComposerHistory = s.aiComposerHistory !== false;
-    const prev = normalizeHistoryCombo(s.aiComposerHistoryPrevKey, DEFAULT_HISTORY_PREV_KEY);
-    let next = normalizeHistoryCombo(s.aiComposerHistoryNextKey, DEFAULT_HISTORY_NEXT_KEY);
-    if (next && next === prev) {
-        next = DEFAULT_HISTORY_NEXT_KEY;
-        if (next === prev) next = '';
-    }
-    s.aiComposerHistoryPrevKey = prev;
-    s.aiComposerHistoryNextKey = next;
+    s.aiComposerHistoryPrevKey = DEFAULT_HISTORY_PREV_KEY;
+    s.aiComposerHistoryNextKey = DEFAULT_HISTORY_NEXT_KEY;
 }
 
 /** 给定归一后的组合串，判断命中「上一条」还是「下一条」（未配置或相等时不命中）。 */

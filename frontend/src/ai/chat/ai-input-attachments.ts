@@ -47,13 +47,13 @@ export function createAttachmentPreview({openVirtualDoc, readTextFile, flash}: P
 
 type Actions = {
     canExpand: () => boolean;
-    createTimer: () => unknown;
-    createReminder: () => unknown;
-    openDeliverComposer: () => unknown;
-    openSideChat: () => unknown;
+    createTimer: (target:any) => unknown;
+    createReminder: (target:any) => unknown;
+    openDeliverComposer: (target:any) => unknown;
+    openSideChat: (session:any,question?:string) => unknown;
     requestCompact: () => unknown;
-    runInitAgentsMd: () => unknown;
-    showPromptDialog: () => unknown;
+    runInitAgentsMd: (target:any) => unknown;
+    showPromptDialog: (session:any) => unknown;
     showMemoryDialog: () => unknown;
     showSkillsDialog: () => unknown;
 };
@@ -66,32 +66,33 @@ export function createAttachmentMenu(el: AIComposerDeps['el'],
     const {canExpand, createTimer, createReminder, openDeliverComposer, openSideChat,
         requestCompact, runInitAgentsMd, showPromptDialog, showMemoryDialog, showSkillsDialog} = actions;
     function showAttachMenu() {
-        const chat = isChatSession(currentSession());
-        const side = (currentSession() as {sideChatMode?:string}|null)?.sideChatMode === 'work';
+        const target = currentSession();
+        const chat = isChatSession(target);
+        const valid = () => !!target && target === currentSession();
         if (!el.attachBtn || !showContextMenu) return;
         showContextMenu([
             {label: '附加…', icon: 'file', submenu: [
-                {label: '当前文件', icon: 'doc', action: () => attachCurrentFile()},
-                {label: '选中内容', icon: 'select-all', action: () => attachSelection()},
-                {label: '附加文件…', icon: 'file', action: () => attachFilesDialog()},
+                {label: '当前文件', icon: 'doc', action: () => valid() && attachCurrentFile()},
+                {label: '选中内容', icon: 'select-all', action: () => valid() && attachSelection()},
+                {label: '附加文件…', icon: 'file', action: () => valid() && attachFilesDialog()},
             ]},
-            {label: '技能…', icon: 'sparkles', action: () => showSkillPicker()},
+            {label: '技能…', icon: 'sparkles', action: () => valid() && showSkillPicker()},
             // 展开编辑：长文在大标签页里写，与输入区双向同步（浮窗无内容区，不显示）
-            (canExpand() ? {label: '展开编辑', icon: 'expand-diagonal', action: () => composerMod.openExpandEditor()} : null),
+            (canExpand() ? {label: '展开编辑', icon: 'expand-diagonal', action: () => valid() && composerMod.openExpandEditor()} : null),
             // 手动创建计时器：统一弹层（顶部分段切换倒计时/正计时），与 start_timer 同一条 Go 侧链路
-            ...(side ? [] : [{label: '计时器…', icon: 'clock', action: () => createTimer()},
-            {label: '任务提醒…', icon: 'bell', action: () => createReminder()}]),
+            {label: '计时器…', icon: 'clock', action: () => valid() && createTimer(target)},
+            {label: '任务提醒…', icon: 'bell', action: () => valid() && createReminder(target)},
             {sep: true},
             // 协作：投递 / 支线都在这里——不进输入框、不改当前会话，先选人再写内容
-            ...(chat || side ? [] : [
-                {label: '投递到会话…', icon: 'forward', action: () => openDeliverComposer()},
-                {label: '新建侧边会话', icon: 'bookmark', action: () => openSideChat()},
+            ...(chat ? [] : [
+                {label: '投递到会话…', icon: 'forward', action: () => valid() && openDeliverComposer(target)},
+                {label: '新建侧边会话', icon: 'bookmark', action: () => valid() && openSideChat(target)},
                 {sep: true},
             ]),
             {label: '指令', icon: 'terminal', submenu: [
-                {label: '压缩上下文', action: () => requestCompact()},
-                ...(chat || side ? [] : [{label: '初始化 AGENTS.md', action: () => runInitAgentsMd()}]),
-                {label: '提示词…', action: () => showPromptDialog()},
+                {label: '压缩上下文', action: () => valid() && requestCompact()},
+                ...(chat ? [] : [{label: '初始化 AGENTS.md', action: () => valid() && runInitAgentsMd(target)}]),
+                {label: '提示词…', action: () => valid() && showPromptDialog(target)},
                 {label: '记忆管理…', action: () => showMemoryDialog()},
                 {label: '技能管理…', action: () => showSkillsDialog()},
             ]},

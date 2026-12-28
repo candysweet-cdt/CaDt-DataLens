@@ -27,7 +27,6 @@ import {groupTurns, turnStartMs} from '../panel/pure-metrics.ts';
 import {quoteStepSummary} from './ai-step-trace.ts';
 import {anchorScrollDelta} from './ai-scroll-follow.ts';
 import {shouldEnsureBody, turnProcessDefaultExpanded} from './ai-always-collapse.ts';
-import {aiFormatCompactTokens} from '../usage/ai-usage-ui.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 
@@ -607,13 +606,16 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         const title = document.createElement('span');
         title.className = 'ai-compact-title';
         title.textContent = '上下文已压缩';
-        const sep = document.createElement('span');
-        sep.className = 'ai-compact-sep';
-        sep.setAttribute('aria-hidden', 'true');
-        const summary = document.createElement('span');
-        summary.className = 'ai-compact-summary';
-        summary.textContent = info.summary;
-        row.append(icon, title, sep, summary);
+        row.append(icon, title);
+        if (info.summary) {
+            const sep = document.createElement('span');
+            sep.className = 'ai-compact-sep';
+            sep.setAttribute('aria-hidden', 'true');
+            const summary = document.createElement('span');
+            summary.className = 'ai-compact-summary';
+            summary.textContent = info.summary;
+            row.append(sep, summary);
+        }
         if (info.tip) row.dataset.tip = info.tip;
         if (info.openable && typeof deps.openCompactSummary === 'function') {
             row.dataset.tipAction = '点击查看摘要';
@@ -659,33 +661,26 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
             }
             host.appendChild(err);
         }
-        // 标记行：一行界标（触发依据与时间进 tooltip），摘要按需打开。
-        const trigger = session.summary && session.summary.trigger;
+        // 标记行只留界标本身：条数 / tokens / 耗时等具体统计不展示（明细在会话日志与摘要里）。
         const storageArchive = session.storageArchive;
-        const archivedTotal = archived.length + sidecarTotal;
-        const lines: string[] = [];
         let summary = '';
         if (storageArchive && storageArchive.moved) {
             // 存储降级归档：与上下文压缩无关，单独标注，避免再被误认为「凭空压缩」。
             summary = '本地存储告急 · 降级归档 ' + storageArchive.moved + ' 条（与上下文压缩无关）';
-        } else if (archivedTotal || summaryText) {
-            const tokens = trigger && Number(trigger.estimate) > 0 ? aiFormatCompactTokens(trigger.estimate) : '';
-            summary = archivedTotal
-                ? '已压缩 ' + archivedTotal + ' 条历史记录' + (tokens ? '（压缩前估算 ' + tokens + ' tokens）' : '')
-                : '较早的历史已压缩为摘要';
-            if (trigger && trigger.windowSize) {
-                const pct = trigger.estimate > 0 ? Math.round(trigger.estimate / trigger.windowSize * 100) : 0;
-                lines.push((trigger.kind === 'auto' ? '自动触发' : trigger.kind === 'ai' ? 'AI 请求' : '手动触发') +
-                    ' · 当时窗口 ' + aiFormatCompactTokens(trigger.windowSize) +
-                    ' · 估算 ' + aiFormatCompactTokens(trigger.estimate) + '（' + pct + '%）' +
-                    (trigger.threshold ? ' · 阈值 ' + Math.round(trigger.threshold * 100) + '%' : '') +
-                    (trigger.model ? ' · ' + trigger.model : ''));
-            }
         }
-        const created = session.summary && session.summary.createdAt
-            ? new Date(session.summary.createdAt).toLocaleString() : '';
-        if (created) lines.push('压缩于 ' + created);
-        renderCompactMarker(session, host, {summary, tip: lines.join('\n'), openable: !!summaryText});
+        const origin = session.summary?.turnOrigin;
+        if (origin) summary = summary ? summary + ' · 接续已归档的回合' : '接续已归档的回合';
+        renderCompactMarker(session, host, {summary, tip: '', openable: !!summaryText});
+        if (!origin) return;
+        const locate = (messages: any[], base: number) => {
+            const index = messages.findIndex(m => m.role === 'user' && !m.steer && !m.systemNote && !m.notice && !m.app &&
+                (origin.mid ? m._mid === origin.mid : origin.startedAt && Number(m.turnStartedAt || m.ts) === origin.startedAt));
+            return index < 0 ? null : base + index;
+        };
+        const target = locate(archived, MEMORY_ARCHIVE_BASE) ?? locate(sidecarMessages, SIDECAR_ARCHIVE_BASE);
+        if (target !== null) host.appendChild(createButton({label: '查看原问题', className: 'ai-load-earlier-btn',
+            onClick: () => host.querySelector('[data-ai-archive-idx="' + target + '"]')?.scrollIntoView({block: 'center'})}));
+
     }
 
     return {renderTurn, renderArchivedSummaryCard};

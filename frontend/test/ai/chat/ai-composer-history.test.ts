@@ -83,7 +83,7 @@ test('状态机：手动改文本、input 事件 reset、切换会话都正确�
     assert.equal(nav.prev(s2, '', false), 'B1');
 });
 
-test('键位归一与匹配：拒绝 Enter/Tab/Esc，prev/next 去撞车，空串表示显式解绑', () => {
+test('键位归一与匹配：组合解析工具保持有效，历史召回设置恒归一为固定 ↑↓（清掉存量自定义键）', () => {
     assert.equal(isBareCombo('ArrowUp'), true);
     assert.equal(isBareCombo('Alt+ArrowUp'), false);
     assert.equal(isValidHistoryCombo('ArrowUp'), true);
@@ -93,23 +93,22 @@ test('键位归一与匹配：拒绝 Enter/Tab/Esc，prev/next 去撞车，空�
     assert.equal(isValidHistoryCombo('Tab'), false);
     assert.equal(isValidHistoryCombo('Escape'), false);
     assert.equal(isValidHistoryCombo(''), false);
-    assert.equal(normalizeHistoryCombo('', DEFAULT_HISTORY_PREV_KEY), ''); // 显式解绑保留
     assert.equal(normalizeHistoryCombo('Enter', DEFAULT_HISTORY_PREV_KEY), DEFAULT_HISTORY_PREV_KEY);
     assert.equal(normalizeHistoryCombo(undefined, DEFAULT_HISTORY_PREV_KEY), DEFAULT_HISTORY_PREV_KEY);
 
     const s: Record<string, unknown> = {aiComposerHistoryPrevKey: 'Alt+ArrowUp', aiComposerHistoryNextKey: 'Alt+ArrowUp'};
     normalizeComposerHistorySettings(s);
     assert.equal(s.aiComposerHistory, true);
-    assert.equal(s.aiComposerHistoryPrevKey, 'Alt+ArrowUp');
+    assert.equal(s.aiComposerHistoryPrevKey, 'ArrowUp');
     assert.equal(s.aiComposerHistoryNextKey, 'ArrowDown');
 
-    // prev 被改成 ArrowDown 时，next 不能与 prev 同为 ArrowDown
-    const s2: Record<string, unknown> = {aiComposerHistoryPrevKey: 'ArrowDown', aiComposerHistoryNextKey: 'ArrowDown'};
+    const s2: Record<string, unknown> = {aiComposerHistory: false, aiComposerHistoryPrevKey: '', aiComposerHistoryNextKey: 'ArrowDown'};
     normalizeComposerHistorySettings(s2);
-    assert.equal(s2.aiComposerHistoryPrevKey, 'ArrowDown');
-    assert.equal(s2.aiComposerHistoryNextKey, '');
-    assert.equal(matchComposerHistoryCombo('ArrowUp', 'Alt+ArrowUp', ''), null);
-    assert.equal(matchComposerHistoryCombo('Alt+ArrowUp', 'Alt+ArrowUp', ''), 'prev');
+    assert.equal(s2.aiComposerHistory, false);
+    assert.equal(s2.aiComposerHistoryPrevKey, 'ArrowUp');
+    assert.equal(s2.aiComposerHistoryNextKey, 'ArrowDown');
+    assert.equal(matchComposerHistoryCombo('ArrowUp', 'ArrowUp', 'ArrowDown'), 'prev');
+    assert.equal(matchComposerHistoryCombo('Alt+ArrowUp', 'ArrowUp', 'ArrowDown'), null);
 });
 
 test('overlayStack.hasOpenExcept：bar 查找条不算占用，popover/modal 算占用且死层不算', () => {
@@ -149,13 +148,15 @@ function composerFixture(opts: {settings?: Record<string, unknown>; slashOpen?: 
     });
     const el: any = {input, send: new EventTarget()};
     const settings = opts.settings || {};
+    const sent: string[] = [];
     const slashState: any = {open: !!opts.slashOpen, index: 0, items: [{name: '/cmd'}]};
     const uiStub = new Proxy({hasBlockingOverlay: () => overlayStack.hasOpenExcept(['bar'])}, {get: (target, key: string) => (key in target ? (target as any)[key] : noop)});
     const stack = createAIInputStack({
         view: {el, ui: uiStub as any, settings, flash: noop, showContextMenu: noop,
             updateSendState: noop, updateContextCount: noop, positionOverlays: noop},
         files: {backend: {}, getScopeRoot: () => '', nextAttachSeq: () => 1},
-        commands: {slashState, hideSlash: noop, suggestion: opts.suggestion},
+        commands: {slashState, hideSlash: noop, suggestion: opts.suggestion,
+            handleSlashText: async text => text === '/cmd', runSlashCommand: item => sent.push(item.name)},
         pending: {hasPendingAsk: () => false, planApprovalMessage: () => null, getDismissedPlanApproval: () => ''},
         mailbox: {notices: {listPending: () => []}, popKind: () => ''},
         menu: {},
@@ -163,7 +164,7 @@ function composerFixture(opts: {settings?: Record<string, unknown>; slashOpen?: 
             currentSession: () => current, sessionById: id => ({id}), compactOf: () => null,
             syncStreamView: () => null, isSessionBusy: () => false,
             streams: {}, getStream: () => null, dropComposerDraft: noop,
-            submitText: async () => true,
+            submitText: async text => { sent.push(text); return true; },
         },
         expand: {notifyComposerExpandPage: noop},
     } as any);
@@ -186,10 +187,24 @@ function composerFixture(opts: {settings?: Record<string, unknown>; slashOpen?: 
         stack.composerMod.handleComposerKey(e);
         return e;
     };
-    return {stack, bindings, input, session, settings, slashState, key,
+    return {stack, bindings, input, session, settings, slashState, key, sent,
         setInput: (v: string) => { input.value = v; },
         switchSession: (s: any) => { current = s; }};
 }
+
+test('未选择补全时回车发送原始前缀，切会话后丢弃迟到的解析结果', async () => {
+    const {key, setInput, sent, switchSession} = composerFixture({slashOpen:true});
+    setInput('/c');
+    key('Enter', {shiftKey:true});
+    key('Enter');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(sent, ['/c']);
+    setInput('/other');
+    key('Enter');
+    switchSession({id:'S2'});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(sent, ['/c']);
+});
 
 test('composer 集成：裸 ↑↓ 空输入翻阅、↓ 恢复草稿、手动 input 退出浏览、发送重进含最新消息', () => {
     const {input, key, bindings, session} = composerFixture();
@@ -268,24 +283,22 @@ test('composer 集成：不与 slash 补全 / 其他弹层 / 输入法组字 / �
     assert.equal(off.input.value, '');
 });
 
-test('composer 集成：可独立改绑 ↑↓ 或修饰键组合，带修饰键非空输入可召回并恢复草稿', () => {
-    // 改绑为 Alt+ArrowUp / Alt+ArrowDown：裸 ↑ 不再触发
+test('composer 集成：历史召回固定裸 ↑↓，忽略存量自定义键配置，非空输入与修饰键组合不抢占', () => {
+    // 老配置里残留的 Alt+ArrowUp 自定义键不再生效；裸 ↑ 在空输入时仍召回
     const f1 = composerFixture({settings: {aiComposerHistoryPrevKey: 'Alt+ArrowUp', aiComposerHistoryNextKey: 'Alt+ArrowDown'}});
-    assert.equal(f1.key('ArrowUp').defaultPrevented, false);
-    assert.equal(f1.input.value, '');
-    // 非空输入用 Alt+↑ 召回，草稿被暂存
-    f1.setInput('写到一半的草稿');
-    assert.equal(f1.key('ArrowUp', {code: 'ArrowUp', altKey: true}).defaultPrevented, true);
+    assert.equal(f1.key('ArrowUp').defaultPrevented, true);
     assert.equal(f1.input.value, '第三条');
-    // 用 Alt+↓ 往回翻过最新一条，恢复暂存草稿
-    f1.key('ArrowDown', {altKey: true});
-    assert.equal(f1.input.value, '写到一半的草稿');
-    assert.equal(f1.key('ArrowDown', {altKey: true}).defaultPrevented, false);
 
-    // 解绑（空串）后不触发
+    // 非空输入裸 ↑ 交还原生光标移动；Alt+↑ 也不触发历史召回
+    f1.setInput('写到一半的草稿');
+    assert.equal(f1.key('ArrowUp').defaultPrevented, false);
+    assert.equal(f1.key('ArrowUp', {altKey: true}).defaultPrevented, false);
+    assert.equal(f1.input.value, '写到一半的草稿');
+
+    // 老配置里残留空串（显式解绑）也不能让 ↑ 失效，设置归一已固定回默认
     const f2 = composerFixture({settings: {aiComposerHistoryPrevKey: ''}});
-    assert.equal(f2.key('ArrowUp').defaultPrevented, false);
-    assert.equal(f2.input.value, '');
+    assert.equal(f2.key('ArrowUp').defaultPrevented, true);
+    assert.equal(f2.input.value, '第三条');
 });
 
 test('全局快捷键表未被污染：ArrowUp / ArrowDown 在 keymap 中仍无全局动作', () => {

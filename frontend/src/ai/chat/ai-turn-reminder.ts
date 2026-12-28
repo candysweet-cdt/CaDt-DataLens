@@ -15,7 +15,9 @@ const OPEN_TAG = '<system-reminder>';
 // plan_status：计划审批卡真实状态（ai-system-context.js，继续规划讨论轮注入）——无 todos /
 // reminders 时它排在 blocks 开头，漏认会把整个 <system-reminder> 当用户正文显示在气泡里
 // （实测 bug）。
-const PREFIX_RE = /^<system-reminder>\n<(?:workspace_context|task_todos|task_todos_check|task_reminders|plan_status|attachments|cognition_index|cognition_nudge|time_context)>[\s\S]*?\n<\/system-reminder>[ \t]*\n*/;
+// interrupted_output：错误中断后的「续写」消息里带的半截正文尾部（ai-truncation.ts
+// errorContinuationPrompt），同样排在起轮环境块之后；不认它会把这大段隐藏上下文露在气泡里。
+const PREFIX_RE = /^<system-reminder>\n<(?:workspace_context|task_todos|task_todos_check|task_reminders|plan_status|attachments|cognition_index|cognition_nudge|time_context|interrupted_output)>[\s\S]*?\n<\/system-reminder>[ \t]*\n*/;
 
 // 注入内容里的 </system-reminder> 会提前闭合包装；换成全角斜杠，内容基本原样保留
 // （与 ai-quote.js 的 neutralizeQuoteText 同口径）。

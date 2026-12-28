@@ -91,6 +91,8 @@ export type AISlashAttachment = {
  * 这里只声明「可下标 + 有长度」。
  */
 type AISlashStateRef = {
+    filePending?: boolean;
+    navigated?: boolean;
     open: boolean;
     /** 当前高亮下标。 */
     index: number;
@@ -108,7 +110,17 @@ type AISlashStateRef = {
  *   代码里有 `typeof … === 'function'` 的降级分支）；
  * - 参数是宿主的任意内建对象（会话、命令参数）时写 `string` / `unknown`，不写 `any`。
  */
+type SlashWorkspace = {
+    scopeRoot: () => string;
+    sessionId: () => string;
+    findFiles: (root: string, pattern: string) => Promise<{files?: {name:string; path:string; dir:string}[]} | null>;
+    joinPath: (root: string, rel: string) => string;
+    /** `/worktree`：按标签建隔离工作区（面板直连，不经模型回合）；null = 未创建。 */
+    createWorktree: (label: string, opts?: {provider: 'snapshot'}) => Promise<{name?: string; branch?: string; provider?: string} | null>;
+};
+
 export type AISlashDeps = {
+    workspace: SlashWorkspace;
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort & {openSide?: (question: string) => boolean};
     /** 把技能挂到输入区附件条；返回是否真的挂上（false = 触上限 / 被拒）。 */
@@ -119,8 +131,6 @@ export type AISlashDeps = {
     clearCurrentSession: () => void;
     /** `/context`：上下文占用摘要文案。 */
     contextSummaryText: () => Promise<string>;
-    /** `/worktree`：按标签建隔离工作区（面板直连，不经模型回合）；null = 未创建。 */
-    createWorktree: (label: string, opts?: {provider: 'snapshot'}) => Promise<{name?: string; branch?: string; provider?: string} | null>;
     el: AIDomRefs;
     /** `/export`：导出当前会话。 */
     exportSession: () => unknown;
@@ -220,7 +230,12 @@ export function createAISlash(ctx: AISlashDeps, allowed?: ReadonlySet<string>) {
 
     // ---------- 斜杠命令 ----------
 
+    let fileTimer: ReturnType<typeof setTimeout> | undefined;
     function hideSlash() {
+        ++renderSeq;
+        clearTimeout(fileTimer);
+        slashState.filePending = false;
+        slashState.navigated = false;
         slashState.open = false;
         slashState.index = 0;
         slashState.items = [];
@@ -267,6 +282,7 @@ export function createAISlash(ctx: AISlashDeps, allowed?: ReadonlySet<string>) {
     // 列表内容只由输入框文本决定，value 没变时切高亮与重建等价。
     function moveSlashSelection(delta: number): boolean {
         if (!slashState.open || !slashState.items.length) return false;
+        slashState.navigated = true;
         slashState.index = aiClamp(slashState.index + delta, 0, slashState.items.length - 1);
         syncSelectedClass();
         scrollSelectedIntoView();
@@ -285,17 +301,18 @@ export function createAISlash(ctx: AISlashDeps, allowed?: ReadonlySet<string>) {
         let headerPlaced = false;
         items.forEach((entry: Dict, index: number) => {
             // 分区标题放在第一个技能条目前：指令固定在前、技能在后
-            if (entry.type === 'skill' && !headerPlaced) {
+            if ((entry.type === 'skill' || entry.type === 'file') && !headerPlaced) {
                 headerPlaced = true;
                 const header = document.createElement('div');
                 header.className = 'ai-slash-header';
-                header.textContent = '技能';
+                header.textContent = entry.type === 'file' ? '引用文件 · Tab 或 Enter 选择' : '技能';
                 el.slash.appendChild(header);
             }
             const item = document.createElement('button');
             item.type = 'button';
             item.className = 'ai-slash-item' + (index === slashState.index ? ' selected' : '');
             item.dataset.aiSlashIndex = String(index);
+            if (entry.type === 'file') item.classList.add('ai-file-option');
             const name = document.createElement('span');
             name.textContent = entry.name;
             const desc = document.createElement('span');
@@ -320,13 +337,53 @@ export function createAISlash(ctx: AISlashDeps, allowed?: ReadonlySet<string>) {
         positionOverlays();
     }
 
+    function fileHint(message: string) {
+        const hint = document.createElement('div');
+        hint.className = 'ai-slash-header';
+        hint.textContent = message;
+        el.slash.replaceChildren(hint);
+        el.slash.classList.remove('hidden');
+        positionOverlays();
+    }
+
+    function suggestFiles(value: string, end: number, token: string) {
+        hideSlash();
+        slashState.filePending = true;
+        const root = ctx.workspace.scopeRoot();
+        const session = ctx.workspace.sessionId();
+        if (!root) return fileHint('打开工作区后可用 @ 引用文件');
+        const seq = renderSeq;
+        const current = () => seq === renderSeq && session === ctx.workspace.sessionId() && root === ctx.workspace.scopeRoot() &&
+            el.input.value === value && el.input.selectionStart === end && el.input.selectionEnd === end;
+        const query = token.slice(1).replaceAll('\\', '/');
+        const pattern = (query.includes('/') ? '**' : '*') + query + '*';
+        fileTimer = setTimeout(async () => {
+            if (!current()) return;
+            try {
+                const result = await ctx.workspace.findFiles(root, pattern);
+                if (!current()) return;
+                const files = result?.files || [];
+                if (!files.length) return fileHint('没有匹配的文件');
+                slashState.filePending = false;
+                renderSlash(files.map(file => ({
+                    type: 'file', name: file.name, desc: file.dir || '根目录',
+                    path: ctx.workspace.joinPath(root, file.path), current, start: end - token.length, end,
+                })));
+            } catch (error) {
+                if (current()) fileHint('文件搜索失败，请检查工作区');
+                console.warn('文件引用搜索失败', error);
+            }
+        }, 120);
+    }
+
     function updateSlash(): void {
         if (!el.slash || !el.input) return;
         const value = el.input.value;
-        if (!value.startsWith('/') || value.includes(' ') || value.includes('\n')) {
-            hideSlash();
-            return;
-        }
+        const end = el.input.selectionStart;
+        const token = value.slice(0, end).match(/(?:^|[\s，。；：（(【]|[\p{Script=Han}])(@[^\s@，。；：()（）【】*?]*)$/u)?.[1];
+        if (token && end === el.input.selectionEnd) return suggestFiles(value, end, token);
+        hideSlash();
+        if (!value.startsWith('/') || /\s/.test(value)) return;
         const query = value.slice(1).toLowerCase();
         const commands = filterSlashCommands(commandsForHost, query).map(commandEntry);
         const matched = skillsCache ? filterSlashSkills(skillsCache, query).map(skillEntry) : [];
@@ -336,8 +393,7 @@ export function createAISlash(ctx: AISlashDeps, allowed?: ReadonlySet<string>) {
         else hideSlash();
         if (skillsFresh()) return;
         // 首载 / 缓存过期：旧列表先顶上补全（不闪烁），刷新到达后本次输入仍有效就再渲染一遍
-        // （含「指令无匹配但技能有」的面板重开；Esc 与空态在此时序下无法区分，
-        //  重开窗口只有一次异步往返，可接受）
+        // hideSlash 递增序号，Esc 后不再重开。
         const seq = ++renderSeq;
         ensureSkills().then((skills) => {
             if (seq !== renderSeq || !el.input || el.input.value !== value) return;
@@ -388,6 +444,15 @@ export function createAISlash(ctx: AISlashDeps, allowed?: ReadonlySet<string>) {
 
     async function runSlashCommand(entry: Dict | null | undefined): Promise<void> {
         if (!entry) return;
+        if (entry.type === 'file') {
+            if (!entry.current()) return hideSlash();
+            if (!addAttachment({kind:'reference', label:entry.name, path:entry.path})) return;
+            hideSlash();
+            el.input.setRangeText('', entry.start, entry.end, 'end');
+            el.input.dispatchEvent(new Event('input', {bubbles:true}));
+            el.input.focus();
+            return;
+        }
         if (entry.type === 'skill') {
             await invokeSkillItem(entry.skill, el.input ? String(el.input.value || '') : '');
             return;
@@ -497,8 +562,8 @@ export function createAISlash(ctx: AISlashDeps, allowed?: ReadonlySet<string>) {
                 // 确认卡在 createWorktree 内部按当前档位出（full 免）；成功后会出胶囊。
                 const args = argText.trim();
                 const added = /^--snapshot(?:\s|$)/.test(args)
-                    ? await ctx.createWorktree(args.slice('--snapshot'.length).trim(), {provider: 'snapshot'})
-                    : await ctx.createWorktree(args);
+                    ? await ctx.workspace.createWorktree(args.slice('--snapshot'.length).trim(), {provider: 'snapshot'})
+                    : await ctx.workspace.createWorktree(args);
                 showNote(added
                     ? '隔离区已创建：' + added.name + (added.provider === 'snapshot' ? '（目录快照）' : '（分支 ' + added.branch + '）') + '。之后让 AI 在 .cadt/worktree/' + added.name + '/ 下改代码，完成后 export 审阅回灌。'
                     : '未创建隔离区（已有隔离区、用户取消或失败，详见提示）。');
@@ -510,32 +575,37 @@ export function createAISlash(ctx: AISlashDeps, allowed?: ReadonlySet<string>) {
         }
     }
 
-    async function handleSlashText(text: unknown): Promise<void> {
+    async function handleSlashText(text: unknown): Promise<boolean> {
         const name = String(text || '').trim().split(/\s+/)[0];
         const command = AI_COMMANDS.find((cmd: Dict) => cmd.name === name);
         if (command) {
             await runSlashCommand(command);
-            return;
+            return true;
         }
         // 非固定指令：尝试按技能名调用（/技能名 参数）。缓存没命中先强扫一次再判未知——
         // skill_use / /skill / 技能菜单都是 listSkills(true) 强扫，只有这里读缓存；
         // 不补这一趟就会出现「模型能加载、斜杠说不认识」的口径分裂。
+        if (!/^\/[^/\\]+$/.test(name)) return false;
+        const original = el.input?.value;
+        const session = ctx.workspace.sessionId();
         let skill = findSkillBySlashToken(await ensureSkills(), name);
         if (!skill) skill = findSkillBySlashToken(await refreshSkills(true), name);
+        if (session !== ctx.workspace.sessionId() || el.input?.value !== original) return true;
         if (skill) {
             await invokeSkillItem(skill, text);
-            return;
+            return true;
         }
-        showNote('未知命令：' + name + '\n输入 / 查看命令与技能补全，/help 查看命令列表。', true);
+        return false;
     }
 
     ensureSkills();
     const actions = {hideSlash, updateSlash, runSlashCommand, handleSlashText, invalidateSkills, moveSlashSelection};
     function forSession(ports: Pick<AISlashDeps, 'el'|'ui'|'slashState'|'resizeInput'|'positionOverlays'|
-        'contextSummaryText'|'startCompact'|'clearCurrentSession'|'showModelPicker'|'handlePlanCommand'|
-        'addAttachment'|'attachSkillByName'|'sendComposerMessage'>): typeof actions {
-        return createAISlash({...ctx, ...ports}, new Set(['/help','/compact','/clear','/context','/model',
-            '/plan','/skill','/memory','/schedule','/persona','/patch','/diff']));
+        'exportSession'|'runInitAgentsMd'|'contextSummaryText'|'startCompact'|'clearCurrentSession'|'showModelPicker'|'handlePlanCommand'|
+        'addAttachment'|'attachSkillByName'|'sendComposerMessage'> & Pick<SlashWorkspace, 'scopeRoot'|'sessionId'|'createWorktree'>): typeof actions {
+        const {scopeRoot, sessionId, createWorktree, ...local} = ports;
+        const workspace = {...ctx.workspace, scopeRoot, sessionId, createWorktree};
+        return createAISlash({...ctx, ...local, workspace});
     }
     return {...actions, forSession};
 }

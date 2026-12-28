@@ -110,7 +110,7 @@ export type AITranscriptView = {
     msgHost: () => HostLike;
     renderSessionOf: () => SessionLike | null;
     renderMessages: (keepScroll?: boolean, forceFull?: boolean) => void;
-    renderSideChatInto: (root: HostLike, sessionId: string, keepScroll?: boolean) => boolean;
+    renderSideChatInto: (root: HostLike, sessionId: string, keepScroll?: boolean, forceFull?: boolean) => boolean;
     /** 面板「上次画的是谁」的游标（配置读盘后用它判断要不要把视图切到真正的当前会话）。 */
     lastRenderedId: () => string;
     /** 清空全部会话等场景：游标一并复位。 */
@@ -182,7 +182,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
     // 不调 renderMessages 外壳——那会顺手刷新面板的结构面板与大纲，跟这个会话无关。
     // keepScroll：增量原位刷新（refreshToolWrap 兜底）传 true 保持滚动位置；
     // 标签页轮询的全量重绘传 false（贴底），滚动细节由宿主自己修。
-    function renderSideChatInto(root: HostLike, sessionId: string, keepScroll?: boolean): boolean {
+    function renderSideChatInto(root: HostLike, sessionId: string, keepScroll?: boolean, forceFull?: boolean): boolean {
         if (!root) return false;
         const session = deps.sessionById(sessionId);
         if (!session) {
@@ -195,7 +195,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         const prev = renderTarget;
         renderTarget = {container: root, session};
         try {
-            renderMessagesInner(!!keepScroll);
+            renderMessagesInner(!!keepScroll, forceFull);
         } finally {
             renderTarget = prev;
         }
@@ -203,6 +203,13 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
     }
 
 // ===== 逐条渲染与增量复用 =====
+    function visibleWindow(host:HostLike, session:SessionLike, panel:boolean) {
+        const state = deps.renderWindowState(session);
+        if (panel || host.closest?.('.sidechat-source-open')) return state;
+        let first = 0;
+        while (session.messages[first]?.sideInherited || session.messages[first]?.kind === 'sidechat-context') first++;
+        return first ? {...state,start:Math.max(first,state.start),floor:first} : state;
+    }
     function renderMessagesInner(keepScroll?: boolean, forceFull?: boolean): void {
         const host = msgHost();
         if (!host) return;
@@ -250,7 +257,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         if (!sessionChanged && !deps.sessionsPending() && session && !session._stub &&
             !(session._loadError && (session._tidyFailed || session._liveDominant)) &&
             Array.isArray(session.messages) && session.messages.length > 0) {
-            const windowState = forPanel ? deps.renderWindowState(session) : {start: 0};
+            const windowState = visibleWindow(host, session, forPanel);
             const groups = deps.groupTurns(session, windowState.start);
             if (deps.transcriptIncremental.tryApply(host, session, groups, {start: windowState.start})) {
                 const shellSig = deps.transcriptIncremental.shellSignature(session, windowState.start);
@@ -266,7 +273,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
                     deps.renderTodos();
                     deps.updateChangesUI();
                 }
-                deps.resetSlash();
+                if (forPanel) deps.resetSlash();
                 finishViewport(host, prevTop, keepScroll, sessionChanged, forPanel);
                 return;
             }
@@ -290,7 +297,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         deps.transcriptIncremental.forget(host);
         shellLedgers.delete(host);
         archiveLedgers.delete(host);
-        deps.resetSlash();
+        if (forPanel) deps.resetSlash();
         if (forPanel) {
             deps.renderTodos();
             deps.updateChangesUI();
@@ -337,12 +344,12 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
             finishPanelRender(forPanel);
             return;
         }
-        const state = forPanel ? deps.renderWindowState(session) : {start: 0};
+        const state = visibleWindow(host, session, forPanel);
         const shellSig = deps.transcriptIncremental.shellSignature(session, state.start);
         const shellNodes: HostLike[] = [];
         let earlier: HostLike | null = null;
         syncArchive(host, session, null);
-        if (state.start > 0) {
+        if (state.start > ('floor' in state ? Number(state.floor) : 0)) {
             const newEarlier = captureAppended(host, () => deps.renderLoadEarlier(state.start));
             earlier = newEarlier[0] || null; shellNodes.push(...newEarlier);
         }
@@ -449,7 +456,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         }
         const shellNodes: HostLike[] = [];
         let earlier: HostLike | null = null;
-        if (start > 0) {
+        if (start > Number((visibleWindow(host,session,forPanel) as any).floor || 0)) {
             const newEarlier = captureAppended(host, () => deps.renderLoadEarlier(start));
             earlier = newEarlier[0] || null; shellNodes.push(...newEarlier);
         }

@@ -136,7 +136,7 @@ export function createAIInputStack(deps: AIInputStackDeps) {
         planApprovalMessage,
         editQueuedMessage,
         captureComposerMessage,
-        handleSlashText,
+        handleSlashText: () => composerMod.submitFromComposer(),
         stopGeneration,
         hasPendingAsk,
         getAttachments: () => composerMod.getAttachments(),
@@ -175,6 +175,7 @@ export function createAIInputStack(deps: AIInputStackDeps) {
         renderPop: deps.mailbox.renderPop,
         hidePop: deps.mailbox.hidePop,
         switchSession: deps.mailbox.switchSession,
+        onChanged: () => deps.view.ui.onSummaryInvalidate?.('mailbox'),
     });
     function updateMailboxChip() {
         return mailboxView.updateChip();
@@ -184,34 +185,40 @@ export function createAIInputStack(deps: AIInputStackDeps) {
     }
 
     // 新页面持有的是桥接口；所有变更仍经当前输入区和其已有会话守卫。
-    const expanded = {
-        currentSession,
-        readComposerText: () => el.input ? String(el.input.value || '') : '',
-        writeComposerText: (text: string) => {
-            if (!el.input) return;
-            el.input.value = text;
-            // 展开编辑页回写不派发 input 事件：先写值再主动同步预测覆盖层，
-            // 否则覆盖层还按旧输入态显示（有字时压住文字 / 清空后不回来）。
-            if (suggestion) suggestion.invalidate('input');
-            composerMod.resizeInput();
-            deps.view.updateSendState();
-            deps.view.updateContextCount();
-        },
-        getAttachments: composerMod.getAttachments,
-        addAttachment: composerMod.addAttachment,
-        removeAttachmentById: composerMod.removeAttachmentById,
-        attachmentsFromDataTransfer: composerMod.attachmentsFromDataTransfer,
-        pickAttachmentFiles: composerMod.pickAttachmentFiles,
-        clipboard: {
-            files: composerMod.attachmentItemsFromClipboard,
-            text: composerMod.routePastedText,
-            menu: composerMod.showAIEditMenu,
-        },
-        openAttachmentDoc, showImagePreview, openVirtualDoc, openTargets,
-        renderAttachmentsInto: composerMod.renderAttachmentsInto,
-    };
-    const showAttachMenu = createAttachmentMenu(el, showContextMenu, composerMod, deps.menu, currentSession);
-    const sessionPorts = {buildComposer, compactOf, menu:deps.menu, showContextMenu, streams, stopGeneration, sessionById};
+    function bindHost(el:Composer['el'],composerMod:ReturnType<typeof createAIComposer>,
+        currentSession:Composer['currentSession'],view:Pick<AIInputStackDeps['view'],'updateSendState'|'updateContextCount'>,
+        options:{suggestion?: Pick<NonNullable<Composer['suggestion']>,'invalidate'>;menu?:AIInputStackDeps['menu']}) {
+        const expanded = {
+            currentSession,
+            readComposerText: () => el.input ? String(el.input.value || '') : '',
+            writeComposerText: (text: string) => {
+                if (!el.input) return;
+                el.input.value = text;
+                // 展开编辑页回写不派发 input 事件：先写值再主动同步预测覆盖层，
+                // 否则覆盖层还按旧输入态显示（有字时压住文字 / 清空后不回来）。
+                options.suggestion?.invalidate('input');
+                composerMod.resizeInput();
+                view.updateSendState();
+                view.updateContextCount();
+            },
+            getAttachments: composerMod.getAttachments,
+            addAttachment: composerMod.addAttachment,
+            removeAttachmentById: composerMod.removeAttachmentById,
+            attachmentsFromDataTransfer: composerMod.attachmentsFromDataTransfer,
+            pickAttachmentFiles: composerMod.pickAttachmentFiles,
+            clipboard: {
+                files: composerMod.attachmentItemsFromClipboard,
+                text: composerMod.routePastedText,
+                menu: composerMod.showAIEditMenu,
+            },
+            openAttachmentDoc, showImagePreview, openVirtualDoc, openTargets,
+            renderAttachmentsInto: composerMod.renderAttachmentsInto,
+        };
+        const showAttachMenu = createAttachmentMenu(el, showContextMenu, composerMod, options.menu || deps.menu, currentSession);
+        return {expanded,showAttachMenu};
+    }
+    const {expanded,showAttachMenu} = bindHost(el,composerMod,currentSession,deps.view,{suggestion:suggestion || undefined});
+    const sessionPorts = {buildComposer,bindHost, compactOf, menu:deps.menu, showContextMenu, streams, stopGeneration, sessionById};
     return {sessionPorts, composerMod, expanded, showAttachMenu, openAttachmentDoc, inboxWaiters,
-        queueMod, renderMessageQueue, updateMailboxChip, renderMailboxPopInto};
+        queueMod, renderMessageQueue, updateMailboxChip, renderMailboxPopInto, mailboxView};
 }

@@ -183,3 +183,17 @@ test('接线：新标签页展开设置四处齐全', () => {
     assert.match(dialog, /opt\.expandEditorOnTab\.checked = settings\.editorExpandOnNewTab !== false/, '缺回填（缺省即开）');
     assert.match(read('src/ai/settings/ai-chat-display-bindings.ts'), /toggle\(opt\.expandEditorOnTab,/, '缺写入');
 });
+
+test('ai-dock-fill 用布局口径 hasActiveDoc 判有无内容（工作侧聊被 activeFile 投影排除仍算有内容）', () => {
+    // 工作侧聊（sideChatMeta.ownerId）被 getWorkspaceContext 刻意排除出 activeFile（AI 上下文
+    // 不该把支线对话当活动文件），但编辑区确实在显示那个侧聊标签页——ai-dock-fill 若只看
+    // activeFile 会把编辑区 display:none 掉，表现为「AI 新建侧聊标签页不打开编辑区」。
+    const deps = read('src/shell/ai-panel-deps.ts');
+    assert.match(deps, /hasActiveDoc:\s*!!host\.docSvc\.file/, 'getWorkspaceContext 缺布局口径 hasActiveDoc');
+    const factory = read('src/ai/compose/panel-factory.ts');
+    const at = factory.indexOf('function refreshDockFill');
+    assert.ok(at >= 0, '找不到 refreshDockFill');
+    const body = factory.slice(at, factory.indexOf('\n    }', at));
+    assert.match(body, /!ctx\.activeFile && !ctx\.hasActiveDoc/,
+        'ai-dock-fill 必须同时看 hasActiveDoc，否则侧聊标签页一成为活动文档就隐藏编辑区');
+});

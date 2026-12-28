@@ -64,6 +64,18 @@ export type AIChangesUIDeps = {
     scopeRootOf: ((session: SessionLike | null) => string) | null;
 };
 
+/** 汇总本批保留改动记录的条数与增删行数（记录数 ≠ 去重文件数，上限 AI_CHANGES_LIMIT）。 */
+export function summarizeChangeRecords(changes: any): {count: number; added: number; removed: number} {
+    const list = Array.isArray(changes) ? changes : [];
+    let added = 0;
+    let removed = 0;
+    for (const item of list) {
+        added += Math.max(0, Number(item && item.added) || 0);
+        removed += Math.max(0, Number(item && item.removed) || 0);
+    }
+    return {count: list.length, added, removed};
+}
+
 export function createAIChangesUI(ctx: AIChangesUIDeps) {
     // 文件改动汇总卡的「再显示 N 个文件」展开记忆（key = message 标识）。
     // **本模块是唯一所有者**（S0-1 从宿主闭包迁入）：全部读写都在下面的卡片渲染里，
@@ -99,14 +111,81 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         return target === root || target.startsWith(root + '/');
     }
 
+    // 摘要底部内嵌列表的刷新回调（由摘要模块注册/注销；按钮本体与计数仍由本模块单一写入）。
+    let changesViewListener: (() => void) | null = null;
+    function setChangesViewListener(fn: (() => void) | null) {
+        changesViewListener = typeof fn === 'function' ? fn : null;
+    }
+
     function updateChangesUI() {
         if (!el.changesBtn) return;
         const session = currentSession();
-        const count = session && Array.isArray(session.changes) ? session.changes.length : 0;
+        const records = session && Array.isArray(session.changes) ? session.changes : [];
+        const {count, added, removed} = summarizeChangeRecords(records);
         if (el.changesCount) el.changesCount.textContent = String(count);
-        el.changesBtn.classList.toggle('hidden', count === 0);
+        // 底部入口常显：零条时禁用（不再 hidden），并清空增删汇总。
+        el.changesBtn.classList.remove('hidden');
+        el.changesBtn.disabled = count === 0;
+        el.changesBtn.setAttribute('aria-disabled', String(count === 0));
+        const statHost = el.changesBtn.querySelector('.ai-sum-changes-stat');
+        if (statHost) {
+            statHost.textContent = '';
+            if (count > 0) {
+                const addEl = document.createElement('span');
+                addEl.className = 'add';
+                addEl.textContent = '+' + added;
+                const delEl = document.createElement('span');
+                delEl.className = 'del';
+                delEl.textContent = '−' + removed;
+                statHost.append(addEl, delEl);
+            }
+        }
         if (!count) hideChangesPopover();
         else if (el.changesPop && !el.changesPop.classList.contains('hidden')) renderChangesPopover();
+        if (changesViewListener) changesViewListener();
+    }
+
+    function buildChangeRow(change: any, session: SessionLike | null, afterOpen: () => void): HTMLButtonElement {
+        const row = createMarkerButton({
+            className: 'ai-change-row',
+            accessibleName: '打开改动文件：' + String(change.relPath || change.path || ''),
+        });
+        row.dataset.changePath = String(change.path || '');
+        const path = document.createElement('span');
+        path.className = 'ai-change-path';
+        path.textContent = changeLabel(change, session) || change.relPath || change.path;
+        path.dataset.tip = change.path || '';
+        const stat = document.createElement('span');
+        stat.className = 'ai-change-stat';
+        const add = document.createElement('span');
+        add.className = 'add';
+        add.textContent = '+' + change.added;
+        const del = document.createElement('span');
+        del.className = 'del';
+        del.textContent = '−' + change.removed;
+        stat.append(add, del);
+        const time = document.createElement('span');
+        time.className = 'ai-change-time';
+        time.textContent = aiFormatTime(change.time);
+        row.append(createFileIcon(change.relPath || change.path, 'ai-tool-fileicon'), path, stat, time);
+        row.addEventListener('click', () => {
+            afterOpen();
+            try {
+                openPath(change.path);
+            } catch (e) {}
+        });
+        return row;
+    }
+
+    /** 摘要底部内嵌列表：倒序（最新在前），点击文件保持列表展开便于连续打开。 */
+    function renderChangesListInto(host: HTMLElement) {
+        if (!host) return;
+        const session = currentSession();
+        host.textContent = '';
+        if (!session || !Array.isArray(session.changes)) return;
+        for (const change of session.changes.slice().reverse()) {
+            host.appendChild(buildChangeRow(change, session, () => {}));
+        }
     }
 
     function renderChangesPopover() {
@@ -124,33 +203,7 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         const list = document.createElement('div');
         list.className = 'ai-pop-list';
         for (const change of session.changes.slice().reverse()) {
-            const row = document.createElement('button');
-            row.type = 'button';
-            row.className = 'ai-change-row';
-            const path = document.createElement('span');
-            path.className = 'ai-change-path';
-            path.textContent = changeLabel(change, session) || change.relPath || change.path;
-            path.dataset.tip = change.path || '';
-            const stat = document.createElement('span');
-            stat.className = 'ai-change-stat';
-            const add = document.createElement('span');
-            add.className = 'add';
-            add.textContent = '+' + change.added;
-            const del = document.createElement('span');
-            del.className = 'del';
-            del.textContent = '−' + change.removed;
-            stat.append(add, del);
-            const time = document.createElement('span');
-            time.className = 'ai-change-time';
-            time.textContent = aiFormatTime(change.time);
-            row.append(createFileIcon(change.relPath || change.path, 'ai-tool-fileicon'), path, stat, time);
-            row.addEventListener('click', () => {
-                hideChangesPopover();
-                try {
-                    openPath(change.path);
-                } catch (e) {}
-            });
-            list.appendChild(row);
+            list.appendChild(buildChangeRow(change, session, () => hideChangesPopover()));
         }
         el.changesPop.appendChild(list);
     }
@@ -516,6 +569,8 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
     return {
         updateChangesUI,
         renderChangesPopover,
+        renderChangesListInto,
+        setChangesViewListener,
         showChangesPopover,
         hideChangesPopover,
         changesSnapshot,

@@ -349,7 +349,7 @@ test('压缩边界：无归档、无侧车、无摘要时什么都不画', withD
     assert.deepEqual(host.children, []);
 }));
 
-test('压缩边界：原文在前、标记行在后，一行带压缩条数（无摘要时不可点）', withDom(async () => {
+test('压缩边界：原文在前、标记行在后，只有界标不展示条数 / tokens（无摘要时不可点）', withDom(async () => {
     const host = fakeEl();
     const env = makeEnv({host});
     const mod = createAITranscriptBlocks(env.deps);
@@ -363,8 +363,8 @@ test('压缩边界：原文在前、标记行在后，一行带压缩条数（�
     assert.equal(marker.disabled, true, '没有摘要时标记不可点');
     const title = marker.children.find((c) => c.className === 'ai-compact-title');
     assert.equal(title.textContent, '上下文已压缩');
-    const summary = marker.children.find((c) => c.className === 'ai-compact-summary');
-    assert.equal(summary.textContent, '已压缩 3 条历史记录');
+    assert.equal(marker.children.some((c) => c.className === 'ai-compact-summary'), false,
+        '具体统计（归档条数 / tokens）不展示给用户');
     assert.ok(env.calls.some((c) => typeof c === 'string' && c.startsWith('msg:')), '归档原文按普通消息渲染');
 }));
 
@@ -398,7 +398,7 @@ test('压缩边界：有摘要时标记可点，打开摘要', withDom(async () 
     });
     const marker = host.children[host.children.length - 1];
     assert.notEqual(marker.disabled, true, '有摘要时标记可点');
-    assert.match(marker.dataset.tip, /手动触发 · 当时窗口/);
+    assert.equal(marker.dataset.tip, undefined, '触发方式 / 窗口 / 估算等统计不再进 tooltip（只进会话日志）');
     marker.listeners.click[0]();
     assert.ok(env.calls.includes('openSummary'), '点标记打开摘要（只读标签页），不内联铺摘要正文');
 }));
@@ -415,8 +415,8 @@ test('压缩边界：侧车原文自动整段读回，并排在内存归档之�
     };
     mod.renderArchivedSummaryCard(session);
     const marker = host.children[host.children.length - 1];
-    const summary = marker.children.find((c) => c.className === 'ai-compact-summary');
-    assert.equal(summary.textContent, '已压缩 3 条历史记录');
+    assert.equal(marker.children.some((c) => c.className === 'ai-compact-summary'), false,
+        '侧车归档也不展示条数等具体统计');
     assert.ok(env.calls.includes('fillSidecar'), '侧车没读满时自动整段读回');
     // 显示顺序：侧车 → 内存归档 → 标记。live 1 条 → 内存归档基址 1、侧车基址 2
     assert.ok(env.calls.includes('idx:268435456'), '内存归档接在 live 之后');
@@ -860,4 +860,17 @@ test('中间回复的思考拆进所属引用块，正文在链外且不重复�
     const prose = calls.find((c) => c.content === '中间回复');
     assert.equal(prose && prose.hideThinking, true, '正文渲染必须跳过思考，避免重复');
     assert.equal(body.children[2].className, 'ai-step-block');
+}));
+
+test('跨回合标记按原问题 mid 定位归档，无关同时间消息不得代替', withDom(async()=>{
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    const session = {id:'s1',messages:[{role:'assistant'}],archived:[{role:'user',ts:8,_mid:'other'}],
+        summary:{text:'summary',turnOrigin:{mid:'origin',startedAt:8}}};
+    mod.renderArchivedSummaryCard(session);
+    assert.ok(host.children.at(-1).children.some(el=>el.textContent?.includes('接续已归档的回合')));
+    session.archived.push({role:'user',ts:8,_mid:'origin'});
+    mod.renderArchivedSummaryCard(session);
+    assert.ok(host.children.at(-1).className.split(' ').includes('ai-load-earlier-btn'));
 }));

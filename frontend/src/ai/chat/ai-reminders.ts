@@ -152,8 +152,7 @@ export function createAIReminders(ctx: AIRemindersDeps) {
     let remPop: HTMLElement | null = null;
     let mounted = false;
 
-    function activeList() {
-        const session = currentSession();
+    function activeList(session = currentSession()) {
         return session && Array.isArray(session.reminders) ? session.reminders : [];
     }
 
@@ -217,12 +216,11 @@ export function createAIReminders(ctx: AIRemindersDeps) {
 
     // addReminder 写入一条提醒：弹层底部表单与「+」菜单创建对话框共用这条路径。
     // 成功返回 null（已持久化并刷新 UI），失败返回给用户看的错误文案。
-    function addReminder(title: any, detail: any) {
-        const session = currentSession();
+    function addReminder(title: any, detail: any, session = currentSession()) {
         if (!session) return '当前没有会话';
-        const blocked = reminderAddBlocked(activeList());
+        const blocked = reminderAddBlocked(activeList(session));
         if (blocked) return blocked;
-        session.reminders = normalizeReminders(activeList().concat([{
+        session.reminders = normalizeReminders(activeList(session).concat([{
             id: 'rem-' + Date.now().toString(36),
             title,
             detail,
@@ -240,8 +238,7 @@ export function createAIReminders(ctx: AIRemindersDeps) {
     }
 
     // 「+」菜单的手动创建对话框（居中弹窗）：标题必填 + 简述可选
-    function openCreateDialog() {
-        const session = currentSession();
+    function openCreateDialog(session = currentSession()) {
         if (!session) {
             flash('当前没有会话，无法添加任务提醒', true);
             return;
@@ -270,13 +267,13 @@ export function createAIReminders(ctx: AIRemindersDeps) {
                 titleField.control.focus();
                 return;
             }
-            const err = addReminder(value, detailField.control.value.trim());
+            const err = addReminder(value, detailField.control.value.trim(),session);
             if (err) {
                 errEl.textContent = err;
                 return;
             }
             close();
-            flash('任务提醒已添加（' + openCount() + ' 条未完成）');
+            flash('任务提醒已添加');
         };
         ctx.openDialog('新建任务提醒',
             [titleField.element, detailField.element, errEl],

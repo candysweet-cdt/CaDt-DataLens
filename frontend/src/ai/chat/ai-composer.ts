@@ -29,20 +29,33 @@ import {sessionImageBytes} from '../panel/pure-metrics.ts';
 import {ELEMENT_MAX_ATTACHMENTS, elementDedupKeys} from './ai-element-attachment.ts';
 import {comboFromEvent} from '../../core/keymap.ts';
 import {
-    createComposerHistoryNavigator, normalizeHistoryCombo, matchComposerHistoryCombo,
-    isBareCombo, DEFAULT_HISTORY_PREV_KEY, DEFAULT_HISTORY_NEXT_KEY,
+    createComposerHistoryNavigator, matchComposerHistoryCombo,
+    DEFAULT_HISTORY_PREV_KEY, DEFAULT_HISTORY_NEXT_KEY,
 } from './ai-composer-history.ts';
 
-function attachmentChipPrefix(item: any) {
-    if (item.kind === 'skill') return '技能 · ';
-    if (item.kind === 'selection') return '选中 · ';
-    if (item.kind === 'selection_reference') return '引用选区 · ';
-    if (item.kind === 'reference') return '引用 · ';
-    // element 的 label 本身自带「元素 · 」前缀（elementChipLabel），再加一层会变成
-    // 「元素 · 元素 · li」——渲染层不再叠前缀（标签函数与快照口径保持不动）。
-    if (item.kind === 'element') return '';
-    if (item.kind === 'video') return '视频 · ';
-    return '文件 · ';
+function appendFileDetails(chip: HTMLElement, item: any) {
+    const kinds: Record<string,string> = {
+        skill:'技能', selection:'选中内容', selection_reference:'选区引用', reference:'路径引用', video:'视频',
+    };
+    const kind = kinds[item.kind] || (item.source === 'paste' ? '粘贴文本' : '文件');
+    const name = item.label || item.name || kind;
+    const badge = document.createElement('span');
+    badge.className = 'ai-file-badge';
+    badge.textContent = name.match(/\.([a-z0-9]{1,4})$/i)?.[1].toUpperCase() ||
+        (item.kind === 'skill' ? '/' : item.kind === 'reference' ? '@' : '文');
+    const body = document.createElement('span');
+    body.className = 'ai-file-body';
+    const title = document.createElement('span');
+    title.className = 'ai-chip-label';
+    title.textContent = name;
+    const meta = document.createElement('span');
+    meta.className = 'ai-file-meta';
+    const dir = item.path?.split(/[\\/]/).at(-2);
+    const line = (item.range?.start || item.start)?.line;
+    const detail = line ? '第 ' + line + ' 行' : dir || (item.content ? item.content.length + ' 字' : '');
+    meta.textContent = detail ? kind + ' · ' + detail : kind;
+    body.append(title, meta);
+    chip.append(badge, body);
 }
 
 // 附件 chip 的悬浮文案（data-tip）：让用户在发送前核对「这条附件到底带了什么」。
@@ -196,11 +209,8 @@ export function renderAttachmentChips(container: any, items: any, handlers: any)
             container.appendChild(chip);
             continue;
         } else {
-            chip.className = 'ai-chip';
-            const label = document.createElement('span');
-            label.className = 'ai-chip-label';
-            label.textContent = attachmentChipPrefix(item) + (item.label || '');
-            chip.appendChild(label);
+            chip.className = 'ai-chip ai-file-card';
+            appendFileDetails(chip, item);
             const tip = attachmentTipText(item);
             if (tip) {
                 chip.dataset.tip = tip;
@@ -216,7 +226,7 @@ export function renderAttachmentChips(container: any, items: any, handlers: any)
                 if (previewable) makeClickable(chip, () => opts.onFileClick(item));
             }
         }
-        if (opts.onRemove) chip.appendChild(makeRemove(item, '移除附件'));
+        if (opts.onRemove) chip.appendChild(makeRemove(item, '移除附件 ' + (item.label || item.name || '')));
         container.appendChild(chip);
     }
 }
@@ -259,11 +269,13 @@ type ComposerQueuePort = {
  * 用 Tab / 方向键在补全列表里走位）。`items` 只按 name 补齐输入框，其余字段输入区不看。
  */
 type ComposerSlashStateRef = {
+    filePending?: boolean;
+    navigated?: boolean;
     open: boolean;
     /** 当前高亮下标（补全域维护，输入区在方向键兜底分支里也改它）。 */
     index: number;
     /** 补全项（斜杠命令 / 技能 / @ 引用…）。 */
-    items: Array<{name: string}>;
+    items: Array<{name: string; type?: string}>;
 };
 
 /** 输入区只读的两项设置（写侧与其他键归设置域；脏值在各自消费处归一）。 */
@@ -392,6 +404,8 @@ export type AIComposerDeps = {
      */
     suggestion?: {
         adopt: () => string | null;
+        dismiss?: () => boolean;
+        prepareSend?: (text: string) => (() => void) | undefined;
         invalidate: (reason?: string) => void;
     } | null;
     /**
@@ -1425,16 +1439,17 @@ export function createAIComposer(ctx: AIComposerDeps) {
         const text = el.input.value;
         const trimmed = text.trim();
         if (!trimmed && !attachments.length) return;
-        if (trimmed.startsWith('/')) {
-            handleSlashText(trimmed);
-            return;
-        }
+        const sessionId = composerSessionId();
         submitInFlight = true;
         // 排队 / 插话 / 抢占是同步完成的（enqueueComposerMessage 当场清输入区），锁立刻释放；
         // 直发路径返回 submitText 的 Promise，锁持有到起轮成功清空输入区才放行下一次提交。
         // try/finally 兜住同步抛错：否则一次异常会把锁永久卡在 true，输入区再也发不出消息。
         (async () => {
             try {
+                if (trimmed.startsWith('/')) {
+                    if (await handleSlashText(trimmed)) return;
+                    if (!sameComposerSession(sessionId) || el.input.value !== text) return;
+                }
                 await sendComposerMessage(text, ev);
             } catch (e: any) {
                 // 提交失败已由 submitText 内部 flash 提示；这里只需保证锁被释放
@@ -1460,6 +1475,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             return false;
         }
         // 发送开始时建议就该消失：空输入框上的预览不能跟着这条消息一起发出去。
+        const reportSent = suggestion?.prepareSend?.(text);
         if (suggestion) suggestion.invalidate('send');
         // 超长兜底：正文超过单条消息上限（手打过长）时整段转附件，正文换成一句占位。
         // 放在排队分派之前，排队路径也不会带着超长正文入队。
@@ -1495,6 +1511,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         const sent = await submitText(text, null, {composerSubmit: true});
         // 直发成功起轮 = 用户已用新输入接管会话，解除停止后暂停态（否则该会话排队消息
         // 会一直停着，等不到自动冲刷）。
+        if (sent) reportSent?.();
         if (sent) clearPause(String((busySession || {}).id));
         return sent;
     }
@@ -1518,23 +1535,21 @@ export function createAIComposer(ctx: AIComposerDeps) {
         el.input.focus();
     }
 
-    // composer 局部键位（不经过全局 keymap，裸 ↑↓ 只在输入框聚焦时生效）。
+    // composer 局部键位（不经过全局 keymap，固定裸 ↑↓ 只在输入框聚焦时生效）。
     // 不与唤出的弹层抢 ↑↓ 的判定顺序（命中即停，未命中绝不 preventDefault，保留原生光标移动）：
     // 组字态（handleComposerKey 入口已挡）→ defaultPrevented → slash 补全 →
-    // ui.hasBlockingOverlay 探针报告的其他打开弹层（注入方排除查找条 bar）→ 用户绑定组合 →
-    // 裸组合「输入框为空或浏览中」门槛（带修饰键组合允许非空输入召回并暂存草稿）。
+    // ui.hasBlockingOverlay 探针报告的其他打开弹层（注入方排除查找条 bar）→ 固定 ↑↓ →
+    // 「输入框为空或浏览中」门槛（非空输入保留原生光标移动）。
     function handleComposerHistoryKey(e: any): boolean {
         if (!e || settings.aiComposerHistory === false || e.defaultPrevented) return false;
         if (slashState.open || (typeof ctx.ui.hasBlockingOverlay === 'function' && ctx.ui.hasBlockingOverlay())) return false;
         const combo = comboFromEvent(e);
         if (!combo) return false;
-        const prevKey = normalizeHistoryCombo(settings.aiComposerHistoryPrevKey, DEFAULT_HISTORY_PREV_KEY);
-        const nextKey = normalizeHistoryCombo(settings.aiComposerHistoryNextKey, DEFAULT_HISTORY_NEXT_KEY);
-        const direction = matchComposerHistoryCombo(combo, prevKey, nextKey);
+        const direction = matchComposerHistoryCombo(combo, DEFAULT_HISTORY_PREV_KEY, DEFAULT_HISTORY_NEXT_KEY);
         if (!direction) return false;
         const currentText = String((el.input && el.input.value) || '');
         const text = direction === 'prev'
-            ? historyNav.prev(currentSession(), currentText, !isBareCombo(combo))
+            ? historyNav.prev(currentSession(), currentText, false)
             : historyNav.next(currentText);
         if (text === null) return false;
         e.preventDefault();
@@ -1549,6 +1564,11 @@ export function createAIComposer(ctx: AIComposerDeps) {
         // 让组字中的按键也能重置配对。
         escDoubleTap.onKeyDown(e);
         if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Escape' && slashState.filePending) {
+            e.preventDefault();
+            hideSlash();
+            return;
+        }
         if (slashState.open) {
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 e.preventDefault();
@@ -1562,20 +1582,25 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 ctx.ui.updateSlash();
                 return;
             }
-            if (e.key === 'Tab') {
+            if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
                 e.preventDefault();
                 const command = slashState.items[slashState.index];
+                if (command?.type === 'file') {
+                    runSlashCommand(command);
+                    return;
+                }
                 if (command && el.input) {
                     el.input.value = command.name;
-                    ctx.ui.updateSlash();
+                    el.input.dispatchEvent(new Event('input', {bubbles:true}));
                     const end = el.input.value.length;
                     el.input.setSelectionRange(end, end);
                 }
                 return;
             }
-            if (e.key === 'Enter') {
+            if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey &&
+                (slashState.navigated || slashState.items[slashState.index]?.type === 'file')) {
                 e.preventDefault();
-                runSlashCommand(slashState.items[slashState.index]);
+                if (!e.repeat) runSlashCommand(slashState.items[slashState.index]);
                 return;
             }
             if (e.key === 'Escape') {
@@ -1583,6 +1608,13 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 hideSlash();
                 return;
             }
+        }
+        if (e.key === 'Escape' && !e.defaultPrevented && !e.repeat && !e.ctrlKey && !e.metaKey &&
+            !e.altKey && !e.shiftKey && suggestion?.dismiss?.()) {
+            escDoubleTap.reset();
+            e.preventDefault();
+            e.stopPropagation();
+            return;
         }
         // 预测下一句：无修饰 Tab 采纳。只在输入框为空、无附件、且协调器终检通过时拦截；
         // 采纳失败（已失效 / 过期 / 会话被切走）不 preventDefault，保留正常 Tab 焦点导航。
@@ -1634,6 +1666,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             const ctrl = e.ctrlKey || e.metaKey;
             if (!ctrl && e.shiftKey) return;   // Shift+Enter 换行
             e.preventDefault();
+            if (el.input.value.trim().startsWith('/')) return submitFromComposer(e);
             if (ctrl && e.shiftKey) {
                 preemptComposerMessage();
             } else if (ctrl) {

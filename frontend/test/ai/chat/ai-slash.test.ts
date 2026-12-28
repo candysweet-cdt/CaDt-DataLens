@@ -43,6 +43,62 @@ const SKILLS = [
     {name: 'cadt-datalens', source: 'builtin', description: '打开本地数据文件'},
 ];
 
+test('仅完整技能名消费消息，路径和未知命令交给普通发送', async () => {
+    const sent: string[] = [];
+    const slash = createAISlash({
+        el:{input:{value:''}}, slashState:{}, workspace:{sessionId:()=>'s'}, listSkills:async () => SKILLS,
+        addAttachment:()=>true, sendComposerMessage:(text:string)=>sent.push(text), showNote:()=>{},
+    } as unknown as AISlashDeps);
+    for (const text of ['/', '/app', '/usr/local/bin', '//app-error-log', '/未知 参数']) {
+        assert.equal(await slash.handleSlashText(text), false);
+    }
+    assert.equal(await slash.handleSlashText('/app-error-log 看一下'), true);
+    assert.deepEqual(sent, ['/app-error-log 看一下']);
+});
+
+test('@ 仅替换光标处的查询，邮箱及取消的请求不会附加文件', async t => {
+    t.mock.timers.enable({apis:['setTimeout']});
+    const noop = () => {};
+    const node = () => ({classList:{add:noop, remove:noop}, dataset:{}, append:noop, appendChild:noop,
+        addEventListener:noop, querySelector:()=>null});
+    const input = Object.assign(new EventTarget(), {
+        value:'请看@ma 的定义', selectionStart:5, selectionEnd:5, focus:noop,
+        setRangeText(s:string, a:number, b:number) { this.value = this.value.slice(0,a) + s + this.value.slice(b); },
+    });
+    const files: unknown[] = [];
+    const queries: string[] = [];
+    const state = {items:[], open:false};
+    const original = globalThis.document;
+    Object.assign(globalThis, {document:{createElement:node}});
+    t.after(() => { if (original) globalThis.document = original; else Reflect.deleteProperty(globalThis,'document'); });
+    const slash = createAISlash({
+        el:{input, slash:node()}, slashState:state, listSkills:async()=>[], positionOverlays:noop,
+        workspace:{
+            sessionId:()=>'s', scopeRoot:()=>'/repo', joinPath:(root:string,path:string)=>root+'/'+path,
+            findFiles:async (_root:string,pattern:string)=>{
+                queries.push(pattern);
+                return {files:[{name:'main.go',path:'src/main.go',dir:'src'}]};
+            },
+        },
+        addAttachment:(file:unknown)=>files.push(file),
+    } as unknown as AISlashDeps);
+    slash.updateSlash();
+    t.mock.timers.tick(150);
+    slash.hideSlash();
+    await Promise.resolve();
+    assert.equal(state.open,false);
+    slash.updateSlash();
+    t.mock.timers.tick(150);
+    await Promise.resolve();
+    await slash.runSlashCommand(state.items[0]);
+    assert.deepEqual(files,[{kind:'reference',label:'main.go',path:'/repo/src/main.go'}]);
+    assert.equal(input.value,'请看 的定义');
+    input.value='ab@ma';
+    slash.updateSlash();
+    t.mock.timers.tick(150);
+    assert.deepEqual(queries,['*ma*','*ma*']);
+});
+
 test('filterSlashCommands：按前缀过滤固定指令，大小写不敏感', () => {
     assert.deepEqual(filterSlashCommands(AI_COMMANDS, 'co').map((c) => c.name), ['/context', '/compact']);
     assert.deepEqual(filterSlashCommands(AI_COMMANDS, 'CLEAR').map((c) => c.name), ['/clear']);

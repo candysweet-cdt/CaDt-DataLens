@@ -88,6 +88,16 @@ test('splitTurnReminderPrefix：起轮时间快照（time_context）是已知宿
     assert.equal(parsed.body, '现在几点了', '气泡只显示用户正文，不显示注入块');
 });
 
+test('splitTurnReminderPrefix：错误中断续写块（interrupted_output）是已知宿主子块', () => {
+    // 「续写」消息把半截正文尾部放进 <system-reminder> 的 <interrupted_output> 块（ai-truncation.ts）。
+    // PREFIX_RE 不认它就会把大段隐藏上下文当用户正文显示在气泡里。
+    const inner = '<interrupted_output>\n上一轮回答被中断。已经写出的最后一段：\n……断在这里\n</interrupted_output>';
+    const content = wrapTurnReminder(inner) + '\n\n继续（从上次中断处接着写，不要重复已输出的内容）';
+    const parsed = splitTurnReminderPrefix(content);
+    assert.ok(parsed.reminder.startsWith('<system-reminder>\n<interrupted_output>'), 'interrupted_output 应被识别为宿主子块');
+    assert.equal(parsed.body, '继续（从上次中断处接着写，不要重复已输出的内容）', '气泡只显示续写指令，不显示半截正文');
+});
+
 test('ai-panel：轮末催促必须包成 <system-reminder> 宿主块，不许裸 user 文本', () => {
     // 实证：裸 <task_todos_check> 会被弱模型当成「用户刚说的话」并据此反问。
     // 回归护栏：注入内容必须走 wrapTurnReminder，角色仍是 user + systemNote + dedupeKey。

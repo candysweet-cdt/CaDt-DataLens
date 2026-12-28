@@ -100,13 +100,13 @@ function makeEnv(options: any = {}) {
         renderLoadFailureCard: () => makeEl(),
         emptyState: (kind) => { calls.push('empty:' + kind); return makeEl(); },
         profileOf: () => ({profile: true}),
-        renderWindowState: () => ({start: 0}),
+        renderWindowState: () => ({start: options.start || 0}),
         renderArchivedSummaryCard: () => {
             calls.push('archivedCard');
             for (let i = 0; i < (options.archiveSize || 0); i++) panelHost.appendChild(makeEl());
         },
         renderLoadEarlier: () => calls.push('loadEarlier'),
-        groupTurns: () => options.groups || [{turn: 1}],
+        groupTurns: (_session,start) => { options.observe?.(start); return options.groups || [{turn: 1}]; },
         renderTurn: (_group, _session, _last, _host, renderOptions) => {
             options.onTurn?.(renderOptions);
             calls.push('renderTurn');
@@ -370,4 +370,18 @@ test('live updates keep 10,000 archive nodes without even enumerating them', () 
     panelHost.childNodes = nodes; options.archiveSig = 'replaced';
     view.renderMessages(true);
     assert.equal(calls.filter(name => name === 'archivedCard').length, 2, '新归档版本时独立刷新');
+});
+
+test('长历史侧聊只为可见窗口分组，展开后也按普通会话分页',()=>{
+    const starts:number[]=[];
+    const messages=Array.from({length:10001},(_,i)=>({role:'user',content:String(i),sideInherited:i<10000}));
+    const {view,calls}=makeEnv({start:9900,session:{messages},observe:(at:number)=>starts.push(at)});
+    const host:any=makeEl();
+    view.renderSideChatInto(host,'s1',false,true);
+    assert.equal(starts.at(-1),10000);
+    assert.ok(!calls.includes('loadEarlier'));
+    host.closest=()=>host;
+    view.renderSideChatInto(host,'s1',false,true);
+    assert.equal(starts.at(-1),9900);
+    assert.ok(calls.includes('loadEarlier'));
 });

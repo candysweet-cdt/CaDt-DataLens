@@ -45,3 +45,10 @@ test('ai-panel.ts：输入框 keyup 监听 + composerMod 转发 + ctx 注入 sto
         '直接绑定 composerMod 的同一个回调，可卸载');
     assert.match(src, /stopGeneration: \(\.\.\.args\) => stopGeneration\(\.\.\.args\),/, 'ctx 注入停止能力');
 });
+
+test('无修饰 Esc 在组字和斜杠菜单之后处理，忽略建议时重置双击停止', () => {
+    const src = read('ai/chat/ai-composer.ts');
+    const dismiss = src.indexOf('suggestion?.dismiss?.()');
+    assert.ok(dismiss > src.indexOf('if (slashState.open)', src.indexOf('function handleComposerKey(')));
+    assert.match(src.slice(dismiss - 160, dismiss + 180), /!e.repeat[\s\S]*!e.shiftKey[\s\S]*escDoubleTap.reset\(\);[\s\S]*e.stopPropagation\(\)/);
+});

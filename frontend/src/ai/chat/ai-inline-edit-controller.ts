@@ -16,7 +16,7 @@
 import {aiTextOf} from '../core/ai-constants.ts';
 import {AI_QUOTE_KIND, quoteChipLabel, quoteFullDoc, splitQuotePrefix} from './ai-quote.ts';
 import {inlineEditPayload, normalizeMessageAttachments} from './ai-inline-edit.ts';
-import {inlineEditOf, setInlineEdit} from './ai-inline-edit-state.ts';
+import {inlineEditOf as panelEdit, setInlineEdit as setPanelEdit} from './ai-inline-edit-state.ts';
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
 import {snapshotPasteFiles} from '../../core/clipboard.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
@@ -118,7 +118,9 @@ export type AIInlineEditDeps = {
     openTargets?: (targets: Array<{path: string; line: number; column: number}>) => void;
 };
 
-export function createAIInlineEditController(deps: AIInlineEditDeps) {
+export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {editing: ReturnType<typeof panelEdit>}) {
+    const inlineEditOf = local ? () => local.editing : panelEdit;
+    const setInlineEdit: typeof setPanelEdit = local ? next => { local.editing = next; } : setPanelEdit;
     // 可编辑：用户亲手键入的一轮。注入类消息（系统注记 / 信箱通知 / 插话 / 应用消息 / 静默块）
     // 截断重发会把它们承载的语义一起砍掉，按黑名单排除。
     function canInlineEdit(message: MessageLike, session?: SessionLike) {
@@ -495,7 +497,11 @@ export function createAIInlineEditController(deps: AIInlineEditDeps) {
     }
 
     async function doSaveInlineEdit(state: any, session: SessionLike, payload: any) {
-        if (inlineEditOf() !== state) return;
+        if (inlineEditOf() !== state || deps.sessionById(state.sessionId)!==session) return;
+        if (state.mid && midsOf(session)[state.index]!==state.mid) {
+            deps.flash('确认期间历史已变化，请重新选择要编辑的消息',true);
+            return;
+        }
         state.busy = true;
         if (state.saveBtn) {
             state.saveBtn.disabled = true;
