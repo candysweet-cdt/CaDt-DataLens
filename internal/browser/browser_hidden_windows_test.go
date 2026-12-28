@@ -263,6 +263,19 @@ func hiddenTestAssertStowed(t *testing.T, env *hiddenTestEnv, inst *hiddenInstan
 	}
 }
 
+// TestHiddenWinHTTPStatusReported：主文档 HTTP 4xx 在 WebView2 里报成 IsSuccess=false + WebErrorStatus=0，
+// 错误必须还原出真实 HTTP 状态（回归：404 页面曾被报成「WebErrorStatus=0：未知错误」）。
+func TestHiddenWinHTTPStatusReported(t *testing.T) {
+	env := newHiddenTestEnv(t)
+	_, err := env.h.BrowserReadHidden(context.Background(), "sess-404", "https://example.com/cadt-no-such-page-404", 1000, 2000)
+	if err == nil {
+		t.Fatal("404 页面应返回错误")
+	}
+	if !strings.Contains(err.Error(), "HTTP 404") {
+		t.Fatalf("错误应报出 HTTP 404，实际：%v（日志：\n%s）", err, strings.Join(env.snapshotLogs(), "\n"))
+	}
+}
+
 // TestHiddenWinReadAndReuse：脚本填充的内容读得到；实例按会话命名、复用；可见标签的绑定够不着它。
 func TestHiddenWinReadAndReuse(t *testing.T) {
 	env := newHiddenTestEnv(t)

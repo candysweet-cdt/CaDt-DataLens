@@ -62,6 +62,9 @@ type hiddenInstance struct {
 
 	navDone   atomic.Int32 // 0 等待中 / 1 成功 / 2 失败（宿主线程写，调用方 goroutine 读）；只认 navID 那一次导航
 	navStatus atomic.Int32
+	// navHTTP 是主文档响应的 HTTP 状态码（NavigationCompleted 回调写）。HTTP 4xx/5xx 在 WebView2
+	// 里是 IsSuccess=false + WebErrorStatus=0（UNKNOWN），只能靠它把「未知错误」还原成 HTTP 状态。
+	navHTTP   atomic.Int32
 	dead      atomic.Bool // 内核错误：实例已隔离，只等关闭
 	zombie    atomic.Bool // 控制器已关闭 / 进程组已被硬杀：此后任何宿主任务都不得再碰它的 COM 指针
 	closed    atomic.Bool // 控制器已正常关闭（创建失败时就地关闭也算）
@@ -783,7 +786,10 @@ func hiddenCreateOnHost(inst *hiddenInstance, hwnd uintptr) error {
 		ok, status := wvNavCompletedStatus(args)
 		inst.navStatus.Store(status)
 		if !ok {
-			inst.logf("WARN", "hidden-browser %s：导航未成功（WebErrorStatus=%d：%s）", inst.id, status, hiddenWebErrorHint(status))
+			if code, has := wvNavCompletedHTTPStatus(args); has {
+				inst.navHTTP.Store(code)
+			}
+			inst.logf("WARN", "hidden-browser %s：导航未成功（WebErrorStatus=%d：%s，HTTP=%d）", inst.id, status, hiddenWebErrorHint(status), inst.navHTTP.Load())
 		}
 		if ok {
 			inst.navDone.Store(1)
@@ -1128,6 +1134,7 @@ func (h *Host) hiddenRead(ctx context.Context, slot *hiddenSlot, inst *hiddenIns
 		_ = inst.chromium.Show()
 		inst.navDone.Store(0)
 		inst.navStatus.Store(0)
+		inst.navHTTP.Store(0)
 		inst.navArmed, inst.navID = true, 0
 		inst.lockFile, inst.lockURI = lockFile, ""
 		inst.lockHit.Store(false)
@@ -1272,6 +1279,13 @@ func (h *Host) hiddenWaitNav(ctx context.Context, inst *hiddenInstance) error {
 			status := inst.navStatus.Load()
 			if status == kindProcessFailed {
 				return errHiddenPageProcessGone
+			}
+			if status == 0 {
+				// HTTP 4xx/5xx 的主文档响应在 WebView2 里是 IsSuccess=false + UNKNOWN(0)：
+				// 报出 HTTP 状态，别让模型只看到一句「未知错误」而反复重试同一个 404。
+				if code := inst.navHTTP.Load(); code >= 400 {
+					return fmt.Errorf("页面返回 HTTP %d（页面加载失败）", code)
+				}
 			}
 			return fmt.Errorf("页面加载失败（WebErrorStatus=%d：%s）", status, hiddenWebErrorHint(status))
 		}

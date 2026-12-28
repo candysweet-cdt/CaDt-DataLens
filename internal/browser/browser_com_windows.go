@@ -286,6 +286,43 @@ func wvNavCompletedStatus(args *edge.ICoreWebView2NavigationCompletedEventArgs) 
 	return success != 0, errStatus
 }
 
+// wvNavCompletedHTTPStatus 读 NavigationCompleted 的 HttpStatusCode：QueryInterface 到
+// ICoreWebView2NavigationCompletedEventArgs2（IID 见下），其 get_HttpStatusCode 在槽位 6
+// （IUnknown 3 + IsSuccess / WebErrorStatus / NavigationId）。读不到返回 false。
+// HTTP 4xx/5xx 的主文档响应 WebView2 只给 IsSuccess=false + WebErrorStatus=0（UNKNOWN），
+// 真正的 HTTP 状态只能从这里拿。库自带的 GetHttpStatusCode 把出参按值传，不能用。
+func wvNavCompletedHTTPStatus(args *edge.ICoreWebView2NavigationCompletedEventArgs) (int32, bool) {
+	if args == nil {
+		return 0, false
+	}
+	raw := (*wvRaw)(unsafe.Pointer(args))
+	var args2 unsafe.Pointer
+	hr, _, _ := syscall.SyscallN(raw.vtbl[0],
+		uintptr(unsafe.Pointer(args)),
+		uintptr(unsafe.Pointer(&wvIIDNavCompletedArgs2)),
+		uintptr(unsafe.Pointer(&args2)))
+	if hr != 0 || args2 == nil {
+		return 0, false
+	}
+	raw2 := (*wvRaw)(unsafe.Pointer(args2))
+	defer func() {
+		_, _, _ = syscall.SyscallN(raw2.vtbl[2], uintptr(args2)) // Release
+	}()
+	var code int32
+	hr, _, _ = syscall.SyscallN(raw2.vtbl[6], uintptr(args2), uintptr(unsafe.Pointer(&code)))
+	if hr != 0 {
+		return 0, false
+	}
+	return code, true
+}
+
+var wvIIDNavCompletedArgs2 = windows.GUID{
+	Data1: 0xfdf8b738,
+	Data2: 0xee1e,
+	Data3: 0x4db2,
+	Data4: [8]byte{0xa3, 0x29, 0x8d, 0x7d, 0x7b, 0x74, 0xd7, 0x92},
+}
+
 // wvInitScript 槽位直调 AddScriptToExecuteOnDocumentCreated。
 func wvInitScript(wv *edge.ICoreWebView2, script string) error {
 	scriptPtr, err := windows.UTF16PtrFromString(script)
