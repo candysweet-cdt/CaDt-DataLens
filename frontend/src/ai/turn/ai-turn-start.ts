@@ -25,6 +25,7 @@ import {workSideAllowed} from '../session/side-work.ts';
 import {canStartTurn, isDiscussionSideChat, isNoWorkspaceSession} from '../session/ai-session-scope.ts';
 import type {BridgeModelAnswer} from '../agent/ai-bridge-mailbox.ts';
 import {emptyTurnContext, sameTurnAuthorityStamp, type TurnAuthorityStamp, type TurnContextSnapshot} from '../core/ai-turn-context.ts';
+import {attachTurnUserPrivacyInfo} from '../security/ai-privacy-gateway.ts';
 
 // 起轮对 UI 的全部影响（R5-2）：模块报事件，宿主分派到具体渲染。
 // 与回合执行器的 RoundUiEvent 是两个独立清单——两边的 messages-dirty 语义不同
@@ -563,12 +564,10 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         const crossSource = crossRaw && typeof crossRaw === 'object' && crossRaw.fromSessionId ? {
             fromSessionId: String(crossRaw.fromSessionId),
             fromSessionTitle: String(crossRaw.fromSessionTitle || ''),
+            ...(crossRaw.privacyOrigin === true ? {privacyOrigin: true} : {}),
         } : null;
-        // 实验路径的最后一个 await 在修改编辑/历史之前；采样到落消息中间不再让出执行权。
-        if (!experiment) {
-            const cancelledBeforeMessage = await abortIfCancelled();
-            if (cancelledBeforeMessage) return cancelledBeforeMessage;
-        }
+        const turnProfileCfg = deps.requestCfg.forProfile(profile, entry, session);
+        const privacyAttachOpts = {session, profileCfg: turnProfileCfg, privacyRawValues: opts.privacyRawValues, config: deps.getConfig()};
         const userMessage: any = {
             role: 'user',
             content: turnBlock ? turnBlock + '\n\n' + value : value,
@@ -578,10 +577,17 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             turnStartedAt,
             ...(crossSource ? {crossSession: crossSource} : {}),
         };
+        // 实验路径的最后一个 await 在修改编辑/历史之前；采样到落消息中间不再让出执行权。
+        if (!experiment) {
+            const cancelledBeforeMessage = await abortIfCancelled();
+            if (cancelledBeforeMessage) return cancelledBeforeMessage;
+        }
         // 原地编辑的附件快照：文本类附件随消息落 JSONL，重开应用后仍能还原成 chip
         //（媒体与引用由既有字段 / content 前缀承载，这里不重复存）。
         const inlineAttachments = deps.messageKit.snapshotAttachments(textAttachments);
         if (inlineAttachments.length) userMessage.attachments = inlineAttachments;
+        // privacyInfo 在 push 前挂好（含在 JSONL 首写与指纹内），正文原文绝不改写。
+        const activeExempt = attachTurnUserPrivacyInfo(userMessage, privacyAttachOpts);
         if (opts.app && typeof opts.app === 'object') {
             userMessage.app = deps.messageKit.normalizeApp(opts.app);
         }
@@ -630,7 +636,8 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             toolCalls: new Map(),
             tools: bridgeAnswer ? [] : deps.scope.tools(scope, !!session.planMode, session),
             bridgeAnswer,
-            profileCfg: deps.requestCfg.forProfile(profile, entry, session),
+            profileCfg: turnProfileCfg,
+            privacyExemptValues: activeExempt,
             // 本轮实际使用的模型条目（对象引用即 config.profiles 里的那条）：
             // 服务端给出 max_tokens 上界时用它精确回写输出窗口，不靠模型名反查。
             modelEntry: entry,

@@ -1081,7 +1081,7 @@
                             <div class="set-group-title">输入建议</div>
                             <div class="set-card">
                                 <div class="set-row">
-                                    <div class="set-main"><div class="set-title">预测下一句</div><div class="set-desc">空闲时提示下一步建议，会多发一次模型请求。</div></div>
+                                    <div class="set-main"><div class="set-title">预测下一句</div><div class="set-desc">空闲时多发一次模型请求。优先保留最新回复，按需使用约 4K 至 32K 的输入预算。</div></div>
                                     <div class="set-control">
                                         <span class="cb-tab-hint"><kbd>Tab</kbd> 采纳</span>
                                         <label class="set-switch"><input type="checkbox" id="ai-opt-suggest-next"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
@@ -1094,6 +1094,19 @@
                                         <span id="ai-opt-view-style-host"></span>
                                         <span id="ai-opt-clear-style-host"></span>
                                         <span id="ai-opt-suggest-style-host"></span>
+                                    </div>
+                                </div>
+                                <div class="set-row">
+                                    <div class="set-main"><div class="set-title">用户行为学习<span class="mi-badge warn">实验性</span></div><div class="set-desc">预测开启时，在本机统计你对不同方案的选择。仅存次数和权重，关闭后保留。可在「查看习惯」中查看。</div></div>
+                                    <div class="set-control">
+                                        <span id="ai-opt-clear-behavior-host"></span>
+                                        <span id="ai-opt-suggest-behavior-host"></span>
+                                    </div>
+                                </div>
+                                <div class="set-row">
+                                    <div class="set-main"><div class="set-title">预测时参考行为偏好<span class="mi-badge warn">实验性</span></div><div class="set-desc">仅在用户行为学习开启时生效。同类选择至少 5 次、偏好稳定且本轮未指定方向时，才向预测模型提供偏好的动作名称。</div></div>
+                                    <div class="set-control">
+                                        <span id="ai-opt-suggest-behavior-use-host"></span>
                                     </div>
                                 </div>
                                 <div class="set-row">
@@ -1240,7 +1253,7 @@
                         <div class="set-group-title">超时与重试</div>
                         <div class="set-card">
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">响应空闲超时<button type="button" class="info-tip" data-tip="模型连续这么久没有任何输出（含思考）就中断本轮请求；收到数据会重新计时。工具执行 / 等待用户回答期间不会误杀。慢模型或长思考可调大，最长 60 分钟。" aria-label="响应空闲超时说明"></button></div><div class="set-desc">连续无数据多久判定请求卡死</div></div>
+                                <div class="set-main"><div class="set-title">响应空闲超时<button type="button" class="info-tip" data-tip="模型连续这么久没有任何输出（含思考）就中断本轮请求；收到数据会重新计时。工具执行 / 等待用户回答期间不会误杀。慢模型或长思考可调大，最长 60 分钟。" aria-label="响应空闲超时说明"></button></div><div class="set-desc">连续多久没有有效输出就中断请求</div></div>
                                 <div class="set-control">
                                     <select id="ai-opt-idle-timeout" data-app-select class="opt-select">
                                         <option value="30">30 秒</option>
@@ -1640,6 +1653,9 @@
                                 <div class="inject-preview" id="ai-opt-inject-preview-env" aria-live="polite"></div>
                             </div>
                         </div>
+                    </div>
+                    <div class="settings-pane hidden" data-pane="privacy">
+                        <div id="ai-privacy-settings-root"></div>
                     </div>
                     <div class="settings-pane hidden" data-pane="preferences">
                         <div class="set-group-title">用户偏好</div>
@@ -2360,7 +2376,7 @@
                                 <input type="range" id="ai-opt-temp" class="mcfg-range" min="0" max="2" step="0.1" value="0.7">
                             </div>
                             <details class="mcfg-details me-adv" id="ai-opt-adv-details">
-                                <summary><span class="me-adv-title">高级连接设置</span><span class="me-adv-sub">代理 · 请求头 · 请求体</span><span class="me-adv-badge" id="ai-opt-adv-badge" hidden></span></summary>
+                                <summary><span class="me-adv-title">高级连接设置</span><span class="me-adv-badge" id="ai-opt-adv-badge" hidden></span></summary>
                                 <div class="me-adv-body">
                                     <div class="me-grid-2">
                                         <div class="me-field">
@@ -2382,9 +2398,14 @@
                                         <p class="mcfg-hint me-hint">每行一条 Header-Name=value；内容不写入日志。</p>
                                     </div>
                                     <div class="me-field">
+                                        <div class="me-f-label"><label class="mcfg-label" for="ai-opt-sysinject">系统提示词注入</label></div>
+                                        <div id="ai-opt-sysinject-host"></div>
+                                        <p class="mcfg-hint me-hint">非空时每轮拼在系统提示词最前面；三种协议通用。</p>
+                                    </div>
+                                    <div class="me-field">
                                         <div class="me-f-label"><label class="mcfg-label" for="ai-opt-extrabody">请求体覆盖</label><button type="button" id="ai-opt-extrabody-tip" class="info-tip" data-tip="填 JSON 对象，每轮合并进请求体（顶层字段覆盖默认值）。留空不覆盖。" aria-label="请求体覆盖说明"></button></div>
                                         <textarea id="ai-opt-extrabody" class="mcfg-input mcfg-textarea" rows="3" spellcheck="false" placeholder='{&#10;  "temperature": 0.2&#10;}'></textarea>
-                                        <p class="mcfg-hint me-hint">JSON 对象；顶层字段覆盖默认请求体，最多 32 个键。</p>
+                                        <p class="mcfg-hint me-hint">JSON 对象；顶层字段覆盖默认请求体，最多 32 个键。不支持覆盖 messages/input/system/instructions 骨架字段。</p>
                                     </div>
                                 </div>
                             </details>

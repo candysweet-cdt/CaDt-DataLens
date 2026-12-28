@@ -195,3 +195,24 @@ test('接线护栏：宿主 / 面板 / Go 侧 / 文档 / 测试清单五处齐�
     assert.match(goSSE, /func streamResponsesSSE/);
     assert.match(docs, /OpenAI Responses API/);
 });
+
+test('插件 extraBody 补丁拒绝替换 messages/input/system/instructions 载体键且保留 PRIVACY_OWNER', async () => {
+    const {attachPrivacyOwner, readPrivacyOwner} = await import('../../src/core/ai-settings/privacy-policy.ts');
+    const cfg = attachPrivacyOwner({model: 'demo', extraBody: {}, stream: true}, {privacy: {enabled: true, level: 'l2'}});
+    const next = applyPluginAIPatch(cfg, {
+        extraBody: {
+            messages: [{role: 'user', content: 'plaintext bypass'}],
+            INPUT: 'bypass', System: 'bypass sys', instructions: 'bypass inst',
+            tool_choice: 'none', stream: false,
+        },
+    });
+    assert.equal(next.extraBody.messages, undefined);
+    assert.equal(next.extraBody.input, undefined);
+    assert.equal(next.extraBody.INPUT, undefined);
+    assert.equal(next.extraBody.system, undefined);
+    assert.equal(next.extraBody.System, undefined);
+    assert.equal(next.extraBody.instructions, undefined);
+    assert.equal(next.extraBody.tool_choice, 'none');
+    assert.equal(next.extraBody.stream, undefined);
+    assert.deepEqual(readPrivacyOwner(next), {enabled: true, level: 'l2'});
+});

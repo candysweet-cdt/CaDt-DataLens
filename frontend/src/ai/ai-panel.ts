@@ -116,7 +116,7 @@ import {
     formatSearchAnswer,
     normalizeSearchOptions,
 } from './tools/ai-search-advanced.ts';
-import {redactScopePaths} from './security/ai-scope-redact.ts';
+import {redactScopePaths} from './security/ai-scope-redact.ts'; import {guardPrivacyToolCall, defaultPrivacyToolPolicy} from './security/ai-privacy-tool-guard.ts';
 import {
     createToolFailureGuard,
     toolErrorText,
@@ -3430,10 +3430,10 @@ export function createAIPanel(options: AIPanelOptions) {
      * 钩子失败一律不阻断真实工具执行（控制器已兜错，这里再兜一层）。
      */
     async function executeTool(name: any, args: any, ctx: any) {
+        const privacyBlocked = guardPrivacyToolCall(name, args, defaultPrivacyToolPolicy(ctx)); if (privacyBlocked !== null) return privacyBlocked;
         if (!workSideAllowed(ctx?.session, sessionById)) return '侧聊来源不可用，已取消工具调用。';
         if (ctx?.session?.sideOf && ctx.session.sideChatMode === 'ask') return '支线追问不执行工具；需要操作时请提升为独立会话。';
-        const sessionId = ctx && ctx.session && ctx.session.id;
-        const contract = ctx?.stream?.toolContracts?.get(ctx?.toolMessage?.toolCallId);
+        const sessionId = ctx && ctx.session && ctx.session.id; const contract = ctx?.stream?.toolContracts?.get(ctx?.toolMessage?.toolCallId);
         const prepared = prepareToolCall(name, args, (AI_TOOL_DEFS as any)[name]);
         if (!prepared.ok) {
             const invalid = toolFailureGuard.recordInvalidCall(name, args, prepared.issue, sessionId);

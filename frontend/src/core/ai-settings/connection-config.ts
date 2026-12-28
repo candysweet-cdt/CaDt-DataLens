@@ -79,6 +79,9 @@ export function connectionConfigForAccount(
         ? parseBodyObject(String(input.extraBodyText))
         : (profile.extraBody && typeof profile.extraBody === 'object' && !Array.isArray(profile.extraBody)
             ? profile.extraBody : {});
+    const systemPromptInject = input.systemPromptInject !== undefined
+        ? String(input.systemPromptInject || '').trim()
+        : (typeof profile.systemPromptInject === 'string' ? profile.systemPromptInject : '');
     const proxy = input.proxy !== undefined ? String(input.proxy || '').trim() : String(profile.proxy || '');
     const temperature = Number.isFinite(Number(input.temperature)) && input.temperature !== undefined
         ? Number(input.temperature)
@@ -95,6 +98,7 @@ export function connectionConfigForAccount(
         fullUrl: input.fullUrl !== undefined ? input.fullUrl === true : profile.fullUrl === true,
         accountId: profile.groupId ? String(profile.id || '') : '',
         extraBody,
+        systemPromptInject,
         thinking: provider === 'anthropic' ? entry?.thinking === true : entry?.thinking === true,
         thinkingBudget: Number(entry?.thinkingBudget) || 8000,
         reasoningEffort: provider === 'anthropic' ? '' : reasoningEffort,

@@ -1395,7 +1395,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     }
 
     function flushEditorForm() {
-        for (const node of [opt.name, opt.headers]) {
+        for (const node of [opt.name, opt.headers, opt.systemPromptInject]) {
             if (node && typeof node.dispatchEvent === 'function') node.dispatchEvent(new Event('change', {bubbles: true}));
         }
     }

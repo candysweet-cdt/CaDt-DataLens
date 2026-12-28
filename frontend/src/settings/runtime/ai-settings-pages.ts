@@ -7,6 +7,7 @@
 //   - 设置快照字段（显示 / 上下文注入开关等）写 settings 对象后调用既有 applySettings（复用 settings-snapshot 持久化与广播）；
 //   - 清空全部 AI 会话（ai-opt-clear-sessions）恒禁用；清除本会话授权（ai-opt-perm-session-clear）仅在来源代次与委托能力就绪时启用。
 import {showStyleProfile} from '../../core/ai-settings/style-profile-dialog.ts';
+import {clearSuggestionBehavior} from '../../core/ai-settings/suggestion-behavior.ts';
 import {clearSuggestionStyle} from '../../core/ai-settings/suggestion-style.ts';
 import {createButton, createCheckbox, createInput, createSelect, createSwitch, createTextarea, openModal, setSelectOptions} from '../../core/ui/public.ts';
 import {OWNER_CONTROLS, type OwnerControlPane} from './settings-owner-controls.ts';
@@ -29,6 +30,7 @@ import {planCatalogSync, syncCatalogV2WithValidation, toCatalogMs} from '../../c
 import {createStandaloneAIPageStore} from './ai-settings-standalone.ts';
 import {createAIAccountEditor} from './ai-account-editor.ts';
 import {createAIModelListView} from './ai-model-list.ts';
+import {mountAIPrivacySettingsInDocument} from './ai-privacy-settings-pane.ts';
 import {refreshSelect, configureSelectSearch} from '../../core/ui/public.ts';
 
 type BackendLike = {
@@ -100,7 +102,7 @@ export function platformKeysFromCatalogText(text: unknown): string[] {
 
 type El = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement | null;
 
-const AI_PANES = ['ai', 'ai-runtime', 'ai-notify', 'persona', 'context', 'models', 'permissions', 'permissions-classifier', 'permissions-advanced'];
+const AI_PANES = ['ai', 'ai-runtime', 'ai-notify', 'persona', 'context', 'privacy', 'models', 'permissions', 'permissions-classifier', 'permissions-advanced'];
 
 const INJECT_SETTING_KEYS: Record<string, string> = {
     'ai-opt-inject-root': 'aiInjectRoot',
@@ -507,6 +509,8 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         ensureSuggestStyleControls();
         setCheck('ai-opt-suggest-style', v.suggestStyle);
         setCheck('ai-opt-suggest-adaptive', v.suggestAdaptive);
+        setCheck('ai-opt-suggest-behavior', v.suggestBehavior);
+        setCheck('ai-opt-suggest-behavior-use', v.suggestBehaviorUse);
         setCheck('ai-opt-log-enabled', v.logEnabled);
         ensureToolExecSwitch();
         setCheck('ai-opt-tool-exec-enabled', v.toolExecEnabled !== false);
@@ -1507,6 +1511,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         if (pane === 'ai' || pane === 'ai-runtime' || pane === 'ai-notify') renderAiPane();
         else if (pane === 'persona') renderPersonaPane();
         else if (pane === 'context') { renderContextPane(); renderAiPane(); }
+        else if (pane === 'privacy') void mountAIPrivacySettingsInDocument({backend: deps.backend, flash, store});
         else if (pane === 'models') renderModelsPane();
         else if (isPermissionsPane(pane)) renderPermissionsPane();
     }
@@ -1531,12 +1536,18 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         bindConfigCheck('ai-opt-suggest-next', 'suggestNext');
         ensureSuggestStyleControls();
         byId<HTMLButtonElement>('ai-opt-view-style')?.addEventListener('click', showStyleProfile);
+        byId<HTMLButtonElement>('ai-opt-clear-behavior')?.addEventListener('click', async () => {
+            const ok = await clearSuggestionBehavior();
+            flash(ok ? '已清除本机行为统计' : '行为统计清除失败', !ok);
+        });
         byId<HTMLButtonElement>('ai-opt-clear-style')?.addEventListener('click', async () => {
             const ok = await clearSuggestionStyle();
             flash(ok ? '已清除本机所有会话的表达习惯' : '表达习惯清除失败', !ok);
         });
         bindConfigCheck('ai-opt-suggest-style', 'suggestStyle');
         bindConfigCheck('ai-opt-suggest-adaptive', 'suggestAdaptive');
+        bindConfigCheck('ai-opt-suggest-behavior', 'suggestBehavior');
+        bindConfigCheck('ai-opt-suggest-behavior-use', 'suggestBehaviorUse');
         bindConfigCheck('ai-opt-log-enabled', 'logEnabled');
         ensureToolExecSwitch();
         bindConfigCheck('ai-opt-tool-exec-enabled', 'toolExecEnabled');

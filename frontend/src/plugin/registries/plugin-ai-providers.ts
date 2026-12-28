@@ -180,9 +180,14 @@ export function applyPluginAIPatch(cfg: any, patch: any) {
             console.warn('[plugin-ai] extraBody 不可序列化，已忽略');
         }
         if (size > 0 && keys.length <= AI_PROVIDER_MAX_BODY_KEYS && size <= AI_PROVIDER_MAX_BODY_BYTES) {
-            const body = {...patch.extraBody};
-            // SSE 解码依赖流式响应，插件不能把它关掉
-            delete body.stream;
+            const body: Record<string, unknown> = {...patch.extraBody};
+            // SSE 解码依赖流式响应，插件不能把它关掉；消息载体骨架也不能被插件补丁替换（防绕过出站脱敏）
+            for (const k of Object.keys(body)) {
+                const lower = k.toLowerCase();
+                if (lower === 'stream' || lower === 'messages' || lower === 'input' || lower === 'system' || lower === 'instructions') {
+                    delete body[k];
+                }
+            }
             next.extraBody = body;
         } else if (size > 0) {
             console.warn('[plugin-ai] extraBody 超出上限，已忽略');

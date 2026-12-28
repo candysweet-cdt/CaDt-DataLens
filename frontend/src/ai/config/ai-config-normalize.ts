@@ -8,6 +8,7 @@
 import {aiTextOf, aiClamp, aiClampInt, aiNormalizedPromptText, aiNowId,
     AI_BUILTIN_PROMPTS, AI_LEGACY_DEFAULT_PROMPTS} from '../core/ai-constants.ts';
 import {normalizePreferenceList} from '../../core/ai-settings/shared.ts';
+import {normalizeAccountPrivacy, normalizePrivacyKinds, normalizeCustomWords, normalizePrivacyStyle, normalizePrivacyMediaMode} from '../../core/ai-settings/privacy-policy.ts';
 import {AUX_TASK_KINDS, normalizeHelperTaskModels} from '../../core/ai-settings/helper-models.ts';
 import type {AIAppProfile, AIAppConfig, AIProfileGroup} from '../core/ai-contract-types.ts';
 import {isConfigObject, subAgentModelChoicesFrom, resolveModelId, resolveModelRef, normalizeUsageConfig,
@@ -43,6 +44,8 @@ export function normalizeProfile(raw: unknown, index: number): AIAppProfile | nu
         catalogPlatform: aiTextOf(raw.catalogPlatform).trim(),
         // 请求体覆盖：用户手填的 JSON 对象，每轮合并进请求体（缺省 {} = 不覆盖）
         extraBody: isConfigObject(raw.extraBody) && !Array.isArray(raw.extraBody) ? raw.extraBody : {},
+        // 系统提示词注入：每轮拼在系统提示词最前面的文本（缺省 '' = 不注入；上限与 Go 侧 16KB 对齐）
+        systemPromptInject: aiTextOf(raw.systemPromptInject).trim().slice(0, 16384),
         models: Array.isArray(raw.models) ? raw.models : [],
         lastModelId: aiTextOf(raw.lastModelId),
         // 额度查询配置：缺字段 = 关闭态，零迁移（normalizeUsageConfig 兜非法值）
@@ -62,9 +65,14 @@ export function normalizeProfile(raw: unknown, index: number): AIAppProfile | nu
         // 成员备注（方案 B：建组时可逐个给克隆写备注，如用途/密钥归属）
         note: aiTextOf(raw.note),
     };
-    migrateAccountModels(account, account.lastModelId, () => aiNowId('model-'));
-    if (!findModelEntry(account, account.lastModelId)) account.lastModelId = account.models[0].id;
-    return account;
+    const accountPrivacy = normalizeAccountPrivacy(raw.privacy);
+    const normalized = {
+        ...account,
+        ...(accountPrivacy.enabled ? {privacy: accountPrivacy} : {}),
+    };
+    migrateAccountModels(normalized, normalized.lastModelId, () => aiNowId('model-'));
+    if (!findModelEntry(normalized, normalized.lastModelId)) normalized.lastModelId = normalized.models[0].id;
+    return normalized;
 }
 
 // activeSessionByWorkspace 归一：只留「非空 key → 非空字符串 id」，其它丢弃。
@@ -174,9 +182,16 @@ export function normalizeAIConfig(rawStored: unknown, env?: {isMock?: boolean; m
         suggestNext: stored.suggestNext !== false,
         suggestStyle: stored.suggestStyle === true,
         suggestAdaptive: stored.suggestAdaptive === true,
+        suggestBehavior: stored.suggestBehavior === true,
+        suggestBehaviorUse: stored.suggestBehaviorUse === true,
         // 辅助任务模型（设置 → AI → 辅助任务模型）：'账号id|模型id'；空串 = 跟随当前会话模型。
         // 用于自动标题、上下文摘要等后台小任务；失效引用在归一化末尾按账号表回收为空（回退默认）
         helperModel: aiTextOf(stored.helperModel),
+        // 隐私识别偏好（运行时主发送链从 getConfig() 读，必须与 page-fields 双侧归一一致）
+        privacyKinds: normalizePrivacyKinds(stored.privacyKinds),
+        privacyCustomWords: normalizeCustomWords(stored.privacyCustomWords),
+        privacyStyle: normalizePrivacyStyle(stored.privacyStyle),
+        privacyMediaMode: normalizePrivacyMediaMode(stored.privacyMediaMode),
         helperPerTask: stored.helperPerTask === true,
         helperTaskModels: normalizeHelperTaskModels(stored.helperTaskModels),
         outputLanguage: stored.outputLanguage === 'zh' || stored.outputLanguage === 'en' || stored.outputLanguage === 'auto' ? stored.outputLanguage : 'zh',

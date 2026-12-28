@@ -3,6 +3,7 @@
 // 图标统一走 core/icons.ts 的 iconSvg，不内联 SVG 字符串（icon-guard）。
 import {
     createButton, createIconButton, createInput, createSegmentedControl,
+    createSelect, createSwitch, refreshSelect,
     setSelectOptions, type SegmentedControl,
 } from '../ui/public.ts';
 import {copyTextToClipboard} from '../clipboard.ts';
@@ -354,4 +355,100 @@ export function createEffortControl(options: {
             if (options.select) options.select.disabled = d;
         },
     };
+}
+
+// ---------- 账号级「隐私模式」共享表单行（主窗口与独立账号编辑器共用 #dlg-model-editor DOM） ----------
+
+export type AccountPrivacyRowControls = {
+    row: HTMLElement;
+    switchControl: HTMLInputElement;
+    levelControl: HTMLSelectElement;
+    setLevel: (level: string) => void;
+};
+
+let cachedAccountPrivacyRow: AccountPrivacyRowControls | null = null;
+
+/** 按固定 id 幂等创建/复用隐私模式行（插在请求地址 .me-field 之后），绝不重复插入。 */
+export function ensureAccountPrivacyRowControls(onOpenRules?: () => void): AccountPrivacyRowControls | null {
+    if (cachedAccountPrivacyRow && cachedAccountPrivacyRow.row.isConnected !== false) {
+        return cachedAccountPrivacyRow;
+    }
+    if (typeof document === 'undefined' || !document?.createElement) return null;
+    const existing = document.getElementById('ai-privacy-account-row') as HTMLElement | null;
+    if (existing) {
+        const sw = existing.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        const lv = existing.querySelector<HTMLSelectElement>('select');
+        if (sw && lv) {
+            cachedAccountPrivacyRow = {
+                row: existing, switchControl: sw, levelControl: lv,
+                setLevel: (level: string) => { lv.value = level; refreshSelect(lv); },
+            };
+            return cachedAccountPrivacyRow;
+        }
+        existing.remove();
+    }
+    const fullUrl = document.getElementById('ai-opt-fullurl');
+    const anchorField = fullUrl?.closest('.me-field') as HTMLElement | null;
+    if (!anchorField || !anchorField.parentElement) return null;
+
+    const row = document.createElement('div');
+    row.className = 'me-field';
+    row.id = 'ai-privacy-account-row';
+
+    const labelRow = document.createElement('div');
+    labelRow.className = 'me-f-label me-f-label-spread';
+    const labelInline = document.createElement('span');
+    labelInline.className = 'me-label-inline';
+    const label = document.createElement('label');
+    label.className = 'mcfg-label';
+    label.textContent = '隐私模式';
+    label.dataset.tip = '开启后，发往该模型账号的历史、输入与工具读取内容会自动脱敏；本地聊天界面仍显示原文。';
+    labelInline.append(label);
+    const hint = document.createElement('span');
+    hint.className = 'me-muted-text';
+    hint.textContent = '本地显示原文';
+    labelInline.appendChild(hint);
+
+    const inlineCtl = document.createElement('span');
+    inlineCtl.className = 'me-inline-check ai-privacy-account-controls';
+    const levelSelect = createSelect({
+        variant: 'compact',
+        title: '隐私保护等级',
+        options: [
+            {value: 'l2', label: 'L2 全量出站'},
+            {value: 'l1', label: 'L1 仅本条输入'},
+            {value: 'l3', label: 'L3 严格门禁'},
+        ],
+        value: 'l2',
+    });
+    levelSelect.element.classList.add('ai-privacy-level-select');
+    const sw = createSwitch({
+        checked: false,
+        title: '开启：发往该模型的内容自动脱敏；关闭：不写 privacy 键。开启 L3 后额外拦截 .env 等高敏文件读取并省略媒体。',
+        attrs: {'aria-label': '账号隐私模式'},
+    });
+    inlineCtl.append(levelSelect.element, sw.element);
+    if (onOpenRules) {
+        const rulesBtn = createButton({
+            label: '识别规则…', appearance: 'plain', size: 'sm',
+            tip: '打开设置页「隐私」分区，单独开关各类识别规则与自定义词表',
+            onClick: () => onOpenRules(),
+        });
+        inlineCtl.appendChild(rulesBtn);
+    }
+
+    labelRow.append(labelInline, inlineCtl);
+    row.appendChild(labelRow);
+    anchorField.after(row);
+
+    cachedAccountPrivacyRow = {
+        row,
+        switchControl: sw.control,
+        levelControl: levelSelect.control,
+        setLevel: (level: string) => {
+            levelSelect.control.value = level;
+            refreshSelect(levelSelect.control);
+        },
+    };
+    return cachedAccountPrivacyRow;
 }

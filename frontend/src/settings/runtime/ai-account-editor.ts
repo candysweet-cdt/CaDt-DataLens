@@ -18,9 +18,11 @@ import {
 } from '../../core/ai-settings/account-editor-model.ts';
 import {
     createEffortControl, createInlineActionButton, createNewAccountButton, createPullModelsButton,
+    ensureAccountPrivacyRowControls,
     mountEditorViewSegment, mountKeyCopyButton, mountModelSearch, mountSupplierSearch,
     renderModelListRows, renderSupplierList,
 } from '../../core/ai-settings/account-editor-view.ts';
+import {normalizePrivacyLevel, type PrivacyLevel} from '../../core/ai-settings/privacy-policy.ts';
 import type {AIPageConfigStore} from '../../core/ai-settings/page-config-store.ts';
 import type {AIAccountEditModel, AIAccountEditView, AIAccountSaveInput} from '../../core/ai-settings/page-fields.ts';
 
@@ -48,10 +50,13 @@ type Draft = {
     baseURL: string;
     temperature: number;
     fullUrl: boolean;
+    privacyEnabled: boolean;
+    privacyLevel: PrivacyLevel;
     proxy: string;
     accountNote: string;
     apiKey: string;
     extraBodyText: string;
+    systemPromptInject: string;
     headersText: string;
     grouped: boolean;
     groupId: string;
@@ -144,6 +149,15 @@ export function createAIAccountEditor(deps: Deps) {
                 placeholder: '{"levels":[{"id":"low","label":"低","body":{"reasoning_effort":"low"}}]}',
             });
             customHost.appendChild(created.element);
+        }
+        const systemInjectHost = byId<HTMLElement>('ai-opt-sysinject-host');
+        if (systemInjectHost && !byId('ai-opt-sysinject')) {
+            const created = createTextarea({
+                id: 'ai-opt-sysinject', className: 'mcfg-input mcfg-textarea', rows: 3,
+                spellcheck: false, autocomplete: 'off',
+                placeholder: "例如：You are Claude Code, Anthropic's official CLI for Claude.",
+            });
+            systemInjectHost.appendChild(created.element);
         }
         // 旧版「清除密钥」勾选已废弃：密钥直接回填，清空输入框保存即清除。
         byId('ai-opt-clearkey-row')?.remove();
@@ -353,10 +367,13 @@ export function createAIAccountEditor(deps: Deps) {
             baseURL: view.baseURL,
             temperature: view.temperature,
             fullUrl: view.fullUrl,
+            privacyEnabled: view.privacyEnabled === true,
+            privacyLevel: normalizePrivacyLevel(view.privacyLevel),
             proxy: view.proxy || 'system',
             accountNote: view.note || '',
             apiKey: secret ? secret.apiKey : '',
             extraBodyText: view.extraBodyText || '',
+            systemPromptInject: view.systemPromptInject || '',
             headersText: secret ? secret.headersText : '',
             grouped: view.grouped,
             groupId,
@@ -392,10 +409,13 @@ export function createAIAccountEditor(deps: Deps) {
             baseURL: '',
             temperature: 0.7,
             fullUrl: false,
+            privacyEnabled: false,
+            privacyLevel: 'l2',
             proxy: 'system',
             accountNote: '',
             apiKey: '',
             extraBodyText: '',
+            systemPromptInject: '',
             headersText: '',
             grouped: !!groupId,
             groupId,
@@ -632,6 +652,11 @@ export function createAIAccountEditor(deps: Deps) {
         if (tempVal) tempVal.textContent = String(d.temperature);
         const fullUrl = byId<HTMLInputElement>('ai-opt-fullurl');
         if (fullUrl) fullUrl.checked = d.fullUrl;
+        const privacyCtl = ensureAccountPrivacyRowControls();
+        if (privacyCtl) {
+            privacyCtl.switchControl.checked = d.privacyEnabled;
+            privacyCtl.setLevel(d.privacyLevel);
+        }
         const apiKey = byId<HTMLInputElement>('ai-opt-apikey');
         if (apiKey) {
             apiKey.type = 'password';
@@ -661,6 +686,8 @@ export function createAIAccountEditor(deps: Deps) {
         }
         const extraBody = byId<HTMLTextAreaElement>('ai-opt-extrabody');
         if (extraBody) extraBody.value = d.extraBodyText;
+        const systemInject = byId<HTMLTextAreaElement>('ai-opt-sysinject');
+        if (systemInject) systemInject.value = d.systemPromptInject;
         const modelCard = byId('ai-opt-model-card');
         if (modelCard) modelCard.style.display = '';
         // 独立设置窗不提供「按配置表填充」入口（主窗口设置页才挂），进表单先收起来
@@ -681,7 +708,7 @@ export function createAIAccountEditor(deps: Deps) {
         const d = draft;
         const before = JSON.stringify([
             d.name, d.provider, d.catalogPlatform, d.baseURL, d.temperature, d.fullUrl, d.proxy, d.apiKey,
-            d.extraBodyText, d.headersText, activeEntry(d)?.id, activeEntry(d)?.model,
+            d.extraBodyText, d.systemPromptInject, d.headersText, activeEntry(d)?.id, activeEntry(d)?.model, d.privacyEnabled, d.privacyLevel,
         ]);
         const name = byId<HTMLInputElement>('ai-opt-name');
         if (name) d.name = String(name.value || '');
@@ -695,6 +722,11 @@ export function createAIAccountEditor(deps: Deps) {
         if (temp) d.temperature = Math.min(2, Math.max(0, Number(temp.value) || 0));
         const fullUrl = byId<HTMLInputElement>('ai-opt-fullurl');
         if (fullUrl) d.fullUrl = fullUrl.checked === true;
+        const privacyCtl = ensureAccountPrivacyRowControls();
+        if (privacyCtl) {
+            d.privacyEnabled = privacyCtl.switchControl.checked === true;
+            d.privacyLevel = normalizePrivacyLevel(privacyCtl.levelControl.value);
+        }
         const apiKey = byId<HTMLInputElement>('ai-opt-apikey');
         if (apiKey) d.apiKey = String(apiKey.value || '');
         const proxy = byId<HTMLSelectElement>('ai-opt-proxy');
@@ -708,6 +740,8 @@ export function createAIAccountEditor(deps: Deps) {
         if (headers) d.headersText = String(headers.value || '');
         const extraBody = byId<HTMLTextAreaElement>('ai-opt-extrabody');
         if (extraBody) d.extraBodyText = String(extraBody.value || '');
+        const systemInject = byId<HTMLTextAreaElement>('ai-opt-sysinject');
+        if (systemInject) d.systemPromptInject = String(systemInject.value || '');
         const entry = activeEntry(d);
         if (entry) {
             const modelInput = byId<HTMLInputElement>('ai-opt-model');
@@ -732,7 +766,7 @@ export function createAIAccountEditor(deps: Deps) {
         }
         const after = JSON.stringify([
             d.name, d.provider, d.catalogPlatform, d.baseURL, d.temperature, d.fullUrl, d.proxy, d.apiKey,
-            d.extraBodyText, d.headersText, entry?.id, entry?.model,
+            d.extraBodyText, d.systemPromptInject, d.headersText, entry?.id, entry?.model, d.privacyEnabled, d.privacyLevel,
         ]);
         if (after !== before) d.dirty = true;
         return d;
@@ -765,9 +799,12 @@ export function createAIAccountEditor(deps: Deps) {
             clearKey: d.apiKey.trim() === '',
             temperature: d.temperature,
             fullUrl: d.fullUrl,
+            privacyEnabled: d.privacyEnabled,
+            privacyLevel: d.privacyLevel,
             proxy: d.proxy,
             note: d.accountNote,
             extraBodyText: d.extraBodyText,
+            systemPromptInject: d.systemPromptInject,
             models,
             activeModelId: forConnection ? (entryForConn ? entryForConn.id : '') : (d.defaultModelId || d.selectedModelId),
             headersText: d.headersText,
@@ -800,6 +837,7 @@ export function createAIAccountEditor(deps: Deps) {
                 return '请求体覆盖格式错误：需为合法 JSON 对象';
             }
         }
+        if (d.systemPromptInject.trim().length > 16384) return '系统提示词注入过长（上限 16KB）';
         const headerLines = d.headersText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
         if (headerLines.length > 8) return '自定义请求头最多 8 条';
         for (const line of headerLines) {
@@ -1068,6 +1106,22 @@ export function createAIAccountEditor(deps: Deps) {
             draft.dirty = true;
             updateBaseUrlMeta();
         });
+        {
+            const privacyCtl = ensureAccountPrivacyRowControls();
+            if (privacyCtl && !privacyCtl.row.dataset.privacyBound) {
+                privacyCtl.row.dataset.privacyBound = '1';
+                privacyCtl.switchControl.addEventListener('change', () => {
+                    if (!draft) return;
+                    draft.privacyEnabled = privacyCtl.switchControl.checked === true;
+                    draft.dirty = true;
+                });
+                privacyCtl.levelControl.addEventListener('change', () => {
+                    if (!draft) return;
+                    draft.privacyLevel = normalizePrivacyLevel(privacyCtl.levelControl.value);
+                    draft.dirty = true;
+                });
+            }
+        }
         on<HTMLInputElement>('ai-opt-apikey', 'input', (el) => {
             if (!draft) return;
             draft.apiKey = el.value;
@@ -1101,6 +1155,7 @@ export function createAIAccountEditor(deps: Deps) {
         });
         on<HTMLTextAreaElement>('ai-opt-headers', 'input', (el) => { if (draft) { draft.headersText = el.value; draft.dirty = true; } });
         on<HTMLTextAreaElement>('ai-opt-extrabody', 'input', (el) => { if (draft) { draft.extraBodyText = el.value; draft.dirty = true; } });
+        on<HTMLTextAreaElement>('ai-opt-sysinject', 'input', (el) => { if (draft) { draft.systemPromptInject = el.value; draft.dirty = true; } });
         on<HTMLInputElement>('ai-opt-model', 'input', (el) => {
             const entry = activeEntry();
             if (!entry) return;

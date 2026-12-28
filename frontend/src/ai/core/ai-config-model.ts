@@ -6,6 +6,7 @@
 import {USAGE_OAUTH_PROVIDER_IDS, USAGE_PLAN_IDS, USAGE_TEMPLATE_KEYS} from '../usage/ai-usage-templates.ts';
 import {newId} from '../../core/id.ts';
 import {parseTokenAmount as parseEditorTokenAmount, formatTokenAmount as formatEditorTokenAmount} from '../../core/ai-settings/account-editor-model.ts';
+import {attachPrivacyOwner} from '../../core/ai-settings/privacy-policy.ts';
 import {
     OPENAI_REASONING_LEVELS, isExplicitAutoReasoning, isOpenAIReasoningLevel,
     isReasoningLevel, normalizeReasoningEffortForMode, normalizeReasoningLevels, normalizeReasoningMode, openaiReasoningLabel,
@@ -853,6 +854,8 @@ export type ModelRequestConfig = {
     extraHeaders: Record<string, unknown>;
     fullUrl: boolean;
     extraBody: Record<string, unknown>;
+    /** 系统提示词注入：非空时 Go 侧每轮拼在系统提示词最前面（缺省 '' = 不注入） */
+    systemPromptInject: string;
     thinking: boolean;
     thinkingBudget: number | undefined;
     reasoningEffort: string;
@@ -881,7 +884,7 @@ export function configForModel(account: Partial<AIAppProfile> | null | undefined
             entry,
             source: catalogHit,
         });
-        return {
+        return attachPrivacyOwner({
             provider,
             baseURL: account ? String(account.baseURL || '') : '',
             apiKey: account ? String(account.apiKey || '') : '',
@@ -894,6 +897,7 @@ export function configForModel(account: Partial<AIAppProfile> | null | undefined
             fullUrl: account ? account.fullUrl === true : false,
             extraBody: (account && account.extraBody && typeof account.extraBody === 'object' && !Array.isArray(account.extraBody))
                 ? account.extraBody : {},
+            systemPromptInject: account && typeof account.systemPromptInject === 'string' ? account.systemPromptInject : '',
             thinking: decision.request.thinking,
             thinkingBudget: entry ? entry.thinkingBudget : 8000,
             reasoningEffort: decision.request.reasoningEffort,
@@ -904,7 +908,7 @@ export function configForModel(account: Partial<AIAppProfile> | null | undefined
             accountId: account && account.groupId ? String(account.id || '') : '',
             idleTimeoutSec: Number.isFinite(Number(idleTimeoutSec)) && Number(idleTimeoutSec) > 0
                 ? Number(idleTimeoutSec) : IDLE_TIMEOUT_DEFAULT_SEC,
-        };
+        }, account);
     }
     const explicitAuto = isExplicitAutoReasoning(rawEffort);
     // 混合模型的「关」：OpenAI 格式不发 reasoning_effort（档位表不含 none），
@@ -972,7 +976,7 @@ export function configForModel(account: Partial<AIAppProfile> | null | undefined
             thinking = !!(entry && entry.thinking === true) || forcedThinking || (!!catalogHit && (effortOn || bodyOn));
         }
     }
-    return {
+    return attachPrivacyOwner({
         provider,
         baseURL: account ? String(account.baseURL || '') : '',
         apiKey: account ? String(account.apiKey || '') : '',
@@ -987,6 +991,8 @@ export function configForModel(account: Partial<AIAppProfile> | null | undefined
         // 请求体覆盖：用户手填的 JSON 对象，Go 侧 aiApplyBodyPatch 每轮合并进请求体
         extraBody: (account && account.extraBody && typeof account.extraBody === 'object' && !Array.isArray(account.extraBody))
             ? account.extraBody : {},
+        // 系统提示词注入：非空时 Go 侧 aiApplySystemInject 每轮拼在系统提示词最前面
+        systemPromptInject: account && typeof account.systemPromptInject === 'string' ? account.systemPromptInject : '',
         thinking,
         thinkingBudget: entry ? entry.thinkingBudget : 8000,
         reasoningEffort,
@@ -1006,7 +1012,7 @@ export function configForModel(account: Partial<AIAppProfile> | null | undefined
         // 响应空闲超时随请求下发到 Go 侧（Config.IdleTimeoutSec），缺省 300 秒
         idleTimeoutSec: Number.isFinite(Number(idleTimeoutSec)) && Number(idleTimeoutSec) > 0
             ? Number(idleTimeoutSec) : IDLE_TIMEOUT_DEFAULT_SEC,
-    };
+    }, account);
 }
 
 // 前端心跳周期：必须严格短于 Go 侧空闲看门狗的超时，否则看门狗先到、流被 cancel(timeoutErr)

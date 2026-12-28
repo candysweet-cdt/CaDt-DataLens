@@ -14,6 +14,7 @@ import '../../../styles/app.css';
 import '../../../styles/settings/common.css';
 import '../../../styles/settings.css';
 import '../../../styles/overlay.css';
+import '../../../styles/ai/privacy.css';
 import '../../../styles/theme-light.css';
 import {loadWailsRuntime, createRuntimeAdapter, createBackendProxy} from '../../../core/wails-runtime.ts';
 import {createAppEventBridge, setAppEventBridge} from '../../../core/app-events.ts';
@@ -399,7 +400,7 @@ async function boot() {
                 if (pane === 'orchestration') mountOrchestration();
                 else if (pane === 'preferences') void aiPreferencesHost.open();
                 else if (pane === 'ai' || pane === 'persona' || pane === 'context' || pane === 'models' || pane === 'permissions'
-                    || pane === 'ai-runtime' || pane === 'ai-notify' || pane === 'permissions-classifier' || pane === 'permissions-advanced') {
+                    || pane === 'ai-runtime' || pane === 'ai-notify' || pane === 'permissions-classifier' || pane === 'permissions-advanced' || pane === 'privacy') {
                     void aiPagesHost.open(pane);
                 } else if (pane === 'gen-models') {
                     flash('生图/视频配置已迁至外部工具页，正在请求在来源编辑窗口打开。');

@@ -51,6 +51,9 @@ const BASELINE = new Map([
         '✅只读：只 .get(thinkKey) 恢复折叠态，写入在宿主'],
     ['ai/chat/ai-transcript-blocks.ts|AITranscriptBlocksDeps|thinkFoldState',
         '✅只读：过程折叠里的思考体只 .get(thinkKey) 恢复折叠态，写入在宿主 toggleThink'],
+    // 隐私脱敏纯计算登记表（按调用传入/会话作用域缓存，非状态所有权；无 Deps 持有者状态簇）。
+    ['core/ai-settings/privacy-redact.ts|RedactOptions|tokenMap', '跨轮同值同掩码编号的纯映射缓存'],
+    ['core/ai-settings/privacy-redact.ts|RedactOptions|maskedToRaw', '单次脱敏作用域内的掩码碰撞登记表'],
     // ai-agent-view 的 subAgentTranscripts 走 extras（不是 AIAgentViewDeps 字段），故不登记
     // ---- 收编：三条 ⚠ 全部落地，只留下面这些说明作为决策记录 ----
     // · askDrafts：表搬进 ai/chat/ai-ask-cards.ts 自持，宿主经 draftAnswersOf / dropDraft 读写。

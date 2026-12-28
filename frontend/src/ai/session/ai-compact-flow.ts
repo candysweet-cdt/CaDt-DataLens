@@ -36,6 +36,7 @@ export type CompactUiEvent =
     | {type: 'composer-takeover-dirty'};
 import {compactPreparationAborts, isCompactPreparationCurrent, isSessionReloading, nextCompactPreparationSeq} from './ai-session-inflight.ts';
 import {nextCompactId} from '../core/ai-seq.ts';
+import {sendChatWithPrivacy} from '../security/ai-privacy-gateway.ts';
 
 // 准备闸的按会话读法在宿主有 15 处调用点（忙判定、会话列表登记、发送门禁），所以除了
 // 整体 getter 还给一个按会话的判定——语义与登记时的 `compactStartingSessionId === id` 一致。
@@ -499,7 +500,7 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
                     accountId: (summaryAccount && summaryAccount.id) || '',
                     provider: (summaryAccount && summaryAccount.provider) || '',
                 });
-                try {Promise.resolve(deps.backend.AISendChat(attemptId,requestConfig,messages,[],deps.getConfig().retryMax)).catch(failure);}
+                try {Promise.resolve(sendChatWithPrivacy(deps.backend,attemptId,requestConfig,messages,[],deps.getConfig().retryMax,{session,source:'compact'})).catch(failure);}
                 catch(e){failure(e);}
             };
             job.resend=send;

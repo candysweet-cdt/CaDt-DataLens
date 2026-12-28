@@ -13,6 +13,7 @@ import {AI_PERSONA_NAME_DEFAULTS} from '../core/ai-persona.ts';
 import {AI_USER_FOLD_PX, attachUserFold, isLongUserMessage} from './ai-user-fold.ts';
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
 import {quoteCardExcerpt, quoteFullDoc, quoteTipText, splitQuotePrefix} from './ai-quote.ts';
+import {buildPrivacyNoteElement} from './ai-privacy-note.ts';
 import {normalizeMessageAttachments} from './ai-inline-edit.ts';
 import {
     resolveSourceLink, sourceLinkChevron, createSourceButton, wireSourceLink, type AISourceLinkDeps,
@@ -331,6 +332,10 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
             // 来源标签在气泡**上方**：必须先挂（appendChild 顺序即视觉顺序），挂完再挂气泡。
             renderCrossSessionLabel(wrap, message);
             wrap.appendChild(bubble);
+            if (message.privacyInfo) {
+                const privacyNote = buildPrivacyNoteElement(message.privacyInfo as any, String(message.content || ''));
+                if (privacyNote) wrap.appendChild(privacyNote);
+            }
             // 时间和操作仿 dsh：平时隐藏，hover 用户消息时显示在胶囊下方。
             // 时间由 appendActions 统一画进 .ai-msg-actions（.ai-msg-time），这里不再单独放 meta。
             const foot = document.createElement('div');

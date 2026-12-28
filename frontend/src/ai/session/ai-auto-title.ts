@@ -15,6 +15,8 @@ import {generatedTitle} from '../panel/pure-imports.ts';
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import {trackAuxRequest} from '../usage/ai-aux-usage.ts';
+import {applyOutboundPrivacy} from '../security/ai-privacy-gateway.ts';
+import {readPrivacyOwner} from '../../core/ai-settings/privacy-policy.ts';
 
 /** 自动标题最多尝试 2 次：失败后下一轮还能补，但不会每轮白跑请求。 */
 export const AI_TITLE_MAX_ATTEMPTS = 2;
@@ -411,7 +413,8 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
                 accountId: (requestAccount && requestAccount.id) || '',
                 provider: (requestAccount && requestAccount.provider) || '',
             });
-            Promise.resolve(deps.sendChat!(requestId, titleConfig, requestMessages)).catch((e: any) => {
+            const titleSendMessages = applyOutboundPrivacy(requestMessages, {session, source: 'title'}, readPrivacyOwner(titleConfig)).messages;
+            Promise.resolve(deps.sendChat!(requestId, titleConfig, titleSendMessages)).catch((e: any) => {
                 if (jobs.get(session.id) === job) {
                     jobs.delete(session.id);
                     fail(job, '请求异常：' + ((e && e.message) || e));

@@ -18,6 +18,8 @@ import {commandText} from './ai-command-rules.ts';
 import {parseClassifierVerdict} from './ai-classifier-verdict.ts';
 import {normalizeLocalClassifierStrictness} from './ai-permissions.ts';
 import {trackAuxRequest} from '../usage/ai-aux-usage.ts';
+import {applyOutboundPrivacy} from './ai-privacy-gateway.ts';
+import {readPrivacyOwner} from '../../core/ai-settings/privacy-policy.ts';
 
 export type AIAutoClassifierDeps = {
     /** 发一轮聊天（真实现是 backend.AISendChat）：返回 Promise 或原样结果都可。
@@ -137,7 +139,7 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
                 provider: job.provider || '',
             });
             try {
-                Promise.resolve(deps.sendChat!(job.id, job.cfg, job.messages)).catch(() => {
+                Promise.resolve(deps.sendChat!(job.id, job.cfg, applyOutboundPrivacy(job.messages, {session: job.session, source: 'classifier'}, readPrivacyOwner(job.cfg)).messages)).catch(() => {
                     settle(job, {allow: false, reason: '分类器请求失败'});
                 });
             } catch (e) {
@@ -232,7 +234,7 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
             {role: 'user', content: JSON.stringify(userPayload)},
         ];
         const job: any = {
-            id, key, sessionId, cfg, messages,
+            id, key, sessionId, session, cfg, messages,
             modelAccount: modelRef.account.name || '',
             accountId: modelRef.account.id || '',
             provider: modelRef.account.provider || '',

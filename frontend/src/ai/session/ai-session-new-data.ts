@@ -13,6 +13,7 @@ import {effectiveModelsOf} from '../config/ai-account-groups.ts';
 import {normalizeDefaultScope} from '../security/ai-permissions.ts';
 import {normalizeSessionGroup, normalizeSessionTags} from './ai-session-store.ts';
 import {normalizeChatVisualMode} from './ai-session-visual-mode.ts';
+import {normalizeSessionPrivacyMode} from '../../core/ai-settings/privacy-policy.ts';
 
 export type AISessionNewDataDeps = {
     /** 当前配置（活引用，读，不写）。 */
@@ -128,6 +129,8 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
             group: normalizeSessionGroup(groupOverride),
             // 自定义标签默认空（恒为干净的 string[]；显式传 sessionOpts.tags 时按 D3 口径归一）
             tags: normalizeSessionTags(sessionOpts && sessionOpts.tags),
+            privacyMode: normalizeSessionPrivacyMode(sessionOpts && sessionOpts.privacyMode),
+            privacyLevel: 'l2',
             planMode: false,
             // 新会话的桌面控制默认值（设置 → AI → 权限 → 新会话）：默认关；只有用户在设置里开启且桌面服务器已安装时才置真。
             // AI 仍要 windows_control_mode 才动手。无工作区会话是只读会话：桌面控制一律从关开始（用户仍可自己点亮「桌面」）。

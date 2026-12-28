@@ -50,6 +50,8 @@ function normalizeGenSnapshot(raw: any) {
     };
 }
 import {safeToolArguments} from '../tools/ai-tool-args.ts';
+import {normalizeMessagePrivacyInfo, type MessagePrivacyInfo} from '../../core/ai-settings/privacy-redact.ts';
+export type {MessagePrivacyInfo} from '../../core/ai-settings/privacy-redact.ts';
 
 // ===== 审批与询问归一化（inferApprovalActor / normalizeApproval / normalizeAsk / parseAskQuestions） =====
 function inferApprovalActor(raw: any, state: any) {
@@ -301,7 +303,8 @@ export type SessionTranscriptMessage = {
     notice?: true;
     silent?: boolean;
     dedupeKey?: string;
-    crossSession?: {fromSessionId: string; fromSessionTitle: string};
+    crossSession?: {fromSessionId: string; fromSessionTitle: string; privacyOrigin?: boolean};
+    privacyInfo?: MessagePrivacyInfo;
     modelNote?: {from: string; to: string; account: string; effort: string};
     slimNote?: {percent: number; keptToolResults: number};
     app?: ReturnType<typeof normalizeAppMessage>;
@@ -374,7 +377,12 @@ export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null 
             message.crossSession = {
                 fromSessionId: aiTextOf(raw.crossSession.fromSessionId),
                 fromSessionTitle: aiTextOf(raw.crossSession.fromSessionTitle),
+                ...(raw.crossSession.privacyOrigin === true ? {privacyOrigin: true} : {}),
             };
+        }
+        const privacyInfo = normalizeMessagePrivacyInfo(raw.privacyInfo);
+        if (privacyInfo) {
+            message.privacyInfo = privacyInfo;
         }
         // 历史会话没有 silent 字段：按内容识别机械提醒注入块并回填，旧数据同样隐藏
         message.silent = raw.silent === true || isSilentInjection(message.content);

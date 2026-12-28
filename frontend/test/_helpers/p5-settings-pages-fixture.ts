@@ -205,6 +205,7 @@ function modalEditorFixture(): string {
         + '<input id="ai-opt-proxy-url" class="mcfg-input">'
         + '<textarea id="ai-opt-headers" class="mcfg-input mcfg-textarea"></textarea>'
         + '<textarea id="ai-opt-extrabody" class="mcfg-input mcfg-textarea"></textarea>'
+        + '<div id="ai-opt-sysinject-host"></div>'
         + '</div></div>'
         + '<div id="me-models-view">'
         + '<span id="ai-opt-model-count">1</span>'

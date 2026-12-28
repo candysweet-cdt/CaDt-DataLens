@@ -27,7 +27,7 @@ type ModelRef = {account: any; entry: any};
  * 跨会话来源标记：这条用户消息不是本会话里手输的，而是 ai_new_session 从另一个会话发过来的。
  * 随消息落 JSONL（重开应用仍能还原标签），但不进 buildApiMessages（模型看不到）。
  */
-export type AICrossSessionSource = {fromSessionId: string; fromSessionTitle: string};
+export type AICrossSessionSource = {fromSessionId: string; fromSessionTitle: string; privacyOrigin?: boolean};
 
 /** 严格度：数值越大越严（与 ai-subagents 的 SCOPE_STRICTNESS 同口径）。
  *  导出供「编排执行会话」复用——两张表必须同源，各自抄一份迟早漂移。 */
@@ -103,7 +103,11 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
         const fromId = String((baseSession && baseSession.id) || '');
         if (!fromId) return null;
         if (target && String(target.id || '') === fromId) return null;
-        return {fromSessionId: fromId, fromSessionTitle: String((baseSession && baseSession.title) || '')};
+        return {
+            fromSessionId: fromId,
+            fromSessionTitle: String((baseSession && baseSession.title) || ''),
+            ...(baseSession && baseSession.privacyMode === 'on' ? {privacyOrigin: true} : {}),
+        };
     }
 
     async function createSessionCommand(opts?: any): Promise<{

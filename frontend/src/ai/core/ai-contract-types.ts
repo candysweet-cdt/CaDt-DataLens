@@ -93,6 +93,8 @@ export interface AIAppProfile {
     catalogPlatform?: string;
     /** 请求体覆盖：用户手填的 JSON 对象，每轮合并进请求体（缺省 {} = 不覆盖） */
     extraBody?: Record<string, unknown>;
+    /** 系统提示词注入：非空时每轮拼在系统提示词最前面（Go 侧 aiApplySystemInject；缺省 '' = 不注入） */
+    systemPromptInject?: string;
     models: AIAppModelEntry[];
     /** 该账号上次选中的模型条目 id（切换账号时回到它；空串 = 用首个条目） */
     lastModelId: string;
@@ -102,6 +104,8 @@ export interface AIAppProfile {
     groupId?: string;
     /** 成员备注（建组/组内添加时的用途说明，账号卡上显示） */
     note?: string;
+    /** 账号级隐私底线：开启后即使会话设 off 也保持出站脱敏；关闭时不写该键 */
+    privacy?: import('../../core/ai-settings/privacy-policy.ts').AccountPrivacyConfig;
     pluginAI?: boolean;
     model?: string;
     maxTokens?: number;
@@ -201,6 +205,13 @@ export interface AIAppConfig {
     suggestNext: boolean;
     suggestStyle: boolean;
     suggestAdaptive: boolean;
+    suggestBehavior: boolean;
+    suggestBehaviorUse: boolean;
+    /** 隐私识别逐类别开关（只存与默认不同的覆盖项） */
+    privacyKinds?: Partial<Record<import('../../core/ai-settings/privacy-policy.ts').PrivacyKind, boolean>>;
+    privacyCustomWords?: string[];
+    privacyStyle?: import('../../core/ai-settings/privacy-policy.ts').PrivacyStyle;
+    privacyMediaMode?: import('../../core/ai-settings/privacy-policy.ts').PrivacyMediaMode;
     /** 辅助任务模型（统一模型）：'账号id|模型id'；空串 = 跟随当前会话模型 */
     helperModel: string;
     /** 辅助任务模型是否逐个配置（关 = 全部辅助任务用 helperModel） */

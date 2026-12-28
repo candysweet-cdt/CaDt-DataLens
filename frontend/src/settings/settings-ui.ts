@@ -40,6 +40,7 @@ import {createSettingsPaneCapture} from './panes/settings-pane-capture.ts';
 // 只 import 模块级函数（不碰工厂），不构成循环依赖——该模块不 import settings-ui。
 import {requestPluginCenterSegment} from './panes/settings-pane-plugins.ts';
 import {afterSettingsOwnerOpen} from './runtime/settings-owner-destination.ts';
+import {mountAIPrivacySettingsInDocument} from './runtime/ai-privacy-settings-pane.ts';
 
 // ===== 契约类型（与 main.js 组合根的实际接线一一对应；探针见 docs/finished-plans/frontend-typescript.md）=====
 
@@ -317,6 +318,7 @@ const SETTINGS_NAV_GROUPS = [
 // 插到 after 指的那个静态导航项之后。pane 字面量必须留在这个区段里（settings-pane-mount-wiring 对账）。
 const SETTINGS_NAV_TOP = [
     {pane: 'capture', label: '截图', icon: 'crop', after: 'integration'},
+    {pane: 'privacy', label: '隐私', icon: 'shield', after: 'context'},
 ];
 
 export function ensureSettingsNavGroups() {
@@ -363,6 +365,9 @@ export function ensureSettingsNavGroups() {
     // 完成通知的真实投递矩阵（core/ai-notify-policy）：后台且开系统通知才弹系统卡片，不写消息中心也不闪任务栏。
     const finishTip = document.getElementById('ai-opt-notify-finish')?.closest('.set-row')?.querySelector('.info-tip') as HTMLElement | null;
     if (finishTip) finishTip.dataset.tip = '只在软件处于后台（窗口未聚焦 / 最小化）且开启「Windows 系统通知」时弹 Windows 系统卡片，点卡片可跳回该会话；不写消息中心，不弹右下角也不闪任务栏（会话列表有「已完成未查看」角标）。人在软件里时不打扰。';
+    // 响应空闲超时说明按当前计时语义运行时覆写，避免改静态 HTML 里的原生 <button> 属性产生新增 raw-control 债务。
+    const idleTip = document.getElementById('ai-opt-idle-timeout')?.closest('.set-row')?.querySelector('.info-tip') as HTMLElement | null;
+    if (idleTip) idleTip.dataset.tip = '正文、思考或工具调用有进展时重新计时，空行和心跳不计。流式输出停滞后，主会话按剩余重试次数自动恢复。等待响应头也受此时限约束，长上下文可适当调大。工具执行和等待用户回答期间会延长计时。';
 }
 
 /** @param {SettingsUiDeps} deps */
@@ -779,6 +784,9 @@ function selectSettingsPane(pane: string) {
     else if (pane === 'envvars') deps.panes.envVars();
     else if (pane === 'app-pages' && typeof deps.panes.appPages === 'function') deps.panes.appPages();
     else if (pane === 'storage') deps.panes.storage();
+    else if (pane === 'privacy') {
+        void mountAIPrivacySettingsInDocument({backend: deps.backend, flash: (m, e) => deps.notify.flash(m, e)});
+    }
     else if (pane === 'developer') {
         // 开发者页只剩日志与调试控制台；补丁库已迁为内容区标签页（应用页面 → 补丁库）
         // 外部工具同理已迁（应用页面 → 外部工具），AI 子页不再有它

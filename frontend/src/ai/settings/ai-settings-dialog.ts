@@ -6,6 +6,7 @@
 // settingsStatusTimer 为本域私有 let 随域迁入；skillsCache/permissionAudit 经访问器触达。
 
 import {showStyleProfile} from '../../core/ai-settings/style-profile-dialog.ts';
+import {clearSuggestionBehavior} from '../../core/ai-settings/suggestion-behavior.ts';
 import {clearSuggestionStyle} from '../../core/ai-settings/suggestion-style.ts';
 import {createAIAgentSettings} from '../agent/ai-agent-settings.ts';
 import {createAIModelSettings} from './ai-model-settings.ts';
@@ -16,6 +17,8 @@ import {createAIPreferenceSettings} from '../../core/ai-settings/preference-pane
 import {inheritHelperTaskModels, normalizeHelperTaskModels} from '../../core/ai-settings/helper-models.ts';
 import {ensureHelperModelControls} from '../../core/ai-settings/helper-model-controls.ts';
 import {ensureSuggestStyleControls} from '../../core/ai-settings/suggest-style-controls.ts';
+import {ensureAccountPrivacyRowControls} from '../../core/ai-settings/account-editor-view.ts';
+import {normalizeAccountPrivacy, normalizePrivacyLevel} from '../../core/ai-settings/privacy-policy.ts';
 import {relativeTime} from '../../core/humanize.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {isComposingKey} from '../../core/keymap.ts';
@@ -323,6 +326,15 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     ensureSuggestStyleControls();
     if (!opt.suggestStyle) opt.suggestStyle = document.getElementById('ai-opt-suggest-style');
     if (!opt.suggestAdaptive) opt.suggestAdaptive = document.getElementById('ai-opt-suggest-adaptive');
+    if (!opt.suggestBehavior) opt.suggestBehavior = document.getElementById('ai-opt-suggest-behavior');
+    if (!opt.suggestBehaviorUse) opt.suggestBehaviorUse = document.getElementById('ai-opt-suggest-behavior-use');
+    const accountPrivacyRow = ensureAccountPrivacyRowControls(() => {
+        if (typeof (ctx.backend as any)?.OpenSettingsWindow === 'function') {
+            void Promise.resolve((ctx.backend as any).OpenSettingsWindow('privacy', '')).catch((err: unknown) => { console.warn('打开隐私设置失败', err); });
+        }
+    });
+    const privacySwitchEl: HTMLInputElement | null = accountPrivacyRow ? accountPrivacyRow.switchControl : null;
+    const privacySelectEl: HTMLSelectElement | null = accountPrivacyRow ? accountPrivacyRow.levelControl : null;
     const settings = ctx.settings;
     // 主开关决定是否渲染围栏。三个子开关独立决定是否允许主回答提供交互。
     const dynamicControls = [
@@ -358,12 +370,16 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             value: normalizeChatVisualMode(settings.aiChatVisualMode), attrs: {'aria-label': '新聊天默认配图'}});
         const row = document.createElement('div'), label = document.createElement('div');
         const heading = document.createElement('div'), help = document.createElement('div');
+        const control = document.createElement('div');
         row.className = 'set-row';
         label.className = 'set-main';
         heading.className = 'set-title'; heading.textContent = '新聊天默认配图';
         help.className = 'set-desc'; help.textContent = '新聊天里 AI 多主动配图；禁用后不画图，回答里的图按代码显示';
         label.append(heading, help);
-        row.append(label, chatVisualSelect.element);
+        // 必须包 .set-control：.opt-select 自带 flex:1，直接塞进 .set-row 会跟标签抢满整行宽度
+        control.className = 'set-control';
+        control.append(chatVisualSelect.element);
+        row.append(label, control);
         afterRow.after(row);
         opt.chatVisualMode = chatVisualSelect.control;
     }
@@ -689,7 +705,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
 
     function settingsFormDisabled(disabled: any) {
         editorFormDisabled = !!disabled;
-        for (const node of [opt.name, opt.provider, opt.baseURL, opt.fullUrl, opt.apiKey, opt.model, opt.temp, opt.maxTokens, opt.rpm, opt.reasoningMode, opt.reasoning, opt.reasoningCustom, opt.thinking, opt.budget, opt.contextWindow, opt.proxy, opt.proxyURL, opt.headers, opt.extraBody, opt.test, opt.models, opt.entryAdd]) {
+        for (const node of [opt.name, opt.provider, opt.baseURL, opt.fullUrl, privacySwitchEl, privacySelectEl, opt.apiKey, opt.model, opt.temp, opt.maxTokens, opt.rpm, opt.reasoningMode, opt.reasoning, opt.reasoningCustom, opt.thinking, opt.budget, opt.contextWindow, opt.proxy, opt.proxyURL, opt.headers, opt.extraBody, opt.systemPromptInject, opt.test, opt.models, opt.entryAdd]) {
             if (node) node.disabled = !!disabled;
         }
         editorEffortCtl?.setDisabled(editorFormDisabled);
@@ -1018,6 +1034,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 if (proxy && proxy !== 'system' && proxy !== 'direct') count += 1;
                 if (profile.extraHeaders && Object.keys(profile.extraHeaders).length) count += 1;
                 if (profile.extraBody && Object.keys(profile.extraBody).length) count += 1;
+                if (typeof profile.systemPromptInject === 'string' && profile.systemPromptInject.trim()) count += 1;
             }
             badge.textContent = count > 0 ? count + ' 项已配' : '';
             toggleEditorNode(badge, count > 0);
@@ -1043,7 +1060,10 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             if (opt.name) opt.name.value = '';
             if (opt.baseURL) opt.baseURL.value = '';
             if (opt.fullUrl) opt.fullUrl.checked = false;
+            if (privacySwitchEl) privacySwitchEl.checked = false;
+            if (privacySelectEl) { privacySelectEl.value = 'l2'; refreshSelect(privacySelectEl); }
             if (opt.extraBody) opt.extraBody.value = '';
+            if (opt.systemPromptInject) opt.systemPromptInject.value = '';
             if (opt.apiKey) opt.apiKey.value = '';
             if (opt.model) opt.model.value = '';
             if (opt.temp) opt.temp.value = '0.7';
@@ -1077,10 +1097,16 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 : '填写兼容 OpenAI Chat Completions 的服务端点地址，不要以斜杠结尾';
         }
         if (opt.fullUrl) opt.fullUrl.checked = profile.fullUrl === true;
+        const acctPrivacy = normalizeAccountPrivacy(profile.privacy);
+        if (privacySwitchEl) privacySwitchEl.checked = acctPrivacy.enabled;
+        if (privacySelectEl) { privacySelectEl.value = acctPrivacy.level; refreshSelect(privacySelectEl); }
         if (opt.extraBody) {
             const bodyText = Object.keys(profile.extraBody || {}).length
                 ? JSON.stringify(profile.extraBody, null, 2) : '';
             if (document.activeElement !== opt.extraBody) opt.extraBody.value = bodyText;
+        }
+        if (opt.systemPromptInject && document.activeElement !== opt.systemPromptInject) {
+            opt.systemPromptInject.value = typeof profile.systemPromptInject === 'string' ? profile.systemPromptInject : '';
         }
         if (opt.apiKey) opt.apiKey.value = profile.apiKey;
         if (opt.model) opt.model.value = entry.model;
@@ -1254,6 +1280,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.suggestNext) opt.suggestNext.checked = getConfig().suggestNext !== false;
         if (opt.suggestStyle) opt.suggestStyle.checked = getConfig().suggestStyle === true;
         if (opt.suggestAdaptive) opt.suggestAdaptive.checked = getConfig().suggestAdaptive === true;
+        if (opt.suggestBehavior) opt.suggestBehavior.checked = getConfig().suggestBehavior === true;
+        if (opt.suggestBehaviorUse) opt.suggestBehaviorUse.checked = getConfig().suggestBehaviorUse === true;
         reviewOptions.refresh();
         if (opt.defaultScope) opt.defaultScope.value = normalizeDefaultScope(getConfig().defaultScope);
         // 新会话默认桌面控制：未安装（MCP 快照里没有 windows 工具）时该项不可选
@@ -1446,6 +1474,21 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             saveAIConfig();
             setSettingsStatus(profile.fullUrl ? '完整 URL 已开启（下一轮生效）' : '完整 URL 已关闭（下一轮生效）', 'ok');
         });
+        if (privacySwitchEl) privacySwitchEl.addEventListener('change', () => {
+            const profile = activeProfile();
+            if (!profile) return;
+            if (privacySwitchEl.checked) profile.privacy = {enabled: true, level: normalizePrivacyLevel(privacySelectEl?.value)};
+            else delete profile.privacy;
+            saveAIConfig();
+            setSettingsStatus(profile.privacy ? '隐私模式已开启（发往该模型的内容自动脱敏，界面保留原文）' : '隐私模式已关闭', 'ok');
+        });
+        if (privacySelectEl) privacySelectEl.addEventListener('change', () => {
+            const profile = activeProfile();
+            if (!profile || !profile.privacy?.enabled) return;
+            profile.privacy = {enabled: true, level: normalizePrivacyLevel(privacySelectEl.value)};
+            saveAIConfig();
+            setSettingsStatus('隐私保护等级已更新（下一轮生效）', 'ok');
+        });
         // 请求体覆盖：JSON 对象，每轮合并进请求体；失焦解析并回填（格式化）
         if (opt.extraBody) opt.extraBody.addEventListener('change', () => {
             const profile = activeProfile();
@@ -1481,6 +1524,20 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             saveAIConfig();
             setSettingsStatus('请求体覆盖已保存（' + keys.length + ' 个键）', 'ok');
             if (document.activeElement !== opt.extraBody) opt.extraBody.value = JSON.stringify(parsed, null, 2);
+        });
+        // 系统提示词注入：非空时每轮拼在系统提示词最前面（下一轮生效）
+        if (opt.systemPromptInject) opt.systemPromptInject.addEventListener('change', () => {
+            const profile = activeProfile();
+            if (!profile) return;
+            const text = String(opt.systemPromptInject.value || '').trim();
+            if (text.length > 16384) {
+                setSettingsStatus('系统提示词注入过长（上限 16KB）', 'error');
+                return;
+            }
+            profile.systemPromptInject = text;
+            saveAIConfig();
+            setSettingsStatus(text ? '系统提示词注入已保存（下一轮生效）' : '系统提示词注入已清空', 'ok');
+            refreshTempAvailability(profile, modelMod.editorEntryOf(profile));
         });
         // 模型 ID 输入：写当前编辑条目；激活条目同步旧字段镜像（saveAIConfig 内统一处理）
         if (opt.model) opt.model.addEventListener('input', () => {
@@ -1796,11 +1853,15 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             setSettingsStatus('预测下一句：' + (opt.suggestNext.checked ? '已开启' : '已关闭'), 'ok');
         });
         document.getElementById('ai-opt-view-style')?.addEventListener('click', showStyleProfile);
+        document.getElementById('ai-opt-clear-behavior')?.addEventListener('click', async () => {
+            const ok = await clearSuggestionBehavior();
+            setSettingsStatus(ok ? '已清除本机行为统计' : '行为统计清除失败', ok ? 'ok' : 'error');
+        });
         document.getElementById('ai-opt-clear-style')?.addEventListener('click', async () => {
             const ok = await clearSuggestionStyle();
             setSettingsStatus(ok ? '已清除本机所有会话的表达习惯' : '表达习惯清除失败', ok ? 'ok' : 'error');
         });
-        for (const key of ['suggestStyle', 'suggestAdaptive'] as const) {
+        for (const key of ['suggestStyle', 'suggestAdaptive', 'suggestBehavior', 'suggestBehaviorUse'] as const) {
             opt[key]?.addEventListener('change', () => {
                 getConfig()[key] = !!opt[key].checked;
                 saveAIConfig();

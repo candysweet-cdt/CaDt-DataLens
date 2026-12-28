@@ -105,3 +105,60 @@ export async function verifyStandalonePlatformField(check: Check) {
     document.getElementById('ai-model-editor-cancel')!.click();
     await tick(10);
 }
+
+// 账号「系统提示词注入」文本框：打开回填、输入随保存落盘、清空保存即清掉。
+export async function verifyStandaloneSystemInjectField(check: Check) {
+    installModalStack(window);
+    let disk = JSON.stringify({
+        profiles: [
+            {id: 'acct1', name: '旧账号', provider: 'openai', baseURL: 'https://x.test/v1', apiKey: '',
+                models: [{id: 'm1', model: 'model-a'}], lastModelId: 'm1', systemPromptInject: '原有注入'},
+        ],
+        profileGroups: [],
+    });
+    const backend = {
+        AIConfigRead: async () => disk,
+        AIConfigWrite: async () => { throw new Error('should use CAS'); },
+        AIConfigWriteIfUnchanged: async (base: string, data: string) => {
+            if (disk !== String(base == null ? '' : base)) return {written: false, current: disk};
+            disk = String(data || '');
+            return {written: true, current: ''};
+        },
+        AIConfigBackupSealed: async () => 'bak',
+    };
+    const store = createAIPageConfigStore({
+        backend,
+        store: memoryStore(),
+        flash: () => {},
+        id: (() => { let n = 0; return (prefix: string) => prefix + String(++n); })(),
+    });
+    check(await store.load(), '配置读取成功');
+    const editor = createAIAccountEditor({store, flash: () => {}, catalogPlatforms: () => ['alpha']});
+    const openAccountTab = () => {
+        const btn = document.querySelector('#ai-model-view-seg-host [data-value="account"]') as HTMLElement | null;
+        btn?.click();
+    };
+    const INJECT = "You are Claude Code, Anthropic's official CLI for Claude.";
+
+    await editor.open('acct1');
+    openAccountTab();
+    const field = document.getElementById('ai-opt-sysinject') as HTMLTextAreaElement | null;
+    check(!!field, '系统提示词注入输入框存在');
+    check(field!.value === '原有注入', '打开账号回填已保存的注入文本，实际 ' + field!.value);
+    field!.value = INJECT;
+    field!.dispatchEvent(new Event('input', {bubbles: true}));
+    document.getElementById('ai-model-editor-save')!.click();
+    await tick(40);
+    const saved = JSON.parse(disk).profiles.find((p: any) => p.id === 'acct1');
+    check(saved && saved.systemPromptInject === INJECT, '注入文本随保存落盘，实际 ' + JSON.stringify(saved && saved.systemPromptInject));
+
+    await editor.open('acct1');
+    openAccountTab();
+    const field2 = document.getElementById('ai-opt-sysinject') as HTMLTextAreaElement;
+    check(field2.value === INJECT, '重新打开回填刚保存的值，实际 ' + field2.value);
+    field2.value = '';
+    field2.dispatchEvent(new Event('input', {bubbles: true}));
+    document.getElementById('ai-model-editor-save')!.click();
+    await tick(40);
+    check(JSON.parse(disk).profiles.find((p: any) => p.id === 'acct1').systemPromptInject === '', '清空保存后注入被清掉');
+}

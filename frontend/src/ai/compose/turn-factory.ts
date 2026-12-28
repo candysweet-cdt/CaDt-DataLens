@@ -27,6 +27,9 @@ import {compactRunOf} from '../session/ai-compact-run.ts';
 import {sessionList} from '../session/ai-session-list-state.ts';
 import {sessionsPending} from '../panel/pure-imports.ts';
 import {stickBottomOn} from '../chat/ai-scroll-runtime.ts';
+import {getComposerSwitchChecked, setComposerSwitchChecked, computeRawValuesForText} from '../chat/ai-privacy-queue.ts';
+import {createAIPrivacyBanner} from '../chat/ai-privacy-banner.ts';
+import {normalizeAccountPrivacy} from '../../core/ai-settings/privacy-policy.ts';
 import {canSendMessage} from '../session/ai-session-scope.ts';
 import type {createAITurnRuntime} from '../turn/ai-turn-runtime.ts';
 import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from '../chat/ai-layout-motion.ts';
@@ -587,7 +590,21 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         }
     }
 
+    const privacyBanner = createAIPrivacyBanner({
+        getInputEl: () => el.input,
+        getAttachments: () => getAttachments(),
+        getCurrentSession: () => currentSession(),
+        getAccountPrivacy: (session) => normalizeAccountPrivacy((profileOf(session) as any)?.privacy),
+        persistSession: () => persistSessions(),
+        renderMessages: () => ports.ui.renderMessages(),
+        openPrivacySettings: () => {
+            const b = ports.backend as any;
+            if (typeof b?.OpenSettingsWindow === 'function') void Promise.resolve(b.OpenSettingsWindow('privacy', '')).catch((err: unknown) => { console.warn('打开隐私设置失败', err); });
+        },
+    });
+
     function updateSendState(): void {
+        privacyBanner.scheduleRefresh();
         if (!el.send) return;
         if (sessionsPending()) {
             // 会话列表还没读回来：此时发送会落到占位会话上，读盘一完成就被替换掉（消息丢失）。
@@ -865,6 +882,8 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         const sessionId = session && session.id;
         const fromComposer = !target && !!(extra && extra.composerSubmit);
         const attachedSnapshot = fromComposer ? attached.slice() : [];
+        const switchSessionId = sessionId ? String(sessionId) : ''; // 单次放行：提交受理即复位 Switch 开；预检失败恢复关
+        const rawPassRequested = !target && !!switchSessionId && !getComposerSwitchChecked(switchSessionId), rawValuesList = rawPassRequested ? Array.from(computeRawValuesForText(value, attached)) : undefined;
         const inputSnapshot = el.input && !target ? String(el.input.value || '') : '';
         const attachmentSeq = target ? 0 : ports.editState.attachSeq();
         // 「输入区还停在提交那一刻」的判定：会话没切、正文没被改、附件序号没动。
@@ -877,11 +896,13 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         const submission = Symbol();
         pendingSubmits.set(sessionId, submission);
         const ownsSubmission = () => pendingSubmits.get(sessionId) === submission;
+        if (rawPassRequested) setComposerSwitchChecked(switchSessionId, true);
         let result: any;
         try {
             result = await startSessionTurn(session, value, {
                 truncateAt,
                 allowPendingEdit: !target,
+                privacyRawValues: (extra as any)?.privacyRawValues ?? rawValuesList,
                 app: extra && extra.app,
                 // 跨会话来源（ai_new_session 从别的会话发来的消息）：只做标记，不改发送语义
                 crossSession: extra && extra.crossSession,
@@ -907,12 +928,14 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             if (target) extra.onHostResult?.(result);
             if (!ownsSubmission()) return !!result.ok;
         } catch (e) {
+            if (rawPassRequested && rawValuesList?.length) setComposerSwitchChecked(switchSessionId, false);
             if (fromComposer && ownsSubmission()) restoreComposerAfterFailure(sessionId, inputSnapshot, attachedSnapshot);
             throw e;
         } finally {
             if (ownsSubmission()) pendingSubmits.delete(sessionId);
         }
         if (!result.ok) {
+            if (rawPassRequested && rawValuesList?.length) setComposerSwitchChecked(switchSessionId, false);
             // 早清发生在任何落盘之前，所以失败路径把内容原样还回去。
             if (fromComposer) restoreComposerAfterFailure(sessionId, inputSnapshot, attachedSnapshot);
             // 文案与副作用分开：文案统一走 turnStartFailureText（与排队冲刷同一份表），

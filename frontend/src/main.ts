@@ -58,6 +58,7 @@ import './shell/workspace/workspace-profile-dialog.css';
 import './shell/workspace/workspace-repo-ownership.css';
 import './explorer/workspace/workspace-member-tree.css';
 import './styles/ai/summary.css';   // AI 摘要面板（排在 settings.css 之后、theme-light.css 之前）
+import './styles/ai/privacy.css';   // AI 隐私模式提醒条 / 气泡脱敏提示 / 对照浮层
 import './styles/theme-light.css';  // 浅色主题覆盖（必须最后）
 import './reading.css';
 import DOMPurify from 'dompurify';

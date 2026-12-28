@@ -77,6 +77,19 @@ export function createAISettingsDomRefs() {
         });
         reasoningCustomHost.appendChild(element);
     }
+    // 系统提示词注入输入框：同样经工厂挂载（静态裸 textarea 会记入 UI 债）。
+    const systemInjectHost = document.getElementById('ai-opt-sysinject-host');
+    if (systemInjectHost && !document.getElementById('ai-opt-sysinject')) {
+        const {element} = createTextarea({
+            id: 'ai-opt-sysinject',
+            className: 'mcfg-input mcfg-textarea',
+            rows: 3,
+            placeholder: "例如：You are Claude Code, Anthropic's official CLI for Claude.",
+            spellcheck: false,
+            autocomplete: 'off',
+        });
+        systemInjectHost.appendChild(element);
+    }
     return {
         modelList: document.getElementById('ai-model-list'),
         modelCreate: document.getElementById('ai-model-create'),
@@ -96,6 +109,7 @@ export function createAISettingsDomRefs() {
         fullUrl: document.getElementById('ai-opt-fullurl'),
         fullUrlTip: document.getElementById('ai-opt-fullurl-tip'),
         extraBody: document.getElementById('ai-opt-extrabody'),
+        systemPromptInject: document.getElementById('ai-opt-sysinject'),
         apiKey: document.getElementById('ai-opt-apikey'),
         keyToggle: document.getElementById('ai-opt-key-toggle'),
         modelEntries: document.getElementById('ai-opt-entries'),
@@ -203,6 +217,8 @@ export function createAISettingsDomRefs() {
         suggestNext: document.getElementById('ai-opt-suggest-next'),
         suggestStyle: document.getElementById('ai-opt-suggest-style'),
         suggestAdaptive: document.getElementById('ai-opt-suggest-adaptive'),
+        suggestBehavior: document.getElementById('ai-opt-suggest-behavior'),
+        suggestBehaviorUse: document.getElementById('ai-opt-suggest-behavior-use'),
         defaultScope: document.getElementById('ai-opt-default-scope'),
         defaultDesktop: document.getElementById('ai-opt-default-desktop'),
         // 桌面控制未安装时的「去安装…」按钮容器：按钮由 createButton 工厂生成（UI 边界），

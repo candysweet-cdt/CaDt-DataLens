@@ -35,6 +35,7 @@ function modalEditorFixture(): string {
         + '<input id="ai-opt-proxy-url" class="mcfg-input">'
         + '<textarea id="ai-opt-headers" class="mcfg-input mcfg-textarea"></textarea>'
         + '<textarea id="ai-opt-extrabody" class="mcfg-input mcfg-textarea"></textarea>'
+        + '<div id="ai-opt-sysinject-host"></div>'
         + '</div></div>'
         + '<div id="me-models-view">'
         + '<span id="ai-opt-model-count">1</span>'
@@ -68,5 +69,11 @@ function modalEditorFixture(): string {
 test('独立设置窗账号编辑：模型平台下拉可见、只列表键 + 通用、默认通用、旧值保留提示、保存落盘', t => {
     inBrowser(t, MODULES, async ({verifyStandalonePlatformField}, check) => {
         await verifyStandalonePlatformField(check);
+    }, '', modalEditorFixture(), STRICT);
+});
+
+test('独立设置窗账号编辑：系统提示词注入回填、保存落盘、清空保存即清掉', t => {
+    inBrowser(t, MODULES, async ({verifyStandaloneSystemInjectField}, check) => {
+        await verifyStandaloneSystemInjectField(check);
     }, '', modalEditorFixture(), STRICT);
 });

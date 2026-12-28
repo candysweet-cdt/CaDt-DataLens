@@ -7,6 +7,7 @@ import {reasoningSnapshot} from '../core/ai-session-reasoning.ts';
 import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
 import {normalizeActivePlan} from '../core/ai-plan-file.ts';
 import {normalizeSessionTags} from './ai-session-tags.ts';
+import {normalizeSessionPrivacyMode, normalizePrivacyLevel} from '../../core/ai-settings/privacy-policy.ts';
 
 export {normalizeSessionTags} from './ai-session-tags.ts';
 
@@ -89,6 +90,9 @@ export function messageFingerprint(message: any) {
         Number(message.finishedAt) || 0,
         textOf(message.truncated),
         textOf(message.finishReason),
+        message.privacyInfo
+            ? message.privacyInfo.mode + ':' + message.privacyInfo.count + ':' + (message.privacyInfo.rotated ? 1 : 0)
+            : '',
     ].join('|');
 }
 
@@ -733,6 +737,11 @@ export function buildSessionMeta(session: any) {
         // 会话自定义标签（跨工作区多值标记）：同 group 只写 meta、不进 JSONL；归一后为空不落键以省体积
         ...(normalizeSessionTags(session && session.tags).length
             ? {tags: normalizeSessionTags(session && session.tags)} : {}),
+        ...(normalizeSessionPrivacyMode(session && session.privacyMode) !== 'inherit'
+            ? {privacyMode: normalizeSessionPrivacyMode(session.privacyMode)} : {}),
+        ...(normalizeSessionPrivacyMode(session && session.privacyMode) === 'on'
+            && normalizePrivacyLevel(session && session.privacyLevel, 'l2') !== 'l2'
+            ? {privacyLevel: normalizePrivacyLevel(session.privacyLevel, 'l2')} : {}),
         // 回合在飞标记：起轮置位、finishStream 清除。进程被外部强杀（重建脚本 / 任务管理器）
         // 时来不及走收尾，标记残留在 meta.json 里——下次读盘据此挂「回合中断」横幅，
         // 把「进程死了」与「用户自己停了」区分开（后者经 stopGeneration→finishStream，标记已清）。

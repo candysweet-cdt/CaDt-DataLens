@@ -4,6 +4,9 @@
 import {iconSvg} from '../../core/icons.ts';
 import {kvGetJson, kvRemove, kvSet} from '../../core/kv-store.ts';
 import {createButton} from '../../core/ui/public.ts';
+import {
+    sharedRawPassTable, getComposerSwitchChecked, setComposerSwitchChecked, computeRawValuesForText,
+} from './ai-privacy-queue.ts';
 import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {AI_MSG_QUEUE_KEY} from '../../core/storage-keys.ts';
 import {workSideAllowed} from '../session/side-work.ts';
@@ -411,6 +414,34 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
             }
         },
     });
+    // 单次放行纯内存侧表挂钩：队列 item 字面量与 persistSafeItem 快照均不携带放行字段。
+    // 入队时若 Switch 处于关则捕获本条敏感原值集合并立刻复位 Switch 为开。
+    const wrapEnqueue = (orig: (payload: any) => any) => (payload: any) => {
+        const item = orig(payload);
+        if (item && !getComposerSwitchChecked(item.sessionId)) {
+            sharedRawPassTable.set(item.id, computeRawValuesForText(String(item.text || ''), item.attachments));
+            setComposerSwitchChecked(item.sessionId, true);
+        }
+        return item;
+    };
+    model.enqueue = wrapEnqueue(model.enqueue.bind(model));
+    model.enqueueFront = wrapEnqueue(model.enqueueFront.bind(model));
+    const baseClearSteer = model.clearSteer.bind(model);
+    model.clearSteer = (sessionId: any) => {
+        const dropped = baseClearSteer(sessionId);
+        for (const item of dropped) sharedRawPassTable.delete(item?.id);
+        return dropped;
+    };
+    const baseClearSession = model.clearForSession.bind(model);
+    model.clearForSession = (sessionId: any) => {
+        for (const item of model.forSession(sessionId)) sharedRawPassTable.delete(item?.id);
+        baseClearSession(sessionId);
+    };
+    const baseClearAll = model.clearAll.bind(model);
+    model.clearAll = () => {
+        baseClearAll();
+        sharedRawPassTable.clear();
+    };
     const interjectPending = new Set();  // sessionId：该会话有一条「抢占」消息待优先发送
     // 停止后队列暂停：用户点停止后排队消息不再自动冲刷，等用户点【继续】才发
     // （对齐 ZCode：stop 保留队列 + autoDrain=false + pauseReason=stopped + 显式 resume）。
@@ -784,10 +815,18 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
             remove.dataset.tip = '移除这条排队消息';
             remove.addEventListener('click', () => {
                 if (!allowed()) return;
+                sharedRawPassTable.delete(item.id);
                 model.remove(item);
                 renderMessageQueue();
             });
             row.append(handle, badge, text, edit, interject, preempt, remove);
+            if (sharedRawPassTable.has(item.id)) {
+                const rawTag = document.createElement('span');
+                rawTag.className = 'ai-queue-raw-badge';
+                rawTag.textContent = '原文';
+                rawTag.dataset.tip = '本条入队时关闭了单次脱敏：发出后下一条自动恢复';
+                badge.after(rawTag);
+            }
             el.queue.appendChild(row);
         }
     }
@@ -1115,6 +1154,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         let text = String(item.text || '');
         if (quoteMarkup) text = text ? quoteMarkup + '\n\n' + text : quoteMarkup;
         let result: any = null;
+        const rawPass = sharedRawPassTable.get(item.id);
         try {
             result = await startSessionTurn(session, text, {
                 attachments: queuedAttachmentsPayload(item.attachments),
@@ -1122,11 +1162,16 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
                 allowPendingEdit: false,
                 truncateAt: null,
                 preserveScroll: true,
+                ...(rawPass && rawPass.size ? {privacyRawValues: Array.from(rawPass)} : {}),
             });
         } catch (e) {
             result = {ok: false, reason: 'error', error: ((e as Error)?.message) || String(e)};
         }
-        if (flush.cleared || result?.ok === true) return;
+        if (flush.cleared || result?.ok === true) {
+            // 出队一次性消费；busy / over_budget 失败退回队列时保留 Map 项（等价放回）
+            sharedRawPassTable.delete(item.id);
+            return;
+        }
         restoreQueuedItem(session, item);
         if (result && result.reason === 'over_budget' && onQueueOverBudget) {
             // 消息塞不下：兜底触发一次自动压缩腾地方。消息已退回队列，压缩完成后
@@ -1198,7 +1243,11 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
 
     function removeItem(item: any) {
         const ok = model.remove(item);
-        if (ok) persistQueueSnapshot();
+        if (ok) {
+            // 手动移除与「编辑取回」共用 removeItem：同步清除单次放行资格
+            sharedRawPassTable.delete(item.id);
+            persistQueueSnapshot();
+        }
         return ok;
     }
 

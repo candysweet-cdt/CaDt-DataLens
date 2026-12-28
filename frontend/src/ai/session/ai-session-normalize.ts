@@ -31,6 +31,7 @@ import {normalizeMessage} from '../chat/ai-message-normalize.ts';
 import {sideModeOf,sideSourceOf} from './side-work.ts';
 
 import {takeCompactIntent} from './ai-compact-intent.ts';
+import {normalizeSessionPrivacyMode, normalizePrivacyLevel} from '../../core/ai-settings/privacy-policy.ts';
 export function normalizeSession(raw: unknown, index = 0) {
     if (!isConfigObject(raw)) return null;
     const createdAt = Number(raw.createdAt) || Date.now();
@@ -81,6 +82,8 @@ export function normalizeSession(raw: unknown, index = 0) {
         group: normalizeSessionGroup(raw.group),
         // 会话自定义标签（多值）：脏 meta 兜底清洗（去控制字符 / 20 码点截断 / 小写去重 / 上限 8）
         tags: normalizeSessionTags(raw.tags),
+        privacyMode: normalizeSessionPrivacyMode(raw.privacyMode),
+        privacyLevel: normalizePrivacyLevel(raw.privacyLevel, 'l2'),
         // 回合在飞标记（meta.turnInFlight）：进程被强杀时来不及走 finishStream，
         // 标记残留 → 读盘后挂「回合中断」横幅（appendInterruptedTurnNotice 消费并清除）。
         turnInFlight: raw.turnInFlight === true,

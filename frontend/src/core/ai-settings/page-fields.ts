@@ -9,6 +9,11 @@ import {
     resolveStoredDefaultScope, type ReviewPolicy,
 } from './permissions.ts';
 import {aiNowId, normalizePreferenceList, type AIPreferenceItem} from './shared.ts';
+import {
+    normalizeAccountPrivacy, normalizePrivacyLevel, normalizePrivacyKinds, normalizeCustomWords,
+    normalizePrivacyStyle, normalizePrivacyMediaMode,
+    type PrivacyKind, type PrivacyLevel, type PrivacyStyle, type PrivacyMediaMode,
+} from './privacy-policy.ts';
 import {normalizeHelperTaskModels, type HelperTaskModels} from './helper-models.ts';
 import {
     normalizeReasoningEffortForMode, normalizeReasoningMode, parseReasoningCustom,
@@ -16,7 +21,7 @@ import {
 
 export const AI_PAGE_CONFIG_KEYS = [
     'preferences', 'persona', 'outputLanguage', 'memoryMode', 'autoCompact', 'autoCompactThreshold',
-    'autoTitle', 'autoTitleRefresh', 'suggestNext', 'suggestStyle', 'suggestAdaptive', 'logEnabled', 'worklogEnabled', 'appControlEnabled',
+    'autoTitle', 'autoTitleRefresh', 'suggestNext', 'suggestStyle', 'suggestAdaptive', 'suggestBehavior', 'suggestBehaviorUse', 'logEnabled', 'worklogEnabled', 'appControlEnabled',
     'retryMax', 'toolFailureMax', 'subAgentMax', 'subAgentMaxDepth', 'subAgentRounds', 'skillIndexMaxUser',
     'askTimeout', 'askTimeoutAction', 'idleTimeoutSec',
     'notifyInApp', 'notifySystem', 'notifyFinish', 'notifyError', 'notifyAsk', 'notifyApprove', 'notifySound',
@@ -25,6 +30,7 @@ export const AI_PAGE_CONFIG_KEYS = [
     'localClassifierLinear', 'localClassifierSemantic', 'localClassifierStrictness', 'localClassifierPersonalize',
     'turnReview', 'approvedPaths', 'prompts', 'activePromptId', 'helperModel', 'helperPerTask', 'helperTaskModels', 'subAgentModel',
     'modelOptions', 'accountSummaries',
+    'privacyKinds', 'privacyCustomWords', 'privacyStyle', 'privacyMediaMode',
 ] as const;
 
 export type AIModelOption = {ref: string; label: string; accountId: string; modelId: string};
@@ -139,6 +145,8 @@ export type PageConfigView = {
     suggestNext: boolean;
     suggestStyle: boolean;
     suggestAdaptive: boolean;
+    suggestBehavior: boolean;
+    suggestBehaviorUse: boolean;
     logEnabled: boolean;
     worklogEnabled: boolean;
     appControlEnabled: boolean;
@@ -183,6 +191,10 @@ export type PageConfigView = {
     subAgentModel: string;
     modelOptions: AIModelOption[];
     accountSummaries: AIAccountSummary[];
+    privacyKinds: Partial<Record<PrivacyKind, boolean>>;
+    privacyCustomWords: string[];
+    privacyStyle: PrivacyStyle;
+    privacyMediaMode: PrivacyMediaMode;
 };
 
 export type PageFieldAccess = {
@@ -203,6 +215,8 @@ export function readPageField(view: PageConfigView, key: keyof PageConfigView, r
         case 'autoTitleRefresh': return pageFlag(raw, 'autoTitleRefresh', false, false);
         case 'suggestStyle': return pageFlag(raw, 'suggestStyle', false, false);
         case 'suggestAdaptive': return pageFlag(raw, 'suggestAdaptive', false, false);
+        case 'suggestBehavior': return pageFlag(raw, 'suggestBehavior', false, false);
+        case 'suggestBehaviorUse': return pageFlag(raw, 'suggestBehaviorUse', false, false);
         case 'suggestNext': return pageFlag(raw, 'suggestNext', true);
         case 'logEnabled': return pageFlag(raw, 'logEnabled', true);
         case 'worklogEnabled': return pageFlag(raw, 'worklogEnabled', true);
@@ -252,6 +266,10 @@ export function readPageField(view: PageConfigView, key: keyof PageConfigView, r
         case 'subAgentModel': return pageString(raw, 'subAgentModel');
         case 'modelOptions': return extractModelSurfaces(raw).modelOptions;
         case 'accountSummaries': return extractModelSurfaces(raw).accountSummaries;
+        case 'privacyKinds': return {...normalizePrivacyKinds(raw?.privacyKinds)};
+        case 'privacyCustomWords': return normalizeCustomWords(raw?.privacyCustomWords).slice();
+        case 'privacyStyle': return normalizePrivacyStyle(raw?.privacyStyle);
+        case 'privacyMediaMode': return normalizePrivacyMediaMode(raw?.privacyMediaMode);
         default: return undefined;
     }
 }
@@ -271,6 +289,8 @@ export function writePageField(raw: Record<string, unknown>, key: keyof PageConf
         case 'suggestNext': temp.suggestNext = !!value; break;
         case 'suggestStyle': temp.suggestStyle = !!value; break;
         case 'suggestAdaptive': temp.suggestAdaptive = !!value; break;
+        case 'suggestBehavior': temp.suggestBehavior = !!value; break;
+        case 'suggestBehaviorUse': temp.suggestBehaviorUse = !!value; break;
         case 'logEnabled': temp.logEnabled = !!value; break;
         case 'worklogEnabled': temp.worklogEnabled = !!value; break;
         case 'appControlEnabled': temp.appControlEnabled = !!value; break;
@@ -323,9 +343,26 @@ export function writePageField(raw: Record<string, unknown>, key: keyof PageConf
         case 'helperPerTask': temp.helperPerTask = !!value; break;
         case 'helperTaskModels': temp.helperTaskModels = sanitizeHelperTaskModels(raw, value); break;
         case 'subAgentModel': temp.subAgentModel = sanitizeModelRef(raw, value); break;
+        case 'privacyKinds': {
+            const norm = normalizePrivacyKinds(value);
+            if (Object.keys(norm).length) temp.privacyKinds = norm;
+            else delete temp.privacyKinds;
+            break;
+        }
+        case 'privacyCustomWords': {
+            const words = normalizeCustomWords(value);
+            if (words.length) temp.privacyCustomWords = words;
+            else delete temp.privacyCustomWords;
+            break;
+        }
+        case 'privacyStyle': temp.privacyStyle = normalizePrivacyStyle(value); break;
+        case 'privacyMediaMode': temp.privacyMediaMode = normalizePrivacyMediaMode(value); break;
         default: return; // 派生字段（modelOptions / accountSummaries）不可写
     }
     for (const keyName of Object.keys(temp)) raw[keyName] = temp[keyName];
+    if (key === 'privacyKinds' || key === 'privacyCustomWords') {
+        if (!(key in temp)) delete raw[key];
+    }
 }
 
 /** 模型引用必须是当前配置中真实存在的 ref，空串 = 跟随默认；非法值一律清空回默认。 */
@@ -382,10 +419,14 @@ export type AIAccountEditView = {
     proxy: string;
     note: string;
     extraBodyText: string;
+    /** 系统提示词注入（非空时每轮拼在系统提示词最前面）。 */
+    systemPromptInject: string;
     /** 已保存的自定义请求头条数（值不回显，避免把 Authorization 等密钥带进独立窗 DOM）。 */
     headerCount: number;
     usageEnabled: boolean;
     activeModelId: string;
+    privacyEnabled: boolean;
+    privacyLevel: PrivacyLevel;
 };
 export type AIAccountModelSaveInput = Partial<Omit<AIAccountEditModel, 'id'>> & {id?: string; model: string};
 /** 编辑器打开 / 切号时回填的密钥与请求头（独立于脱敏视图，不进 pageView）。 */
@@ -412,11 +453,16 @@ export type AIAccountSaveInput = {
     note?: string;
     /** 请求体覆盖 JSON 文本；空串 = 清空；缺省 = 保留原值。 */
     extraBodyText?: string;
+    /** 系统提示词注入文本；空串 = 清空；缺省 = 保留原值。 */
+    systemPromptInject?: string;
     /** 自定义请求头文本（每行一条 Name=value）；空 / 缺省 = 保留原值（值不回显）。 */
     headersText?: string;
     clearHeaders?: boolean;
     /** 新建账号时直接加入的分组（组内成员模型清单归分组，可在未填写模型 ID 时创建）。 */
     groupId?: string;
+    /** 账号隐私底线：缺省 = 保留原值；显式 false = 关闭并删键。 */
+    privacyEnabled?: boolean;
+    privacyLevel?: string;
 };
 
 type AccountRuntime = {now?: () => number; id?: (prefix: string) => string};
@@ -507,9 +553,12 @@ export function accountEditView(raw: any, id: string): AIAccountEditView | null 
         proxy: typeof profile.proxy === 'string' ? profile.proxy : '',
         note: String(profile.note == null ? '' : profile.note),
         extraBodyText: Object.keys(extraBody).length ? JSON.stringify(extraBody, null, 2) : '',
+        systemPromptInject: typeof profile.systemPromptInject === 'string' ? profile.systemPromptInject : '',
         headerCount: Object.keys(headers).length,
         usageEnabled: !!(profile.usage && typeof profile.usage === 'object' && profile.usage.enabled === true),
         activeModelId: active ? active.id : '',
+        privacyEnabled: normalizeAccountPrivacy(profile.privacy).enabled,
+        privacyLevel: normalizeAccountPrivacy(profile.privacy).level,
     };
 }
 
@@ -680,6 +729,12 @@ export function applyAccountSave(
         if (!parsed.ok) return parsed;
         extraBody = parsed.value;
     }
+    let systemPromptInject: string | null = null;
+    if (input.systemPromptInject !== undefined) {
+        const text = String(input.systemPromptInject == null ? '' : input.systemPromptInject).trim();
+        if (text.length > 16384) return {ok: false, error: '系统提示词注入过长（上限 16KB）'};
+        systemPromptInject = text;
+    }
     let headers: Record<string, string> | null = null;
     if (input.headersText !== undefined && String(input.headersText).trim()) {
         const parsed = parseHeaderLines(input.headersText);
@@ -747,6 +802,12 @@ export function applyAccountSave(
         if (note !== null) existing.note = note;
         if (catalogPlatform !== null) existing.catalogPlatform = catalogPlatform;
         if (extraBody !== null) existing.extraBody = extraBody;
+        if (systemPromptInject !== null) existing.systemPromptInject = systemPromptInject;
+        if (input.privacyEnabled === true) {
+            existing.privacy = {enabled: true, level: normalizePrivacyLevel(input.privacyLevel !== undefined ? input.privacyLevel : existing.privacy?.level)};
+        } else if (input.privacyEnabled === false) {
+            delete existing.privacy;
+        }
         if (headers !== null) existing.extraHeaders = headers;
         else if (input.clearHeaders === true) existing.extraHeaders = {};
         if (builtModels !== null) {
@@ -772,6 +833,7 @@ export function applyAccountSave(
         ...ACCOUNT_DEFAULTS,
         extraHeaders: headers || {},
         extraBody: extraBody || {},
+        systemPromptInject: systemPromptInject || '',
         usage: {},
         models: newModels,
         lastModelId: newModels[0] ? newModels[0].id : '',
@@ -782,6 +844,7 @@ export function applyAccountSave(
         fullUrl: input.fullUrl === true,
         proxy: proxy !== null ? proxy : ACCOUNT_DEFAULTS.proxy,
     };
+    if (input.privacyEnabled === true) profile.privacy = {enabled: true, level: normalizePrivacyLevel(input.privacyLevel)};
     if (newModels[0]) updateModelMirror(profile, newModels[0]);
     if (newGroupMeta) {
         // 模型归分组：空组接收新成员的清单，已有清单的组保持原清单不变。

@@ -6,6 +6,7 @@
 
 import type {SessionLike} from './ai-session-normalize.ts';
 import {normalizeSessionTags} from './ai-session-tags.ts';
+import {normalizeSessionPrivacyMode, normalizePrivacyLevel} from '../../core/ai-settings/privacy-policy.ts';
 
 // 纯 UI 注记：改动汇总卡只属于原会话的界面产物，分叉不带过去
 const DROP_KINDS = new Set(['changes-summary', 'turn-review-summary']);
@@ -107,6 +108,8 @@ export function forkSettings(source?: unknown): Record<string, unknown> {
         // 自定义分组随支线继承：母会话在某分组下，派生支线默认同一分组
         group: src.group || '',
         tags: normalizeSessionTags(src.tags),
+        privacyMode: normalizeSessionPrivacyMode(src.privacyMode),
+        privacyLevel: normalizePrivacyLevel(src.privacyLevel, 'l2'),
         scope: src.scope || 'read',
         // 无工作区会话派生出来的会话同样不绑工作区；语义不能因分支/支线漂移成工作区会话。
         noWorkspace: src.noWorkspace === true,
