@@ -79,7 +79,21 @@ func TestAgentSkillRemoveForeignDir(t *testing.T) {
 }
 
 func TestBuiltinSkillAssetsPresent(t *testing.T) {
+	entries, err := os.ReadDir("../../docs/skills")
+	if err != nil {
+		t.Fatal(err)
+	}
+	remaining := make(map[string]bool)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			remaining[entry.Name()] = true
+		}
+	}
 	for _, dir := range appBuiltinSkillDirs {
+		if !remaining[dir] {
+			t.Fatalf("重复或不存在的内置目录 %s", dir)
+		}
+		delete(remaining, dir)
 		source := "docs/skills/" + dir
 		paths, err := skillEntryPaths(source)
 		if err != nil {
@@ -95,6 +109,9 @@ func TestBuiltinSkillAssetsPresent(t *testing.T) {
 		if !strings.Contains(string(data), "name: "+dir) {
 			t.Fatalf("%s/SKILL.md frontmatter 名称不匹配", dir)
 		}
+	}
+	if len(remaining) != 0 {
+		t.Fatalf("未注册的内置技能 %v", remaining)
 	}
 }
 

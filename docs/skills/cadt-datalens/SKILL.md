@@ -1,6 +1,9 @@
 ---
 name: cadt-datalens
 description: 用 CaDt-DataLens 在 Windows 上为用户打开和查看本地数据文件（JSON/JSONL/YAML/XML/SVG/CSV/TSV/TOML/INI/Markdown/常见代码/图片/二进制），支持命令行直接跳转到指定行:列并整行高亮。当用户要求"打开/查看/预览某个本地文件"、"看第 N 行/定位某行"，或你想让用户在图形界面里检查某个文件时使用。
+metadata:
+  cadt-category: "应用"
+  cadt-summary: "打开文件、行列定位、命令行转换"
 ---
 
 # CaDt-DataLens 文件查看器
@@ -70,3 +73,7 @@ CaDt-DataLens 是 Windows 桌面端多格式数据查看器（Wails 单 exe，�
 ## 更多参考
 
 - 命令行完整参考（参数表、边界行为、示例）：[reference/cli.md](reference/cli.md)
+
+## 执行与核验
+
+1. 在 DataLens 助手内只需内容时，用可用的 read_file 提取 DOCX、XLSX/XLSM、PPTX 或 ZIP、TAR 等压缩包清单，检查截断。查看工作簿值不能验证公式，清单也不能证明已解压。外部助手按自身工具能力处理。无界面转换前查 --convert --help，等待退出并核对输出，细节见 reference/cli.md。

@@ -1,6 +1,10 @@
 ---
 name: json-toolkit
-description: 校验、格式化、修复并解释 JSON / JSONL / YAML / TOML / CSV
+description: JSON、JSONL、YAML、TOML、XML、CSV、TSV、INI 的格式校验、结构推断、修复与转换。
+metadata:
+  cadt-category: "数据"
+  cadt-summary: "结构校验、修复、格式转换与字段推断"
+  cadt-tools: "read_file"
 ---
 
 # JSON / 数据文件工具
@@ -11,3 +15,9 @@ description: 校验、格式化、修复并解释 JSON / JSONL / YAML / TOML / C
 - 解释结构：给出字段路径、类型、示例值和可选/必填判断。
 - 需要写入时先 read_file 确认原文，并用 edit_file 做最小替换；写操作会走审批。
 - 数据量大时先采样并说明采样范围，不要编造未读取的内容。
+
+## 执行与核验
+
+1. 补充 XML、TSV 和 INI。先检查 BOM、编码、换行、引号、分隔符和解析器方言。JSONL 按物理行号定位，CSV 引号内换行属于同一记录。检查重复键、命名空间、注释、长整数、前导零、日期和布尔值。禁用外部实体解析。由样本推断的 Schema 写明覆盖范围，必填约束需独立证据。
+
+2. 批量转换前用 cadt-datalens 定位本机程序并核对 --convert --help。支持的格式优先用 --convert 输入 --to 目标 --out 新文件，检查退出码。TSV 不直接当 CSV。先列出丢失风险，如嵌套扁平化、注释、重复键。回读并比较记录数、路径集合、关键字段类型与精度。需要逐条对账时用 data-compare。

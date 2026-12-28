@@ -46,14 +46,19 @@ export function createAISkillScan(deps: AISkillScanDeps) {
         let name = fallbackName;
         let description = '';
         let body = text;
+        const metadata: Record<string, string> = {};
         if (text.startsWith('---')) {
             const end = text.indexOf('\n---', 3);
             if (end > 0) {
                 const front = text.slice(3, end);
                 body = text.slice(end + 4).replace(/^\r?\n/, '');
+                let inMetadata = false;
                 for (const line of front.split(/\r?\n/)) {
-                    const nameMatch = line.match(/^\s*name:\s*(.*)$/i);
-                    const descMatch = line.match(/^\s*description:\s*(.*)$/i);
+                    if (/^\S/.test(line)) inMetadata = /^metadata:\s*$/.test(line);
+                    const field = inMetadata && line.match(/^\s+cadt-(category|summary|tools|dependencies):\s*(.*)$/);
+                    if (field) metadata[field[1]] = field[2].trim().replace(/^["']|["']$/g, '');
+                    const nameMatch = line.match(/^name:\s*(.*)$/i);
+                    const descMatch = line.match(/^description:\s*(.*)$/i);
                     if (nameMatch) name = nameMatch[1].trim().replace(/^["']|["']$/g, '') || name;
                     if (descMatch) description = descMatch[1].trim().replace(/^["']|["']$/g, '');
                 }
@@ -67,7 +72,11 @@ export function createAISkillScan(deps: AISkillScanDeps) {
                 break;
             }
         }
-        return {name: name || fallbackName, description: description || '（无描述）', content: text};
+        return {
+            name: name || fallbackName, description: description || '（无描述）', content: text,
+            category: metadata.category, summary: metadata.summary, dependencies: metadata.dependencies,
+            requiredTools: (metadata.tools || '').split(',').map(item => item.trim()).filter(Boolean),
+        };
     }
 
     const AI_SKILL_RANKS = {workspace: 100, workspaceAgents: 200, plugin: 300, app: 400, userAgents: 500, builtin: 600};
@@ -130,6 +139,8 @@ export function createAISkillScan(deps: AISkillScanDeps) {
             candidates.push({
                 name: builtin.name,
                 description: builtin.description,
+                category: builtin.category,
+                summary: builtin.summary,
                 // 只服务工作的内置技能（workOnly）：聊天面的技能索引不列，透传给组装器判定
                 workOnly: (builtin as {workOnly?: boolean}).workOnly === true,
                 path: '',
@@ -173,12 +184,10 @@ export function createAISkillScan(deps: AISkillScanDeps) {
                 }
                 const skill = parseSkillText(read.text, fallback);
                 candidates.push({
-                    name: skill.name,
-                    description: skill.description,
+                    ...skill,
                     path,
                     source: root.source,
-                    content: read.text,
-                    builtin: false,
+                    builtin: root.source === 'builtin',
                     rank: root.rank,
                     rootOrder,
                     localOrder,

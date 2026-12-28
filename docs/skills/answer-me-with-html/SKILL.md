@@ -1,6 +1,9 @@
 ---
 name: answer-me-with-html
 description: 把复杂回答做成一页多面板图文 HTML（结构 / 流程 / 对比 / 排查 / 方案），写入工作区并在内嵌浏览器打开；需要留存、分享、打印或一屏放不下时使用（对话内单张图请用 inline-visual）
+metadata:
+  cadt-category: "设计"
+  cadt-summary: "生成独立图文 HTML 报告"
 ---
 
 # Answer me with HTML：用一张网页回答复杂问题
@@ -129,3 +132,7 @@ footer{margin-top:28px;color:var(--muted);font-size:12px}
 - 页面是给人看的：保留关键数字、路径和结论，删掉过程性闲聊。
 
 > 规则参考 MIT 许可的 answer-me-with-html（qingyuna）；本内置版已适配 CaDt-DataLens：不需要 Node，也不依赖外置 CLI。
+
+## 执行与核验
+
+1. 用 webapp-testing 在窄屏与桌面检查标题、长表、图例和键盘焦点。提供打印样式，隐藏交互控件，避免图表与标题分页断开。核对离线资源、打印预览与实际路径；没有预览时明确说明。外部数据以文本插入，避免作为脚本或 HTML 执行。

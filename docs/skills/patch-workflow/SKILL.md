@@ -1,6 +1,10 @@
 ---
 name: patch-workflow
 description: 用 propose_patch 生成 .patch 补丁交给用户审批（多文件改动 / 要存档转交 / 要能撤销 / 用户说「先给 patch」「别直接改」）；含 unified diff 写法、自检清单、失败后的最小修复与重试纪律
+metadata:
+  cadt-category: "工程"
+  cadt-summary: "生成补丁、冲突定位与应用核验"
+  cadt-tools: "propose_patch"
 ---
 
 # 补丁工作流（patch-workflow）
@@ -53,3 +57,7 @@ description: 用 propose_patch 生成 .patch 补丁交给用户审批（多文�
 - 把同一补丁原样重发；把一个补丁拆成多个小补丁刷审批；
 - 用补丁改 `.git/`、`.cadt/permissions.json`；
 - 用户只想看 diff 时自动建补丁；用聊天里的 ```diff 代码块冒充「已可应用」。
+
+## 执行与核验
+
+1. 上下文冲突时重新读目标片段，保留并行改动，基于最新内容重算最小块。用户只要补丁时交付即停。另获授权应用后，核对实际 diff、受影响用例与退出码；区分已生成、已检查和已应用，部分失败逐文件报告。

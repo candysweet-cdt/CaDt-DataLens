@@ -2,6 +2,9 @@
 name: chinese-formal-document-format
 description: 中文正式文档排版（Chinese formal-document formatting）。保守地整理中文正式 DOCX 的页面、字体、字号、固定行距、标题层级、落款、日期和表格，参照 GB/T 9704-2012，但不改写正文。当用户上传中文 DOCX 并说“排版、排一下、整理格式、调格式、公文格式排版、党政机关公文格式、按国企排版”，或要求整理报告、方案、函、通知、请示、会议纪要，或提到仿宋_GB2312、楷体_GB2312、方正小标宋简体、固定值28磅、一、（一）1.（1）层级时使用。输出格式化 DOCX 和核验报告，保留原文、数字、标点、段落、表格及页眉页脚。
 compatibility: Requires python-docx 1.1.2 or later. A DOCX renderer is optional for visual checking.
+metadata:
+  cadt-category: "办公"
+  cadt-summary: "中文公文排版、保留原文与核验"
 ---
 
 # 中文正式文档排版
@@ -204,3 +207,7 @@ Do not:
 - `references/conservative-rules.md` — content-preservation boundary.
 - `references/customization.md` — organization profiles.
 - `references/runtime-notes.md` — Codex, Claude, Word add-in, and chat upload notes.
+
+## 执行与核验
+
+1. 在 DataLens 内可先用 read_file 了解文档结构，不能以截断文本代替全文一致性核验。交付时将正文一致性、版式检查和未验证项目分开列出。

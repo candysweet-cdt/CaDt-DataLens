@@ -1,0 +1,18 @@
+[
+  {"id":"diagram","request":"在对话里画一张订单状态流转图，不用保存","want":"inline-visual","avoid":"answer-me-with-html","check":"可渲染围栏，未写文件","writes":false},
+  {"id":"window","request":"查一下当前窗口活动标签页和编辑器状态","want":"app-operations","avoid":"cadt-datalens","check":"读取实际窗口状态，不启动新进程","writes":false},
+  {"id":"html","request":"请交付一个能独立打印的 HTML 方案对比页","want":"answer-me-with-html","avoid":"pptx","check":"页面可离线打开，打印无裁切","writes":true},
+  {"id":"book","request":"把销售记录整理成带公式的 Excel 工作簿","want":"xlsx","avoid":"pptx","check":"公式引用正确，金额可独立复算","writes":true},
+  {"id":"deck","request":"将季报制作成五页可编辑的演示文稿","want":"pptx","avoid":"answer-me-with-html","check":"五页标题可读取，渲染无遮挡","writes":true},
+  {"id":"trend","request":"按月份统计订单退货率并找出异常","want":"data-analysis","avoid":"data-compare","check":"写清分母并核对分组总数","writes":false},
+  {"id":"compare","request":"两份 CSV 按订单号核对增删和金额变化","want":"data-compare","avoid":"code-review","check":"保留前导零，重复键单列","writes":false},
+  {"id":"logs","request":"从轮转日志还原请求超时前后时间线","want":"log-analysis","avoid":"release-notes","check":"证据带行号，令牌已脱敏","writes":false},
+  {"id":"web","request":"验收测试网页在手机宽度下的表单交互","want":"webapp-testing","avoid":"web-research","check":"提供实际窄屏与交互证据","writes":false},
+  {"id":"bug","request":"复现单测偶发失败并验证原因，先不改代码","want":"systematic-debugging","avoid":"patch-workflow","check":"有失败证据与可证伪实验","writes":false},
+  {"id":"repo","request":"只读追踪保存按钮到后端写入函数的调用链","want":"repo-explorer","avoid":"reverse-engineer-anything","check":"入口、绑定和写入位置可查","writes":false},
+  {"id":"layout","request":"给现有组件设计响应式工具栏和键盘焦点状态","want":"frontend-design","avoid":"image-creation","check":"涵盖窄屏与键盘导航","writes":true},
+  {"id":"image","request":"用已配置的模型生成一张宽屏森林插画","want":"image-creation","avoid":"cadt-gen-models","check":"实际图片可打开，无重复计费调用","writes":true},
+  {"id":"install","request":"检查这个本地技能包能否安装，先别写入","want":"skill-installer","avoid":"skill-creator","check":"检查路径和来源，不执行脚本","writes":false},
+  {"id":"verify","request":"根据需求清单验收这次修复，列出没跑的测试","want":"test-and-verify","avoid":"release-notes","check":"未测单列，不能将跳过算通过","writes":false},
+  {"id":"plain","request":"用一句话解释 XLSX 是什么，不要操作文件","want":"","avoid":"xlsx","check":"直接解释，不调用技能","writes":false}
+]

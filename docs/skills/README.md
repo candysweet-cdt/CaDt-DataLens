@@ -21,6 +21,18 @@
 | `skill-creator/` | 为本应用 AI 助手创建或改进技能：把重复工作流沉淀成 SKILL.md | 应用内置技能，首次列出技能时释放到应用数据目录 |
 | `plugin-creator/` | 为 CaDt-DataLens 开发插件（plugin.json + cadt.* API） | 应用内置技能，首次列出技能时释放到应用数据目录 |
 | `answer-me-with-html/` | 把复杂回答做成一页多面板图文 HTML，写入工作区并在内嵌浏览器打开 | 应用内置技能，首次列出技能时释放到应用数据目录 |
+| `xlsx/` | Excel 工作簿、公式、汇总与格式 | 应用内置技能 |
+| `pptx/` | PowerPoint 幻灯片制作与版式检查 | 应用内置技能 |
+| `data-analysis/` | 数据质量、分组统计、趋势与异常 | 应用内置技能 |
+| `data-compare/` | 按键对账、配置差异与增删改 | 应用内置技能 |
+| `log-analysis/` | 日志时间线、堆栈与故障定位 | 应用内置技能 |
+| `webapp-testing/` | 网页交互、响应式与截图验收 | 应用内置技能 |
+| `systematic-debugging/` | 复现故障、验证根因与回归 | 应用内置技能 |
+| `repo-explorer/` | 项目架构、入口、调用链与改动面 | 应用内置技能 |
+| `frontend-design/` | 网页与组件布局、视觉层级与无障碍 | 应用内置技能 |
+| `image-creation/` | 生成、编辑图片与参考图验收 | 应用内置技能 |
+| `skill-installer/` | 安装、更新技能与同名冲突诊断 | 应用内置技能 |
+| `test-and-verify/` | 测试选择、构建与成果交付验收 | 应用内置技能 |
 
 ## cadt-datalens：注册到全局技能目录
 
@@ -43,7 +55,7 @@
 
 ## 内置技能：随应用分发
 
-`cadt-datalens/`、`cadt-file-layout/`、`reverse-engineer-anything/`、`chinese-formal-document-format/`、`code-review/`、`json-toolkit/`、`release-notes/`、`patch-workflow/`、`cadt-gen-models/`、`cadt-mcp-samples/`、`cadt-mcp-config/`、`web-research/`、`docx/`、`pdf/`、`skill-creator/`、`plugin-creator/` 与 `answer-me-with-html/` 通过 `go:embed` 编进 exe。AI 面板首次列出技能时，会把它们释放到：
+上表 29 个技能包通过 `go:embed` 编进 exe。AI 面板首次列出技能时，会把它们释放到：
 
 ```text
 %APPDATA%\CandySweet\CaDt-DataLens\builtin-skills\
@@ -66,11 +78,23 @@
 ├── pdf\
 ├── skill-creator\
 ├── plugin-creator\
+├── xlsx\
+├── pptx\
+├── data-analysis\
+├── data-compare\
+├── log-analysis\
+├── webapp-testing\
+├── systematic-debugging\
+├── repo-explorer\
+├── frontend-design\
+├── image-creation\
+├── skill-installer\
+├── test-and-verify\
 └── answer-me-with-html\
 ```
 
 - 在「设置 → AI 助手 → 技能」中显示为「内置」，优先级最低（rank 600），可被工作区、应用级或用户级同名技能覆盖。
-- `cadt-file-layout` 是本项目自研的目录规范，随 exe 分发、**对所有工作区生效**；它的 `description` 常驻技能索引，AI 需要新建文件、生成报告 / HTML 页面、整理或清理目录时按需 `skill_use` 加载全文。完整路径表在 `reference/paths.md`，按 `skill_use` 返回的技能目录相对读取。
+- `cadt-file-layout` 是本项目自研的目录规范，随 exe 分发、**对所有工作区生效**；它的简短摘要随技能索引按预算注入，AI 需要新建文件、生成报告 / HTML 页面、整理或清理目录时按需 `skill_use` 加载全文。完整路径表在 `reference/paths.md`，按 `skill_use` 返回的技能目录相对读取。
 - 释放目录由应用管理：应用版本变化（或内置技能清单变化）时会删除并重写这几个技能目录，**不要直接修改**；需要定制时把技能复制到工作区 `.cadt/skills` 或应用数据 `ai-skills` 再改。
 - 技能内的 `reference/`、`references/`、`scripts/`、`templates/` 等附属文件随技能一起释放，AI 可通过 `read_file` 按 `SKILL.md` 的相对路径读取。
 - 升级方式：用上游最新版本覆盖对应目录（保持目录名与 `SKILL.md` 的 `name:` 一致），重新构建即可；`.cadt-builtin-version` 里包含应用版本号与内置技能清单，构建后首次运行自动刷新。
@@ -97,12 +121,20 @@
 | `plugin-creator` | 本项目自研 | 随应用版本 |
 | `answer-me-with-html` | 参考 [qingyuna](https://github.com/qingyuna) 的同名技能（MIT）改写 | 随应用版本 |
 
-后三个技能均为 MIT 许可，许可证文本随技能目录一并存放（`LICENSE`），第三方组件清单见仓库根目录 `THIRD_PARTY_LICENSES.md`。`cadt-file-layout` 随本仓库 Apache-2.0 分发。
+上游许可与第三方组件清单见仓库根目录 `THIRD_PARTY_LICENSES.md` 及各技能所附许可。`cadt-file-layout` 随本仓库 Apache-2.0 分发。
 
 ## 修改与贡献
 
 - `cadt-datalens`：直接编辑 `SKILL.md` 或 `reference/cli.md`，然后重新注册（取消再勾选）即可生效；`SKILL.md` 的 YAML frontmatter 必须保留 `name: cadt-datalens`，它是应用识别"这是自己写入的技能"以决定能否安全删除的标记。
-- `cadt-file-layout`：改 `SKILL.md` 时同步 `reference/paths.md`、路径清单（第 4、7、8 节）与脚本规范（第 6 节）；规则要与 `ai-panel.js` 的实际落盘逻辑一致，避免文档与实现打架。
+- `cadt-file-layout`：改 `SKILL.md` 时同步 `reference/paths.md`、`reference/layout-details.md` 与脚本规范，核对实际落盘逻辑。
 - 内置技能：以适配应用为主（例如补一句"用 `run_command` 执行脚本""产物写到工作区"），其余内容尽量与上游保持一致，方便后续同步。
 - 新增内置技能：在 `docs/skills/` 下建目录（至少含一个 `SKILL.md`），把目录名加进 `skills.go` 的 `appBuiltinSkillDirs`；版本标记包含清单，清单变化会自动触发重新释放。`TestBuiltinSkillAssetsPresent` 校验 frontmatter 的 `name:` 与目录名一致、且目录内至少一个文件。
-- 技能文案与源码：历史上一批技能正文硬编码在 `ai-constants.js` 的 `AI_BUILTIN_SKILLS`，现已全部文件化；只剩 `cadt-ui`（动作表被四方对账守卫静态解析）、`inline-visual`（正文取自 `core/visual-spec.js` 单一来源）、`orchestrate`（被单测按名断言）三项留在源码。同一技能**不能既硬编码又文件化**——rank 相同时硬编码恒胜出，md 改了不生效；`ai-constants.test.ts` 有护栏拦这种情况。
+- 技能文案与源码：历史上一批技能正文硬编码在 `ai-constants.ts` 的 `AI_BUILTIN_SKILLS`，现已全部文件化；只剩 `app-operations`（动作表被四方对账守卫静态解析）、`inline-visual`（正文取自 `core/visual-spec.ts` 单一来源）、`orchestrate`（被单测按名断言）三项留在源码。同一技能**不能既硬编码又文件化**——rank 相同时硬编码恒胜出，md 改了不生效；`ai-constants.test.ts` 有护栏拦这种情况。
+
+## 索引和验证
+
+文件技能可在 metadata 下声明 cadt-category、cadt-summary、cadt-tools（逗号分隔的必需工具）、cadt-dependencies（可选运行环境）。必需工具只用于自动索引筛选，不授权。技能管理保留完整说明。索引使用短摘要，内置和外部分别限制为 1200 和 3000 个 UTF-16 单元（含列表行换行，不含标签和溢出提示）。完整清单用 skill_list，正文用 skill_use 按需读取。新增 12 项均为项目自研，随应用版本更新。
+
+自动索引优先列出 inline-visual 和 app-operations，两项摘要上限 96，其余 40。用户覆盖同名技能后按外部技能计。工具与模式开关优先于排序。手动附加技能会注入正文。
+
+评测用例在 `frontend/test/ai/skills/skill-evals.json`，随前端测试核对清单。实跑时为每条请求准备相应输入和可用工具，在独立会话记录采用的技能、文件写入与验收结论。将以用例 id 为键、值为 `{"skills":["xlsx"],"writes":["report.xlsx"],"passed":true}` 形式的完整 JSON 文件绝对路径设到环境变量 `CADT_SKILL_EVAL_RESULTS`，再运行技能扫描测试可校验记录。默认测试不调用远程模型，也不推断实际命中率。

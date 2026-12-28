@@ -12,6 +12,58 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAISkillScan} from '../../../src/ai/skills/ai-skill-scan.ts';
+import {readFileSync, readdirSync} from 'node:fs';
+import {buildSkillsIndexEntries} from '../../../src/ai/core/ai-system-context.ts';
+import {createMemoryToolHandlers} from '../../../src/ai/tools/bundles/memory-bundle.ts';
+
+test('真实内置清单：文件技能独立计费，两项核心能力优先，所有摘要单行且不含正文', async () => {
+    const {scan, dirs, deps} = makeScan();
+    const root = new URL('../../../../docs/skills/', import.meta.url);
+    const names = readdirSync(root, {withFileTypes: true}).filter(e => e.isDirectory()).map(e => e.name);
+    deps.dirs.builtinSkills = async () => 'D:/builtin';
+    dirs.set('D:/builtin', names.map(name => ({name, path: 'D:/builtin/' + name, isDir: true})));
+    deps.readText = async (path: string) => ({text: readFileSync(new URL(normKey(path).slice('D:/builtin/'.length), root), 'utf8')});
+    const skills = await scan.listSkillsRaw(true, undefined);
+    assert.equal(skills.length, names.length + 3);
+    const {lines, overflow} = buildSkillsIndexEntries(skills, 1);
+    assert.equal(overflow, 0);
+    assert.match(lines[0], /inline-visual.*Mermaid/);
+    assert.match(lines[1], /app-operations.*query_app_action/);
+    assert.ok(lines.join('\n').length + 1 <= 1200);
+    const handlers = createMemoryToolHandlers({skills: {list: async () => skills}} as any);
+    const catalog = await handlers.skill_list({}, {});
+    assert.match(catalog, /xlsx：Excel 工作簿/);
+    assert.doesNotMatch(catalog, /inspect_book\.py/);
+    assert.match(await handlers.skill_use({name: 'xlsx'}, {}), /inspect_book\.py/);
+    for (const skill of skills) {
+        assert.ok(skill.builtin && skill.category && skill.summary, skill.name);
+        assert.ok(skill.summary.length <= (['app-operations', 'inline-visual'].includes(skill.name) ? 96 : 40), skill.name);
+        assert.ok(lines.includes('- ' + skill.name + '：' + skill.summary), skill.name);
+    }
+});
+
+// 日常门禁只检查用例和索引，显式提供独立运行记录时再评测实际选择与交付结果。
+test('技能评测集：正反例覆盖与可选实跑记录核验', async () => {
+    const cases = JSON.parse(readFileSync(new URL('./skill-evals.json', import.meta.url), 'utf8'));
+    const root = new URL('../../../../docs/skills/', import.meta.url);
+    const names = new Set(readdirSync(root, {withFileTypes: true}).filter(e => e.isDirectory()).map(e => e.name));
+    for (const skill of await makeScan().scan.listSkillsRaw(true, undefined)) names.add(skill.name);
+    const path = process.env.CADT_SKILL_EVAL_RESULTS;
+    const records = path ? JSON.parse(readFileSync(path, 'utf8')) : null;
+    const ids = new Set<string>();
+    for (const item of cases) {
+        assert.ok(item.id && !ids.has(item.id) && item.request && item.check);
+        ids.add(item.id);
+        assert.ok((!item.want || names.has(item.want)) && names.has(item.avoid) && item.want !== item.avoid);
+        if (!path) continue;
+        const result = records[item.id];
+        assert.ok(result && Array.isArray(result.skills) && Array.isArray(result.writes), item.id);
+        assert.ok(item.want ? result.skills.includes(item.want) : !result.skills.length, item.id);
+        assert.ok(!result.skills.includes(item.avoid), item.id);
+        if (!item.writes) assert.deepEqual(result.writes, [], item.id);
+        assert.equal(result.passed, true, item.id);
+    }
+});
 
 const normKey = (p) => String(p).replace(/\\/g, '/').replace(/\/+$/, '');
 
@@ -56,6 +108,10 @@ function makeScan(overrides = {}) {
 
 test('parseSkillText：frontmatter 取名与描述，缺描述时取正文首行', () => {
     const {scan} = makeScan();
+    const meta = scan.parseSkillText('---\r\nname: book\r\nmetadata:\r\n  name: nested\r\n  cadt-tools: "read_file, edit_file"\r\nother:\r\n  cadt-summary: wrong\r\n---\r\n正文', 'fallback');
+    assert.equal(meta.name, 'book');
+    assert.deepEqual(meta.requiredTools, ['read_file', 'edit_file']);
+    assert.equal(meta.summary, undefined);
     const withFront = scan.parseSkillText('---\nname: 我的技能\ndescription: 一句话说明\n---\n正文', 'fallback');
     assert.equal(withFront.name, '我的技能');
     assert.equal(withFront.description, '一句话说明');

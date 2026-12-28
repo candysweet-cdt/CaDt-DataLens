@@ -74,6 +74,18 @@ var appBuiltinSkillDirs = []string{
 	"skill-creator",
 	"plugin-creator",
 	"answer-me-with-html",
+	"xlsx",
+	"pptx",
+	"data-analysis",
+	"data-compare",
+	"log-analysis",
+	"webapp-testing",
+	"systematic-debugging",
+	"repo-explorer",
+	"frontend-design",
+	"image-creation",
+	"skill-installer",
+	"test-and-verify",
 }
 
 type AgentSkillTarget struct {

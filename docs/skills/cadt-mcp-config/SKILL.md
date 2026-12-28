@@ -1,11 +1,15 @@
 ---
 name: cadt-mcp-config
 description: 帮用户配置本机 MCP 服务器（外部工具 → MCP）：代填 command/args/cwd 与超时，环境变量值、密钥与工具授权由用户完成
+metadata:
+  cadt-category: "配置"
+  cadt-summary: "配置 MCP 服务与连接诊断"
+  cadt-tools: "app_control"
 ---
 
 # MCP 服务器配置（cadt-mcp-config）
 
-用户要接入本机 MCP server 时，用 app_control 的 get_mcp_servers / set_mcp_server / delete_mcp_server 代填配置（动作签名见 cadt-ui 技能）。**环境变量值、密钥与工具授权永远由用户完成**——你只能登记 env 键名（值留空），不能设置 enabledTools。
+用户要接入本机 MCP server 时，用 app_control 的 get_external_tools / set_external_source / delete_external_source 代填配置（先加载 app-operations，用 query_app_action 查询签名）。**环境变量值、密钥与工具授权永远由用户完成**——你只能登记 env 键名（值留空），不能设置 enabledTools。
 
 ## 字段
 
@@ -18,9 +22,9 @@ description: 帮用户配置本机 MCP 服务器（外部工具 → MCP）：代
 
 ## 工作流
 
-1. get_mcp_servers 防重名，了解已有服务器与环境变量键。
+1. get_external_tools 防重名，了解已有服务器与环境变量键。
 2. 按 server 官方文档写 command + args（常见：npx -y @playwright/mcp@latest；uvx mcp-server-fetch；绝对路径 exe + 参数）。
-3. set_mcp_server 保存；弹出本机命令确认，用户批准后才生效。
+3. set_external_source 保存；弹出本机命令确认，用户批准后才生效。
 4. **保存后必须提醒用户**：去 应用页面 → 外部工具 → MCP 服务器 → 该行「工具」勾选要授权给 AI 的工具（默认全不勾）；需要环境变量的在「编辑」里填值。
 5. 用户勾选工具之前不要调用该 server 的工具；需要切换外部能力来源时，再提示用户到「能力来源」把搜索/抓取/OCR/语音绑定到该工具。
 
@@ -30,3 +34,7 @@ description: 帮用户配置本机 MCP 服务器（外部工具 → MCP）：代
 - 命令与包名必须来自用户给出的官方文档或本机已有安装，不编造包名、域名或参数。
 - 每次新增/修改/删除都会弹本机命令执行确认；不要绕过，也不要让用户「直接信任」。
 - 保存后提醒用户逐字核对 command/args 与文档一致，再勾选工具。
+
+## 执行与核验
+
+1. 连接失败先区分未启用、进程无法启动、握手超时和工具未授权。核对可执行路径、工作目录、参数分词与协议，检查脱敏后的 stderr，避免把普通日志写入协议 stdout。列出已验证阶段，不输出环境变量值。

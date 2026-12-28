@@ -1,6 +1,10 @@
 ---
 name: plugin-creator
 description: 为 CaDt-DataLens 开发插件（plugin.json + cadt.* API：格式/视图/命令/主题、AI 工具与 provider、依赖注入与钩子、后台服务）；用户要给应用加格式或功能时使用
+metadata:
+  cadt-category: "扩展"
+  cadt-summary: "开发 DataLens 插件与扩展接口"
+  cadt-tools: "read_file"
 ---
 
 # 插件开发（plugin-creator）
@@ -35,3 +39,7 @@ CaDt-DataLens 插件 = 一个文件夹：`plugin.json` 清单 + 入口 JS（默�
 - 安装：设置→插件 添加文件夹或导入 .zip；插件目录默认 exe 旁 `plugins\`，可在设置切到应用数据目录。发布到市场 = 在 Gitee 组织 `cadt-datalens-plugins`（GitHub 镜像）下建与 id 同名的公开仓库、内容放仓库根、清单 `homepage` / `repository` 指向它，市场列表自动出现。
 - 迭代已有插件：保持 id 不变，改完把 version 语义化 +1；在插件页禁用再启用即可重载（会重建 DI 容器与钩子总线，上一轮的监听与服务整体撤销）。
 - 交付时提醒用户：插件与界面同权限（可读写文件、执行命令、注入模型请求），只装可信来源；注册的 AI 工具需要手动授权才生效。
+
+## 执行与核验
+
+1. 从当前版本同类示例复制最小清单与入口到独立开发目录，核对 API 版本、ID、相对路径和生命周期。先注册一个无副作用命令，验证加载、调用、禁用、重新启用后只执行一次，再接业务。测试错误输入、资源清理与旧版缺少接口时的提示。交付列出所需权限及已实测宿主版本。
