@@ -378,7 +378,7 @@ export function captureSessionListStructure(input: CaptureStructureInput): {node
 }
 
 /** 会话条目点击归属（事件委托的判定，纯函数可测）。 */
-export type ListClickTarget = 'stop' | 'sched' | 'orch-open' | 'orch-toggle' | 'tag' | 'tag-edit' | 'more' | 'item' | 'none';
+export type ListClickTarget = 'stop' | 'sched' | 'orch-open' | 'orch-toggle' | 'tag' | 'more' | 'item' | 'none';
 
 export function resolveListClickTarget(closest: (selector: string) => Element | null | undefined): ListClickTarget {
     // 顺序即优先级：条目内的按钮先于「点整条切会话」判定。
@@ -386,7 +386,6 @@ export function resolveListClickTarget(closest: (selector: string) => Element | 
     if (closest('.ai-session-badge.sched')) return 'sched';
     if (closest('.ai-session-orch-open')) return 'orch-open';
     if (closest('.ai-session-orch-toggle')) return 'orch-toggle';
-    if (closest('.ai-session-tag-edit')) return 'tag-edit';
     if (closest('.ai-session-tag-badge')) return 'tag';
     if (closest('.ai-session-more')) return 'more';
     if (closest('.ai-session-item')) return 'item';

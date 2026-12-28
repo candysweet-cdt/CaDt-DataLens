@@ -125,7 +125,7 @@ export function turnStartAt(session: any, assistantIndex: any) {
         const message = messages[i];
         if (isTurnBoundaryMessage(message)) return Number(message.turnStartedAt) || Number(message.ts) || 0;
     }
-    return 0;
+    return assistantIndex >= 0 && messages.length ? Number(session?.summary?.turnOrigin?.startedAt) || 0 : 0;
 }
 
 // 最近一条「用户发起」的消息下标（重新生成 / 编辑重发要回到原始问题）。

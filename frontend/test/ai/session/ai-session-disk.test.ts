@@ -230,6 +230,55 @@ test('对话日志：占位 / 正文读取失败的会话不写 md（SaveFile �
     assert.equal(saved.length, 1, '正常会话照常落 md');
 });
 
+test('对话日志：压缩明细只落在 Markdown 的「压缩记录」里（界面与模型不展示）', async () => {
+    const saved: string[] = [];
+    const log = createAIConversationLog({
+        backend: {
+            SaveFile: async (path, text) => { saved.push(text); },
+            SaveDataURL: async () => {},
+            AIEnsureDir: async () => {},
+        },
+        getConfig: () => ({logEnabled: true, profiles: []}),
+        ensureLogDir: async () => 'D:/logs',
+        persistSessions: () => {},
+        flash: () => {},
+        notifyFailure: () => {},
+        askStateLabel: () => '',
+        askResultText: () => '',
+        joinPath: (a, b) => a + '/' + b,
+    });
+    const summary = {
+        text: '摘要正文', createdAt: 1760000000000, upTo: 3, cutKind: 'user-turn',
+        before: {messages: 12, archived: 3},
+        coverage: {from: 0, to: 3, chars: 900, truncated: false, degraded: false},
+        archiveKey: 'compact-history-abc', archiveTruncated: true, archiveBytes: 4096,
+        trigger: {
+            kind: 'auto', causes: ['auto', 'threshold'], estimate: 326376, after: 257152, windowSize: 128000,
+            threshold: 0.8, limits: {soft: 102400, hard: 115200, target: 76800}, model: 'm1', profileName: 'p1',
+            archived: 3, retained: 4, requests: 2, auxiliaryTokens: 1234, elapsedMs: 111000, maxTokens: 65536,
+            retainBudget: 146800, degraded: true, instruction: '',
+        },
+    };
+    const session = {id: 's1', title: 't', messages: [{role: 'user', content: 'hi', ts: 1}], archived: [], summary};
+    await log.saveConversationLog(session);
+    assert.equal(saved.length, 1);
+    const md = saved[0];
+    assert.match(md, /### 压缩记录/);
+    assert.match(md, /触发：自动触发 · 原因：自动、达到阈值 · 模型：m1（p1）/);
+    assert.match(md, /归档 3 条（压缩前共 12 条） · 保留 4 条/);
+    assert.match(md, /上下文：压前约 326376 tokens → 压后约 257152 tokens（释放 69224） · 窗口 128000 · 阈值 80% · 软线 102400 \/ 硬线 115200 \/ 目标 76800/);
+    assert.match(md, /摘要：上限 65536 tokens · 保留预算 146800 tokens · 请求 2 次 · 摘要用量 1234 tokens · 耗时 111\.0 秒/);
+    assert.match(md, /摘要已降级（保留前一份） · 切分=用户回合 · 归档副本 compact-history-abc（保存头尾；全文 4096 字节）/);
+
+    // 旧摘要没有 trigger：不写压缩记录小节，摘要正文照旧。
+    saved.length = 0;
+    await log.saveConversationLog({id: 's4', title: 't', messages: [{role: 'user', content: 'hi', ts: 1}], archived: [],
+        summary: {text: '只有正文'}});
+    assert.equal(saved.length, 1);
+    assert.doesNotMatch(saved[0], /### 压缩记录/);
+    assert.match(saved[0], /只有正文/);
+});
+
 test('对话日志：首份写入阻塞时，连续 30 轮只补写最新完整内容', async (t) => {
     t.mock.timers.enable({apis: ['setTimeout']});
     let releaseFirst = () => {};

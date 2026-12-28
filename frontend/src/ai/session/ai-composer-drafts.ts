@@ -12,6 +12,7 @@
 //   ③ 输入框被清空等于「这条草稿不要了」——删掉而不是存一条空的（否则下次切回来自动填回旧字）；
 //   ④ **空会话切走会被删掉**，草稿转存到它所属工作区槽，下次在该工作区新建会话时回填
 //      ——不同工作区的草稿互不串门；取用即清空（一次性）。
+import {AI_QUOTE_KIND} from '../chat/ai-quote.ts';
 import {draftLSKey, wsDraftLSKey} from '../../core/storage-keys.ts';
 import {kvGetJson, kvRemove, kvSetJson} from '../../core/kv-store.ts';
 import {sessionDrafts, workspaceDraftMap} from './ai-session-list-state.ts';
@@ -37,6 +38,20 @@ export function createAIComposerDrafts(deps: AIComposerDraftsDeps) {
     const workspaceDrafts = workspaceDraftMap();  // wsKey -> {text, attachments}
 
     /** 从 localStorage 兜底恢复文本（重开面板 / 重启后内存表是空的）。 */
+    function readItems(id:string):any[] {
+        const memory=drafts.get(id);
+        if (memory) return memory.attachments.slice();
+        const stored=kvGetJson(draftLSKey(id),null);
+        return Array.isArray(stored?.quotes) ? stored.quotes.filter((q:any)=>q?.kind===AI_QUOTE_KIND &&
+            typeof q.content==='string' && typeof q.label==='string') : [];
+    }
+    function persistText(id:string,text:string,items:any[]) {
+        // 引用属于输入正文，只保留纯文本字段。文件和媒体内容始终只存内存。
+        const quotes=items.filter(i=>i?.kind===AI_QUOTE_KIND).map(({kind,id,label,source,index,scope,content})=>
+            ({kind,id,label,source,index,scope,content}));
+        if (text.trim() || quotes.length) kvSetJson(draftLSKey(id),{text,...(quotes.length?{quotes}:{})});
+        else kvRemove(draftLSKey(id));
+    }
     function textOnly(key: string): string {
         const parsed = kvGetJson(key, null);
         return parsed && typeof parsed.text === 'string' ? parsed.text : '';
@@ -55,8 +70,7 @@ export function createAIComposerDrafts(deps: AIComposerDraftsDeps) {
             return;
         }
         drafts.set(sessionId, {text, attachments: items});
-        if (text.trim()) kvSetJson(draftLSKey(sessionId), {text});
-        else kvRemove(draftLSKey(sessionId));
+        persistText(sessionId,text,items);
     }
 
     /**
@@ -68,8 +82,9 @@ export function createAIComposerDrafts(deps: AIComposerDraftsDeps) {
         if (!draft && sessionId) {
             // 内存里没有（重开面板 / 重启后的首次切换）：从 localStorage 兜底恢复文本草稿
             const text = textOnly(draftLSKey(sessionId));
-            if (text.trim()) {
-                draft = {text, attachments: []};
+            const attachments=readItems(sessionId);
+            if (text.trim() || attachments.length) {
+                draft = {text, attachments};
                 drafts.set(sessionId, draft);
             }
         }
@@ -123,15 +138,14 @@ export function createAIComposerDrafts(deps: AIComposerDraftsDeps) {
     }
 
     // Writing only text must not discard pending images or other attachments.
-    function setDraft(sessionId: string, text: unknown, temporary = false) {
+    function setDraft(sessionId: string, text: unknown, temporary = false, items?:any[]) {
         if (!sessionId) return;
         const value = String(text ?? '');
-        const attachments = drafts.get(sessionId)?.attachments || [];
+        const attachments = items?.slice() || readItems(sessionId);
         if (value || attachments.length) drafts.set(sessionId, {text: value, attachments});
         else drafts.delete(sessionId);
         if (temporary) return;
-        if (value.trim()) kvSetJson(draftLSKey(sessionId), {text: value});
-        else kvRemove(draftLSKey(sessionId));
+        persistText(sessionId,value,attachments);
     }
 
     function appendText(sessionId: string, text: string, active: boolean) {
@@ -142,5 +156,5 @@ export function createAIComposerDrafts(deps: AIComposerDraftsDeps) {
         if (active) deps.applyDraft(drafts.get(sessionId) || null);
     }
 
-    return {save, load, drop, stashWorkspace, takeWorkspace, setDraft, readText, appendText};
+    return {save, load, drop, stashWorkspace, takeWorkspace, setDraft, readText, readItems, appendText};
 }

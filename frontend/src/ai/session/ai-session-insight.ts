@@ -23,7 +23,9 @@ function textOf(value: unknown): string {
  * `trigger` 决定轮末执行时 `byAI`：手动压缩不能被标成 AI 发起（压缩记录的状态行按它区分来源）。
  */
 import {setCompactIntent} from './ai-compact-intent.ts';
+import {hasCompactHistory} from '../chat/ai-compact-plan.ts';
 export type QueuedCompact = {
+    causes?: string[];
     intentId?: string;
     version?: number;
     needsConfirmation?: boolean;
@@ -539,34 +541,42 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
     // 生成中允许登记——不打断在飞流，轮末空闲时统一执行；按钮 / /compact / AI 工具走同一套语义。
 
     /** 登记一条压缩意图；返回 `{ok, merged, message}`，不允许时 ok=false + 人话原因。 */
+    function rejectedIntent(session: AISessionInsightSubject | null | undefined, message: string) {
+        const pending = queuedCompactOf(session);
+        return {ok: false, status: 'rejected', sessionId: session?.id || '', intentId: pending?.intentId || '',
+            version: pending?.version || 0, reason: message, message};
+    }
     function queueCompact(session: AISessionInsightSubject | null | undefined, options: Dict | null | undefined): Dict {
-        if (!session) return {ok: false, message: '没有可压缩的会话。'};
+        if (!session) return rejectedIntent(session, '没有可压缩的会话。');
         const scope = deps.currentScopeOf(session);
         if (scope === 'read') {
-            return {ok: false, message: 'read 档不能压缩本会话历史（压缩会归档消息）。请先把本会话切到 edit 或更高档。'};
+            return rejectedIntent(session, 'read 档不能压缩本会话历史（压缩会归档消息）。请先把本会话切到 edit 或更高档。');
         }
-        if (session.archivedAt) return {ok: false, message: '该会话已归档，请先取消归档再压缩。'};
+        if (session.archivedAt) return rejectedIntent(session, '该会话已归档，请先取消归档再压缩。');
         const messageCount = Array.isArray(session.messages) ? session.messages.length : 0;
-        if (messageCount < 2) return {ok: false, message: '消息太少（当前 ' + messageCount + ' 条，没有可归档的历史）。'};
+        if (!hasCompactHistory(session)) return rejectedIntent(session, '消息太少（当前 ' + messageCount + ' 条，没有可归档的历史）。');
         const instruction = textOf(options && options.instruction).slice(0, 500);
         const reason = textOf(options && options.reason).slice(0, 200);
         const trigger = options && options.trigger === 'ai' ? 'ai' : 'manual';
         const previous = queuedCompactOf(session);
         const merged = !!previous;
-        if (trigger === 'ai' && previous?.trigger === 'manual')
-            return {ok: true, merged, message: '已登记用户指定的压缩重点，保留用户要求。'};
+        if (trigger === 'ai' && previous?.trigger === 'manual') {
+            if (previous.needsConfirmation) return rejectedIntent(session, '上次手动请求尚待用户确认。');
+            previous.causes = ['manual', 'ai'];
+            return {ok: true, status: 'merged', reason: 'manual-priority', sessionId: session.id, intentId: previous.intentId, version: previous.version, merged, message: '已登记用户指定的压缩重点，保留用户要求。'};
+        }
         const intentId = previous?.intentId || crypto.randomUUID();
         const same = previous?.intentId && !previous.needsConfirmation && previous.trigger === trigger &&
             previous.instruction === (instruction || previous.instruction) && previous.reason === reason;
         const version = (previous?.version || 0) + (same ? 0 : 1);
-        if (!same) setCompactIntent(session, {intentId, version, needsConfirmation: false, waitingForSlot: !!deps.isCompacting?.(), instruction: instruction || previous?.instruction || '', reason, requestedAt: Date.now(), trigger});
+        if (!same) setCompactIntent(session, {intentId, version, causes: [...new Set([...(previous?.causes || []), trigger])], needsConfirmation: false, waitingForSlot: !!deps.isCompacting?.(), instruction: instruction || previous?.instruction || '', reason, requestedAt: Date.now(), trigger});
         deps.persistSessions();
         logActivity('ai.compact-request', textOf(session.id),
             {trigger, messages: messageCount, hasFocus: !!instruction, hasReason: !!reason});
         const focus = instruction ? '（焦点：' + instruction + '）' : '';
         return {
             ok: true,
-            merged, intentId, version, sessionId: session.id,
+            status: merged ? 'merged' : 'registered', reason: same ? 'duplicate' : trigger, merged, intentId, version, sessionId: session.id,
             message: '已登记压缩' + focus + '：当前回复或工具组结束后尝试执行。'
                 + '执行会调用模型生成摘要，必要时重试一次（消耗 token）。',
         };
@@ -574,11 +584,12 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
 
     /** 取消已排队的压缩；没有排队项时 ok=false（UI 据此不提示成功）。 */
     function cancelQueuedCompact(session: AISessionInsightSubject | null | undefined): Dict {
-        if (!session || !queuedCompactOf(session)) return {ok: false, message: '当前没有排队的压缩。'};
-        setCompactIntent(session, null);
+        if (!session || !queuedCompactOf(session)) return rejectedIntent(session, '当前没有排队的压缩。');
+        const previous = queuedCompactOf(session)!;
+        setCompactIntent(session, null, previous);
         deps.persistSessions();
         logActivity('ai.compact-cancel', textOf(session.id), {});
-        return {ok: true, message: '已取消排队的压缩。'};
+        return {ok: true, status: 'cancelled', reason: 'user', sessionId: session.id, intentId: previous.intentId, version: previous.version, message: '已取消排队的压缩。'};
     }
 
     // 压缩请求（compact_session）：只登记意图，当前工具组结算后由回合宿主消费。
@@ -596,7 +607,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
         }
         if (session.archivedAt) return '该会话已归档，请先取消归档再压缩。';
         const messageCount = Array.isArray(session.messages) ? session.messages.length : 0;
-        if (messageCount < 2) return '消息太少（当前 ' + messageCount + ' 条，没有可归档的历史）。';
+        if (!hasCompactHistory(session)) return '消息太少（当前 ' + messageCount + ' 条，没有可归档的历史）。';
         const instruction = textOf(params && params.instruction).slice(0, 500);
         const reason = textOf(params && params.reason).slice(0, 200);
         // full 档直通；edit / auto 走审批卡（已勾「总是允许」则免问）
@@ -625,7 +636,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
             if (deps.isCompacting?.()) pending.waitingForSlot = true;
             return false;
         }
-        if (!Array.isArray(session.messages) || session.messages.length < 2 || deps.currentScopeOf(session) === 'read') {
+        if (!hasCompactHistory(session) || deps.currentScopeOf(session) === 'read') {
             setCompactIntent(session, null, pending);
             deps.persistSessions();
             return false;

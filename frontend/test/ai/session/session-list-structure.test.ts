@@ -243,8 +243,6 @@ test('resolveListClickTarget：状态 / 定时 / 编排 / 更多 / 条目 / 背�
     assert.equal(resolveListClickTarget(chain(['.ai-session-orch-toggle', '.ai-session-item'])), 'orch-toggle');
     assert.equal(resolveListClickTarget(chain(['.ai-session-more', '.ai-session-item'])), 'more');
     assert.equal(resolveListClickTarget(chain(['.ai-session-tag-badge', '.ai-session-item'])), 'tag');
-    assert.equal(resolveListClickTarget(chain(['.ai-session-tag-edit', '.ai-session-item'])), 'tag-edit');
-    assert.equal(resolveListClickTarget(chain(['.ai-session-stop', '.ai-session-tag-edit', '.ai-session-item'])), 'stop');
     assert.equal(resolveListClickTarget(chain(['.ai-session-item'])), 'item');
     assert.equal(resolveListClickTarget(chain([])), 'none');
     // 停止按钮优先于「更多」：两者都是条目内的按钮，点停止不能被当成打开菜单

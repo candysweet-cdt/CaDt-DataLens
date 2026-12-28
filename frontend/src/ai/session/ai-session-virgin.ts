@@ -14,6 +14,7 @@ import {isNoWorkspaceSession, workspaceKey} from './ai-session-scope.ts';
 
 export type AISessionVirginDeps = {
     sessions: {
+        hasSideDraft?:(id:string)=>boolean;
         list: () => any[];
         current: () => any;
         activeId: () => string;
@@ -73,7 +74,8 @@ export function createAISessionVirgin(deps: AISessionVirginDeps): AISessionVirgi
         if ((session.todos || []).length || (session.changes || []).length || (session.reminders || []).length) return false;
         if (session.summary) return false;
         const title = aiTextOf(session.title).trim();
-        return !title || title === '新会话';
+        if (title && title !== '新会话') return false;
+        return !deps.sessions.hasSideDraft?.(session.id) && !deps.sessions.list().some(s=>s.sideOf===session.id);
     }
 
     // 存量去重：主窗口与悬浮窗是两个进程，各自启动都会落一个占位空会话，磁盘上可能攒下多个

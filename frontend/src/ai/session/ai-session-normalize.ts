@@ -146,8 +146,7 @@ export function normalizeSession(raw: unknown, index = 0) {
         ...(raw.sideSource ? {sideSource:sideSourceOf(raw)} : {}),
         // 编排归属（批次/仲裁角色）：随 meta 持久化；票据不落盘。
         orchestration: normalizeSessionOrchestration(raw.orchestration),
-        // 隔离 worktree 会话态（唯一归属凭证；fork/支线/投递产生的新会话不继承——
-        // 它们走 createSessionData 新建，raw 里没有这个字段就归一成 null）
+        // 工作侧聊可共享创建时的隔离区登记；普通分支和投递不继承。
         worktree: normalizeWorktreeState(raw.worktree),
         // OpenCode 稳定会话标识：存量会话读盘时没有就补生成一个，下次保存即持久化。
         opencodeSessionId: aiTextOf(raw.opencodeSessionId) || newOpencodeSessionId(),

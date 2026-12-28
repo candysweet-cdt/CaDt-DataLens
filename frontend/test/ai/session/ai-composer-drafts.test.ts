@@ -303,3 +303,14 @@ test('支线带回：追加正文保留可见的未保存文字与图片，不�
     assert.equal(mod.readText(other.id), '另一条草稿\n\n追加');
     assert.equal(env.composer.text, '主对话写到一半\n\n旁路结论');
 }));
+
+test('无正文引用独立恢复，不把同一草稿的文件数据写入 KV',withKv(async({env,kv,sess})=>{
+    const mod=createAIComposerDrafts(env.deps), a=sess('source'), b=sess('target');
+    mod.setDraft(a.id,'',false,[{kind:'message_quote',label:'引用',content:'问这句',id:'q',data:'private'}, {kind:'image',data:'private'}]);
+    const key=[...kv.mem.keys()][0], saved=kv.mem.get(key);
+    assert.ok(!saved.includes('private'));
+    kv.mem.set(key.replace(encodeURIComponent(a.id),encodeURIComponent(b.id)),saved);
+    mod.load(b.id,b);
+    assert.equal(env.composer.attachments.length,1);
+    assert.equal(env.composer.attachments[0].content,'问这句');
+}));

@@ -733,10 +733,6 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 }
                 return;
             }
-            if (kind === 'tag-edit') {
-                if (session) tagsView.openEditor(session, itemEl);
-                return;
-            }
             if (kind === 'item') {
                 if (!session) return;
                 ensureOpen();
@@ -1062,9 +1058,6 @@ export function createAISessionList(ctx: AISessionListDeps) {
             const more = IconButton({icon: 'more', accessibleName: '会话操作', appearance: 'plain', className: 'ai-session-more'});
             more.dataset.aiListFocus = 'more';
             more.setAttribute('aria-haspopup', 'true');
-            const tagEdit = IconButton({icon: 'bookmark', iconSize: 12, accessibleName: '编辑标签', tip: '编辑标签', appearance: 'plain', className: 'ai-session-tag-edit'});
-            tagEdit.dataset.aiListFocus = 'tag-edit';
-            side.appendChild(tagEdit);
             side.appendChild(more);
             item.appendChild(main);
             const action = archived || session.archivedAt ? '' : stopAction(session.id);
@@ -1611,9 +1604,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
         const more = IconButton({icon: 'more', accessibleName: '会话操作', appearance: 'plain', className: 'ai-session-more'});
         more.dataset.aiListFocus = 'more';
         more.setAttribute('aria-haspopup', 'true');
-        const chatTagEdit = IconButton({icon: 'bookmark', iconSize: 12, accessibleName: '编辑标签', tip: '编辑标签', appearance: 'plain', className: 'ai-session-tag-edit'});
-        chatTagEdit.dataset.aiListFocus = 'tag-edit';
-        side.append(chatTagEdit, more);
+        side.appendChild(more);
         item.appendChild(main);
         const action = archived || session.archivedAt ? '' : stopAction(session.id);
         if (action) item.appendChild(incremental.buildStopButton(action));
@@ -1629,7 +1620,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 ensureOpen();
                 if (currentSession()?.id !== session.id || session._stub) await switchSession(session.id,'side-create');
                 const owner = currentSession();
-                if (owner && owner.id === session.id) openSideChat({session:owner});
+                const source = sessionById(session.id);
+                if (owner && source && owner.id === (source.sideOf || source.id)) openSideChat({session:source});
             },
             togglePin: () => toggleSessionPin(session),
             rename: () => renameSession(session),

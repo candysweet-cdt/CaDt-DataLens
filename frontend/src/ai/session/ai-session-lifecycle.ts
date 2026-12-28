@@ -10,6 +10,7 @@
 // 候选池 / 排序 / 切换本体不在本模块：切换走 navigation（唯一写入口），本模块只决定
 // 「要不要动这个会话」与「动完之后回到哪个会话」。
 
+import {promoteWorkSide} from './side-work.ts';
 import {isChatSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey} from './ai-session-scope.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
@@ -25,6 +26,7 @@ import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
  */
 export type AISessionLifecycleDeps = {
     sessions: {
+        sides?:{load:(s:any)=>Promise<unknown>; detach:(id:string)=>void;failed:(id:string)=>boolean};
         draftsOf?: (id:string)=>Array<{id:string;_sending?:boolean}>;
         list: () => SessionLike[];
         current: () => SessionLike | null;
@@ -235,8 +237,19 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
         const drafts = () => deps.sessions.draftsOf?.(session.id) || [];
         const pending = drafts().slice();
         const discard = pending.length ? ' 同时丢弃 ' + pending.length + ' 个尚未发送的侧聊草稿（含附件）。' : '';
-        const count = childrenOf(session.id).length;
-        const note = count ? ' 将保留 ' + count + ' 条侧聊及其来源摘录，转为独立会话后可继续。' : '';
+        const children = childrenOf(session.id);
+        const count = children.length;
+        const stubs = children.filter((c:any)=>c._stub);
+        const sides = deps.sessions.sides;
+        if (stubs.length && sides) {
+            void Promise.all(stubs.map(c=>sides.load(c))).then(()=>{
+                if (deps.sessions.byId(session.id)!==session || stubs.some((c:any)=>c._stub || c._loadError))
+                    return deps.ui.flash('部分侧聊载入失败，未删除主会话',true);
+                deleteSession(session);
+            }).catch(()=>deps.ui.flash('侧聊载入失败，未删除主会话',true));
+            return;
+        }
+        const note = count ? ' 将保留 ' + count + ' 条侧聊及其历史，并自动转为独立会话。' : '';
         deps.ui.confirm('删除会话「' + (session.title || '新会话') + '」及其全部消息？' + note + discard, () => {
             // 确认框停留期间会话可能开始起轮 / 压缩，落地前必须重新校验。
             if (sideBusy(session.id) || deps.busy.isBusy(session.id) || deps.busy.turnStarting(session.id) || deps.busy.compactPreparing(session.id)) {
@@ -247,6 +260,17 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
             if (latest.some(d=>d._sending || !pending.includes(d)) || deps.sessions.byId(session.id)!==session) {
                 deps.ui.flash('会话或侧聊草稿已变化，请重新确认删除',true);
                 return;
+            }
+            const current = childrenOf(session.id);
+            if (children.length!==current.length || current.some((s:any)=>!children.includes(s) ||
+                s._stub || s._loadError || sides?.failed(s.id))) {
+                deps.ui.flash('侧聊已变化或仍有失败稿，请处理后再删除',true);
+                return;
+            }
+            for (const child of current) {
+                sides?.detach(child.id);
+                promoteWorkSide(child);
+                deps.persist.queueLog(child);
             }
             for (const draft of latest) deps.cleanup.composerDraft(draft.id);
             deps.registry.removeById(session.id);

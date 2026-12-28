@@ -319,7 +319,7 @@ export function buildSessionMenuItems(session: any, env: any) {
     const archived = !!session.archivedAt;
     const items: any[] = [
         {label: session.mode === 'chat' ? '新建聊天' : '新建会话', icon: 'plus', act: 'new'},
-        ...(session.mode === 'chat' || session.sideOf || archived || session.worktree ? [] : [{label: '新建侧聊', icon: 'sidechat', act: 'newSide'}]),
+        ...(session.mode === 'chat' || (session.sideOf && session.sideChatMode !== 'work') || archived ? [] : [{label: '新建侧聊', icon: 'sidechat', act: 'newSide'}]),
         {sep: true},
         {label: session.pinned ? '取消置顶' : '置顶会话', icon: 'pin', disabled: archived, act: 'togglePin'},
         {label: '重命名会话…', icon: 'rename', act: 'rename'},

@@ -488,6 +488,21 @@ test('disk store: streaming messages are not persisted until final', async () =>
     assert.equal(loaded[0].messages.length, 2);
 });
 
+test('仅压缩来源的 checkpoint 重放不移动侧聊消息', async () => {
+    const backend=fakeBackend(), store=makeDiskStore({backend});
+    const session=newSession({sideOf:'p',sideChatMode:'work',sideSource:{version:2,parentId:'p',parts:[{role:'user',content:'资料'}]},
+        messages:[{role:'user',content:'问题',ts:1}]});
+    await store.persistSession(session);
+    await assert.rejects(store.commitCompact(session,0,{text:'无来源标记'},()=>true,assert.fail));
+    const summary={text:'归纳',sideSourceCovered:true,upTo:0};
+    await store.commitCompact(session,0,summary,()=>true,()=>{session.summary=summary;});
+    await store.flush();
+    const [loaded]=await store.loadAll(null,undefined);
+    assert.equal(loaded.summary.sideSourceCovered,true);
+    assert.equal(loaded.sideSource.parts[0].content,'资料');
+    assert.deepEqual(loaded.messages.map(m=>m.content),['问题']);
+});
+
 test('disk store: archive moves messages and keeps summary', async () => {
     const backend = fakeBackend();
     const store = makeDiskStore({backend});
@@ -1204,4 +1219,36 @@ test('追加已成功但回执和读回都失败，下一次写盘先对账且�
     assert.equal((backend._logs.get('s1').match(/"t":"archive"/g) || []).length,1);
     const [loaded] = await store.loadAll(null, undefined);
     assert.deepEqual(loaded.messages.map(m => m.content),['two','three']);
+});
+
+test('归档后 meta 写入失败，冷启动只从日志恢复一次完整检查点及原问题定位', async()=>{
+    const backend = fakeBackend();
+    const store = makeDiskStore({backend,onError:()=>undefined});
+    const session = newSession({messages:[{role:'user',ts:22,content:'goal'},{role:'assistant',content:'answer',status:'done'},
+        {role:'assistant',content:'tail',status:'done',usage:{totalTokens:800}}]});
+    await store.persistSession(session);
+    const mid = session._mids[0];
+    backend.AISessionWriteMeta = async()=>{throw new Error('meta failure');};
+    const summary = {text:'saved',turnOrigin:{mid:'',startedAt:22}};
+    await assert.rejects(store.commitCompact(session,2,summary,()=>true,()=>{
+        session.archived = session.messages.splice(0,2);
+        session.summary = summary;
+    }), /meta failure/);
+    const [reload] = await makeDiskStore({backend}).loadAll(null,undefined);
+    assert.equal(reload.summary.turnOrigin.mid,mid);
+    assert.equal(reload.summary.text,'saved');
+    assert.equal(reload.messages.length,1);
+    assert.equal(reload.messages[0].usage.preCompact,true);
+    assert.equal(reload.archived.length,2);
+    assert.equal((backend._logs.get('s1').match(/"t":"archive"/g)||[]).length,1);
+});
+
+test('超过 1 MiB 的多字节 meta 在 archive 追加前被拒绝',async()=>{
+    const backend = fakeBackend();
+    const store = makeDiskStore({backend,onError:()=>undefined});
+    const session = newSession({messages:[{role:'user',content:'goal'},{role:'assistant',content:'answer'}]});
+    await store.persistSession(session);
+    await assert.rejects(store.commitCompact(session,1,{text:'字'.repeat(400000)},()=>true,assert.fail),/1 MiB/);
+    assert.equal(session.messages.length,2);
+    assert.doesNotMatch(backend._logs.get('s1'),/"t":"archive"/);
 });

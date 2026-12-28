@@ -72,6 +72,7 @@ test('空会话判定：默认标题 + 无内容才算没动过', () => {
     assert.equal(virgin.isVirgin(emptySession('a')), true);
     assert.equal(virgin.isVirgin(emptySession('a', {title: ''})), true, '空标题也算默认');
     assert.equal(virgin.isVirgin(null), false);
+    assert.equal(makeEnv({list:[{sideOf:'a'}]}).virgin.isVirgin(emptySession('a')),false,'不能回收有侧聊的空父会话');
 });
 
 test('空会话判定：有消息 / 待办 / 变更 / 提醒 / 摘要 都不算', () => {

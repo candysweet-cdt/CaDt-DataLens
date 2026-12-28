@@ -105,7 +105,7 @@ export type AISessionPermissionActions = {
     setScope: (scope: string, target?: any, valid?: () => boolean, onConfirm?:()=>void) => void;
     setPlanMode: (on: boolean, announce?: boolean, force?: boolean, target?: any) => boolean;
     togglePlanMode: () => void;
-    handlePlanCommand: (arg: string) => void;
+    handlePlanCommand: (arg: string,target?:any,submit?:(text:string)=>void) => void;
     setVisualMode: (mode: string) => boolean;
 };
 
@@ -342,14 +342,14 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
         deps.ui.focusInput();
     }
 
-    function handlePlanCommand(arg: string): void {
+    function handlePlanCommand(arg: string,target?:any,submit?:(text:string)=>void): void {
         const value = String(arg || '').trim();
         if (value.toLowerCase() === 'off' || value === '关闭') {
-            setPlanMode(false);
+            setPlanMode(false,true,false,target);
             return;
         }
-        if (!setPlanMode(true, !value)) return;
-        if (value) void deps.ui.submit(value);
+        if (!setPlanMode(true, !value,false,target)) return;
+        if (value) void (submit || deps.ui.submit)(value);
     }
 
     /**

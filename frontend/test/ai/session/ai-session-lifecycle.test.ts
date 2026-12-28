@@ -384,3 +384,19 @@ test('B33 接线：六个生命周期动作只许委托，十项清理在装配�
     }
     assert.match(panel, /lifecycle\.bind\(\{/, '窄写口（switch / setActive / isUnbound / 草稿三件）必须在 bind 里补齐');
 });
+
+test('删除主会话保留并提升所有工作侧聊，确认期间新增侧聊则取消',()=>{
+    const parent=session('p'), side=session('s',{sideOf:'p',sideChatMode:'work',messages:[{sideInherited:true,content:'来源'}]});
+    const env=makeEnv({sessions:[parent,side],current:parent});
+    env.lifecycle.deleteSession(parent);
+    env.sessions.push(session('late',{sideOf:'p',sideChatMode:'work'}));
+    env.calls.confirm[0].onOk();
+    assert.equal(side.sideOf,'p');
+    assert.ok(env.sessions.includes(parent));
+    env.lifecycle.deleteSession(parent);
+    env.calls.confirm[1].onOk();
+    assert.ok(!env.sessions.includes(parent));
+    assert.equal(side.sideOf,'');
+    assert.equal(side.sideChatMode,'');
+    assert.deepEqual(side.messages,[{content:'来源'}]);
+});

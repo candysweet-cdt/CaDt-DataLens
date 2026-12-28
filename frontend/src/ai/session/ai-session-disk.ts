@@ -422,7 +422,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         if (!session || !session.id) return Promise.resolve();
         // 首发预检会暂时登记会话。其他会话触发的全表保存不能把失败稿变成空历史。
         if (session.sideChatMode === 'unsupported' || (session._sending && session.sideChatMode === 'work' &&
-            !session.messages?.some((m:any)=>m.role==='user' && m.kind!=='sidechat-context'))) return Promise.resolve();
+            !session.messages?.some((m:any)=>m.role==='user' && !m.sideInherited && m.kind!=='sidechat-context'))) return Promise.resolve();
         if (session._loadError) return Promise.resolve(); // 正文没读出来时禁止写，避免覆盖磁盘历史
         try {
             requireBackend();
@@ -569,12 +569,25 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
             if (!valid()) throw new Error('压缩目标已变化');
             await runPersistSession(session);
             const mids = session._mids.slice();
-            if (!valid() || count < 1 || count >= mids.length || session._needsRewrite)
+            const sourceOnly = count === 0 && session.sideSource && !session.summary?.sideSourceCovered &&
+                summary?.sideSourceCovered === true && summary.text?.trim();
+            if (!valid() || (count < 1 && !sourceOnly) || count >= mids.length || session._needsRewrite)
                 throw new Error('历史尚未完整保存，已取消压缩');
+            const origin = summary.turnOrigin;
+            if (origin && !origin.mid) {
+                const index = session.messages.slice(0, count).findLastIndex((m: any) => m.role === 'user' &&
+                    !m.steer && !m.app && !m.notice && !m.systemNote && Number(m.turnStartedAt || m.ts) === origin.startedAt);
+                if (index >= 0) summary.turnOrigin = {...origin, mid: mids[index]};
+            }
             summary.checkpointId = newMid();
             const prior = session.archivedUsage ? [] : (session.archived || []);
             summary.archivedUsage = addArchivedUsage(session.archivedUsage, prior.concat(session.messages.slice(0, count)));
             summary.retainedThrough = mids.at(-1);
+            // 与 Go aiSessionMetaLimit 一致，按实际 UTF-8 字节数判断，不能先追加再发现 meta 必然失败。
+            const preview = metaForWrite({...session, summary, archivedUsage: summary.archivedUsage,
+                messages: session.messages.slice(count), updatedAt: Date.now()});
+            if (new TextEncoder().encode(JSON.stringify(preview)).length > 1 << 20)
+                throw new Error('压缩后的会话元数据超过 1 MiB，未归档。');
             const line = encodeSessionLines([encodeArchiveEvent(count, summary)]);
             const apply = () => {
                 session._archivedMids = (session._archivedMids || []).concat(mids.slice(0, count));
@@ -603,7 +616,11 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
                 await backend.AISessionAppend(session.id, line, false);
             } catch (error) {
                 unresolved.set(key, reconcile);
-                await reconcile();
+                try {
+                    await reconcile();
+                } catch (cause) {
+                    throw Object.assign(new Error('压缩提交待核对，请重新加载会话。' + String(cause)), {pendingCompactCommit:true});
+                }
                 if (session.summary !== summary) throw error;
                 await writeMetaIfChanged(session, true);
                 await refreshStat(session);
@@ -1427,6 +1444,55 @@ export type AIConversationLogDeps = {
     persistSessions: (...args: any[]) => any;
 };
 
+// 压缩记录明细：只进对话日志（溯源用），界面与模型上下文都不展示这些数字。
+function compactDetailLines(summary: any): string[] {
+    const s = summary && typeof summary === 'object' ? summary : null;
+    const t = s && s.trigger && typeof s.trigger === 'object' ? s.trigger : null;
+    if (!t) return [];
+    const n = (v: any) => Number(v) || 0;
+    const kindLabels: Record<string, string> = {auto: '自动触发', manual: '手动触发', ai: 'AI 请求'};
+    const causeLabels: Record<string, string> = {manual: '手动', ai: 'AI 请求', auto: '自动', overflow: '超窗恢复', threshold: '达到阈值'};
+    const causes = Array.isArray(t.causes) ? t.causes.map((k: string) => causeLabels[k] || k).filter(Boolean) : [];
+    const out: string[] = ['### 压缩记录', ''];
+    const head: string[] = [];
+    if (n(s.createdAt)) head.push('时间：' + new Date(n(s.createdAt)).toLocaleString());
+    head.push('触发：' + (kindLabels[t.kind] || t.kind || '未知'));
+    if (causes.length) head.push('原因：' + causes.join('、'));
+    if (t.model) head.push('模型：' + t.model + (t.profileName ? '（' + t.profileName + '）' : ''));
+    if (t.instruction) head.push('用户指令：' + t.instruction);
+    out.push('- ' + head.join(' · '));
+    out.push('- 归档 ' + n(t.archived ?? s.before?.archived) + ' 条' +
+        (n(s.before?.messages) ? '（压缩前共 ' + n(s.before?.messages) + ' 条）' : '') +
+        ' · 保留 ' + n(t.retained) + ' 条');
+    const meta: string[] = [];
+    if (n(t.windowSize)) meta.push('窗口 ' + n(t.windowSize));
+    if (n(t.threshold)) meta.push('阈值 ' + Math.round(n(t.threshold) * 100) + '%');
+    if (t.limits && typeof t.limits === 'object') {
+        meta.push('软线 ' + n(t.limits.soft) + ' / 硬线 ' + n(t.limits.hard) + ' / 目标 ' + n(t.limits.target));
+    }
+    out.push('- 上下文：压前约 ' + n(t.estimate) + ' tokens → 压后约 ' + n(t.after) + ' tokens（释放 ' +
+        Math.max(0, n(t.estimate) - n(t.after)) + '）' + (meta.length ? ' · ' + meta.join(' · ') : ''));
+    const sum: string[] = [];
+    if (n(t.maxTokens)) sum.push('上限 ' + n(t.maxTokens) + ' tokens');
+    if (n(t.retainBudget)) sum.push('保留预算 ' + n(t.retainBudget) + ' tokens');
+    sum.push('请求 ' + n(t.requests) + ' 次');
+    sum.push(t.auxiliaryTokens ? '摘要用量 ' + n(t.auxiliaryTokens) + ' tokens' : '摘要用量未返回');
+    if (n(t.elapsedMs)) sum.push('耗时 ' + (n(t.elapsedMs) / 1000).toFixed(1) + ' 秒');
+    out.push('- 摘要：' + sum.join(' · '));
+    const tail: string[] = [];
+    if (t.degraded || s.coverage?.degraded) tail.push('摘要已降级（保留前一份）');
+    if (s.cutKind) tail.push('切分=' + (s.cutKind === 'tool-group' ? '工具组' : '用户回合'));
+    if (s.coverage?.truncated) tail.push('转录已截断（' + n(s.coverage.chars) + ' 字符）');
+    if (s.archiveKey) {
+        tail.push('归档副本 ' + s.archiveKey + (s.archiveTruncated
+            ? '（保存头尾；全文 ' + n(s.archiveBytes) + ' 字节）' : '（全文 ' + n(s.archiveBytes) + ' 字节）'));
+    } else {
+        tail.push('无独立归档副本');
+    }
+    out.push('- ' + tail.join(' · '));
+    return out;
+}
+
 export function createAIConversationLog(ctx: AIConversationLogDeps) {
     const backend = ctx.backend || {};
     const getConfig = ctx.getConfig;
@@ -1550,6 +1616,8 @@ export function createAIConversationLog(ctx: AIConversationLogDeps) {
         lines.push('');
         if (session.summary && session.summary.text) {
             lines.push('## 会话摘要', '', session.summary.text, '');
+            const details = compactDetailLines(session.summary);
+            if (details.length) lines.push(...details, '');
         }
         // 归档 = sidecar 尾部（vacuum 前的历史）+ 内存归档（vacuum 后新增的压缩）。
         const archived = Array.isArray(archivedOverride)

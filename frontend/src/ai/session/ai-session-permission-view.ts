@@ -62,6 +62,7 @@ export type AISessionPermissionViewDeps = {
         enabledOn: (session: SessionLike) => boolean;
         activeOn: (session: SessionLike) => boolean;
         /** 控制中的补充信息（reason 进跑马灯文案）；不在控制中返回 null。 */
+        owner?:()=>SessionLike|null;
         activeInfo: (session: SessionLike) => {reason?: string} | null;
     };
 };
@@ -70,7 +71,8 @@ export function createAISessionPermissionView(deps: AISessionPermissionViewDeps)
     /** 桌面控制提示：标题胶囊 + 面板顶部跑马灯（控制模式是易失态，退出即消失）。 */
     function syncDesktop(): void {
         const nodes = deps.nodes();
-        const session = deps.sessions.current();
+        const owner = deps.desktop.owner?.();
+        const session = owner || deps.sessions.current();
         const enabled = !!(session && deps.desktop.enabledOn(session));
         const active = !!(session && deps.desktop.activeOn(session));
         if (nodes.chipDesktop) {
@@ -83,7 +85,7 @@ export function createAISessionPermissionView(deps: AISessionPermissionViewDeps)
             }
             nodes.chipDesktop.classList.toggle('hidden', !enabled);
             nodes.chipDesktop.classList.toggle('active', active);
-            const tip = active
+            const tip = owner && owner !== deps.sessions.current() ? '定位正在控制电脑的会话 · '+owner.title : active
                 ? 'AI 正在控制你的电脑 · 点此关闭桌面控制并立即收回'
                 : '本会话已启用桌面控制（AI 尚未进入控制模式）· 点此关闭';
             nodes.chipDesktop.dataset.tip = tip;
@@ -100,7 +102,7 @@ export function createAISessionPermissionView(deps: AISessionPermissionViewDeps)
                 const text = nodes.desktopMarquee.querySelector('.ai-marquee-text');
                 if (text) {
                     const reason = info && info.reason ? '：' + info.reason : '';
-                    text.textContent = 'AI 正在控制你的电脑' + reason + ' · 点此立即收回';
+                    text.textContent = (owner?.title ? owner.title+' · ' : '') + 'AI 正在控制你的电脑' + reason + ' · 点此立即收回';
                 }
             }
         }
