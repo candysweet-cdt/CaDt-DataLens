@@ -346,6 +346,71 @@ export function buildTrendModel(daily: unknown, modelNames: unknown, limit: numb
     };
 }
 
+// hourRangeLabel 小时桶标题：HH:00–HH+1:00，带 dateKey（YYYY-MM-DD）时补全日期前缀。
+export function hourRangeLabel(hour: unknown, dateKey: string = ''): string {
+    const h = Math.max(0, Math.min(23, Math.trunc(Number(hour) || 0)));
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const end = h === 23 ? '24:00' : pad(h + 1) + ':00';
+    return (dateKey ? dateKey + ' ' : '') + pad(h) + ':00–' + end;
+}
+
+export interface HourlyTrendModel {
+    labels: string[];
+    fullLabels: string[];
+    series: Array<{name: string; data: Array<number | null>}>;
+}
+
+// buildHourlyTrendModel 「今日」逐小时趋势：固定 24 桶，未来小时（> currentHour）填 null，
+// 让折线在当前时刻收尾，而不是向基线 0 假跌（0 点和刚过 0 点也不会只剩孤零零一个点）。
+export function buildHourlyTrendModel(
+    hourly: unknown,
+    modelNames: unknown,
+    currentHour: unknown,
+    limit: number = MODEL_SLICE_LIMIT,
+): HourlyTrendModel {
+    const rows = Array.isArray(hourly) ? hourly as Array<{hour?: unknown, models?: unknown}> : [];
+    const byHour = new Map<number, Array<{model?: unknown, tokens?: unknown}>>();
+    for (const row of rows) {
+        if (!row) continue;
+        const h = Number(row.hour);
+        if (Number.isInteger(h) && h >= 0 && h < 24) {
+            byHour.set(h, Array.isArray(row.models) ? row.models : []);
+        }
+    }
+    const cur = Math.max(0, Math.min(23, Math.trunc(Number(currentHour) || 0)));
+    const labels: string[] = [];
+    const fullLabels: string[] = [];
+    for (let h = 0; h < 24; h++) {
+        labels.push(String(h).padStart(2, '0') + ':00');
+        fullLabels.push(hourRangeLabel(h));
+    }
+    const names = (Array.isArray(modelNames) ? modelNames : [])
+        .slice(0, Math.max(1, limit))
+        .map(String);
+    return {
+        labels,
+        fullLabels,
+        series: names.map((name) => ({
+            name,
+            data: labels.map((_, h) => {
+                if (h > cur) return null;
+                const hit = (byHour.get(h) || []).find((item) => item && item.model === name);
+                return hit ? Number(hit.tokens) || 0 : 0;
+            }),
+        })),
+    };
+}
+
+// buildSingleModelHourlyTrend 单模型的今日逐小时序列（复用多模型桶口径）。
+export function buildSingleModelHourlyTrend(
+    hourly: unknown,
+    model: string,
+    currentHour: unknown,
+): {labels: string[]; fullLabels: string[]; data: Array<number | null>} {
+    const trend = buildHourlyTrendModel(hourly, [model], currentHour, 1);
+    return {labels: trend.labels, fullLabels: trend.fullLabels, data: trend.series[0].data};
+}
+
 // 模型切片的最小面（环形图项）。
 interface ModelSlice {
     model?: unknown;
@@ -378,6 +443,24 @@ export function splitModelSlices(models: unknown, limit: number = MODEL_SLICE_LI
             share: sum('share'),
             merged: rest.length,
         },
+    };
+}
+
+// buildDonutSlices 环形图切片 + 交互图例开关状态：
+// 列表保留全部切片（被关掉的标 hidden=true 置灰、可再次点回），visible 只含当前绘制项；
+// colorIndex 固定取未过滤列表中的下标，保证隐藏某项后其它项颜色不乱跳。
+export function buildDonutSlices(rows: unknown, hidden: unknown, limit: number = MODEL_SLICE_LIMIT) {
+    const {items, other} = splitModelSlices(rows, limit);
+    const merged = other ? [...items, other] : items;
+    const hiddenSet = new Set<string>((Array.isArray(hidden) ? hidden : []).map((key) => String(key)));
+    const all = merged.map((item, index) => {
+        const key = String(item.model || '');
+        return {...item, key, colorIndex: index, hidden: hiddenSet.has(key)};
+    });
+    return {
+        all,
+        visible: all.filter((item) => !item.hidden),
+        hiddenCount: all.filter((item) => item.hidden).length,
     };
 }
 
@@ -487,6 +570,7 @@ export function emptySnapshot(range: string = '30d') {
         },
         heatmap: {startDate: '', endDate: '', maxTokens: 0, days: []},
         dailyModelUsage: [],
+        todayHourly: [],
         models: [],
         accounts: [],
         purposes: [],

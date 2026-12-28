@@ -2,10 +2,13 @@
 // 数据来自 Go 派生库快照（打开面板只查库，不扫会话文件）；ECharts 懒加载画趋势/环形图，
 // 热力图用 CSS Grid 手写（53 周 × 7 天，每日/每周/累计三种模式）。
 
-import {createButton, createInput, createSelect} from '../../core/ui/public.ts';
+import {createButton, createInput, createMarkerButton, createSelect} from '../../core/ui/public.ts';
 import {escapeHtml} from '../../core/escape.ts';
 import {
+    buildDonutSlices,
     buildHeatmapModel,
+    buildHourlyTrendModel,
+    buildSingleModelHourlyTrend,
     buildSingleModelTotals,
     buildSingleModelTrend,
     buildTrendModel,
@@ -22,13 +25,13 @@ import {
     formatTokenCount,
     formatTokenExact,
     formatTtft,
+    hourRangeLabel,
     isUsageMissing,
     monthLabels,
     requestNewInputTokens,
     sliceDailyModels,
     snapshotRangeDays,
     snapshotRangeLabel,
-    splitModelSlices,
 } from './usage-stats-model.ts';
 
 const HEATMAP_MODES = [
@@ -92,6 +95,8 @@ export function createSettingsPaneUsageStats(deps?: any) {
         heatmapMode: 'daily',
         dimension: 'model',
         selectedModel: '',
+        // 圆环交互图例：按维度分别记被关掉绘制的条目 key（label / 模型名），只存在会话内
+        hiddenSlices: {} as Record<string, string[]>,
         snapshot: null,
         loading: false,
         seq: 0,
@@ -118,6 +123,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
     let trendChart: any = null;
     let donutChart: any = null;
     let modelTrendChart: any = null;
+    let resolvedChartColors: any = null;
     let resizeTimer = 0;
     let chartResizeObserver: any = null;
 
@@ -177,10 +183,18 @@ export function createSettingsPaneUsageStats(deps?: any) {
 </section>
 <section class="us-card">
   <div class="us-card-head">
-    <div class="us-card-title">每日 Token 趋势</div>
+    <div class="us-card-title" id="us-trend-title">每日 Token 趋势</div>
     <div class="us-chips" id="us-range-chips"></div>
   </div>
   <div class="us-chart" id="us-trend"></div>
+</section>
+<section class="us-card">
+  <div class="us-card-head">
+    <div class="us-card-title">预测下一句</div>
+    <div class="us-card-sub" id="us-predict-period"></div>
+  </div>
+  <div class="us-metrics" id="us-predict"></div>
+  <div class="us-card-sub" id="us-predict-detail"></div>
 </section>
 <section class="us-card">
   <div class="us-card-head">
@@ -302,7 +316,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
     }
 
     // 维度行归一：账号 / 用途行没有 model 字段，统一映射成 {model: label, ...}，
-    // 让 splitModelSlices / 环形图 / 列表三处共用同一形状。
+    // 让 buildDonutSlices / 环形图 / 列表三处共用同一形状。
     function dimensionRows(snap?: any) {
         if (state.dimension === 'account') {
             return (Array.isArray(snap && snap.accounts) ? snap.accounts : [])
@@ -444,7 +458,9 @@ export function createSettingsPaneUsageStats(deps?: any) {
 
     function renderAll() {
         const snap = state.snapshot || emptySnapshot(state.range);
+        renderTrendTitle();
         renderMetrics(snap);
+        renderSuggestions(snap.suggestions || {});
         renderHeatmap(snap);
         renderModels(snap);
         renderModelPicker(snap);
@@ -563,6 +579,12 @@ export function createSettingsPaneUsageStats(deps?: any) {
         }
     }
 
+    // 「今日」按小时展示逐小时消耗（单日点画折线没有趋势可读）；其余范围保持每日粒度。
+    function renderTrendTitle() {
+        const titleEl = node('us-trend-title');
+        if (titleEl) titleEl.textContent = state.range === 'today' ? '今日 Token 趋势（按小时）' : '每日 Token 趋势';
+    }
+
     function renderMetrics(snap?: any) {
         const host = node('us-metrics');
         if (!host) return;
@@ -601,6 +623,32 @@ export function createSettingsPaneUsageStats(deps?: any) {
                 sub: summary.firstDay ? '自 ' + summary.firstDay + ' 起' : '暂无数据',
             },
         ];
+        renderMetricCards(host, cards);
+    }
+
+    function renderSuggestions(stats: Record<string, number>) {
+        const host = node('us-predict');
+        if (!host) return;
+        const {requested = 0, shown = 0, adopted = 0, dismissed = 0, direct = 0, edited = 0,
+            elapsed = 0, chars = 0, failed = 0, filtered = 0, hidden = 0, cancelled = 0, abandoned = 0} = stats;
+        const rate = (n: number, total: number) => total ? (100 * n / total).toFixed(1) + '%' : '—';
+        node('us-predict-period').textContent = snapshotRangeLabel(state.range) + ' · 按请求日期';
+        renderMetricCards(host, [
+            {label: '预测请求', value: String(requested), sub: '展示 ' + shown + ' 次'},
+            {label: '展示率', value: rate(shown, requested), sub: '主动忽略 ' + dismissed + ' 次', tip: '首次展示数 ÷ 请求数。重复展示只记一次。'},
+            {label: '采纳率', value: rate(adopted, shown), sub: '采纳 ' + adopted + ' 次', tip: '按 Tab 采纳的建议数 ÷ 展示数。'},
+            {label: '有效采纳率', value: rate(direct + edited, shown), sub: '发送 ' + (direct + edited) + ' 次',
+                tip: '采纳后成功直发且保留至少一半建议字符的次数 ÷ 展示数。按顺序匹配正文前 512 个字符，不含排队消息。'},
+            {label: '平均生成耗时', value: shown ? (elapsed / shown / 1000).toFixed(2) + ' 秒' : '—', sub: '仅统计已展示建议'},
+            {label: '预计节省输入', value: chars + ' 字', sub: '按发送内容估算', tip: '累计建议与有效发送正文按顺序匹配的字符数。'},
+        ]);
+        node('us-predict-detail').textContent = requested
+            ? '原样发送 ' + direct + ' · 修改后发送 ' + edited + ' · 采纳后放弃 ' + abandoned
+                + ' · 生成时未展示 ' + hidden + ' · 失败或超时 ' + failed + ' · 过滤 ' + filtered + ' · 取消 ' + cancelled
+            : '所选时段暂无预测记录';
+    }
+
+    function renderMetricCards(host: HTMLElement, cards: {label: string; value: string; sub: string; tip?: string}[]) {
         host.replaceChildren();
         for (const card of cards) {
             const box = document.createElement('div');
@@ -691,14 +739,14 @@ export function createSettingsPaneUsageStats(deps?: any) {
         const host = node('us-model-list');
         const sub = node('us-model-sub');
         if (!host) return;
-        const {items, other} = splitModelSlices(dimensionRows(snap));
-        const all = other ? [...items, other] : items;
+        const {all, hiddenCount} = buildDonutSlices(dimensionRows(snap), currentHiddenSlices());
         host.replaceChildren();
         if (sub) {
             const total = all.reduce((sum?: any, item?: any) => sum + (Number(item.tokens) || 0), 0);
-            sub.textContent = total > 0
+            sub.textContent = (total > 0
                 ? snapshotRangeLabel(state.range) + ' · ' + formatTokenExact(total) + ' tokens'
-                : snapshotRangeLabel(state.range) + '暂无 token 用量';
+                : snapshotRangeLabel(state.range) + '暂无 token 用量')
+                + (hiddenCount > 0 ? ' · 已关闭 ' + hiddenCount + ' 项' : '');
         }
         if (!all.length) {
             const empty = document.createElement('div');
@@ -709,15 +757,26 @@ export function createSettingsPaneUsageStats(deps?: any) {
             host.appendChild(empty);
             return;
         }
-        all.forEach((item?: any, index?: any) => {
-            const row = document.createElement('div');
-            row.className = 'us-model-row';
+        // 图例即开关：点右侧条目（或圆环扇区）切换是否在圆环上绘制；被关掉的保留在列表里置灰，方便再点回来。
+        all.forEach((item?: any) => {
+            const label = item.key || '未知模型';
+            const color = SERIES_COLORS[item.colorIndex % SERIES_COLORS.length];
+            // 图例行整行可点（圆环扇区之外的第二个开关入口）：内容由下面几个 span 自绘，
+            // 按钮外壳经公共工厂创建（不写裸 createElement('button')，UI 边界门禁）。
+            const row = createMarkerButton({
+                appearance: 'plain',
+                className: 'us-model-row' + (item.hidden ? ' off' : ''),
+                accessibleName: label + ' 圆环绘制',
+                onClick: () => toggleSliceHidden(item.key),
+            });
+            row.setAttribute('aria-pressed', String(!item.hidden));
             const dot = document.createElement('span');
             dot.className = 'us-model-dot';
-            dot.style.background = SERIES_COLORS[index % SERIES_COLORS.length];
+            dot.style.background = item.hidden ? 'transparent' : color;
+            if (item.hidden) dot.style.border = '1.5px solid ' + color;
             const name = document.createElement('span');
             name.className = 'us-model-name';
-            name.textContent = item.model || '未知模型';
+            name.textContent = label;
             const tokens = document.createElement('span');
             tokens.className = 'us-model-tokens';
             tokens.textContent = formatTokenCount(item.tokens);
@@ -725,10 +784,62 @@ export function createSettingsPaneUsageStats(deps?: any) {
             share.className = 'us-model-share';
             share.textContent = formatSharePercent(item.share);
             row.append(dot, name, tokens, share);
-            row.dataset.tip = (item.model || '未知模型') + ' · 输入 ' + formatTokenExact(item.inputTokens)
-                + ' / 输出 ' + formatTokenExact(item.outputTokens) + ' · ' + (Number(item.requests) || 0) + ' 次请求';
+            row.dataset.tip = label + ' · 输入 ' + formatTokenExact(item.inputTokens)
+                + ' / 输出 ' + formatTokenExact(item.outputTokens) + ' · ' + (Number(item.requests) || 0) + ' 次请求'
+                + (item.hidden ? ' · 点击恢复绘制' : ' · 点击在圆环中隐藏（占比数字仍为占全范围比例）');
             row.dataset.tipDelay = '0';
             host.appendChild(row);
+        });
+        if (hiddenCount > 0) {
+            const reset = createButton({
+                appearance: 'plain',
+                className: 'us-model-reset',
+                label: '恢复全部绘制（' + hiddenCount + ' 项已关闭）',
+                onClick: () => resetHiddenSlices(),
+            });
+            host.appendChild(reset);
+        }
+    }
+
+    function currentHiddenSlices(): string[] {
+        const list = state.hiddenSlices[state.dimension];
+        return Array.isArray(list) ? list : [];
+    }
+
+    function toggleSliceHidden(key?: any) {
+        const name = String(key || '');
+        if (!name) return;
+        const cur = currentHiddenSlices();
+        const next = cur.includes(name) ? cur.filter((item) => item !== name) : [...cur, name];
+        state.hiddenSlices = {...state.hiddenSlices, [state.dimension]: next};
+        refreshDonutOnly();
+    }
+
+    function resetHiddenSlices() {
+        if (!currentHiddenSlices().length) return;
+        state.hiddenSlices = {...state.hiddenSlices, [state.dimension]: []};
+        refreshDonutOnly();
+    }
+
+    // 切开关只重画图例列表与圆环，不动两张趋势折线图。
+    function refreshDonutOnly() {
+        const snap = state.snapshot || emptySnapshot(state.range);
+        renderModels(snap);
+        if (donutChart && donutChart.getDom() === node('us-donut') && resolvedChartColors) {
+            donutChart.setOption(buildDonutOption(snap, resolvedChartColors), true);
+            bindDonutClick();
+        } else {
+            void renderCharts(snap);
+        }
+    }
+
+    function bindDonutClick() {
+        if (!donutChart) return;
+        donutChart.off('click');
+        donutChart.on('click', (params?: any) => {
+            if (!params || params.dataIndex == null) return;
+            if (params.data && params.data.placeholder) return;
+            if (params.name) toggleSliceHidden(params.name);
         });
     }
 
@@ -1041,6 +1152,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
             const lib = await loadChartLib();
             echarts = lib.echarts;
             colors = lib.resolveColors();
+            resolvedChartColors = colors;
         } catch (e: any) {
             showChartFallback(trendEl, '图表库加载失败');
             showChartFallback(donutEl, '');
@@ -1063,6 +1175,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
         if (!donutChart) donutChart = echarts.init(donutEl);
         else donutChart.resize();
         donutChart.setOption(buildDonutOption(snap, colors), true);
+        bindDonutClick();
         if (!modelTrendEl || modelTrendEl.getClientRects().length === 0) return;
         if (modelTrendChart && modelTrendChart.getDom() !== modelTrendEl) {
             modelTrendChart.dispose();
@@ -1083,10 +1196,26 @@ export function createSettingsPaneUsageStats(deps?: any) {
     }
 
     function buildTrendOption(snap?: any, colors?: any) {
-        const days = snapshotRangeDays(snap.range || state.range);
-        const rows = sliceDailyModels(snap.dailyModelUsage || [], days);
+        const range = snap.range || state.range;
+        const isToday = range === 'today';
+        const days = snapshotRangeDays(range);
         const models = (snap.models || []).map((item?: any) => item.model).filter(Boolean);
-        const trend = buildTrendModel(rows, models);
+        let xLabels: string[] = [];
+        let tooltipTitles: string[] = [];
+        let seriesData: Array<{name: string, data: Array<number | null>}> = [];
+        if (isToday) {
+            const hourlyTrend = buildHourlyTrendModel(snap.todayHourly, models, new Date().getHours());
+            const dateKey = dayKeyOf(new Date());
+            xLabels = hourlyTrend.labels;
+            tooltipTitles = hourlyTrend.labels.map((_, h) => hourRangeLabel(h, dateKey));
+            seriesData = hourlyTrend.series;
+        } else {
+            const rows = sliceDailyModels(snap.dailyModelUsage || [], days);
+            const trend = buildTrendModel(rows, models);
+            xLabels = trend.dates.map((date?: any) => date.slice(5));
+            tooltipTitles = trend.dates.map((date?: any) => String(date || ''));
+            seriesData = trend.series.map((item?: any) => ({name: String(item.name), data: item.data}));
+        }
         return {
             animation: false,
             color: SERIES_COLORS,
@@ -1100,9 +1229,11 @@ export function createSettingsPaneUsageStats(deps?: any) {
                 textStyle: {color: colors.text, fontSize: 12},
                 // 模型名来自用户配置：默认 formatter 按 HTML 插入，这里全部转义
                 formatter: (params?: any) => {
-                    const list = Array.isArray(params) ? params : [params];
+                    const list = (Array.isArray(params) ? params : [params])
+                        .filter((item?: any) => item && item.value !== null && item.value !== undefined);
                     if (!list.length) return '';
-                    const title = escapeHtml(list[0].axisValueLabel || list[0].axisValue || '');
+                    const idx = Number(list[0].dataIndex);
+                    const title = escapeHtml(tooltipTitles[idx] || list[0].axisValueLabel || list[0].axisValue || '');
                     const rows = list.map((item?: any) =>
                         '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:' +
                         escapeHtml(item.color) + '"></span>' + escapeHtml(item.seriesName) + '：' +
@@ -1124,22 +1255,23 @@ export function createSettingsPaneUsageStats(deps?: any) {
             xAxis: {
                 type: 'category',
                 boundaryGap: false,
-                data: trend.dates.map((date?: any) => date.slice(5)),
+                data: xLabels,
                 axisLine: {lineStyle: {color: colors.border}},
                 axisTick: {show: false},
-                axisLabel: {color: colors.muted, fontSize: 11, fontFamily: CHART_FONT},
+                axisLabel: {color: colors.muted, fontSize: 11, fontFamily: CHART_FONT, hideOverlap: true},
             },
             yAxis: {
                 type: 'value',
                 splitLine: {lineStyle: {color: colors.border, opacity: 0.5}},
                 axisLabel: {color: colors.muted, fontSize: 11, fontFamily: CHART_FONT, formatter: (value?: any) => formatTokenCount(value)},
             },
-            series: trend.series.map((item?: any) => ({
+            series: seriesData.map((item?: any) => ({
                 name: item.name,
                 type: 'line',
                 smooth: true,
-                showSymbol: days <= 1,
-                symbolSize: 5,
+                connectNulls: false,
+                showSymbol: isToday || days <= 1,
+                symbolSize: isToday ? 4 : 5,
                 lineStyle: {width: 2},
                 areaStyle: {opacity: 0.06},
                 emphasis: {focus: 'series'},
@@ -1149,16 +1281,17 @@ export function createSettingsPaneUsageStats(deps?: any) {
     }
 
     function buildDonutOption(snap?: any, colors?: any) {
-        const {items, other} = splitModelSlices(dimensionRows(snap));
-        const all = other ? [...items, other] : items;
-        const total = all.reduce((sum?: any, item?: any) => sum + (Number(item.tokens) || 0), 0);
+        const {visible, hiddenCount} = buildDonutSlices(dimensionRows(snap), currentHiddenSlices());
+        const filtered = hiddenCount > 0;
+        const total = visible.reduce((sum?: any, item?: any) => sum + (Number(item.tokens) || 0), 0);
+        const empty = visible.length === 0;
         return {
             animation: false,
             color: SERIES_COLORS,
-            // 圆心常显范围内总量（与图例/扇区同口径），hover 明细走 tooltip
+            // 圆心显示当前已绘制扇区的总量（未隐藏任何项时即范围内总量）
             title: {
                 text: formatTokenCount(total),
-                subtext: 'tokens',
+                subtext: empty ? '已全部关闭' : (filtered ? '已选 tokens' : 'tokens'),
                 left: 'center',
                 top: 'center',
                 itemGap: 2,
@@ -1171,19 +1304,29 @@ export function createSettingsPaneUsageStats(deps?: any) {
                 backgroundColor: colors.panel2,
                 borderColor: colors.border,
                 textStyle: {color: colors.text, fontSize: 12},
-                formatter: (param?: any) => escapeHtml(param.name) + '：' + escapeHtml(formatTokenExact(param.value))
-                    + ' tokens（' + escapeHtml(param.percent) + '%）',
+                formatter: (param?: any) => {
+                    if (!param || (param.data && param.data.placeholder)) return '';
+                    return escapeHtml(param.name) + '：' + escapeHtml(formatTokenExact(param.value))
+                        + ' tokens（' + (filtered ? '占已选 ' : '') + escapeHtml(param.percent) + '%）';
+                },
             },
             series: [{
                 type: 'pie',
                 radius: ['62%', '86%'],
                 center: ['50%', '50%'],
                 avoidLabelOverlap: false,
+                silent: empty,
                 itemStyle: {borderRadius: 5, borderColor: colors.panel, borderWidth: 2},
                 label: {show: false},
                 labelLine: {show: false},
-                emphasis: {scale: true, scaleSize: 4},
-                data: all.map((item?: any) => ({name: item.model || '未知模型', value: Number(item.tokens) || 0})),
+                emphasis: {scale: !empty, scaleSize: 4},
+                data: empty
+                    ? [{name: '', value: 1, placeholder: true, itemStyle: {color: colors.border}, emphasis: {scale: false}}]
+                    : visible.map((item?: any) => ({
+                        name: item.key || '未知模型',
+                        value: Number(item.tokens) || 0,
+                        itemStyle: {color: SERIES_COLORS[item.colorIndex % SERIES_COLORS.length]},
+                    })),
             }],
         };
     }
@@ -1192,8 +1335,23 @@ export function createSettingsPaneUsageStats(deps?: any) {
     function buildSingleModelTrendOption(snap?: any, colors?: any) {
         const days = snapshotRangeDays(state.range);
         ensureSelectedModel(snap);
-        const trend = buildSingleModelTrend(snap.dailyModelUsage || [], state.selectedModel, days);
+        const isToday = state.range === 'today';
         const name = state.selectedModel || '未知模型';
+        let xLabels: string[] = [];
+        let tooltipTitles: string[] = [];
+        let seriesPoints: Array<number | null> = [];
+        if (isToday) {
+            const hourly = buildSingleModelHourlyTrend(snap.todayHourly, state.selectedModel, new Date().getHours());
+            const dateKey = dayKeyOf(new Date());
+            xLabels = hourly.labels;
+            tooltipTitles = hourly.labels.map((_, h) => hourRangeLabel(h, dateKey));
+            seriesPoints = hourly.data;
+        } else {
+            const trend = buildSingleModelTrend(snap.dailyModelUsage || [], state.selectedModel, days);
+            xLabels = trend.dates.map((date?: any) => String(date).slice(5));
+            tooltipTitles = trend.dates.map((date?: any) => String(date || ''));
+            seriesPoints = trend.data;
+        }
         return {
             animation: false,
             color: [SERIES_COLORS[0]],
@@ -1205,9 +1363,11 @@ export function createSettingsPaneUsageStats(deps?: any) {
                 borderColor: colors.border,
                 textStyle: {color: colors.text, fontSize: 12},
                 formatter: (params?: any) => {
-                    const item = Array.isArray(params) ? params[0] : params;
+                    const item = (Array.isArray(params) ? params : [params])
+                        .find((entry?: any) => entry && entry.value !== null && entry.value !== undefined);
                     if (!item) return '';
-                    const title = escapeHtml(item.axisValueLabel || item.axisValue || '');
+                    const idx = Number(item.dataIndex);
+                    const title = escapeHtml(tooltipTitles[idx] || item.axisValueLabel || item.axisValue || '');
                     return '<div style="font-size:12px;line-height:1.7">' + title + '<br/>'
                         + escapeHtml(name) + '：' + escapeHtml(formatTokenExact(item.value)) + ' tokens</div>';
                 },
@@ -1215,10 +1375,10 @@ export function createSettingsPaneUsageStats(deps?: any) {
             xAxis: {
                 type: 'category',
                 boundaryGap: false,
-                data: trend.dates.map((date?: any) => String(date).slice(5)),
+                data: xLabels,
                 axisLine: {lineStyle: {color: colors.border}},
                 axisTick: {show: false},
-                axisLabel: {color: colors.muted, fontSize: 11, fontFamily: CHART_FONT},
+                axisLabel: {color: colors.muted, fontSize: 11, fontFamily: CHART_FONT, hideOverlap: true},
             },
             yAxis: {
                 type: 'value',
@@ -1229,12 +1389,13 @@ export function createSettingsPaneUsageStats(deps?: any) {
                 name,
                 type: 'line',
                 smooth: true,
-                showSymbol: days <= 1,
-                symbolSize: 6,
+                connectNulls: false,
+                showSymbol: isToday || days <= 1,
+                symbolSize: isToday ? 4 : 6,
                 lineStyle: {width: 2},
                 areaStyle: {opacity: 0.18},
                 emphasis: {focus: 'series'},
-                data: trend.data,
+                data: seriesPoints,
             }],
         };
     }
@@ -1316,6 +1477,7 @@ function normalizeSnapshot(raw?: any, range?: any) {
             days: Array.isArray(heatmap.days) ? heatmap.days : [],
         },
         dailyModelUsage: Array.isArray(snap.dailyModelUsage) ? snap.dailyModelUsage : [],
+        todayHourly: Array.isArray(snap.todayHourly) ? snap.todayHourly : [],
         models: Array.isArray(snap.models) ? snap.models : [],
         accounts: Array.isArray(snap.accounts) ? snap.accounts : [],
         purposes: Array.isArray(snap.purposes) ? snap.purposes : [],

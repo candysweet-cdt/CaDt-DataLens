@@ -13,6 +13,7 @@ import (
 )
 
 const schemaSQL = `
+CREATE TABLE IF NOT EXISTS suggestion_daily (day_key TEXT, kind TEXT, n INTEGER, elapsed INTEGER, chars INTEGER, PRIMARY KEY(day_key,kind));
 CREATE TABLE IF NOT EXISTS usage_events (
 	id TEXT PRIMARY KEY,
 	session_id TEXT NOT NULL,
@@ -385,5 +386,28 @@ func pruneSyncStates(found map[string]bool) {
 			_, _ = conn.Exec(`DELETE FROM usage_sync_state WHERE session_id = ?`, id)
 		}
 		return nil
+	})
+}
+
+// 预测效果独立于模型用量，按请求发起日归集。
+func recordSuggestion(in RecordInput) error {
+	switch in.SuggestionEvent {
+	case "requested", "shown", "adopted", "dismissed", "direct", "edited", "failed", "filtered", "cancelled", "hidden", "abandoned":
+	default:
+		return errors.New("未知预测事件")
+	}
+	if in.Ts <= 0 {
+		return errors.New("缺少预测时间")
+	}
+	var elapsed, chars int64
+	if in.SuggestionEvent == "shown" {
+		elapsed = min(max(int64(in.ModelMs), 0), 20000)
+	}
+	if in.SuggestionEvent == "direct" || in.SuggestionEvent == "edited" {
+		chars = min(max(in.SavedChars, 0), 80)
+	}
+	return withDB(func(conn *sql.DB) error {
+		_, err := conn.Exec("INSERT INTO suggestion_daily VALUES(?,?,1,?,?) ON CONFLICT(day_key,kind) DO UPDATE SET n=n+1,elapsed=elapsed+excluded.elapsed,chars=chars+excluded.chars", time.UnixMilli(in.Ts).Format(dayLayout), in.SuggestionEvent, elapsed, chars)
+		return err
 	})
 }

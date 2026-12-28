@@ -147,11 +147,40 @@ test('范围分段含「今日」，且快照按今日取窗口', () => {
     assert.ok(/range === 'today'\) return 1/.test(modelSrc), 'today 范围对应 1 天窗口');
 });
 
+test('「今日」趋势画逐小时折线而非单日孤点（标题与 tooltip 同步）', () => {
+    assert.ok(paneSrc.includes('id="us-trend-title"'), '每日趋势标题须带 id 以便「今日」切换文案');
+    assert.ok(/renderTrendTitle\(\)/.test(sliceFunction(paneSrc, 'function renderAll()')),
+        'renderAll 须刷新趋势卡标题（今日 → 按小时）');
+    const trendBody = sliceFunction(paneSrc, 'function buildTrendOption(snap?: any, colors?: any)');
+    assert.ok(/buildHourlyTrendModel\(snap\.todayHourly/.test(trendBody),
+        '今日范围趋势图必须用 buildHourlyTrendModel 画逐小时数据');
+    const singleBody = sliceFunction(paneSrc, 'function buildSingleModelTrendOption(snap?: any, colors?: any)');
+    assert.ok(/buildSingleModelHourlyTrend\(snap\.todayHourly/.test(singleBody),
+        '今日范围单模型趋势也必须按小时取数');
+});
+
 test('单模型趋势下拉开启搜索并展示范围内全部模型', () => {
     const body = sliceFunction(paneSrc, 'function renderModelPicker(snap?: any)');
     assert.ok(/searchable:\s*true/.test(body), '单模型下拉必须开启 searchable');
     assert.ok(!/slice\(/.test(body), '模型候选不得截断成前几个，必须保留范围内全部模型');
     assert.ok(paneSrc.includes("id=\"us-model-trend-sub\""), '单模型趋势头部须显示范围内模型数量');
+});
+
+test('用量分布支持点击图例条目开关扇区绘制（含圆环点击与一键恢复）', () => {
+    const listBody = sliceFunction(paneSrc, 'function renderModels(snap?: any)');
+    assert.ok(/buildDonutSlices\(dimensionRows\(snap\)/.test(listBody), '图例列表须用 buildDonutSlices 拿开关状态');
+    assert.ok(listBody.includes('createMarkerButton('), '图例行按钮外壳走 createMarkerButton 工厂');
+    assert.ok(/onClick:\s*\(\)\s*=>\s*toggleSliceHidden\(item\.key\)/.test(listBody),
+        '点击图例行必须切换该条目的圆环绘制开关');
+    assert.ok(listBody.includes('us-model-reset') && listBody.includes('createButton('),
+        '存在关闭项时须给一键恢复按钮（经 createButton 工厂）');
+    const optionBody = sliceFunction(paneSrc, 'function buildDonutOption(snap?: any, colors?: any)');
+    assert.ok(/visible\.map\(/.test(optionBody) && !/data: all\.map\(/.test(optionBody),
+        '圆环 series.data 只画 visible 切片（被关掉的扇区不上图）');
+    assert.ok(/itemStyle:\s*\{color: SERIES_COLORS\[item\.colorIndex/.test(optionBody),
+        '扇区颜色须按固定 colorIndex 绑定，避免隐藏大项后其余扇区变色');
+    assert.ok(/bindDonutClick\(\)/.test(sliceFunction(paneSrc, 'function renderCharts(snap?: any)')),
+        '圆环本身点击扇区也可关闭该切片');
 });
 
 test('请求日志带模型/关键字/时间范围筛选且传后端', () => {

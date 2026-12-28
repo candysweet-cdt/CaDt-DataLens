@@ -75,6 +75,8 @@ type Event struct {
 
 // RecordInput 前端 AIUsageStatsRecord 的上报载荷。
 type RecordInput struct {
+	SuggestionEvent string `json:"suggestionEvent"`
+	SavedChars      int64  `json:"savedChars"`
 	Attribution
 	SessionID      string      `json:"sessionId"`
 	MessageID      string      `json:"messageId"`
@@ -145,6 +147,12 @@ type DailyModel struct {
 	Models []ModelTokens `json:"models"`
 }
 
+// HourlyModel 今日某个小时按模型拆分（hour 为本地时区 0–23；「今日」趋势图数据源）。
+type HourlyModel struct {
+	Hour   int           `json:"hour"`
+	Models []ModelTokens `json:"models"`
+}
+
 // ModelUsage 环形图与列表的一行（按查询范围聚合）。
 type ModelUsage struct {
 	Model        string  `json:"model"`
@@ -171,11 +179,13 @@ type DimensionUsage struct {
 // Summary/Heatmap 恒为全历史；DailyModelUsage/Models/Accounts 按 Range 过滤。
 // Error 只由绑定壳在查询失败时填入，引擎自身恒为空。
 type Snapshot struct {
+	Suggestions     map[string]int64 `json:"suggestions,omitempty"`
 	GeneratedAt     int64            `json:"generatedAt"`
 	Range           string           `json:"range"`
 	Summary         Summary          `json:"summary"`
 	Heatmap         Heatmap          `json:"heatmap"`
 	DailyModelUsage []DailyModel     `json:"dailyModelUsage"`
+	TodayHourly     []HourlyModel    `json:"todayHourly"` // 今日 0–23 时逐小时分模型 token（「今日」范围趋势图用）
 	Models          []ModelUsage     `json:"models"`
 	Accounts        []DimensionUsage `json:"accounts"`
 	Purposes        []DimensionUsage `json:"purposes"`  // 按用途（常规对话 / 预测下一句 / 标题 / 分类器 / 压缩）聚合
@@ -260,6 +270,9 @@ func Record(payloadJSON string) error {
 	var in RecordInput
 	if err := json.Unmarshal([]byte(payloadJSON), &in); err != nil {
 		return fmt.Errorf("载荷不是合法 JSON: %w", err)
+	}
+	if in.SuggestionEvent != "" {
+		return recordSuggestion(in)
 	}
 	ev, err := eventFromInput(in)
 	if err != nil {

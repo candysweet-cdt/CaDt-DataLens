@@ -344,6 +344,21 @@ func TestBuildSnapshotTodayAndAllModels(t *testing.T) {
 	if snap.Range != "today" || len(snap.DailyModelUsage) != 1 || snap.DailyModelUsage[0].Date != "2026-12-26" {
 		t.Fatalf("today 快照窗口：%+v", snap)
 	}
+	if len(snap.TodayHourly) != 24 {
+		t.Fatalf("今日逐小时应固定 24 桶：%d", len(snap.TodayHourly))
+	}
+	// 0 点那条 0 token 行计入桶（与 daily 一致），4 点那条 1000 tokens
+	if snap.TodayHourly[0].Hour != 0 || len(snap.TodayHourly[0].Models) != 1 || snap.TodayHourly[0].Models[0].Model != "astra-model" {
+		t.Fatalf("0 点小时桶不符：%+v", snap.TodayHourly[0])
+	}
+	if snap.TodayHourly[4].Hour != 4 || len(snap.TodayHourly[4].Models) != 1 || snap.TodayHourly[4].Models[0].Tokens != 1000 {
+		t.Fatalf("4 点小时桶不符：%+v", snap.TodayHourly[4])
+	}
+	for h := 5; h < 24; h++ {
+		if snap.TodayHourly[h].Hour != h || len(snap.TodayHourly[h].Models) != 0 {
+			t.Fatalf("未来小时应补空桶：%+v", snap.TodayHourly[h])
+		}
+	}
 	if len(snap.Models) != 2 || snap.Summary.TodayTokens != 1000 || snap.Summary.TodayRequests != 2 || snap.Summary.TotalTokens != 1500 {
 		t.Fatalf("today 汇总或 0-token 模型保留不符：%+v / %+v", snap.Models, snap.Summary)
 	}
@@ -860,5 +875,26 @@ INSERT INTO usage_sync_state (session_id, byte_offset, file_size, file_mtime, pr
 	page, err = LoadRequests(0, 10, RequestFilter{})
 	if err != nil || page.Total != 1 || page.Items[0].UsageEstimated || page.Items[0].PromptTokens != 60000 {
 		t.Fatalf("实测行未覆盖估算：err=%v page=%+v", err, page)
+	}
+}
+
+func TestSuggestionDailyCounts(t *testing.T) {
+	root := t.TempDir()
+	dataRoot = func() string { return root }
+	t.Cleanup(func() { Close(); dataRoot = appdata.Root })
+	now := time.Now()
+	for _, event := range []struct {
+		kind string
+		days int
+	}{{"requested", 0}, {"shown", 0}, {"edited", 0}, {"requested", -1}} {
+		if err := Record(fmt.Sprintf(`{"ts":%d,"suggestionEvent":"%s","modelMs":123,"savedChars":4}`, now.AddDate(0, 0, event.days).UnixMilli(), event.kind)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for k, want := range map[string]int64{"today": 1, "7d": 2} {
+		s, err := LoadSnapshot(k)
+		if err != nil || s.Suggestions["requested"] != want || s.Suggestions["elapsed"] != 123 || s.Suggestions["chars"] != 4 || s.Summary.TotalRequests != 0 {
+			t.Fatalf("%v %+v", err, s)
+		}
 	}
 }

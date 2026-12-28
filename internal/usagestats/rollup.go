@@ -114,6 +114,12 @@ type dailyRollupRow struct {
 func loadSnapshotDaily(rangeKey string) (Snapshot, error) {
 	now := time.Now()
 	var rows []dailyRollupRow
+	var suggestions map[string]int64
+	var hourRows []struct {
+		hour   int
+		model  string
+		tokens int64
+	}
 	var longestTurn int64
 	var totalSessions int
 	var spanRows map[string][2]int64
@@ -141,6 +147,30 @@ func loadSnapshotDaily(rangeKey string) (Snapshot, error) {
 			return err
 		}
 		if err := r.Err(); err != nil {
+			return err
+		}
+		// 今日逐小时趋势：usage_daily 只有日粒度，「今日」按小时聚合事实表（走 idx_usage_events_ts，只扫今日行）。
+		// 日界与 token 公式与 addBucket/rollupEffectiveTokens 同源，保证两条快照路径口径一致。
+		nowMs := now.UnixMilli()
+		todayStartMs := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
+		hr, err := tx.Query(`SELECT CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER), model, SUM(`+rollupEffectiveTokens("usage_events")+`)
+			FROM usage_events WHERE ts >= ? AND ts <= ? GROUP BY 1, 2`, todayStartMs, nowMs)
+		if err != nil {
+			return err
+		}
+		for hr.Next() {
+			var h struct {
+				hour   int
+				model  string
+				tokens int64
+			}
+			if err := hr.Scan(&h.hour, &h.model, &h.tokens); err != nil {
+				_ = hr.Close()
+				return err
+			}
+			hourRows = append(hourRows, h)
+		}
+		if err := hr.Close(); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(`SELECT COALESCE(MAX(turn_ms), 0) FROM usage_events`).Scan(&longestTurn); err != nil {
@@ -172,6 +202,28 @@ func loadSnapshotDaily(rangeKey string) (Snapshot, error) {
 				return err
 			}
 		}
+		window, _ := rangeDays(rangeKey)
+		stats, err := tx.Query("SELECT kind,sum(n),sum(elapsed),sum(chars) FROM suggestion_daily WHERE day_key BETWEEN ? AND ? GROUP BY kind", now.AddDate(0, 0, 1-window).Format(dayLayout), now.Format(dayLayout))
+		if err != nil {
+			return err
+		}
+		defer stats.Close()
+		for stats.Next() {
+			var kind string
+			var n, elapsed, chars int64
+			if err := stats.Scan(&kind, &n, &elapsed, &chars); err != nil {
+				return err
+			}
+			if suggestions == nil {
+				suggestions = make(map[string]int64)
+			}
+			suggestions[kind] = n
+			suggestions["elapsed"] += elapsed
+			suggestions["chars"] += chars
+		}
+		if err := stats.Err(); err != nil {
+			return err
+		}
 		return tx.Commit()
 	})
 	if err != nil {
@@ -186,6 +238,9 @@ func loadSnapshotDaily(rangeKey string) (Snapshot, error) {
 
 	acc := newSnapshotAccum()
 	acc.longestTurn = longestTurn
+	for _, h := range hourRows {
+		acc.addHourBucket(h.hour, h.model, h.tokens)
+	}
 	for _, item := range rows {
 		acc.addBucket(item.day, item.model, item.accountID, item.accountName, item.callKind, item.tokens, item.input, item.output, item.requests, rangeStartKey)
 	}
@@ -205,5 +260,6 @@ func loadSnapshotDaily(rangeKey string) (Snapshot, error) {
 	snap := assembleSnapshot(acc, rangeKey, now, today, days, normalizedRange, rangeStart)
 	// 会话数始终取 SQL 的 COUNT(DISTINCT session_id)（spanRows 为空时 sessionSpan 也是按此口径构建的）。
 	snap.Summary.TotalSessions = totalSessions
+	snap.Suggestions = suggestions
 	return snap, nil
 }

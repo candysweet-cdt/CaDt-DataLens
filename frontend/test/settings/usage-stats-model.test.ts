@@ -2,8 +2,11 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
     HEATMAP_WEEKS,
+    buildDonutSlices,
     buildHeatmapModel,
     buildHeatmapWeeks,
+    buildHourlyTrendModel,
+    buildSingleModelHourlyTrend,
     buildSingleModelTotals,
     buildSingleModelTrend,
     buildTrendModel,
@@ -21,6 +24,7 @@ import {
     formatTokenExact,
     formatTtft,
     heatmapLevel,
+    hourRangeLabel,
     isUsageMissing,
     monthLabels,
     parseDayKey,
@@ -324,6 +328,51 @@ test('snapshotRangeDays / snapshotRangeLabel 覆盖今日、7 日与 30 日', ()
     assert.equal(snapshotRangeLabel('today'), '今日');
     assert.equal(snapshotRangeLabel('7d'), '近 7 日');
     assert.equal(snapshotRangeLabel('30d'), '近 30 日');
+});
+
+test('今日逐小时趋势：24 桶、未来小时 null、标题含时段', () => {
+    const hourly = [
+        {hour: 0, models: [{model: 'a', tokens: 30}]},
+        {hour: 1, models: [{model: 'b', tokens: 50}, {model: 'a', tokens: 20}]},
+        {hour: 23, models: [{model: 'a', tokens: 999}]}, // 未来小时，即便后端给了值也不画
+    ];
+    const trend = buildHourlyTrendModel(hourly, ['a', 'b'], 2);
+    assert.equal(trend.labels.length, 24);
+    assert.equal(trend.labels[0], '00:00');
+    assert.equal(trend.labels[23], '23:00');
+    assert.deepEqual(trend.series[0].data.slice(0, 4), [30, 20, 0, null]);
+    assert.equal(trend.series[0].data[23], null);
+    assert.deepEqual(trend.series[1].data.slice(0, 4), [0, 50, 0, null]);
+    assert.equal(hourRangeLabel(2, '2026-12-28'), '2026-12-28 02:00–03:00');
+    assert.equal(hourRangeLabel(23, '2026-12-28'), '2026-12-28 23:00–24:00');
+
+    const single = buildSingleModelHourlyTrend(hourly, 'a', 0);
+    assert.equal(single.labels.length, 24);
+    assert.deepEqual(single.data.slice(0, 3), [30, null, null]);
+});
+
+test('buildDonutSlices 图例开关：过滤绘制项、保留全量列表与颜色下标', () => {
+    const rows = [
+        {model: '对话与其他', tokens: 1000, share: 0.9},
+        {model: '预测下一句', tokens: 80, share: 0.07},
+        {model: '上下文压缩', tokens: 30, share: 0.03},
+    ];
+    const off = buildDonutSlices(rows, ['对话与其他']);
+    assert.equal(off.all.length, 3);
+    assert.equal(off.all[0].hidden, true);
+    assert.equal(off.hiddenCount, 1);
+    assert.deepEqual(off.visible.map((item) => item.key), ['预测下一句', '上下文压缩']);
+    // 未隐藏项颜色下标不随隐藏前移，图例圆点与扇区颜色保持一致
+    assert.equal(off.visible[0].colorIndex, 1);
+    assert.equal(off.visible[1].colorIndex, 2);
+    // 未传 hidden 时全部绘制
+    assert.equal(buildDonutSlices(rows, []).visible.length, 3);
+    // 7 个模型时第 6 项进「其他」，也可单独开关
+    const many = Array.from({length: 7}, (_, i) => ({model: 'm' + i, tokens: 70 - i, share: 0.1}));
+    const withOther = buildDonutSlices(many, ['其他']);
+    assert.equal(withOther.all.length, 6);
+    assert.equal(withOther.all[5].key, '其他');
+    assert.equal(withOther.visible.length, 5);
 });
 
 test('isUsageMissing 只在四个 token 字段全为 0 时判上游未回用量', () => {

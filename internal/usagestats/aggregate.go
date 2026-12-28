@@ -76,6 +76,7 @@ type snapshotAccum struct {
 	dayTokens      map[string]int64
 	dayRequests    map[string]int
 	dayModels      map[string]map[string]int64
+	hourModels     map[int]map[string]int64
 	modelAgg       map[string]*ModelUsage
 	accountAgg     map[string]*DimensionUsage
 	purposeAgg     map[string]*DimensionUsage
@@ -91,6 +92,7 @@ func newSnapshotAccum() *snapshotAccum {
 		dayTokens:      make(map[string]int64),
 		dayRequests:    make(map[string]int),
 		dayModels:      make(map[string]map[string]int64),
+		hourModels:     make(map[int]map[string]int64),
 		modelAgg:       make(map[string]*ModelUsage),
 		accountAgg:     make(map[string]*DimensionUsage),
 		purposeAgg:     make(map[string]*DimensionUsage),
@@ -148,6 +150,7 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 
 	acc := newSnapshotAccum()
 	nowMs := now.UnixMilli()
+	todayStartMs := today.UnixMilli()
 	for _, e := range events {
 		ts := e.Ts
 		if ts > nowMs {
@@ -155,6 +158,9 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 		}
 		tokens := effectiveTotal(e)
 		acc.addBucket(dayKey(ts, loc), e.Model, e.AccountID, e.ModelAccount, e.CallKind, tokens, e.PromptTokens, e.CompletionTokens, 1, rangeStartKey)
+		if ts >= todayStartMs {
+			acc.addHourBucket(time.UnixMilli(ts).In(loc).Hour(), e.Model, tokens)
+		}
 		if e.TurnMs > acc.longestTurn {
 			acc.longestTurn = e.TurnMs
 		}
@@ -181,6 +187,7 @@ func assembleSnapshot(acc *snapshotAccum, rangeKey string, now, today time.Time,
 		Summary:         summary,
 		Heatmap:         buildHeatmap(acc.dayTokens, acc.dayRequests, summary.FirstDay, today, loc),
 		DailyModelUsage: buildDailyModelUsage(acc.dayModels, rangeStart, days),
+		TodayHourly:     buildTodayHourlyUsage(acc.hourModels),
 		Models:          buildModelList(acc.modelAgg),
 		Accounts:        buildDimensionList(acc.accountAgg),
 		Purposes:        buildDimensionList(acc.purposeAgg),
@@ -411,6 +418,38 @@ func buildDailyModelUsage(dayModels map[string]map[string]int64, start time.Time
 			return models[a].Model < models[b].Model
 		})
 		out = append(out, DailyModel{Date: key, Models: models})
+	}
+	return out
+}
+
+func (a *snapshotAccum) addHourBucket(hour int, model string, tokens int64) {
+	if hour < 0 || hour > 23 {
+		return
+	}
+	model = normModel(model)
+	if a.hourModels[hour] == nil {
+		a.hourModels[hour] = make(map[string]int64, 2)
+	}
+	a.hourModels[hour][model] += tokens
+}
+
+// buildTodayHourlyUsage 固定输出今日 0–23 共 24 个小时桶（无数据小时补空 models，与
+// buildDailyModelUsage 同风格，前端 x 轴直接对齐）；未来小时由前端画成 null 断点。
+func buildTodayHourlyUsage(hourModels map[int]map[string]int64) []HourlyModel {
+	out := make([]HourlyModel, 0, 24)
+	for h := 0; h < 24; h++ {
+		byModel := hourModels[h]
+		models := make([]ModelTokens, 0, len(byModel))
+		for model, tokens := range byModel {
+			models = append(models, ModelTokens{Model: model, Tokens: tokens})
+		}
+		sort.Slice(models, func(i, j int) bool {
+			if models[i].Tokens != models[j].Tokens {
+				return models[i].Tokens > models[j].Tokens
+			}
+			return models[i].Model < models[j].Model
+		})
+		out = append(out, HourlyModel{Hour: h, Models: models})
 	}
 	return out
 }
