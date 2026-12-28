@@ -4,6 +4,8 @@
 // 弹层注册进 overlay-stack（Esc / 外点统一收口），定位走 placePopover；状态经 deps getter 注入。
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {placePopover} from '../../core/ui/popover-position.ts';
+import {createButton} from '../../core/ui/public.ts';
+import {iconSvg} from '../../core/icons.ts';
 
 const CLOSE_DELAY_MS = 150;
 // 悬停延时：发送/停止按钮在同一位置互换显隐，点发送后鼠标原地停在新出现的停止按钮上，
@@ -20,13 +22,34 @@ export function createStopOptions(deps: { stopBtn: HTMLElement; stopGeneration: 
     const popover = document.createElement('div');
     popover.className = 'ai-stop-options hidden';
     popover.setAttribute('role', 'dialog');
+    const head = document.createElement('div');
+    head.className = 'ai-stop-options-head';
+    const icon = document.createElement('span');
+    icon.className = 'ai-stop-options-icon';
+    icon.innerHTML = iconSvg('agents', 14);
+    const textWrap = document.createElement('div');
+    textWrap.className = 'ai-stop-options-text';
+    const title = document.createElement('div');
+    title.className = 'ai-stop-options-title';
     const desc = document.createElement('div');
     desc.className = 'ai-stop-options-desc';
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'ai-stop-options-btn';
-    btn.textContent = '仅停止主会话';
-    popover.append(desc, btn);
+    desc.textContent = '默认停止会一并结束它们';
+    textWrap.append(title, desc);
+    head.append(icon, textWrap);
+    // 经公共按钮工厂创建（appearance: 'plain' 不挂 dlg-btn 样式），保留 .ai-stop-options-btn 菜单行外观。
+    const btn = createButton({label: '仅停止主会话', appearance: 'plain', className: 'ai-stop-options-btn'});
+    btn.replaceChildren();
+    const btnIcon = document.createElement('span');
+    btnIcon.className = 'ai-stop-options-btn-icon';
+    btnIcon.innerHTML = iconSvg('stop', 12);
+    const btnLabel = document.createElement('span');
+    btnLabel.className = 'ai-stop-options-btn-label';
+    btnLabel.textContent = '仅停止主会话';
+    const btnHint = document.createElement('span');
+    btnHint.className = 'ai-stop-options-btn-hint';
+    btnHint.textContent = '保留后台';
+    btn.append(btnIcon, btnLabel, btnHint);
+    popover.append(head, btn);
     document.body.appendChild(popover);
 
     let handle: { dispose: Function } | null = null;
@@ -86,9 +109,9 @@ export function createStopOptions(deps: { stopBtn: HTMLElement; stopGeneration: 
             savedTip = stopBtn.getAttribute('data-tip');
             stopBtn.removeAttribute('data-tip');
         }
-        desc.textContent = '主会话与 ' + count + ' 个后台子代理都在运行。默认停止会一并停掉它们。';
+        title.textContent = count + ' 个后台子代理运行中';
         popover.classList.remove('hidden');
-        placePopover(popover, stopBtn);
+        placePopover(popover, stopBtn, {gap: 8, align: 'center'});
         handle = overlayStack.open({
             id: 'ai-stop-options',
             kind: 'popover',

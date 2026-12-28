@@ -88,6 +88,38 @@ test('50%、80%、95% 软线按配置生效，关闭自动不改变发送硬线'
 import {createAIContextEstimate} from '../../../src/ai/chat/ai-context-estimate.ts';
 import {projectCompactHistory,hasCompleteToolPairs} from '../../../src/ai/turn/ai-round-compact.ts';
 
+test('工具重放只折叠本次包内相同的成功读取和参数中确有的命令，不改旧前缀',()=>{
+    const noop=()=>{};
+    let slim=true;
+    const builder=createAIContextEstimate({contextWindowOf:()=>128000,getSettings:()=>({aiContextSlim:slim}),
+        setAnchor:noop,setSavedTokens:noop,setShrinkPressure:noop,setShrinkRatio:noop});
+    const build=(messages:any[])=>builder.buildApiMessages({messages},messages.length,'system');
+    const read='文件：a.md（1234 字节，行 1-3，共 3 行）\n\n1\t'+'正文'.repeat(400)+'\n2\t\n3\t  末尾\n';
+    const command='echo '+'a'.repeat(90);
+    const result='命令：'+command+'\nShell：bash · 退出码：0\nstdout：\n保留';
+    const pair=(id:string,content:string,name='read_file',args='{}',status='done')=>[
+        {role:'assistant',toolCalls:[{id,name,arguments:args}]},
+        {role:'tool',toolCallId:id,name,content,status},
+    ];
+    const first=pair('a',read);
+    const tail=pair('b',read);
+    const history=[...first,...tail,...pair('c',read+'变化'),...pair('d',read,'read_file','{}','error'),
+        ...pair('e',result,'run_command',JSON.stringify({command})),...pair('f',result,'run_command','{}')];
+    const wire=build(history);
+    assert.deepEqual(wire.slice(0,3),build(first));
+    assert.ok(hasCompleteToolPairs(wire));
+    assert.equal(wire[2].content,read.replace('2\t\n','\n'));
+    assert.match(wire[4].content,/第 1 条工具结果/);
+    assert.match(wire[6].content,/变化$/);
+    assert.equal(wire[8].content,read);
+    assert.equal(wire[10].content,'Shell：bash · 退出码：0\nstdout：\n保留');
+    assert.equal(wire[12].content,result);
+    assert.equal(build(tail)[2].content,wire[2].content);
+    slim=false;
+    assert.equal(build(history)[4].content,read);
+    assert.equal(build(history)[10].content,result);
+});
+
 test('最终模型包中旧摘要、原始否决、插话、已写入、失败状态和下一步可同时追溯',()=>{
     const archive = [
         {role:'user',content:'GOAL-11 禁止部署 NO-DEPLOY'},

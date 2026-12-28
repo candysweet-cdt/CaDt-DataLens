@@ -109,6 +109,11 @@ test('friendlyRetryReason：HTTP 429 / 5xx 翻译成人话，其余原样透传'
     assert.equal(friendlyRetryReason('HTTP 503'), '服务商暂时不可用（HTTP 503）');
     // 可重试的只有 429 与 5xx（aiRetryableStatus），4xx 理论上不会出现，兜底原样
     assert.equal(friendlyRetryReason('HTTP 400'), 'HTTP 400');
+    // 传输层的连接失败原因已是中文短标签（Go 侧 aiRequestErrorReason 产出），原样透传
+    assert.equal(friendlyRetryReason('连接超时'), '连接超时');
+    assert.equal(friendlyRetryReason('域名无法解析'), '域名无法解析');
+    assert.equal(friendlyRetryReason('代理连接失败'), '代理连接失败');
+    assert.equal(friendlyRetryReason('TLS 证书校验失败'), 'TLS 证书校验失败');
     assert.equal(friendlyRetryReason('网络错误'), '网络错误');
     assert.equal(friendlyRetryReason(''), '请求失败');
     assert.equal(friendlyRetryReason(null), '请求失败');

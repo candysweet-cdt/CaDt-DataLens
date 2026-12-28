@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {takeInboxBatch, inboxMessageText, canReviveRecord, isStaleRecord, subReadScopeOf, commandAuditSummary, subTreeOwned, subTreeIdsOf, resolveWaitTimeoutSec, resolveSubAgentRounds, pendingInboxCount, waitWakeText, waitTimeoutText, waitIdleBudgetText, waitIdleCharge, waitJobDoneText, waitJobTimeoutText, waitJobPreemptedText, markJobReported, jobReportedAlready, AI_INBOX_WAIT_IDLE_BUDGET_SEC, agentDescendsFrom, parentSessionIdOf, agentMessageBlocks, agentRecordBlocks, agentTranscriptBlocks, agentBlockSig, agvToolDefaultCollapsed, agentViewRuntimeText, agentToolArgBrief, parseTranscriptLines, shouldStopSubOnSessionStop, AI_INBOX_WAIT_MAX_SEC} from '../../../src/ai/agent/ai-subagents.ts';
+import {createAISubagents, takeInboxBatch, inboxMessageText, canReviveRecord, isStaleRecord, subReadScopeOf, commandAuditSummary, subTreeOwned, subTreeIdsOf, resolveWaitTimeoutSec, resolveSubAgentRounds, pendingInboxCount, waitWakeText, waitTimeoutText, waitIdleBudgetText, waitIdleCharge, waitJobDoneText, waitJobTimeoutText, waitJobPreemptedText, markJobReported, jobReportedAlready, AI_INBOX_WAIT_IDLE_BUDGET_SEC, agentDescendsFrom, parentSessionIdOf, agentMessageBlocks, agentRecordBlocks, agentTranscriptBlocks, agentBlockSig, agvToolDefaultCollapsed, agentViewRuntimeText, agentToolArgBrief, parseTranscriptLines, shouldStopSubOnSessionStop, AI_INBOX_WAIT_MAX_SEC} from '../../../src/ai/agent/ai-subagents.ts';
 
 // 源码静态守卫：const sub = { ... } 对象字面量求值期间，const sub 尚未初始化，
 // 块内任何 `sub.` 自引用都会抛 TDZ（Cannot access 'sub' before initialization，
@@ -624,4 +624,52 @@ test('reviveSubAgent：冷唤醒一律按 background 结算，否则父代理收
     // stopped 的 autoStop 例外是思考循环自停专用，不改变「复活必须后台」的前提。
     assert.match(src, /if \(sub\.mode === 'background' && \(state === 'done' \|\| state === 'error' \|\| \(state === 'stopped' && autoStop\)\)\) \{/,
         '结算通知仍只发给后台模式——所以复活必须是后台模式');
+});
+
+test('子代理工具续轮：进入工具执行前将本轮思考签名写入请求助手消息', () => {
+    const src = readFileSync(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8');
+    const start = src.indexOf("case 'ai-done':", src.indexOf('function handleSubEvent('));
+    const end = src.indexOf('runSubToolRound(sub, calls, argErrors)', start);
+    assert.ok(start >= 0 && end > start);
+    assert.match(src.slice(start, end), /s\.assistant\.thinkingSignature = payload\.thinkingSignature/);
+});
+
+
+test('子代理工具轮：执行中迟到的终帧和断流错误都不重放工具，续发携带原结果', async () => {
+    const noop = () => undefined;
+    let count = 0, release!: (value: string) => void;
+    const pending = new Promise<string>(resolve => { release = resolve; });
+    const sent: any[] = [];
+    const deps: any = {
+        panel: {addEventListener: noop, querySelector: () => null},
+        getConfig: () => ({retryMax: 2}), getSessions: () => [], agentViews: [],
+        backend: {AISendChat: (id, cfg, messages) => { sent.push({id, messages}); }},
+        executeTool: async () => { count++; return pending; },
+        newAssistantMessage: () => ({role:'assistant',status:'streaming', content:''}),
+        buildApiMessages: (session, index) => session.messages.slice(0, index),
+    };
+    const api = createAISubagents(new Proxy(deps, {get: (obj, key) => obj[key] ?? noop}));
+    const id = 'agent#1-1', assistant = deps.newAssistantMessage();
+    const sub: any = {
+        id:'agent', key:'k', depth:1, state:'running', inbox:{step:[], turn:[]},
+        session:{id:'agent', messages:[assistant]}, capabilities:{tools:{allow:['read_file']}},
+        flow:{assistant, roundId:id, roundNo:1, baseRound:1, profileCfg:{}, toolCalls:new Map()},
+    };
+    const deliver = () => {
+        api.handleSubEvent('ai-toolcall', {id,index:0,callId:'c',name:'read_file',argsDelta:'{}'},sub);
+        api.handleSubEvent('ai-done', {id,finishReason:'tool',thinkingSignature:'sig'},sub);
+        api.handleSubEvent('ai-error', {id,retryable:true},sub);
+    };
+    deliver();
+    deliver();
+    assert.equal(count, 1);
+    assert.equal(sent.length, 0);
+    release('完成');
+    await new Promise(resolve => setImmediate(resolve));
+    deliver();
+    assert.equal(count, 1);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].messages[0].thinkingSignature, 'sig');
+    assert.equal(sent[0].messages[1].toolCallId, 'c');
+    assert.equal(sent[0].messages[1].content, '完成');
 });

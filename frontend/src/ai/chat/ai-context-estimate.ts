@@ -14,7 +14,7 @@ import {desktopHistoryPlan} from './desktop-history.ts';
 import {summaryBlock} from './ai-compact-checkpoint.ts';
 import {isAnchorUsage} from './ai-compact.ts';
 import {
-    slimToolResult, recentTurnStart, underContextPressure, recentToolIndexes,
+    slimToolResult, slimToolReplay, recentTurnStart, underContextPressure, recentToolIndexes,
     SHRINK_KEEP_TOOL_RESULTS, foldSupersededToolCalls, foldedToolArguments,
 } from './ai-context-slim.ts';
 
@@ -65,7 +65,9 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
         // tool 消息必须一对一响应最近一条已发送 assistant 的 tool_calls（OpenAI 校验，
         // Anthropic 同理）。停止生成、压缩截断、历史恢复都可能留下孤立 tool 消息——
         // 不跳过会让后续每一轮请求都被 HTTP 400 拒收。
-        let pendingCalls = new Set();
+        const pendingCalls = new Map<string, {name: string; arguments: string}>();
+        const reads = new Map<string, number>();
+        let toolNumber = 0;
         // —— 实时瘦身（组装视角剔除，会话历史原样保留）——
         // 总开关 settings.aiContextSlim（默认开，dsh 同款思路：清理是部署策略恒开）。
         // 轮次口径在 ai-context-slim.js：只有用户亲手键入的消息算一轮，注入类
@@ -118,8 +120,10 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
             }
             if (message.role === 'tool') {
                 if (message.status === 'running') continue;
-                if (!pendingCalls.has(message.toolCallId)) continue;
+                const call = pendingCalls.get(message.toolCallId);
+                if (!call) continue;
                 pendingCalls.delete(message.toolCallId);
+                toolNumber++;
                 let toolContent = message.content || '';
                 const summary = desktop?.summaries.get(i);
                 if (summary) {
@@ -140,6 +144,14 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
                     if (pruned != null) {
                         savedTokens.toolPrune += aiEstimateTokens('x'.repeat(Math.max(0, toolContent.length - pruned.length)));
                         toolContent = pruned;
+                    }
+                }
+                if (slim && call.name === message.name && message.status === 'done' && !message.persistBudgeted &&
+                    typeof toolContent === 'string' && toolContent === message.content) {
+                    const replay = slimToolReplay(call.name, toolContent, call.arguments, reads, toolNumber);
+                    if (replay !== toolContent) {
+                        savedTokens.toolPrune += Math.max(0, aiEstimateTokens(toolContent) - aiEstimateTokens(replay));
+                        toolContent = replay;
                     }
                 }
                 messages.push({
@@ -229,11 +241,8 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
             }
             // 维护「待响应工具调用」集合：assistant 重置为可用 calls，user 清空。
             // 被跳过的 assistant（空内容/错误）不更新集合，其后的孤立 tool 消息自然被跳过。
-            if (message.role === 'assistant') {
-                pendingCalls = (usableCalls && usableCalls.length) ? new Set(usableCalls.map((call: any) => call.id)) : new Set();
-            } else {
-                pendingCalls = new Set();
-            }
+            pendingCalls.clear();
+            for (const call of item.toolCalls || []) pendingCalls.set(call.id, call);
         }
         deps.setSavedTokens(savedTokens);
         deps.setShrinkPressure(shrinkPressure);

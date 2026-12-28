@@ -95,6 +95,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
 
     function onChunk(current: any, payload: any, onScreen: boolean) {
         if (!payload.delta) return;
+        commitThinkTime(current);
         deps.notes.clearRetry(current); deps.notes.clearQueue(current);
         clearRecoveryNote(onScreen);
         markFirstToken(current);
@@ -114,6 +115,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
     }
 
     function onToolCall(current: any, payload: any, onScreen: boolean) {
+        commitThinkTime(current);
         clearRecoveryNote(onScreen);
         markFirstToken(current);
         const index = Number(payload.index) || 0;
@@ -131,6 +133,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
     }
 
     function onDone(current: any, payload: any, onScreen: boolean) {
+        commitThinkTime(current, payload.thinkMs);
         deps.notes.clearRetry(current); deps.notes.clearQueue(current);
         clearRecoveryNote(onScreen);
         // 本轮思考已结束：挂起的循环确认卡没有继续等待的意义。
@@ -150,7 +153,8 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         current.sourceReusable = payload.sourceReusable === true;
         if (payload.thinkingSignature) current.assistant.thinkingSignature = payload.thinkingSignature;
         if (payload.usage) current.assistant.usage = payload.usage;
-        if (payload.finishReason === 'stopped') {
+        if (current.stopped || payload.finishReason === 'stopped') {
+            current.naturalEnd = false;
             current.assistant.status = 'stopped';
             deps.turn.finish(current);
             return;
@@ -226,7 +230,6 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         if (!current.bridgeAnswer && !current.stopped && payload.finishReason === 'stop' && !calls.length && deps.queue.hasSteer(current.sessionId)) {
             const session = deps.sessions.byId(current.sessionId);
             if (session) {
-                commitThinkTime(current);
                 current.assistant.status = 'done';
                 deps.turn.reportUsage(current.sessionId, current.assistant, {promptTokens: current.estimatedPromptTokens, toolCalls: calls, stopped: !!current.stopped});
                 const assistant = deps.turn.newAssistantMessage(deps.sessions.profileOf(session), deps.sessions.entryOf(session));
@@ -265,8 +268,14 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
     }
 
     function onError(current: any, payload: any, onScreen: boolean) {
+        commitThinkTime(current);
         deps.notes.clearRetry(current); deps.notes.clearQueue(current);
         clearRecoveryNote(onScreen);
+        if (current.stopped) {
+            current.assistant.status = 'stopped';
+            deps.turn.finish(current);
+            return;
+        }
         if (deps.turn.retryTruncated(current, payload)) return;
         deps.turn.finishError(payload.message || '请求失败', current);
     }

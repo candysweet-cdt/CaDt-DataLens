@@ -4,6 +4,7 @@
 package aitransport
 
 import (
+	"fmt"
 	"testing"
 )
 
@@ -89,6 +90,38 @@ func TestAnthropicCacheControlBreakpoints(t *testing.T) {
 	// 断点总数：Anthropic 上限 4
 	if n := countCacheControl(body); n != 3 {
 		t.Fatalf("断点数 = %d，期望 3（系统 + 末工具 + 末消息）", n)
+	}
+}
+
+func TestAnthropicParallelCacheLookback(t *testing.T) {
+	for _, n := range []int{9, 10, 24} {
+		cfg, messages, tools := anthropicCacheFixture()
+		batch := Message{Role: "assistant"}
+		var results []Message
+		for i := 0; i < n; i++ {
+			id := fmt.Sprintf("next%d", i)
+			batch.ToolCalls = append(batch.ToolCalls, ToolCall{Id: id, Name: "read_file", Arguments: "{}"})
+			results = append(results, Message{Role: "tool", ToolCallId: id, Content: "result"})
+		}
+		messages = append(append(messages, batch), results...)
+		body, err := aiBuildAnthropicBody(cfg, messages, tools)
+		if err != nil {
+			t.Fatal(err)
+		}
+		converted := body["messages"].([]map[string]any)
+		previous := converted[len(converted)-3]["content"].([]any)[0].(map[string]any)
+		want := 3
+		if n >= 10 {
+			want++
+		}
+		if (previous["cache_control"] != nil) != (n >= 10) || countCacheControl(body) != want || previous["tool_use_id"] != "c1" {
+			t.Fatalf("%d calls: breakpoints=%d previous=%v", n, countCacheControl(body), previous)
+		}
+		cfg.noPromptCache = true
+		body, err = aiBuildAnthropicBody(cfg, messages, tools)
+		if err != nil || countCacheControl(body) != 0 {
+			t.Fatalf("降级未清除断点：%v", err)
+		}
 	}
 }
 

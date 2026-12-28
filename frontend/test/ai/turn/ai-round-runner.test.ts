@@ -9,6 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIRoundRunner} from '../../../src/ai/turn/ai-round-runner.ts';
+import {createStreamRecovery} from '../../../src/ai/turn/ai-stream-recovery.ts';
 import {setCompactRun} from '../../../src/ai/session/ai-compact-run.ts';
 
 function makeWorld(overrides: any = {}) {
@@ -488,6 +489,45 @@ test('账号轮换重试：以最终发送的 s.profileCfg 重新提交同轮来
     assert.equal(w.assistant.model, 'm2', '消息头标签跟随实际请求模型');
 });
 
+test('用户停止后迟到的发送拒绝不触发换号重发', async () => {
+    const w = makeWorld();
+    w.deps.accountRotation = {onRequestError: () => assert.fail('已停止不允许轮换'), onSuccess: () => {}};
+    w.deps.backend.AISendChat = () => Promise.reject(new Error('401'));
+    w.runner.startRound(w.s);
+    w.s.stopped = true;
+    await Promise.resolve();
+    assert.equal(w.assistant.status, 'stopped');
+    assert.equal(w.s.finished, true);
+});
+
+test('压缩后逆序工具结果只回传一次，停止等待的请求不续发', async () => {
+    for (const stop of [false, true]) {
+        const w = makeWorld();
+        w.s.roundNo = 2;
+        w.session.pendingCompact = {trigger: 'manual'};
+        const batch = [
+            {role: 'assistant', toolCalls: [{id: 'a'}, {id: 'b'}]},
+            {role: 'tool', toolCallId: 'b', status: 'error', content: 'B 失败'},
+            {role: 'tool', toolCallId: 'a', status: 'done', content: 'A 已完成'},
+        ];
+        w.session.messages.splice(1, 0, ...batch);
+        let boundary: any;
+        w.deps.compact.startBoundary = job => { boundary = job.boundary; return true; };
+        w.deps.build.messages = (sess, index) => sess.messages.slice(0, index);
+        w.runner.startRound(w.s);
+        assert.equal(boundary.accept(3), false);
+        assert.equal(boundary.accept(1), true);
+        w.session.messages.shift();
+        boundary.done(true);
+        boundary.done(true);
+        w.s.stopped = stop;
+        await Promise.resolve();
+        assert.equal(w.calls.sent.length, stop ? 0 : 1);
+        if (!stop) assert.deepEqual(w.calls.sent[0].messages.slice(1), batch);
+        assert.deepEqual(w.session.messages.slice(0, 3), batch);
+    }
+});
+
 test('工具续轮等待手动压缩，保留原话，只续发一次且不释放租约', async () => {
     const w = makeWorld();
     w.s.roundNo = 1;
@@ -752,4 +792,71 @@ test('长工具轮按上一步实测越过 80% 时先压再续，旧前缀和已
         }
         assert.deepEqual(w.calls.sent.map(c => c.roundId), ['s1#1-1', 's1#1-2']);
     }
+});
+
+test('主会话连续断流只换请求 ID，不提前消费插话、不重置溢出预算、不混用思考签名', () => {
+    const w = makeWorld();
+    w.runner.startRound(w.s);
+    const recover = createStreamRecovery({
+        byId: () => w.session, current: () => w.session, isOpen: () => false,
+        profileOf: () => ({}), entryOf: () => ({}),
+    }, {renderMessages() {}, setStreaming() {}, showNote() {}}, {
+        owns: () => true, retryMax: () => 5, persistSessions() {}, cancelLoopGuard() {},
+        newAssistantMessage: () => assert.fail('续写不能换消息'), startRound: w.runner.startRound,
+    });
+    w.s.overflowRecovered = true;
+    w.deps.queue.hasSteer = () => true;
+    let drained = 0;
+    w.deps.queue.drainSteer = () => { drained++; return []; };
+    w.assistant.content = '断点';
+    for (let i = 1; i <= 2; i++) {
+        const failure = {id: w.s.roundId, retryable: true};
+        Object.assign(w.assistant, {reasoning: '旧思考', thinkingSignature: '旧签名'});
+        assert.equal(recover(w.s, failure), true);
+        assert.equal(recover(w.s, failure), false);
+        assert.equal(w.assistant.reasoning, '');
+        assert.equal(w.assistant.thinkingSignature, '');
+        assert.equal(w.s.overflowRecovered, true);
+        assert.match(w.calls.sent[i].messages.at(-1).content, /断点/);
+        assert.equal(drained, 0);
+    }
+    assert.equal(recover(w.s, {id: w.s.roundId, retryable: true}), false);
+    assert.equal(w.calls.sent.length, 3);
+    assert.equal(new Set(w.calls.sent.map(r => r.roundId)).size, 3);
+    w.runner.startRound(w.s);
+    assert.equal(drained, 1);
+    assert.equal(w.s.overflowRecovered, false);
+});
+
+test('工具已开始输出后发送 Promise 拒绝，不轮换账号重放请求', async () => {
+    const w = makeWorld();
+    w.deps.accountRotation = {onRequestError: () => assert.fail('不能轮换')};
+    w.deps.backend.AISendChat = () => Promise.reject(new Error('晚到的拒绝'));
+    w.runner.startRound(w.s);
+    w.s.toolCalls.set(0, {id: 'pending'});
+    await Promise.resolve();
+    assert.equal(w.assistant.status, 'error');
+    assert.equal(w.s.finished, true);
+});
+
+test('断点续写提示：追加在请求末尾，发出即消费（后续轮次不重复携带）', () => {
+    const w = makeWorld();
+    w.s.continuationPrompt = 'CONT-PROMPT';
+    w.runner.startRound(w.s);
+    assert.equal(w.calls.sent.length, 1);
+    const first = w.calls.sent[0].messages;
+    assert.deepEqual(first[first.length - 1], {role: 'user', content: 'CONT-PROMPT'},
+        '续写提示作为一条 user 消息追加在请求末尾');
+    assert.equal(w.s.continuationPrompt, undefined, '发包后即清掉续写提示');
+    // 下一轮（工具续轮等）再发请求：不再携带续写提示
+    w.calls.sent.length = 0;
+    w.runner.startRound(w.s);
+    assert.equal(w.calls.sent.length, 1);
+    assert.ok(!w.calls.sent[0].messages.some((m: any) => m && m.content === 'CONT-PROMPT'),
+        '后续轮次不得重复带续写提示');
+    // 没有提示时不追加任何 user 消息（回归：普通请求消息条数不变）
+    w.calls.sent.length = 0;
+    w.s.continuationPrompt = undefined;
+    w.runner.startRound(w.s);
+    assert.equal(w.calls.sent[0].messages.length, 1, '只有 build 返回的 system 一条');
 });

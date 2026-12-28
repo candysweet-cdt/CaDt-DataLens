@@ -29,6 +29,8 @@ const (
 	// 插件 provider 每轮注入的请求体补丁上限（与前端 plugin-ai-providers.js 对齐）
 	aiMaxExtraBodyKeys  = 32
 	aiMaxExtraBodyBytes = 64 << 10
+	// 账号级「系统提示词注入」文本上限（与前端 page-fields / 编辑器校验对齐）
+	aiMaxSystemInjectBytes = 16 << 10
 	// 单条 assistant 消息携带的工具调用数上限：防的是畸形历史（一条消息挂几百个 call），
 	// 不是工具清单规模——工具定义数量本身不设上限（与 opencode / pi / ZCode / cline /
 	// codex / deepseek-harness 一致，容量控制走 token 预算 + 压缩）。
@@ -98,13 +100,19 @@ var (
 // Is 保留 ErrIdleTimeout 哨兵语义，调用方仍可用 errors.Is 判定超时。
 type idleTimeoutError struct {
 	seconds int
+	stream  bool
 }
 
 func (e *idleTimeoutError) Error() string {
+	if e.stream {
+		return fmt.Sprintf("AI 流式响应停滞（%d 秒无有效输出）", e.seconds)
+	}
 	return fmt.Sprintf("AI 响应超时（%d 秒无数据）", e.seconds)
 }
 
-func (e *idleTimeoutError) Is(target error) bool { return target == ErrIdleTimeout }
+func (e *idleTimeoutError) Is(target error) bool {
+	return target == ErrIdleTimeout || (e.stream && target == ErrStreamTruncated)
+}
 
 // resolveIdleTimeout 把配置里的秒数钳到 [30, 3600]；缺省（<=0）取默认 300 秒。
 func resolveIdleTimeout(sec int) time.Duration {
@@ -141,8 +149,13 @@ type Config struct {
 	AccountID string `json:"accountId,omitempty"`
 	// ExtraBody 是插件 provider 每轮注入的请求体补丁；stream 由 aiApplyBodyPatch 强制保持 true，
 	// 否则 SSE 解码会拿不到流。字段上限与合法性在 ValidateEndpoint 里校验。
-	ExtraBody      map[string]any `json:"extraBody,omitempty"`
-	Thinking       bool           `json:"thinking,omitempty"`
+	ExtraBody map[string]any `json:"extraBody,omitempty"`
+	// SystemPromptInject 是账号级「系统提示词注入」：非空时每轮请求把它拼在系统提示词
+	// 最前面（OpenAI 兼容并入首条 system 消息、Anthropic 并入 system 文本、Responses
+	// 并入 instructions），见 aiApplySystemInject。与 ExtraBody 不同，这是正式的注入
+	// 入口而不是补丁——载体键（messages/system/instructions）仍不允许由补丁覆盖。
+	SystemPromptInject string `json:"systemPromptInject,omitempty"`
+	Thinking           bool   `json:"thinking,omitempty"`
 	ThinkingBudget int            `json:"thinkingBudget,omitempty"`
 	// ReasoningEffort 仅用于 OpenAI 兼容协议，按 reasoning_effort 原样发送。
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
@@ -277,7 +290,9 @@ type aiUsage struct {
 }
 
 type DonePayload struct {
-	Id                string   `json:"id"`
+	Id string `json:"id"`
+	// ThinkMs 是本次响应中可观察到的思考片段总时长，不含首包等待、正文和工具参数。
+	ThinkMs           int64    `json:"thinkMs,omitempty"`
 	FinishReason      string   `json:"finishReason"`
 	ThinkingSignature string   `json:"thinkingSignature,omitempty"`
 	Usage             *aiUsage `json:"usage,omitempty"`
@@ -293,9 +308,16 @@ type DonePayload struct {
 	SourceReusable bool `json:"sourceReusable,omitempty"`
 }
 
+// InterruptedToolError 标记断流前已收到工具帧但未投递给前端的情况。
+// 不能用正文断点续写替代工具轮重试。
+type InterruptedToolError struct{ error }
+
+func (e *InterruptedToolError) Unwrap() error { return e.error }
+
 type ErrorPayload struct {
-	Id      string `json:"id"`
-	Message string `json:"message"`
+	ToolCallStarted bool   `json:"toolCallStarted,omitempty"`
+	Id              string `json:"id"`
+	Message         string `json:"message"`
 	// Retryable 表示整轮重发即可恢复（目前只有流中途被掐断）：前端据此自动重试。
 	Retryable bool `json:"retryable,omitempty"`
 }

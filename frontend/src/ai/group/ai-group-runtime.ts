@@ -1,7 +1,7 @@
 // ai-group-runtime.js：群聊运行时——群状态、磁盘适配、加载/创建/删除、发言路径与流事件。
 // G2 单发言路径：按成员模型窗口组装请求（§3.11/§7.1）→ AISendChat → 流事件 → 超时/停止 → 落盘。
 // G3 在此接主持人循环；G1 的群状态 / 创建 / 删除 / 订阅保持不变。
-// main.js 把 ai-* 事件转发到 handleEvent（payload.id === roundId 精确认领）；侧栏与
+// main.js 把 ai-* 事件转发到 handleEvent（payload.id === requestId 精确认领）；侧栏与
 // 标签页视图经 subscribe 拿快照。
 import {publishMember,type GroupMember} from '../agent/ai-monitor-owned.ts';
 import {aiClampInt, aiEstimateToolsTokens, aiEstimateTokens, aiNowId} from '../core/ai-constants.ts';
@@ -52,6 +52,7 @@ import {
     toolResultApiMessage,
 } from './ai-group-tools.ts';
 import {inspectToolArguments} from '../tools/ai-tool-args.ts';
+import {sendChatWithPrivacy} from '../security/ai-privacy-gateway.ts';
 import {createGroupStoreAdapter, encodeGroupEvent, encodeGroupMessage, groupHeaderLine, parsePrivateSteps, replayGroupLog} from './ai-group-store.ts';
 
 // 工厂依赖：只列本工厂实际读取的键，签名按使用点收窄；可选键保留缺省回退。
@@ -95,7 +96,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
 
     // groupId → {meta, messages, events, loaded}
     const groups = new Map();
-    // roundId → 流记录（发言中）；结束后移除
+    // 物理请求 ID → 流记录（发言中）；结束后移除
     const streams = new Map();
     const groupSeq = new Map();
     // 自由聊天（QQ/微信群式）：groupId → {pending:[用户消息], running, abort}；无 @ 时的轮换接话人游标
@@ -336,9 +337,11 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         if (stream.finished) return;
         stream.timedOutBy = which;
         stream.timeout = true;
+        stream.toolAbort = true;
+        cancelStreamSearch(stream);
         stream.statusNote = which === 'first' ? '超时未发言' : '发言超时，已停止';
         try {
-            backend.AIStop(stream.roundId);
+            backend.AIStop(stream.requestId || stream.roundId);
         } catch (e) {
             console.error('AIStop 失败', e);
         }
@@ -452,8 +455,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         stream.timers.total = setTimeout(() => fireTimeout(stream, 'total'), timeouts.totalMs);
         notify();
         try {
-            const sendResult = backend.AISendChat(roundId, resolved.profileCfg, built.messages, stream.tools, stream.retryMax);
-            Promise.resolve(sendResult).catch((e: any) => failStream(stream, ((e as Error)?.message) || String(e)));
+            sendSpeechRequest(stream);
         } catch (e) {
             failStream(stream, ((e as Error)?.message) || String(e));
             return {ok: false, error: '发送失败：' + (((e as Error)?.message) || e)};
@@ -461,16 +463,41 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         return {ok: true, roundId, done: stream.done};
     }
 
-    // ---------- 成员工具轮（G5）：ai-done finishReason='tool' → 执行 → 同 roundId 续发 ----------
+    // 发言 roundId 用于日志和视图。工具续发和断流重试换物理请求 ID，
+    // 这样旧请求的迟到事件和 Promise 拒绝不能冒充新请求。
+    function sendSpeechRequest(stream: any, followUp = false) {
+        if (followUp) {
+            streams.delete(stream.requestId);
+            stream.requestNo = (stream.requestNo || 0) + 1;
+        }
+        const id = followUp ? stream.roundId + '#req-' + stream.requestNo : stream.roundId;
+        stream.requestId = id;
+        stream.requestClosed = false;
+        streams.set(id, stream);
+        const request = sendChatWithPrivacy(backend, id, stream.profileCfg, stream.apiMessages, stream.tools, stream.retryMax, {session: null, source: 'group'});
+        Promise.resolve(request).catch((e: any) => {
+            if (streams.get(id) !== stream || stream.requestClosed || stream.finished) return;
+            return failStream(stream, (e as Error)?.message || String(e));
+        });
+    }
+
+    // ---------- 成员工具轮（G5）：ai-done finishReason='tool' → 执行 → 续发 ----------
 
 
-    async function runMemberToolRound(stream: any, calls: any, argErrors: any) {
+    async function runMemberToolRound(stream: any, calls: any, argErrors: any, signature: string) {
         const g = groups.get(stream.groupId);
         const workspace = g ? g.meta.workspace : '';
         stream.toolRounds += 1;
         stream.statusNote = '正在读取工作区文件…';
         // assistant(tool_calls) 必须与 tool 结果一一配对，否则下一轮请求被服务商拒收
-        stream.apiMessages.push(assistantToolCallsApiMessage(stream.content, calls));
+        // 每轮思考只与本轮签名配对，私有工具日志也只追加本轮新增步骤。
+        const thinking = stream.thinking;
+        const stepStart = stream.toolSteps.length;
+        if (thinking) stream.toolSteps.push({kind: 'thinking', text: thinking, signature: signature || ''});
+        stream.apiMessages.push({
+            ...assistantToolCallsApiMessage(stream.content, calls),
+            ...(thinking ? {thinking, thinkingSignature: signature || ''} : {}),
+        });
         for (const call of calls) {
             if (stream.finished || stream.toolAbort) break;
             let result = '';
@@ -499,12 +526,12 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         }
         // 工具步骤即时写私有日志（gid=tools:<roundId>，与最终发言 turnId 对齐）：
         // 即使后续轮失败 / 超时，读取过程也不丢（§3.13 私有数据归成员自己）
-        if (stream.toolSteps.length && !stream.noPrivate) {
+        if (stream.toolSteps.length > stepStart && !stream.noPrivate) {
             try {
                 await store.privateAppend(stream.groupId, stream.agentId, JSON.stringify({
                     gid: MEMBER_TOOL_GID_PREFIX + stream.roundId,
                     agentId: stream.agentId,
-                    steps: stream.toolSteps.slice(),
+                    steps: stream.toolSteps.slice(stepStart),
                     ts: Date.now(),
                 }) + '\n');
             } catch (e) {
@@ -543,10 +570,10 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         stream.timers.total = setTimeout(() => fireTimeout(stream, 'total'), timeouts ? timeouts.totalMs : 180000);
         stream.statusNote = '';
         stream.content = '';
+        stream.thinking = '';
         notify();
         try {
-            const sendResult = backend.AISendChat(stream.roundId, stream.profileCfg, stream.apiMessages, stream.tools, stream.retryMax);
-            Promise.resolve(sendResult).catch((e: any) => failStream(stream, ((e as Error)?.message) || String(e)));
+            sendSpeechRequest(stream, true);
         } catch (e) {
             failStream(stream, ((e as Error)?.message) || String(e));
         }
@@ -671,7 +698,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         });
         monitors.get(stream)?.finish();
         monitors.delete(stream);
-        streams.delete(stream.roundId);
+        streams.delete(stream.requestId || stream.roundId);
         notify();
         if (stream.resolve) {
             stream.resolve({
@@ -696,7 +723,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         await persistSpeech(stream, {status, error: message, usage: acc && acc.totalTokens > 0 ? {...acc} : null});
         monitors.get(stream)?.finish();
         monitors.delete(stream);
-        streams.delete(stream.roundId);
+        streams.delete(stream.requestId || stream.roundId);
         notify();
         if (stream.resolve) {
             stream.resolve({status, content: stream.content, contract: null, usage: null, error: message});
@@ -707,7 +734,13 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
     // 不属于群 roundId 命名空间的事件静默忽略（主面板有自己的路由）。
     function handleEvent(name: any, payload: any) {
         const stream = streams.get(String((payload && payload.id) || ''));
-        if (!stream) return;
+        if (!stream || stream.finished || stream.requestClosed) return;
+        const terminal = name === 'ai-error' || name === 'ai-done';
+        if (terminal) stream.requestClosed = true;
+        if (stream.toolAbort && name !== 'ai-error') {
+            if (terminal) void finishStream(stream, {finishReason: 'stopped', usage: payload.usage});
+            return;
+        }
         if (name === 'ai-chunk') {
             stream.content += String((payload && payload.delta) || '');
             touch(stream);
@@ -757,9 +790,9 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
             const wantsTools = !!(payload && payload.finishReason === 'tool');
             const collected = collectToolCalls(stream, payload);
             if (!stream.chair && wantsTools && collected.calls.length && execMemberTool && !stream.toolAbort) {
-                // 成员工具轮：执行只读工具后同 roundId 续发（done 在最后一轮才 resolve）；
+                // 成员工具轮：执行只读工具后换请求 ID 续发（done 在最后一轮才 resolve）；
                 // 异步兜底：循环内抛错按错误归档，不让 done 悬挂
-                Promise.resolve(runMemberToolRound(stream, collected.calls, collected.argErrors))
+                Promise.resolve(runMemberToolRound(stream, collected.calls, collected.argErrors, payload.thinkingSignature))
                     .catch((e: any) => failStream(stream, '工具轮执行失败：' + (((e as Error)?.message) || e)));
             } else if (wantsTools && collected.calls.length) {
                 // 主持人 / 无执行体 / 已停止：工具调用一律拒绝并按错误归档，防无限循环
@@ -780,8 +813,8 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         notify();
     }
     // 流中途被网关掐断 / 流内网关 5xx（ai-error.retryable）的自动重试：与主会话
-    // retryTruncatedRound 同语义——清掉本轮半截内容后按原 roundId 续发（Go 侧出错
-    // 后已释放流注册表条目，同 id 可复用）。成员工具轮中间失败时 apiMessages 已含
+    // retryTruncatedRound 同语义——清掉本轮半截内容后换新请求 ID 续发。
+    // 成员工具轮中间失败时 apiMessages 已含
     // 此前轮的 assistant(tool_calls)+tool 配对，本轮半截作废后原样续发，不会重放
     // 已执行的工具。预算见 ai-stream-retry.js（retryMax=0 视为关闭）。只有携带
     // 重发上下文（profileCfg/apiMessages）的流可重试；成员/主持人/摘要器三类流
@@ -799,8 +832,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         // 已完成的工具轮 token 不因重试作废；重试轮继续累加到同一份合计
         stream.statusNote = '流式连接被中断，正在自动重试…';
         try {
-            const sendResult = backend.AISendChat(stream.roundId, stream.profileCfg, stream.apiMessages, stream.tools, stream.retryMax);
-            Promise.resolve(sendResult).catch((e: any) => failStream(stream, ((e as Error)?.message) || String(e)));
+            sendSpeechRequest(stream, true);
         } catch (e) {
             failStream(stream, ((e as Error)?.message) || String(e));
             return false;
@@ -1067,7 +1099,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
             if (!stream.finished) stream.toolAbort = true;
             cancelStreamSearch(stream);
             try {
-                backend.AIStop(stream.roundId);
+                backend.AIStop(stream.requestId || stream.roundId);
             } catch (e) {
                 console.error('AIStop 失败', e);
             }
@@ -1197,7 +1229,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
             groupBlock: null,
             contract: null,
             timers: {first: null, total: null},
-            // 自动重试上下文：ai-error.retryable 时按原 roundId 续发（见 retryGroupSpeechStream）
+            // 自动重试上下文：ai-error.retryable 时换新请求 ID 续发（见 retryGroupSpeechStream）
             profileCfg: resolved.profileCfg,
             apiMessages: built.messages,
             tools: [],
@@ -1211,8 +1243,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         stream.timers.total = setTimeout(() => fireTimeout(stream, 'total'), timeouts.totalMs);
         notify();
         try {
-            const sendResult = backend.AISendChat(roundId, resolved.profileCfg, built.messages, [], aiClampInt(config && config.retryMax, 0, 10, 5));
-            Promise.resolve(sendResult).catch((e: any) => failStream(stream, ((e as Error)?.message) || String(e)));
+            sendSpeechRequest(stream);
         } catch (e) {
             failStream(stream, ((e as Error)?.message) || String(e));
             return {ok: false, error: '主持人调用失败：' + (((e as Error)?.message) || e)};
@@ -1969,7 +2000,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
             groupBlock: null,
             contract: null,
             timers: {first: null, total: null},
-            // 自动重试上下文：ai-error.retryable 时按原 roundId 续发（见 retryGroupSpeechStream）
+            // 自动重试上下文：ai-error.retryable 时换新请求 ID 续发（见 retryGroupSpeechStream）
             profileCfg: resolved.profileCfg,
             apiMessages: messages,
             tools: [],
@@ -1983,8 +2014,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         stream.timers.total = setTimeout(() => fireTimeout(stream, 'total'), g.meta.timeouts.chairThinkingMs || 240000);
         notify();
         try {
-            const sendResult = backend.AISendChat(roundId, resolved.profileCfg, messages, [], aiClampInt(config && config.retryMax, 0, 10, 5));
-            Promise.resolve(sendResult).catch((e: any) => failStream(stream, ((e as Error)?.message) || String(e)));
+            sendSpeechRequest(stream);
         } catch (e) {
             failStream(stream, ((e as Error)?.message) || String(e));
             return {ok: false, error: '摘要调用失败：' + (((e as Error)?.message) || e)};

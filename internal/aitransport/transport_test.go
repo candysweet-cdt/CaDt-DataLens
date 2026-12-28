@@ -5,13 +5,18 @@ package aitransport
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -92,6 +97,70 @@ func writeAnthropicSSE(w http.ResponseWriter, event string, value any) {
 // ===== OpenAI 流测试 =====
 func testTransport() *Transport { return New(Deps{}) }
 
+func TestChatConnectionReuse(t *testing.T) {
+	for _, tc := range []struct{ provider, end string }{
+		{"openai", "[DONE]"},
+		{"responses", `{"type":"response.completed"}`},
+		{"anthropic", `{"type":"message_stop"}`},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			type request struct{ addr, key string }
+			seen := make(chan request, 4)
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seen <- request{r.RemoteAddr, r.Header.Get("X-Test-Round")}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintf(w, "data: %s\n\n", tc.end)
+				w.(http.Flusher).Flush()
+				time.Sleep(10 * time.Millisecond) // HTTP 分块结束符晚于 SSE 终帧
+			})
+			origin := httptest.NewServer(handler)
+			defer origin.Close()
+			proxy := httptest.NewServer(handler)
+			defer proxy.Close()
+			tr := testTransport()
+			defer tr.chatHTTP.CloseIdleConnections()
+			var calls []request
+			for i, route := range []string{"direct", proxy.URL, proxy.URL, "direct"} {
+				cfg := Config{BaseURL: origin.URL, Provider: tc.provider, Model: "m", APIKey: "test", Proxy: route}
+				cfg.ExtraHeaders = map[string]string{"X-Test-Round": fmt.Sprint(i)}
+				ctx, cancel := context.WithCancelCause(context.Background())
+				err := tr.StreamResponse(ctx, cancel, "id", cfg, []Message{{Role: "user", Content: "hi"}}, nil, func(string, any) {}, 0)
+				cancel(context.Canceled)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := <-seen
+				if got.key != fmt.Sprint(i) {
+					t.Fatalf("请求头串轮：%+v", got)
+				}
+				calls = append(calls, got)
+			}
+			if calls[0].addr != calls[3].addr || calls[1].addr != calls[2].addr || calls[0].addr == calls[1].addr {
+				t.Fatalf("直连与代理应分别复用连接：%v", calls)
+			}
+		})
+	}
+}
+
+func TestChatStreamTailDoesNotBlock(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(context.Canceled)
+	timer := time.AfterFunc(2*time.Second, func() { cancel(context.DeadlineExceeded) })
+	defer timer.Stop()
+	cfg := Config{BaseURL: server.URL, Provider: "openai", Model: "m", APIKey: "test", Proxy: "direct"}
+	err := testTransport().StreamResponse(ctx, cancel, "id", cfg, []Message{{Role: "user", Content: "hi"}}, nil, func(string, any) {}, 0)
+	if err != nil || ctx.Err() != nil {
+		t.Fatalf("终帧后连接未关闭，影响会话：%v %v", err, ctx.Err())
+	}
+}
+
 func TestAIStreamOpenAI(t *testing.T) {
 	requestCh := make(chan aiCapturedRequest, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +200,7 @@ func TestAIStreamOpenAI(t *testing.T) {
 			"choices": []any{},
 			"usage": map[string]any{
 				"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15,
-				"prompt_cache_hit_tokens": 6,
+				"prompt_cache_hit_tokens":   6,
 				"completion_tokens_details": map[string]any{"reasoning_tokens": 2},
 			},
 		})
@@ -1213,6 +1282,86 @@ func TestAIStreamRetryExhausted(t *testing.T) {
 	}
 }
 
+// ===== 请求失败原因归类测试 =====
+// timeoutTestErr 是最小的 net.Error 超时实现（不依赖具体平台的 errno）。
+type timeoutTestErr struct{}
+
+func (timeoutTestErr) Error() string   { return "i/o timeout" }
+func (timeoutTestErr) Timeout() bool   { return true }
+func (timeoutTestErr) Temporary() bool { return true }
+
+// aiRequestErrorReason：client.Do 的失败不再一律归成「网络错误」——按类给出短原因，
+// 证书/TLS 握手这类确定性故障标为不可重试（重试只会原样失败）。
+func TestAIRequestErrorReason(t *testing.T) {
+	wrap := func(inner error) error {
+		return &url.Error{Op: "Post", URL: "https://api.example.com/v1/chat/completions", Err: inner}
+	}
+	cases := []struct {
+		name      string
+		err       error
+		reason    string
+		retryable bool
+	}{
+		{"证书校验失败不重试", wrap(&tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}), "TLS 证书校验失败", false},
+		{"裸 x509 校验错误不重试", wrap(x509.CertificateInvalidError{Reason: x509.Expired}), "TLS 证书校验失败", false},
+		{"TLS 握手失败不重试", wrap(tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"}), "TLS 握手失败", false},
+		{"代理连接失败", wrap(&net.OpError{Op: "proxyconnect", Net: "tcp", Err: errors.New("connectex: No connection could be made because the target machine actively refused it.")}), "代理连接失败", true},
+		{"域名无法解析", wrap(&net.DNSError{Err: "no such host", Name: "api.example.com", IsNotFound: true}), "域名无法解析", true},
+		{"域名解析超时", wrap(&net.DNSError{Err: "i/o timeout", Name: "api.example.com", IsTimeout: true}), "域名解析超时", true},
+		{"连接超时", wrap(&net.OpError{Op: "dial", Net: "tcp", Err: timeoutTestErr{}}), "连接超时", true},
+		{"连接被拒绝（Windows 文案）", wrap(errors.New("dial tcp 127.0.0.1:7890: connectex: No connection could be made because the target machine actively refused it.")), "连接被拒绝", true},
+		{"连接被重置（Windows 文案）", wrap(errors.New("read tcp 127.0.0.1:5000->1.2.3.4:443: wsarecv: An existing connection was forcibly closed by the remote host.")), "连接被重置", true},
+		{"无法归类兜底", wrap(errors.New("some odd transport failure")), "网络错误", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reason, retryable := aiRequestErrorReason(tc.err)
+			if reason != tc.reason || retryable != tc.retryable {
+				t.Fatalf("aiRequestErrorReason = (%q, %v)，想要 (%q, %v)", reason, retryable, tc.reason, tc.retryable)
+			}
+		})
+	}
+	if reason, _ := aiRequestErrorReason(nil); reason != "" {
+		t.Fatalf("nil 错误应返回空原因，实际 %q", reason)
+	}
+}
+
+// 确定性故障（自签证书校验失败）不该重试：一次失败就把原文交回，也不产生 ai-retry 事件。
+func TestAIStreamNoRetryOnTLSCertError(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer server.Close()
+
+	cfg := Config{BaseURL: server.URL + "/v1", APIKey: "k", Model: "m", Proxy: "direct"}
+	events, err := runAIStreamForTestRetry(cfg, []Message{{Role: "user", Content: "hi"}}, nil, 5)
+	if err == nil || !strings.Contains(err.Error(), "请求 AI 接口失败") {
+		t.Fatalf("error = %v", err)
+	}
+	if retries := aiEventsNamed(events, EventRetry); len(retries) != 0 {
+		t.Fatalf("证书校验失败不该重试，实际 %d 个 ai-retry", len(retries))
+	}
+}
+
+// 可重试的连接失败：ai-retry 的 reason 点名具体原因（连接被拒绝），而不是泛称「网络错误」。
+func TestAIStreamRetryReasonNamesConnectionFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	deadBase := server.URL + "/v1"
+	server.Close()
+
+	cfg := Config{BaseURL: deadBase, APIKey: "k", Model: "m", Proxy: "direct"}
+	events, err := runAIStreamForTestRetry(cfg, []Message{{Role: "user", Content: "hi"}}, nil, 1)
+	if err == nil || !strings.Contains(err.Error(), "请求 AI 接口失败") {
+		t.Fatalf("error = %v", err)
+	}
+	retries := aiEventsNamed(events, EventRetry)
+	if len(retries) != 1 {
+		t.Fatalf("ai-retry 事件数 = %d，想要 1", len(retries))
+	}
+	payload, ok := retries[0].(RetryPayload)
+	if !ok || payload.Reason != "连接被拒绝" {
+		t.Fatalf("重试原因 = %#v，想要「连接被拒绝」", retries[0])
+	}
+}
+
 func TestAIStreamNoRetryOn400(t *testing.T) {
 	var requestCount int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1839,6 +1988,32 @@ func TestAIStreamErrorTextMarksConnectionResetTruncated(t *testing.T) {
 		}
 		if text := err.Error(); strings.Contains(text, "wsarecv") || strings.Contains(text, "forcibly closed") {
 			t.Fatalf("裸系统错误文案冒出：%q", text)
+		}
+	}
+}
+
+func TestAIStreamReadTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// 不依赖系统语言，直接模拟 Winsock 10060。
+		raw := &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("wsarecv", syscall.Errno(10060))}
+		if !isSocketTimeout(raw) || !errors.Is(aiStreamErrorText(raw), ErrStreamTruncated) {
+			t.Fatalf("漏判 Windows 读取超时：%v", raw)
+		}
+	}
+	for _, raw := range []error{
+		errors.New("read tcp 192.0.2.1:56083->192.0.2.2:443: wsarecv: A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond."),
+		&net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("wsarecv", syscall.ETIMEDOUT)},
+		os.ErrDeadlineExceeded,
+		errors.New("read tcp 192.0.2.1:123->192.0.2.2:443: i/o timeout"),
+	} {
+		err := aiStreamErrorText(raw)
+		if !errors.Is(err, ErrStreamTruncated) || strings.Contains(err.Error(), "read tcp") {
+			t.Fatalf("读取超时未转换为可恢复断流：%v", err)
+		}
+	}
+	for _, raw := range []error{context.Canceled, context.DeadlineExceeded, ErrIdleTimeout, errors.New("invalid timeout parameter")} {
+		if aiStreamErrorText(raw) != raw {
+			t.Fatalf("误重试：%v", raw)
 		}
 	}
 }

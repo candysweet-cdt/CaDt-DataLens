@@ -179,6 +179,32 @@ export function slimToolResult(name: string, content: unknown, artifactPath: str
     return pruneToolResult(name, text);
 }
 
+// 只向前查本次请求内已保留的原文。这样追加消息不会改写老前缀，
+// 压缩或裁掉前文后重新组装时，第一份读文件结果会自动恢复全文。
+export function slimToolReplay(name: string, text: string, args: string, reads: Map<string, number>, toolNumber: number): string {
+    if (name === 'run_command' && text.startsWith('命令：') && args.length >= 64) {
+        let command: unknown;
+        try {
+            command = JSON.parse(args)?.command;
+        } catch {
+            return text; // 未能证明回显与本次实际发送的参数相同，保留回执。
+        }
+        if (typeof command === 'string' && command.length >= 64 && text.startsWith('命令：' + command + '\nShell：')) {
+            return text.slice(('命令：' + command + '\n').length);
+        }
+    }
+    if (name !== 'read_file' || text.length < 512 || !text.startsWith('文件：')) return text;
+    const end = text.indexOf('\n');
+    if (end < 0 || end > 320) return text;
+    const header = text.slice(0, end);
+    const first = reads.get(text);
+    if (first !== undefined) return header + '\n[本次读取与上文第 ' + first + ' 条工具结果完全相同，请复用其中的文件内容。]';
+    reads.set(text, toolNumber);
+    // 仅处理行号模式的空行标尺，换行、缩进、非空行号和字符分页内容保持原样。
+    if (!/ 字节，行 \d+-\d+，共 \d+ 行）$/.test(header)) return text;
+    return text.replace(/^ *\d+\t(?=\n)/gm, '');
+}
+
 // ---------- 应急收缩（按压力，不调模型） ----------
 // 常规修剪按「龄」走（倒数第 2 轮以前），够用是因为旧轮次自然变远。但当窗口快满、
 // 而最近两轮恰好塞了几个大结果时，按龄的规则帮不上忙——这时要么硬着头皮调模型做摘要

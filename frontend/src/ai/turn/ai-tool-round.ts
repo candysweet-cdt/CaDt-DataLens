@@ -134,6 +134,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
         // 并发的只是「跑工具」这段等待；消息 push 在第一个 await 之前发生，所以
         // 无论并发与否，messages 顺序都等于模型的调用顺序。
         const runToolCall = async (call: any) => {
+            if (s.stopped || deps.streams.get(s.sessionId) !== s) return;
             const toolMessage: any = {
                 role: 'tool',
                 toolCallId: call.id,
@@ -179,7 +180,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
                     deps.wipeguard.end();
                 }
             } catch (e) {
-                if (deps.streams.get(s.sessionId) === s) {
+                if (deps.streams.get(s.sessionId) === s && !s.stopped) {
                     toolMessage.status = 'error';
                     toolMessage.content = '工具执行失败：' + deps.scope.redact(((e as any) && (e as any).message) || e, session);
                     if (call.name === 'spawn_agent' && toolMessage.agent && toolMessage.agent.state === 'running') {
@@ -193,8 +194,9 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
                 deps.settleInterruptedTool(session, toolMessage);
                 return;
             }
-            if (result != null) {
-                const resultText = String(result);
+            // 无返回值的工具也已结束。留在 running 会让请求组装丢掉这对调用与结果。
+            if (result != null || toolMessage.status === 'running') {
+                const resultText = String(result ?? '');
                 // 参数/权限等拒绝以 tool:error 正常返回而不是抛错；卡片与审计仍须标成错误。
                 toolMessage.status = (call.name === 'browser_batch' && toolMessage.activityStatus === 'error')
                     || !!toolResultFailure(call.name, resultText) ? 'error' : 'done';

@@ -57,6 +57,7 @@ import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateUsageFromPrompt} from '../chat/ai-token-estimate.ts';
 import {hasUsageTokens} from '../usage/ai-usage-record.ts';
 import {trackAuxRequest} from '../usage/ai-aux-usage.ts';
+import {sendChatWithPrivacy} from '../security/ai-privacy-gateway.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {outputReserveOf} from '../session/ai-session-model-ref.ts';
 
@@ -1286,6 +1287,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         sub.session = {
             reasoningOverride,
             id: sub.id,
+            privacyMode: parentSession?.privacyMode || 'inherit',
+            privacyLevel: parentSession?.privacyLevel || 'l2',
             title: '',
             parentSessionId: parentSession.id,
             rootSessionId,
@@ -1535,20 +1538,19 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const tools = s.wrapUp ? [] : subToolsForCapabilities(sub);
         // 输入估算只存内存流状态 s，不写 assistant 消息：上游未回 usage 时供流结束当场估算直写库。
         s.estimatedPromptTokens = estimateApiMessagesTokens(apiMessages) + (tools.length ? aiEstimateToolsTokens(tools) : 0);
+        const requestId = s.roundId;
         try {
-            const request = backend.AISendChat(s.roundId, s.profileCfg, apiMessages, tools, getConfig().retryMax);
-            if (request && typeof request.then === 'function') {
-                request.catch((e: any) => finalizeSubAgent(sub, 'error', ((e as Error)?.message) || String(e || '请求失败')));
-            }
+            const AISendChat = (id: string, cfg: any, msgs: any[], t: any, r: number) => sendChatWithPrivacy(backend, id, cfg, msgs, t, r, {session: sub.session, source: 'subagent'});
+            const request = AISendChat(s.roundId, s.profileCfg, apiMessages, tools, getConfig().retryMax);
+            request?.catch?.((e: any) => {
+                if (s.roundId === requestId && s.closedRoundId !== requestId) finalizeSubAgent(sub, 'error', e?.message || String(e || '请求失败'));
+            });
         } catch (e) {
             finalizeSubAgent(sub, 'error', ((e as Error)?.message) || String(e || '请求失败'));
         }
     }
 
-    // 流中途被网关掐断 / 流内网关 5xx（ai-error.retryable）的自动重试：与主会话 retryTruncatedRound 同语义——
-    // 半截 assistant 整条作废、换空 assistant 重发（runSubRound 会换新 roundId、清 toolCalls 与循环守卫）。
-    // 预算见 ai-stream-retry.js（retryMax=0 视为关闭）。当前轮的工具尚未执行（工具轮在 done 后才跑），作废无
-    // 副作用；收尾轮（wrapUp）同样受益：传输故障先重试，重试耗尽才回退「转录摘录」。
+    // 只替换未执行工具的半截助手消息。工具执行或压缩期间，旧请求已封闭，迟到错误不得重发。
     function retrySubAgentRound(sub: any, payload: any) {
         const s = sub.flow;
         if (sub.state !== 'running' || s.stopped) return false;
@@ -1651,20 +1653,18 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 parsed = call.arguments ? JSON.parse(call.arguments) : {};
                 result = await executeTool(call.name, parsed, {session: sub.session, toolMessage, stream: s, agentDepth: sub.depth});
             } catch (e) {
+                if (sub.state !== 'running' || s.stopped) break;
                 toolMessage.status = 'error';
                 const detail = String((e as Error)?.message || e);
                 toolMessage.content = '工具执行失败：' + (/沙箱不可用/.test(detail) && !detail.includes('【tool:error】')
                     ? '【tool:error】code=AGENT_SANDBOX retryable=no\n' : '') + detail;
             }
             if (sub.state !== 'running' || s.stopped) break;
-            if (result != null) {
-                toolMessage.status = toolResultFailure(call.name, String(result)) ? 'error' : 'done';
-                toolMessage.content = String(result);
+            if (result != null || toolMessage.status === 'running') {
+                toolMessage.content = String(result ?? '');
+                toolMessage.status = toolResultFailure(call.name, toolMessage.content) ? 'error' : 'done';
             }
-            // 操作留痕：子代理工具执行摘要（不记返回正文）。activityStatus 是工具给出的「留痕状态覆盖」——
-            // 沙箱拒绝 / 沙箱不可用 / 作业归属拒绝各自成一种 status，优先于 done / error；子代理的命令无人可问，
-            // 留痕是唯一的审计面。路 B 轻量版：命令类工具带命令族 + cwd（不含正文 / 参数，防密钥泄露），
-            // full 档标 sandbox:'danger-full-access' 让「未沙箱裸跑」在留痕里可见。
+            // 审计优先记工具裁定状态与命令族，不记录正文和参数。full 档另标未沙箱运行。
             const audit = commandAuditSummary(call.name, parsed);
             logActivity('ai.tool', call.name, {
                 status: toolMessage.activityStatus || (toolMessage.status === 'error' ? 'error' : 'done'),
@@ -1677,13 +1677,11 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             subTranscriptPush(sub, {role: 'tool', name: call.name, text: String(toolMessage.content || '').slice(0, 600)});
         }
         if (sub.state !== 'running' || s.stopped) {
-            // 停止时排队的图片也挂上：它们属于已完成的工具结果，丢掉会让转录与请求对不上
             if (flushToolImages) flushToolImages(sub.session);
             finalizeSubAgent(sub, s.stopped ? 'stopped' : sub.state);
             return;
         }
-        // 工具批次结束才挂 read_image 的图片消息（批次中途 push 会拆开 assistant(tool_calls)
-        // 与 tool 结果，下一轮请求会被服务商拒收）。
+        // 已完成的图片在批次末尾统一挂载，停止也要保留。
         if (flushToolImages) flushToolImages(sub.session);
         // 队列里的投递必须先消费成 user 消息、再 push 空的 assistant 续写目标。顺序反了（assistant 在前）时，
         // runSubRound 用 buildApiMessages(sub.session, indexOf(assistant)) 组装请求，只取 assistant 之前的历史，
@@ -1750,7 +1748,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
 
     function handleSubEvent(name: any, payload: any, sub: any) {
         const s = sub.flow;
-        if (!payload || payload.id !== s.roundId) return;
+        if (!payload || sub.state !== 'running' || s.stopped || payload.id !== s.roundId || s.closedRoundId === payload.id) return;
+        if (name === 'ai-done' || name === 'ai-error') s.closedRoundId = payload.id;
         switch (name) {
             case 'ai-chunk':
                 if (payload.delta) {
@@ -1804,7 +1803,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             }
             case 'ai-done': {
                 if (payload.usage) s.usage = payload.usage;
-                // 子代理没有主会话的 finishStream：用本轮起点补请求耗时/首字后再上报；
+                if (payload.thinkingSignature && s.assistant) s.assistant.thinkingSignature = payload.thinkingSignature;
                 // 上游没回/回 0 usage 时当场估算直写统计库（带 usageEstimated 标记），不写 s.assistant.usage / JSONL。
                 if (s.roundStartedAt && s.assistant) {
                     const finishedAt = Date.now();
@@ -1812,7 +1811,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     s.assistant.firstTokenMs = s.firstTokenAt ? Math.max(0, s.firstTokenAt - s.roundStartedAt) : 0;
                     s.assistant.turnMs = s.assistant.modelMs;
                 }
-                if (s.assistant) s.assistant.statusCode = Number(payload.statusCode) || 0;
+                if (s.assistant) Object.assign(s.assistant, {statusCode: Number(payload.statusCode) || 0, thinkMs: Number(payload.thinkMs) || 0});
                 reportSubUsage(sub, s.assistant, payload.usage,
                     payload.finishReason === 'stopped' ? undefined : {promptTokens: s.estimatedPromptTokens, toolCalls: s.toolCalls});
                 // 结束「进行中」转录条目
@@ -2049,10 +2048,17 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         } catch (e) {}
     }
 
+    function interruptRunningTools(sub: any) {
+        for (const m of sub.session?.messages || []) {
+            if (m.role !== 'tool' || m.status !== 'running') continue;
+            Object.assign(m, {status: 'error', interrupted: true, content: '已停止，工具执行结果未确认。'});
+        }
+    }
     function finalizeSubAgent(sub: any, state: any, note?: any, options?: any) {
         if (sub.state !== 'running') return;
         sub.state = state;
         auditAgent(sub, state === 'done' ? 'done' : 'stopped', state);
+        if (state === 'stopped') interruptRunningTools(sub);
         persistRun(sub, state);
         sub.note = note || '';
         // 兜底：任何终态都不留挂起的提问（否则 ask_user 的 await 永远不返回）
@@ -2242,7 +2248,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         notifyInbox(sub);
         refreshHeadChips();
         refreshAgentViewIfOpen(sub.key);
-        if (sub.compacting) return {item, kicked: false, degraded: true};
+        if (sub.compacting || (sub.flow?.roundId && sub.flow.closedRoundId === sub.flow.roundId)) return {item, kicked: false, degraded: true};
         sub.steerKick = true;
         try {
             if (backend.AIStop) backend.AIStop(sub.id);
@@ -2274,15 +2280,13 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 保留收件箱内容（停止当前轮 ≠ 清空队列），并把未消费条数写进结算文案。
     function stopSubAgent(sub: any, reason?: any, options?: any) {
         if (!sub || sub.state !== 'running') return false;
-        // 先放行它自己身上的 wait_agent：停止必须立刻返回，而不是等 250ms 心跳
-        // （心跳只是兜底——会话被删 / 流已摘除时没有别的唤醒源）。
+        // 先放行 wait_agent，不等心跳。
         if (inboxWaiters && typeof inboxWaiters.cancel === 'function') inboxWaiters.cancel(sub.id);
         // 插队标记必须清掉：否则 AIStop 引发的事件会被误判成「插队续轮」
         sub.steerKick = false;
         // 挂起中的提问先落定：否则 ask_user 那个 await 会一直悬着（工具轮不算结束）
         settleSubAsk(sub, '', 'stopped');
-        // 压缩中停止：AIStop(sub.id) 的「精确 id 或 id# 前缀」匹配会连压缩流一起取消，
-        // 这里同步清注册表与标记，避免 compacting 永久卡住（§4.10.4）
+        // 同步清压缩注册表，AIStop(sub.id) 会一并取消压缩流。
         for (const [compactId, job] of [...subCompacts]) {
             if (job.subId !== sub.id) continue;
             subCompacts.delete(compactId);
@@ -2617,7 +2621,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             const base = truncated && reason ? planned.messages[1].content.replace(/本次摘要上限约 \d+ tokens/, '本次摘要上限约 ' + maxTokens + ' tokens') : planned.messages[1].content;
             const messages=reason ? [planned.messages[0],{...planned.messages[1],content:base+tail}] : planned.messages;
             trackAuxRequest({id:attempt,sessionId:target.id,kind:'compact',model:flowCfg.model||'',modelAccount:profile.name||'',accountId:profile.id||'',provider:profile.provider||''});
-            try {Promise.resolve(backend.AISendChat(attempt,{...flowCfg,maxTokens},messages,[],getConfig().retryMax))
+            try {Promise.resolve(sendChatWithPrivacy(backend,attempt,{...flowCfg,maxTokens},messages,[],getConfig().retryMax,{session, source: 'subagent'}))
                 .catch(e=>failSubCompact(attempt,e?.message||'压缩请求失败'));}catch(e){failSubCompact(attempt,String(e));}
         }};
         subCompacts.set(id,job);refreshHeadChips();if(live)refreshAgentViewIfOpen(live.key);

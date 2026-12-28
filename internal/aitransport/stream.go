@@ -7,6 +7,43 @@ import (
 	"time"
 )
 
+// 在 SSE 解析层计时，避免增量合并、WebView 调度和工具参数缓冲改变时间边界。
+// 每次请求独立计时，交错的思考块分别累加。没有输出思考的请求不猜测用时。
+type streamThinkTime struct {
+	start time.Time
+	total time.Duration
+	seen  bool
+}
+
+func (c *streamThinkTime) stop() {
+	if !c.start.IsZero() {
+		c.total += time.Since(c.start)
+		c.start = time.Time{}
+	}
+}
+
+func (c *streamThinkTime) wrap(emit Emitter) Emitter {
+	return func(event string, payload any) {
+		switch event {
+		case EventThink:
+			if c.start.IsZero() {
+				c.start = time.Now()
+				c.seen = true
+			}
+		case EventChunk, EventToolCall:
+			c.stop()
+		case EventDone:
+			c.stop()
+			if p, ok := payload.(DonePayload); ok && c.seen {
+				// 不足 1ms 也应显示为「<1 秒」，0 留给没有思考数据的请求。
+				p.ThinkMs = max(1, c.total.Milliseconds())
+				payload = p
+			}
+		}
+		emit(event, payload)
+	}
+}
+
 func newAIChunkBatcher(id string, emit Emitter) *aiChunkBatcher {
 	return &aiChunkBatcher{id: id, emit: emit}
 }

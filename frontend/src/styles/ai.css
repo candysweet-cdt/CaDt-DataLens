@@ -6302,6 +6302,18 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 .ai-model-picker-effort-reset:hover { background: var(--hover); color: var(--accent); }
 /* hidden 只隐藏视觉但保留占位，避免切自动/手动时右侧分段框左右跳动 */
 .ai-model-picker-effort-reset[hidden] { display: inline-flex; visibility: hidden; }
+/* 无档位可选的模型带旧覆盖时的清除入口：小号文字按钮，不拉通栏 */
+.ai-model-picker-effort-clear {
+    align-self: flex-start;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    padding: 2px 6px;
+    border-radius: var(--r-xs);
+    cursor: pointer;
+}
+.ai-model-picker-effort-clear:hover { background: var(--hover); color: var(--accent); }
 .ai-model-picker-slider-wrap {
     position: relative;
     height: 38px;

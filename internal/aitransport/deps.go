@@ -7,6 +7,7 @@ package aitransport
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"sync"
 	"time"
@@ -29,6 +30,8 @@ type Deps struct {
 // Transport 是 AI 传输引擎（协议构造 + SSE 解码）。无状态之外的一切宿主能力都在 deps 里。
 type Transport struct {
 	deps Deps
+	// 主会话和工具轮共享连接池，不共享请求头、重定向策略或取消上下文。
+	chatHTTP *http.Transport
 	// predictCaps 记住「这个端点/model 不接受哪些预测约束字段」。键 = 限流键(rateKey) + 协议 +
 	// 目录版本/revision + 实际动作与参数值（见 predictCapKey）：旧策略的 400 不污染新策略。
 	// 只影响预测（普通请求不读这张表）：命中过 tool_choice / 关思考字段被拒的策略，下次直接
@@ -37,7 +40,9 @@ type Transport struct {
 }
 
 // New 构造传输引擎。
-func New(deps Deps) *Transport { return &Transport{deps: deps} }
+func New(deps Deps) *Transport {
+	return &Transport{deps: deps, chatHTTP: newAIHTTPTransport(chatRequestProxy)}
+}
 
 func (t *Transport) logf(level, format string, args ...any) {
 	if t.deps.Logf != nil {

@@ -86,9 +86,9 @@ export function formatWaitDuration(ms: unknown): string {
     return (s / 3600).toFixed(1) + ' 小时';
 }
 
-// ai-retry 原因的用户可读文案：Go 侧给的是「HTTP 429」/「网络错误」这类原始描述，
-// 原样拼进提示条用户看不懂。可重试的只有 429 与 5xx（aiRetryableStatus），
-// 按类翻译；其余状态码理论上不会出现，原样透传兜底。
+// ai-retry 原因的用户可读文案：Go 侧给的是「HTTP 429」这类协议描述，原样拼进提示条
+// 用户看不懂，按类翻译；传输层连接失败（连接超时 / 域名无法解析 / 代理连接失败 /
+// TLS 证书校验失败 …）Go 侧已经是中文短标签，其余状态码原样透传兜底。
 export function friendlyRetryReason(reason: unknown): string {
     const raw = String(reason || '').trim() || '请求失败';
     const m = /^HTTP (\d{3})$/.exec(raw);

@@ -130,6 +130,31 @@ test('执行中流被停止 → 结算在跑的工具且不再继续批次', asy
     assert.equal(w.calls.started.length, 0, '停止后不再起下一轮');
 });
 
+test('并行批次中停止：保留已完成结果和中断标记，不执行下一批', async () => {
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    const executed: string[] = [];
+    const w = makeWorld({executeTool: async (_name, args) => {
+        executed.push(args.path);
+        if (args.path === 'b') { await waiting; throw new Error('迟到的取消异常'); }
+        return '已读取';
+    }});
+    const pending = w.round.handleToolRound(w.s, [
+        call('a', 'read_file', '{"path":"a"}'), call('b', 'read_file', '{"path":"b"}'),
+        call('write', 'write_file', '{"path":"b"}'),
+    ], new Map());
+    await Promise.resolve();
+    w.s.stopped = true;
+    const b = w.session.messages.find(m => m.toolCallId === 'b');
+    Object.assign(b, {status: 'error', interrupted: true, content: '用户停止'});
+    release();
+    await pending;
+    assert.deepEqual(executed, ['a', 'b']);
+    assert.deepEqual(w.session.messages.filter(m => m.role === 'tool').map(m => [m.toolCallId, m.content]),
+        [['a', '已读取'], ['b', '用户停止']]);
+    assert.equal(w.calls.started.length, 0);
+});
+
 test('工具以 tool:error 返回参数拒绝 → 卡片记错误状态，保留原结果', async () => {
     const w = makeWorld({
         executeTool: async () => '【tool:error】code=READ_WINDOW_CONFLICT retryable=yes\n只保留一种窗口',
@@ -146,6 +171,24 @@ test('工具执行抛错 → 记错误结果，不进下一轮（流身份仍在
     const msg = w.session.messages.find((m) => m.role === 'tool');
     assert.equal(msg.status, 'error');
     assert.match(String(msg.content), /boom/);
+});
+
+test('同名并行调用逆序完成：空返回也要结算，错误与正文分别沿用自己的 ID', async () => {
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const w = makeWorld({executeTool: async (_name, args) => {
+        if (args.path === 'a') { await wait; return undefined; }
+        if (args.path === 'b') { release(); throw new Error('B 失败'); }
+        return 'C 正文';
+    }});
+    const batch = ['a', 'b', 'c'].map(path => call(path, 'read_file', JSON.stringify({path})));
+    await w.round.handleToolRound(w.s, batch, new Map());
+    const tools = w.session.messages.filter(m => m.role === 'tool');
+    assert.deepEqual(tools.map(m => [m.toolCallId, m.status]), [['a', 'done'], ['b', 'error'], ['c', 'done']]);
+    assert.equal(tools[0].content, '');
+    assert.match(tools[1].content, /B 失败/);
+    assert.equal(tools[2].content, 'C 正文');
+    assert.equal(w.calls.started.length, 1);
 });
 
 test('工具批次按 AI 配置的并发等级上限切批', async () => {

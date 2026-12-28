@@ -649,7 +649,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
 
         // 底部思考强度：「自动 / 手动」分段控件切模式；滑杆按像素连续跟手，松手才吸附并写回。
         // 默认自动（不发送推理参数），由 reasoningLevelInfo 归一；写回仍走 setReasoningLevelFor
-        // （会话级覆盖：各会话独立，悬浮的「跟随模型设置」清掉覆盖回到模型条目默认档）。
+        // （会话级覆盖：各会话独立，首行右侧 ↺ 清掉覆盖回到「跟随模型设置」即模型条目默认档）。
         function renderLimits() {
             effortModeControl?.destroy();
             effortModeControl = null;
@@ -669,18 +669,18 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 return reasoningLevelInfo(activeProfile, scopedReasoning(session, activeProfile, activeEntry, hit), hit);
             };
             const info = readInfo();
-            if (session.reasoningOverride) limitRow.appendChild(createButton({
-                appearance: 'plain', label: '跟随模型设置', onClick: () => {
-                    setReasoningLevelFor(activeProfile, activeEntry, '');
-                    renderList();
-                    renderLimits();
-                },
-            }));
             const model = effortBarModel(info, lastEffortIdx);
             if (!model.stops.length) {
                 // 没有可选档位的模型（effort 不可用且不可关）通常整行隐藏；但会话带着旧覆盖时
-                // 仍要露出「跟随模型设置」按钮，否则过期覆盖没有清除入口。
+                // 仍要露出清除入口，否则过期覆盖没有出口。
                 limitRow.style.display = session.reasoningOverride ? '' : 'none';
+                if (session.reasoningOverride) limitRow.appendChild(createButton({
+                    appearance: 'plain', label: '跟随模型设置', className: 'ai-model-picker-effort-clear', onClick: () => {
+                        setReasoningLevelFor(activeProfile, activeEntry, '');
+                        renderList();
+                        renderLimits();
+                    },
+                }));
                 return;
             }
             limitRow.style.display = '';
@@ -706,16 +706,24 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             // 当前档位由首行「思考强度」右侧小读数与底部高亮刻度共同提示，不再放中间大号读数区。
             const body = document.createElement('div');
             body.className = 'ai-model-picker-effort-body' + (model.isAuto ? ' is-auto' : '');
-            const defaultStop = model.stops[model.defaultIndex] || model.stops[0];
+            const followLabel = reasoningLevelInfo(activeProfile, activeEntry, catalogLookupFor(modelCatalog, activeProfile, activeEntry)).label;
+            // 重置 = 清掉本会话的思考强度覆盖，回到「跟随模型设置」（模型条目默认档）；
+            // 无覆盖时不显示，避免点了没反应的按钮。
             const resetBtn = createIconButton({
                 icon: 'refresh',
                 iconSize: 14,
                 appearance: 'plain',
-                accessibleName: '恢复默认思考强度',
-                tip: '恢复默认档位「' + defaultStop.label + '」',
+                accessibleName: '跟随模型设置',
+                tip: '跟随模型设置（' + followLabel + '）',
                 className: 'ai-model-picker-effort-reset',
-                onClick: () => commitStopIndex(model.defaultIndex),
+                onClick: () => {
+                    setReasoningLevelFor(activeProfile, activeEntry, '');
+                    flash((activeEntry.model || '未命名模型') + ' 思考强度已跟随模型设置：' + followLabel);
+                    renderList();
+                    renderLimits();
+                },
             });
+            const syncReset = () => { resetBtn.hidden = !session.reasoningOverride; };
             const headRight = document.createElement('div');
             headRight.className = 'ai-model-picker-effort-actions';
             headRight.appendChild(resetBtn);
@@ -758,7 +766,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 valueLabel.textContent = model.stops[idx].label;
                 valueLabel.classList.remove('is-auto');
                 headLeft.dataset.tip = '松手吸附到「' + model.stops[idx].label + '」（档位 ' + (idx + 1) + ' / ' + len + '）';
-                resetBtn.hidden = false;
+                syncReset();
                 modeControl?.setValue('manual');
                 dotNodes.forEach((dot, i) => dot.classList.toggle('passed', i <= idx));
                 tickNodes.forEach((tick, i) => {
@@ -817,6 +825,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 const current = readInfo();
                 if (current.value === level) return;
                 setReasoningLevelFor(activeProfile, activeEntry, level);
+                syncReset();
                 const nextLabel = readInfo().label;
                 flash('已更新 ' + (activeEntry.model || '未命名模型') + ' 思考强度：' + nextLabel);
                 renderList();
@@ -841,7 +850,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 headLeft.dataset.tip = autoMode
                     ? '按任务自动匹配，不固定档位'
                     : (model.stops[idx].label + ' · 档位 ' + (idx + 1) + ' / ' + len);
-                resetBtn.hidden = autoMode;
+                syncReset();
                 modeControl?.setValue(autoMode ? 'auto' : 'manual');
                 dotNodes.forEach((dot, i) => dot.classList.toggle('passed', !autoMode && i <= idx));
                 tickNodes.forEach((tick, i) => {

@@ -5,11 +5,14 @@ package aitransport
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math/rand"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -50,12 +53,14 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 	cacheControlDropped := false
 	// 同一请求所有重试共享排队预算：避免 retryMax × 30 分钟叠加成数小时。
 	queueBudget := &queueBudget{}
+	wireCtx, stopWire := context.WithCancel(ctx)
+	defer stopWire()
 	for attempt := 0; ; attempt++ {
-		req, err := t.buildChatRequest(ctx, cfg, messages, tools)
+		proxy, err := aiProxyFunc(cfg.Proxy)
 		if err != nil {
 			return err
 		}
-		client, err := NewHTTPClient(cfg)
+		req, err := t.buildChatRequest(context.WithValue(wireCtx, chatProxyKey{}, proxy), cfg, messages, tools)
 		if err != nil {
 			return err
 		}
@@ -64,27 +69,30 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 		// 每次重试都重新取名额（重试本身也是一次请求）。排队中持续喂看门狗并上报
 		// ai-queue 事件，详见 ratelimit.go。
 		if err := acquireSlot(ctx, cfg, id, emit, touch, queueBudget); err != nil {
-			client.CloseIdleConnections()
 			return fmt.Errorf("请求 AI 接口失败：%w", err)
 		}
 
+		client := &http.Client{Transport: t.chatHTTP}
 		if cfg.BoundRoute {
 			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			client.CloseIdleConnections()
 			if ctx.Err() != nil {
 				// 用户停止 / 空闲超时 / 新请求顶替：交给调用方按 ctx cause 处理
 				return fmt.Errorf("请求 AI 接口失败：%w", err)
 			}
+			// 失败原因按类给出短标签（连接超时 / 域名无法解析 / 代理连接失败 / TLS 证书校验失败…）。
+			// 重试等待期间状态条只显示这个 reason，泛称「网络错误」会把真正的故障藏到重试耗尽。
+			// 确定性故障（证书校验失败、TLS 握手失败）重试只会原样失败：不重试，直接交回原文。
+			reason, retryable := aiRequestErrorReason(err)
 			max := aiRetryAttempts(retryMax, 0)
-			if attempt >= max {
+			if !retryable || attempt >= max {
 				return fmt.Errorf("请求 AI 接口失败：%w", err)
 			}
 			delay := aiRetryDelay(attempt, "", 0)
-			emit(EventRetry, RetryPayload{Id: id, Attempt: attempt + 1, Max: max, DelayMs: int(delay.Milliseconds()), Reason: "网络错误"})
-			t.logf("warn", "AI 请求失败，%s 后第 %d/%d 次重试：%v", delay.Round(time.Millisecond), attempt+1, max, err)
+			emit(EventRetry, RetryPayload{Id: id, Attempt: attempt + 1, Max: max, DelayMs: int(delay.Milliseconds()), Reason: reason})
+			t.logf("warn", "AI 请求失败（%s），%s 后第 %d/%d 次重试：%v", reason, delay.Round(time.Millisecond), attempt+1, max, err)
 			if !aiRetryWait(ctx, delay, touch) {
 				return fmt.Errorf("请求 AI 接口失败：%w", err)
 			}
@@ -96,7 +104,6 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 			reason := fmt.Sprintf("HTTP %d", resp.StatusCode)
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, aiErrorBodyLimit))
 			_ = resp.Body.Close()
-			client.CloseIdleConnections()
 			max := aiRetryAttempts(retryMax, resp.StatusCode)
 			if attempt >= max {
 				return errors.New(aiStatusErrorBodyText(resp.StatusCode, body))
@@ -120,7 +127,6 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 			// 现在只记定位所需的事实（provider/model/host/状态/规模/错误片段）。
 			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, aiErrorBodyLimit))
 			_ = resp.Body.Close()
-			client.CloseIdleConnections()
 			if cfg.BoundRoute {
 				// Strict route: never log endpoint error bodies or silently adjust the user's settings.
 				return fmt.Errorf("指定账号请求失败：HTTP %d", resp.StatusCode)
@@ -201,11 +207,9 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 		contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 		if contentType != "" && !strings.Contains(contentType, "text/event-stream") && !strings.Contains(contentType, "text/plain") {
 			defer resp.Body.Close()
-			defer client.CloseIdleConnections()
 			return fmt.Errorf("网关未返回 SSE 流（Content-Type: %s）", resp.Header.Get("Content-Type"))
 		}
 		defer resp.Body.Close()
-		defer client.CloseIdleConnections()
 
 		// 高频 think/content 经 30ms 微批合并；done/error 先 flush 再发出，toolcall 立即透传。
 		batcher := newAIChunkBatcher(id, emit)
@@ -257,14 +261,87 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 		default:
 			streamErr = streamOpenAISSE(resp.Body, id, wrapped, touch)
 		}
+		// HTTP/1.1 的终帧可能比分块结束符先到。done 已投递，短暂读到 EOF
+		// 让连接回池；网关不收尾时只取消子请求，不能影响会话和下一轮。
+		if streamErr == nil && resp.ProtoMajor == 1 && !resp.Close && ctx.Err() == nil {
+			timer := time.AfterFunc(100*time.Millisecond, stopWire)
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8<<10))
+			timer.Stop()
+		}
+		// 只有已进入 SSE 的停滞走断流恢复。排队、连接和等待响应头仍按原超时处理。
+		// 不修改已发布给 ctx 的 cause，保留 Responses 尚未下发的工具标记。
+		if context.Cause(ctx) == timeoutErr {
+			stall := &idleTimeoutError{seconds: timeoutErr.seconds, stream: true}
+			var tool *InterruptedToolError
+			if errors.As(streamErr, &tool) {
+				return &InterruptedToolError{stall}
+			}
+			return stall
+		}
 		return aiStreamErrorText(streamErr)
 	}
 }
 
 // ===== 重试与错误判定 =====
-// aiRetryableStatus：429（限流）与 5xx（服务端故障）值得重试；4xx 参数/鉴权错误重试无意义。
+// 408 请求超时、429 限流和 5xx 服务端故障进入退避；参数与鉴权错误直接返回。
 func aiRetryableStatus(code int) bool {
-	return code == http.StatusTooManyRequests || code >= 500
+	return code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || (code >= 500 && code < 600)
+}
+
+// aiRequestErrorReason 把 client.Do 的失败归成一句用户能看懂的短原因，并判定是否值得重试。
+// 重试等待期间状态条只显示这个 reason——以前无论哪种失败一律写「网络错误」，真正的故障
+// （证书校验失败、代理连不上、域名解析不出、连接被拒）要等重试耗尽才在错误正文里露出来。
+// 确定性故障（证书校验失败、TLS 握手失败）重发只会同样失败，标 retryable=false 直接交回原文。
+func aiRequestErrorReason(err error) (reason string, retryable bool) {
+	if err == nil {
+		return "", false
+	}
+	// 证书校验失败与 TLS 握手错误（对端不是 HTTPS / 协议不匹配）：换一次请求结果不会变。
+	var certErr *tls.CertificateVerificationError
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostnameErr x509.HostnameError
+	var certInvalid x509.CertificateInvalidError
+	if errors.As(err, &certErr) || errors.As(err, &unknownAuthority) ||
+		errors.As(err, &hostnameErr) || errors.As(err, &certInvalid) {
+		return "TLS 证书校验失败", false
+	}
+	var recordErr tls.RecordHeaderError
+	if errors.As(err, &recordErr) {
+		return "TLS 握手失败", false
+	}
+	// 代理阶段失败（proxyconnect / socks connect）单独点名：连的是代理而不是目标端点，
+	// 错误链里同时带着 dial/connectex 的 ECONNREFUSED，必须先于系统错误判定。
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && (strings.HasPrefix(opErr.Op, "proxyconnect") || strings.HasPrefix(opErr.Op, "socks")) {
+		return "代理连接失败", true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		switch {
+		case dnsErr.IsNotFound:
+			return "域名无法解析", true
+		case dnsErr.IsTimeout:
+			return "域名解析超时", true
+		default:
+			return "域名解析失败", true
+		}
+	}
+	var netErr net.Error
+	if isSocketTimeout(err) || (errors.As(err, &netErr) && netErr.Timeout()) || errors.Is(err, context.DeadlineExceeded) {
+		return "连接超时", true
+	}
+	// errno 优先（平台文件里按各自错误码比较），文案兜底：Windows 的 WSA 错误在包装后
+	// 未必能被 errors.Is 穿过（与 sse.go 的断流判定同一口径）。
+	lower := strings.ToLower(err.Error())
+	switch {
+	case isNetworkDown(err):
+		return "网络不可达", true
+	case isConnRefused(err) || strings.Contains(lower, "connection refused") || strings.Contains(lower, "actively refused it"):
+		return "连接被拒绝", true
+	case isConnReset(err) || strings.Contains(lower, "connection reset") || strings.Contains(lower, "forcibly closed") || strings.Contains(lower, "broken pipe"):
+		return "连接被重置", true
+	}
+	return "网络错误", true
 }
 
 // aiRateLimitBonusAttempts：429 是配额类限流（tpm/rpm 这类分钟窗），窗口重置需要时间，
@@ -400,6 +477,10 @@ func (t *Transport) buildChatRequest(ctx context.Context, cfg Config, messages [
 		payload  map[string]any
 		err      error
 	)
+	messages, err = wireToolHistory(messages)
+	if err != nil {
+		return nil, err
+	}
 	switch provider {
 	case ProviderAnthropic:
 		endpoint = AnthropicMessagesURL(base, cfg.FullURL)
@@ -414,6 +495,9 @@ func (t *Transport) buildChatRequest(ctx context.Context, cfg Config, messages [
 	if err != nil {
 		return nil, err
 	}
+	// 账号级「系统提示词注入」：在协议构造之后、补丁之前拼到系统提示词最前面
+	// （补丁本就不能覆盖 messages/system/instructions 这些载体键）。
+	aiApplySystemInject(payload, provider, cfg.SystemPromptInject)
 	// 自定义推理映射（reasoningBody）先合并，再由插件 provider 的请求体补丁覆盖；
 	// 骨架字段由 aiApplyReasoningBody 拒绝。
 	aiApplyReasoningBody(payload, cfg.ReasoningBody)
@@ -544,13 +628,107 @@ func ForbiddenHeader(name string) bool {
 }
 
 // ===== Body 补丁与能力协商 =====
-// aiApplyBodyPatch 合并插件 provider 的请求体补丁。前端 applyPluginAIPatch 已按白名单与体积上限收过一遍，这里只做最后兜底：拒绝超量补丁，并强制 stream=true——关掉流式会让 SSE 解码拿不到事件，整轮对话挂住。
+// aiProtectedBodyCarrierKeys 是 extraBody / 插件补丁绝不能覆盖的消息内容载体键（大小写不敏感）：
+// 防止用户手填或插件补丁整体替换 messages / system，绕过前端组装与隐私脱敏后的消息列表。
+var aiProtectedBodyCarrierKeys = map[string]bool{
+	"messages":     true,
+	"input":        true,
+	"system":       true,
+	"instructions": true,
+}
+
+// aiApplySystemInject 把账号级「系统提示词注入」拼在系统提示词最前面。
+// 空串 / 纯空白不注入，请求体与原行为一致。载体按协议取：Anthropic 是顶层 system
+// （字符串或文本块数组）、Responses 是 instructions、OpenAI 兼容是 messages 的首条
+// system 消息（有就并入，没有就在最前面插一条）。拼接口径：注入文本 + 空行 + 原文。
+func aiApplySystemInject(payload map[string]any, provider ProviderKind, inject string) {
+	inject = strings.TrimSpace(inject)
+	if inject == "" || payload == nil {
+		return
+	}
+	joinPrompt := func(existing string) string {
+		if strings.TrimSpace(existing) == "" {
+			return inject
+		}
+		return inject + "\n\n" + existing
+	}
+	switch provider {
+	case ProviderAnthropic:
+		switch sys := payload["system"].(type) {
+		case string:
+			payload["system"] = joinPrompt(sys)
+		case []map[string]any:
+			if len(sys) == 0 {
+				payload["system"] = inject
+				return
+			}
+			block := make(map[string]any, len(sys[0])+2)
+			for k, v := range sys[0] {
+				block[k] = v
+			}
+			text, _ := block["text"].(string)
+			block["type"] = "text"
+			block["text"] = joinPrompt(text)
+			payload["system"] = append([]map[string]any{block}, sys[1:]...)
+		case []any:
+			if len(sys) == 0 {
+				payload["system"] = inject
+				return
+			}
+			block := map[string]any{}
+			if first, ok := sys[0].(map[string]any); ok {
+				for k, v := range first {
+					block[k] = v
+				}
+			}
+			text, _ := block["text"].(string)
+			block["type"] = "text"
+			block["text"] = joinPrompt(text)
+			payload["system"] = append([]any{block}, sys[1:]...)
+		default: // 原请求没带系统提示词
+			payload["system"] = inject
+		}
+	case ProviderResponses:
+		existing, _ := payload["instructions"].(string)
+		payload["instructions"] = joinPrompt(existing)
+	default:
+		switch msgs := payload["messages"].(type) {
+		case []map[string]any:
+			if len(msgs) == 0 {
+				return
+			}
+			if role, _ := msgs[0]["role"].(string); role == "system" || role == "developer" {
+				if text, ok := msgs[0]["content"].(string); ok {
+					msgs[0]["content"] = joinPrompt(text)
+					return
+				}
+			}
+			payload["messages"] = append([]map[string]any{{"role": "system", "content": inject}}, msgs...)
+		case []any:
+			if len(msgs) == 0 {
+				return
+			}
+			if first, ok := msgs[0].(map[string]any); ok {
+				if role, _ := first["role"].(string); role == "system" || role == "developer" {
+					if text, ok := first["content"].(string); ok {
+						first["content"] = joinPrompt(text)
+						return
+					}
+				}
+			}
+			payload["messages"] = append([]any{map[string]any{"role": "system", "content": inject}}, msgs...)
+		}
+	}
+}
+
+// aiApplyBodyPatch 合并插件 provider 的请求体补丁。前端 applyPluginAIPatch 已按白名单与体积上限收过一遍，这里只做最后兜底：拒绝超量补丁、消息载体骨架键与 stream=false。
 func aiApplyBodyPatch(body, patch map[string]any) {
 	if len(body) == 0 || len(patch) == 0 || len(patch) > aiMaxExtraBodyKeys {
 		return
 	}
 	for key, value := range patch {
-		if strings.EqualFold(key, "stream") {
+		lower := strings.ToLower(key)
+		if lower == "stream" || aiProtectedBodyCarrierKeys[lower] {
 			continue
 		}
 		body[key] = value
@@ -663,10 +841,20 @@ func anthropicCacheControl() map[string]any {
 // 「本轮之前的所有内容」成为可缓存前缀，下一轮直接命中，不必每轮重算全部历史。
 // thinking / redacted_thinking 块不接受 cache_control，遇到就往前找。
 func markAnthropicTailCacheControl(messages []map[string]any) {
+	// 一批并行工具的 tool_use + tool_result 可能超过 20 块回查窗口。
+	// 此时用剩余的第 4 个断点显式定位上次请求的 user 末尾（含工具结果）。
+	tailMarked, added := false, 0
 	for i := len(messages) - 1; i >= 0; i-- {
 		blocks, ok := messages[i]["content"].([]any)
 		if !ok || len(blocks) == 0 {
 			continue
+		}
+		if tailMarked && messages[i]["role"] != "user" {
+			added += len(blocks)
+			continue
+		}
+		if tailMarked && added < 20 {
+			return
 		}
 		for j := len(blocks) - 1; j >= 0; j-- {
 			block, ok := blocks[j].(map[string]any)
@@ -677,7 +865,12 @@ func markAnthropicTailCacheControl(messages []map[string]any) {
 				continue
 			}
 			block["cache_control"] = anthropicCacheControl()
-			return
+			if tailMarked || messages[i]["role"] != "user" {
+				return
+			}
+			tailMarked = true
+			added += j + 1
+			break
 		}
 	}
 }
@@ -835,6 +1028,59 @@ func claudeRejectsFixedThinkingBudget(model string) bool {
 	return major > 4 || (major == 4 && minor >= 6)
 }
 
+// wireToolHistory 校验每批调用与结果的双向配对。部分兼容网关每轮从同一
+// ID 开始计数；只在请求副本中给重复 ID 改名，同批结果按原 ID 查找，允许逆序完成。
+func wireToolHistory(messages []Message) ([]Message, error) {
+	out := messages
+	seen := make(map[string]bool)
+	pending := make(map[string]string)
+	cloned := false
+	for i, m := range messages {
+		role := strings.ToLower(strings.TrimSpace(m.Role))
+		if role == "tool" {
+			id, ok := pending[m.ToolCallId]
+			if !ok {
+				return nil, fmt.Errorf("第 %d 条工具结果重复或没有对应调用", i+1)
+			}
+			delete(pending, m.ToolCallId)
+			if id != m.ToolCallId {
+				out[i].ToolCallId = id
+			}
+			continue
+		}
+		if len(pending) > 0 {
+			return nil, fmt.Errorf("第 %d 条消息前仍缺少 %d 个工具结果", i+1, len(pending))
+		}
+		copied := false
+		for j, call := range m.ToolCalls {
+			id := call.Id
+			if role != "assistant" || strings.TrimSpace(id) == "" || pending[id] != "" {
+				return nil, fmt.Errorf("第 %d 条消息的工具调用角色或 ID 无效，或同批 ID 重复", i+1)
+			}
+			if seen[id] {
+				if !cloned {
+					out = append([]Message(nil), messages...)
+					cloned = true
+				}
+				if !copied {
+					out[i].ToolCalls = append([]ToolCall(nil), m.ToolCalls...)
+					copied = true
+				}
+				for n := 0; seen[id]; n++ {
+					id = fmt.Sprintf("call_replay_%d_%d_%d", i, j, n)
+				}
+				out[i].ToolCalls[j].Id = id
+			}
+			seen[id] = true
+			pending[call.Id] = id
+		}
+	}
+	if len(pending) > 0 {
+		return nil, fmt.Errorf("末轮缺少 %d 个工具结果", len(pending))
+	}
+	return out, nil
+}
+
 // aiBuildResponsesInput 把内部消息映射成 Responses 的 input 数组：
 // system → instructions（合并）、tool → function_call_output、assistant 工具调用 →
 // function_call；普通文本用 input_text / output_text 部件，图片用 input_image。
@@ -859,15 +1105,6 @@ func aiBuildResponsesInput(messages []Message) ([]any, string, error) {
 			})
 			continue
 		}
-		for _, call := range m.ToolCalls {
-			args := strings.TrimSpace(call.Arguments)
-			if args == "" {
-				args = "{}"
-			}
-			input = append(input, map[string]any{
-				"type": "function_call", "call_id": call.Id, "name": call.Name, "arguments": args,
-			})
-		}
 		textType := "input_text"
 		if role == "assistant" {
 			textType = "output_text"
@@ -883,6 +1120,16 @@ func aiBuildResponsesInput(messages []Message) ([]any, string, error) {
 		}
 		if len(parts) > 0 {
 			input = append(input, map[string]any{"role": role, "content": parts})
+		}
+		// 垫话属于调用前的 assistant 消息，调用批次与结果之间不能插入正文。
+		for _, call := range m.ToolCalls {
+			args := strings.TrimSpace(call.Arguments)
+			if args == "" {
+				args = "{}"
+			}
+			input = append(input, map[string]any{
+				"type": "function_call", "call_id": call.Id, "name": call.Name, "arguments": args,
+			})
 		}
 	}
 	return input, strings.Join(instructions, "\n\n"), nil
@@ -941,7 +1188,7 @@ func aiBuildAnthropicBody(cfg Config, messages []Message, tools []ToolDef) (map[
 	if maxTokens <= 0 {
 		maxTokens = aiDefaultMaxTokens
 	}
-	// 提示词缓存：Anthropic 是**显式**缓存——不打 cache_control 就每轮全量计费（OpenAI / DeepSeek 是自动缓存，不受影响）。断点最多 4 个，这里用 3 个：系统提示词末尾、最后一个工具定义、最后一条消息的最后一个 block。
+	// 最多 4 个断点：系统、工具定义、末条消息，长工具批次另标上一轮末尾。
 	// 系统提示词与工具定义是稳定前缀（动态块已移出系统提示词，见 ai-system-context.js），最后一条消息的断点让「上一轮末尾 → 这一轮开头」这段增量也能命中。
 	cache := !cfg.noPromptCache
 	body := map[string]any{

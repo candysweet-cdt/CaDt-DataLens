@@ -140,6 +140,52 @@ test('ai-think：reasoning 累加，thinkStartedAt 只记第一次，循环守�
     ]);
 });
 
+test('正文与工具参数不计入思考时间，交错思考分段累加，终帧实测值优先', t => {
+    const {handlers} = setup();
+    const current = makeStream();
+    let now = 1000;
+    t.mock.method(Date, 'now', () => now);
+    handlers['ai-think'](current, {delta: '想'}, false);
+    now += 1250;
+    handlers['ai-chunk'](current, {delta: '第一段'}, false);
+    now += 103000;
+    handlers['ai-chunk'](current, {delta: '第二段'}, false);
+    assert.equal(current.assistant.thinkMs, 1250);
+    handlers['ai-think'](current, {delta: '再想'}, false);
+    now += 500;
+    handlers['ai-toolcall'](current, {index: 0, callId: 'a'}, false);
+    now += 20000;
+    handlers['ai-toolcall'](current, {index: 0, name: 'read', argsDelta: '{}'}, false);
+    assert.equal(current.assistant.thinkMs, 1750);
+    assert.equal(current.thinkStartedAt, 0);
+    handlers['ai-done'](current, {finishReason: 'tool', thinkMs: 1600}, false);
+    assert.equal(current.assistant.thinkMs, 1600);
+});
+
+test('只有思考时终态结算，无思考不计时，同批思考与正文不累计后续生成时间', t => {
+    const {handlers} = setup();
+    let now = 1000;
+    t.mock.method(Date, 'now', () => now);
+    for (const event of ['ai-done', 'ai-error'] as const) {
+        const s = makeStream();
+        handlers['ai-think'](s, {delta: '想'}, false);
+        now += 750;
+        handlers[event](s, {finishReason: 'stopped'}, false);
+        assert.equal(s.assistant.thinkMs, 750);
+        assert.equal(s.thinkStartedAt, 0);
+    }
+    const text = makeStream();
+    handlers['ai-chunk'](text, {delta: '答'}, false);
+    handlers['ai-done'](text, {finishReason: 'stop'}, false);
+    assert.equal(text.assistant.thinkMs, undefined);
+    const batch = makeStream();
+    handlers['ai-think'](batch, {delta: '想'}, false);
+    handlers['ai-chunk'](batch, {delta: '答'}, false);
+    now += 103000;
+    handlers['ai-done'](batch, {finishReason: 'stop'}, false);
+    assert.equal(batch.assistant.thinkMs, 1);
+});
+
 test('ai-toolcall：按下标建槽并拼接增量，name 到齐才排渲染', () => {
     const {handlers, names} = setup();
     const current = makeStream();
@@ -168,6 +214,20 @@ test('ai-done（stopped）：清提示条 → 收循环确认卡 → 清渲染�
     assert.equal(current.assistant.status, 'stopped');
     assert.equal(current.assistant.statusCode, 200);
     assert.equal(current.assistant.finishReason, 'stopped');
+});
+
+test('停止后工具终帧或断流错误迟到：不执行、不重试、不伪造后端停止确认', () => {
+    for (const event of ['ai-done', 'ai-error'] as const) {
+        const {handlers, names} = setup();
+        const current = makeStream();
+        handlers['ai-toolcall'](current, {index: 0, name: 'write_file', argsDelta: '{}'}, false);
+        current.stopped = true;
+        handlers[event](current, {finishReason: 'tool', retryable: true}, false);
+        assert.equal(current.assistant.status, 'stopped');
+        assert.notEqual(current.assistant.finishReason, 'stopped');
+        assert.ok(names().includes('finish'));
+        assert.ok(!names().includes('handleToolRound') && !names().includes('retryTruncated'));
+    }
 });
 
 test('ai-done（正常结束）：只把用量交给回合收尾写一次', () => {

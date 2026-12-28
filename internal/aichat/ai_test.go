@@ -224,6 +224,147 @@ func TestAIEnsureDir(t *testing.T) {
 	}
 }
 
+// 真实 HTTP 流先返回一段正文，之后只发心跳。缩短已挂载的计时器，
+// 若解析器仍按行续期，它会被重置为配置的 30 秒，用例就会超时。
+func TestStreamStallRecovery(t *testing.T) {
+	for _, tc := range []struct{ provider, text, tool, ping string }{
+		{"openai", `{"choices":[{"delta":{"content":"半段"}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"read","arguments":"{"}}]}}]}`,
+			`{"choices":[{"delta":{"content":""}}]}`},
+		{"responses", `{"type":"response.output_text.delta","delta":"半段"}`,
+			`{"type":"response.function_call_arguments.delta","delta":"{"}`,
+			`{"type":"response.in_progress"}`},
+		{"anthropic", `{"type":"content_block_delta","index":0,"delta":{"text":"半段"}}`,
+			`{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"read","id":"a"}}`,
+			`{"type":"ping"}`},
+	} {
+		for _, mode := range []string{"text", "tool", "stop"} {
+			t.Run(tc.provider+"/"+mode, func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					if mode == "tool" {
+						fmt.Fprintf(w, "data: %s\n\n", tc.tool)
+					}
+					fmt.Fprintf(w, "data: %s\n\n", tc.text)
+					for {
+						fmt.Fprintf(w, ": keepalive\n\ndata: %s\n\n", tc.ping)
+						w.(http.Flusher).Flush()
+						select {
+						case <-r.Context().Done():
+							return
+						case <-time.After(10 * time.Millisecond):
+						}
+					}
+				}))
+				defer server.Close()
+				id := t.Name() + "#1"
+				timers := make(chan *time.Timer, 1)
+				transport := aitransport.New(aitransport.Deps{AttachWatchdog: func(_ context.Context, _ string, timer *time.Timer, _ time.Duration) func() {
+					timers <- timer
+					return nil
+				}})
+				events := make(chan any, 8)
+				chat := newTestChat(Deps{Transport: transport, Emit: func(event string, payload any) {
+					if event == aitransport.EventChunk || event == aitransport.EventError || event == aitransport.EventDone {
+						events <- payload
+					}
+				}})
+				cfg := aitransport.Config{Provider: tc.provider, BaseURL: server.URL + "/v1", Model: "m", Proxy: "direct", APIKey: "test", IdleTimeoutSec: 30}
+				if err := chat.AISendChat(id, cfg, []aitransport.Message{{Role: "user", Content: "hi"}}, nil, 2); err != nil {
+					t.Fatal(err)
+				}
+				defer chat.AIStop(id)
+				next := func() any {
+					select {
+					case p := <-events:
+						return p
+					case <-time.After(3 * time.Second):
+						t.Fatal("心跳不应阻止停滞超时")
+						return nil
+					}
+				}
+				if p, ok := next().(aitransport.ChunkPayload); !ok || p.Delta != "半段" {
+					t.Fatalf("未收到正文：%+v", p)
+				}
+				if mode == "stop" {
+					chat.AIStop(id)
+					if p, ok := next().(aitransport.DonePayload); !ok || p.FinishReason != "stopped" {
+						t.Fatalf("主动停止不应重试：%+v", p)
+					}
+					return
+				}
+				(<-timers).Reset(100 * time.Millisecond)
+				p, ok := next().(aitransport.ErrorPayload)
+				if !ok || !p.Retryable || p.ToolCallStarted != (mode == "tool") || !strings.Contains(p.Message, "30 秒无有效输出") {
+					t.Fatalf("停滞错误不符合预期：%+v", p)
+				}
+			})
+		}
+	}
+}
+
+func TestToolStreamTerminalOwnership(t *testing.T) {
+	for _, tc := range []struct{ provider, call, end string }{
+		{"openai", `{"choices":[{"delta":{"tool_calls":[{"id":"a","index":0,"function":{"name":"read","arguments":"{}"}}]}}]}`, `{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`},
+		{"anthropic", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","name":"read","id":"a","input":{"path":"x"}}}`, `{"type":"message_stop"}`},
+		{"responses", `{"type":"response.output_item.done","item":{"type":"function_call","name":"read","call_id":"a","arguments":"{}"}}`, `{"type":"response.completed"}`},
+	} {
+		for _, mode := range []string{"cut", "stop-before-done", "stop-in-done"} {
+			t.Run(tc.provider+"/"+mode, func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprintf(w, "data: %s\n\n", tc.call)
+					if mode != "cut" {
+						fmt.Fprintf(w, "data: %s\n\n", tc.end)
+					}
+				}))
+				defer server.Close()
+				id := "tool-" + t.Name() + "#1"
+				var chat *Chat
+				var terminals []string
+				chat = newTestChat(Deps{Emit: func(event string, payload any) {
+					switch event {
+					case aitransport.EventToolCall:
+						if mode == "stop-before-done" {
+							chat.AIStop(id)
+						}
+					case aitransport.EventDone:
+						terminals = append(terminals, payload.(aitransport.DonePayload).FinishReason)
+						if mode == "stop-in-done" {
+							chat.AIStop(id)
+						}
+					case aitransport.EventError:
+						p := payload.(aitransport.ErrorPayload)
+						terminals = append(terminals, fmt.Sprintf("error:%t:%t", p.Retryable, p.ToolCallStarted))
+					}
+				}})
+				cfg := aitransport.Config{Provider: tc.provider, BaseURL: server.URL + "/v1", Model: "m", Proxy: "direct", APIKey: "test"}
+				if err := chat.AISendChat(id, cfg, []aitransport.Message{{Role: "user", Content: "hi"}}, nil, 0); err != nil {
+					t.Fatal(err)
+				}
+				defer chat.AIStop(id)
+				deadline := time.Now().Add(5 * time.Second)
+				for {
+					aiStreams.Lock()
+					active := aiStreams.entries[id] != nil
+					aiStreams.Unlock()
+					if !active {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("请求未退出")
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				want := map[string]string{"cut": "error:true:true", "stop-before-done": "stopped", "stop-in-done": "tool"}[mode]
+				if len(terminals) != 1 || terminals[0] != want {
+					t.Fatalf("终态 %v，期望仅 %s", terminals, want)
+				}
+			})
+		}
+	}
+}
+
 func TestAISendChatStopCancels(t *testing.T) {
 	started := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

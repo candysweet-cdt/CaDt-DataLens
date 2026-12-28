@@ -28,6 +28,9 @@ import {storeCompactPause} from '../chat/ai-compact-pause.ts';
 import {compactLimitsFor} from '../chat/ai-compact-budget.ts';
 import {resolveSessionModelRef, sessionContextWindow} from '../session/ai-session-model-ref.ts';
 import {turnStartAt} from '../session/ai-session-store.ts';
+import {readPrivacyOwner} from '../../core/ai-settings/privacy-policy.ts';
+import {applyOutboundPrivacy, computeUserPrivacyInfo, redactValuesOnRotate, setPrivacyRuntimeConfigGetter} from '../security/ai-privacy-gateway.ts';
+import {sharedRawPassTable, recordPrivacyRoundProgress, resetPrivacyRoundProgress, markPrivacyRoundIdle} from '../chat/ai-privacy-queue.ts';
 
 // 回合对 UI 的全部影响（R2）：模块只报「发生了什么」，宿主那张分派表决定「谁去改哪个 DOM」。
 // 18 个通知点收成一个出口——以后想知道「回合结束会动哪些 UI」，看这个联合类型 + 那张表就够。
@@ -180,6 +183,7 @@ export type AIRoundRunnerDeps = {
 
 // ===== 回合运行器（createAIRoundRunner：startRound 起轮 → finishStream 收尾 / finishStreamError 错误收尾） =====
 export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
+    setPrivacyRuntimeConfigGetter(() => deps.getConfig());
     const retries = new WeakMap<object, number[]>();
     // 只保留同一流上次实际发送的前缀，避免用户切换模型、插件改包或历史修剪后误用旧计量。
     const previous = new WeakMap<object, {assistant: any; size: number; prefix: string}>();
@@ -210,6 +214,13 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
     function ownsTurn(stream: any): boolean {
         return !!stream && !stream.finished && deps.streams.get(stream.sessionId) === stream;
     }
+    // 断点续写提示（ai-stream-recovery 写入 s.continuationPrompt）：追加在 API 消息末尾，
+    // 随本轮发出后由 sendRoundRequest 消费。它不进会话历史（气泡不显示），只在这一次请求里充当
+    // 「已输出正文的尾部片段 + 接着写」指令——当前 assistant 占位从不进 build 结果，模型靠它看到断点。
+    function withContinuationPrompt(s: any, messages: any[]) {
+        const prompt = s && s.continuationPrompt;
+        return prompt ? [...messages, {role: 'user', content: prompt}] : messages;
+    }
     // 三个入口都必带「要处理的那条流」：模块没有「当前流」这个概念，也就不会拿错别人的流。
     function startRound(target: any) {
         const s = target;
@@ -228,7 +239,10 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         }
         s.compactWindow ??= sessionContextWindow(session, deps.getConfig());
         s.compactLimits ??= compactLimitsFor(session, deps.getConfig(), s.compactWindow, s.profileCfg?.maxTokens);
-        s.overflowRecovered = false;
+        // 断流只换请求 ID，同一轮已用过的溢出恢复机会不能再发一次。
+        const retrying = !!s.retryOfRoundId && s.retryOfRoundId === s.roundId;
+        s.retryOfRoundId = undefined;
+        if (!retrying) s.overflowRecovered = false;
         s.overflowInput = 0;
         s.roundNo += 1;
         s.roundId = session.id + '#' + s.baseRound + '-' + s.roundNo;
@@ -265,6 +279,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         s.toolCalls.clear();
         // 每轮单独判定：上一轮的重复不能把新 Assistant 消息直接拖进确认卡。
         s.loopGuard = createLoopGuard();
+        if (s.roundNo === 1) resetPrivacyRoundProgress(s.sessionId);
         // 每轮刷新计划状态、工具集与系统提示：plan_mode 工具可在流中途切换会话状态。
         const discussionOnly = isDiscussionSideChat(session);
         s.plan = !discussionOnly && !!session.planMode;
@@ -283,7 +298,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         // 契约：不跳过正在执行的 tool（工具批次 Promise.all 结束才回到 startRound）。
         let drainedSteer = null;
         let drainedSteerMessages = null;
-        if (!s.bridgeAnswer && s.roundNo > 1 && deps.queue.hasSteer(s.sessionId)) {
+        if (!retrying && !s.bridgeAnswer && s.roundNo > 1 && deps.queue.hasSteer(s.sessionId)) {
             drainedSteer = deps.queue.drainSteer(s.sessionId);
             if (drainedSteer.length) {
                 drainedSteerMessages = drainedSteer.map((item: any) => {
@@ -352,6 +367,9 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             {role: 'system', content: '只根据本条请求生成简短的纯文本回复。'},
             {role: 'user', content: s.bridgeAnswer.prompt},
         ] : deps.build.messages(projection, index, s.systemPrompt);
+        // 断点续写：上一轮流被掐断后保留的半截正文不进 build 结果（它正是当前 assistant 占位），
+        // 模型只能从这条追加的续写提示看到断点（隐藏上下文块里带正文尾部片段）。
+        apiMessages = withContinuationPrompt(s, apiMessages);
         const limits = s.compactLimits || compactLimitsFor(session, deps.getConfig(), s.compactWindow, s.profileCfg?.maxTokens);
         const force = phase === 'overflow';
         const tools = aiEstimateToolsTokens(s.tools || []);
@@ -370,7 +388,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 if (deps.isOpen() && deps.currentSession() === session) deps.ui.notify({type: 'messages-dirty'});
                 deps.flash('插话后上下文将达到发送上限，已改回排队（本轮结束后发送）', true);
                 const rebuilt = projectCompactHistory(session, s);
-                apiMessages = deps.build.messages(rebuilt, rebuilt.messages.indexOf(s.assistant), s.systemPrompt);
+                apiMessages = withContinuationPrompt(s, deps.build.messages(rebuilt, rebuilt.messages.indexOf(s.assistant), s.systemPrompt));
             }
         }
         const localInput = estimateApiMessagesTokens(apiMessages) + tools;
@@ -380,7 +398,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         if (force && !session.pendingCompact) {
             const smaller = shrinkOverflowHistory(projection);
             if (smaller) {
-                const preview = deps.build.messages(smaller, index, s.systemPrompt);
+                const preview = withContinuationPrompt(s, deps.build.messages(smaller, index, s.systemPrompt));
                 const cost = estimateApiMessagesTokens(preview) + tools;
                 if (cost < limits.hard && cost <= s.overflowInput * .9) {
                     apiMessages = preview;
@@ -396,8 +414,13 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 session, stream: s, before: force ? before : localInput, measured,
                 window: s.compactWindow, config: deps.getConfig(), force,
                 start: deps.compact.startBoundary, owns,
-                measure: view => (deps.build.measure?.(view, view.messages.indexOf(s.assistant), s.systemPrompt) ??
-                    estimateApiMessagesTokens(deps.build.messages(view, view.messages.indexOf(s.assistant), s.systemPrompt))) + tools,
+                measure: view => {
+                    const idx = view.messages.indexOf(s.assistant);
+                    const base = deps.build.measure?.(view, idx, s.systemPrompt) ??
+                        estimateApiMessagesTokens(deps.build.messages(view, idx, s.systemPrompt));
+                    return base + (s.continuationPrompt
+                        ? estimateApiMessagesTokens([{role: 'user', content: s.continuationPrompt}]) : 0) + tools;
+                },
                 resume: success => {
                     if (!owns()) return;
                     if (s.stopped) return finishStream(s);
@@ -422,6 +445,62 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 sessionId: s.sessionId, session, tools: s.tools, roundId: s.roundId,
             });
             if (Array.isArray(hooked)) apiMessages = hooked;
+        }
+        // 隐私脱敏唯一主插入点：agent/request 插件钩子之后、配对检查与 finalTokens/packetPrefix 之前。
+        // 不可变更新不改本地 session.messages；tokenMap 按 session.id 跨轮稳定保证前缀锚点命中。
+        const privacyCfg = deps.getConfig() || {};
+        if (drainedSteer && drainedSteer.length && s.steerRawMergedFor !== drainedSteerMessages) {
+            s.steerRawMergedFor = drainedSteerMessages;
+            for (const item of drainedSteer) {
+                const own = sharedRawPassTable.consume(item.id);
+                if (own && own.size) {
+                    s.privacySteerOwnRaws = s.privacySteerOwnRaws || new Map<string, Set<string>>();
+                    s.privacySteerOwnRaws.set(String(item.id), own);
+                    s.privacyExemptValues = new Set([
+                        ...(s.privacyExemptValues ? Array.from(s.privacyExemptValues) : []), ...Array.from(own),
+                    ]);
+                }
+            }
+        }
+        const protectedTexts = Array.isArray(session.messages)
+            ? session.messages.filter((m: any) => m?.crossSession?.privacyOrigin === true && typeof m.content === 'string').slice(-50).map((m: any) => m.content)
+            : [];
+        let l1Target: {rawInput: string} | undefined;
+        if (!s.bridgeAnswer) {
+            const beforeAssistant = session.messages.indexOf(s.assistant);
+            for (let i = (beforeAssistant < 0 ? session.messages.length : beforeAssistant) - 1; i >= 0; i--) {
+                const m = session.messages[i];
+                if (m && m.role === 'user' && !m.steer && !m.systemNote && typeof m.content === 'string') {
+                    l1Target = {rawInput: m.content};
+                    break;
+                }
+            }
+        }
+        const privResult = applyOutboundPrivacy(apiMessages, {
+            session, accountPrivacy: readPrivacyOwner(s.profileCfg),
+            customWords: privacyCfg.privacyCustomWords, style: privacyCfg.privacyStyle,
+            privacyKinds: privacyCfg.privacyKinds, mediaMode: privacyCfg.privacyMediaMode,
+            exemptValues: s.privacyExemptValues && s.privacyExemptValues.size ? s.privacyExemptValues : undefined,
+            l1Target, protectedMessageTexts: protectedTexts, source: 'main',
+        });
+        apiMessages = privResult.messages;
+        if (privResult.applied && (privResult.count > 0 || privResult.omittedMedia > 0)) {
+            recordPrivacyRoundProgress(s.sessionId, privResult.byKind);
+        }
+        if (drainedSteerMessages && drainedSteerMessages.length && drainedSteer) {
+            let steerInfoChanged = false;
+            for (const m of drainedSteerMessages) {
+                if (m.privacyInfo) continue;
+                const info = computeUserPrivacyInfo({
+                    content: String(m.content || ''), imageCount: m.images?.length || 0, videoCount: m.videos?.length || 0,
+                    session, profileCfg: s.profileCfg,
+                    exemptValues: s.privacyExemptValues && s.privacyExemptValues.size ? s.privacyExemptValues : null,
+                    customWords: privacyCfg.privacyCustomWords, style: privacyCfg.privacyStyle,
+                    privacyKinds: privacyCfg.privacyKinds, mediaMode: privacyCfg.privacyMediaMode,
+                });
+                if (info) { m.privacyInfo = info; steerInfoChanged = true; }
+            }
+            if (steerInfoChanged) deps.persistSessions(session);
         }
         if (!s.bridgeAnswer && !hasCompleteToolPairs(apiMessages)) {
             s.compactStorageFailure = '请求中的工具调用与结果未配对，已暂停。请检查会话记录或请求插件。';
@@ -492,6 +571,8 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
     // 401/403 在状态行冒泡，此刻本轮尚未发出任何流事件，换成员重发不会截断半截流）。
     function sendRoundRequest(s: any, apiMessages: any[], finalPacket?: string) {
         const requestId = s.roundId;
+        // 断点续写提示已并入本次 apiMessages：发出即消费，之后的工具续轮 / 下一轮不再重复携带。
+        s.continuationPrompt = undefined;
         if (!s.bridgeAnswer) previous.set(s, {
             assistant: s.assistant, size: apiMessages.length, prefix: finalPacket ?? packetPrefix(s, apiMessages),
         });
@@ -509,9 +590,42 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
     // onRequestError 每次标记一个成员失效，成员有限 → 环必然终止）；无端口 / 无成员可切时
     // 照旧走错误收尾。
     function handleRoundSendError(message: any, s: any, apiMessages: any[]) {
-        if (deps.accountRotation) {
+        if (s.stopped) {
+            s.assistant.status = 'stopped';
+            return finishStream(s);
+        }
+        if (deps.accountRotation && !s.firstTokenAt && !s.toolCalls.size) {
             const retryCfg = deps.accountRotation.onRequestError(s, message);
             if (retryCfg) {
+                // 单次放行只授权给「按下发送时的接收目标」：换号重发前把被豁免原值补脱敏并落盘更正气泡提示。
+                if (s.privacyExemptValues && s.privacyExemptValues.size) {
+                    const prevValues = new Set(Array.from(s.privacyExemptValues));
+                    const cfgNow = deps.getConfig() || {};
+                    apiMessages = redactValuesOnRotate(apiMessages, s.privacyExemptValues, {
+                        session: deps.sessionById(s.sessionId), customWords: cfgNow.privacyCustomWords,
+                        style: cfgNow.privacyStyle, privacyKinds: cfgNow.privacyKinds, mediaMode: cfgNow.privacyMediaMode,
+                    }, readPrivacyOwner(retryCfg));
+                    s.privacyExemptValues = null;
+                    const sessNow = deps.sessionById(s.sessionId);
+                    if (sessNow && Array.isArray(sessNow.messages)) {
+                        for (let i = sessNow.messages.indexOf(s.assistant) - 1; i >= 0; i--) {
+                            const m = sessNow.messages[i];
+                            if (m && m.role === 'user' && !m.steer && !m.systemNote) {
+                                const nextInfo = computeUserPrivacyInfo({
+                                    content: String(m.content || ''), imageCount: m.images?.length || 0, videoCount: m.videos?.length || 0,
+                                    session: sessNow, profileCfg: retryCfg, exemptValues: null, rotated: true,
+                                    customWords: cfgNow.privacyCustomWords, style: cfgNow.privacyStyle,
+                                    privacyKinds: cfgNow.privacyKinds, mediaMode: cfgNow.privacyMediaMode,
+                                });
+                                if (nextInfo) m.privacyInfo = {...nextInfo, rotated: true};
+                                else m.privacyInfo = {mode: 'masked', by: 'account', level: 'l2', count: prevValues.size, byKind: {}, pairs: [], rotated: true};
+                                break;
+                            }
+                        }
+                        deps.persistSessions(sessNow);
+                        deps.ui.notify({type: 'messages-dirty'});
+                    }
+                }
                 const nextWindow = Number(retryCfg.contextWindow) || s.compactWindow;
                 const rotated = compactLimitsFor(deps.sessionById(s.sessionId), deps.getConfig(), nextWindow, retryCfg.maxTokens);
                 if (!s.bridgeAnswer && nextWindow > 0 && s.sentInput >= rotated.hard) return failBudget(s);
@@ -587,6 +701,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         // 只收尾指定的那条流：别的会话可能还在生成，不能碰它们的注册与 UI。
         const current = target;
         if (!ownsTurn(current)) return;
+        markPrivacyRoundIdle(current.sessionId);
         current.finished = true;
         current.undoPreparedSteer?.();
         current.undoPreparedSteer = null;

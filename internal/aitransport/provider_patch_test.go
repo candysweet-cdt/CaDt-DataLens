@@ -3,6 +3,7 @@ package aitransport
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -27,6 +28,48 @@ func TestAIApplyBodyPatchKeepsStream(t *testing.T) {
 	}
 	if body["model"] != "demo" {
 		t.Fatalf("model 被意外改动：%v", body["model"])
+	}
+}
+
+// 消息内容载体键拒改（隐私脱敏与前端组装的骨架保护），tool_choice 等非载体业务键保持可覆盖。
+func TestAIApplyBodyPatchRejectsMessageCarriers(t *testing.T) {
+	origMessages := []any{map[string]any{"role": "user", "content": "masked"}}
+	for _, tc := range []struct {
+		name    string
+		base    map[string]any
+		carrier string
+	}{
+		{"openai", map[string]any{"model": "demo", "stream": true, "messages": origMessages}, "messages"},
+		{"responses-input", map[string]any{"model": "demo", "stream": true, "input": origMessages}, "input"},
+		{"anthropic-system", map[string]any{"model": "demo", "stream": true, "system": "masked sys", "messages": origMessages}, "system"},
+		{"responses-instructions", map[string]any{"model": "demo", "stream": true, "instructions": "masked sys"}, "instructions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := map[string]any{}
+			for _, k := range []string{"messages", "input", "system", "instructions"} {
+				before[k] = tc.base[k]
+			}
+			aiApplyBodyPatch(tc.base, map[string]any{
+				tc.carrier:     "plaintext secret override",
+				"Messages":     "plaintext case variant",
+				"INPUT":        "plaintext input case variant",
+				"SYSTEM":       "plaintext system case variant",
+				"Instructions": "plaintext instructions case variant",
+				"tool_choice":  "none",
+				"stream":       false,
+			})
+			for _, key := range []string{"messages", "input", "system", "instructions"} {
+				if fmt.Sprint(tc.base[key]) != fmt.Sprint(before[key]) {
+					t.Fatalf("载体键 %s 被补丁覆盖：前 %v 后 %v", key, before[key], tc.base[key])
+				}
+			}
+			if tc.base["tool_choice"] != "none" {
+				t.Fatalf("tool_choice 应允许覆盖，实际 %v", tc.base["tool_choice"])
+			}
+			if tc.base["stream"] != true {
+				t.Fatalf("stream 应恒为 true，实际 %v", tc.base["stream"])
+			}
+		})
 	}
 }
 

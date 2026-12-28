@@ -123,9 +123,16 @@ export function lastAssistantIndex(session: any) {
     return -1;
 }
 
-export function commitThinkTime(s: any) {
-    if (!s || !s.assistant || !s.thinkStartedAt || s.assistant.thinkMs) return;
-    s.assistant.thinkMs = Math.max(0, Date.now() - s.thinkStartedAt);
+// 先按可见增量分段计时，终帧有解析层实测值时覆盖。清空起点使重复收尾无副作用。
+export function commitThinkTime(s: any, measuredMs?: number) {
+    if (!s?.assistant) return;
+    if (typeof measuredMs === 'number' && Number.isFinite(measuredMs) && measuredMs > 0) {
+        s.assistant.thinkMs = measuredMs;
+    } else if (s.thinkStartedAt) {
+        const elapsed = Math.max(0, Date.now() - s.thinkStartedAt);
+        s.assistant.thinkMs = Math.max(1, (Number(s.assistant.thinkMs) || 0) + elapsed);
+    }
+    s.thinkStartedAt = 0;
 }
 
 export function markFirstToken(s: any) {

@@ -98,6 +98,9 @@ func ValidateEndpoint(cfg Config) error {
 			return fmt.Errorf("不允许自定义请求头：%s", name)
 		}
 	}
+	if len(cfg.SystemPromptInject) > aiMaxSystemInjectBytes {
+		return fmt.Errorf("系统提示词注入超过 %d 字节", aiMaxSystemInjectBytes)
+	}
 	return nil
 }
 

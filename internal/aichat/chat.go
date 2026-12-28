@@ -101,10 +101,22 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 		started := time.Now()
 		c.logf("info", "AI 请求：provider=%s host=%s model=%s messages=%d tools=%d",
 			aitransport.ProviderName(cfg), aitransport.BaseHost(cfg.BaseURL), cfg.Model, len(messages), len(tools))
+		// 传输层串行投递事件。取消可能恰好发生在最后一次读和 done 之间，
+		// 或在 done 回调内，前者不能再放行工具轮，后者不重复发停止终帧。
+		doneSent, toolStarted := false, false
 		emit := func(event string, payload any) {
-			if !errors.Is(context.Cause(ctx), errStreamPanic) && !c.emit(sessionId, event, payload) {
-				cancel(errStreamPanic)
+			if doneSent || errors.Is(context.Cause(ctx), errStreamPanic) {
+				return
 			}
+			if ctx.Err() != nil && (event == aitransport.EventToolCall || event == aitransport.EventDone) {
+				return
+			}
+			if !c.emit(sessionId, event, payload) {
+				cancel(errStreamPanic)
+				return
+			}
+			doneSent = event == aitransport.EventDone
+			toolStarted = toolStarted || event == aitransport.EventToolCall
 		}
 		err := c.deps.Transport.StreamResponse(ctx, cancel, sessionId, cfg, messages, tools, emit, retryMax)
 		cause := context.Cause(ctx)
@@ -112,7 +124,9 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 		switch {
 		case errors.Is(cause, errStreamPanic):
 			c.emitPanickedStream(sessionId)
-		case errors.Is(cause, aitransport.ErrIdleTimeout):
+		case doneSent:
+			c.logf("info", "AI 请求结束（%s）", time.Since(started).Round(time.Millisecond))
+		case errors.Is(cause, aitransport.ErrIdleTimeout) && !errors.Is(err, aitransport.ErrStreamTruncated):
 			// cause 是带实际秒数的 idleTimeoutError；用户看到的文案要说清具体阈值。
 			c.emit(sessionId, aitransport.EventError, aitransport.ErrorPayload{Id: sessionId, Message: cause.Error()})
 			c.logf("error", "AI 流中断：%v", cause)
@@ -122,12 +136,13 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 			}
 			c.logf("info", "AI 请求已停止（%s）", time.Since(started).Round(time.Millisecond))
 		case err != nil:
-			// 流中途被掐断（EOF）与流内收到网关 5xx 错误（如 502）都是「整轮重发
-			// 即可恢复」的传输故障：标记 retryable 让前端自动重发；其余错误如实上抛。
+			// 断流、有效输出停滞和临时网关错误交前端按预算续写或重发。
+			var interrupted *aitransport.InterruptedToolError
 			c.emit(sessionId, aitransport.EventError, aitransport.ErrorPayload{
-				Id:        sessionId,
-				Message:   err.Error(),
-				Retryable: errors.Is(err, aitransport.ErrStreamTruncated) || errors.Is(err, aitransport.ErrStreamUpstreamError),
+				ToolCallStarted: toolStarted || errors.As(err, &interrupted),
+				Id:              sessionId,
+				Message:         err.Error(),
+				Retryable:       errors.Is(err, aitransport.ErrStreamTruncated) || errors.Is(err, aitransport.ErrStreamUpstreamError),
 			})
 			c.logf("error", "AI 请求失败（%s）：%v", time.Since(started).Round(time.Millisecond), err)
 		default:

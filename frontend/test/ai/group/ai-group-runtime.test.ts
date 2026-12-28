@@ -291,7 +291,58 @@ test('工具续轮超预算或取消时不再发送，并保留本地读取步�
     }
 });
 
-test('成员工具轮（G5）：finishReason=tool → 执行只读工具 → 同 roundId 续发 → 最终发言落盘 + 私有工具步骤', async () => {
+test('群聊工具执行期间及续发后丢弃旧请求，断流重试只带已完成的结果', async () => {
+    const backend = makeBackend();
+    let executions = 0, release!: (text: string) => void;
+    const pending = new Promise<string>(resolve => { release = resolve; });
+    const {runtime} = makeRuntime(backend, {workspace: '/synthetic',
+        execMemberTool: async () => { executions++; return pending; }});
+    const gid = await makeGroup(runtime);
+    const speaking = await runtime.speak(gid, 'a1');
+    const id = speaking.roundId;
+    const duplicate = (id: string) => {
+        runtime.handleEvent('ai-toolcall', {id, index: 0, callId: 'c', name: 'read_file', argsDelta: '{}'});
+        runtime.handleEvent('ai-done', {id, finishReason: 'tool'});
+        runtime.handleEvent('ai-error', {id, retryable: true, message: 'late'});
+    };
+    duplicate(id);
+    duplicate(id);
+    assert.equal(executions, 1);
+    assert.equal(backend.sent.length, 1);
+    release('唯一结果');
+    assert.ok(await waitFor(() => backend.sent.length === 2));
+    duplicate(id);
+    const next = backend.sent[1].roundId;
+    runtime.handleEvent('ai-toolcall', {id: next, index: 0, callId: 'partial', name: 'read_file', argsDelta: '{'});
+    runtime.handleEvent('ai-error', {id: next, retryable: true, message: 'EOF'});
+    duplicate(next);
+    assert.equal(backend.sent.length, 3);
+    const retry = backend.sent[2];
+    assert.notEqual(retry.roundId, next);
+    assert.deepEqual(retry.messages.filter(m => m.role === 'tool').map(m => [m.toolCallId,m.content]), [['c','唯一结果']]);
+    runtime.handleEvent('ai-chunk', {id: retry.roundId, delta: '完成'});
+    runtime.handleEvent('ai-done', {id: retry.roundId, finishReason: 'stop'});
+    assert.equal((await speaking.done).status, 'done');
+    assert.equal(executions, 1);
+});
+
+test('停止群聊后收到工具终帧也不执行或续发', async () => {
+    const backend = makeBackend();
+    let executions = 0;
+    const {runtime} = makeRuntime(backend, {workspace: '/synthetic',
+        execMemberTool: async () => { executions++; return 'x'; }});
+    const gid = await makeGroup(runtime);
+    const speaking = await runtime.speak(gid, 'a1');
+    const id = speaking.roundId;
+    runtime.handleEvent('ai-toolcall', {id, index: 0, callId: 'c', name: 'read_file', argsDelta: '{}'});
+    runtime.stopAll(gid);
+    runtime.handleEvent('ai-done', {id, finishReason: 'tool'});
+    assert.equal((await speaking.done).status, 'stopped');
+    assert.equal(executions, 0);
+    assert.equal(backend.sent.length, 1);
+});
+
+test('成员工具轮（G5）：finishReason=tool → 执行只读工具 → 独立请求 ID 续发 → 最终发言落盘 + 私有工具步骤', async () => {
     const backend = makeBackend();
     const toolCalls = [];
     const runtime0 = makeRuntime(backend);
@@ -335,10 +386,10 @@ test('成员工具轮（G5）：finishReason=tool → 执行只读工具 → 同
     runtime.handleEvent('ai-toolcall', {id: first.roundId, index: 0, callId: 'call_1', name: 'read_file', argsDelta: '{"path": "第000'});
     runtime.handleEvent('ai-toolcall', {id: first.roundId, index: 0, argsDelta: '1章-引言.md"}'});
     runtime.handleEvent('ai-done', {id: first.roundId, finishReason: 'tool', usage: {totalTokens: 500}});
-    // 续发请求：同 roundId，末尾是 assistant(toolCalls) + tool 结果
+    // 续发请求：新请求 ID，末尾是 assistant(toolCalls) + tool 结果
     assert.ok(await waitFor(() => backend.sent.length >= 2));
     const second = backend.sent[1];
-    assert.equal(second.roundId, first.roundId);
+    assert.notEqual(second.roundId, first.roundId);
     const lastTwo = second.messages.slice(-2);
     assert.equal(lastTwo[0].role, 'assistant');
     assert.equal(lastTwo[0].toolCalls[0].id, 'call_1');
@@ -346,8 +397,8 @@ test('成员工具轮（G5）：finishReason=tool → 执行只读工具 → 同
     assert.equal(lastTwo[1].toolCallId, 'call_1');
     assert.ok(lastTwo[1].content.includes('第一章正文'));
     // 最终发言
-    runtime.handleEvent('ai-chunk', {id: first.roundId, delta: '读完了第一章，钩子很稳。'});
-    runtime.handleEvent('ai-done', {id: first.roundId, finishReason: 'stop', usage: {totalTokens: 300}});
+    runtime.handleEvent('ai-chunk', {id: second.roundId, delta: '读完了第一章，钩子很稳。'});
+    runtime.handleEvent('ai-done', {id: second.roundId, finishReason: 'stop', usage: {totalTokens: 300}});
     const result = await r.done;
     assert.equal(result.status, 'done');
     assert.equal(result.content, '读完了第一章，钩子很稳。');
@@ -404,18 +455,26 @@ test('成员工具轮上限：4 轮后不再下发工具并给收敛提示；工
     // 连续 5 次「模型要工具」：第 5 轮起不下发工具，请求里带收敛提示
     for (let i = 0; i < 5; i++) {
         const sentCount = backend.sent.length;
-        runtime.handleEvent('ai-toolcall', {id: r.roundId, index: 0, callId: 'call_' + i, name: 'read_file', argsDelta: '{"path": "a.md"}'});
-        runtime.handleEvent('ai-done', {id: r.roundId, finishReason: 'tool'});
+        runtime.handleEvent('ai-think', {id: backend.sent.at(-1).roundId, delta: '本轮思考' + i});
+        runtime.handleEvent('ai-toolcall', {id: backend.sent.at(-1).roundId, index: 0, callId: 'call_' + i, name: 'read_file', argsDelta: '{"path": "a.md"}'});
+        runtime.handleEvent('ai-done', {id: backend.sent.at(-1).roundId, finishReason: 'tool', thinkingSignature: 'sig' + i});
         await waitFor(() => backend.sent.length > sentCount);
+        const messages = backend.sent[sentCount].messages;
+        const round = messages.find((m) => m.toolCalls?.[0]?.id === 'call_' + i);
+        assert.equal(round.thinking, '本轮思考' + i);
+        assert.equal(round.thinkingSignature, 'sig' + i);
     }
+    const privateLog = backend.groups.get(gid).priv['a1'];
+    assert.equal((privateLog.match(/"kind":"tool"/g) || []).length, 5);
+    assert.equal((privateLog.match(/"kind":"thinking"/g) || []).length, 5);
     const last = backend.sent[backend.sent.length - 1];
     assert.deepEqual(last.tools, []);
     const nudge = last.messages.find((m) => m.role === 'user' && String(m.content).includes('工具调用轮次已用尽'));
     assert.ok(nudge, '缺收敛提示');
     assert.ok(execCount >= 4, '前 4 轮应真实执行过工具：' + execCount);
     // 收尾
-    runtime.handleEvent('ai-chunk', {id: r.roundId, delta: '结论。'});
-    runtime.handleEvent('ai-done', {id: r.roundId, finishReason: 'stop'});
+    runtime.handleEvent('ai-chunk', {id: backend.sent.at(-1).roundId, delta: '结论。'});
+    runtime.handleEvent('ai-done', {id: backend.sent.at(-1).roundId, finishReason: 'stop'});
     const result = await r.done;
     assert.equal(result.status, 'done');
 });

@@ -14,6 +14,8 @@ function fixture() {
     const stream = {
         sessionId: s.id, roundId: 'a#1-1', assistant: old as unknown, stopped: false, finished: false,
         thinkStartedAt: 5, firstTokenAt: 3, roundStartedAt: 7, streamRetried: 0,
+        continuationPrompt: undefined as string | undefined,
+        toolCalls: new Map<number, {id: string; arguments: string}>(),
         renderTimer: 0 as ReturnType<typeof setTimeout> | 0,
     };
     const view = {current: s, open: true, max: 5};
@@ -39,6 +41,64 @@ function fixture() {
     const failure = {id: stream.roundId, retryable: true, message: 'unexpected EOF'};
     return {runtime, s, b, old, user, view, stream, seen, notes, recover, failure};
 }
+
+test('断流且已有正文：保留半截回复原样，写入续写提示交给下一轮请求', () => {
+    const {runtime, s, old, stream, seen, notes, recover, failure} = fixture();
+    old.toolCalls = [];
+    Object.assign(old, {thinkMs: 103057});
+    stream.renderTimer = setTimeout(() => assert.fail('旧渲染定时器泄漏'), 20);
+    assert.equal(recover(stream, failure), true);
+    assert.equal(s.messages.length, 2);
+    assert.equal(s.messages[1], old, '原 assistant 消息对象保留，已生成内容不能删');
+    assert.equal(stream.assistant, old, '仍是同一条流式消息，续写增量追加到它上面');
+    assert.equal(Reflect.get(old, 'thinkMs'), 0, '旧思考清空时计时也应重置');
+    const prompt = String(stream.continuationPrompt || '');
+    assert.ok(prompt.includes('<interrupted_output>') && prompt.includes('中断的旧内容'),
+        '续写提示带隐藏上下文块 + 已输出正文尾部');
+    assert.ok(prompt.includes('从上次中断处接着写'), '续写提示带「接着写」指令');
+    assert.equal(stream.firstTokenAt + stream.thinkStartedAt, 0, '计时重置');
+    assert.equal(stream.renderTimer, 0);
+    assert.equal(stream.streamRetried, 1);
+    assert.equal(runtime.byRound(failure.id), null);
+    assert.equal(runtime.byRound('a#1-2'), stream);
+    assert.match(String(notes[0][0]), /已保留已生成内容.*断点续写/);
+    assert.equal(notes[0][3], 'stream-recovery', '重试胶囊要带 kind，由恢复出数据 / 收尾的事件权威摘掉');
+    assert.deepEqual(seen, ['round-ended', 'save', 'render', 'note', 'sync', 'start']);
+});
+
+test('断流但没有可续正文（空回复 / 只有思考）：仍整轮重来并清掉续写提示', () => {
+    const {s, old, stream, seen, notes, recover, failure} = fixture();
+    old.toolCalls = [];
+    old.content = '   ';
+    assert.equal(recover(stream, failure), true);
+    assert.notEqual(s.messages[1], old, '空正文没有可续内容，换新的 assistant 占位');
+    assert.equal(stream.assistant, s.messages[1]);
+    assert.equal(stream.continuationPrompt, undefined, '不能残留续写提示');
+    assert.match(String(notes[0][0]), /正在自动重试/);
+    assert.deepEqual(seen, ['round-ended', 'save', 'render', 'note', 'sync', 'start']);
+});
+
+test('Responses 等待终帧时断流：尚未投递工具增量也不能续写垫话', () => {
+    const {old, stream, recover, failure} = fixture();
+    old.toolCalls = [];
+    assert.equal(recover(stream, {...failure, toolCallStarted: true}), true);
+    assert.notEqual(stream.assistant, old);
+    assert.equal(stream.continuationPrompt, undefined);
+});
+
+test('并行工具流中断：保留上一轮已配对的结果，不把本轮垫话当成续写正文', () => {
+    const {s, old, stream, recover, failure} = fixture();
+    const previous = {role: 'assistant', toolCalls: [{id: 'done'}]};
+    const result = {role: 'tool', toolCallId: 'done', content: '上一轮结果'};
+    s.messages.splice(1, 0, previous, result);
+    old.toolCalls = [];
+    stream.toolCalls.set(0, {id: 'a', arguments: '{}'});
+    stream.toolCalls.set(1, {id: 'b', arguments: '{'});
+    assert.equal(recover(stream, failure), true);
+    assert.equal(stream.continuationPrompt, undefined);
+    assert.notEqual(stream.assistant, old);
+    assert.deepEqual(s.messages.slice(1), [previous, result, stream.assistant]);
+});
 
 test('断流仅重发本轮：清半截工具参数、计时和旧 ID，不再插入用户消息', () => {
     const {runtime, s, user, stream, seen, notes, recover, failure} = fixture();

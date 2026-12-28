@@ -13,6 +13,7 @@ const panel = stripTypes(read('../../src/ai/ai-panel.ts'));
 // B17：stopGeneration 函数体迁进 compose/turn-factory.ts，切片改指实现体
 const turn = read('../../src/ai/compose/turn-factory.ts');
 const subagents = read('../../src/ai/agent/ai-subagents.ts');
+const settingsCss = read('../../src/styles/settings.css');
 
 test('ai-stop-options.ts：有流且存在后台子代理才弹层，无后台子代理不弹（「停止并压缩」选项已删）', () => {
     const fn = mod.match(/function tryOpen\(\) \{[\s\S]*?\n    \}/);
@@ -26,7 +27,8 @@ test('ai-stop-options.ts：有流且存在后台子代理才弹层，无后台�
 });
 
 test('ai-stop-options.js：按钮点击只停主会话，透传 keepBackground:true', () => {
-    assert.match(mod, /btn\.textContent = '仅停止主会话'/, '实体按钮文案');
+    assert.match(mod, /btnLabel\.textContent = '仅停止主会话'/, '实体按钮文案');
+    assert.match(mod, /btnHint\.textContent = '保留后台'/, '右侧提示说明保留后台子代理');
     assert.match(mod, /btn\.addEventListener\('click', onMainOnly\);/);
     assert.match(mod, /btn\.removeEventListener\('click', onMainOnly\);/);
     const click = mod.match(/function onMainOnly\(\) \{[\s\S]*?\n    \}/);
@@ -42,10 +44,22 @@ test('ai-stop-options.js：弹层注册进 overlay-stack，定位走 placePopove
     assert.match(mod, /kind: 'popover'/, 'popover 档位');
     assert.match(mod, /closeOnOutsideClick: true/, '外点关闭走栈');
     assert.match(mod, /anchors: \[stopBtn\]/, '停止按钮作为锚点，点它不算外点');
-    assert.match(mod, /placePopover\(popover, stopBtn\)/, '定位走唯一来源');
+    assert.match(mod, /placePopover\(popover, stopBtn, \{gap: 8, align: 'center'\}\)/, '定位走唯一来源并居中对齐停止按钮');
     assert.match(mod, /h\.dispose\(\)/, '关闭收敛到 handle.dispose');
     assert.doesNotMatch(mod, /document\.addEventListener\('keydown'/, '不另挂 Esc 监听（栈统一分发）');
     assert.doesNotMatch(mod, /z-index/, '不手写弹层 z-index（档位由栈分配）');
+});
+
+test('ai-stop-options 浮层视觉：标准 popover 表面 + 菜单行按钮，不再灰底白块', () => {
+    const cssBlock = settingsCss.match(/\.ai-stop-options \{[^}]*\}/);
+    assert.ok(cssBlock, '.ai-stop-options 样式块应存在');
+    assert.match(cssBlock[0], /background: var\(--panel2\)/, '底色直接用 --panel2');
+    assert.match(cssBlock[0], /border: 1px solid var\(--popover-line\)/, '描边走 --popover-line');
+    assert.doesNotMatch(cssBlock[0], /color-mix/, '不把文字色混进卡片底色');
+    const btnBlock = settingsCss.match(/\.ai-stop-options-btn \{[^}]*\}/);
+    assert.ok(btnBlock, '.ai-stop-options-btn 样式块应存在');
+    assert.match(btnBlock[0], /border: none/, '按钮是菜单行而非白底描边块');
+    assert.match(settingsCss, /\.ai-stop-options-btn:hover \{ background: var\(--surface-3\); \}/, 'hover 抬表面色阶');
 });
 
 test('ai-stop-options.js：悬浮期间摘掉 data-tip，关闭后恢复（避免双气泡）', () => {

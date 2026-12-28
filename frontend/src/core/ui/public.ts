@@ -28,6 +28,7 @@ export {openActionMenu} from './action-menu.ts';
 export type {ActionMenuItem} from './action-menu.ts';
 
 export {attachDismissibleLayer} from './dismissible-layer.ts';
+export {placePopover} from './popover-position.ts';
 export {createImageLightbox} from './image-lightbox.ts';
 export {createDragReorder} from './drag-reorder.ts';
 export type {DragReorderHandle} from './drag-reorder.ts';
