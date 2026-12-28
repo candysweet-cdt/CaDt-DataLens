@@ -113,6 +113,36 @@ func TestValidatePublicURL(t *testing.T) {
 	}
 }
 
+// TestValidatePublicURLNormalizesRawQuery：query 里的空格与中文在预检返回的 URL 上已百分号编码
+// （web_fetch 拿它发请求）；已编码的 %XX、+ 与保留字符保持原样，幂等。
+func TestValidatePublicURLNormalizesRawQuery(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want string
+	}{
+		{
+			"https://8.8.8.8/search.aspx?value=梅花引 荆溪阻雪",
+			"https://8.8.8.8/search.aspx?value=%E6%A2%85%E8%8A%B1%E5%BC%95%20%E8%8D%86%E6%BA%AA%E9%98%BB%E9%9B%AA",
+		},
+		{
+			"https://8.8.8.8/search.aspx?value=%E6%A2%85%E8%8A%B1%E5%BC%95%20x",
+			"https://8.8.8.8/search.aspx?value=%E6%A2%85%E8%8A%B1%E5%BC%95%20x",
+		},
+		{"https://8.8.8.8/q?a=1&b=2", "https://8.8.8.8/q?a=1&b=2"},
+		{"https://8.8.8.8/q?q=a+b", "https://8.8.8.8/q?q=a+b"},
+		{"https://8.8.8.8/", "https://8.8.8.8/"},
+	}
+	for _, tt := range tests {
+		u, err := ValidatePublicURL(context.Background(), tt.raw)
+		if err != nil {
+			t.Fatalf("ValidatePublicURL(%q) 意外失败：%v", tt.raw, err)
+		}
+		if got := u.String(); got != tt.want {
+			t.Fatalf("ValidatePublicURL(%q) = %q，期望 %q", tt.raw, got, tt.want)
+		}
+	}
+}
+
 // TestValidatePublicURLBlockedSentinel：非公网的每一种拒法都要能被 errors.Is(ErrBlocked) 认出来。
 func TestValidatePublicURLBlockedSentinel(t *testing.T) {
 	for _, raw := range []string{"http://127.0.0.1/", "http://localhost/", "http://10.0.0.1/"} {

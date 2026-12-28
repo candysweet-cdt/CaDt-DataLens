@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -134,6 +135,94 @@ func SearchCtx(ctx context.Context, query string, maxResults int) (map[string]in
 		n = webSearchMaxResults
 	}
 	endpoint := "https://www.bing.com/search?format=rss&count=" + strconv.Itoa(n) + "&q=" + url.QueryEscape(q)
+	result, used, err := webSearchRun(ctx, q, endpoint, webSearchTerms(q), webSearchRoutes(), func(route webRoute) (*webResponse, []map[string]string, error) {
+		return webSearchAttempt(ctx, route, endpoint, n)
+	}, started)
+	if err == nil {
+		webSearchRememberRoute(used)
+	}
+	return result, err
+}
+
+// webRoute 联网请求的出口路线。
+type webRoute int
+
+const (
+	// webRouteSystem 走系统代理（若配置了；未配置即直连）。
+	webRouteSystem webRoute = iota
+	// webRouteDirect 绕过系统代理直连。Bing RSS 经代理出口时会被无关查询的缓存污染
+	// （channel 标题回显本查询，item 却是别的内容），直连 cn.bing.com 正常。
+	webRouteDirect
+)
+
+// webSearchPreferredDirect 记住上一次成功搜索走的路线（true = 直连优先）：
+// 路线好坏取决于当前代理出口，探测到一次就沿用，避免每次搜索都先吃一次污染结果。
+var webSearchPreferredDirect atomic.Bool
+
+// webSearchRememberRoute 按成功路线调整下次的优先顺序。
+func webSearchRememberRoute(used webRoute) {
+	webSearchPreferredDirect.Store(used == webRouteDirect)
+}
+
+// webSearchRoutes 返回搜索依次尝试的出口路线：配置了系统代理时两条互为兜底，
+// 默认先系统代理（与既有行为一致），记住直连成功后改为直连优先；
+// 未配置代理时两条等价，只走一条。
+func webSearchRoutes() []webRoute {
+	if aitransport.SystemProxy() == nil {
+		return []webRoute{webRouteSystem}
+	}
+	if webSearchPreferredDirect.Load() {
+		return []webRoute{webRouteDirect, webRouteSystem}
+	}
+	return []webRoute{webRouteSystem, webRouteDirect}
+}
+
+// webSearchRun 按路线依次执行搜索，返回第一条与查询词相关的结果及其路线；
+// 结果与查询词相关性不达标视为 Bing RSS 缓存污染，换下一条路线；
+// 所有路线都污染则如实报错，不把无关内容交给调用方（否则会污染 AI 上下文）。
+func webSearchRun(ctx context.Context, query, endpoint string, terms []string, routes []webRoute,
+	attempt func(route webRoute) (*webResponse, []map[string]string, error), started time.Time) (map[string]interface{}, webRoute, error) {
+	var firstErr error
+	var pollutedResp *webResponse
+	for _, route := range routes {
+		if ctx.Err() != nil {
+			return nil, route, fmt.Errorf("搜索已取消：%w", ctx.Err())
+		}
+		resp, results, err := attempt(route)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, route, fmt.Errorf("搜索已取消：%w", ctx.Err())
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if len(results) > 0 && !webSearchResultsRelevant(terms, results) {
+			if pollutedResp == nil {
+				pollutedResp = resp
+			}
+			continue
+		}
+		return map[string]interface{}{
+			"query":     query,
+			"engine":    "bing",
+			"endpoint":  resp.FinalURL,
+			"results":   results,
+			"elapsedMs": time.Since(started).Milliseconds(),
+		}, route, nil
+	}
+	if pollutedResp != nil {
+		return nil, 0, errors.New("Bing 返回的结果与搜索词无关（疑似缓存污染），已丢弃本次结果；请换个关键词重试，或改用其他搜索来源")
+	}
+	if firstErr != nil {
+		return nil, 0, firstErr
+	}
+	return nil, 0, fmt.Errorf("搜索已取消：%w", ctx.Err())
+}
+
+// webSearchAttempt 在一条出口路线上执行一次搜索（含空 body 重试）。
+func webSearchAttempt(ctx context.Context, route webRoute, endpoint string, n int) (*webResponse, []map[string]string, error) {
 	// Bing RSS 上游会偶发「HTTP 200 + 空 body」（实测三次里两次），xml.Unmarshal 直接报 EOF。
 	// 这类抖动重试一次即可，不必把失败甩给模型；空两次基本是真故障，此时如实报错。
 	var resp *webResponse
@@ -145,16 +234,16 @@ func SearchCtx(ctx context.Context, query string, maxResults int) (map[string]in
 			// 重试与首试共享同一个 ctx 预算：等待阶段也要能被取消打断。
 			select {
 			case <-ctx.Done():
-				return nil, fmt.Errorf("搜索已取消：%w", ctx.Err())
+				return nil, nil, fmt.Errorf("搜索已取消：%w", ctx.Err())
 			case <-time.After(webSearchRetryDelay):
 			}
 		}
-		resp, err = webRequest(ctx, endpoint, webSearchMaxBytes, "application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.5")
+		resp, err = webRequestVia(ctx, route, endpoint, webSearchMaxBytes, "application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.5")
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if resp.Status < 200 || resp.Status >= 300 {
-			return nil, fmt.Errorf("搜索服务返回 HTTP %d", resp.Status)
+			return nil, nil, fmt.Errorf("搜索服务返回 HTTP %d", resp.Status)
 		}
 		results, parseErr = webParseBingRSS(resp.Body, n)
 		if parseErr == nil || !searchBodyRetryable(resp.Body, parseErr) {
@@ -162,15 +251,100 @@ func SearchCtx(ctx context.Context, query string, maxResults int) (map[string]in
 		}
 	}
 	if parseErr != nil {
-		return nil, fmt.Errorf("搜索结果解析失败（已重试 %d 次）：%w", webSearchBodyAttempts, parseErr)
+		return nil, nil, fmt.Errorf("搜索结果解析失败（已重试 %d 次）：%w", webSearchBodyAttempts, parseErr)
 	}
-	return map[string]interface{}{
-		"query":     q,
-		"engine":    "bing",
-		"endpoint":  resp.FinalURL,
-		"results":   results,
-		"elapsedMs": time.Since(started).Milliseconds(),
-	}, nil
+	return resp, results, nil
+}
+
+// webSearchStopTerms 查询词里过于常见、不能说明结果相关的词元（域名后缀、协议词等），
+// 避免「com」之类让任何 .com 链接都被判为相关。
+var webSearchStopTerms = map[string]bool{
+	"com": true, "net": true, "org": true, "cn": true, "io": true, "gov": true, "edu": true,
+	"www": true, "http": true, "https": true, "html": true,
+	"the": true, "and": true, "for": true, "with": true, "from": true, "that": true, "this": true,
+}
+
+// webSearchTerms 抽取用于相关性判定的词元：ASCII 字母数字词（长度 ≥2，去掉停用词，
+// 域名按分隔符拆开）+ 连续 CJK 片段（单字取本身，多字取相邻二元组）。
+func webSearchTerms(query string) []string {
+	q := strings.ToLower(query)
+	seen := map[string]bool{}
+	var out []string
+	add := func(term string) {
+		if term == "" || seen[term] || webSearchStopTerms[term] {
+			return
+		}
+		seen[term] = true
+		out = append(out, term)
+	}
+	var ascii, han []rune
+	flushASCII := func() {
+		if len(ascii) >= 2 {
+			add(string(ascii))
+		}
+		ascii = ascii[:0]
+	}
+	flushHan := func() {
+		switch {
+		case len(han) == 1:
+			add(string(han))
+		case len(han) >= 2:
+			for i := 0; i+1 < len(han); i++ {
+				add(string(han[i : i+2]))
+			}
+		}
+		han = han[:0]
+	}
+	for _, r := range q {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			flushHan()
+			ascii = append(ascii, r)
+		case unicode.Is(unicode.Han, r):
+			flushASCII()
+			han = append(han, r)
+		default:
+			flushASCII()
+			flushHan()
+		}
+	}
+	flushASCII()
+	flushHan()
+	return out
+}
+
+// webSearchResultsRelevant 判断一批结果是否真的与查询词相关。
+// 正常结果多数会复述查询词（实测 10 条里 9–10 条命中），且会命中至少两个词元
+// （单词查询除外）；缓存污染的结果要么整批零命中，要么只有个别条目偶然撞上一个词
+// （如查询里的 codex 撞上另一批无关的 codex 结果），或整批只撞上其中一个词元。
+// 判据：命中结果数 ≥ 一半，且命中的不同词元数 ≥ min(2, 词元总数)。
+func webSearchResultsRelevant(terms []string, results []map[string]string) bool {
+	if len(terms) == 0 || len(results) == 0 {
+		return true
+	}
+	hitResults := 0
+	matched := map[string]bool{}
+	for _, item := range results {
+		hay := strings.ToLower(item["title"] + " " + item["snippet"] + " " + item["url"])
+		hit := false
+		for _, term := range terms {
+			if strings.Contains(hay, term) {
+				hit = true
+				matched[term] = true
+			}
+		}
+		if hit {
+			hitResults++
+		}
+	}
+	if hitResults*2 < len(results) {
+		return false
+	}
+	need := 2
+	if len(terms) < need {
+		need = len(terms)
+	}
+	return len(matched) >= need
 }
 
 // Fetch 抓取一个公开网页并返回标题、正文纯文本与页面链接。
@@ -364,14 +538,17 @@ func webHasAVIFBrand(body []byte) bool {
 	return brand == "avif" || brand == "avis"
 }
 
-// webClient 构造抓取用客户端。
+// webClient 构造抓取用客户端。route 决定是否走系统代理（webRouteDirect 显式直连）。
 //
 // SSRF 防护分两层：webValidateURL 做连接前预检（解析并校验每个 IP），
 // 以及拨号阶段的 netguard.Control——后者拿的是**实际要连的 IP**，能封住
 // DNS 重绑定（预检返回公网、连接时返回 127.0.0.1）。走代理时不挂 Control：
 // 那时拨号目标是代理本身（常在本机/内网），挂了会把正常代理请求一起拒掉。
-func webClient() *http.Client {
-	proxy := aitransport.SystemProxy()
+func webClient(route webRoute) *http.Client {
+	var proxy func(*http.Request) (*url.URL, error)
+	if route == webRouteSystem {
+		proxy = aitransport.SystemProxy()
+	}
 	transport := &http.Transport{
 		Proxy:                 proxy,
 		ForceAttemptHTTP2:     true,
@@ -398,12 +575,17 @@ func webClient() *http.Client {
 	}
 }
 
-// webRequest 发一次 GET 并读完响应体。
+// webRequest 发一次 GET 并读完响应体（走系统代理路线）。
 //
 // 超时口径：**由调用方 ctx 决定**（能力槽超时 / 25 秒默认）。ctx 没有 deadline 时
 // 这里补上 webRequestTimeout，保证任何调用路径都不会无限挂住；client 自己的
 // 10 分钟总超时只作最后兜底。body 读取与 ctx 绑定，到期即中断（硬取消）。
 func webRequest(ctx context.Context, rawURL string, maxBytes int64, accept string) (*webResponse, error) {
+	return webRequestVia(ctx, webRouteSystem, rawURL, maxBytes, accept)
+}
+
+// webRequestVia 同 webRequest，可指定出口路线（搜索回退直连用）。
+func webRequestVia(ctx context.Context, route webRoute, rawURL string, maxBytes int64, accept string) (*webResponse, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -423,7 +605,7 @@ func webRequest(ctx context.Context, rawURL string, maxBytes int64, accept strin
 	req.Header.Set("User-Agent", webUserAgent)
 	req.Header.Set("Accept", accept)
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-	resp, err := webClient().Do(req)
+	resp, err := webClient(route).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("请求失败：%w", err)
 	}

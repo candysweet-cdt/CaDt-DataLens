@@ -34,6 +34,11 @@ func ValidatePublicURL(ctx context.Context, raw string) (*url.URL, error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, errors.New("只支持 http/https 地址")
 	}
+	// query 里的空格 / 中文等字节先百分号编码：Go 的 http.NewRequest 会把 RawQuery 原样
+	// 写进请求行，部分服务端（如 gushiwen 搜索页）直接判 400。
+	if u.RawQuery != "" {
+		u.RawQuery = NormalizeRawQuery(u.RawQuery)
+	}
 	if u.User != nil {
 		return nil, errors.New("URL 不能包含账号密码")
 	}
@@ -65,6 +70,45 @@ func ValidatePublicURL(ctx context.Context, raw string) (*url.URL, error) {
 		}
 	}
 	return u, nil
+}
+
+// NormalizeRawQuery 把 query 串里不允许裸出现的字节做百分号编码（空格 → %20，中文等 UTF-8
+// 字节逐字节编码）；已编码的 %XX、RFC 3986 允许的保留字符与 + 原样保留。
+// 幂等：已编码的串再过一遍不变。
+func NormalizeRawQuery(q string) string {
+	if q == "" {
+		return q
+	}
+	var b strings.Builder
+	b.Grow(len(q) + 16)
+	const hex = "0123456789ABCDEF"
+	for i := 0; i < len(q); i++ {
+		c := q[i]
+		if queryByteAllowed(c) {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(hex[c>>4])
+		b.WriteByte(hex[c&0x0F])
+	}
+	return b.String()
+}
+
+// queryByteAllowed 判一个字节能否原样出现在 query 里：unreserved + sub-delims（pchar）+
+// query 允许的 / ? : @，以及 %（按已是百分号编码对待，避免把 %20 二次编码成 %2520）。
+func queryByteAllowed(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	}
+	switch c {
+	case '-', '.', '_', '~',
+		'!', '$', '&', '\'', '(', ')', '*', '+', ',', ';', '=',
+		':', '@', '/', '?', '%':
+		return true
+	}
+	return false
 }
 
 // BlockedHost 报告 host 是否为按名字直接拒绝的本机 / 内网名字（解析前就拒，省一次查询）。

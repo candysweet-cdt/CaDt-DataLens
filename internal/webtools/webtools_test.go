@@ -7,6 +7,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"datalens/internal/aitransport"
 )
 
 // 公网地址判定与 URL 预检的完整放行 / 拒绝表已随判定逻辑迁到 netguard
@@ -397,5 +400,257 @@ func TestWebRequestHonorsContext(t *testing.T) {
 	// 错误来自 ctx（预检的 DNS 也会被同一条 ctx 打断），不是「参数非法」这类前置拒绝。
 	if !errors.Is(err, context.Canceled) && !strings.Contains(err.Error(), "context") {
 		t.Fatalf("错误应体现 ctx 取消：%v", err)
+	}
+}
+
+// ---------- 搜索相关性校验与出口路线回退 ----------
+
+func TestWebSearchTerms(t *testing.T) {
+	cases := []struct {
+		name   string
+		query  string
+		want   []string
+		absent []string
+	}{
+		{
+			name:   "域名拆开且去掉后缀停用词",
+			query:  "keyruo.com API 中转 Codex OpenCode 客户端限制",
+			want:   []string{"keyruo", "api", "codex", "opencode", "中转", "客户", "户端", "端限", "限制"},
+			absent: []string{"com", "com API"},
+		},
+		{
+			name:  "中英混合与短词",
+			query: "Wails v3 教程",
+			want:  []string{"wails", "v3", "教程"},
+		},
+		{
+			name:  "单字中文",
+			query: "猫",
+			want:  []string{"猫"},
+		},
+		{
+			name:  "纯空白",
+			query: "   ",
+			want:  nil,
+		},
+		{
+			name:  "全是停用词",
+			query: "the and for",
+			want:  nil,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := webSearchTerms(tc.query)
+			set := map[string]bool{}
+			for _, term := range got {
+				set[term] = true
+			}
+			for _, want := range tc.want {
+				if !set[want] {
+					t.Fatalf("webSearchTerms(%q) = %v，缺少 %q", tc.query, got, want)
+				}
+			}
+			for _, absent := range tc.absent {
+				if set[absent] {
+					t.Fatalf("webSearchTerms(%q) = %v，不应包含 %q", tc.query, got, absent)
+				}
+			}
+		})
+	}
+}
+
+func TestWebSearchResultsRelevant(t *testing.T) {
+	terms := webSearchTerms("keyruo.com API 中转 Codex OpenCode 客户端限制")
+	polluted := []map[string]string{
+		{
+			"title":   "暨南大学读研是什么体验？ - 知乎",
+			"url":     "https://www.zhihu.com/question/330736079",
+			"snippet": "南校的宿舍一绝，独立卫浴，独立阳台，配备空调，上床下桌。",
+		},
+		{
+			"title":   "暨南大学会计学学硕难考吗？ - 知乎",
+			"url":     "https://www.zhihu.com/question/285001274",
+			"snippet": "本人普通二本，18届现在7月才确定要考研究生。",
+		},
+	}
+	if webSearchResultsRelevant(terms, polluted) {
+		t.Fatal("整批结果与查询词零交集应判为不相关（缓存污染）")
+	}
+	relevant := []map[string]string{
+		{
+			"title":   "Home - KEY RUO",
+			"url":     "https://api.keyruo.com/",
+			"snippet": "One-Click Access Get a single API key to call all connected AI models.",
+		},
+	}
+	if !webSearchResultsRelevant(terms, relevant) {
+		t.Fatal("命中查询词的结果应判为相关")
+	}
+	// 只有个别条目偶然撞上一个词（缓存污染里常见的「Codex」撞车）不算相关
+	partial := []map[string]string{
+		{"title": "Codex 认证助手 - GitHub", "url": "https://github.com/x/codex-auth-helper", "snippet": "登录助手"},
+		{"title": "想开通 ChatGPT 会员，怎么买比较便宜？ - 知乎", "url": "https://www.zhihu.com/question/1", "snippet": "求推荐"},
+		{"title": "Windows 11 帮助", "url": "https://support.microsoft.com/1", "snippet": "系统设置"},
+	}
+	if webSearchResultsRelevant(terms, partial) {
+		t.Fatal("少数结果只撞上一个词元应判为不相关")
+	}
+	// 整批只撞上同一个词元（如「北京天气」撞上「北京市」）同样不算相关
+	oneTerm := webSearchTerms("北京天气")
+	beijingOnly := make([]map[string]string, 0, 4)
+	for i := 0; i < 4; i++ {
+		beijingOnly = append(beijingOnly, map[string]string{
+			"title":   "北京市 - 维基百科",
+			"url":     "https://zh.wikipedia.org/wiki/北京市",
+			"snippet": "北京市是中华人民共和国首都。",
+		})
+	}
+	if webSearchResultsRelevant(oneTerm, beijingOnly) {
+		t.Fatal("整批只命中一个词元应判为不相关")
+	}
+	if !webSearchResultsRelevant([]string{"猫"}, []map[string]string{{"title": "猫 - 维基百科", "url": "https://zh.wikipedia.org/wiki/猫", "snippet": "猫是哺乳动物"}}) {
+		t.Fatal("单词查询命中单个词元即算相关")
+	}
+	if !webSearchResultsRelevant(terms, nil) {
+		t.Fatal("空结果不算污染（应判相关，交由上层返回空列表）")
+	}
+	if !webSearchResultsRelevant(nil, polluted) {
+		t.Fatal("查询词没有可用词元时不做判定")
+	}
+}
+
+func TestWebSearchRunFallsBackOnPollutedResults(t *testing.T) {
+	terms := webSearchTerms("keyruo.com API 中转")
+	polluted := []map[string]string{{
+		"title":   "暨南大学读研是什么体验？ - 知乎",
+		"url":     "https://www.zhihu.com/question/330736079",
+		"snippet": "南校的宿舍一绝。",
+	}}
+	relevant := []map[string]string{{
+		"title":   "Home - KEY RUO",
+		"url":     "https://api.keyruo.com/",
+		"snippet": "One-Click Access Get a single API key.",
+	}}
+	okResp := &webResponse{FinalURL: "https://cn.bing.com/search?q=keyruo.com", Status: 200}
+	errResp := errors.New("dial failed")
+
+	t.Run("代理污染则换直连", func(t *testing.T) {
+		var tried []webRoute
+		got, _, err := webSearchRun(context.Background(), "keyruo.com API 中转", "https://www.bing.com/search?q=keyruo.com", terms,
+			[]webRoute{webRouteSystem, webRouteDirect},
+			func(route webRoute) (*webResponse, []map[string]string, error) {
+				tried = append(tried, route)
+				if route == webRouteSystem {
+					return okResp, polluted, nil
+				}
+				return okResp, relevant, nil
+			}, time.Now())
+		if err != nil {
+			t.Fatalf("意外错误：%v", err)
+		}
+		if len(tried) != 2 || tried[0] != webRouteSystem || tried[1] != webRouteDirect {
+			t.Fatalf("尝试路线 = %v，应先系统代理再直连", tried)
+		}
+		if got["query"] != "keyruo.com API 中转" {
+			t.Fatalf("query = %v", got["query"])
+		}
+		results, _ := got["results"].([]map[string]string)
+		if len(results) != 1 || results[0]["url"] != "https://api.keyruo.com/" {
+			t.Fatalf("results = %+v", got["results"])
+		}
+	})
+
+	t.Run("全部路线都污染则报错而非返回垃圾", func(t *testing.T) {
+		_, _, err := webSearchRun(context.Background(), "keyruo.com API 中转", "https://www.bing.com/search?q=keyruo.com", terms,
+			[]webRoute{webRouteSystem, webRouteDirect},
+			func(route webRoute) (*webResponse, []map[string]string, error) {
+				return okResp, polluted, nil
+			}, time.Now())
+		if err == nil || !strings.Contains(err.Error(), "缓存污染") {
+			t.Fatalf("err = %v，应报缓存污染", err)
+		}
+	})
+
+	t.Run("代理请求失败则换直连", func(t *testing.T) {
+		var tried []webRoute
+		got, _, err := webSearchRun(context.Background(), "keyruo.com API 中转", "https://www.bing.com/search?q=keyruo.com", terms,
+			[]webRoute{webRouteSystem, webRouteDirect},
+			func(route webRoute) (*webResponse, []map[string]string, error) {
+				tried = append(tried, route)
+				if route == webRouteSystem {
+					return nil, nil, errResp
+				}
+				return okResp, relevant, nil
+			}, time.Now())
+		if err != nil || len(tried) != 2 {
+			t.Fatalf("err = %v tried = %v", err, tried)
+		}
+		if results, _ := got["results"].([]map[string]string); len(results) != 1 {
+			t.Fatalf("results = %+v", got["results"])
+		}
+	})
+
+	t.Run("全部路线失败返回首个错误", func(t *testing.T) {
+		_, _, err := webSearchRun(context.Background(), "keyruo.com API 中转", "https://www.bing.com/search?q=keyruo.com", terms,
+			[]webRoute{webRouteSystem, webRouteDirect},
+			func(route webRoute) (*webResponse, []map[string]string, error) {
+				return nil, nil, errResp
+			}, time.Now())
+		if !errors.Is(err, errResp) {
+			t.Fatalf("err = %v，应返回首个错误", err)
+		}
+	})
+
+	t.Run("空结果不算污染", func(t *testing.T) {
+		calls := 0
+		got, _, err := webSearchRun(context.Background(), "keyruo.com API 中转", "https://www.bing.com/search?q=keyruo.com", terms,
+			[]webRoute{webRouteSystem, webRouteDirect},
+			func(route webRoute) (*webResponse, []map[string]string, error) {
+				calls++
+				return okResp, nil, nil
+			}, time.Now())
+		if err != nil || calls != 1 {
+			t.Fatalf("err = %v calls = %d", err, calls)
+		}
+		if results, _ := got["results"].([]map[string]string); len(results) != 0 {
+			t.Fatalf("results = %+v", got["results"])
+		}
+	})
+
+	t.Run("ctx 已取消直接返回取消", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, _, err := webSearchRun(ctx, "keyruo.com", "https://www.bing.com/search?q=keyruo.com", terms,
+			[]webRoute{webRouteSystem, webRouteDirect},
+			func(route webRoute) (*webResponse, []map[string]string, error) {
+				t.Fatal("ctx 已取消时不应再发起尝试")
+				return nil, nil, nil
+			}, time.Now())
+		if err == nil || !strings.Contains(err.Error(), "取消") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+// TestWebSearchRoutesPreferRememberedRoute：记住直连成功后改直连优先，否则默认系统代理优先；
+// 未配置代理时两条路线等价，只走一条。
+func TestWebSearchRoutesPreferRememberedRoute(t *testing.T) {
+	webSearchRememberRoute(webRouteDirect)
+	defer webSearchRememberRoute(webRouteSystem)
+	routes := webSearchRoutes()
+	if aitransport.SystemProxy() == nil {
+		if len(routes) != 1 || routes[0] != webRouteSystem {
+			t.Fatalf("未配置代理时应只走一条路线：%v", routes)
+		}
+		return
+	}
+	if len(routes) != 2 || routes[0] != webRouteDirect || routes[1] != webRouteSystem {
+		t.Fatalf("记住直连成功后应直连优先：%v", routes)
+	}
+	webSearchRememberRoute(webRouteSystem)
+	routes = webSearchRoutes()
+	if len(routes) != 2 || routes[0] != webRouteSystem || routes[1] != webRouteDirect {
+		t.Fatalf("默认应系统代理优先：%v", routes)
 	}
 }
