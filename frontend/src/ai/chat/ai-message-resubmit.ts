@@ -13,13 +13,13 @@ type Replay = {
 };
 
 export type AIMessageResubmitDeps = {
+    repaintHost?: (host: HTMLElement, id: string) => void;
     editor: Omit<AIInlineEditDeps, 'composer' | 'startSessionTurn' | 'isSessionBusy' | 'flashTurnStartFailure'>;
     attachments: Omit<AIInlineEditDeps['composer'], 'fromImages' | 'fromVideos' | 'autoGrow'>;
     busy: (id: string, opts?: {includeCompactStarting: boolean}) => boolean;
     start: (session: Session, text: string, opts: Replay | Parameters<AIInlineEditDeps['startSessionTurn']>[2]) => ReturnType<AIInlineEditDeps['startSessionTurn']>;
-    submit: (text: string, index: number, extra: {app?: unknown; attachments: unknown[]}) => void;
+    submit: (text: string, index: number, extra: {app?: unknown; sessionHost?:Session; attachments: unknown[]}) => void;
     failure: (result: unknown, opts?: {context: string}) => void;
-    diagnose: (result: unknown) => void;
 };
 
 // 重新生成和内联编辑走同一起轮端口，但内联编辑才会记录编辑诊断；主区重试保留原 submit 路径。
@@ -49,33 +49,56 @@ export function createAIMessageResubmit(deps: AIMessageResubmitDeps) {
         const texts = normalizeMessageAttachments(userMessage.attachments);
         // 截断必须发生在拿到回合租约、按 stat 重读之后（startSessionTurn 的 truncateAt）；
         // 这里不能先 slice + persist，否则会用旧前缀截掉另一窗口已提交的消息。
-        if (sessionOverride) {
-            startSessionTurn(session, userText, {
-                truncateAt: userIndex,
-                app,
-                attachments: {
-                    images: media.filter((item: any) => item.kind === 'image'),
-                    videos: media.filter((item: any) => item.kind === 'video'),
-                    texts,
-                },
-            }).then((result: any) => {
-                if (result && !result.ok) flashTurnStartFailure(result);
-            // 忽略原因：支线重试不接管输入框，起轮端口负责错误收尾，不能在当前主会话重复弹错。
-            }).catch(() => {});
-            return;
-        }
-        submitText(userText, userIndex, {app, attachments: media.concat(texts)});
+        submitText(userText, userIndex, {app, sessionHost:sessionOverride || undefined, attachments: media.concat(texts)});
     }
 
-    const inlineEditMod = createAIInlineEditController({
-        ...deps.editor,
+    const makeEditor = (editor:typeof deps.editor, local?: Parameters<typeof createAIInlineEditController>[1]) => createAIInlineEditController({
+        ...editor,
         isSessionBusy: id => isSessionBusy(id),
         startSessionTurn,
-        flashTurnStartFailure: (result, opts) => { deps.diagnose(result); flashTurnStartFailure(result, opts); },
+        flashTurnStartFailure,
         composer: {
             ...deps.attachments, autoGrow: autoGrowInline,
             fromImages: attachmentsFromImages, fromVideos: attachmentsFromVideos,
         },
-    });
-    return {regenerateLast, ...inlineEditMod};
+    }, local);
+    const panel = makeEditor(deps.editor);
+    // 宿主独立持有编辑态，共用定位、附件恢复、确认及起轮逻辑。
+    const editors = new WeakMap<HTMLElement, ReturnType<typeof makeEditor>>();
+    function editorOf(host:HTMLElement,id:string) {
+        let editor = editors.get(host);
+        if (!editor) {
+            editor = makeEditor({...deps.editor, msgHost:()=>host,
+                currentSession:()=>deps.editor.sessionById(id),
+                sessionById:key=>host.isConnected ? deps.editor.sessionById(key) : null,
+                ui:{...deps.editor.ui,renderMessages:()=>deps.repaintHost?.(host,id)},
+            }, {editing:null});
+            editors.set(host, editor);
+        }
+        return editor;
+    }
+    function routeInlineEdit(...args: Parameters<typeof panel.beginInlineEdit>) {
+        const [wrap,session]=args;
+        const host=wrap?.closest?.<HTMLElement>('.sidechat-body');
+        if (!host) return panel.beginInlineEdit(...args);
+        editorOf(host,session.id).beginInlineEdit(...args);
+    }
+    function suspendEdit(host:HTMLElement) {
+        const editor=editors.get(host);
+        const state=editor?.stateOf();
+        editors.delete(host);
+        return state && !state.busy ? editor?.snapshotInlineEdit(state) : null;
+    }
+    function resumeEdit(host:HTMLElement,id:string,snap:any) {
+        if (snap?.sessionId===id) editorOf(host,id).restoreInlineEdit(snap);
+    }
+    function preserveEdit(host:HTMLElement, draw:()=>boolean) {
+        const editor = editors.get(host);
+        const state = editor?.stateOf();
+        const snap = state && editor?.snapshotInlineEdit(state);
+        const ok = draw();
+        if (ok && snap && !host.contains(state.wrap)) editor?.restoreInlineEdit(snap);
+        return ok;
+    }
+    return {regenerateLast, ...panel, beginInlineEdit:routeInlineEdit, preserveEdit,suspendEdit,resumeEdit};
 }

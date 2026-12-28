@@ -5,6 +5,10 @@
 // 断流重试要整轮重新生成（可能几分钟、上万 token），不跟着放开到 10 次。
 export const AI_STREAM_RETRY_LIMIT = 2;
 
+// 断流自动重试胶囊（.ai-note）的 kind：连接恢复出数据 / 本轮结束 / 再次报错时按它摘掉，
+// 它只是瞬时反馈，不该留在消息流里。
+export const STREAM_RECOVERY_NOTE_KIND = 'stream-recovery';
+
 // aiStreamRetryBudget：由设置的 retryMax 推出断流重试预算；retryMax=0 视为关闭。
 export function aiStreamRetryBudget(retryMax: unknown): number {
     const value = Number(retryMax);

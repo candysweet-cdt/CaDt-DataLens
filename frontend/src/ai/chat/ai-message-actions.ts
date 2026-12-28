@@ -179,7 +179,11 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
             time.textContent = aiFormatDateTime(timeAt);
             actions.appendChild(time);
         };
-        if (message.role === 'user') {
+        if (message.sideInherited) {
+            add('copy','复制');
+            add('more','更多操作');
+            addTime();
+        } else if (message.role === 'user') {
             add('copy', '复制');
             // 原地编辑：任意一条「用户亲手键入」的消息都能改（注入类消息截断重发会砍掉
             // 注入语义，按黑名单排除）；生成中 / 归档会话不给入口。
@@ -232,12 +236,12 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         };
         const sessionBusy = !!(session && deps.streamOf(session.id));
         const archived = !!(session && session.archivedAt);
-        const canRewind = !sessionBusy && !archived && !deps.isSessionBusy(session.id)
+        const canRewind = !message.sideInherited && !sessionBusy && !archived && !deps.isSessionBusy(session.id)
             && index < session.messages.length - 1;
         const items: Array<{act: string; label: string; icon: string; disabled?: boolean}> = [
             {act: 'rewind', label: '回退到此轮（丢弃之后的消息）', icon: 'rewind', disabled: !canRewind},
         ];
-        if (!isChatSession(session) && !session?.sideOf) {
+        if (!isChatSession(session) && (!session?.sideOf || session.sideChatMode === 'work')) {
             items.push({act:'sidechat',label:passage ? '用选中文字新建侧聊' : '引用这条消息新建侧聊',icon:'sidechat'});
         }
         if (session && session.sideOf) {
@@ -372,12 +376,13 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
 // ===== 动作执行 =====
     // 主按钮与「更多」菜单行共用的动作分发（copy/edit/regenerate/retry/rewind/branch/sidechat/bringback/deliver）。
     // 用量与「更多」在 handleClick 里提前 return，不进这里。
-    // sessionOverride：标签页路径传非空（edit 跳过、regenerate/retry 落到该会话），面板路径传 null。
+    // sessionOverride：标签页路径传非空（regenerate/retry 落到该会话），面板路径传 null。
     function dispatchAction(action: string, sessionOverride: SessionLike | null, session: SessionLike, index: number, message: MessageLike, button: unknown, passage = ''): void {
+        if (message.sideInherited && ['edit','rewind','retry','regenerate'].includes(action)) return;
         if (action === 'copy') deps.actions.copy(message);
-        // 编辑：面板里就地编辑这条消息；标签页路径由 sideChatClick 返回预填文本，这里跳过
+        // 编辑：由消息宿主就地编辑，保留输入框草稿
         else if (action === 'edit') {
-            if (!sessionOverride) deps.actions.edit(button && (button as any).closest ? (button as any).closest('.ai-msg') : null, session, index);
+            deps.actions.edit(button && (button as any).closest ? (button as any).closest('.ai-msg') : null, session, index);
         } else if (action === 'regenerate') deps.actions.regenerate(sessionOverride);
         else if (action === 'retry') deps.actions.retry(sessionOverride);
         else if (action === 'rewind') deps.actions.rewind(session, index);

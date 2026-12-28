@@ -80,10 +80,21 @@ export function createAIMessageNotes(deps: AIMessageNotesDeps) {
         if (note) note.remove();
     }
 
-    // ttlMs > 0 时提示会自动消失：分类器判定这类过程胶囊只是瞬时反馈，不该永久占在消息流里。
-    function showNote(text: any, isError?: any, ttlMs?: any) {
+    // 过程胶囊（带 kind）：同一 kind 只留最新一条（重试 1/2 → 2/2 不叠两行），
+    // 由 clearNoteKind 在权威事件（恢复出数据 / 本轮结束 / 再次报错）到达时摘掉。
+    function clearNoteKind(kind: string) {
         const messages = deps.messages();
         if (!messages) return;
+        messages.querySelectorAll('.ai-note').forEach((item: any) => {
+            if (item && item.dataset && item.dataset.aiNoteKind === kind) item.remove();
+        });
+    }
+
+    // ttlMs > 0 时提示会自动消失：分类器判定这类过程胶囊只是瞬时反馈，不该永久占在消息流里。
+    function showNote(text: any, isError?: any, ttlMs?: any, kind?: string) {
+        const messages = deps.messages();
+        if (!messages) return;
+        if (kind) clearNoteKind(kind);
         // 用户已上滚阅读时不强制拉底（判定胶囊/系统提示出现不该劫持滚动位置）：贴底态才跟随。
         // 判贴底只看 stickBottom——它已按用户手势维护，布局变化（任务清单/审批卡出现）不算上翻
         const stick = stickBottomOn();
@@ -93,6 +104,7 @@ export function createAIMessageNotes(deps: AIMessageNotesDeps) {
         note.className = 'ai-note' + (isError ? ' error' : '');
         note.textContent = text;
         note.dataset.aiNote = String(nextNoteSeq());
+        if (kind) note.dataset.aiNoteKind = String(kind);
         // 流式状态条（看板娘条）钉在消息区最底：提示插到它之前，别让胶囊掉到看板娘下面
         const bar = messages.querySelector('.ai-streaming-bar');
         if (bar) messages.insertBefore(note, bar);
@@ -109,5 +121,5 @@ export function createAIMessageNotes(deps: AIMessageNotesDeps) {
         if (stick) scrollToBottom(true);
     }
 
-    return {showRetryNote, showQueueNote, clearRetryNote, clearQueueNote, showNote};
+    return {showRetryNote, showQueueNote, clearRetryNote, clearQueueNote, showNote, clearNoteKind};
 }

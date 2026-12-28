@@ -46,6 +46,7 @@ function setup(over: any = {}) {
         persistSessions: () => note('persist'),
         ui: {
             showNote: (text, isError) => note('showNote', text, isError),
+            clearNoteKind: (kind) => note('clearNoteKind', kind),
             noteForSession: (id, text, isError) => note('noteForSession', id, text, isError),
             updateAssistant: (wrap, assistant, streaming, opts) => note('updateAssistant', wrap, streaming, opts),
             renderMessages: (keepScroll) => note('render', keepScroll),
@@ -108,10 +109,10 @@ test('ai-chunk：清提示条 → 记首 token → 累加正文 → 排一次渲
     const {handlers, calls, names} = setup();
     const current = makeStream();
     handlers['ai-chunk'](current, {delta: '你好'}, true);
-    assert.deepEqual(names(), ['clearRetry', 'clearQueue', 'scheduleRender']);
+    assert.deepEqual(names(), ['clearRetry', 'clearQueue', 'clearNoteKind', 'scheduleRender']);
     assert.equal(current.assistant.content, '你好');
     assert.ok(current.firstTokenAt > 0, '首 token 时刻必须落下（首 token 耗时统计靠它）');
-    assert.ok(calls[2][1] > 0, '排渲染时首 token 必须已经记下（顺序：markFirstToken 在 scheduleRender 之前）');
+    assert.ok(calls[3][1] > 0, '排渲染时首 token 必须已经记下（顺序：markFirstToken 在 scheduleRender 之前）');
 });
 
 test('ai-chunk / ai-think：没有 delta 时什么都不做', () => {
@@ -135,7 +136,7 @@ test('ai-think：reasoning 累加，thinkStartedAt 只记第一次，循环守�
     assert.equal(current.assistant.reasoning, '想再想');
     assert.deepEqual(names(), [
         'clearRetry', 'clearQueue', 'handleThinkLoopGuard', 'scheduleRender',
-        'clearRetry', 'clearQueue', 'handleThinkLoopGuard', 'scheduleRender',
+        'clearRetry', 'clearQueue', 'clearNoteKind', 'handleThinkLoopGuard', 'scheduleRender',
     ]);
 });
 
@@ -143,9 +144,9 @@ test('ai-toolcall：按下标建槽并拼接增量，name 到齐才排渲染', (
     const {handlers, names} = setup();
     const current = makeStream();
     handlers['ai-toolcall'](current, {index: 0, callId: 'c0', argsDelta: '{"pa'}, true);
-    assert.deepEqual(names(), [], 'name 还没到：只累积参数，不排渲染');
+    assert.deepEqual(names(), ['clearNoteKind'], 'name 还没到：只摘重试胶囊，不排渲染');
     handlers['ai-toolcall'](current, {index: 0, name: 'read_file', argsDelta: 'th":"a"}'}, true);
-    assert.deepEqual(names(), ['scheduleRender']);
+    assert.deepEqual(names(), ['clearNoteKind', 'clearNoteKind', 'scheduleRender']);
     const call = current.toolCalls.get(0);
     assert.deepEqual(call, {id: 'c0', name: 'read_file', arguments: '{"path":"a"}'});
     // index 缺省按 0；同名再来的增量继续拼在同一个槽上
@@ -159,8 +160,8 @@ test('ai-done（stopped）：清提示条 → 收循环确认卡 → 清渲染�
     const startedAt = Date.now() - 30;
     const current = makeStream({roundStartedAt: startedAt, firstTokenAt: startedAt + 5, renderTimer: 1});
     handlers['ai-done'](current, {finishReason: 'stopped', statusCode: 200}, true);
-    assert.deepEqual(names(), ['clearRetry', 'clearQueue', 'cancelLoopGuard', 'finish']);
-    assert.deepEqual(calls[2].slice(1), ['round-ended']);
+    assert.deepEqual(names(), ['clearRetry', 'clearQueue', 'clearNoteKind', 'cancelLoopGuard', 'finish']);
+    assert.deepEqual(calls[3].slice(1), ['round-ended']);
     assert.equal(current.renderTimer, 0, '挂起的流式渲染定时器必须清掉');
     assert.equal(current.roundStartedAt, 0, '计时收尾后轮次起点要清零（否则下一轮会重复累计）');
     assert.ok(current.assistant.modelMs >= 0 && current.assistant.firstTokenMs >= 0);
@@ -294,7 +295,8 @@ test('ai-error：retryTruncated 命中就不走错误收尾，否则 finishError
     const retried = setup({retry: true});
     const s1 = makeStream();
     retried.handlers['ai-error'](s1, {message: 'boom'}, true);
-    assert.deepEqual(retried.names(), ['clearRetry', 'clearQueue', 'retryTruncated']);
+    assert.deepEqual(retried.names(), ['clearRetry', 'clearQueue', 'clearNoteKind', 'retryTruncated']);
+    assert.deepEqual(retried.calls[2][1], 'stream-recovery', '重试胶囊按 kind 摘除');
     assert.ok(!retried.names().includes('finishError'));
 
     const failed = setup({retry: false});

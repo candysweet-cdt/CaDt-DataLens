@@ -292,6 +292,7 @@ export type SessionTranscriptMessage = {
     ts: number;
     _mid?: string;
     _recovered?: boolean;
+    sideInherited?: boolean;
     kind?: 'model-switch' | 'slim-note' | 'changes-summary' | 'turn-review-summary' | 'sidechat-context';
     // 用户消息；旧记录在读回时补齐普通字段，其它角色不带这些元数据。
     turnStartedAt?: number;
@@ -355,6 +356,7 @@ export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null 
         ts: Number(raw.ts) || Date.now(),
     };
     if (raw._mid) message._mid = aiTextOf(raw._mid);
+    if (raw.sideInherited === true) message.sideInherited = true;
     if (raw.kind === 'sidechat-context' && role !== 'tool') message.kind = 'sidechat-context';
     if (role === 'user') {
         message.turnStartedAt = Number(raw.turnStartedAt) || 0;

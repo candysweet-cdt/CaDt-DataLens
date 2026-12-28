@@ -19,6 +19,7 @@ import {
 } from './ai-source-session-link.ts';
 
 type ChatMessage = {
+    sideInherited?: boolean;
     role?: string;
     kind?: string;
     status?: string;
@@ -197,7 +198,7 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
     function renderMessage(message: ChatMessage, index: number, session: ChatSession, parent: HTMLElement | null, options: RenderOptions | undefined): HTMLElement {
         const wrap = document.createElement('div');
         wrap.className = 'ai-msg ' + message.role;
-        if (message.kind === 'sidechat-context') wrap.classList.add('sidechat-source-message');
+        if (message.sideInherited || message.kind === 'sidechat-context') wrap.classList.add('sidechat-source-message');
         // 渲染后按实际高度补折叠的候选（见 renderMessage 末尾）
         let pendingFold: {bubble: HTMLElement; text: HTMLElement; foldKey: string} | null = null;
         // silent 机械提醒（给模型的注入块）：保留 DOM 与索引（buildApiMessages / 定位都用），

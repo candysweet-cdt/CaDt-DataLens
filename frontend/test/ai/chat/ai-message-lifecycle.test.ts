@@ -161,6 +161,23 @@ test('普通提示只保留最近六条、流式条始终居底，上翻时不�
     } finally { restore(); }
 });
 
+test('带 kind 的过程胶囊只留最新一条，并按 kind 清除（其它提示不动）', () => {
+    const restore = replaceGlobal('document', {createElement: node});
+    try {
+        const messages = node();
+        const view = createAIMessageNotes({
+            current: () => ({id: 'A'}), messages: () => messages, stickBottomOn: () => false,
+            scrollToBottom: () => {},
+        });
+        view.showNote('系统提示');
+        view.showNote('流式连接被中断，正在自动重试（1/2）…', false, undefined, 'stream-recovery');
+        view.showNote('流式连接被中断，正在自动重试（2/2）…', false, undefined, 'stream-recovery');
+        assert.deepEqual(messages.children.map((n: any) => n.textContent), ['系统提示', '流式连接被中断，正在自动重试（2/2）…']);
+        view.clearNoteKind('stream-recovery');
+        assert.deepEqual(messages.children.map((n: any) => n.textContent), ['系统提示']);
+    } finally { restore(); }
+});
+
 test('带 ttl 的判定胶囊到点自动移除，未带 ttl 的系统提示保留', async () => {
     const restore = replaceGlobal('document', {createElement: node});
     try {
@@ -242,7 +259,6 @@ function replaySetup() {
         submit: (...args: unknown[]) => calls.push(['submit', ...args]),
         start: async (...args: unknown[]) => { calls.push(['start', ...args]); return {ok: false, reason: 'busy'}; },
         failure: (result: unknown) => calls.push(['failure', result]),
-        diagnose: () => calls.push(['diagnose']),
     } as any);
     return {view, calls, session, state, message};
 }
@@ -260,7 +276,7 @@ test('重新生成保留原消息/应用/媒体与文本附件，去掉环境前
     assert.equal(view.canInlineEdit({role: 'user'} as any, {archivedAt: 1} as any), false);
 });
 
-test('支线重试使用支线起轮端口；失败不截断历史，也不冒用内联编辑诊断', async () => {
+test('支线重试复用提交端口，显式指定目标，保留原附件和截断下标', async () => {
     const {view, calls, session, state} = replaySetup();
     const side = {...session, id: 'B'};
     const before = JSON.stringify(side);
@@ -270,12 +286,11 @@ test('支线重试使用支线起轮端口；失败不截断历史，也不冒�
     state.busy = false;
     view.regenerateLast(side);
     await Promise.resolve();
-    assert.deepEqual(calls.map(c => c[0]), ['busy', 'busy', 'start', 'failure']);
-    assert.equal(calls[2][1], side);
-    assert.equal(calls[2][2], 'hello');
+    assert.deepEqual(calls.map(c => c[0]), ['busy', 'busy', 'submit']);
+    assert.deepEqual(calls[2].slice(1,3),['hello',0]);
     const opts = calls[2][3];
-    assert.equal(opts.truncateAt, 0);
-    assert.deepEqual(Object.values(opts.attachments).map((a: any) => a[0].kind), ['image','video','file']);
+    assert.equal(opts.sessionHost, side);
+    assert.deepEqual(opts.attachments.map((a: any) => a.kind), ['image','video','file']);
     assert.equal(JSON.stringify(side), before);
 });
 

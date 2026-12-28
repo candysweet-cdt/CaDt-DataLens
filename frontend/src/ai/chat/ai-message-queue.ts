@@ -793,9 +793,12 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     }
 
     const queueViews = new Set<()=>void>();
-    function mountSessionQueue(queue:HTMLElement,sessionOf:()=>any,edit:(item:QueueItem)=>void) {
+    const draftChecks = new Set<(id:string)=>boolean>();
+    function mountSessionQueue(queue:HTMLElement,sessionOf:()=>any,edit:(item:QueueItem)=>void,hasDraft?:()=>boolean) {
         const currentQueueItems = () => model.forSession(sessionOf()?.id || '');
         let mounted=true, previous='';
+        const check=(id:string)=>sessionOf()?.id===id && !!hasDraft?.();
+        draftChecks.add(check);
         const refresh = () => {
             if (!mounted || sorter.isDragging()) return;
             const session=sessionOf();
@@ -811,7 +814,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         };
         const sorter=queueSorter({queue},sessionOf,currentQueueItems,renderMessageQueue,refresh);
         queueViews.add(refresh);
-        return {refresh,dispose:()=>{mounted=false;queueViews.delete(refresh);sorter.destroy();}};
+        return {refresh,dispose:()=>{mounted=false;draftChecks.delete(check);queueViews.delete(refresh);sorter.destroy();}};
     }
 
     // opts.plain：跳过「/ 开头转斜杠命令」检查——斜杠技能调用（sendComposerMessage）的
@@ -828,6 +831,10 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         // 停止收尾窗口（流还登记着但已 stopped/finished）：本轮收尾的 shouldFlush 只认
         // interjectPending，不登记的话这条排队消息会滞留到下次切换会话才有机会发出。
         const session = currentSession();
+        return enqueuePayload(session,payload);
+    }
+
+    function enqueuePayload(session:any,payload:any) {
         releasePauseForSubmit(session && session.id);
         if (session && !liveSteerableStream(session.id)) interjectPending.add(session.id);
         const item = model.enqueue(payload);
@@ -980,14 +987,10 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         const live:any = streams.get(id);
         if ((!live && !compactOf(id)) || (live && live.sessionId !== id)) return {ok:false};
         const payload = {sessionId:id,text,attachments};
+        if (intent !== 'steer' && intent !== 'preempt') return {ok:enqueuePayload(session,payload)};
         releasePauseForSubmit(id);
         if (intent === 'steer') steerPayload(session,payload);
-        else if (intent === 'preempt') preemptPayload(session,payload);
-        else {
-            if (!liveSteerableStream(id)) interjectPending.add(id);
-            model.enqueue(payload);
-            renderMessageQueue();
-        }
+        else preemptPayload(session,payload);
         return {ok:true};
     }
 
@@ -1053,6 +1056,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         const item = model.forSession(sessionId)[0];
         if (!item) return null;
         const viewing = typeof currentSession === 'function' ? currentSession() : null;
+        if (!opts?.ignoreDraft && [...draftChecks].some(check=>check(sessionId))) return null;
         if (!(opts && opts.ignoreDraft) && viewing && viewing.id === sessionId &&
             ((el.input && el.input.value.trim()) || getAttachments().length)) return null;
         model.remove(item);

@@ -53,8 +53,8 @@ test('入口：任意一条用户消息都能原地编辑（不再只认最后�
     assert.match(actions, /if \(!sessionBusy && deps\.canInlineEdit\(message, sessionNow\)\) add\('edit', '编辑'\);/);
     assert.doesNotMatch(actions, /index === lastUser && !sessionBusy\) add\('edit'/, '不允许退回「仅最后一条」');
     // 规则本身在模块里（行为测试覆盖），这里只钉「面板确实调模块的判定」
-    assert.match(panel, /const \{regenerateLast, canInlineEdit, beginInlineEdit, snapshotInlineEdit, restoreInlineEdit\} = createAIMessageResubmit\(\{/);
-    assert.match(resubmit, /const inlineEditMod = createAIInlineEditController\(\{/);
+    assert.match(panel, /const \{regenerateLast, canInlineEdit, beginInlineEdit, snapshotInlineEdit, restoreInlineEdit, preserveEdit,suspendEdit,resumeEdit\} = createAIMessageResubmit\(\{/);
+    assert.match(resubmit, /const makeEditor = .*createAIInlineEditController\(\{/);
     const can = sliceFunction(controller, 'function canInlineEdit(');
     assert.match(can, /message\.systemNote \|\| message\.notice \|\| message\.steer \|\| message\.silent/);
     assert.match(can, /return !message\.app;/);
@@ -82,7 +82,7 @@ test('退出：整面重画与切会话都会释放编辑态', () => {
 });
 
 test('宿主只转发，实现不许回填主文件', () => {
-    assert.match(resubmit, /return \{regenerateLast, \.\.\.inlineEditMod\};/);
+    assert.match(resubmit, /return \{regenerateLast, \.\.\.panel, beginInlineEdit:routeInlineEdit, preserveEdit,suspendEdit,resumeEdit\};/);
     assert.doesNotMatch(panel + resubmit, /function (?:beginInlineEdit|canInlineEdit|doSaveInlineEdit|renderInlineEditor|renderInlineAttachments)\(/);
     assert.doesNotMatch(panel, /async function doSaveInlineEdit/, '保存流程不许回填');
     assert.doesNotMatch(panel, /function renderInlineEditor/, '编辑器渲染不许回填');

@@ -363,12 +363,12 @@ test('handleClick：消息动作按 data-ai-act 分发', () => {
     assert.ok(session);
 });
 
-test('handleClick：编辑只在面板路径生效（sessionOverride 为标签页路径时跳过）', () => {
+test('handleClick：面板和标签页调用同一原地编辑入口', () => {
     const {api, calls, session} = makeEnv();
     const msgWrap = {dataset: {aiIdx: '1'}};
     const button = clickEl({aiAct: 'edit'}, {msgWrap});
     api.handleClick(makeEvent(button), session);
-    assert.deepEqual(calls, [], '标签页路径由 sideChatClick 返回预填文本，这里不就地编辑');
+    assert.deepEqual(calls, ['edit']);
 
     const panel = makeEnv();
     panel.api.handleClick(makeEvent(clickEl({aiAct: 'edit'}, {msgWrap})));
