@@ -658,8 +658,11 @@ func synthesizeMetaFromHeader(logPath, id string) []byte {
 	defer f.Close()
 	limit := 64 * 1024
 	if strings.HasPrefix(id, "side-v1-") {
-		// 选文最多 12000 UTF-16 单元，JSON 控制字符转义后可能超过 64 KiB。
-		limit *= 2
+		// 工作侧聊的文本快照含工具结果。仅在 meta 失效时按文件大小有界读取。
+		limit = 2 << 20
+		if info, err := f.Stat(); err == nil && info.Size() < int64(limit) {
+			limit = int(info.Size())
+		}
 	}
 	buf := make([]byte, limit)
 	n, _ := f.Read(buf)

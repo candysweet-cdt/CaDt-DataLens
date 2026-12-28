@@ -1,0 +1,259 @@
+/* AI 面板右侧摘要面板（方案 docs/unfinished-plans/ai-summary-panel.md）。
+   纯文字手风琴分区，不出现胶囊外框；「变更」固定在底部，列表在底栏文档流内向上展开。
+   并排态层级用 --ai-z-summary；抽屉态层级由 core/ui/overlay-stack.ts 内联分配，dispose 后自动还原。 */
+
+#ai-summary-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: var(--ai-summary-w, 300px);
+    display: none;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--chat-bg);
+    border-left: 1px solid var(--border);
+    z-index: var(--ai-z-summary);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: var(--fs-12);
+}
+
+#ai-panel.ai-summary-open > #ai-summary-panel { display: flex; }
+
+/* 并排态（非抽屉、非群聊）才给聊天列让位；抽屉态保留聊天区原宽。 */
+#ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > .ai-head,
+#ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-agent-view,
+#ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-group-host,
+#ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-messages {
+    margin-right: var(--ai-summary-w, 300px);
+}
+#ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-messages { min-width: 0; }
+/* 聊天模式居中列：#ai-messages 的 padding 百分比相对面板宽 W 求值，扣掉 S 后与右移 S 的输入框等宽对齐。 */
+#ai-panel.ai-summary-open.ai-dock:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-messages.ai-chat-mode,
+#ai-panel.ai-summary-open.ai-fullscreen:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-messages.ai-chat-mode {
+    padding-left: max(11px, calc((100% - var(--ai-summary-w, 300px) - var(--ai-fullscreen-width, 100%)) / 2));
+    padding-right: max(11px, calc((100% - var(--ai-summary-w, 300px) - var(--ai-fullscreen-width, 100%)) / 2));
+}
+#ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > .ai-bottom-stack {
+    right: var(--ai-summary-w, 300px);
+}
+#ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > .ai-scroll-btn {
+    left: calc((100% - var(--ai-summary-w, 300px)) / 2);
+}
+
+/* 摘要实际可见时标题栏胶囊隐藏（DOM 保留原位，业务刷新器照常更新其数据）。 */
+#ai-panel.ai-summary-open #ai-head-chips { display: none; }
+
+/* 窄宽（抽屉）态：Codex 同款悬浮圆角卡片——挂在标题栏下方、右缘内缩，
+   带细描边与浮层阴影，高度随内容收拢、内部滚动，聊天区不铺暗色遮罩。 */
+#ai-panel.ai-summary-drawer > #ai-summary-panel {
+    top: calc(var(--ai-head-h, 44px) + var(--sp-2));
+    bottom: auto;
+    right: var(--sp-4);
+    height: auto;
+    min-width: 0;
+    max-height: calc(100% - var(--ai-head-h, 44px) - var(--sp-6));
+    border: 1px solid var(--line, var(--border));
+    border-radius: var(--r-lg);
+    box-shadow: var(--elev-2);
+    overflow: hidden;
+}
+#ai-panel.ai-summary-drawer .ai-summary-body { flex: 0 1 auto; }
+
+#ai-summary-btn[aria-expanded="true"],
+#ai-summary-btn.active {
+    background: var(--accent-weak);
+    color: var(--accent);
+}
+
+#ai-panel.ai-group-mode #ai-summary-btn,
+#ai-panel.ai-group-mode > #ai-summary-panel { display: none; }
+body.ai-float-window.ai-float-collapsed #ai-summary-btn,
+body.ai-float-window.ai-float-collapsed #ai-summary-panel { display: none; }
+
+.ai-summary-resizer {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 5px;
+    cursor: col-resize;
+    z-index: var(--ai-z-rail-hover);
+    display: none;
+}
+#ai-panel.ai-summary-open:not(.ai-summary-drawer) .ai-summary-resizer { display: block; }
+
+.ai-summary-head {
+    flex: none;
+    min-height: var(--ai-head-h, 44px);
+    height: var(--ai-head-h, 44px);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 var(--sp-4);
+}
+.ai-summary-title { font-weight: 600; font-size: var(--fs-14); color: var(--text); }
+.ai-summary-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+}
+
+/* Codex 式分组：小号灰色文字标签 + 组间留白，组间、标签下、底栏上均不画分割线。 */
+.ai-sum-sec { border: 0; margin-top: var(--sp-7); }
+.ai-sum-sec:first-child { margin-top: 0; }
+.ai-sum-sec.hidden { display: none; }
+.ai-sum-sec-head {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-1) var(--sp-4);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+    text-align: left;
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--fs-12);
+    cursor: pointer;
+}
+.ai-sum-sec-head:hover { background: transparent; color: var(--text); }
+.ai-sum-sec-head:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: -1px; border-radius: var(--r-xs); }
+.ai-sum-sec-name { flex: none; font-weight: 500; color: inherit; }
+.ai-sum-sec-meta {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: right;
+    color: var(--muted);
+    font-size: var(--fs-11);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+}
+.ai-sum-sec-chev { flex: none; display: inline-flex; color: var(--muted); opacity: .7; }
+.ai-sum-sec-chev svg { width: 12px; height: 12px; display: block; }
+.ai-sum-sec-body { padding: var(--sp-2) var(--sp-3) 0; }
+.ai-sum-sec-body.hidden { display: none; }
+
+/* 自定义分区（桌面控制、隔离区）的纯文字正文与纯文字动作 */
+.ai-sum-kv {
+    padding: var(--sp-1) var(--sp-2);
+    color: var(--muted);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.ai-sum-actions { display: flex; flex-wrap: wrap; gap: var(--sp-4); padding: var(--sp-1) var(--sp-2); }
+.ai-sum-action-btn {
+    padding: var(--sp-1) 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    cursor: pointer;
+}
+.ai-sum-action-btn:hover { color: var(--accent); background: transparent; }
+
+/* 复用列表里的徽标/档位小标签在摘要内全部压平为纯文字（保留语义文字色，去掉底色/圆角/边框/胶囊内边距）。 */
+#ai-summary-panel .ai-chip { display: none; }
+#ai-summary-panel .ai-agent-badge,
+#ai-summary-panel .ai-queue-pop-badge,
+#ai-summary-panel .ai-timer-badge,
+#ai-summary-panel .ai-sched-badge,
+#ai-summary-panel .ai-mailbox-kind {
+    background: transparent;
+    background-color: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0;
+    margin-right: var(--sp-2);
+    font-size: var(--fs-11);
+    line-height: inherit;
+    height: auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#ai-summary-panel .ai-chips-pop-title:not(:has(button)) { display: none; }
+
+/* 底部「变更」dock：列表在按钮上方、同处纵向 flex 文档流，向上生长、独立滚动。 */
+.ai-summary-foot {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-top: 0;
+    background: var(--chat-bg);
+}
+.ai-sum-changes-list {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow: auto;
+    max-height: var(--ai-sum-changes-max, 300px);
+}
+.ai-sum-changes-list.hidden { display: none; }
+.ai-sum-changes-btn {
+    flex: none;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-3) var(--sp-4);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+    text-align: left;
+}
+.ai-sum-changes-btn:hover:not(:disabled) { background: var(--hover); }
+.ai-sum-changes-btn:disabled { cursor: default; color: var(--muted); opacity: 1; }
+.ai-sum-changes-btn:disabled #ai-changes-count { color: var(--muted); }
+.ai-sum-changes-ico { flex: none; display: inline-flex; color: var(--muted); }
+.ai-sum-changes-ico svg { width: 14px; height: 14px; display: block; }
+.ai-sum-changes-label { flex: none; font-weight: 500; }
+#ai-changes-count { flex: none; color: var(--text); font-variant-numeric: tabular-nums; }
+.ai-sum-changes-stat {
+    margin-left: auto;
+    display: inline-flex;
+    gap: var(--sp-2);
+    font-size: var(--fs-11);
+    font-variant-numeric: tabular-nums;
+}
+.ai-sum-changes-stat .add { color: var(--green); }
+.ai-sum-changes-stat .del { color: var(--red); }
+.ai-sum-changes-chev { flex: none; display: inline-flex; color: var(--muted); }
+.ai-sum-changes-chev svg { width: 12px; height: 12px; display: block; }
+
+#ai-summary-panel .ai-change-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+#ai-summary-panel .ai-change-row:hover { background: var(--hover); }
+#ai-summary-panel .ai-change-path {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

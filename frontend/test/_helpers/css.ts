@@ -19,7 +19,7 @@ const ORDER = [
     // 公共组件基础样式（与 main.ts 的 import 顺序一致）
     'components/buttons', 'components/inputs', 'components/select',
     'components/dialogs', 'components/overlays', 'components/feedback',
-    'app', 'ai', 'terminal', 'writing', 'windows/memo-view', 'settings', 'overlay', 'theme-light',
+    'app', 'ai', 'terminal', 'writing', 'windows/memo-view', 'settings', 'overlay', 'ai/summary', 'theme-light',
 ];
 
 /** 合并后的全局样式文本（按原 style.css 的行序）。 */

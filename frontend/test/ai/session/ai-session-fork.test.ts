@@ -96,3 +96,21 @@ test('forkSettings：不再继承 temp 字段', () => {
     assert.equal('temp' in forkSettings({...source, temp: true}), false);
     assert.equal('temp' in forkSettings({...source}), false);
 });
+
+test('forkSettings：思考覆盖只继承键仍指向继承到的账号+模型的那份', () => {
+    const matching = forkSettings({
+        ...source,
+        reasoningOverride: {profileId: 'profile-a', modelId: 'deepseek-v4', level: 'high'},
+    });
+    assert.deepEqual(matching.reasoningOverride, {profileId: 'profile-a', modelId: 'deepseek-v4', level: 'high'});
+    for (const bad of [
+        {profileId: 'other', modelId: 'deepseek-v4', level: 'high'},
+        {profileId: 'profile-a', modelId: 'other-model', level: 'high'},
+        {profileId: 'profile-a', modelId: 'deepseek-v4', level: ''},
+        {level: 'high'},
+        null,
+    ]) {
+        assert.equal('reasoningOverride' in forkSettings({...source, reasoningOverride: bad}), false,
+            '失配/畸形覆盖不随 fork 继承：' + JSON.stringify(bad));
+    }
+});

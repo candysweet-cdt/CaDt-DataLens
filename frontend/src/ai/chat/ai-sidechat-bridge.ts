@@ -2,14 +2,8 @@
 // 标签页是「另一个视图」，但会话状态、流、审批登记表都在面板闭包里，这里只做薄转发、
 // 不复制任何状态：状态查询 / 发送 / 停止 / 胶囊 / 统计 / slash 子集 / 消息点击代理 /
 // 接管区渲染 / 失联横幅动作。失联态靠宿主的 sessionSwitchListeners 通知各标签页重新判定。
-// 唯一的内存态 sideChatEditMedia（编辑重发时的媒体附件暂存）只服务本桥，随迁。
-// deps 26 键全是函数/对象直传（getter 活引用），模块内不写宿主状态（AP-4b 按
-// 修订的 deps 判据放行：形状合规 + 调用点受 test/core/ai-panel-deps-contract 对账）。
 import {workSideAllowed} from '../session/side-work.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
-import {groupAttachmentsForTurn,quoteMarkupFromAttachments} from './ai-quote.ts';
-import {splitQuotePrefix} from './ai-quote.ts';
-import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
 
 type SideChatSession = {
     id: string;
@@ -20,16 +14,7 @@ type SideChatSession = {
     images?: unknown;
     videos?: unknown;
 } & Record<string, unknown>;
-type TurnAttachment = {
-    kind: string;
-    label: string;
-    mime?: string;
-    data?: unknown;
-    width?: number;
-    height?: number;
-    bytes?: number;
-};
-type SideChatResult = {ok: boolean; reason?: string; message?: string; edit?: unknown};
+type SideChatResult = {ok: boolean; reason?: string; message?: string};
 type ChipsPopKind = 'agents' | 'terms' | 'timers' | 'schedules';
 type TimerModule = {snapshot: (ids: string[]) => unknown};
 type ChipsElements = {
@@ -46,11 +31,12 @@ type AISideChatBridgeDeps = {
     currentSession: () => SideChatSession | null;
     streamOf: (id: string) => unknown;
     compactOf: (id: string) => unknown;
-    startSessionTurn: (session: SideChatSession, text: string, options?: Record<string, unknown>) => Promise<SideChatResult>;
+    submit: (session:SideChatSession,text:string,extra:{sessionHost:SideChatSession;attachments:any[];onHostResult:(r:SideChatResult)=>void})=>Promise<boolean>;
+    onOverBudget?:(session:SideChatSession)=>void;
     stopGeneration: (live: unknown) => void;
     /** 后台作业条目（查询方法；B25 起不再交出作业表 Map）。 */
     bgJobEntries: () => Array<{session: SideChatSession}>;
-    activeSubCount: () => number;
+    activeSubCount: (id:string) => number;
     timerMod: () => TimerModule;
     ensureOpen: () => void;
     el: () => ChipsElements;
@@ -59,13 +45,10 @@ type AISideChatBridgeDeps = {
     promoteSideChat: (session: SideChatSession) => boolean;
     takeoverMod: () => TakeoverModule;
     handleMessageClick: (event: Event, session: SideChatSession) => void;
-    isSessionBusy: (id: string) => boolean;
-    lastUserIndex: (session: SideChatSession) => number;
-    attachmentsFromImages: (images: unknown) => TurnAttachment[];
-    attachmentsFromVideos: (videos: unknown) => TurnAttachment[];
+    desktopActive?:(s:SideChatSession)=>boolean;
     sessionUsageTotals: (session: SideChatSession) => UsageTotals;
     estimateCurrentTokens: (session: SideChatSession) => TokenEstimate;
-    startCompact: (options: {session: SideChatSession; flashNotify: boolean}) => boolean;
+    startCompact: (options: {session: SideChatSession; flashNotify: boolean; instruction?: string}) => boolean;
     clearCurrentSession: (session: SideChatSession) => void;
     contextSummaryText: (session: SideChatSession) => Promise<string>;
     flash: (message: string, isError?: boolean) => void;
@@ -87,7 +70,7 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         const history = session.messages || [];
         const source = (session as any).sideSource;
         let sourceCount = 0;
-        while (sourceCount < history.length && history[sourceCount]?.kind === 'sidechat-context') sourceCount++;
+        while (sourceCount < history.length && (history[sourceCount]?.sideInherited || history[sourceCount]?.kind === 'sidechat-context')) sourceCount++;
         return {
             ok: true,
             sessionId: session.id,
@@ -96,7 +79,7 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
             viewingId:viewing?.id || '',
             work: session.sideChatMode === 'work',
             blocked: !workSideAllowed(session,deps.sessionById),
-            plan: !!session.planMode,
+            plan: !!session.planMode, desktopActive:!!deps.desktopActive?.(session),desktopEnabled:!!session.desktopEnabled,
             sourceCount:source?.parts?.length || sourceCount, source,
             askOnly: !!ownerId && session.sideChatMode === 'ask',
             ownerTitle: owner ? (owner.title || '主对话') : '',
@@ -111,39 +94,15 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         };
     }
 
-    // 编辑重发时的媒体附件暂存（sessionId → {images, videos}）：标签页输入行没有附件区，
-    // 编辑时记下的图/视频在这里等发送时带回。
-    const sideChatEditMedia = new WeakMap<SideChatSession, {images: TurnAttachment[]; videos: TurnAttachment[]}>();
-
-    /**
-     * 支线会话 id
-     * 用户输入
-     * {editIndex} 编辑重发的消息下标（截断在发送时进行，与面板 pendingEdit 同语义）
-     */
-    async function sendSideChatMessage(sessionId: string, text: string, options?: {editIndex?: number | null; items?:any[]}): Promise<SideChatResult> {
+    async function sendSideChatMessage(sessionId: string, text: string, options?: {items?:any[]}): Promise<SideChatResult> {
         const session = deps.sessionById(sessionId);
         if (!session) return {ok: false, reason: 'gone'};
         if (!workSideAllowed(session, deps.sessionById) ||
             (session.sideChatMode === 'work' && deps.currentSession()?.id !== session.sideOf)) return {ok:false,reason:'parent'};
-        const opts = options || {};
-        // 「编辑重发」：截断在发送时进行（与面板 pendingEdit 同语义）。编辑时记下的
-        // 图片 / 视频附件这里自动带回——标签页输入行没有附件区，丢了就只能重贴。
-        const attachments: Record<string, any[]> = opts.items?.length ? groupAttachmentsForTurn(opts.items) : {};
-        if (opts.editIndex != null) {
-            const media = sideChatEditMedia.get(session);
-            if (media) {
-                if (media.images.length) attachments.images = media.images.concat(attachments.images || []);
-                if (media.videos.length) attachments.videos = media.videos.concat(attachments.videos || []);
-            }
-        }
-        const markup=quoteMarkupFromAttachments(opts.items || []);
-        const value=markup ? (text ? markup+'\n\n'+text : markup) : text;
-        const result = await deps.startSessionTurn(session, value, {
-            truncateAt: opts.editIndex != null ? opts.editIndex : null,
-            attachments: Object.keys(attachments).length ? attachments : undefined,
-        });
-        if (result?.ok) sideChatEditMedia.delete(session);
-        return result;
+        const result:{value?:SideChatResult}={};
+        const ok=await deps.submit(session,text,{sessionHost:session,attachments:options?.items || [],onHostResult:r=>{result.value=r;}});
+        if (result.value?.reason==='over_budget') deps.onOverBudget?.(session);
+        return result.value || {ok};
     }
 
     /**
@@ -170,7 +129,7 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
             const snap = deps.timerMod().snapshot([sessionId]);
             timers = Array.isArray(snap) ? snap.length : 0;
         } catch (e) { /* 计时器快照失败按 0 计（标签页胶囊只是提示，不该因此报错） */ }
-        return {agents: deps.activeSubCount(), terms, timers};
+        return {agents: deps.activeSubCount(sessionId), terms, timers};
     }
 
     // 胶囊点击：回到面板并展开对应的头部弹层（列表与定位都由面板那套负责）
@@ -226,12 +185,11 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
 
     // 标签页里的消息点击代理：审批 / 环境变量 / 用量徽标 / 消息动作（复制、分支、重试、
     // 回退、新建支线、带回、投递——都会话域动作，不会误伤面板当前会话）。
-    // 返回 {handled, edit?}：edit 由标签页用来预填输入框（截断在发送时进行）。
     /**
      * 点击事件
      * 支线会话 id
      */
-    function sideChatClick(e: Event, sessionId: string): {handled: boolean; edit?: unknown} {
+    function sideChatClick(e: Event, sessionId: string): {handled: boolean} {
         const session = deps.sessionById(sessionId);
         if (!session) return {handled: false};
         // 只用 closest + dataset：交叉 HTMLElement 会让 Element.closest 的重载先命中，拿不到 dataset
@@ -243,11 +201,6 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         if (!workSideAllowed(session,deps.sessionById) && actionBtn?.dataset.aiAct !== 'copy') return {handled:true};
         if (actionBtn) {
             deps.handleMessageClick(e, session);
-            if (actionBtn.dataset.aiAct === 'edit') {
-                // 编辑交给标签页自己的输入框：这里只算出要回填的文本与消息位置
-                const edit = beginSideChatEdit(session);
-                return {handled: true, edit: edit.ok ? edit : null};
-            }
             return {handled: true};
         }
         if (!target.closest('[data-ai-approve],[data-ai-env],[data-ai-act="usage"]')) return {handled: false};
@@ -255,34 +208,6 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         return {handled: true};
     }
 
-    // 标签页的「编辑重发」：与面板 editLast 同语义（截断延后到发送、引用块还原成正文），
-    // 但不碰面板 composer——附件条 / pendingEdit 都属于面板当前会话。编辑的媒体附件暂存
-    // sideChatEditMedia，发送时由 sendSideChatMessage 自动带回。
-    /**
-     * 支线会话
-     */
-    function beginSideChatEdit(session: SideChatSession | null): {ok: boolean; index?: number; text?: string; hasMedia?: boolean} {
-        if (!session) return {ok: false};
-        if (deps.isSessionBusy(session.id)) return {ok: false};
-        const userIndex = deps.lastUserIndex(session);
-        if (userIndex < 0) return {ok: false};
-        const messages = session.messages || [];
-        const message = messages[userIndex] as {content?: unknown; images?: unknown; videos?: unknown};
-        const parsedReminder = splitTurnReminderPrefix(message.content);
-        const parsedQuote = splitQuotePrefix(parsedReminder.body);
-        sideChatEditMedia.set(session, {
-            images: deps.attachmentsFromImages(message.images),
-            videos: deps.attachmentsFromVideos(message.videos),
-        });
-        const hasImages = !!(message.images as unknown[] || []).length;
-        const hasVideos = !!(message.videos as unknown[] || []).length;
-        return {
-            ok: true,
-            index: userIndex,
-            text: parsedQuote.quotes.length ? parsedQuote.body : parsedReminder.body,
-            hasMedia: hasImages || hasVideos,
-        };
-    }
 
     // 标签页统计行：与面板底部统计行同口径（sessionUsageTotals / estimateCurrentTokens）
     /**
@@ -305,8 +230,7 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         };
     }
 
-    // 标签页的 slash 子集：只放行「会话域」命令。模型 / 技能 / 计划等面板外壳命令不进
-    // 支线——那些动作读写面板输入区与外壳状态，语义上属于主对话。
+    // 共享命令控制器的压缩、清空、统计出口，以及旧问答页的只读命令。
     /**
      * 支线会话 id
      * 命令名（含前导斜杠）
@@ -314,7 +238,9 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
     function sideChatSlash(sessionId: string, name: string): SideChatResult {
         const session = deps.sessionById(sessionId);
         if (!session) return {ok: false, message: '会话不存在'};
-        const cmd = String(name || '').trim().toLowerCase();
+        const raw = String(name || '').trim();
+        const focus = /^\/compact(?:\s+([\s\S]*))?$/i.exec(raw);
+        const cmd = focus ? '/compact' : raw.toLowerCase();
         if (!workSideAllowed(session,deps.sessionById)) return {ok:false,message:'当前侧聊只读'};
         if (session.sideOf && session.sideChatMode === 'ask') {
             if (cmd === '/help') return {ok:true, message:'追问支持 /context、/help。需要执行任务时，选择「转为独立会话」。'};
@@ -324,8 +250,8 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
             return {ok: true, message: '支线可用命令：/compact 压缩上下文 · /clear 清空会话 · /context 查看占用 · /help'};
         }
         if (cmd === '/compact') {
-            const ok = deps.startCompact({session, flashNotify: true});
-            return {ok, message: ok ? '已开始压缩这个支线的上下文' : '压缩未开始'};
+            const ok = deps.startCompact({session, flashNotify: true, instruction: (focus?.[1] || '').slice(0,500)});
+            return {ok, message: ok ? '已受理当前支线的压缩请求' : '当前支线压缩未受理'};
         }
         if (cmd === '/clear') {
             deps.clearCurrentSession(session);
@@ -343,6 +269,6 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
     return {
         sideChatState, sendSideChatMessage, stopSideChatMessage, sideChatChipsOf, openSideChatChip,
         returnToSideChatOwner, promoteSideChatFromTab, renderSideChatTakeover, sideChatClick,
-        beginSideChatEdit, sideChatStatsOf, sideChatSlash,
+        sideChatStatsOf, sideChatSlash,
     };
 }

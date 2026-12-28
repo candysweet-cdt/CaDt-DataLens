@@ -45,7 +45,7 @@ test('真实支线标签：定位摘录 / 中文输入 / 双击发送 / 保留�
 
 test('工作侧聊连续开四页，带问题只发一次，历史复用原页，改权限只作用于子会话', t =>
     inBrowser(t, ['./src/bridge/views/bridge-sidechat-view.ts','./src/ai/chat/ai-sidechat.ts',
-        './src/ai/chat/ai-input-stack.ts','./src/ai/chat/ai-slash.ts','./src/ai/compose/composer-expand-factory.ts'], async (api, check) => {
+        './src/ai/chat/ai-input-stack.ts','./src/ai/settings/ai-model-actions.ts','./src/ai/chat/ai-slash.ts','./src/ai/compose/composer-expand-factory.ts'], async (api, check) => {
         const parent = {id:'p',workspace:'D:/a',scope:'full',messages:[{role:'user',content:'hello'}]};
         const rows:any[]=[parent], docs:any[]=[], drafts=new Map(), texts=new Map(), sent:string[]=[];
         const byId=(id:string)=>rows.find(r=>r.id===id)||drafts.get(id);
@@ -56,9 +56,12 @@ test('工作侧聊连续开四页，带问题只发一次，历史复用原页�
             turn:{streams:new Map(),currentSession:()=>parent,sessionById:byId,compactOf:noop,isSessionBusy:()=>false,
                 submitText:()=>{throw Error('误发给主会话');}},commands:{},pending:{},mailbox:{},expand:{},
         });
+        const modelActions=api.createAIModelActions({el:{},config:()=>({profiles:[]}),ui:{}});
         const composerExpand=api.createAIComposerExpandDomain(inputStack.expanded);
-        const slashMod=api.createAISlash({el:{},ui:{},showNote:noop,listSkills:async()=>[{name:'sample',content:'x'}]});
-        let view:any, rejectTurn:()=>void;
+        const slashMod=api.createAISlash({el:{},ui:{},showNote:noop,listSkills:async()=>[{name:'sample',content:'x'}],
+            workspace:{findFiles:async()=>({files:[{name:'main.go',path:'src/main.go',dir:'src'}]}),
+                joinPath:(root:string,rel:string)=>root+'/'+rel}});
+        let view:any, rejectTurn:()=>void, submittedItems:any[]=[];
         const mod=api.createAISidechat({drafts,getSessions:()=>rows,currentSession:()=>parent,sessionById:byId,
             createSessionData:(title:string)=>({id:String(docs.length),title}),openSideChatTab:(spec:any)=>view.openSideChatTab(spec),
             setDraft:(id:string,text:string)=>texts.set(id,text),renderSessionList:()=>{},persistSessions:()=>{}});
@@ -67,10 +70,11 @@ test('工作侧聊连续开四页，带问题只发一次，历史复用原页�
             aiPanel:{
                 bridgeSideChatState:(id:string)=>({ok:true,work:true,ownerId:'p',inPlace:true,scope:byId(id).scope}),
                 bridgeSideChatDraft:(id:string)=>texts.get(id),bridgeSaveSideChatDraft:(id:string,v:string)=>texts.set(id,v),
-                bridgeSideInput:(id:string,host:any)=>mod.mountInput(id,host,{inputStack,composerExpand,slashMod,showPermissionMenu:({option}:any)=>option('scope','edit'),pickerMod:{forSession:()=>({showModelPicker:noop,closeModelPicker:noop})},runningBackgroundCountOf:()=>0}),
+                bridgeSideInput:(id:string,host:any)=>mod.mountInput(id,host,{inputStack,modelActions,persist:noop,composerExpand,slashMod,sessionScopeRoot:()=>'/repo',showPermissionMenu:({option}:any)=>option('scope','edit'),pickerMod:{forSession:()=>({showModelPicker:noop,closeModelPicker:noop})},runningBackgroundCountOf:()=>0}),
                 bridgeSideOptions:(id:string,k:string,v:string)=>mod.settings(id,k,v,{isSessionBusy:()=>false,
                     permissionActions:{setScope:(scope:string,s:any)=>{s.scope=scope;}}}),
-                bridgeSideChatSend:(id:string,text:string)=>mod.submitSide(id,text,async()=>{
+                bridgeSideChatSend:(id:string,text:string,options:any)=>mod.submitSide(id,text,async()=>{
+                    submittedItems=options?.items || [];
                     if (text==='失败草稿') {
                         await new Promise<void>(resolve=>{rejectTurn=resolve;});
                         return {ok:false};
@@ -86,16 +90,30 @@ test('工作侧聊连续开四页，带问题只发一次，历史复用原页�
         view.openSideChatTab({sessionId:docs[3].sideChat});
         check(docs.length===4&&sent.length===1,'历史定位原页');
         docs[0].sideChatRoot.querySelector('[aria-label^=权限]').click();
-        check(byId(docs[0].sideChat).scope==='edit'&&byId(docs[1].sideChat).scope==='read'&&parent.scope==='full','权限独立');
+        check(byId(docs[0].sideChat).scope==='edit'&&byId(docs[1].sideChat).scope==='full'&&parent.scope==='full','继承后权限独立');
         const bridge=composerExpand.bridgeMethods, id=docs[0].sideChat;
         const input=docs[0].sideChatView.input;
         bridge.bridgeComposerExpandWrite(id,'展开编辑');
         check(input.value==='展开编辑'&&docs[1].sideChatView.input.value===''&&texts.get(id)==='展开编辑','展开编辑和草稿按页同步');
         input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true}));
         check(sent.length===1,'中文组字不发');
+        input.focus();
+        input.value='请看@ma 的定义';
+        input.setSelectionRange(5,5);
+        input.dispatchEvent(new Event('input'));
+        await new Promise(r=>setTimeout(r,180));
+        check(docs[0].sideChatRoot.querySelector('.ai-file-option'),'文件补全 '+docs[0].sideChatRoot.querySelector('.ai-slash')?.textContent);
+        input.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'}));
+        const card=docs[0].sideChatRoot.querySelector('.ai-file-card');
+        check(card?.dataset.tip==='/repo/src/main.go' && input.value==='请看 的定义','Tab 添加支线工作区引用并保留后文');
+        check(card.querySelector('.ai-file-meta').textContent==='路径引用 · src','显示引用方式及来源目录');
+        card.querySelector('.ai-chip-remove').click();
+        check(!docs[0].sideChatRoot.querySelector('.ai-file-card'),'移除文件引用');
         input.value='/sam';
         input.dispatchEvent(new Event('input'));
         check(docs[0].sideChatRoot.querySelector('.ai-slash-item'),'主命令组件提供技能补全');
+        input.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'}));
+        check(input.value==='/sample','先补齐技能名再执行');
         input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
         await new Promise(r=>setTimeout(r,20));
         check(sent.length===2&&input.value==='','选择技能只提交一次');
@@ -120,6 +138,33 @@ test('工作侧聊连续开四页，带问题只发一次，历史复用原页�
         docs[0].sideChatRoot.querySelector('[aria-label=编辑排队消息]').click();
         check(input.value==='队列消息'&&!inputStack.queueMod.itemsForSession(id).length,'共用队列编辑回填原页');
         const viewKey=input.closest('.ai-composer').dataset.dropComposer;
+        mod.openSideChat({index:0,selected:true,quote:'hello'});
+        const selected=docs.at(-1);
+        const cards=()=>selected.sideChatRoot.querySelectorAll('.ai-chip-quote');
+        await new Promise(r=>setTimeout(r,10));
+        check(cards().length===1&&sent.length===2&&!selected.sideChatView.input.value,'选文进入引用卡，不自动发送');
+        selected.tabUnmount();
+        view.createSideChatView(selected);
+        await new Promise(r=>setTimeout(r,10));
+        check(cards().length===1,'重挂只保留一份选文');
+        selected.sideChatView.input.value='解释一下';
+        selected.sideChatView.input.dispatchEvent(new Event('input'));
+        selected.sideChatView.input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+        await new Promise(r=>setTimeout(r,20));
+        check(sent.at(-1)==='解释一下'&&submittedItems.length===1&&submittedItems[0].content==='hello'&&
+            submittedItems[0].scope==='selection'&&submittedItems[0].source==='user'&&!cards().length,'引用和问题一同发送并清除');
+        parent.messages.push({role:'assistant',content:'整条回答'},{role:'user',content:'后续问题'});
+        const child=mod.openSideChat({index:1,quote:'整条回答',selected:false});
+        const whole=docs.at(-1);
+        await new Promise(r=>setTimeout(r,10));
+        check(child.messages.at(-1).content==='后续问题'&&sent.length===3&&
+            whole.sideChatRoot.querySelector('.ai-chip-quote-excerpt')?.textContent==='整条回答','整条引用不截断后续历史，也不自动发送');
+        whole.sideChatView.input.value='继续解释';
+        whole.sideChatView.input.dispatchEvent(new Event('input'));
+        whole.sideChatView.input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+        await new Promise(r=>setTimeout(r,20));
+        check(sent.at(-1)==='继续解释'&&submittedItems.length===1&&submittedItems[0].scope==='message'&&
+            submittedItems[0].index===1&&submittedItems[0].source==='assistant'&&submittedItems[0].content==='整条回答','发送整条引用');
         for(const d of docs)d.tabUnmount();
         let refused=false;
         try {await mod.attachSidePaths(viewKey,['D:/a']);} catch {refused=true;}
@@ -128,5 +173,5 @@ test('工作侧聊连续开四页，带问题只发一次，历史复用原页�
         input.value='旧页';
         input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
         await new Promise(r=>setTimeout(r,10));
-        check(sent.length===2,'卸载后快捷键不再提交');
+        check(sent.length===4,'卸载后快捷键不再提交');
     },'',readFileSync(new URL('../../../index.html',import.meta.url),'utf8').match(/<div class="ai-composer">[\s\S]*?(?=<div class="ai-stats-wrap">)/)![0],{strict:true}));

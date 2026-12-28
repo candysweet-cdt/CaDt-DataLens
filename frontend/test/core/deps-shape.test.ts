@@ -84,7 +84,8 @@ const BASELINES = {
     'approval/ai-user-questions.ts': {keys: 13, render: 3, sibling: 0},
     // 非阻塞提问的头部「待处理」胶囊与弹层（视图归 chat 域，审批域保持纯逻辑）。
     // renderPop 是唯一弹层重绘口（render 1）；其余是胶囊容器 / 动作端口。
-    'chat/ai-pending-asks-view.ts': {keys: 9, render: 1, sibling: 0},
+    // 摘要面板方案：新增可选状态通知 onChanged（非 render/update/patch/set 前缀），通知摘要同步待答分区。
+    'chat/ai-pending-asks-view.ts': {keys: 10, render: 1, sibling: 0},
     // 提问卡：草稿随 B21 交给窗口服务，新增 1 个 draftOf 读口（7 → 8）。
     // 8 → 9（2026-12-26）：+closeAsk。异步提问卡右上角「×」只让出接管区，与 skipAsk 的「不回答」是两回事。
     'chat/ai-ask-cards.ts': {keys: 9, render: 0, sibling: 0},
@@ -132,7 +133,8 @@ const BASELINES = {
     'settings/ai-model-actions.ts': {keys: 16, render: 1, sibling: 0},
     // B30b：信箱胶囊与弹层。8 键里 renderPop 是真重绘、setChipCount 是角标写口（都算渲染面）；
     // 其余是通知只读记录、会话查询、弹层生命周期与点击跳转。
-    'chat/ai-mailbox-view.ts': {keys: 8, render: 2, sibling: 0},
+    // 摘要面板方案：新增可选状态通知 onChanged，通知摘要同步信箱计数与展开正文。
+    'chat/ai-mailbox-view.ts': {keys: 9, render: 2, sibling: 0},
     // B31a：桌面通知出口。投递目标仍是 core/ai-notify-policy.ts 的纯函数，这里只有
     // 「执行」需要的 7 个口（配置 / 会话可见性 / 前台回退 / 消息中心 / 计划判定 / 摘要）。
     'notify/ai-desktop-notify.ts': {keys: 7, render: 0, sibling: 0},
@@ -336,6 +338,10 @@ const BASELINES = {
     // 统计 / 上下文 / 额度弹层 + 两个 document 级监听：10 键。渲染回调 0
     // （quota / statsPop / ctxPop / changesPop 是四个窄口对象，名字不撞 Mod$|Guard$|Quota$|Store$）
     'panel/ai-panel-popover-bindings.ts': {keys: 10, render: 0, sibling: 0},
+    // 摘要面板（ai-summary-panel.md）：15 个顶层窄能力键（DOM 节点引用 / 业务模块状态与渲染能力组 /
+    // 设置与轻量落盘 / 旧浮层收起出口）。渲染回调与兄弟域对象均经窄能力组承载（mailbox.renderInto 等），
+    // 弹层栈注册经 core/ui/public.ts 的 attachDismissibleLayer 直接 import，不占端口键；顶层渲染回调与兄弟域计数均为 0。
+    'panel/ai-summary-panel.ts': {keys: 15, render: 0, sibling: 0},
     // 前台会话切换：18 键（端口收口后：seq / sessions / hydrate / workspace / drafts /
     // session / ui / sideChat / pendingSwitch / pendingEdit / chipsPop + 7 个宿主动作）。
     // 渲染回调 0：上一版的 6 个 set* / render* 平铺键已并进 ui 端口与 session 端口，
@@ -491,7 +497,8 @@ const BASELINES = {
     // registerPendingApproval、整个 mcp 组；新增 functions 组（成品整体传入，1 个顶层键）。
     // 实现侧的键数记在新工厂名下，见下方 tools-functions-factory 条目。
     // P2-P4：+ openExternalUrl 透传给 ai-mcp-settings（OAuth 授权开浏览器）
-    'compose/tools-factory.ts': {keys: 50, render: 0, sibling: 0},
+    // 摘要面板方案：WorktreePorts 增可选 onChipSync 通知（透传给 ai-worktree），其余不变。
+    'compose/tools-factory.ts': {keys: 51, render: 0, sibling: 0},
     // B8 handleEvent 薄化：8 个流式事件的处理体从 switch 迁到这里。7 个顶层端口
     // （平铺是 28 项宿主能力：sessions 5 / persistSessions 1 / ui 5 / notes 4 / turn 11 /
     // queue 1 / el 1），渲染回调 0（ui 端口方法名不进棘轮口径），兄弟域 0。

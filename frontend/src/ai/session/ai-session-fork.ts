@@ -10,6 +10,45 @@ import {normalizeSessionTags} from './ai-session-tags.ts';
 // 纯 UI 注记：改动汇总卡只属于原会话的界面产物，分叉不带过去
 const DROP_KINDS = new Set(['changes-summary', 'turn-review-summary']);
 
+// 工作侧聊沿用分支正文和摘要。主会话可以仍在生成，只带走已配对的工具结果，
+// 不复制活跃任务、计费锚点或消息主键。计划和待办仅作为可压缩的历史资料。
+export function forkSideHistory(source:any) {
+    const fork = forkMessages(source);
+    if (!fork.ok) return null;
+    const messages:any[]=[];
+    let pending = new Set<string>();
+    for (let i=0;i<fork.messages.length;i++) {
+        const m:any=fork.messages[i];
+        if (m.role==='tool') {
+            if (m.status==='running' || !pending.delete(m.toolCallId)) continue;
+        } else {
+            pending.clear();
+            if (m.role==='assistant' && Array.isArray(m.toolCalls)) {
+                const results=new Set<string>();
+                for (let j=i+1;j<fork.messages.length;j++) {
+                    const next:any=fork.messages[j];
+                    if (next.role!=='tool') break;
+                    if (next.status!=='running') results.add(next.toolCallId);
+                }
+                m.toolCalls=m.toolCalls.filter((c:any)=>c.id && results.has(c.id));
+                pending=new Set(m.toolCalls.map((c:any)=>c.id));
+                if (!pending.size && !m.content) continue;
+            }
+        }
+        delete m._mid;
+        delete m.usage;
+        delete m.agent;
+        m.sideInherited=true;
+        messages.push(m);
+    }
+    const state=[];
+    if (source.activePlan?.markdown) state.push('计划 ['+source.activePlan.status+'] '+source.activePlan.markdown);
+    if (Array.isArray(source.todos)) for (const t of source.todos) state.push('['+t.status+'] '+t.content);
+    if (state.length) messages.push({role:'user',systemNote:true,dedupeKey:'side_parent_state',sideInherited:true,
+        content:'以下是来源会话的状态，仅供参考，不续做。\n'+state.join('\n'),ts:Date.now()});
+    return {messages,summary:forkSettings(source).summary};
+}
+
 function cloneJson(value: unknown, fallback: unknown): unknown {
     if (value == null) return fallback;
     try {
@@ -41,9 +80,29 @@ export function forkMessages(source: unknown, index?: unknown): {ok: boolean; re
 // 会话级设置的一次性快照。授权凭据（approvedPaths / readRoots）随快照继承，之后各自
 // 演化、不联动——不继承的话用户刚在母会话批过的路径在支线里要全部重批一遍。
 // workspace 保留原值（可能为空），由调用方按当前工作区兜底。
+function inheritedSummary(raw:unknown) {
+    const copy = cloneJson(raw,null) as any;
+    // 归档键仅在原会话有效，不向新会话暴露不可读取的检索入口。
+    for (let part=copy; part && typeof part==='object'; part=part.prev) {
+        delete part.archiveKey;
+        delete part.archiveBytes;
+        delete part.archiveTruncated;
+    }
+    return copy;
+}
+
 export function forkSettings(source?: unknown): Record<string, unknown> {
     const src =  (source || {}) as (Record<string, unknown>);
+    // 会话级思考覆盖随 fork 继承（与 ctxLimit 同口径），但只带键仍指向继承到的账号+模型的那份。
+    const rawOverride = src.reasoningOverride as {profileId?: unknown; modelId?: unknown; level?: unknown} | undefined;
+    const reasoningOverride = rawOverride && typeof rawOverride === 'object'
+        && typeof rawOverride.profileId === 'string' && rawOverride.profileId
+        && typeof rawOverride.modelId === 'string' && rawOverride.modelId
+        && typeof rawOverride.level === 'string' && rawOverride.level
+        && rawOverride.profileId === (src.profileId || '') && rawOverride.modelId === (src.modelId || '')
+        ? {profileId: rawOverride.profileId, modelId: rawOverride.modelId, level: rawOverride.level} : null;
     return {
+        ...(reasoningOverride ? {reasoningOverride} : {}),
         workspace: src.workspace || '',
         // 自定义分组随支线继承：母会话在某分组下，派生支线默认同一分组
         group: src.group || '',
@@ -65,7 +124,7 @@ export function forkSettings(source?: unknown): Record<string, unknown> {
         ctxLimit: Number(src.ctxLimit) || 0,
         systemPrompt: src.systemPrompt || '',
         promptTemplateId: src.promptTemplateId || '',
-        summary: cloneJson(src.summary, null),
+        summary: inheritedSummary(src.summary),
         approvedPaths: cloneJson(src.approvedPaths, []),
         readRoots: cloneJson(src.readRoots, []),
     };

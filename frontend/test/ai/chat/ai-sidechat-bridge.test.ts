@@ -20,9 +20,10 @@ function setup(over: any = {}) {
         currentSession: () => over.current || null,
         streamOf: (id) => (over.streams || {})[id] || null,
         compactOf: (id) => (over.compacts || {})[id] || null,
-        startSessionTurn: async (session, text, options) => {
-            calls.startTurn.push({sessionId: session.id, text, options});
-            return {ok: true};
+        submit: async (session, text, options) => {
+            assert.equal(options.sessionHost,session);
+            calls.startTurn.push({sessionId: session.id, text, options:options.attachments});
+            return true;
         },
         stopGeneration: (live) => calls.stop.push(live),
         bgJobEntries: () => [...bgIndex.values()],
@@ -35,10 +36,6 @@ function setup(over: any = {}) {
         promoteSideChat: (session) => { calls.promoted = session; return true; },
         takeoverMod: () => ({updateComposerTakeover: (open, session, root) => calls.takeover.push([open, session.id, root])}),
         handleMessageClick: (e, session) => calls.click.push(session.id),
-        isSessionBusy: () => over.busy === true,
-        lastUserIndex: () => (over.userIndex === undefined ? 1 : over.userIndex),
-        attachmentsFromImages: (images) => (images || []).map((x) => ({kind: 'image', label: x.name || '图片'})),
-        attachmentsFromVideos: (videos) => (videos || []).map((x) => ({kind: 'video', label: x.name || '视频'})),
         sessionUsageTotals: () => ({rounds: 2, steps: 5, speed: 12.5, total: 100, prompt: 200, cached: 50}),
         estimateCurrentTokens: () => ({tokens: 1234, windowSize: 200000, percent: 0.0062}),
         startCompact: (options) => { calls.compact = options; return over.compactOk !== false; },
@@ -105,40 +102,8 @@ test('sendSideChatMessage：普通发送不带截断与附件', async () => {
     sessions.set('s1', session('s1'));
     assert.deepEqual(await mod.sendSideChatMessage('s1', '你好'), {ok: true});
     assert.equal(calls.startTurn.length, 1);
-    assert.deepEqual(calls.startTurn[0], {sessionId: 's1', text: '你好', options: {truncateAt: null, attachments: undefined}});
+    assert.deepEqual(calls.startTurn[0], {sessionId: 's1', text: '你好', options: []});
     assert.deepEqual(await mod.sendSideChatMessage('gone', 'x'), {ok: false, reason: 'gone'});
-});
-
-test('编辑重发：截断下标透传，编辑时暂存的媒体随发送带回且只带一次', async () => {
-    const {mod, calls, sessions} = setup({userIndex: 0});
-    sessions.set('s1', {
-        id: 's1',
-        messages: [{role: 'user', content: '原文', images: [{name: 'a.png', data: 'x'}], videos: [{name: 'b.mp4'}]}],
-    });
-    const edit = mod.beginSideChatEdit(sessions.get('s1'));
-    assert.equal(edit.ok, true);
-    assert.equal(edit.text, '原文');
-    assert.equal(edit.hasMedia, true, '有媒体时编辑区要提示');
-
-    await mod.sendSideChatMessage('s1', '改后', {editIndex: 0});
-    const first = calls.startTurn[0].options;
-    assert.equal(first.truncateAt, 0);
-    assert.deepEqual(first.attachments.images.map((x) => x.kind), ['image']);
-    assert.deepEqual(first.attachments.videos.map((x) => x.kind), ['video']);
-
-    // 暂存已消费：再发一次不该重复带附件
-    await mod.sendSideChatMessage('s1', '再发', {editIndex: 0});
-    assert.equal(calls.startTurn[1].options.attachments, undefined);
-});
-
-test('beginSideChatEdit：忙 / 找不到用户消息时拒绝', () => {
-    const busy = setup({busy: true});
-    busy.sessions.set('s1', session('s1'));
-    assert.deepEqual(busy.mod.beginSideChatEdit(busy.sessions.get('s1')), {ok: false});
-    const empty = setup({userIndex: -1});
-    empty.sessions.set('s1', session('s1'));
-    assert.deepEqual(empty.mod.beginSideChatEdit(empty.sessions.get('s1')), {ok: false});
-    assert.deepEqual(setup().mod.beginSideChatEdit(null), {ok: false});
 });
 
 test('stopSideChatMessage：空闲给 idle，在飞就停', () => {
@@ -203,7 +168,7 @@ test('renderSideChatTakeover：容器或会话缺失不渲染', () => {
     assert.equal(calls.takeover.length, 0);
 });
 
-test('sideChatClick：编辑动作返回回填文本，普通动作与审批都交给面板处理器', () => {
+test('sideChatClick：编辑交给共享原地编辑器，普通动作与审批都交给面板处理器', () => {
     const edit = setup({userIndex: 0});
     edit.sessions.set('s1', session('s1'));
     const editBtn = (act) => ({
@@ -211,7 +176,7 @@ test('sideChatClick：编辑动作返回回填文本，普通动作与审批都�
     });
     const res: any = edit.mod.sideChatClick(evt(editBtn('edit')), 's1');
     assert.equal(res.handled, true);
-    assert.equal(res.edit.ok, true, '编辑要带上预填文本');
+    assert.equal(res.edit, undefined, '不得覆盖输入框草稿');
     assert.equal(edit.calls.click.length, 1, '消息点击仍要先交给面板（复制/分支等共用）');
 
     const copy = edit.mod.sideChatClick(evt(editBtn('copy')), 's1');
@@ -256,4 +221,13 @@ test('sideChatSlash：只放行会话域命令', async () => {
     const failed = setup({compactOk: false});
     failed.sessions.set('s1', session('s1'));
     assert.equal(failed.mod.sideChatSlash('s1', '/compact').ok, false);
+});
+
+test('支线压缩保留重点的大小写并仅表示受理，不冒报完成',()=>{
+    const {mod,calls,sessions}=setup();
+    sessions.set('s1',session('s1'));
+    const receipt=mod.sideChatSlash('s1','/compact 保留 ABC.ts');
+    assert.equal(calls.compact.session.id,'s1');
+    assert.equal(calls.compact.instruction,'保留 ABC.ts');
+    assert.match(receipt.message,/已受理/);
 });

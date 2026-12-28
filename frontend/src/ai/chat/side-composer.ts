@@ -4,7 +4,6 @@ import {createAISuggestionOverlay} from './ai-suggestion-overlay.ts';
 import type {createAINextSuggestion} from './ai-next-suggestion.ts';
 import {createButton} from '../../core/ui/public.ts';
 import {createAIInputBindings} from './ai-input-bindings.ts';
-import {createAttachmentMenu} from './ai-input-attachments.ts';
 import {mountSessionVoice} from '../voice/voice-input.ts';
 import type {createAIInputStack} from './ai-input-stack.ts';
 import type {createAIModelPicker} from '../settings/ai-model-picker.ts';
@@ -15,8 +14,13 @@ type Services = {
     inputStack:ReturnType<typeof createAIInputStack>;
     showPermissionMenu:(side:{anchor:HTMLElement;session:any;option:Host['option']})=>void;
     cancelStartingTurn:(id:string)=>number;
+    createWorktree:(session:any,label:string,opts?:{provider:'snapshot'})=>Promise<any>;
+    exportSession:(session:any)=>unknown;
+    handlePlanCommand:(arg:string,target:any,submit:(text:string)=>void)=>void;
     cancelOneShot:()=>void;
     nextSuggestion?:ReturnType<typeof createAINextSuggestion>;
+    modelActions:ReturnType<typeof import('../settings/ai-model-actions.ts').createAIModelActions>;
+    persist:()=>void;
     pickerMod:ReturnType<typeof createAIModelPicker>;
     slashMod:ReturnType<typeof createAISlash>;
     composerExpand:{
@@ -29,18 +33,19 @@ type Services = {
 type Host = {
     input:HTMLTextAreaElement; send:HTMLButtonElement; stop:HTMLButtonElement; pick:HTMLButtonElement;
     expand:HTMLButtonElement; mic:HTMLButtonElement; chips:HTMLElement; slashPop:HTMLElement; queueList:HTMLElement;
-    save:()=>void; submit:(intent:string,text?:string)=>Promise<boolean|undefined>;
-    suggestion:HTMLElement; permission:HTMLButtonElement; model:HTMLButtonElement; option:(key:string,value:string)=>void; plan:(arg:string)=>void; command:(name:string)=>Promise<string>;
+    refreshStats:()=>void;scrollToBottom:()=>void; save:()=>void; submit:(intent:string,text?:string)=>Promise<boolean|undefined>;
+    suggestion:HTMLElement; permission:HTMLButtonElement; model:HTMLButtonElement; option:(key:string,value:string)=>void; command:(name:string)=>Promise<string>;
 };
 
 type FailedDraft = {text:string;items:any[]};
 export function createSideComposer(id:string, host:Host, services:Services, files:{
+    initialQuote?:{source?:string;index:number;scope:string;content:string};
     load:()=>any[]; save:(items:any[])=>void;
     failed:()=>FailedDraft[]; retain:(entry:FailedDraft)=>void; pop:()=>void;
 }) {
     const {inputStack,slashMod,composerExpand,sessionScopeRoot,runningBackgroundCountOf} = services;
     const {sessionPorts,queueMod} = inputStack;
-    const {buildComposer,streams,sessionById,stopGeneration,showContextMenu,menu} = sessionPorts;
+    const {buildComposer,bindHost,streams,sessionById,stopGeneration,menu} = sessionPorts;
     const {input,send,stop,pick,expand,mic,queueList} = host;
     const lifetime = new AbortController();
     const {signal} = lifetime;
@@ -61,7 +66,7 @@ export function createSideComposer(id:string, host:Host, services:Services, file
         host.save();
     };
     const noop = () => {};
-    const ui = {updateSendState:sync,updateContextCount:noop,updateSlash:()=>slash.updateSlash(),
+    const ui = {updateSendState:sync,updateContextCount:host.refreshStats,updateSlash:()=>slash.updateSlash(),
         renderMessageQueue:()=>{queueMod.renderMessageQueue(); repaint();}} as AIComposerDeps['ui'];
     function dispatch(intent:string, text?:string) {
         if (!active()) return Promise.resolve(false);
@@ -71,7 +76,8 @@ export function createSideComposer(id:string, host:Host, services:Services, file
     const composer = buildComposer({
         el,ui,currentSession,getScopeRoot:()=>currentSession() ? sessionScopeRoot(currentSession()) : '',
         syncStreamView:()=>live() || null, stopGeneration:stopHere,
-        suggestion:{adopt:()=>preview?.adopt() || null,invalidate:reason=>preview?.invalidate(reason)},
+        suggestion:{dismiss:()=>preview?.dismiss() || false,prepareSend:text=>preview?.prepareSend(text),
+            adopt:()=>preview?.adopt() || null,invalidate:reason=>preview?.invalidate(reason)},
         slashState,hideSlash:()=>slash.hideSlash(), moveSlashSelection:n=>slash.moveSlashSelection(n),
         runSlashCommand:item=>slash.runSlashCommand(item as Record<string,unknown>),handleSlashText:text=>slash.handleSlashText(text),
         submitText:text=>dispatch('queue',text),
@@ -81,13 +87,22 @@ export function createSideComposer(id:string, host:Host, services:Services, file
         dropComposerDraft:()=>host.save(),
         notifyComposerExpandPage:()=>{if (active()) composerExpand.notifyHosts(id);},
     });
-    const compact = () => host.command('/compact');
+    const compact = (opts?:{instruction?:string}) => host.command('/compact' + (opts?.instruction ? ' '+opts.instruction : ''));
+    const model = services.modelActions.forSession(host.model,{
+        current:currentSession,isOpen:active,persist:services.persist,
+    },()=>{ if (active()) model.renderModelChip(); });
+    const apply = (callback:()=>void) => {
+        const session=currentSession();
+        if (!session || live() || host.model.disabled) return;
+        callback();
+        model.renderModelChip();
+    };
     const picker = services.pickerMod.forSession(host.model,{
         currentSession,
-        switchModel:(profile,entry)=>host.option('model',JSON.stringify([profile,entry])),
-        switchGroupMember:(_group,member)=>host.option('member',JSON.stringify([member,currentSession()?.modelId])),
-        applyCtxLimit:limit=>host.option('limit',String(limit)),
-        setReasoningLevelFor:(_profile,_entry,level)=>host.option('reasoning',level),
+        switchModel:(profile,entry)=>apply(()=>model.switchModel(profile,entry)),
+        switchGroupMember:(group,member)=>apply(()=>model.switchGroupMember(group,member)),
+        applyCtxLimit:limit=>apply(()=>model.applyCtxLimit(limit)),
+        setReasoningLevelFor:(profile,entry,level)=>apply(()=>model.setReasoningLevelFor(profile,entry,level)),
     });
     host.model.addEventListener('click',picker.showModelPicker,{signal});
     host.permission.addEventListener('click',()=>{
@@ -95,16 +110,21 @@ export function createSideComposer(id:string, host:Host, services:Services, file
         if (session) services.showPermissionMenu({anchor:host.permission,session,option:host.option});
     },{signal});
     const slash = slashMod.forSession({
-        el,ui,slashState,positionOverlays:()=>{host.slashPop.style.bottom = (input.closest('.ai-composer')?.clientHeight || 100)+32+'px';},
+        sessionId:()=>currentSession()?.id || '', scopeRoot:()=>currentSession() ? sessionScopeRoot(currentSession()) : '',
+        el,ui:{...ui,openSide:question=>!!currentSession() && !!menu.openSideChat(currentSession(),question)},slashState,positionOverlays:()=>{host.slashPop.style.bottom = (input.closest('.ai-composer')?.clientHeight || 100)+32+'px';},
         resizeInput:composer.resizeInput,contextSummaryText:()=>host.command('/context'),
         startCompact:compact,clearCurrentSession:()=>host.command('/clear'),showModelPicker:picker.showModelPicker,
+        createWorktree:async(label,opts)=>currentSession() ? services.createWorktree(currentSession(),label,opts) : null,
+        exportSession:()=>currentSession() && services.exportSession(currentSession()),
+        runInitAgentsMd:async()=>{if(currentSession()) await menu.runInitAgentsMd(currentSession());},
         handlePlanCommand:arg=>{
-            host.plan(arg);
-            if (arg && !/^(off|关闭)$/i.test(arg) && currentSession()?.planMode) {
-                input.value=arg;
+            const target=currentSession();
+            if (target) services.handlePlanCommand(arg,target,text=>{
+                if (currentSession() !== target) return;
+                input.value=text;
                 sync();
-                void composer.sendComposerMessage(arg);
-            }
+                void composer.sendComposerMessage(text);
+            });
         },addAttachment:item=>active() && composer.addAttachment(item),
         attachSkillByName:composer.attachSkillByName,sendComposerMessage:text=>composer.sendComposerMessage(text),
     });
@@ -126,12 +146,14 @@ export function createSideComposer(id:string, host:Host, services:Services, file
     }
     restore.addEventListener('click',recover,{signal});
     const bindings = createAIInputBindings({
-        el,composer,layout:{positionOverlays:noop,scrollToBottom:noop,updateSendState:sync,updateSlash:slash.updateSlash,
+        el,composer,layout:{positionOverlays:noop,scrollToBottom:host.scrollToBottom,updateSendState:sync,updateSlash:slash.updateSlash,
             hideSlash:slash.hideSlash,toggleMailbox:noop},
         invalidateSuggestion:reason=>preview?.invalidate(reason),stop:{stopGeneration:stopHere,currentSessionId:()=>id,
             hasLiveStream:()=>!!live(),runningBackgroundCountOf},
     });
-    const attach = createAttachmentMenu(el,showContextMenu,composer,{...menu,requestCompact:compact},currentSession);
+    const {showAttachMenu:attach,expanded} = bindHost(el,composer,currentSession,
+        {updateSendState:sync,updateContextCount:host.refreshStats},
+        {menu:{...menu,requestCompact:compact},suggestion:{invalidate:reason=>preview?.invalidate(reason)}});
     pick.addEventListener('click',attach,{signal});
     expand.addEventListener('click',composer.openExpandEditor,{signal});
     input.addEventListener('contextmenu',event=>composer.showAIEditMenu(event,input,active),{signal});
@@ -143,19 +165,13 @@ export function createSideComposer(id:string, host:Host, services:Services, file
         ui:createAISuggestionOverlay({input,suggestion:host.suggestion}),
     });
     const releaseVoice = mountSessionVoice(input,mic,id,sessionById(id) || host);
-    const releaseExpand = composerExpand.registerComposer(id,{
-        ...inputStack.expanded,currentSession,
-        readComposerText:()=>input.value,writeComposerText:text=>{
-            if (!active()) return;
-            input.value=text;
-            preview?.invalidate('input');
-            composer.resizeInput();
-            sync();
-        },
-        ...composer,clipboard:{files:composer.attachmentItemsFromClipboard,menu:composer.showAIEditMenu,text:composer.routePastedText},
-    });
-    const queue=queueMod.mountSessionQueue(queueList,currentSession,composer.editQueuedMessage);
-    const repaint=queue.refresh;
+    const releaseExpand = composerExpand.registerComposer(id,expanded);
+    const queue=queueMod.mountSessionQueue(queueList,currentSession,composer.editQueuedMessage,()=>!!input.value.trim() || !!composer.getAttachments().length);
+    const repaint=()=>{queue.refresh();if(active()) model.renderModelChip();};
+    if (files.initialQuote && composer.addMessageQuote(files.initialQuote)) {
+        // 首次挂载时输入框可能尚未连接，显式保留引用供切页恢复。
+        files.save(composer.getAttachments().slice());
+    }
     queueMicrotask(()=>{if (!signal.aborted) {composer.renderAttachments();recover();}});
     return {
         attach:(paths:string[])=>{

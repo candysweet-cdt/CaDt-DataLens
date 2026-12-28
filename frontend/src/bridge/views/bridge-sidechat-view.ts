@@ -25,7 +25,7 @@ type SideChatDocLike = {
     activation?: Promise<unknown>;
     sideChat: string;
     name?: string;
-    sideChatMeta?: { ownerId?:string; scroll?:number; initialQuestion?:string; ownerTitle?: string; snapAt?: number; };
+    sideChatMeta?: { edit?:unknown;sourceOpen?:boolean; cursor?:number[]; ownerId?:string; scroll?:number; initialQuestion?:string; ownerTitle?: string; snapAt?: number; };
     pane?: HTMLElement;
     sideChatRoot?: HTMLElement;
     sideChatBody?: HTMLElement;
@@ -53,7 +53,7 @@ type SideChatState = {
     compacting?: boolean;
     ownerGone?: boolean; scopeLabel?:string; starting?:boolean;
     askOnly?: boolean;
-    blocked?:boolean; queued?:number; paused?:boolean; ctrlEnter?:boolean; stub?:boolean; draft?:boolean; work?: boolean; viewingId?:string; ownerId?:string; scope?:string; plan?:boolean;
+    desktopActive?:boolean;desktopEnabled?:boolean;blocked?:boolean; queued?:number; paused?:boolean; ctrlEnter?:boolean; stub?:boolean; draft?:boolean; work?: boolean; viewingId?:string; ownerId?:string; scope?:string; plan?:boolean;
     sourceCount?: number;
     source?: {capturedAt:number;truncated:boolean;parts:{role:string;content:string}[]};
     title?: string;
@@ -72,8 +72,11 @@ type SideChatStats = {
 };
 // AI 面板桥方法子集（bridge 域不 import ai 域）。
 type SideChatAIPanelLike = {
+    bridgeSuspendEdit?:(host:HTMLElement)=>unknown;
+    bridgeResumeEdit?:(host:HTMLElement,id:string,snap:unknown)=>void;
+    bridgeSideUpgrade?:(id:string)=>boolean;
     bridgeSideChatChip?: (kind: string) => void;
-    bridgeSideChatClick?: (e: MouseEvent, sessionId: string) => { handled?: boolean; edit?: { index: number; text?: string; hasMedia?: boolean; }; } | null;
+    bridgeSideChatClick?: (e: MouseEvent, sessionId: string) => { handled?: boolean; } | null;
     bridgeSideQueue?: (id:string,text:string,items:any[],intent:string)=>{ok:boolean};
     bridgeLoadSide?: (id:string)=>unknown;
     bridgeSideChatDraft?: (id: string) => string;
@@ -83,7 +86,7 @@ type SideChatAIPanelLike = {
     bridgeSideChatStats?: (sessionId: string) => SideChatStats | null;
     bridgeRenderSideChat?: (body: HTMLElement, sessionId: string) => boolean;
     bridgeSideChatTakeover?: (takeover: HTMLElement, sessionId: string) => void;
-    bridgeSideChatSend?: (sessionId: string, text: string, opts?: { editIndex?: number; items?:any[]; } | undefined) => Promise<{ ok?: boolean; reason?: string; } | null>;
+    bridgeSideChatSend?: (sessionId: string, text: string, opts?: { items?:any[]; } | undefined) => Promise<{ ok?: boolean; reason?: string; } | null>;
     bridgeSideChatSlash?: (sessionId: string, name: string) => Promise<{ message?: string; } | null>;
     bridgeSideChatStop?: (sessionId: string) => void;
     bridgeSideChatPromote?: (sessionId: string) => void;
@@ -91,11 +94,11 @@ type SideChatAIPanelLike = {
     bridgeSideChatHostRegister?: (sessionId: string, host: SideChatHostLike) => void;
     bridgeSideChatHostUnregister?: (sessionId: string, host: SideChatHostLike) => void;
     bridgeSideInput?: (id:string, host:any) => {resize:()=>void; repaint:()=>void; send:()=>void; snapshot:()=>any[]|null;consume:(items:any[])=>()=>void;dispose:()=>void};
-    bridgeSideOptions?: (id:string,key?:string,value?:string) => {model:string; models:{key:string;label:string}[];scope:string;plan:boolean}|null;
+    bridgeSideOptions?: (id:string,key?:string,value?:string) => {scope?:string;plan:boolean}|null;
     bridgeSideDraftClosed?: (id:string) => void;
     bridgeOnSessionSwitch?: (fn: (id:string) => void) => () => void;
 };
-type SideChatTabSpecInput = { initialQuestion?:string; ownerId?:string; sessionId?: string; title?: string; ownerTitle?: string; snapAt?: number; };
+type SideChatTabSpecInput = { parked?:boolean; scroll?:number;sourceOpen?:boolean; initialQuestion?:string; ownerId?:string; sessionId?: string; title?: string; ownerTitle?: string; snapAt?: number; };
 // createBridgeSideChat 依赖（main.js 组合根传 getter）。
 type BridgeSideChatDeps = {
     docs: SideChatDocLike[];
@@ -143,7 +146,7 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         const panel = api();
         const state = panel?.bridgeSideChatState?.(sessionId);
         const ownerId = state?.work ? state.ownerId : spec?.ownerId;
-        if (ownerId && (!state?.work || (!state.inPlace && !state.ownerGone) || state.ownerId !== ownerId || (spec?.ownerId && spec.ownerId !== ownerId))) return null;
+        if (ownerId && (!state?.work || (!state.inPlace && !state.ownerGone && !spec?.parked) || state.ownerId !== ownerId || (spec?.ownerId && spec.ownerId !== ownerId))) return null;
         const existing = deps.docs.find((d) => d.sideChat === sessionId);
         if (existing) {
             existing.activation = Promise.resolve(deps.activateDoc(existing));
@@ -164,12 +167,13 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
             key: sessionId,
             extra: {
                 sideChatMeta: {
-                    ownerId, initialQuestion:spec?.initialQuestion,
+                    ownerId, initialQuestion:spec?.initialQuestion,scroll:spec?.scroll,sourceOpen:spec?.sourceOpen,
                     ownerTitle: String((spec && spec.ownerTitle) || ''),
                     snapAt: Number((spec && spec.snapAt) || 0),
                 },
             },
         })) as (SideChatDocLike);
+        if (spec?.parked) return doc;
         deps.docs.push(doc);
         deps.addDocToFocusedGroup(doc);
         doc.activation = Promise.resolve(deps.activateDoc(doc)).then(() => {
@@ -209,17 +213,26 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         let shownSource:SideChatState['source'];
         const sourceButton = createButton({label: '来源摘录', size: 'sm'});
         const promoteButton = createButton({label: '转为独立会话', size: 'sm', tip: '保留本支线记录，以独立会话继续'});
-        sourceButton.setAttribute('aria-expanded', 'false');
+        root.classList.toggle('sidechat-source-open',!!meta.sourceOpen);
+        sourceButton.setAttribute('aria-expanded', String(!!meta.sourceOpen));
         sourceButton.addEventListener('click', () => {
             const open = root.classList.toggle('sidechat-source-open');
+            meta.sourceOpen=open;
             sourceButton.setAttribute('aria-expanded', String(open));
+            render();
         });
         promoteButton.addEventListener('click', () => {
             if (state().streaming || state().compacting) return;
             api()?.bridgeSideChatPromote?.(doc.sideChat);
             refresh();
         });
-        toolbar.append(sourceButton, promoteButton);
+        const upgrade=createButton({label:'新建工作副本',size:'sm',tip:'保留旧问答，复制历史到可使用工具的侧聊，继承主会话文件权限'});
+        upgrade.addEventListener('click',()=>{
+            if (!api()?.bridgeSideUpgrade?.(doc.sideChat)) setHint('请先回到主会话并等待问答结束',4000);
+        });
+        const desktop=createButton({label:'收回桌面控制',size:'sm'});
+        desktop.addEventListener('click',()=>option('desktop','false'));
+        toolbar.append(sourceButton, promoteButton,upgrade,desktop);
         const controls = api()?.bridgeSideOptions?.(doc.sideChat);
         const local = controls ? localComposer() : null;
         const model = local?.button('model-chip');
@@ -227,8 +240,7 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         const permission = local?.button('permission');
         function option(key:string,value:string) {
             if (disposed || !canAsk(state())) return;
-            const next = api()?.bridgeSideOptions?.(doc.sideChat,key,value);
-            if (next && model) model.textContent=next.models.find(x=>x.key===next.model)?.label || '选择模型';
+            api()?.bridgeSideOptions?.(doc.sideChat,key,value);
             refresh();
         }
         plan?.addEventListener('click',()=>option('plan',String(!state().plan)));
@@ -254,23 +266,11 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
 
         // 消息区的点击走面板的代理（审批 / 环境变量 / 用量徽标 / 会话域消息动作：
         // 复制、分支、重试、回退、新建支线、带回、投递——不会误改面板当前会话）。
-        // 「编辑」由代理返回预填文本，截断在发送时进行（与面板 pendingEdit 同语义）。
-        
-        let editPending: { index: number; } | null = null; // {index}：标签页自己的编辑重发状态，成功发送后清空
         body.addEventListener('click', (e) => {
             const panel = api();
             if (!panel || typeof panel.bridgeSideChatClick !== 'function') return;
             const result = panel.bridgeSideChatClick(e, doc.sideChat);
             if (!result || !result.handled) return;
-            if (result.edit) {
-                editPending = {index: result.edit.index};
-                input.value = String(result.edit.text || '');
-                autoGrow();
-                input.focus();
-                hint.textContent = result.edit.hasMedia
-                    ? '编辑中：原消息的图片 / 视频将随发送一并带上'
-                    : '编辑中：发送将从这条消息重新开始';
-            }
             scheduleRefresh();
         });
 
@@ -301,7 +301,6 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         const mic = local?.button('voice-input');
         if (local && controls && model) {
             slashPop.className='ai-slash hidden';
-            model.textContent=controls.models.find(x=>x.key===controls.model)?.label || '选择模型';
         }
         root.append(head,toolbar,banner,sourceBox,body,takeover,composer,stats,slashPop);
         doc.pane = pane;
@@ -351,7 +350,7 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
                 (st.work && st.streaming ? 'Enter 排队，Ctrl+Enter 插话，Ctrl+Shift+Enter 抢占' :
                     '输入消息…（' + (st.ctrlEnter ? 'Ctrl+Enter' : 'Enter') + ' 发送，/ 查看命令）');
             const busy = !!st.streaming || !!st.compacting;
-            const queue = st.work && !!api()?.bridgeSideQueue && busy && !editPending;
+            const queue = st.work && !!api()?.bridgeSideQueue && busy;
             sendBtn.disabled = !canAsk(st) || submitting || (busy && !queue);
             if (controls) {
                 sendBtn.dataset.tip = queue ? '排队' : '发送';
@@ -361,18 +360,23 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
             sendBtn.title = queue ? 'Enter 排队 · Ctrl+Enter 插话 · Ctrl+Shift+Enter 抢占' : '';
             if (st.source !== shownSource) {
                 shownSource = st.source;
+                const roles:Record<string,string>={user:'用户',assistant:'助手',summary:'压缩摘要',tasks:'任务状态',plan:'计划',tool:'工具结果'};
                 sourceBox.textContent = shownSource?.parts.map(p =>
-                    (p.role === 'user' ? '用户' : '助手') + '　' + p.content).join('\n\n') || '';
+                    (roles[p.role] || '资料') + '　' + p.content).join('\n\n') || '';
                 sourceButton.setAttribute('aria-controls', shownSource ? sourceBox.id : body.id);
             }
             const n = st.sourceCount || 0;
             sourceButton.hidden = !n;
-            sourceButton.textContent = '来源摘录 · ' + n + (shownSource?.truncated ? '（节选）' : '');
+            sourceButton.textContent = (shownSource ? '来源摘录 · ' : '继承历史 · ') + n + (shownSource?.truncated ? '（节选）' : '');
             root.classList.toggle('sidechat-has-source', n > 0);
             promoteButton.hidden = !(st.askOnly || (st.work && !st.draft)) || !!st.ownerGone;
+            upgrade.hidden=!st.askOnly || !st.inPlace || !api()?.bridgeSideUpgrade;
+            upgrade.disabled=!!st.streaming || !!st.compacting;
             promoteButton.disabled = !!st.streaming || !!st.compacting;
             note.textContent = [st.askOnly ? '仅问答' : '', st.ownerTitle || meta.ownerTitle || '', shownSource ? snapLabel(shownSource.capturedAt) : snap].filter(Boolean).join(' · ');
-            toolbar.hidden = sourceButton.hidden && promoteButton.hidden;
+            desktop.hidden=!st.work || !st.desktopEnabled;
+            desktop.textContent=st.desktopActive?'控制中 · 立即收回':'收回桌面控制';
+            toolbar.hidden = sourceButton.hidden && promoteButton.hidden && desktop.hidden && upgrade.hidden;
             if (permission && model && plan && pick) {
                 pick.disabled = !canAsk(st);
                 permission.disabled = !canAsk(st);
@@ -392,7 +396,7 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
             } else if (!st.ok || st.streaming) {
                 hint.textContent = !st.ok ? '对话不可用' : '生成中…';
                 hintUntil = 0;
-            } else if (!editPending && Date.now() >= hintUntil) {
+            } else if (Date.now() >= hintUntil) {
                 hint.textContent = lost ? '' : '';
             }
             if (lost) {
@@ -440,6 +444,12 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
                 return;
             }
             const parts = [];
+            const jobs=st.work && panel?.bridgeSideChatChips?.(doc.sideChat);
+            if (jobs) {
+                if(jobs.agents) parts.push('子代理 '+jobs.agents);
+                if(jobs.terms) parts.push('后台任务 '+jobs.terms);
+                if(jobs.timers) parts.push('计时器 '+jobs.timers);
+            }
             if (s.rounds || s.steps) parts.push(s.rounds + ' 轮 ' + s.steps + ' 步');
             // stats 字段可缺省：|| 0 与原 undefined 比较在真值上等价
             if ((s.speed || 0) > 0) parts.push((s.speed || 0) + ' tok/s');
@@ -466,6 +476,10 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
                 return;
             }
             body.classList.remove('empty');
+            if (meta.edit && !state().stub) {
+                panel.bridgeResumeEdit?.(body,doc.sideChat,meta.edit);
+                delete meta.edit;
+            }
             body.scrollTop = nearBottom ? body.scrollHeight : prevTop;
         }
 
@@ -497,6 +511,7 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
                     return;
                 }
                 paintState(st);
+                if (st.work) paintStats(st);
             }, POLL_MS);
         }
 
@@ -520,7 +535,7 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         async function submit(intent: string | Event = 'queue', outgoing?:string) {
             const st = state();
             const busy = st.streaming || st.compacting;
-            if (!canAsk(st) || submitting || (busy && (!st.work || !api()?.bridgeSideQueue || editPending))) return;
+            if (!canAsk(st) || submitting || (busy && (!st.work || !api()?.bridgeSideQueue))) return;
             const before = input.value;
             const text = (outgoing ?? before).trim();
             if (controls && /^\/side(?:\s|$)/i.test(text)) { setHint('请在主会话中新建侧聊',2000); return; }
@@ -529,7 +544,7 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
             if (!text && !items.length) return;
             const panel = api();
             if (!panel?.bridgeSideChatSend) return;
-            const opts = items.length || editPending ? {editIndex:editPending?.index,items} : undefined;
+            const opts = items.length ? {items} : undefined;
             submitting = true;
             sendBtn.disabled = true;
             if (st.work) paintState(st);
@@ -549,7 +564,6 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
                 } else if (!shared && disposed && panel.bridgeSideChatDraft?.(doc.sideChat) === before) {
                     panel.bridgeSaveSideChatDraft?.(doc.sideChat, '');
                 }
-                editPending = null;
                 setHint('');
                 return true;
             } catch {
@@ -679,6 +693,7 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         };
         const shared = controls ? api()?.bridgeSideInput?.(doc.sideChat,{
             input,send:sendBtn,stop:stopBtn,submit,stopTurn,pick,chips,expand,mic,queueList,slashPop,
+            refreshStats:()=>{if(!disposed) paintStats(state());},scrollToBottom:()=>{body.scrollTop=body.scrollHeight;},
             save:()=>{ dirty=true; saveDraft(); },
             command:async (name:string)=>{
                 if (!canAsk(state()) || disposed) return '';
@@ -687,7 +702,7 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
                 scheduleRefresh();
                 return res?.message || '';
             },
-            suggestion:composer.querySelector('.ai-suggestion'),model,permission,option,plan:(arg:string)=>option('plan',String(!/^(off|关闭)$/i.test(arg))),
+            suggestion:composer.querySelector('.ai-suggestion'),model,permission,option,
         }) : null;
         if (!shared) {
             sendBtn.addEventListener('click', () => submit());
@@ -722,12 +737,16 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         refresh();
         if (meta.scroll != null) body.scrollTop = meta.scroll;
         if (input.value) autoGrow();
+        if(meta.cursor) input.setSelectionRange(meta.cursor[0],meta.cursor[1]);
         if (meta.initialQuestion && input.value === meta.initialQuestion) {
             delete meta.initialQuestion;
             if (shared) shared.send(); else void submit();
         }
 
         doc.tabUnmount = () => {
+            meta.edit=api()?.bridgeSuspendEdit?.(body);
+            meta.cursor=[input.selectionStart,input.selectionEnd];
+            meta.scroll=body.scrollTop;
             saveDraft();
             disposed = true;
             shared?.dispose();
