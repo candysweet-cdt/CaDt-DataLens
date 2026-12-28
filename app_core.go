@@ -354,9 +354,13 @@ func NewApp() *App {
 	}
 	// 内置 MCP 示例的依赖：字面量里就要用（Samples 与 mcp.Deps.PrepareServer 共用一份）。
 	sampleDeps := mcpsamples.Deps{Logf: writeAppLog, Version: appVersion}
+	// 搜索器先声明变量：watchDeps 的文件变化回调要指向同一个实例（见下方 Searcher 字段）。
+	var searcherSvc *search.Searcher
 	watchDeps := watch.Deps{
 		Emit: func(event string, data any) { emitAppEvent(event, data) },
 		Logf: writeAppLog,
+		// 文件监听事件 / 工作区切换关闭 → 搜索分页摘要按根失效（包级函数，不是绑定）。
+		OnWorkspaceChanged: func(root string) { search.InvalidateWorkspaceCache(searcherSvc, root) },
 	}
 	scheduleDeps := aischedule.Deps{
 		Emit: func(event string, data any) { emitAppEvent(event, data) },
@@ -394,11 +398,12 @@ func NewApp() *App {
 		Logf:   writeAppLog,
 	})
 	toolRunner := toolsettings.RuntimeReader(toolSvc)
+	searcherSvc = &search.Searcher{DataContainer: dataContainerFn}
 	a := &App{Reader: reading.NewReader(reading.Deps{
 		Emit:         func(event string, data any) { routeOwnedEvent(winReg, "reading", event, data) },
 		Logf:         writeAppLog,
 		DebugEnabled: applog.DevMode,
-	}), Runner: run.NewRunner(run.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "run", event, data) }}), Host: browser.NewHost(browserDeps), Searcher: &search.Searcher{DataContainer: dataContainerFn}, scheduler: aiScheduler, aiScheduleBindings: aischedule.NewBindings(aiScheduler), Bridge: cmdbridge.NewBridge(cmdbridge.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "cmd", event, data) }}), Terminal: terminal.NewTerminal(terminal.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "term", event, data) }}), Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
+	}), Runner: run.NewRunner(run.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "run", event, data) }}), Host: browser.NewHost(browserDeps), Searcher: searcherSvc, scheduler: aiScheduler, aiScheduleBindings: aischedule.NewBindings(aiScheduler), Bridge: cmdbridge.NewBridge(cmdbridge.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "cmd", event, data) }}), Terminal: terminal.NewTerminal(terminal.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "term", event, data) }}), Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
 		Logf:   writeAppLog,
 		Config: pluginsConfigStore{},
 		// 整目录增删期间关掉 watcher 的破坏计数：删旧目录→复制新目录在 watcher

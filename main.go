@@ -20,6 +20,7 @@ import (
 	"datalens/internal/installercli"
 	"datalens/internal/launchargs"
 	"datalens/internal/mcpbridge"
+	"datalens/internal/search"
 	"datalens/internal/mcpserver"
 	"datalens/internal/patch"
 	"datalens/internal/patchcli"
@@ -367,6 +368,8 @@ func main() {
 	// 「Run 内部终止」与「正常/错误返回」——原生层终止既无 panic 堆栈也无 WER。
 	writeAppLog("info", "进入 wails.Run 主消息循环")
 	err := wailsApp.Run()
+	// 应用退出：取消全部在飞搜索任务（包级函数，不向前端暴露生命周期绑定）。
+	search.CancelAllSearches(app.Searcher)
 	if err != nil {
 		writeAppLog("error", "wails.Run 已返回（错误）：%v", err)
 		// 启动期失败（如 MCP 变体端口被抢）不能静默 exit 0：调用方/启动器需要失败信号。

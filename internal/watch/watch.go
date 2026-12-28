@@ -79,8 +79,11 @@ func (w *Watcher) WatchWorkspaceFor(owner, root string) error {
 	root = strings.TrimSpace(root)
 	w.mu.Lock()
 	if old := w.slotLocked(owner); old != nil {
+		oldRoot := old.root
 		stopSlotLocked(old)
 		w.setSlotLocked(owner, nil)
+		// 换根 / 撤监听（工作区切换或关闭）：旧根上的派生缓存立即可失效。
+		w.deps.notifyWorkspaceChanged(oldRoot)
 	}
 	if root == "" {
 		// 工作区槽撤了：登记过仓库根的窗口要为它单开一路，否则 git 刷新立刻失明
@@ -129,6 +132,8 @@ func (w *Watcher) startWorkspaceWatch(owner, root string) *watchSlot {
 				"present":  b.Present,
 				"overflow": b.Overflow,
 			})
+			// 宿主侧派生缓存（搜索分页摘要）随文件事件立即失效，与前端事件同一批。
+			w.deps.notifyWorkspaceChanged(root)
 		})
 		err := watchDirectory(root, stop, func(events []watchEvent, overflow bool) {
 			batch.add(withoutWorktreeEvents(events), overflow)

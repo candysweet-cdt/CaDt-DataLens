@@ -825,9 +825,20 @@ function mockUsageStats() {
             share: totalTokens > 0 ? tokens / totalTokens : 0,
         }))
         .sort((a, b) => b.tokens - a.tokens);
+    const todayRow = dailyModelUsage[dailyModelUsage.length - 1];
+    const todayModels = (todayRow && todayRow.models) || [];
+    const curHour = now.getHours();
+    const todayHourly = Array.from({length: 24}, (_, h) => ({
+        hour: h,
+        models: h > curHour ? [] : todayModels.map((m: any) => ({
+            model: m.model,
+            tokens: Math.round((m.tokens / 10) * (0.4 + 0.6 * Math.sin(((h + 1) / 24) * Math.PI))),
+        })),
+    }));
     const snapshot = {
         generatedAt: Date.now(),
         range: '30d',
+        todayHourly,
         summary: {
             totalTokens,
             peakDayTokens: peak.tokens,
@@ -2587,6 +2598,8 @@ const mockBackend: any = {
         }
         return result;
     },
+    // 与 Go Searcher.CancelSearch 对齐：dev mock 无后台任务，恒返回 false（幂等、不抛错）。
+    async CancelSearch(requestID: any) { return false; },
     async FindFiles(root: any, pattern: any, maxResults: any) {
         const pat = String(pattern || '*').trim() || '*';
         const limit = Math.max(1, Math.min(Number(maxResults) || 300, 1000));

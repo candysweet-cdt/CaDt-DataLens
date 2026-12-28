@@ -162,6 +162,7 @@ BrowserStow
 CaDtRuntimeDiagnostics
 CancelPluginInstall
 CancelReadingSearch
+CancelSearch
 CancelUpdateDownload
 CaptureAppScreenshot
 CaptureAppScreenshotRegion

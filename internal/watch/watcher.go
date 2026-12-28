@@ -72,6 +72,16 @@ type Deps struct {
 	Emit func(event string, data any)
 	// Logf 诊断日志（根壳注入 writeAppLog）。
 	Logf func(level, format string, args ...any)
+	// OnWorkspaceChanged 工作区文件变化 / 工作区切换或关闭时的宿主回调（可选）。
+	// 用于让按根缓存的派生数据（如搜索分页摘要）立即失效；不改变前端事件契约。
+	OnWorkspaceChanged func(root string)
+}
+
+// notifyWorkspaceChanged 通知宿主某工作区根发生变化（root 为空不回调）。
+func (d Deps) notifyWorkspaceChanged(root string) {
+	if d.OnWorkspaceChanged != nil && root != "" {
+		d.OnWorkspaceChanged(root)
+	}
 }
 
 func (d Deps) emit(event string, data any) {

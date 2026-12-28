@@ -110,11 +110,21 @@ test('files / count 模式与空结果', () => {
     const files = formatSearchAnswer(mockStyle, {outputMode: 'files'}, {rootNorm: 'C:/ws'});
     assert.match(files, /匹配文件（本次显示 2 条（offset 0）/);
     assert.match(files, /a\.go/);
-    assert.match(files, /结果已截断/);
+    assert.match(files, /结果不完整/);
     const counts = formatSearchAnswer(result, {outputMode: 'count'}, {rootNorm: 'C:/ws'});
     assert.match(counts, /a\.go: 3/);
     assert.match(counts, /b\.go: 1/);
     assert.equal(formatSearchAnswer({hits: []}, {}, {query: 'nope'}), '没有找到匹配：nope');
+});
+
+test('零命中且扫描被截断时提示不代表不存在', () => {
+    const text = formatSearchAnswer({hits: [], truncated: true}, {}, {query: 'appVersion'});
+    assert.doesNotMatch(text, /没有找到匹配/);
+    assert.match(text, /appVersion/);
+    assert.match(text, /扫描被截断/);
+    assert.match(text, /不代表不存在/);
+    // truncated 为假时保持原文案，不多话
+    assert.equal(formatSearchAnswer({hits: [], truncated: false}, {}, {query: 'appVersion'}), '没有找到匹配：appVersion');
 });
 
 test('工具定义 / Go 绑定 / mock 三处接线齐全', () => {
@@ -274,10 +284,15 @@ test('单条命中超预算也保留它并截断 context 行，不输出空、�
     assert.doesNotMatch(text, /offset=0 继续/, '不应给原地打转的 offset');
 });
 
-test('扫描达硬顶时提示收窄条件（total=1000）', () => {
+test('总数 1000 不是截断信号', () => {
     const text = formatSearchAnswer({hits: [{path: 'C:/ws/a.go', line: 1, preview: 'x'}], total: 1000, returned: 1, offset: 0},
         {outputMode: 'content'}, {rootNorm: 'C:/ws'});
-    assert.match(text, /已达扫描上限/);
+    assert.doesNotMatch(text, /已达扫描上限/);
+    assert.match(formatSearchAnswer({hits: [], total: 2, offset: 2}), /本页为空/);
+    assert.match(formatSearchAnswer({hits: [{path: 'a'}], total: 1, truncated: true}), /结果不完整/);
+    const hits = Array.from({length: 250}, () => ({path: 'a.go'}));
+    assert.equal(filterSearchResult({hits}, '*.go', '', () => true).result.hits.length, 250);
+    assert.equal(normalizeSearchOptions({offset: 1000001}).offset, 1000001);
 });
 
 test('零命中正则提示：含正则语法忘传 regex 时明确提示，有命中不打扰', () => {
@@ -298,4 +313,87 @@ test('零命中正则提示：含正则语法忘传 regex 时明确提示，有�
     const plain = formatSearchAnswer({hits: []}, normalizeSearchOptions({query: 'applySettings'}),
         {rootNorm: 'C:/ws', query: 'applySettings'});
     assert.doesNotMatch(plain, /忘传 regex:true/);
+});
+
+test('区分仅文件名命中；超大文件已走流式扫描不再声称未搜索正文', () => {
+    assert.match(formatSearchAnswer({hits: [{path: 'a.txt', nameOnly: true}]}), /a.txt（仅文件名匹配）/);
+    // oversized 现在只表示「经流式扫描的大文件数」，不得再输出「未搜索正文」的旧文案
+    const text = formatSearchAnswer({hits: [{path: 'a.txt', line: 1, preview: 'x'}], oversized: 2, total: 1, returned: 1, offset: 0});
+    assert.doesNotMatch(text, /未搜索正文/);
+    assert.doesNotMatch(formatSearchAnswer({hits: [], oversized: 2}), /未搜索正文/);
+});
+
+test('搜索取消状态：绝不解释成没有匹配', () => {
+    const text = formatSearchAnswer({hits: [], cancelled: true, truncated: true}, {}, {query: 'appVersion'});
+    assert.match(text, /搜索已取消/);
+    assert.match(text, /不代表没有匹配/);
+    assert.doesNotMatch(text, /没有找到匹配/);
+    // 取消优先于「本页为空 / 无匹配」等其它状态
+    const withHits = formatSearchAnswer({hits: [{path: 'C:/ws/a.go', line: 1, preview: 'x'}], cancelled: true}, {}, {query: 'x'});
+    assert.match(withHits, /搜索已取消/);
+});
+
+test('不完整原因与快照失效分别提示；缓存命中不占输出', () => {
+    // 超长正则行跳过 / 文件读取失败 → incompleteReason 原样带上
+    const r = formatSearchAnswer({hits: [], truncated: true, incompleteReason: '有 2 行超长文本被跳过'}, {}, {query: 'x'});
+    assert.match(r, /不代表不存在/);
+    assert.match(r, /有 2 行超长文本被跳过/);
+    const hits = formatSearchAnswer({hits: [{path: 'a'}], truncated: true, incompleteReason: '有 1 个文件读取失败'}, {}, {query: 'x'});
+    assert.match(hits, /结果不完整/);
+    assert.match(hits, /有 1 个文件读取失败/);
+    // 快照变化（缓存失效后重扫）需要让模型知道这是新结果，并提示分页位置可能变化
+    const changed = formatSearchAnswer({hits: [{path: 'a'}], snapshotChanged: true, total: 1, returned: 1, offset: 0}, {}, {query: 'x'});
+    assert.match(changed, /检测到工作区变化，搜索结果已刷新/);
+    assert.match(changed, /必要时从 offset=0 重新查看/);
+    // 缓存命中是内部诊断：不向模型输出
+    const cached = formatSearchAnswer({hits: [{path: 'a'}], cacheHit: true, total: 1, returned: 1, offset: 5}, {}, {query: 'x'});
+    assert.doesNotMatch(cached, /缓存/);
+    // 当前页为空但 total>0 是翻页越界，不是「没有找到匹配」
+    const emptyPage = formatSearchAnswer({hits: [], total: 30, returned: 0, offset: 30}, {}, {query: 'x'});
+    assert.match(emptyPage, /本页为空/);
+    assert.doesNotMatch(emptyPage, /没有找到匹配/);
+});
+
+test('快照变化组合：空结果 / 截断 / 取消 / files / count', () => {
+    // 1. 重新扫描后仍有命中
+    const withHits = formatSearchAnswer({hits: [{path: 'C:/ws/a.go', line: 1, preview: 'x'}], snapshotChanged: true, total: 1, returned: 1, offset: 0}, {}, {rootNorm: 'C:/ws', query: 'x'});
+    assert.match(withHits, /检测到工作区变化，搜索结果已刷新/);
+    // 2. 重新扫描后当前页为空（total>0）
+    const emptyPage = formatSearchAnswer({hits: [], snapshotChanged: true, total: 5, returned: 0, offset: 9}, {}, {query: 'x'});
+    assert.match(emptyPage, /本页为空/);
+    assert.match(emptyPage, /检测到工作区变化，搜索结果已刷新/);
+    // 3. 重新扫描后总命中为 0
+    const zero = formatSearchAnswer({hits: [], snapshotChanged: true, total: 0}, {}, {query: 'x'});
+    assert.match(zero, /没有找到匹配/);
+    assert.match(zero, /检测到工作区变化，搜索结果已刷新/);
+    // 4. 重新扫描又发生超时/不完整：不能宣称「已刷新」为完整结果
+    const partial = formatSearchAnswer({hits: [], truncated: true, snapshotChanged: true, incompleteReason: '扫描超过 30 秒软截止'}, {}, {query: 'x'});
+    assert.match(partial, /已重新扫描但结果不完整/);
+    assert.match(partial, /必要时从 offset=0 重新查看/);
+    assert.doesNotMatch(partial, /搜索结果已刷新/);
+    // 5. 重新扫描过程中取消：优先返回取消状态，不说「已刷新」
+    const cancelled = formatSearchAnswer({hits: [], cancelled: true, snapshotChanged: true, truncated: true}, {}, {query: 'x'});
+    assert.match(cancelled, /搜索已取消/);
+    assert.doesNotMatch(cancelled, /已刷新/);
+    assert.doesNotMatch(cancelled, /没有找到匹配/);
+    // 6. files 模式
+    const files = formatSearchAnswer({fileList: ['C:/ws/a.go'], snapshotChanged: true, total: 1, returned: 1, offset: 0}, {outputMode: 'files'}, {rootNorm: 'C:/ws'});
+    assert.match(files, /检测到工作区变化，搜索结果已刷新/);
+    // 7. count 模式
+    const counts = formatSearchAnswer({counts: [{path: 'C:/ws/a.go', count: 2}], snapshotChanged: true, total: 1, returned: 1, offset: 0}, {outputMode: 'count'}, {rootNorm: 'C:/ws'});
+    assert.match(counts, /检测到工作区变化，搜索结果已刷新/);
+    // 正常缓存命中不输出无价值诊断
+    const plain = formatSearchAnswer({hits: [{path: 'C:/ws/a.go', line: 1, preview: 'x'}], cacheHit: true, total: 1, returned: 1, offset: 0}, {}, {rootNorm: 'C:/ws', query: 'x'});
+    assert.doesNotMatch(plain, /工作区变化/);
+});
+
+test('取消链路接线：read-bundle 下传 requestId、停止时 CancelSearch、mock 有同名方法', () => {
+    const read = (rel) => readFileSync(new URL('../../../' + rel, import.meta.url), 'utf8');
+    const bundle = read('src/ai/tools/bundles/read-bundle.ts');
+    assert.match(bundle, /requestId/);
+    assert.match(bundle, /searchRequestId/);
+    const turn = read('src/ai/compose/turn-factory.ts');
+    assert.match(turn, /CancelSearch\(message\.searchRequestId\)/);
+    assert.match(read('src/dev/mock-backend.ts'), /async CancelSearch\(/);
+    assert.match(read('src/types/backend.d.ts'), /CancelSearch\(requestID: string\): Promise<boolean>/);
 });

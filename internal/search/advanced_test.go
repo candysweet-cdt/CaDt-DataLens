@@ -1,11 +1,13 @@
 package search
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 高级检索（AI search_text 一期 + 二期）的双路径护栏。
@@ -61,11 +63,7 @@ func dualPathSearch(t *testing.T, root, query string, opts SearchOptions, want [
 		if _, err := exec.LookPath("rg"); err != nil {
 			t.Skip("未安装 rg，跳过双路径对拍")
 		}
-		t.Setenv("DATALENS_NO_RG", "")
-		res, err := (&Searcher{}).SearchWorkspaceAdvanced(root, query, opts)
-		if err != nil {
-			t.Fatal(err)
-		}
+		res := referenceRgSearch(t, root, query, opts)
 		got := normalizeAdvancedHits(res.Hits)
 		assertAdvancedHits(t, got, want)
 	})
@@ -219,13 +217,13 @@ func TestAdvancedOutputModeFilesAndCount(t *testing.T) {
 	// rg 可用时，对拍 files/count 两种输出形态
 	if _, err := exec.LookPath("rg"); err == nil {
 		t.Setenv("DATALENS_NO_RG", "")
-		rgFiles, err := app.SearchWorkspaceAdvanced(dir, "foo", SearchOptions{OutputMode: "files", MaxResults: 100})
-		if err != nil || len(rgFiles.FileList) != len(wantFiles) {
-			t.Fatalf("rg files 模式与内置路径漂移：%+v err=%v", rgFiles, err)
+		rgFiles := referenceRgSearch(t, dir, "foo", SearchOptions{OutputMode: "files", MaxResults: 100})
+		if len(rgFiles.FileList) != len(wantFiles) {
+			t.Fatalf("rg files 模式与内置路径漂移：%+v", rgFiles)
 		}
-		rgCounts, err := app.SearchWorkspaceAdvanced(dir, "foo", SearchOptions{OutputMode: "count", MaxResults: 100})
-		if err != nil || len(rgCounts.Counts) != len(wantFiles) {
-			t.Fatalf("rg count 模式与内置路径漂移：%+v err=%v", rgCounts, err)
+		rgCounts := referenceRgSearch(t, dir, "foo", SearchOptions{OutputMode: "count", MaxResults: 100})
+		if len(rgCounts.Counts) != len(wantFiles) {
+			t.Fatalf("rg count 模式与内置路径漂移：%+v", rgCounts)
 		}
 	}
 }
@@ -354,5 +352,164 @@ func TestAdvancedPaginationFilesAndCount(t *testing.T) {
 	if len(counts.Counts) != 2 || counts.Returned != 2 || counts.Offset != 0 || counts.Total != allFileCount {
 		t.Fatalf("count 分页回报不对：counts=%d returned=%d offset=%d total=%d（期望 %d）",
 			len(counts.Counts), counts.Returned, counts.Offset, counts.Total, allFileCount)
+	}
+}
+
+// AI 固定走 Go 引擎，直接调用 rg 作为小样本对照，避免两次实际都测到 Go。
+func referenceRgSearch(t *testing.T, root, query string, opts SearchOptions) *SearchResult {
+	t.Helper()
+	spec, err := newSearchSpec(query, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.maxResults = searchHardMaxResults
+	if !opts.IncludeIgnored {
+		spec.ignore = LoadIgnoreRules(root)
+	}
+	spec.git = loadGitIgnore(root)
+	r, ok := searchWithRipgrep(root, spec)
+	if !ok {
+		t.Fatal("rg 执行失败")
+	}
+	applyOutputMode(r, spec)
+	return r
+}
+
+func TestAdvancedDensePages(t *testing.T) {
+	dir := t.TempDir()
+	writeSearchFile(t, filepath.Join(dir, "a.go"), strings.Repeat("hit hit\n", 550))
+	writeSearchFile(t, filepath.Join(dir, "b.go"), "hit")
+	writeSearchFile(t, filepath.Join(dir, "hit.txt"), "nothing")
+	for _, tc := range []struct {
+		mode                    string
+		offset, total, returned int
+	}{
+		{"content", 1000, 1102, 50}, {"content", 1099, 1102, 3}, {"files", 0, 3, 3}, {"count", 0, 3, 3},
+	} {
+		r, err := (&Searcher{}).SearchWorkspaceAdvanced(dir, "hit", SearchOptions{Offset: tc.offset, OutputMode: tc.mode, Context: 1})
+		if err != nil || r.Truncated || r.Total != tc.total || r.Returned != tc.returned {
+			t.Fatalf("%+v: %+v %v", tc, r, err)
+		}
+		if tc.mode == "count" && (r.Counts[1].Count != 1100 || r.Counts[0].Count != 0) {
+			t.Fatal(r.Counts)
+		}
+		if tc.offset == 1099 && (r.Hits[1].Column != 5 || r.Hits[1].Line != 550 || len(r.Hits[1].Before) != 1 || r.Hits[2].Name != "b.go") {
+			t.Fatal(r.Hits)
+		}
+	}
+}
+
+func TestAdvancedDeadlineAndLongLine(t *testing.T) {
+	root := t.TempDir()
+	writeSearchFile(t, filepath.Join(root, "a.txt"), strings.Repeat("x", searchMaxLineBytes+4)+"\n\nfound")
+	spec, err := newSearchSpec("found", SearchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := scanAdvancedPage(root, spec, time.Now().Add(-time.Second))
+	if err != nil || !r.Truncated || r.Files != 0 {
+		t.Fatal(r, err)
+	}
+	for _, q := range []string{"found", "^$"} {
+		r, err := (&Searcher{}).SearchWorkspaceAdvanced(root, q, SearchOptions{Regex: true})
+		if err != nil || r.Truncated || r.Total != 1 {
+			t.Fatal(q, r, err)
+		}
+	}
+}
+
+// 仅显式指定本地样本根目录时运行，不将开发机路径写进测试。
+func BenchmarkAdvancedWorkspace(b *testing.B) {
+	root := os.Getenv("CADT_SEARCH_BENCH_ROOT")
+	if root == "" {
+		b.Skip("set CADT_SEARCH_BENCH_ROOT")
+	}
+	for _, q := range []string{"流式连接", "appVersion", "func main"} {
+		b.Run(q, func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				r, err := (&Searcher{}).SearchWorkspaceAdvanced(root, q, SearchOptions{})
+				if err != nil || r.Truncated {
+					b.Fatalf("incomplete: %v", err)
+				}
+				b.ReportMetric(float64(r.Files), "files")
+				b.ReportMetric(float64(r.Total), "hits")
+			}
+		})
+	}
+}
+
+// 分页缓存基准：首页 = 全新 Searcher 完整扫描；第二/三页 = 同一 Searcher 的缓存命中页。
+func BenchmarkAdvancedFirstPage(b *testing.B) {
+	root := os.Getenv("CADT_SEARCH_BENCH_ROOT")
+	if root == "" {
+		b.Skip("set CADT_SEARCH_BENCH_ROOT")
+	}
+	for _, q := range []string{"流式连接", "appVersion", "func main", "search", "zzzz-nonexistent-424242"} {
+		b.Run(q, func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				r, err := (&Searcher{}).SearchWorkspaceAdvanced(root, q, SearchOptions{Limit: 50})
+				if err != nil || r.Truncated {
+					b.Fatalf("incomplete: %v", err)
+				}
+				b.ReportMetric(float64(r.Files), "files")
+				b.ReportMetric(float64(r.Total), "hits")
+			}
+		})
+	}
+}
+
+func BenchmarkAdvancedCachedPage(b *testing.B) {
+	root := os.Getenv("CADT_SEARCH_BENCH_ROOT")
+	if root == "" {
+		b.Skip("set CADT_SEARCH_BENCH_ROOT")
+	}
+	for _, q := range []string{"流式连接", "appVersion", "func main", "search", "zzzz-nonexistent-424242"} {
+		b.Run(q, func(b *testing.B) {
+			s := &Searcher{}
+			seed, err := s.SearchWorkspaceAdvanced(root, q, SearchOptions{Limit: 50})
+			if err != nil || seed.Truncated {
+				b.Fatalf("seed: %v", err)
+			}
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				off := 50
+				if i%2 == 1 {
+					off = 100
+				}
+				r, err := s.SearchWorkspaceAdvanced(root, q, SearchOptions{Offset: off, Limit: 50})
+				if err != nil || r.Truncated || !r.CacheHit {
+					b.Fatalf("page: %v err=%v cacheHit=%v", r, err, r != nil && r.CacheHit)
+				}
+			}
+		})
+	}
+}
+
+func TestAdvancedLongRegexPreview(t *testing.T) {
+	dir := t.TempDir()
+	writeSearchFile(t, filepath.Join(dir, "a.txt"), strings.Repeat("行", 5000)+"\n"+strings.Repeat("中", 5000))
+	r, err := (&Searcher{}).SearchWorkspaceAdvanced(dir, "中+", SearchOptions{Regex: true, Context: 1})
+	if err != nil || r.Truncated || r.Total != 1 {
+		t.Fatal(r, err)
+	}
+	h := r.Hits[0]
+	if h.Length != 5000 || len(h.Preview) > 1600 || len(h.Before[0].Text) > 803 || strings.Contains(h.Preview+h.Before[0].Text, "�") {
+		t.Fatal("预览截断应保持 UTF-8 及原始长度")
+	}
+}
+
+func TestAdvancedOversized(t *testing.T) {
+	root := t.TempDir()
+	writeSearchFile(t, filepath.Join(root, "a.txt"), strings.Repeat("x", searchMaxFileSize+1))
+	// 超 4 MiB 的文件走流式扫描（不再跳过正文）：单行 4 MiB+1 个 x → 全量统计、当前页只取前 50 条。
+	r, err := (&Searcher{}).SearchWorkspaceAdvanced(root, "x", SearchOptions{Pattern: "a.txt"})
+	if err != nil || r.Oversized != 1 || r.Files != 1 || r.Truncated || r.Cancelled {
+		t.Fatal(r, err)
+	}
+	if r.Total != searchMaxFileSize+1 || r.Returned != searchDefaultLimit || len(r.Hits) != searchDefaultLimit {
+		t.Fatalf("total=%d returned=%d hits=%d", r.Total, r.Returned, len(r.Hits))
+	}
+	if r.Hits[0].Line != 1 || r.Hits[0].Column != 1 || r.Hits[1].Column != 2 {
+		t.Fatalf("命中行列不对：%+v %+v", r.Hits[0], r.Hits[1])
 	}
 }

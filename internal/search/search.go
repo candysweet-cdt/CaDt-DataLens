@@ -3,6 +3,7 @@ package search
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"datalens/internal/appdata"
 	"errors"
 	"io"
@@ -20,11 +21,20 @@ import (
 )
 
 // ===== 搜索器与过滤规则 =====
-// Searcher 工作区检索与 glob 引擎（无状态）。
+// Searcher 工作区检索与 glob 引擎。搜索本身按调用独立（无跨调用可变逻辑状态），
+// 只额外持有：搜索取消注册表（cancel.go）、短生命周期分页缓存（cache.go）与测试计数器。
 type Searcher struct {
 	// DataContainer returns the host-resolved workspace data container. nil keeps
 	// the legacy in-project .cadt lookup.
 	DataContainer func(workspace string) (string, error)
+
+	initMu  sync.Mutex
+	tasks   *searchTaskRegistry
+	cache   *pageCache
+	stats   searchStats
+	scanSeq atomic.Uint64 // 搜索启动序号（单调递增：并发时较晚启动的成功扫描优先发布）
+	// testHook 是测试用的阶段同步/屏障接缝（nil 时零开销；仅同包测试设置）。
+	testHook func(stage string)
 }
 
 const (
@@ -52,6 +62,18 @@ var defaultIgnoreNames = []string{
 	".gradle", ".cache",
 	// Python 虚拟环境：几万个文件、检索无意义
 	".venv", "venv", "site-packages",
+}
+
+// defaultIgnorePaths 是「默认软忽略」的路径型规则（相对工作区根），由 LoadIgnoreRules 与
+// defaultIgnoreNames 一起注入：沙箱探测产物动辄数万文件，内置扫描的收集阶段（searchBudget
+// 墙钟）会在它上面耗尽、后面的目录一个都收集不到，根目录检索退化成恒 0 命中
+// （2026-12-28：.cadt/release-probes 66,840 文件 / 3.3G）。同样是软忽略，用户可在
+// .cadt/config/search-ignore 用 ! 前缀覆盖。
+// 注意：不得把 .cadt/tmp 纳入默认忽略 —— AI 中间产物按设计保持可搜（search_test 的
+// TestSearchWorkspaceSkipsWorktreeBuiltin 钉住「.cadt/tmp 保留、worktree 跳过」），
+// fsops 的 list_dir 同样保留 .cadt/tmp；它量级小且会被存储清理回收。
+var defaultIgnorePaths = []string{
+	".cadt/release-probes",
 }
 
 // searchSkipDirs 硬编码忽略表，仅供安全/正确性用途（wipeguard 结构指纹、cognition drift），
@@ -227,6 +249,9 @@ type SearchOptions struct {
 	// IncludeIgnored：本次搜索临时放行所有被忽略目录（默认软规则 + 用户 search-ignore），
 	// 仅本次生效、不写配置。二进制扩展名与 worktree 跳过仍保留（硬编码，不受此开关影响）。
 	IncludeIgnored bool `json:"includeIgnored"`
+	// RequestID：本次调用的搜索任务标识（前端生成，一次搜索一个）。带上后可被
+	// CancelSearch(requestID) 取消；为空表示不可取消（兼容旧调用）。
+	RequestID string `json:"requestId,omitempty"`
 }
 
 // ContextLine 命中行的上下文（行号 + 原文），前后各最多 searchMaxContext 行。
@@ -275,6 +300,23 @@ type SearchResult struct {
 	Hits      []SearchHit `json:"hits"`
 	Truncated bool        `json:"truncated"`
 	Files     int         `json:"files"`
+	// Oversized 现在表示「超过 4 MiB、经流式扫描的大文件数」（旧版是未搜正文的跳过数）。
+	Oversized int `json:"oversized,omitempty"`
+	// Cancelled：搜索被用户主动取消（与 Truncated / 零命中语义互斥，绝不当作「没有匹配」）。
+	Cancelled bool `json:"cancelled,omitempty"`
+	// IncompleteReason：结果不完整的人类可读原因（超时 / 超长正则行跳过 / 读取失败）。
+	IncompleteReason string `json:"incompleteReason,omitempty"`
+	// SkippedFiles：读取失败被跳过的文件数；SkippedLines：超长行跳过正则的行数。
+	SkippedFiles int `json:"skippedFiles,omitempty"`
+	SkippedLines int `json:"skippedLines,omitempty"`
+	// CacheHit：本次翻页复用了短生命周期摘要缓存（内部诊断，前端不向模型输出）。
+	CacheHit bool `json:"cacheHit,omitempty"`
+	// SnapshotChanged：分页缓存因文件变化失效并已重新完整扫描。
+	SnapshotChanged bool `json:"snapshotChanged,omitempty"`
+	// pageStale：当前页重读时文件已变化或读取中断（不发布缓存；缓存命中路径据此重扫）。
+	pageStale bool
+	// pageOverBudget：生成当前页阶段超出独立预算（不发布缓存，区别于扫描阶段超时）。
+	pageOverBudget bool
 	// Total/Returned/Offset 是分页回报：total 为本次扫描到的命中总数（切片前），
 	// returned 为本页实际返回条数，offset 为本页起点。前端据此提示「用 offset 继续取」。
 	Total    int `json:"total"`
@@ -420,6 +462,7 @@ func foldMatchAt(s string, want []rune) (int, bool) {
 // searchSpec 一次检索的归一化参数（内部用，不进 Wails 绑定）。
 // 两条扫描路径（rg / 内置）共用同一份 spec，保证参数语义不漂移。
 type searchSpec struct {
+	advanced       bool
 	privateMask    func(string, os.DirEntry) bool
 	query          string
 	needle         string // 模式化后小写（字面量 / fuzzy 用）
@@ -432,11 +475,12 @@ type searchSpec struct {
 	exclude        string
 	maxResults     int
 	offset         int // 分页起点（按命中计）
-	limit          int // 本页条数（按命中计）；maxResults = offset + limit 的扫描上限
+	limit          int // 本页条数（按命中计）
 	context        int
 	outputMode     string
 	fileOnly       bool
 	includeIgnored bool         // 本次临时放行全部目录忽略规则（不写配置）
+	requestID      string       // 搜索任务标识（取消用，不进缓存键）
 	ignore         *IgnoreRules // 用户自定义排除表（search-ignore），按扫描根加载
 	git            *IgnoreRules // 根 .gitignore，只用于降权打分（不是排除依据）
 	// tierCache 同一次检索内「相对路径 → 档位/降权分」的缓存。收集阶段与
@@ -461,6 +505,7 @@ func newSearchSpec(query string, opts SearchOptions) (*searchSpec, error) {
 		limit:          opts.Limit,
 		fileOnly:       opts.FileOnly,
 		includeIgnored: opts.IncludeIgnored,
+		requestID:      strings.TrimSpace(opts.RequestID),
 	}
 	if spec.outputMode == "" {
 		spec.outputMode = "content"
@@ -488,11 +533,7 @@ func newSearchSpec(query string, opts SearchOptions) (*searchSpec, error) {
 	if spec.offset < 0 {
 		spec.offset = 0
 	}
-	// 扫描上限固定为硬顶：排序在扫描截断之后进行，若上限随 offset 变化，
-	// 各页拿到的命中集不同 → 排序后顺序漂移 → offset 切片对不上（翻页错乱）。
-	// 固定上限让所有页看到同一条排序后序列，切片才稳定。命中总量另受 searchBudget /
-	// searchMaxPerFile 约束，扫满硬顶不会失控。files/count 按文件数分页同理需要足够命中去重。
-	spec.maxResults = searchHardMaxResults
+	spec.advanced = true
 	if spec.regex {
 		pat := spec.query
 		if !spec.caseSensitive {
@@ -550,17 +591,46 @@ func isWordByte(b byte) bool {
 // findMatches 返回一行内所有命中的字节区间 [start, end)。
 // 正则模式用 Go regexp（RE2，线性时间，无灾难性回溯）；字面量模式沿用 ASCII 折叠快路径。
 func (spec *searchSpec) findMatches(line string) [][2]int {
+	spans, _ := spec.matchWindow(line, 0, -1)
+	return spans
+}
+
+// matchWindow 仅保存当前页需要的区间。limit=0 只计数，-1 沿用旧入口的全部匹配。
+func (spec *searchSpec) matchWindow(line string, skip, limit int) ([][2]int, int) {
+	return spec.matchWindowCtx(context.Background(), line, skip, limit)
+}
+
+// matchWindowCtx 与 matchWindow 同语义；ctx 取消时尽快停止密集命中循环（每 4096 次
+// 匹配检查一次）。返回的计数可能因取消而不完整，调用方应在返回后检查 ctx.Err()。
+// 单次正则匹配本身不可抢占（RE2 线性时间，超长行已有独立跳过预算），属诚实边界。
+func (spec *searchSpec) matchWindowCtx(ctx context.Context, line string, skip, limit int) ([][2]int, int) {
 	if spec.regex {
-		locs := spec.re.FindAllStringIndex(line, -1)
-		out := make([][2]int, 0, len(locs))
-		for _, loc := range locs {
+		// 超长行密集命中时，统计阶段避免构造数百万个索引。
+		if limit == 0 && len(line) > 8192 {
+			n := 0
+			spec.re.ReplaceAllStringFunc(line, func(string) string {
+				n++
+				return ""
+			})
+			return nil, n
+		}
+		bound := -1
+		if limit > 0 && skip < len(line)+1 {
+			bound = skip + limit
+		}
+		locs := spec.re.FindAllStringIndex(line, bound)
+		if limit == 0 || skip >= len(locs) {
+			return nil, len(locs)
+		}
+		out := make([][2]int, 0, len(locs)-skip)
+		for _, loc := range locs[skip:] {
 			out = append(out, [2]int{loc[0], loc[1]})
 		}
-		return out
+		return out, len(locs)
 	}
 	needle := spec.needle
 	if needle == "" {
-		return nil
+		return nil, 0
 	}
 	foldASCII := !spec.caseSensitive && isASCIIString(needle) && isASCIIString(line)
 	haystack := line
@@ -576,8 +646,12 @@ func (spec *searchSpec) findMatches(line string) [][2]int {
 		haystack = line
 	}
 	var out [][2]int
+	count := 0
 	from := 0
 	for {
+		if count > 0 && count%4096 == 0 && ctx != nil && ctx.Err() != nil {
+			break // 密集命中期间响应取消（调用方检查 ctx.Err() 判定为取消）
+		}
 		var idx, end int
 		if foldRune {
 			var ok bool
@@ -599,14 +673,20 @@ func (spec *searchSpec) findMatches(line string) [][2]int {
 		}
 		if !spec.wholeWord ||
 			!(idx > 0 && isWordByte(line[idx-1])) && !(end < len(line) && isWordByte(line[end])) {
-			out = append(out, [2]int{idx, end})
+			count++
+			if count > skip && limit != 0 {
+				out = append(out, [2]int{idx, end})
+				if len(out) == limit {
+					break
+				}
+			}
 		}
 		from = end
 		if from >= len(haystack) {
 			break
 		}
 	}
-	return out
+	return out, count
 }
 
 // attachContextFromSlice 内置扫描路径：从同文件行数组附上前后文。
@@ -616,11 +696,11 @@ func attachContextFromSlice(hit *SearchHit, lines []string, lineIdx, n int) {
 	}
 	for i := lineIdx - n; i < lineIdx; i++ {
 		if i >= 0 {
-			hit.Before = append(hit.Before, ContextLine{Line: i + 1, Text: lines[i]})
+			hit.Before = append(hit.Before, ContextLine{Line: i + 1, Text: searchContextPreview(lines[i])})
 		}
 	}
 	for i := lineIdx + 1; i <= lineIdx+n && i < len(lines); i++ {
-		hit.After = append(hit.After, ContextLine{Line: i + 1, Text: lines[i]})
+		hit.After = append(hit.After, ContextLine{Line: i + 1, Text: searchContextPreview(lines[i])})
 	}
 }
 
@@ -683,18 +763,29 @@ func applyOutputMode(result *SearchResult, spec *searchSpec) {
 
 // ===== 文件名命中 =====
 type searchFileJob struct {
-	path    string
-	name    string
-	relDir  string
-	tier    int // 0 源码 / 1 产物 / 2 归档，由 spec.pathTier 在遍历时算出
-	penalty int // 降权分（tier 由它切出），档内排序用
+	nameOnly    bool
+	oversized   bool
+	large       bool // 超过 searchMaxFileSize：高级检索走流式扫描（stream.go）
+	path        string
+	name        string
+	relDir      string
+	tier        int // 0 源码 / 1 产物 / 2 归档，由 spec.pathTier 在遍历时算出
+	penalty     int // 降权分（tier 由它切出），档内排序用
+	size        int64
+	modTimeNano int64
 }
 
 type searchFileResult struct {
+	count      int
 	hits       []SearchHit
 	scanned    bool
 	overBudget bool
 	truncated  bool // Scanner 报错（超长行）导致本文件后面的内容没读
+	cancelled  bool // 用户主动取消（搜索 ctx 被取消）
+	// skippedLongLines：正则模式下因超长（>4MiB）被整行跳过的行数
+	skippedLongLines int
+	// checkpoints：大文件在计数阶段记录的稀疏定位检查点（深页续扫用）
+	checkpoints []fileCheckpoint
 }
 
 // nameHitMax 文件名兜底命中的补充上限：这类命中不读内容、代价可忽略，内容命中把
@@ -886,34 +977,47 @@ func nameHitRank(rootIsFile bool, spec *searchSpec, name, rel string) (tier, pen
 }
 
 // ===== 文件扫描 =====
-// scanSearchFile 单文件内容扫描（文件名兜底命中统一在 searchWorkspace 的
-// appendWorkspaceNameHits 收口，两条扫描路径语义一致）。
-func scanSearchFile(job searchFileJob, spec *searchSpec, deadline time.Time) searchFileResult {
+// scanSearchFile 单文件扫描，工作线程独占缓冲区。高级检索在投递阶段判断截止。
+// ctx 是搜索取消信号：每 256 行检查一次，被取消即返回 cancelled（不当作零命中）。
+func scanSearchFile(ctx context.Context, job searchFileJob, spec *searchSpec, deadline time.Time, buf []byte) searchFileResult {
 	var out searchFileResult
-	if time.Now().After(deadline) {
+	if job.nameOnly {
+		return out
+	}
+	if !spec.advanced && time.Now().After(deadline) {
 		out.overBudget = true
 		return out
 	}
 	f, err := os.Open(job.path)
 	if err != nil {
+		out.truncated = true
 		return out
 	}
 	defer f.Close()
-	head := make([]byte, 8192)
-	n, _ := f.Read(head)
+	head := buf[:8192]
+	n, err := f.Read(head)
+	if err != nil && err != io.EOF {
+		out.truncated = true
+		return out
+	}
 	if bytes.IndexByte(head[:n], 0) >= 0 {
 		return out
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		out.truncated = true
 		return out
 	}
 	out.scanned = true
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 32*1024), searchMaxLineBytes)
+	scanner := bufio.NewScanner(io.LimitReader(f, searchMaxFileSize+1))
+	maxLine := searchMaxLineBytes
+	if spec.advanced {
+		maxLine = searchMaxFileSize + 1
+	}
+	scanner.Buffer(buf, maxLine)
 	lineNo := 0
 	// processLine 返回 true 表示单文件命中已满，调用方可以提前收工。
 	processLine := func(line string, lineIdx int) bool {
-		if line == "" {
+		if line == "" && !(spec.advanced && spec.regex) {
 			return false
 		}
 		hitsBefore := len(out.hits)
@@ -922,7 +1026,11 @@ func scanSearchFile(job searchFileJob, spec *searchSpec, deadline time.Time) sea
 			// 接受，panic 掉整个进程不行（buildSearchPreview 内部本就有同样的收口）。
 			start = min(max(start, 0), len(line))
 			end = min(max(end, start), len(line))
-			preview, mStart, mEnd := buildSearchPreview(line, start, end-start)
+			visibleEnd := end
+			if spec.advanced && end-start > 1024 {
+				visibleEnd = start + searchPreviewBytes(line[start:end], 1024)
+			}
+			preview, mStart, mEnd := buildSearchPreview(line, start, visibleEnd-start)
 			hit := SearchHit{
 				Path:       job.path,
 				Name:       job.name,
@@ -941,8 +1049,26 @@ func scanSearchFile(job searchFileJob, spec *searchSpec, deadline time.Time) sea
 			out.hits = append(out.hits, hit)
 		}
 		// 模糊模式：整行先找字面命中（与老路径完全一致），没有再做子序列匹配（fzf 语义）
-		for _, span := range spec.findMatches(line) {
+		var spans [][2]int
+		if spec.advanced {
+			var n int
+			spans, n = spec.matchWindowCtx(ctx, line, max(0, spec.offset-out.count), spec.limit-len(out.hits))
+			out.count += n
+			if ctx != nil && ctx.Err() != nil {
+				out.cancelled = true
+				return true
+			}
+		} else {
+			spans = spec.findMatches(line)
+		}
+		for _, span := range spans {
 			appendHit(span[0], span[1], false)
+			if spec.advanced {
+				if len(out.hits) >= spec.limit {
+					return true
+				}
+				continue
+			}
 			if len(out.hits) >= searchMaxPerFile {
 				return true
 			}
@@ -952,14 +1078,18 @@ func scanSearchFile(job searchFileJob, spec *searchSpec, deadline time.Time) sea
 				appendHit(start, end, true)
 			}
 		}
-		return len(out.hits) >= searchMaxPerFile
+		return !spec.advanced && len(out.hits) >= searchMaxPerFile
 	}
 	nextLine := func() (string, bool) {
 		if !scanner.Scan() {
 			return "", false
 		}
 		lineNo++
-		if lineNo%512 == 0 && time.Now().After(deadline) {
+		if lineNo%256 == 0 && ctx != nil && ctx.Err() != nil {
+			out.cancelled = true
+			return "", false
+		}
+		if !spec.advanced && lineNo%512 == 0 && time.Now().After(deadline) {
 			out.overBudget = true
 			return "", false
 		}
@@ -1045,6 +1175,10 @@ func (s *Searcher) SearchWorkspaceAdvanced(root, query string, opts SearchOption
 }
 
 func (s *Searcher) searchWorkspace(root, query string, spec *searchSpec) (*SearchResult, error) {
+	return s.searchWorkspaceCtx(context.Background(), root, query, spec)
+}
+
+func (s *Searcher) searchWorkspaceCtx(ctx context.Context, root, query string, spec *searchSpec) (*SearchResult, error) {
 	root = strings.TrimSpace(root)
 	if root == "" {
 		return nil, errors.New("未打开工作区目录")
@@ -1081,6 +1215,25 @@ func (s *Searcher) searchWorkspace(root, query string, spec *searchSpec) (*Searc
 		gitRoot = filepath.Dir(root)
 	}
 	spec.git = loadGitIgnore(gitRoot)
+	if spec.advanced {
+		taskCtx, done, err := s.beginSearchTask(spec.requestID)
+		if err != nil {
+			// 重复 requestID：在任何遍历 / 扫描 / 缓存访问之前拒绝。
+			return nil, err
+		}
+		defer done()
+		// 外部 ctx 与任务 ctx 都要检查：取消可能早于任务注册到达（tombstone 消费后
+		// taskCtx 创建即已取消），也可能来自上游 ctx。
+		if (ctx != nil && ctx.Err() != nil) || taskCtx.Err() != nil {
+			return cancelledAdvancedResult(spec), nil
+		}
+		res, err := s.advancedSearch(taskCtx, root, spec, time.Now().Add(advancedSearchBudget))
+		if err == nil && res != nil && res.Cancelled {
+			// 统一取消语义：取消结果不带任何正常数据（Hits / FileList / Counts 全空）。
+			return cancelledAdvancedResult(spec), nil
+		}
+		return res, err
+	}
 	if spec.privateMask == nil && !spec.fuzzy && os.Getenv("DATALENS_NO_RG") == "" {
 		if res, ok := searchWithRipgrep(root, spec); ok {
 			if appendWorkspaceNameHits(root, spec, res, time.Now().Add(searchNameBudget)) {
@@ -1106,8 +1259,8 @@ func (s *Searcher) searchWorkspace(root, query string, spec *searchSpec) (*Searc
 // ===== 分页与内置扫描 =====
 // applyPagination 在 applyOutputMode 之后按 offset/limit 对「最终可见结果」切片。
 // content 模式切 Hits；files 切 FileList；count 切 Counts。切片前记录 Total（本次扫描
-// 到的命中/项总数，扫描上限固定为硬顶，故各页 Total 一致、顺序稳定），切片后记
-// Returned/Offset。若切片后仍有后续项，置 Truncated=true 表示「还有下一页」。
+// 到的命中/项总数），切片后记
+// Returned/Offset。Truncated 独立表示扫描未完成。
 func applyPagination(result *SearchResult, spec *searchSpec) {
 	if result == nil {
 		return
@@ -1145,97 +1298,16 @@ func pageSlice[T any](items []T, offset, limit int) []T {
 
 // scanWorkspaceBuiltin 纯 Go 扫描兜底路径（无 rg 或 rg 失败时）。
 func (s *Searcher) scanWorkspaceBuiltin(root string, spec *searchSpec) (*SearchResult, error) {
-	rootInfo, statErr := os.Stat(root)
-	rootIsFile := statErr == nil && !rootInfo.IsDir()
 	needle := spec.needle
-	pattern := spec.pattern
 	caseSensitive := spec.caseSensitive
 	fuzzy := spec.fuzzy
 	maxResults := spec.maxResults
-	deadline := time.Now().Add(searchBudget)
-	collectTimedOut := false
+	collectDeadline := time.Now().Add(searchBudget)
+	incomplete := false
 	srcJobs := make([]searchFileJob, 0, 256)
 	artJobs := make([]searchFileJob, 0, 32)
 	arcJobs := make([]searchFileJob, 0, 32)
-	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
-		if walkErr == nil && spec.privateMask != nil && spec.privateMask(path, d) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		// 收集阶段（整树遍历 + 每文件分档）同样吃墙钟预算：.gitignore 是逐文件列举式时
-		// 单文件打分可达数百毫秒，不设截止会让「收集」先跑几十分钟，内容扫描的
-		// searchBudget 根本没机会生效。超时按已收集的作业继续扫，结果标记为不完整。
-		if time.Now().After(deadline) {
-			collectTimedOut = true
-			return filepath.SkipAll
-		}
-		if walkErr != nil {
-			return nil
-		}
-		name := d.Name()
-		if d.IsDir() {
-			if path != root {
-				rel, relErr := filepath.Rel(root, path)
-				// AI 隔离 worktree 副本整棵跳过（按相对路径；从 worktree 内发起的检索不受影响）
-				if relErr == nil && SkipPath(rel) {
-					return filepath.SkipDir
-				}
-				// 用户排除表：按名字/路径匹配目录，整棵跳过
-				if relErr == nil && spec.ignore.ShouldSkipDir(name, filepath.ToSlash(rel)) {
-					return filepath.SkipDir
-				}
-			}
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		if searchBinaryExt[strings.ToLower(filepath.Ext(name))] {
-			return nil
-		}
-		// 用户排除表：按名字/路径匹配单个文件
-		if !rootIsFile {
-			if r, relErr := filepath.Rel(root, path); relErr == nil && spec.ignore.ShouldSkipFile(name, filepath.ToSlash(r)) {
-				return nil
-			}
-		}
-		// 文件根（FileOnly）：唯一 job 的相对路径就是文件名，不参与目录相对路径推导
-		rel := name
-		if !rootIsFile {
-			if r, relErr := filepath.Rel(root, path); relErr == nil {
-				rel = r
-			}
-		}
-		// filePattern 下推：不匹配的文件不进扫描队列（前端仍会兜底过滤一次，口径一致）
-		if pattern != "" && !globMatchPath(pattern, filepath.ToSlash(rel), name) {
-			return nil
-		}
-		// excludePattern 下推：与 rg 的 `--glob !排除` 同口径（globMatchPath 匹配即整文件跳过）
-		if spec.exclude != "" && globMatchPath(spec.exclude, filepath.ToSlash(rel), name) {
-			return nil
-		}
-		if info, err := d.Info(); err != nil || info.Size() > searchMaxFileSize {
-			return nil
-		}
-		relDir := filepath.Dir(rel)
-		if relDir == "." || relDir == "" {
-			if rootIsFile {
-				relDir = filepath.Base(filepath.Dir(root))
-			} else {
-				relDir = filepath.Base(root)
-			}
-		}
-		tier, penalty := spec.pathTier(name, rel)
-		job := searchFileJob{path: path, name: name, relDir: relDir, tier: tier, penalty: penalty}
-		// 用户点名只搜这个文件时不参与分档：即使它在 dist/ 或 .cadt/ 下也按源码档扫
-		if rootIsFile && spec.fileOnly {
-			job.tier = tierSource
-			job.penalty = 0
-			srcJobs = append(srcJobs, job)
-			return nil
-		}
+	collectTimedOut, walkErr := walkSearchFiles(walkParams{ctx: context.Background(), root: root, spec: spec, collectDeadline: collectDeadline, incomplete: func() { incomplete = true }, emit: func(job searchFileJob) {
 		switch job.tier {
 		case tierSource:
 			srcJobs = append(srcJobs, job)
@@ -1244,29 +1316,30 @@ func (s *Searcher) scanWorkspaceBuiltin(root string, spec *searchSpec) (*SearchR
 		default:
 			arcJobs = append(arcJobs, job)
 		}
-		return nil
-	})
+	}})
 	if walkErr != nil && walkErr != filepath.SkipAll {
 		return nil, walkErr
 	}
 	// 三阶段扫描：源码档先占预算，未被挤满才补产物档，最后才补归档档
 	//（被 .gitignore 忽略 / 归档命名 / 深路径）。三趟共享同一个绝对 deadline，
 	// 前一趟被截断就不再补——结果已不完整，继续扫只会拖长等待。
-	srcHits, srcScanned, contentTruncated := scanSearchJobs(srcJobs, spec, deadline, maxResults)
+	// 内容扫描用独立预算：收集阶段（整树遍历 + 分档）吃的墙钟不再挤压扫描阶段。
+	scanDeadline := time.Now().Add(searchBudget)
+	srcHits, srcScanned, contentTruncated := scanSearchJobs(srcJobs, spec, scanDeadline, maxResults)
 	// 收集阶段被墙钟截断时结果已经不完整，不再补产物/归档档。
 	truncated := collectTimedOut || contentTruncated
 	sortSearchTier(srcHits, needle, caseSensitive, fuzzy)
 	result := &SearchResult{Hits: srcHits, Files: srcScanned}
 	if len(result.Hits) < maxResults && !truncated {
 		if len(artJobs) > 0 {
-			artHits, artScanned, artTrunc := scanSearchJobs(artJobs, spec, deadline, maxResults-len(result.Hits))
+			artHits, artScanned, artTrunc := scanSearchJobs(artJobs, spec, scanDeadline, maxResults-len(result.Hits))
 			sortSearchTier(artHits, needle, caseSensitive, fuzzy)
 			result.Hits = append(result.Hits, artHits...)
 			result.Files += artScanned
 			truncated = truncated || artTrunc
 		}
 		if len(result.Hits) < maxResults && !truncated && len(arcJobs) > 0 {
-			arcHits, arcScanned, arcTrunc := scanSearchJobs(arcJobs, spec, deadline, maxResults-len(result.Hits))
+			arcHits, arcScanned, arcTrunc := scanSearchJobs(arcJobs, spec, scanDeadline, maxResults-len(result.Hits))
 			sortSearchTier(arcHits, needle, caseSensitive, fuzzy)
 			result.Hits = append(result.Hits, arcHits...)
 			result.Files += arcScanned
@@ -1275,7 +1348,7 @@ func (s *Searcher) scanWorkspaceBuiltin(root string, spec *searchSpec) (*SearchR
 	} else if len(artJobs) > 0 || len(arcJobs) > 0 {
 		result.ArtifactSkipped = true
 	}
-	result.Truncated = truncated || len(result.Hits) >= maxResults
+	result.Truncated = incomplete || truncated || len(result.Hits) >= maxResults
 	return result, nil
 }
 
@@ -1304,11 +1377,12 @@ func scanSearchJobs(jobs []searchFileJob, spec *searchSpec, deadline time.Time, 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			buf := make([]byte, 32*1024)
 			for idx := range jobCh {
 				if stop.Load() {
 					continue
 				}
-				res := scanSearchFile(jobs[idx], spec, deadline)
+				res := scanSearchFile(context.Background(), jobs[idx], spec, deadline, buf)
 				if res.scanned {
 					atomic.AddInt64(&filesScanned, 1)
 				}
@@ -1361,4 +1435,133 @@ merge:
 		}
 	}
 	return hits, int(filesScanned), truncated.Load()
+}
+
+// walkParams 是 walkSearchFiles 的参数集合（参数多于 5 个收进结构体）。
+type walkParams struct {
+	ctx             context.Context
+	root            string
+	spec            *searchSpec
+	collectDeadline time.Time
+	incomplete      func()
+	emit            func(searchFileJob)
+	// recordDir 记录扫描访问过的目录及其 mtime（分页摘要的目录结构指纹，用于检测
+	// 新增 / 删除 / 重命名文件；nil = 不记录，旧入口与 rg 路径不受影响）。
+	recordDir func(path string, modTimeNano int64)
+}
+
+// walkSearchFiles 统一目录过滤、隐私遮罩和分档。只有遍历线程访问 tierCache。
+// ctx 取消时立即返回（调用方据 ctx.Err() 区分取消与超时）。
+func walkSearchFiles(p walkParams) (bool, error) {
+	ctx, root, spec, collectDeadline, incomplete, emit := p.ctx, p.root, p.spec, p.collectDeadline, p.incomplete, p.emit
+	recordDir := p.recordDir
+	rootInfo, statErr := os.Stat(root)
+	rootIsFile := statErr == nil && !rootInfo.IsDir()
+	collectTimedOut := false
+	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+		if ctx != nil && ctx.Err() != nil {
+			return filepath.SkipAll
+		}
+		if walkErr == nil && spec.privateMask != nil && spec.privateMask(path, d) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		// 收集阶段（整树遍历 + 每文件分档）同样吃墙钟预算：.gitignore 是逐文件列举式时
+		// 单文件打分可达数百毫秒，不设截止会让「收集」先跑几十分钟，内容扫描的
+		// searchBudget 根本没机会生效。超时按已收集的作业继续扫，结果标记为不完整。
+		if time.Now().After(collectDeadline) {
+			collectTimedOut = true
+			return filepath.SkipAll
+		}
+		if walkErr != nil {
+			if path == root {
+				return walkErr
+			}
+			incomplete()
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != root {
+				rel, relErr := filepath.Rel(root, path)
+				// AI 隔离 worktree 副本整棵跳过（按相对路径；从 worktree 内发起的检索不受影响）
+				if relErr == nil && SkipPath(rel) {
+					return filepath.SkipDir
+				}
+				// 用户排除表：按名字/路径匹配目录，整棵跳过
+				if relErr == nil && spec.ignore.ShouldSkipDir(name, filepath.ToSlash(rel)) {
+					return filepath.SkipDir
+				}
+			}
+			if recordDir != nil {
+				if dinfo, derr := d.Info(); derr == nil {
+					recordDir(path, dinfo.ModTime().UnixNano())
+				}
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		nameOnly := searchBinaryExt[strings.ToLower(filepath.Ext(name))]
+		if nameOnly && !spec.advanced {
+			return nil
+		}
+		// 用户排除表：按名字/路径匹配单个文件
+		if !rootIsFile {
+			if r, relErr := filepath.Rel(root, path); relErr == nil && spec.ignore.ShouldSkipFile(name, filepath.ToSlash(r)) {
+				return nil
+			}
+		}
+		// 文件根（FileOnly）：唯一 job 的相对路径就是文件名，不参与目录相对路径推导
+		rel := name
+		if !rootIsFile {
+			if r, relErr := filepath.Rel(root, path); relErr == nil {
+				rel = r
+			}
+		}
+		// filePattern 下推：不匹配的文件不进扫描队列（前端仍会兜底过滤一次，口径一致）
+		if spec.pattern != "" && !globMatchPath(spec.pattern, filepath.ToSlash(rel), name) {
+			return nil
+		}
+		// excludePattern 下推：与 rg 的 `--glob !排除` 同口径（globMatchPath 匹配即整文件跳过）
+		if spec.exclude != "" && globMatchPath(spec.exclude, filepath.ToSlash(rel), name) {
+			return nil
+		}
+		oversized, large := false, false
+		var size, modTimeNano int64
+		if info, err := d.Info(); err != nil {
+			incomplete()
+			return nil
+		} else {
+			size, modTimeNano = info.Size(), info.ModTime().UnixNano()
+			if info.Size() > searchMaxFileSize {
+				if !spec.advanced {
+					return nil
+				}
+				// 高级检索不再因 4 MiB 跳过正文：标记 large 走流式扫描（二进制扩展名仍 nameOnly）。
+				large = !nameOnly
+			}
+		}
+		relDir := filepath.Dir(rel)
+		if relDir == "." || relDir == "" {
+			if rootIsFile {
+				relDir = filepath.Base(filepath.Dir(root))
+			} else {
+				relDir = filepath.Base(root)
+			}
+		}
+		tier, penalty := spec.pathTier(name, rel)
+		job := searchFileJob{oversized: oversized, nameOnly: nameOnly, large: large, path: path, name: name, relDir: relDir, tier: tier, penalty: penalty, size: size, modTimeNano: modTimeNano}
+		// 用户点名只搜这个文件时不参与分档：即使它在 dist/ 或 .cadt/ 下也按源码档扫
+		if rootIsFile && spec.fileOnly {
+			job.tier = tierSource
+			job.penalty = 0
+		}
+		emit(job)
+		return nil
+	})
+	return collectTimedOut, walkErr
 }

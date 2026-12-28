@@ -56,6 +56,7 @@ type ignoreIndex struct {
 }
 
 type cachedIgnore struct {
+	size    int64
 	modTime time.Time
 	rules   *IgnoreRules
 }
@@ -85,6 +86,9 @@ func loadIgnoreRulesContainer(root, container string) *IgnoreRules {
 	merged := &IgnoreRules{}
 	for _, name := range defaultIgnoreNames {
 		merged.rules = append(merged.rules, ignoreRule{pattern: name, byName: true})
+	}
+	for _, path := range defaultIgnorePaths {
+		merged.rules = append(merged.rules, ignoreRule{pattern: path})
 	}
 	root = strings.TrimSpace(root)
 	if root == "" {
@@ -123,7 +127,7 @@ func renumberRules(rules []ignoreRule) {
 }
 
 // LoadIgnoreRulesAt 读取并解析任意路径的 gitignore 简化版排除文件；不存在、是目录或读失败返回
-// nil。缓存键 = 文件绝对路径 + mtime，多份排除文件（search-ignore / cognition 的 .cogignore）
+// nil。缓存键 = 文件绝对路径 + mtime + 大小，多份排除文件（search-ignore / cognition 的 .cogignore）
 // 互不串扰；文件改动后下次加载自动重载。
 func LoadIgnoreRulesAt(path string) *IgnoreRules {
 	info, err := os.Stat(path)
@@ -133,7 +137,7 @@ func LoadIgnoreRulesAt(path string) *IgnoreRules {
 	mt := info.ModTime()
 	ignoreCache.mu.Lock()
 	defer ignoreCache.mu.Unlock()
-	if c := ignoreCache.items[path]; c != nil && c.modTime.Equal(mt) {
+	if c := ignoreCache.items[path]; c != nil && c.modTime.Equal(mt) && c.size == info.Size() {
 		return c.rules
 	}
 	f, err := os.Open(path)
@@ -163,7 +167,7 @@ func LoadIgnoreRulesAt(path string) *IgnoreRules {
 		r.order = len(rules.rules) + 1
 		rules.rules = append(rules.rules, r)
 	}
-	ignoreCache.items[path] = &cachedIgnore{modTime: mt, rules: rules}
+	ignoreCache.items[path] = &cachedIgnore{size: info.Size(), modTime: mt, rules: rules}
 	return rules
 }
 

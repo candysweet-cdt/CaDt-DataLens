@@ -13,6 +13,16 @@ export const SEARCH_HARD_LIMIT = 1000;
 // 并提示用 offset 继续。32K 字符 ≈ 8K token，远小于任何模型窗口，杜绝单次搜索撑爆。
 export const SEARCH_OUTPUT_CHAR_BUDGET = 32000;
 
+// 每次 search_text 调用的任务标识（前端生成，一次搜索一个）：随 SearchOptions.requestId 下传，
+// Go 侧据此注册可取消任务；停止生成时经 backend.CancelSearch(requestId) 取消。
+export function newSearchRequestId() {
+    try {
+        const c = (globalThis as any).crypto;
+        if (c && typeof c.randomUUID === 'function') return 's-' + c.randomUUID();
+    } catch (e) { /* 非安全上下文没有 crypto.randomUUID，退回时间戳随机串 */ }
+    return 's-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+}
+
 const clampInt = (value: any, fallback: any, min: any, max: any) => {
     const n = Number(value);
     if (!Number.isFinite(n) || n === 0) return fallback;
@@ -42,7 +52,7 @@ export function normalizeSearchOptions(input: any = {}) {
         excludePattern: textOf(input.excludePattern).trim(),
         outputMode: ['content', 'files', 'count'].includes(mode) ? mode : 'content',
         context: clampInt(input.context, 0, 0, 3),
-        offset: clampInt(input.offset, 0, 0, 1000000),
+        offset: clampInt(input.offset, 0, 0, Number.MAX_SAFE_INTEGER),
         limit: clampInt(input.limit, limitFallback, 1, SEARCH_HARD_LIMIT),
         includeIgnored: input.includeIgnored === true || input.includeIgnored === 'true',
     };
@@ -83,12 +93,6 @@ export function filterSearchResult(result: any, pattern: any, rootNorm: any, glo
     if (Array.isArray(result && result.counts)) {
         next.counts = result.counts.filter((item: any) => globMatchPath(pattern, relativeToRoot(item.path, rootNorm), ''));
     }
-    let truncated = !!next.truncated;
-    if (Array.isArray(next.hits) && next.hits.length > 200) {
-        next.hits = next.hits.slice(0, 200);
-        truncated = true;
-    }
-    next.truncated = truncated;
     return {result: next, note: '按 "' + pattern + '" 过滤：命中 ' + resultSize(next) + '（过滤前 ' + before + '）'};
 }
 
@@ -149,6 +153,7 @@ export function regexHintFor(query: any, regex: any) {
 // 把每条命中渲染成一组行（content 模式含前后文）。返回 string[]，每组是一条完整命中。
 function hitGroups(hits: any, rootNorm: any, pathPrefix = '') {
     return hits.map((hit: any) => {
+        if (hit.nameOnly) return [pathPrefix + relativeToRoot(hit.path, rootNorm) + '（仅文件名匹配）'];
         const group = [pathPrefix + relativeToRoot(hit.path, rootNorm) + ':' + hit.line + ': ' + textOf(hit.preview)];
         for (const ctx of hit.before || []) group.push('    ' + ctx.line + '- ' + textOf(ctx.text));
         for (const ctx of hit.after || []) group.push('    ' + ctx.line + '+ ' + textOf(ctx.text));
@@ -192,9 +197,6 @@ function pagingNote(result: any, shown: any, offset: any, {hasBudgetDrop = false
     const head = '本次显示 ' + shown + ' 条' +
         (hasTotal ? ' / 本次取回 ' + returned + ' 条 / 共 ' + backendTotal + ' 条' : '') +
         '（offset ' + off + '）';
-    // 已达扫描硬顶时提醒收窄条件（total 封顶 1000，取不到第 1001 条之后）。
-    const capped = hasTotal && backendTotal >= 1000
-        ? '；已达扫描上限，可能有更多命中，请缩小 path / pattern 或 filePattern 再搜' : '';
     // 单一续取提示：有预算截断按 shown，否则按后端 returned；有 total 时以 total 判断是否还有。
     let more = '';
     if (hasBudgetDrop && shown > 0) {
@@ -202,7 +204,7 @@ function pagingNote(result: any, shown: any, offset: any, {hasBudgetDrop = false
     } else if (hasTotal && off + shown < backendTotal) {
         more = '；用 offset=' + (off + shown) + ' 继续取下一页';
     }
-    return head + more + capped;
+    return head + more;
 }
 
 export function formatSearchAnswer(result: any, opts: any = {}, meta: any = {}) {
@@ -218,11 +220,38 @@ export function formatSearchAnswer(result: any, opts: any = {}, meta: any = {}) 
     const budget = Number.isFinite(Number(opts.outputCharBudget))
         ? Number(opts.outputCharBudget) : SEARCH_OUTPUT_CHAR_BUDGET;
 
+    // 状态口径（顺序即优先级）：
+    //   ① 用户取消（cancelled）——绝不能说成「没有匹配」；
+    //   ② 扫描不完整（truncated / incompleteReason）——零命中也不代表不存在；
+    //   ③ 本页为空但 total>0 —— 是翻页越界，不是没搜到；
+    //   ④ 完整扫描的零命中 / 有命中。
+    const detail = (meta.query ? '：' + meta.query : '') +
+        (start ? '（起点：' + start + '）' : '') + (scopeNote ? '（' + scopeNote + '）' : '') +
+        (filterNote ? '（' + filterNote + '）' : '');
+    if (result?.cancelled) {
+        return '搜索已取消（用户停止生成）' + detail +
+            '；扫描未完成，这不代表没有匹配，需要时请重新调用 search_text。';
+    }
+    const incompleteReason = textOf(result?.incompleteReason);
+    const incompleteDetail = incompleteReason ? '（' + incompleteReason + '）' : '';
+    // 快照变化（旧摘要失效后已重新扫描）：旧 offset 可能不再对应同一结果序列。
+    // 扫描/重扫不完整时不能宣称「已刷新」为完整结果；取消状态在上面已优先返回。
+    const snapshot = result?.snapshotChanged === true;
+    const snapshotText = snapshot
+        ? (result?.truncated
+            ? '检测到工作区变化，已重新扫描但结果不完整；原分页位置可能变化，必要时从 offset=0 重新查看'
+            : '检测到工作区变化，搜索结果已刷新；原分页位置可能变化，必要时从 offset=0 重新查看')
+        : '';
     if (resultSize(result) === 0) {
-        return '没有找到匹配' + (meta.query ? '：' + meta.query : '') +
-            (start ? '（起点：' + start + '）' : '') + (scopeNote ? '（' + scopeNote + '）' : '') +
-            (filterNote ? '（' + filterNote + '）' : '') +
-            regexHintFor(meta.query, opts.regex);
+        if (result?.truncated) return '扫描被截断，本页未取到匹配' + detail + incompleteDetail +
+            (snapshotText ? '（' + snapshotText + '）' : '') +
+            '；结果不完整，不代表不存在，请缩小 path / filePattern 或检查文件可读性';
+        if (Number(result?.total) > 0) {
+            return '本页为空' + detail + '；' + pagingNote(result, 0, offset) +
+                (snapshotText ? '（' + snapshotText + '）' : '');
+        }
+        return '没有找到匹配' + detail + incompleteDetail +
+            (snapshotText ? '（' + snapshotText + '）' : '') + regexHintFor(meta.query, opts.regex);
     }
 
     const lines: any[] = [];
@@ -257,10 +286,12 @@ export function formatSearchAnswer(result: any, opts: any = {}, meta: any = {}) 
     else if (start && mode === 'content') lines.unshift('搜索起点：' + start + '；以下路径相对该起点');
     if (filterNote) lines.push('（' + filterNote + '）');
     // 只保留 pagingNote 里那一条续取提示，这里仅说明「被预算截断」的事实，不再重复 offset。
+    // 输出字符预算截断 ≠ 后端扫描失败，分开措辞。
     if (dropped > 0) lines.push('…（输出超过字符预算：前后文行已限长，另有 ' + dropped + ' 条未显示，按上面的 offset 续取）');
-    else if (result && result.truncated && !(Number.isFinite(Number(result && result.total)))) {
-        lines.push('…（结果已截断）');
+    if (result?.truncated) {
+        lines.push('…（结果不完整' + incompleteDetail + '，以上仅为已扫描部分，请缩小 path / filePattern 或检查文件可读性）');
     }
+    if (snapshot) lines.push('（' + snapshotText + '）');
     if (result && result.artifactSkipped) lines.push('…（源码命中已占满窗口，产物档与归档档（被 .gitignore 忽略的路径）未检索）');
     return lines.join('\n');
 }

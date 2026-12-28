@@ -166,6 +166,16 @@ func TestLoadIgnoreRulesInjectsDefaultsAndUserOverride(t *testing.T) {
 	if rules.shouldSkip("main.go", "src/main.go") {
 		t.Error("正常源码不该被默认规则排除")
 	}
+	// .cadt/release-probes（沙箱探测产物，数万文件）默认软忽略，防收集预算被吃光；
+	// .cadt 其余内容照常可搜 —— 尤其 .cadt/tmp 是 AI 中间产物，设计上保持可搜，不默认忽略
+	if !rules.shouldSkip("sandbox-x", ".cadt/release-probes/sandbox-x/d.txt") {
+		t.Error("默认软规则应排除 .cadt/release-probes")
+	}
+	for _, rel := range []string{".cadt/tmp/a.txt", ".cadt/memory/memory.md", ".cadt/patches/a.patch"} {
+		if rules.shouldSkip(filepath.Base(rel), rel) {
+			t.Errorf(".cadt 其余内容不该被默认路径规则排除：%s", rel)
+		}
+	}
 	// 用户 ! 覆盖默认：node_modules 重新包含，.git 仍排除
 	writeIgnore(t, dir, "!node_modules\n")
 	rules2 := LoadIgnoreRules(dir)
@@ -174,6 +184,12 @@ func TestLoadIgnoreRulesInjectsDefaultsAndUserOverride(t *testing.T) {
 	}
 	if !rules2.shouldSkip(".git", ".git/config") {
 		t.Error("只覆盖 node_modules，.git 仍应被默认排除")
+	}
+	// 用户 ! 同样能覆盖默认路径规则：.cadt/release-probes 重新包含
+	writeIgnore(t, dir, "!.cadt/release-probes\n")
+	rules3 := LoadIgnoreRules(dir)
+	if rules3.shouldSkip("x.txt", ".cadt/release-probes/x.txt") {
+		t.Error("!.cadt/release-probes 应覆盖默认路径软忽略、重新包含")
 	}
 	// LoadIgnoreRulesAt 保持纯解析、不注入默认（cognition 解耦）
 	raw := LoadIgnoreRulesAt(filepath.Join(dir, ".cadt", "config", "search-ignore"))
@@ -245,10 +261,8 @@ func TestDefaultIgnoreAndIncludeIgnoredDualPath(t *testing.T) {
 					t.Skip("未安装 rg")
 				}
 				t.Setenv("DATALENS_NO_RG", "")
-				res, err := (&Searcher{}).SearchWorkspaceAdvanced(dir, "needle", SearchOptions{IncludeIgnored: tc.includeIgnored})
-				if err != nil {
-					t.Fatal(err)
-				}
+				res := referenceRgSearch(t, dir, "needle", SearchOptions{IncludeIgnored: tc.includeIgnored})
+
 				if len(res.Hits) != tc.wantFiles {
 					t.Fatalf("rg 命中数 = %d，want %d: %+v", len(res.Hits), tc.wantFiles, res.Hits)
 				}
@@ -268,10 +282,8 @@ func TestRgNegatedPathRuleIncludesSubtree(t *testing.T) {
 	writeSearchFile(t, filepath.Join(dir, "docs", "generated-other", "b.txt"), "other\n")
 	writeIgnore(t, dir, "docs/generated\n!docs/generated\n")
 
-	res, err := (&Searcher{}).SearchWorkspaceAdvanced(dir, "needle", SearchOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	res := referenceRgSearch(t, dir, "needle", SearchOptions{})
+
 	if len(res.Hits) != 2 {
 		t.Fatalf("路径取反应补扫整个子树：got %d %+v", len(res.Hits), res.Hits)
 	}
@@ -293,10 +305,8 @@ func TestRgNegatedFileRuleDoesNotWhitelistEverything(t *testing.T) {
 	writeSearchFile(t, filepath.Join(dir, "src", "drop.bak"), "needle\n")
 	writeIgnore(t, dir, "*.bak\n!keep.bak\n")
 
-	res, err := (&Searcher{}).SearchWorkspaceAdvanced(dir, "needle", SearchOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	res := referenceRgSearch(t, dir, "needle", SearchOptions{})
+
 	if len(res.Hits) != 2 {
 		t.Fatalf("文件取反不得把普通文件挤掉：got %d %+v", len(res.Hits), res.Hits)
 	}
@@ -320,12 +330,10 @@ func TestRgNegatedPassHonorsFilePatternAndExclude(t *testing.T) {
 	writeSearchFile(t, filepath.Join(dir, "node_modules", "dep", "other.js"), "needle\n")
 	writeIgnore(t, dir, "!node_modules\n")
 
-	res, err := (&Searcher{}).SearchWorkspaceAdvanced(dir, "needle", SearchOptions{
+	res := referenceRgSearch(t, dir, "needle", SearchOptions{
 		Pattern: "*.txt", ExcludePattern: "drop.txt",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+
 	if len(res.Hits) != 2 {
 		t.Fatalf("取反补扫应同时遵守包含/排除通配：got %d %+v", len(res.Hits), res.Hits)
 	}
@@ -356,5 +364,23 @@ func TestIncludeIgnoredOverridesDefaultRules(t *testing.T) {
 	}
 	if len(res2.Hits) != 2 {
 		t.Fatalf("IncludeIgnored 应放行 node_modules，命中 2 处，got %+v", res2.Hits)
+	}
+}
+
+func TestIgnoreCacheSameTimestampDifferentSize(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, filepath.FromSlash(ignoreRelPath))
+	writeIgnore(t, root, "a")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	LoadIgnoreRulesAt(path)
+	writeIgnore(t, root, "changed")
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if !LoadIgnoreRulesAt(path).ShouldSkipFile("changed", "changed") {
+		t.Fatal("同时间戳不同大小应重新读规则")
 	}
 }
