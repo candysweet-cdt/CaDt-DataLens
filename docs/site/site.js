@@ -34,7 +34,7 @@
     const notice = document.getElementById('notice');
     const close = notice && notice.querySelector('.notice-close');
     if (!notice || !close) return;
-    const key = 'datalens-notice-v1.4.8';
+    const key = 'datalens-notice-v1.4.9';
     if (storage.get(key) === '1') notice.hidden = true;
     close.addEventListener('click', () => {
       notice.hidden = true;

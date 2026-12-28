@@ -45,7 +45,7 @@ CaDt-DataLens 官网页面源文件，与 CaDt-Perch 的 `docs/site/` 同一套�
 - **主下载是 Gitee 钉版本的直链** `…/releases/download/v<版本>/CaDt-DataLens-<版本>-amd64-installer.exe`（v1.4.8 起资产名带版本号，避免旧客户端按固定资产名缓存旧包）。Gitee 的 `releases/latest/download/<文件>` 返回 404，所以做不到「自动跟随最新版」，发版后必须改链接。
 - 发行版里只有安装包（`CaDt-DataLens-amd64-installer.exe`）和源码包，**没有独立的便携 exe**，页面上不给便携版下载链接。
 - GitHub 镜像的 Releases 从 v1.4.8 起与 Gitee 同步建（两平台都在发），但页面上的下载直链仍只指向 Gitee（更新器只认 Gitee Release）；GitHub 只作为「源码镜像」出现，不给下载直链。
-- 「安装包约 22 MB」是 v1.4.8 安装包的实测体积（22,717,040 字节；v1.4.5 时为 21,377,664 字节）。README 里写的「约 17 MB / 便携版约 38 MB」已经过时。
+- 「安装包约 22 MB」是 v1.4.9 安装包的实测体积（22,771,360 字节；v1.4.8 时 22,717,040、v1.4.5 时 21,377,664）。README 里写的「约 17 MB / 便携版约 38 MB」已经过时。
 
 ## 文案的事实来源
 
