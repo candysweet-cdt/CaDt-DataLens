@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>CaDt-DataLens：放大镜与三条代码条</title>
+  <rect width="32" height="32" rx="7.4" fill="#0a1440"/>
+  <path d="M20.7 20.2 25.6 25.6" stroke="#2b7cf5" stroke-width="3.4" stroke-linecap="round"/>
+  <circle cx="14.6" cy="14.1" r="9.9" fill="#2b7cf5"/>
+  <circle cx="14.6" cy="14.1" r="8.8" fill="#142c70"/>
+  <rect x="8.3" y="7.6" width="12.5" height="3.5" rx="1.75" fill="#fbb35e"/>
+  <rect x="8.3" y="12.2" width="12.5" height="3.5" rx="1.75" fill="#68d4b5"/>
+  <rect x="8.3" y="16.8" width="12.5" height="3.5" rx="1.75" fill="#a399fe"/>
+</svg>
