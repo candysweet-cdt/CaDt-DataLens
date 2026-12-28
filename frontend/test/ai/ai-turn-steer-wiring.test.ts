@@ -136,9 +136,12 @@ test('wait_agent 唤醒语义：排队不打扰等待，只有 steer 唤醒并�
     assert.match(onChange, /notify\(item\.sessionId, 'steer', \{kind: 'steer'/, '唤醒要带来源与载荷（B 档 detail）');
     // 排队入队路径（Enter）不得出现 notify
     const enqueue = sliceFunction(queue, 'function enqueueComposerMessage(opts: any) {');
-    assert.equal(enqueue.includes('notify'), false, '排队不打扰等待');
+    const shared = sliceFunction(queue,'function enqueuePayload(');
+    assert.ok(enqueue.includes('enqueuePayload('));
+    assert.ok(sliceFunction(queue,'function queueSide(').includes('enqueuePayload('));
+    assert.equal((enqueue+shared).includes('notify'), false, '排队不打扰等待');
     // 停止收尾窗口内排队也要登记待冲刷：shouldFlush 只认 interjectPending
-    assert.match(enqueue, /!liveSteerableStream\(session\.id\)\) interjectPending\.add\(session\.id\)/);
+    assert.match(shared, /!liveSteerableStream\(session\.id\)\) interjectPending\.add\(session\.id\)/);
 });
 
 test('wait_agent 档位：全档下发（只读档也等得到插话 / 计时器），不再是写权限档专属', () => {

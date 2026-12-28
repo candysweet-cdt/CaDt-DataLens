@@ -31,6 +31,7 @@ import { missingFileHint } from '../ai-path-hints.ts';
 import { normalizeAppMessage } from '../../security/ai-app-message.ts';
 import { inspectReadWindow } from '../ai-file-tools.ts';
 import { formatToolArgumentMessage } from '../ai-tool-contract.ts';
+import { newSearchRequestId } from '../ai-search-advanced.ts';
 import { normalizeSearchOptions } from '../ai-search-advanced.ts';
 import { normalizeWorktreeState } from '../ai-worktree.ts';
 import { outlineForLanguage } from '../../../core/code-outline.ts';
@@ -462,19 +463,27 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             if (hasAdvancedBackend) {
                 // 新后端：正则 / 全词 / 排除 / 聚合 / 上下文全部下推到 Go（两条扫描路径同语义）；
                 // fileOnly 让 Go 直接以单个文件为根，不再遍历兄弟目录。
-                result = await backend.SearchWorkspaceAdvanced(searchRoot, query, {
-                    caseSensitive: !!input.caseSensitive,
-                    regex: opts.regex,
-                    wholeWord: opts.wholeWord,
-                    pattern,
-                    excludePattern: opts.excludePattern,
-                    outputMode: opts.outputMode,
-                    context: opts.context,
-                    offset: opts.offset,
-                    limit: opts.limit,
-                    fileOnly,
-                    includeIgnored: !!input.includeIgnored,
-                });
+                // requestId 挂在 toolMessage 上：停止生成时 stopRunningToolMessages 调 CancelSearch 取消扫描。
+                const requestId = newSearchRequestId();
+                if (ctx && ctx.toolMessage) ctx.toolMessage.searchRequestId = requestId;
+                try {
+                    result = await backend.SearchWorkspaceAdvanced(searchRoot, query, {
+                        caseSensitive: !!input.caseSensitive,
+                        regex: opts.regex,
+                        wholeWord: opts.wholeWord,
+                        pattern,
+                        excludePattern: opts.excludePattern,
+                        outputMode: opts.outputMode,
+                        context: opts.context,
+                        offset: opts.offset,
+                        limit: opts.limit,
+                        fileOnly,
+                        includeIgnored: !!input.includeIgnored,
+                        requestId,
+                    });
+                } finally {
+                    if (ctx && ctx.toolMessage) ctx.toolMessage.searchRequestId = '';
+                }
             } else {
                 const advanced = opts.regex || opts.wholeWord || opts.excludePattern ||
                     opts.outputMode !== 'content' || opts.context > 0 || opts.includeIgnored;

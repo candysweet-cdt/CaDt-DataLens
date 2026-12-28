@@ -194,12 +194,13 @@ export function createAIBgJobs(deps: AIBgJobsDeps) {
      * 注意：**不写游标** —— 那是 check_command 的增量游标，读走会吞掉模型端未读输出。
      * 1 秒重入闸门在 ai/core/ai-throttle.ts（takeBgReconcileSlot）。
      */
-    async function reconcile() {
-        if (!deps.backend.AICommandStatus) return;
+    async function reconcile(): Promise<{ok: boolean; failed: number; changed: boolean; skipped?: boolean}> {
+        if (!deps.backend.AICommandStatus) return {ok: true, failed: 0, changed: false};
         const now = Date.now();
-        if (!takeBgReconcileSlot(now)) return;
+        if (!takeBgReconcileSlot(now)) return {ok: true, failed: 0, changed: false, skipped: true};
         const pending: string[] = [];
         let changed = false;
+        let failed = 0;
         for (const [jobId, entry] of index) {
             const bg = entry && entry.message && entry.message.bg;
             if ((bg && bg.state) === 'running') pending.push(jobId);
@@ -209,7 +210,8 @@ export function createAIBgJobs(deps: AIBgJobsDeps) {
             try {
                 st = await deps.backend.AICommandStatus(jobId, cursors.get(jobId) || 0);
             } catch (e) {
-                continue; // 查询失败保持原状，下次打开弹层再试
+                failed += 1;
+                continue; // 查询失败保持原状，下次打开弹层再试；汇总进 failed 供摘要提示重试
             }
             if (!st) continue;
             if (st.state === 'exited') {
@@ -227,6 +229,7 @@ export function createAIBgJobs(deps: AIBgJobsDeps) {
             }
         }
         if (changed) deps.notifyBackgroundActivity();
+        return {ok: failed === 0, failed, changed};
     }
 
     /** 停止作业：设游标 + 回写卡片状态（旧实现的 bridgeStopBgJob）。 */

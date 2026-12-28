@@ -1,6 +1,6 @@
 // 只处理网关在流中途断开；溢出必须由 round-runner 先结算、释放租约后再压缩。
 import {aiIsContextOverflowError} from '../core/ai-constants.ts';
-import {aiStreamRetryBudget, shouldAutoRetryStream} from '../chat/ai-stream-retry.ts';
+import {aiStreamRetryBudget, shouldAutoRetryStream, STREAM_RECOVERY_NOTE_KIND} from '../chat/ai-stream-retry.ts';
 import type {StreamSessionsPort, StreamUiPort, StreamTurnPort} from '../chat/ai-stream-event-handlers.ts';
 
 type Interrupted = {
@@ -52,7 +52,8 @@ export function createStreamRecovery(sessions: StreamSessionsPort, ui: Pick<Stre
         turn.persistSessions();
         if (sessions.isOpen() && sessions.current() === session) {
             ui.renderMessages(true);
-            ui.showNote('流式连接被中断，正在自动重试（' + current.streamRetried + '/' + budget + '）…');
+            ui.showNote('流式连接被中断，正在自动重试（' + current.streamRetried + '/' + budget + '）…',
+                false, undefined, STREAM_RECOVERY_NOTE_KIND);
         }
         ui.setStreaming();
         // startRound 同步增加 roundNo 并重签 roundId；旧 ID 从此无法命中。

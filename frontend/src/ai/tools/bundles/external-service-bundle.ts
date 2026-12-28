@@ -65,6 +65,13 @@ function backendLabel(backend: any) {
     return backend && backend.builtin ? '内置 ' + backend.builtin : String(backend && backend.source || '') + '/' + String(backend && backend.tool || '');
 }
 
+// 报错清单里的一项：后端名 + 与名字不同的内置实现名（那个实现名也能点名）。
+function backendChoiceLabel(backend: any) {
+    const name = String(backend && backend.name || '');
+    const builtin = String(backend && backend.builtin || '');
+    return builtin && builtin.toLowerCase() !== name.toLowerCase() ? name + '（内置 ' + builtin + '）' : name;
+}
+
 /**
  * deps：后端绑定 + 能力链 + 两条审批口。模块内零写宿主闭包状态。
  */
@@ -85,9 +92,13 @@ export function createExternalServiceToolHandlers(deps: ExternalServiceBundleDep
         const model = aiTextOf(input.model).trim();
         let start = 0;
         if (model) {
-            const index = backends.findIndex((item: any) => item.name === model);
+            // 点名按后端名精确匹配；内置后端再认一次实现名（bing / fetcher…）——
+            // 界面上显示的是「内置：bing」而后端名可能是自动生成的 backend-2，模型照着前者点名不该扑空。
+            const lower = model.toLowerCase();
+            const index = backends.findIndex((item: any) => item.name === model
+                || (item.builtin && String(item.builtin).toLowerCase() === lower));
             if (index < 0) {
-                throw new Error('未找到后端「' + model + '」；可用：' + backends.map((item: any) => item.name).join('、'));
+                throw new Error('未找到后端「' + model + '」；可用：' + backends.map((item: any) => backendChoiceLabel(item)).join('、'));
             }
             start = index;
         }
@@ -146,7 +157,7 @@ export function createExternalServiceToolHandlers(deps: ExternalServiceBundleDep
                     throw new Error('内置搜索实现不可用（请重新构建或更新应用）');
                 }
                 const result = await backend.WebSearch(query, maxResults, timeoutMs);
-                return formatWebSearchOutput(query, result);
+                return formatWebSearchOutput(query, result, current);
             });
         },
 

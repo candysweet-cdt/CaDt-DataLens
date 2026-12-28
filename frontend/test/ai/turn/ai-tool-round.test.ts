@@ -175,3 +175,30 @@ test('工具批次按 AI 配置的并发等级上限切批', async () => {
     await off.round.handleToolRound(off.s, twoReads, new Map());
     assert.equal(probes.maxActive, 1, '总开关关闭后即使上限很大也必须逐条串行');
 });
+
+test('八次调用分三批，最后一项待审批时不续发，媒体与通知完成后只续发一次',async()=>{
+    const deferred = () => {
+        let resolve!: () => void;
+        const promise = new Promise<void>(done => {resolve = done;});
+        return {resolve,promise};
+    };
+    const wait = deferred(), started = deferred();
+    const batches = [];
+    const w = makeWorld({getConfig:()=>({toolParallelLiteRead:3}), executeTool:async(_,args)=>{
+        batches.push(args.path);
+        if(args.path==='7'){started.resolve();await wait.promise;}
+        return 'ok';
+    }});
+    const calls = Array.from({length:8},(_,i)=>call(String(i),'read_file',JSON.stringify({path:String(i)})));
+    const done = w.round.handleToolRound(w.s,calls,new Map());
+    await started.promise;
+    assert.equal(batches.length,8);
+    assert.equal(w.calls.started.length,0);
+    assert.equal(w.calls.images,0);
+    wait.resolve();
+    await done;
+    assert.equal(w.calls.images,1);
+    assert.equal(w.calls.folds,1);
+    assert.equal(w.calls.started.length,1);
+    assert.equal(w.session.messages.filter(m=>m.role==='tool'&&m.status==='done').length,8);
+});

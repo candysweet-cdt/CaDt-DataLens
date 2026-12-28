@@ -33,7 +33,7 @@ import {presetPromptSections} from './ai-agent-preset.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIAppConfig, AIFlash} from '../core/ai-contract-types.ts';
 // 心跳周期按请求的空闲超时派生（写死 45s 会在 idle ≤ 45s 时跑输 Go 侧看门狗）。
-import {toolHeartbeatIntervalMs} from '../core/ai-config-model.ts';
+import {newOpencodeSessionId, toolHeartbeatIntervalMs} from '../core/ai-config-model.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {SessionLike} from '../session/ai-session-normalize.ts';
 import type {Backend} from '../../types/backend.d.ts';
@@ -51,7 +51,7 @@ import {requestAgentWriteGrant} from './agent-write-grant.ts';
 import {inspectToolArguments} from '../tools/ai-tool-args.ts';
 import {buildSettlementNotice, buildAskNotice, buildBgJobExitNotice, createAIAgentNotices} from './ai-agent-notices.ts';
 import {compactTranscriptOf,compactRetainBudget,applyCompactToSession,compactThresholdOf,COMPACT_KEEP_TAIL} from '../chat/ai-compact.ts';
-import {prepareCheckpoint,saveCheckpointArchive,invalidSummary,finishCheckpoint,releasesContext} from '../chat/ai-compact-checkpoint.ts';
+import {prepareCheckpoint,saveCheckpointArchive,invalidSummary,raisedSummaryMaxTokens,finishCheckpoint,releasesContext,SUMMARY_TRUNCATED} from '../chat/ai-compact-checkpoint.ts';
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateUsageFromPrompt} from '../chat/ai-token-estimate.ts';
@@ -1003,9 +1003,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         });
     }
 
-    function activeSubCount() {
+    function activeSubCount(sessionId?: string) {
         let n = 0;
-        for (const sub of subAgents.values()) if (sub.state === 'running') n++;
+        for (const sub of subAgents.values()) if (sub.state === 'running' && (!sessionId || (sub.rootSessionId || sub.parentSessionId) === sessionId)) n++;
         return n;
     }
 
@@ -1290,6 +1290,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             parentSessionId: parentSession.id,
             rootSessionId,
             originSessionId,
+            // OpenCode 会话头（x-opencode-session）的会话身份：主会话在归一化 / 新建时有这个字段，
+            // 子代理会话是手工字面量、不走那条路径，这里自己生成一次、整会话复用（含跨重启快照）。
+            // 缺它时带 reasoning 的 OpenCode 系模型请求会漏头，opencode.ai 直接 HTTP 400。
+            opencodeSessionId: newOpencodeSessionId(),
             _orchestrationDerived: orcDerived,
             _orchestrationWriteToken: orcWriteToken,
             workspace: parentSession.workspace || '',
@@ -1398,7 +1402,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             : !grantPresetWrite && !sub.worktree ? (parentLiveSub || !requestActionApproval ? 'NO_APPROVAL_CHANNEL 无审批通道' : 'USER_DENIED_WRITE 用户未批准写入')
             : parentCaps && preview.fs.mode !== presetEntry.preset.fs.mode ? '父级限制' : '';
         const source = sub.worktree ? '隔离策略' : reason ? '派单限制'
-            : ['host.editor', 'host.workspace-write'].includes(sub.capabilities.preset) ? '本次派单审批'
+            : ['host.editor', 'host.workspace-write'].includes(sub.capabilities.preset) && parentSession.scope !== 'full' ? '本次派单审批'
             : presetEntry.owner === 'host' ? '父会话与内置角色' : '插件角色与用户授权';
         toolMessage.agent.permissionSummary = agentPermissionSummary(sub.capabilities, {
             names: subToolsForCapabilities(sub).map(def => def.name), isolated: !!sub.worktree, source, reason,
@@ -2246,6 +2250,26 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         return {item, kicked: true, degraded: false};
     }
 
+    // 取消子代理在飞的 search_text（requestId 由 read-bundle 挂在正在运行的 tool 消息上）。
+    // 尽力而为：Promise rejection 必须显式处理，失败不阻塞停止流程。
+    function cancelSubSearchRequests(sub: any) {
+        if (!sub || !sub.session || !Array.isArray(sub.session.messages) || typeof backend.CancelSearch !== 'function') return;
+        for (const m of sub.session.messages) {
+            if (!m || m.role !== 'tool' || !m.searchRequestId) continue;
+            const requestId = String(m.searchRequestId);
+            m.searchRequestId = '';
+            try {
+                const pending = backend.CancelSearch(requestId);
+                if (pending && typeof pending.catch === 'function') {
+                    // 忽略原因：取消失败不影响停止流程（任务可能已结束 / IPC 异常）
+                    pending.catch((e: any) => { console.warn('取消子代理搜索失败', e); });
+                }
+            } catch (e) {
+                console.warn('取消子代理搜索调用失败', e);
+            }
+        }
+    }
+
     // 统一停止：用户停止主回合、主代理 agent_stop、HUD 停止按钮都走这里。
     // 保留收件箱内容（停止当前轮 ≠ 清空队列），并把未消费条数写进结算文案。
     function stopSubAgent(sub: any, reason?: any, options?: any) {
@@ -2266,6 +2290,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         sub.compacting = false;
         sub.compactRequested = false;
         sub.flow.stopped = true;
+        cancelSubSearchRequests(sub);
         try {
             if (backend.AIStop) backend.AIStop(sub.id);
         } catch (e) {}
@@ -2583,10 +2608,16 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         if(!result.ready){if(!opts?.auto)flash(result.error);return false;}
         const planned=result.ready;
         if(live)live.compacting=true;
-        const job={id,subId:target.id,buffer:'',startedAt:Date.now(),auto:!!opts?.auto,live:!!live,planned,retried:false,send:(reason='')=>{
-            const attempt=job.id, messages=reason ? [planned.messages[0],{...planned.messages[1],content:planned.messages[1].content+'\n请重新完整生成摘要：'+reason}] : planned.messages;
+        let retryLimit=planned.maxTokens;
+        const job={id,subId:target.id,buffer:'',startedAt:Date.now(),auto:!!opts?.auto,live:!!live,planned,retried:false,send:(reason='',truncated=false)=>{
+            const attempt=job.id, tail=reason ? '\n请重新完整生成摘要：'+reason : '';
+            // 被输出上限截断：放大一次上限再试（仍受配置/模型输出窗口/窗口余量约束）。
+            if (truncated) retryLimit = raisedSummaryMaxTokens(planned, tail);
+            const maxTokens = retryLimit;
+            const base = truncated && reason ? planned.messages[1].content.replace(/本次摘要上限约 \d+ tokens/, '本次摘要上限约 ' + maxTokens + ' tokens') : planned.messages[1].content;
+            const messages=reason ? [planned.messages[0],{...planned.messages[1],content:base+tail}] : planned.messages;
             trackAuxRequest({id:attempt,sessionId:target.id,kind:'compact',model:flowCfg.model||'',modelAccount:profile.name||'',accountId:profile.id||'',provider:profile.provider||''});
-            try {Promise.resolve(backend.AISendChat(attempt,{...flowCfg,maxTokens:planned.maxTokens},messages,[],getConfig().retryMax))
+            try {Promise.resolve(backend.AISendChat(attempt,{...flowCfg,maxTokens},messages,[],getConfig().retryMax))
                 .catch(e=>failSubCompact(attempt,e?.message||'压缩请求失败'));}catch(e){failSubCompact(attempt,String(e));}
         }};
         subCompacts.set(id,job);refreshHeadChips();if(live)refreshAgentViewIfOpen(live.key);
@@ -2644,7 +2675,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const session = (sub && sub.session) || (record && record.session) || null;
         if(!session || !job.planned.valid(session)){failSubCompact(job.id,'待归档历史已改变，本次不修改');return;}
         const invalid=invalidSummary(text,{...payload,sawTool:job.sawTool},job.planned);
-        if(invalid&&!job.retried){subCompacts.delete(job.id);job.id+='-retry';job.buffer='';job.sawTool=false;job.retried=true;subCompacts.set(job.id,job);job.send(invalid);return;}
+        if(invalid&&!job.retried){subCompacts.delete(job.id);job.id+='-retry';job.buffer='';job.sawTool=false;job.retried=true;subCompacts.set(job.id,job);job.send(invalid, invalid === SUMMARY_TRUNCATED);return;}
         const hard=invalid && !['缺「未完成与下一步」小节','摘要五个必需小节不完整','大段归档的摘要过短'].includes(invalid);
         if(!hard && backend.writeScopedCompactArchive && !job.archiveChecked){
             if(job.saving)return;job.saving=true;
@@ -3068,6 +3099,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     parentSessionId: run.parentSessionId,
                     rootSessionId: run.rootSessionId,
                     originSessionId: detail.originSessionId,
+                    // 沿用快照里的 OpenCode 会话身份；旧快照（无该字段）补生成一个。
+                    opencodeSessionId: detail.opencodeSessionId || newOpencodeSessionId(),
                     // 编排派生标记随重建恢复；票据是进程内存私有的，跨进程续跑必然没有——
                     // 写闸见 derived + 无票据会 fail-closed 拒绝（owns 边界不因续跑失效）。
                     _orchestrationDerived: !!(session.orchestration || session._orchestrationDerived),
@@ -3142,7 +3175,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         sessionHasLiveBgJob, runningBgCount, listAgentsForHud, setChipCount,
         notifyBackgroundActivity, refreshHeadChips, updateHeadHud, noteHiddenBrowserActivity,
         hideChipsPop, positionChipsPop, agentStateBadge, agentStatusIcon, bgJobFirstLine, taskSnippet,
-        openBgTermInContent, renderChipsPop, toggleChipsPop,
+        openBgTermInContent, renderChipsPop, toggleChipsPop, hudSummaryStats: hudMod.hudSummaryStats, prepareSummaryTerms: hudMod.prepareSummaryTerms,
         // 详情视图：openAgentView 由面板内部（chips 弹层）调用；mount/unmount 给内容区标签页用
         openAgentView, mountAgentView, unmountAgentView, renderAgentView,
         mountTeamView, unmountTeamView,

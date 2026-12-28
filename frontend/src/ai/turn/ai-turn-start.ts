@@ -321,15 +321,20 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             const previewMessages = deps.build.messages(session, cut != null && cut >= 0 ? cut : null,
                 deps.prompt.cachedText(session.id));
             // 上下文占用用实测 usage 锚点 + 增量估算（与提醒条、auto-compact 同口径）
-            let previewTokens = estimateApiMessagesContext(previewMessages, deps.build.anchor()).tokens +
+            const preview = estimateApiMessagesContext(previewMessages, deps.build.anchor());
+            let previewTokens = preview.tokens +
                 aiEstimateTokens(value);
             for (const item of imageAttachments) previewTokens += aiEstimateImageTokens(item);
             for (const item of videoAttachments) previewTokens += aiEstimateVideoTokens();
             // 文本附件已包含在 <system-reminder> 环境块里（随用户消息落盘），不再单独累加。
             const turnBlock = deps.prompt.turnBundle(session, textAttachments).text;
             previewTokens += aiEstimateTokens(aiTextOf(turnBlock));
-            previewTokens += deps.scope.toolsTokens(session);
-            if (windowSize > 0 && previewTokens >= compactLimitsFor(session, deps.getConfig(), windowSize).hard) {
+            if (!preview.measured) previewTokens += deps.scope.toolsTokens(session);
+            // 分支式侧聊的首轮可能已超窗。交给 round-runner 组装完整请求后压缩，
+            // 它在发送前仍会执行硬上限校验，无法压缩时不会发出超窗请求。
+            const compactInherited = session.sideChatMode === 'work' && deps.getConfig().autoCompact &&
+                session.messages.some((m:any)=>m.sideInherited);
+            if (!compactInherited && windowSize > 0 && previewTokens >= compactLimitsFor(session, deps.getConfig(), windowSize).hard) {
                 deps.ui.notify({type: 'context-banner-dirty'});
                 return {ok: false, reason: 'over_budget', tokens: previewTokens, windowSize};
             }

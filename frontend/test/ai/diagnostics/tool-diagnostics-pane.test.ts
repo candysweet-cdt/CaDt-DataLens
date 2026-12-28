@@ -120,6 +120,8 @@ test('应用页面注册与接线：tool-diagnostics 表项、图标、mounter �
 });
 
 test('诊断页控件走工厂、无裸表单控件，样式已落地', () => {
+    // 行内按钮必须有标准按钮外观：appearance:'plain' 会剥掉 .dlg-btn，落回浏览器原生按钮。
+    assert.doesNotMatch(paneSrc, /appearance:\s*'plain'/, '诊断页按钮不得剥掉标准按钮外观（appearance:plain）');
     assert.ok(paneSrc.includes('createButton({'), '按钮必须走 createButton');
     assert.ok(paneSrc.includes('createCheckbox({'), '仅失败开关必须走 createCheckbox');
     assert.ok(paneSrc.includes('createSelect({'), '筛选下拉必须走 createSelect');

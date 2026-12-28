@@ -3,7 +3,7 @@
 // 这些行为原先只能靠面板里的源码切片间接锁住；迁出后可以直接喂假 deps 驱动。
 // 锁四条不变量：
 //   ① 只处理「传进来的这一条流」——被顶替 / 已注销就不发请求；
-//   ② steer 在轮边界 drain，且「占位 assistant 丢了」「插话后超窗 90%」两条都要回滚成排队；
+//   ② steer 在轮边界 drain，且「占位 assistant 丢了」「插话后超窗」两条都要回滚成排队；
 //   ③ 收尾只有一个汇点，租约只释放一次（错误路径、停止兜底、正常 done 都汇到 finishStream）；
 //   ④ 上下文溢出错误先收尾再恢复，不能把错误卡留成死路。
 import test from 'node:test';
@@ -188,15 +188,15 @@ test('startRound：占位 assistant 丢了 → steer 退回队列并收尾，不
     assert.equal(w.calls.sent.length, 0);
 });
 
-test('startRound：插话后超窗 90% → 改回排队，并用重建后的下标重发请求', () => {
+test('startRound：插话后超窗 → 改回排队，并用重建后的下标重发请求', () => {
     // 估算与窗口现在都是真函数（R1 之后 estimateApiMessagesContext / sessionContextWindow 直接 import），
-    // 不能再靠假 deps 造假数字：把会话上限压到 1000，并让组装结果本身超过 900 tokens。
+    // 不能再靠假 deps 造假数字：把会话上限压到 1000，并让组装结果本身超过 1000 tokens。
     // 4000 个 ASCII 字符 ≈ 1000 tokens（aiEstimateTokens：ascii/4）。
     const w = makeWorld();
-    // 组装结果本身超过 900 tokens：只替换 build.messages，anchor 仍是原契约。
+    // 组装结果本身超过 1000 tokens：只替换 build.messages，anchor 仍是原契约。
     w.deps.build.messages = (sess, index, sys) => {
         w.calls.built = {index, sys};
-        return [{role: 'user', content: 'x'.repeat(sess.messages.some(m => m.steer) ? 4000 : 40)}];
+        return [{role: 'user', content: 'x'.repeat(sess.messages.some(m => m.steer) ? 4004 : 40)}];
     };
     w.session.ctxLimit = 1000;
     w.deps.queue.hasSteer = () => true;
@@ -209,7 +209,7 @@ test('startRound：插话后超窗 90% → 改回排队，并用重建后的下�
     assert.equal(w.calls.sent.length, 1, '回滚后仍要发请求（本轮继续）');
 });
 
-test('startRound：窗口充足时插话不被回滚（90% 判定不能误伤）', () => {
+test('startRound：窗口充足时插话不被回滚（窗口判定不能误伤）', () => {
     const w = makeWorld();
     w.deps.queue.hasSteer = () => true;
     w.deps.queue.drainSteer = () => [{text: 'z', attachments: []}];
@@ -291,6 +291,27 @@ test('旧工具批次迟到报错时不会清掉新一轮在飞状态', () => {
     assert.equal(w.calls.messages.filter((event) => event[2] === 'close').length, 1);
     assert.equal(w.assistant.status, 'done');
     assert.equal(w.calls.overflow, undefined);
+});
+
+test('达到阈值后正常结束或报错均不触发轮末自动压缩，显式请求仍可执行', () => {
+    for (const status of ['done', 'error', 'manual']) {
+        const w = makeWorld({getConfig: () => ({autoCompact:true, autoCompactThreshold:.8})});
+        w.assistant.status = status === 'error' ? 'error' : 'done';
+        w.assistant.usage = {promptTokens:231896};
+        w.s.compactWindow = 262144;
+        if (status === 'manual') w.session.pendingCompact = {trigger:'manual'};
+        const actions: string[] = [];
+        w.deps.compact.runPending = () => { actions.push('manual'); return true; };
+        w.deps.compact.startBoundary = () => assert.fail('轮末不应启动压缩');
+        w.deps.queue.flushNotices = () => actions.push('notices');
+        let release;
+        w.deps.releaseTurnLease = (_, cb) => { release = cb; };
+        w.runner.finishStream(w.s);
+        w.deps.streams.get = () => null;
+        release();
+        assert.equal(w.calls.compact, undefined);
+        assert.deepEqual(actions, [status === 'manual' ? 'manual' : 'notices']);
+    }
 });
 
 test('finishStream：有排队项就在收尾时冲刷，且先判定 shouldFlush 再冲', () => {
@@ -547,4 +568,188 @@ test('超窗后即使摘要报告成功，插件恢复原体积也要暂停', as
     await Promise.resolve();
     assert.equal(w.calls.sent.length,1);
     assert.equal(w.s.budgetPaused,true);
+});
+
+test('停止等待中的压缩或插件增量超窗，已取插话只退回一次', async()=>{
+    for (const stop of [true,false]) {
+        const w = makeWorld();
+        w.s.roundNo = 1;
+        w.session.ctxLimit = 2000;
+        w.session.pendingCompact = {trigger:'manual'};
+        const restored = [];
+        w.deps.queue.hasSteer = ()=>true;
+        w.deps.queue.drainSteer = ()=>[{text:'补充约束'}];
+        w.deps.queue.restoreItems = items=>restored.push(...items);
+        let job;
+        w.deps.compact.startBoundary = opts=>{job=opts;return true;};
+        w.deps.fireHook = (name,value)=>name==='agent/request' ? [{role:'user',content:'x'.repeat(12000)}] : value;
+        w.runner.startRound(w.s);
+        w.s.stopped = stop;
+        job.boundary.done(false);
+        await Promise.resolve();
+        assert.equal(w.calls.sent.length,0);
+        assert.deepEqual(restored,[{text:'补充约束'}]);
+        assert.equal(w.session.messages.some(m=>m.steer),false);
+    }
+});
+
+test('首步按需压缩，保留新问题，成功或失败均只续发一次，关闭自动或未达阈值直接发', async () => {
+    for (const mode of ['成功','失败','关闭','未达','本地估算']) {
+        const w = makeWorld({getConfig:()=>({autoCompact:mode !== '关闭', autoCompactThreshold:.8})});
+        w.s.compactWindow = 1000;
+        const usage = {totalTokens:mode === '未达' ? 700 : 800, preCompact:false};
+        const old = {role:'assistant',status:'done',content:mode === '本地估算' ? 'x'.repeat(3300) : '旧',usage};
+        w.session.messages.unshift({role:'user',content:'旧问题'},old);
+        w.deps.build.messages = (s,i)=>s.messages.slice(0,i);
+        w.deps.build.anchor = ()=>mode === '本地估算' || usage.preCompact ? null : {index:1,usage};
+        let job;
+        w.deps.compact.startBoundary = opts=>{job=opts;return true;};
+        w.runner.startRound(w.s);
+        if (mode !== '关闭' && mode !== '未达') {
+            assert.equal(w.calls.sent.length,0);
+            assert.ok(job.auto);
+            assert.equal(job.boundary.accept(3),false);
+            assert.equal(job.boundary.accept(2),true);
+            if (mode !== '失败') {
+                usage.preCompact = true;
+                w.session.messages.splice(0,2);
+            }
+            job.boundary.done(mode !== '失败');
+            job.boundary.done(false);
+            await Promise.resolve();
+        } else assert.equal(job,undefined);
+        assert.equal(w.calls.sent.length,1);
+        assert.equal(w.calls.sent[0].roundId,'s1#1-1');
+        assert.equal(w.calls.sent[0].messages.filter(m=>m===w.user).length,1);
+    }
+});
+
+test('首步与界面统一按有效实测加增量判断，插件改包后重新计量', () => {
+    for (const variant of ['低于阈值','恰好满窗','超过窗口','无有效用量','插件改写']) {
+        const w = makeWorld({getConfig:()=>({autoCompact:true,autoCompactThreshold:.8})});
+        w.s.compactWindow = 1000;
+        const usage = {totalTokens:variant === '恰好满窗' ? 999 : variant === '超过窗口' ? 1000 :
+            variant === '无有效用量' ? 0 : 700};
+        w.session.messages.unshift({role:'assistant',status:'done',content:'x'.repeat(4100),usage});
+        w.deps.build.messages = (s,i)=>s.messages.slice(0,i).map(m=>({...m}));
+        w.deps.build.anchor = ()=>({index:0,usage});
+        let attempts = 0;
+        w.deps.compact.startBoundary = () => { attempts++; return false; };
+        w.deps.fireHook = (name,value)=>{
+            if (name==='agent/request' && variant==='插件改写') value[0].content += '附加';
+            return value;
+        };
+        w.runner.startRound(w.s);
+        assert.equal(attempts, Number(!usage.totalTokens || usage.totalTokens >= 799), variant);
+        assert.equal(w.calls.sent.length, Number(['低于阈值','恰好满窗'].includes(variant)), variant);
+    }
+});
+
+test('实际发包含工具定义，100% 放行，超过一 token 暂停',()=>{
+    for (const n of [899,900,950,999,1000,1001]) {
+        const w = makeWorld();
+        w.s.compactWindow = 1000;
+        w.deps.build.messages = ()=>[{role:'user',content:'x'.repeat((n-1)*4)}];
+        w.runner.startRound(w.s);
+        assert.equal(w.calls.sent.length,Number(n<=1000));
+    }
+});
+
+test('插件引入孤立结果不得发包，账号轮换缩窗不得复用过大的原包',async()=>{
+    const w = makeWorld();
+    w.deps.fireHook = (name,value)=>name==='agent/request' ? [{role:'tool',toolCallId:'orphan'}] : value;
+    w.runner.startRound(w.s);
+    assert.equal(w.calls.sent.length,0);
+    assert.match(w.assistant.error,/配对/);
+    const b = makeWorld();
+    b.deps.build.messages = ()=>[{role:'user',content:'x'.repeat(4000)}];
+    b.deps.accountRotation = {onRequestError:()=>({contextWindow:1000}),onSuccess:()=>{}};
+    let sent = 0;
+    b.deps.backend.AISendChat = async()=>{if(++sent===1) throw new Error('401');};
+    b.runner.startRound(b.s);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(sent,1);
+    assert.equal(b.s.budgetPaused,true);
+});
+
+test('压缩等待期间更改重点，旧结果过期，保留新意图且只处理一次请求插件',async()=>{
+    const w=makeWorld();
+    w.s.roundNo=1;
+    w.session.pendingCompact={trigger:'manual',instruction:'旧'};
+    let boundary,plugins=0;
+    w.deps.compact.startBoundary=job=>{boundary=job.boundary;return true;};
+    w.deps.fireHook=(name,value)=>{if(name==='agent/request')plugins++;return value;};
+    w.runner.startRound(w.s);
+    assert.equal(plugins,0);
+    w.session.pendingCompact={trigger:'manual',instruction:'新'};
+    assert.equal(boundary.valid(),false);
+    boundary.done(false);
+    await Promise.resolve();
+    assert.equal(w.session.pendingCompact.instruction,'新');
+    assert.equal(plugins,1);
+    assert.equal(w.calls.sent.length,1);
+});
+
+test('写入后服务端超窗只重发失败步骤，第二次暂停，用户队列与信箱都不提前消费',async()=>{
+    const w=makeWorld();
+    let writes=0, summaries=0, notices=0, release;
+    const write=()=>{writes++;return {role:'tool',name:'write_file',toolCallId:'save',status:'done',content:'ok'};};
+    w.session.messages.splice(1,0,{role:'assistant',toolCalls:[{id:'save',name:'write_file'}]},write());
+    w.s.roundNo=1;
+    w.deps.build.messages=(s,i)=>[{role:'system',content:summaries?'短':'长'.repeat(4000)},...s.messages.slice(0,i)];
+    w.deps.queue.itemsForSession=()=>[{text:'下一条'}];
+    w.deps.queue.flushNotices=()=>notices++;
+    w.deps.releaseTurnLease=(_,cb)=>{release=cb;};
+    w.deps.compact.startBoundary=({force,boundary})=>{
+        if(!force)return false;
+        summaries++;
+        boundary.done(true);
+        return true;
+    };
+    w.runner.startRound(w.s);
+    w.runner.finishStreamError('context length exceeded',w.s);
+    await Promise.resolve();
+    assert.equal(w.calls.sent.length,2);
+    for(const packet of w.calls.sent) assert.equal(packet.messages.filter(m=>m.toolCallId==='save').length,1);
+    w.runner.finishStreamError('context length exceeded',w.s);
+    w.deps.streams.get=()=>null;
+    release();
+    assert.ok(w.s.budgetPaused);
+    assert.equal(summaries,1);
+    assert.equal(writes,1);
+    assert.deepEqual(w.calls.flushed,[]);
+    assert.equal(notices,0);
+});
+
+test('长工具轮按上一步实测越过 80% 时先压再续，旧前缀和已归档用量不触发', async () => {
+    for (const variant of ['实测', '低于软线', '已归档', '换模型', '工具变化', '前缀变化', '关闭自动']) {
+        const w = makeWorld({getConfig: () => ({autoCompact: variant !== '关闭自动', autoCompactThreshold: .8})});
+        w.s.compactWindow = 262144;
+        w.deps.scope.tools = () => [{name:'read_file', description:'x'.repeat(2000)}];
+        w.deps.build.messages = (s, index) => s.messages.slice(0, index);
+        w.runner.startRound(w.s);
+        const usage = {promptTokens:211056, completionTokens:193, totalTokens:211249,
+            cachedTokens:202240, preCompact:variant === '已归档'};
+        if (variant === '低于软线') Object.assign(usage, {promptTokens:209521, totalTokens:209714});
+        Object.assign(w.assistant, {status:'done', usage, toolCalls:[{id:'r', name:'read_file'}]});
+        w.deps.build.anchor = () => ({index:1, usage});
+        w.s.assistant = {role:'assistant', content:'', status:'streaming'};
+        w.session.messages.push({role:'tool', toolCallId:'r', status:'done', content:'ok'}, w.s.assistant);
+        if (variant === '换模型') w.s.profileCfg.model = 'm2';
+        if (variant === '工具变化') w.deps.scope.tools = () => [];
+        if (variant === '前缀变化') w.user.content = '新目标';
+        let boundary;
+        w.deps.compact.startBoundary = job => { boundary = job.boundary; return true; };
+        w.runner.startRound(w.s);
+        assert.equal(!!boundary, variant === '实测', variant);
+        if (boundary) {
+            assert.equal(w.calls.sent.length, 1);
+            assert.equal(boundary.verify({text:'摘要'}, 0), false);
+            usage.preCompact = true;
+            boundary.done(true);
+            await Promise.resolve();
+        }
+        assert.deepEqual(w.calls.sent.map(c => c.roundId), ['s1#1-1', 's1#1-2']);
+    }
 });

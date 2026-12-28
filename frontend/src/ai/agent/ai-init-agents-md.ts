@@ -68,12 +68,13 @@ export type AIInitAgentsMdDeps = {
 };
 
 export function createAIInitAgentsMd(deps: AIInitAgentsMdDeps) {
-    async function run(): Promise<void> {
-        if (deps.guard.busy()) {
+    async function run(target?:any): Promise<void> {
+        const session = target?.session || deps.sessions.current();
+        if (target ? !target.valid() : deps.guard.busy()) {
             deps.ui.note('请先停止当前生成，再生成 AGENTS.md。', true);
             return;
         }
-        const project = deps.workspace.projectRoot();
+        const project = target ? target.root : deps.workspace.projectRoot();
         if (!project) {
             deps.ui.note('没有工作区，无法生成 AGENTS.md。', true);
             return;
@@ -88,8 +89,7 @@ export function createAIInitAgentsMd(deps: AIInitAgentsMdDeps) {
         } catch (e) {
             // 文件不存在时继续创建。
         }
-        const session = deps.sessions.current();
-        if (!session) return;
+        if (!session || (target && !target.valid())) return;
         const content = AGENTS_MD_TEMPLATE;
         const ops = computeLineDiff('', content);
         const stats = diffStats(ops);

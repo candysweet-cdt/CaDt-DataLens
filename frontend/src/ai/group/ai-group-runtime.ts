@@ -64,7 +64,7 @@ interface RuntimeDeps {
     flash?: ((message: string, error?: boolean) => void) | null;
     notifyFailure?: ((title: string, detail: unknown, opts?: Record<string, unknown>) => void) | null;
     openGroupView?: ((spec: {groupId: string; title: string}) => void) | null;
-    execMemberTool?: ((name: string, argsJson: string, workspace: string) => Promise<string> | string) | null;
+    execMemberTool?: ((name: string, argsJson: string, workspace: string, owner?: any) => Promise<string> | string) | null;
     getWorkspace?: (() => string) | null;
     deliverToSessions?: ((sessionIds: string[], text: string, opts?: Record<string, unknown>) => Promise<any>) | null;
     getCurrentSessionId?: (() => string) | null;
@@ -483,7 +483,8 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
                 result = '工具执行体不可用（宿主未注入 execMemberTool）。';
             } else {
                 try {
-                    result = await execMemberTool(call.name, call.arguments, workspace);
+                    // 把群成员流交给执行体：在飞搜索的 requestId 挂在 stream 上，停止时统一取消。
+                    result = await execMemberTool(call.name, call.arguments, workspace, stream);
                 } catch (e) {
                     result = '工具执行失败：' + (((e as Error)?.message) || e);
                 }
@@ -1018,6 +1019,23 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         }
     }
 
+    // 取消某个群成员流上在飞的 search_text（requestId 由成员工具执行体挂到 stream 上）。
+    // 尽力而为：失败只有诊断日志，不阻塞停止流程。
+    function cancelStreamSearch(stream: any) {
+        const requestId = stream && stream.currentSearchRequestId;
+        if (!requestId || typeof backend.CancelSearch !== 'function') return;
+        stream.currentSearchRequestId = '';
+        try {
+            const pending = backend.CancelSearch(requestId);
+            if (pending && typeof pending.catch === 'function') {
+                // 忽略原因：取消失败不影响停止流程（任务可能已结束 / IPC 异常）
+                pending.catch((e: any) => { console.warn('取消群成员搜索失败', e); });
+            }
+        } catch (e) {
+            console.warn('取消群成员搜索调用失败', e);
+        }
+    }
+
     // 停止整场：roundId 都以 groupId# 开头，Go 侧前缀匹配全部取消（取消路径补发
     // ai-done finishReason=stopped → finishStream 归档）；自由聊天的排队消息一并清空
     function stopAll(groupId: any) {
@@ -1027,9 +1045,13 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         // 接力引擎（G7）同步让位：在飞请求由 AIStop 收尾后，runRelayTurn 按走 stop 归档
         const r = relays.get(groupId);
         if (r && r.running) r.abort = true;
-        // 工具轮间隔（无在飞请求）也要拦：置标志让续发停止并按 stopped 归档
+        // 工具轮间隔（无在飞请求）也要拦：置标志让续发停止并按 stopped 归档；
+        // 同时取消该成员流在飞的搜索工具调用（否则 Go 侧扫描会跑完整个查询）。
         for (const stream of streams.values()) {
-            if (stream.groupId === groupId && !stream.finished) stream.toolAbort = true;
+            if (stream.groupId === groupId && !stream.finished) {
+                stream.toolAbort = true;
+                cancelStreamSearch(stream);
+            }
         }
         try {
             backend.AIStop(groupId);
@@ -1043,6 +1065,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         if (stream && stream.agentId === agentId) {
             // 在飞请求由 AIStop 走 ai-done(stopped) 正常收尾；工具轮间隔靠标志拦住续发
             if (!stream.finished) stream.toolAbort = true;
+            cancelStreamSearch(stream);
             try {
                 backend.AIStop(stream.roundId);
             } catch (e) {

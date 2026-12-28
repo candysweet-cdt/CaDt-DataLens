@@ -63,6 +63,19 @@ export type AIGroupMemberToolsDeps = {
     normalizePath: (path: any) => string;
 };
 
+// 成员 search_text 的请求标识（与主会话 newSearchRequestId 同形态；不新增 deps 键，
+// 保持 deps 形状棘轮不变）。
+function memberSearchRequestId(): string {
+    try {
+        const c = (globalThis as any).crypto;
+        if (c && typeof c.randomUUID === 'function') return 's-' + c.randomUUID();
+    } catch (e) {
+        // 忽略原因：非安全上下文没有 crypto.randomUUID，退回时间戳随机串
+        console.warn('crypto.randomUUID unavailable', e);
+    }
+    return 's-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+}
+
 /** 成员可用工具的白名单（顺序即拒绝文案里列出的顺序）。 */
 export const GROUP_MEMBER_TOOLS = ['read_file', 'list_dir', 'search_text', 'glob'];
 
@@ -75,7 +88,9 @@ export function createAIGroupMemberTools(deps: AIGroupMemberToolsDeps) {
             '请把 path 缩小到不含它的子目录。';
     }
 
-    async function execMemberTool(name: string, argsJson: unknown, workspace: string) {
+    // owner：调用方持有的生命周期对象（群成员流）。搜索的 requestId 挂在其
+    // currentSearchRequestId 上，停止成员 / 停止整场时由 group runtime 取消 Go 侧扫描。
+    async function execMemberTool(name: string, argsJson: unknown, workspace: string, owner?: {currentSearchRequestId?: string}) {
         let input: any = {};
         try {
             input = JSON.parse(String(argsJson || '{}')) || {};
@@ -155,18 +170,27 @@ export function createAIGroupMemberTools(deps: AIGroupMemberToolsDeps) {
                 const hasAdvanced = typeof backend.SearchWorkspaceAdvanced === 'function';
                 let result: any;
                 if (hasAdvanced) {
-                    result = await backend.SearchWorkspaceAdvanced(root, query, {
-                        caseSensitive: !!input.caseSensitive,
-                        regex: opts.regex,
-                        wholeWord: opts.wholeWord,
-                        pattern: opts.pattern,
-                        excludePattern: opts.excludePattern,
-                        outputMode: opts.outputMode,
-                        context: opts.context,
-                        offset: opts.offset,
-                        limit: opts.limit,
-                        includeIgnored: !!input.includeIgnored,
-                    });
+                    // requestId 由所有者（群成员流）持有，停止时经 backend.CancelSearch 取消；
+                    // 不放在局部变量里自生自灭，也不依赖调用方传字符串身份。
+                    const requestId = memberSearchRequestId();
+                    if (owner) owner.currentSearchRequestId = requestId;
+                    try {
+                        result = await backend.SearchWorkspaceAdvanced(root, query, {
+                            caseSensitive: !!input.caseSensitive,
+                            regex: opts.regex,
+                            wholeWord: opts.wholeWord,
+                            pattern: opts.pattern,
+                            excludePattern: opts.excludePattern,
+                            outputMode: opts.outputMode,
+                            context: opts.context,
+                            offset: opts.offset,
+                            limit: opts.limit,
+                            includeIgnored: !!input.includeIgnored,
+                            requestId,
+                        });
+                    } finally {
+                        if (owner && owner.currentSearchRequestId === requestId) owner.currentSearchRequestId = '';
+                    }
                 } else {
                     // 旧后端不支持分页：放大扫描窗口到 offset+limit，由 formatSearchAnswer 本地切片兜底。
                     const legacyCap = Math.min(1000, opts.offset + opts.limit);

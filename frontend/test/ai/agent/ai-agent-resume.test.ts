@@ -157,6 +157,25 @@ test('wasInterrupted：只认进程退出时仍在 running 的快照', () => {
     assert.equal(wasInterrupted({...base, state: 'interrupted'}), false);
 });
 
+test('opencodeSessionId 随子代理快照往返；旧快照缺字段按空串（恢复层补生成）', () => {
+    const sub: any = makeSub();
+    sub.session.opencodeSessionId = 'datalens-abc12345';
+    const run = encodeAgentRun(sub, 'running');
+    assert.equal(run.run.opencodeSessionId, 'datalens-abc12345');
+    const round = JSON.parse(JSON.stringify([run]));
+    const [restored] = normalizeAgentRuns(round);
+    assert.equal(restored.run.opencodeSessionId, 'datalens-abc12345');
+    delete round[0].run.opencodeSessionId;
+    const [legacy] = normalizeAgentRuns(round);
+    assert.equal(legacy.run.opencodeSessionId, '');
+});
+
+test('接线：子代理会话生成 OpenCode 会话身份，恢复时沿用快照 / 旧快照补生成', () => {
+    const src = readFileSync(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8');
+    assert.match(src, /opencodeSessionId: newOpencodeSessionId\(\),/);
+    assert.match(src, /opencodeSessionId: detail\.opencodeSessionId \|\| newOpencodeSessionId\(\),/);
+});
+
 test('接线：面板在启动补载后重建记录，且不自动续跑', () => {
     const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     // agentRuns 归一已随 normalizeAIConfig 迁到 ai/config/ai-config-normalize.ts（拆分）

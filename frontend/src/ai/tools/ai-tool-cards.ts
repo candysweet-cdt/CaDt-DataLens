@@ -26,7 +26,7 @@ import {answerThinkingDefaultCollapsed} from '../chat/ai-always-collapse.ts';
 import {revealAnswerTail} from '../chat/ai-answer-reveal.ts';
 import {askQuoteFirstQuestion, askQuoteTail, askQuoteTitle} from '../chat/ai-ask-quote.ts';
 import {aiThinkTickerAppend, aiThinkTickerFlat, aiThinkTickerTrim} from '../panel/pure-format.ts';
-import {CONTINUATION_PROMPT, truncatedNotice} from '../chat/ai-truncation.ts';
+import {CONTINUATION_PROMPT, truncatedNotice, canContinueFromError, errorContinuationPrompt} from '../chat/ai-truncation.ts';
 import '../core/ai-plan-file.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {computeLineDiff} from '../chat/ai-diff-view.ts';
@@ -1964,6 +1964,47 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 }
             } else if (truncBox) {
                 truncBox.remove();
+            }
+            // 错误中断的「续写」入口：error 消息不进模型上下文（ai-context-estimate.ts 跳过
+            // status=error 的 assistant），点「续写」时把已输出正文的尾部片段包进续写消息的
+            // <interrupted_output> 块（ai-truncation.ts errorContinuationPrompt），模型才看得到断点。
+            // 只挂在「会话最后一条」上：用户发出任何消息（含续写本身）后按钮即消失。
+            {
+                let continueBox = wrap.querySelector('.ai-error-continue');
+                const viewing = typeof currentSession === 'function' ? currentSession() : null;
+                const ownerSession = options && options.session;
+                const ownerMsgs = ownerSession && Array.isArray(ownerSession.messages) ? ownerSession.messages : null;
+                const isLast = !!(ownerMsgs && ownerMsgs.length && ownerMsgs[ownerMsgs.length - 1] === message);
+                const sameSession = !!(viewing && ownerSession && viewing.id === ownerSession.id);
+                const canContinue = !streaming && isLast && sameSession &&
+                    typeof submitText === 'function' && canContinueFromError(message);
+                if (canContinue) {
+                    if (!continueBox) {
+                        continueBox = document.createElement('div');
+                        continueBox.className = 'ai-error-continue';
+                        wrap.querySelector('.ai-bubble').appendChild(continueBox);
+                    }
+                    const contSig = String(content.length) + ':' + content.slice(-64);
+                    if (continueBox.dataset.contSig !== contSig) {
+                        continueBox.dataset.contSig = contSig;
+                        continueBox.replaceChildren();
+                        const cont = Button({label: '续写', appearance: 'plain', className: 'ai-error-continue-btn',
+                            tip: '从被中断的断点接着写，不重复已输出的内容'});
+                        cont.addEventListener('click', async () => {
+                            cont.disabled = true;
+                            const ok = await submitText(errorContinuationPrompt(message.content), null, {preserveScroll: true});
+                            if (ok) {
+                                continueBox.remove();
+                            } else {
+                                cont.disabled = false;
+                                flash('「续写」没有发出，请手动发言', true);
+                            }
+                        });
+                        continueBox.appendChild(cont);
+                    }
+                } else if (continueBox) {
+                    continueBox.remove();
+                }
             }
         }
         // 流式工具调用占位：name 已到、参数还在增量接收时先亮卡（写大文件不再像卡住），

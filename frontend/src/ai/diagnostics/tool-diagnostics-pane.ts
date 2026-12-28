@@ -229,7 +229,6 @@ export function mountToolDiagnosticsPane(root: any, deps: DiagnosticsPaneDeps): 
         const toggle = createButton({
             label: isOpen ? '收起' : '详情',
             size: 'sm',
-            appearance: 'plain',
             className: 'td-toggle',
             onClick: () => {
                 if (expanded.has(record.seq)) expanded.delete(record.seq);
@@ -238,7 +237,7 @@ export function mountToolDiagnosticsPane(root: any, deps: DiagnosticsPaneDeps): 
             },
         });
         const copy = createButton({
-            label: '复制', size: 'sm', appearance: 'plain', className: 'td-copy',
+            label: '复制', size: 'sm', className: 'td-copy',
             tip: '复制这条记录（已脱敏的 JSON）',
             onClick: () => {
                 void copyTextToClipboard(JSON.stringify(record, null, 2)).then((ok) => {

@@ -103,6 +103,9 @@ export function encodeAgentRun(sub: any, state?: string) {
         run: {
             workspace: textOf(session.workspace),
             originSessionId: textOf(session.originSessionId),
+            // OpenCode 会话头（x-opencode-session）的会话身份：随快照保存，冷恢复后仍是同一身份；
+            // 缺它时 opencode.ai 直接 HTTP 400（请求层按会话身份注入该头）。
+            opencodeSessionId: textOf(session.opencodeSessionId),
             scope: textOf(session.scope) || 'read',
             ...reasoningSnapshot(session.reasoningOverride),
             ctxLimit: aiClampInt(session.ctxLimit, 0, 100000000, 0),
@@ -170,6 +173,7 @@ export function normalizeAgentRuns(raw: any): any[] {
             run: {
                 workspace: textOf(run.workspace),
                 originSessionId: textOf(run.originSessionId),
+                opencodeSessionId: textOf(run.opencodeSessionId),
                 scope: textOf(run.scope) || 'read',
                 ...reasoningSnapshot(run.reasoningOverride),
                 ctxLimit: aiClampInt(run.ctxLimit, 0, 100000000, 0),

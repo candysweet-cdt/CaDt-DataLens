@@ -3,6 +3,7 @@
 // 运行态注册表（const Map 活引用）与运行时动作 / 详情视图入口经 extras 注入。函数体逐字搬移。
 // 构造期即绑定 chip 点击 / 面板点击关弹层 / 标题行 ResizeObserver（时机与拆分前一致）。
 import {iconSvg} from '../../core/icons.ts';
+import {createButton} from '../../core/ui/public.ts';
 import {sandboxModeLabel} from '../security/ai-sandbox-grant.ts';
 import {buildAgentTree, flattenAgentTree} from './ai-agent-tree.ts';
 import {agentLevelText} from '../group/ai-team-model.ts';
@@ -630,25 +631,47 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
         }, 120);
     }
 
-    function refreshHeadChips() {
+    // 头部角标与摘要分区共用的同一份业务统计（不从胶囊 DOM 反推，避免清零残留旧数字）。
+    function hudSummaryStats() {
         const agents = listAgentsForHud();
         const runningAgents = agents.filter((a?: any) => a.state === 'running').length;
         const jobs = hudBgEntries();
-        // 后台浏览器（隐藏读取 + 会话自己的可见标签页）也是本会话的后台资源：
-        // 存活实例计入总数，读取中 / 导航中的计入「运行中」。
         const hidden = hiddenForHud();
         const aiBrowser = aiBrowserForHud();
-        setChipCount(el.chipAgents, agents.length, runningAgents);
-        setChipCount(el.chipTerms,
-            jobs.length + (hidden ? 1 : 0) + (aiBrowser ? 1 : 0),
-            // 会话浏览器实例活着本身就是「运行中」（离屏渲染的 WebView2 一直在跑），
-            // 否则只剩 loading 那一下会亮，平时看起来像已结束；隐藏读取仍是读取中才算。
-            runningBgCount() + (hidden && hidden.reading ? 1 : 0) + (aiBrowserLive(aiBrowser) ? 1 : 0));
+        return {
+            agentsTotal: agents.length,
+            agentsRunning: runningAgents,
+            termsTotal: jobs.length + (hidden ? 1 : 0) + (aiBrowser ? 1 : 0),
+            // 会话浏览器实例活着本身就是「运行中」（离屏渲染的 WebView2 一直在跑）；
+            // 隐藏读取仍是读取中才算。
+            termsRunning: runningBgCount() + (hidden && hidden.reading ? 1 : 0) + (aiBrowserLive(aiBrowser) ? 1 : 0),
+        };
+    }
+
+    function refreshHeadChips() {
+        const stats = hudSummaryStats();
+        setChipCount(el.chipAgents, stats.agentsTotal, stats.agentsRunning);
+        setChipCount(el.chipTerms, stats.termsTotal, stats.termsRunning);
         // 弹层开着时把新状态同步进去（关闭 / 切到后台终端时不做事）
         if (getChipsPopKind() === 'agents') scheduleAgentsPopRefresh();
         if (getChipsPopKind() === 'terms') scheduleTermsPopRefresh();
+        // 摘要通知在原浮层判断之外分发：即使旧浮层没开，摘要已展开分区也要原位刷新。
+        if (typeof ctx.ui.onSummaryInvalidate === 'function') ctx.ui.onSummaryInvalidate('hud');
         // 团队详情标签页同样跟随状态变化（未打开时只是空遍历）
         if (typeof extras.onAgentsChanged === 'function') extras.onAgentsChanged();
+    }
+
+    // 摘要「后台终端」展开前与原弹层同一套准备：后台隐藏浏览器状态 + 会话浏览器状态 + 后台作业对账。
+    async function prepareSummaryTerms(): Promise<boolean> {
+        fetchHiddenStatus();
+        fetchAIBrowserStatus();
+        try {
+            const result: any = await reconcileBgJobs();
+            return !result || result.ok !== false;
+        } catch (e) {
+            // 对账失败不阻断已有缓存渲染，返回 false 让摘要显示「点击重试」入口
+            return false;
+        }
     }
 
     function updateHeadHud() {
@@ -755,32 +778,43 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
             });
     }
 
-    function renderChipsPop(kind?: any) {
-        if (!el.chipsPop) return;
-        el.chipsPop.textContent = '';
+    function renderChipsPop(kind?: any, opts?: { host?: HTMLElement; showTitle?: boolean; onNavigate?: () => void }) {
+        const target = (opts && opts.host) || el.chipsPop;
+        if (!target) return;
+        const showTitle = !opts || opts.showTitle !== false;
+        const navigateAway = () => {
+            if (opts && typeof opts.onNavigate === 'function') opts.onNavigate();
+            else hideChipsPop();
+        };
+        target.textContent = '';
         // 其它域的弹层内容（如计时器）：经 ctx 注入的钩子接管，返回 true 表示已渲染
-        if (typeof ctx.ui.renderChipsPopExtra === 'function' && ctx.ui.renderChipsPopExtra(kind, el.chipsPop)) return;
-        const title = document.createElement('div');
-        title.className = 'ai-chips-pop-title';
-        const titleText = document.createElement('span');
-        titleText.textContent = kind === 'agents' ? '智能体团队' : '后台终端';
-        title.appendChild(titleText);
-        // 团队详情：内容区标签页（悬浮窗无内容区，入口不渲染）
-        if (kind === 'agents' && typeof openAgentTeamTab === 'function') {
-            const detail = document.createElement('button');
-            detail.type = 'button';
-            detail.className = 'ai-chips-pop-action';
-            detail.textContent = '查看详情';
+        if (typeof ctx.ui.renderChipsPopExtra === 'function' && ctx.ui.renderChipsPopExtra(kind, target, opts)) return;
+        // 团队详情：内容区标签页（悬浮窗无内容区，入口不渲染）。摘要模式移到正文独立动作行，保留入口。
+        const buildDetailBtn = () => {
+            const detail = createButton({label: '查看详情', appearance: 'plain', className: 'ai-chips-pop-action'});
             detail.addEventListener('click', () => {
                 const session = currentSession();
                 const sessionId = session ? session.id : '';
                 if (!sessionId) return;
-                hideChipsPop();
-                openAgentTeamTab({sessionId, title: session ? (session.title || '') : ''});
+                navigateAway();
+                openAgentTeamTab?.({sessionId, title: session ? (session.title || '') : ''});
             });
-            title.appendChild(detail);
+            return detail;
+        };
+        if (showTitle) {
+            const title = document.createElement('div');
+            title.className = 'ai-chips-pop-title';
+            const titleText = document.createElement('span');
+            titleText.textContent = kind === 'agents' ? '智能体团队' : '后台终端';
+            title.appendChild(titleText);
+            if (kind === 'agents' && typeof openAgentTeamTab === 'function') title.appendChild(buildDetailBtn());
+            target.appendChild(title);
+        } else if (kind === 'agents' && typeof openAgentTeamTab === 'function') {
+            const bar = document.createElement('div');
+            bar.className = 'ai-chips-row ai-sum-team-bar';
+            bar.appendChild(buildDetailBtn());
+            target.appendChild(bar);
         }
-        el.chipsPop.appendChild(title);
         let rows = 0;
         if (kind === 'agents') {
             // 树形展示嵌套关系：父子靠 parentSessionId ↔ subId 还原（纯函数见 ai-agent-tree.js）。
@@ -814,9 +848,9 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                         toggle.addEventListener('click', () => {
                             if (agentCollapsed.has(key)) agentCollapsed.delete(key);
                             else agentCollapsed.add(key);
-                            renderChipsPop('agents');
+                            renderChipsPop(kind, opts);
                             // 重建后焦点回到同一个折叠箭头，键盘操作不丢位
-                            const next = el.chipsPop?.querySelector<HTMLButtonElement>('.ai-chips-toggle[data-agent-key="' + key + '"]');
+                            const next = target.querySelector<HTMLButtonElement>('.ai-chips-toggle[data-agent-key="' + key + '"]');
                             if (next) next.focus({preventScroll: true});
                         });
                         row.appendChild(toggle);
@@ -875,7 +909,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 go.innerHTML = iconSvg('chevron-right', 12);
                 mainBtn.appendChild(go);
                 mainBtn.addEventListener('click', () => {
-                    hideChipsPop();
+                    navigateAway();
                     openAgentView({
                         toolCallId: agent.toolCallId,
                         subId: agent.subId || '',
@@ -886,7 +920,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                     });
                 });
                 row.appendChild(mainBtn);
-                el.chipsPop.appendChild(row);
+                target.appendChild(row);
             }
         } else {
             // 会话自己的可见浏览器标签页（browser_* 工具操作的常驻实例）：后台离屏渲染，
@@ -934,7 +968,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                         flash('当前宿主不支持切换到内容区标签页', true);
                         return;
                     }
-                    hideChipsPop();
+                    navigateAway();
                     const sessionInfo: any = currentSession() || {};
                     Promise.resolve(activateBrowserTab(tabId, {
                         url: aiBrowser.url,
@@ -980,7 +1014,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                     });
                     row.appendChild(close);
                 }
-                el.chipsPop.appendChild(row);
+                target.appendChild(row);
             }
             // 后台浏览器（hidden_browser_read）：读取中显示进度与停止入口；读完后空闲保留
             // 期间显示「空闲 + 自动回收时间」，用户可点行在可见标签页打开、或行内释放实例。
@@ -1025,7 +1059,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                         flash('当前宿主不支持内容区标签页', true);
                         return;
                     }
-                    hideChipsPop();
+                    navigateAway();
                     try {
                         openBrowserUrl(hidden.url);
                     } catch (error: any) {
@@ -1048,7 +1082,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                     stopHiddenBrowser();
                 });
                 row.appendChild(stop);
-                el.chipsPop.appendChild(row);
+                target.appendChild(row);
             }
             const jobs = hudBgEntries().sort((a?: any, b?: any) => (b.startedAt || 0) - (a.startedAt || 0));
             for (const entry of jobs) {
@@ -1099,10 +1133,10 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 go.innerHTML = iconSvg('chevron-right', 12);
                 row.appendChild(go);
                 row.addEventListener('click', () => {
-                    hideChipsPop();
+                    navigateAway();
                     openBgTermInContent(entry);
                 });
-                el.chipsPop.appendChild(row);
+                target.appendChild(row);
             }
         }
         if (!rows) {
@@ -1111,11 +1145,13 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
             empty.textContent = kind === 'agents'
                 ? '暂无共享任务'
                 : '暂无后台命令';
-            el.chipsPop.appendChild(empty);
+            target.appendChild(empty);
         }
     }
 
     function toggleChipsPop(kind?: any, chip?: any) {
+        // 摘要实际打开时与原胶囊浮层互斥：外部请求同类浮层转为展开并定位摘要分区。
+        if (kind && typeof ctx.ui.openSummarySection === 'function' && ctx.ui.openSummarySection(kind)) return;
         if (!el.chipsPop) return;
         if (getChipsPopKind() === kind) {
             hideChipsPop();
@@ -1183,7 +1219,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
         notifyBackgroundActivity, refreshHeadChips, updateHeadHud,
         noteHiddenBrowserActivity, fetchHiddenStatus, fetchAIBrowserStatus,
         hideChipsPop, positionChipsPop, agentStateBadge, agentStatusIcon, bgJobFirstLine, taskSnippet,
-        openBgTermInContent, renderChipsPop, toggleChipsPop,
+        openBgTermInContent, renderChipsPop, toggleChipsPop, hudSummaryStats, prepareSummaryTerms,
         initHud,
     };
 }

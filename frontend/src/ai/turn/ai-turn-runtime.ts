@@ -1,5 +1,6 @@
 // 每面板一个实例。sessionId 管准备权和流槽；roundId 只路由增量，切换视图不转移所有权。
 // 不持有 DOM、审批、持久化和后端服务。发送内核负责租约，round-runner 负责落盘和释放。
+import {createLogger} from '../../core/logger.ts';
 import {nextStartingTurnSeq, startingTurnSessions} from '../session/ai-session-inflight.ts';
 import {publishSession} from '../agent/ai-monitor-owned.ts';
 import type {StreamEventHandlers} from '../chat/ai-stream-event-handlers.ts';
@@ -16,6 +17,7 @@ export type AITurnRuntimeDeps = {
 
 export function createAITurnRuntime(deps: AITurnRuntimeDeps) {
     const streams = new Map<string, any>();
+    const log = createLogger('ai.compact');
     const monitors = new WeakMap<object,{key:string;pub:ReturnType<typeof publishSession>}>();
     const startingTurns = startingTurnSessions();
     const startingTurnTokens = new Map<string, number>();
@@ -125,6 +127,12 @@ export function createAITurnRuntime(deps: AITurnRuntimeDeps) {
         const onScreen = deps.current()?.id === current.sessionId;
         // 终态处理可能进入长工具批次或等待压缩，先封闭旧 ID，阻止迟到事件再次执行工具。
         if (name === 'ai-done' || name === 'ai-error') current.closedRoundId = payload.id;
+        if (current.compactResult && current.closedRoundId === payload.id) {
+            const result = current.compactResult;
+            current.compactResult = null;
+            log.debug('压后请求', {attempt: result.attempt, sessionId: current.sessionId, roundId: payload.id,
+                estimate: current.sentInput, actual: Number(payload.usage?.promptTokens) || null, event: name});
+        }
         const handler = streamHandlers[name];
         if (!handler) return;
         const monitor = monitorFor(current);

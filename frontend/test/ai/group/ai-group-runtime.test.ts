@@ -469,3 +469,33 @@ test('真实群主控分派：两群同时给出相同文本，迟到的共享�
         assert.equal(collectMonitorRows(replay.messages,rows,true).filter(m=>m.text==='同文').length,1);
     }
 });
+
+test('停止整场：群成员在飞 search_text 的 requestId 经 CancelSearch 取消', async () => {
+    const backend = makeBackend();
+    const cancels: string[] = [];
+    (backend as any).CancelSearch = (id: string) => { cancels.push(id); return Promise.resolve(true); };
+    let release!: (text: string) => void;
+    let inside!: () => void;
+    const started = new Promise<void>(resolve => { inside = resolve; });
+    const text = new Promise<string>(resolve => { release = resolve; });
+    const {runtime} = makeRuntime(backend, {
+        workspace: '/synthetic', window: 8000, maxTokens: 32,
+        execMemberTool: async (_name: string, _args: string, _ws: string, owner: any) => {
+            owner.currentSearchRequestId = 'grp-req-stop';
+            inside();
+            return text;
+        },
+    });
+    const gid = await makeGroup(runtime);
+    const speaking = await runtime.speak(gid, 'a1');
+    assert.ok(speaking.ok);
+    const id = speaking.roundId;
+    runtime.handleEvent('ai-toolcall', {id, index: 0, callId: 'call_s', name: 'search_text', argsDelta: '{"query":"x"}'});
+    runtime.handleEvent('ai-done', {id, finishReason: 'tool', statusCode: 200});
+    await started;
+    runtime.stopAll(gid);
+    assert.deepEqual(cancels, ['grp-req-stop'], '停止整场必须取消在飞群成员搜索');
+    release('工具结果');
+    const result = await speaking.done;
+    assert.equal(result.status, 'stopped');
+});

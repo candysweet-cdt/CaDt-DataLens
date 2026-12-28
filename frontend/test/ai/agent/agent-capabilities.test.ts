@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createAISubagents} from '../../../src/ai/agent/ai-subagents.ts';
 
-function permissionHarness(answer: any, rejectRoot = false) {
+function permissionHarness(answer: any, rejectRoot = false, scope = 'full') {
     const noop = () => undefined;
     const approvals: any[] = [];
     const checks: string[] = [];
@@ -26,29 +26,42 @@ function permissionHarness(answer: any, rejectRoot = false) {
         subAgentConfigFor: () => { throw new Error('测试到达模型请求前'); },
     };
     const api = createAISubagents(new Proxy(deps, {get: (obj, key) => obj[key] ?? noop}));
-    const context = {session: {id: 'p', scope: 'full', workspace: 'D:/book'}, toolMessage: {} as any, stream: {}};
+    const context = {session: {id: 'p', scope, workspace: 'D:/book'}, toolMessage: {} as any, stream: {}};
     const launch = (preset: string) => api.startSubAgent(context, {
         task: '验证', name: '验证', preset, editRoot: preset === 'host.editor' ? 'src' : '',
     });
     return {launch, checks, approvals, context, api};
 }
 
-test('新写角色在完全权限主会话也逐次审批，拒绝后只读，取消则中止', async () => {
+test('完全权限主会话：新写角色直接授权（不弹审批卡），边界检查照跑、失败仍拒绝', async () => {
     for (const role of ['host.editor', 'host.workspace-write']) {
-        const approved = permissionHarness({approved: true});
+        const direct = permissionHarness({approved: true});
+        await assert.rejects(direct.launch(role), /测试到达模型请求前/);
+        assert.equal(direct.approvals.length, 0, 'full 档不弹审批卡');
+        assert.equal(direct.checks[0], role === 'host.editor' ? 'D:/book/src' : 'D:/book');
+        assert.match(direct.context.toolMessage.agent.permissionSummary, /父会话与内置角色/);
+        const invalid = permissionHarness({approved: true}, true);
+        await assert.rejects(invalid.launch(role), /授权范围检查失败/);
+        assert.equal(invalid.approvals.length, 0);
+    }
+});
+
+test('非完全权限主会话：新写角色逐次审批，拒绝后只读，取消则中止', async () => {
+    for (const role of ['host.editor', 'host.workspace-write']) {
+        const approved = permissionHarness({approved: true}, false, 'auto');
         for (let n = 0; n < 2; n++) await assert.rejects(approved.launch(role), /测试到达模型请求前/);
         assert.equal(approved.approvals.length, 2);
         assert.equal(approved.approvals[0].risk, 'high');
         assert.equal(approved.checks[0], role === 'host.editor' ? 'D:/book/src' : 'D:/book');
         assert.match(approved.context.toolMessage.agent.permissionSummary, /本次派单审批/);
-        const refused = permissionHarness({approved: false});
+        const refused = permissionHarness({approved: false}, false, 'auto');
         await assert.rejects(refused.launch(role), /测试到达模型请求前/);
         assert.equal(refused.context.toolMessage.agent.sandboxMode, 'read-only');
         assert.match(refused.context.toolMessage.agent.permissionSummary, /编辑工具 禁用.*USER_DENIED_WRITE/);
-        const cancelled = permissionHarness({cancelled: true});
+        const cancelled = permissionHarness({cancelled: true}, false, 'auto');
         await assert.rejects(cancelled.launch(role), /派单取消/);
         assert.equal(cancelled.api.subAgents.size, 0);
-        const invalid = permissionHarness({approved: true}, true);
+        const invalid = permissionHarness({approved: true}, true, 'auto');
         await assert.rejects(invalid.launch(role), /授权范围检查失败/);
         assert.equal(invalid.approvals.length, 0);
     }

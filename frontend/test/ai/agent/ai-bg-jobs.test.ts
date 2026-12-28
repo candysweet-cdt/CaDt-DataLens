@@ -180,8 +180,10 @@ test('reconcile：后端查询抛错时保持原状（下次打开弹层再试�
     });
     const job = makeJob();
     jobs.register('job-1', job);
-    await jobs.reconcile();
+    const r = await jobs.reconcile();
     assert.equal(job.message.bg.state, 'running', '查询失败不改状态');
+    assert.equal(r.ok, false, '查询失败回报 ok:false 供摘要提示重试');
+    assert.equal(r.failed, 1);
 });
 
 // ── 查询面 ────────────────────────────────────────────────────────────────

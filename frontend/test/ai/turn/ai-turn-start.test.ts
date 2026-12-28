@@ -221,20 +221,36 @@ test('3A fixed-clock legacy and frozen API message bytes match across foreground
     }
 });
 
-test('3A rejects at and above 90% and admits one token below', async () => {
+test('超窗的侧聊历史开启自动压缩时进入轮次检查，关闭时保留发送预检', async () => {
+    for (const autoCompact of [true,false]) {
+        const w=makeWorld();
+        const config=w.deps.getConfig();
+        w.deps.getConfig=()=>({...config,autoCompact});
+        w.deps.streams.get=()=>w.stream;
+        const parent={...w.session,id:'parent'};
+        w.deps.sessions.byId=(id?:string)=>id===parent.id ? parent : w.session;
+        Object.assign(w.session,{sideOf:parent.id,sideChatMode:'work',messages:[{role:'user',content:'历史',sideInherited:true}]});
+        w.deps.build.messages=()=>[{role:'system',content:'x'.repeat(410000)}];
+        const result=await contextExperiment(w).startSessionTurnInner(w.session,'问题',{},'tok-1');
+        assert.equal(result.ok,autoCompact);
+        if (!autoCompact) assert.equal((result as any).reason,'over_budget');
+    }
+});
+
+test('3A rejects only above 100%', async () => {
     for (const delta of [-1, 0, 1]) {
         const w = makeWorld();
         w.deps.streams.get = () => w.stream;
-        w.deps.build.messages = () => [{role: 'system', content: 'x'.repeat(4 * (89_999 + delta))}];
+        w.deps.build.messages = () => [{role: 'system', content: 'x'.repeat(4 * (99_999 + delta))}];
         let captures = 0;
         const start = contextExperiment(w, {capture: () => {
             captures++;
             return {text: '', meta: {workspace: {loaded: false, files: 0}, attachments: {count: 0, chars: 0}}, sections: []};
         }});
         const r = await start.startSessionTurnInner(w.session, 'a', {}, 'tok-1');
-        assert.equal(r.ok, delta < 0);
-        assert.equal(captures, delta < 0 ? 1 : 0);
-        if (delta >= 0) assert.ok('reason' in r && r.reason === 'over_budget');
+        assert.equal(r.ok, delta <= 0);
+        assert.equal(captures, delta <= 0 ? 1 : 0);
+        if (delta > 0) assert.ok('reason' in r && r.reason === 'over_budget');
     }
 });
 

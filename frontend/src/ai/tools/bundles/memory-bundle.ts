@@ -251,7 +251,7 @@ export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
             for (const [label, items] of groups) {
                 lines.push('【' + label + '】');
                 for (const skill of items) {
-                    lines.push('- ' + skill.name + '：' + truncateSkillDescription(skill.description) +
+                    lines.push('- ' + skill.name + '：' + truncateSkillDescription(skill.summary || skill.description) +
                         (skill.disabled ? '（已禁用）' : (skill.hidden ? '（不在 AI 索引）' : '')));
                 }
             }

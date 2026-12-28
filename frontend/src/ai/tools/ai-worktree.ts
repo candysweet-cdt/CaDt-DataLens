@@ -393,6 +393,8 @@ type WorktreeDeps = EditorSafety & {
     persistApprovalMutation?: (session: unknown, toolMessage: unknown) => void;
     /** 项目规则或用户明确要求先审阅隔离区动作时返回 true（Full 也不自动执行）。 */
     isolationReviewRequired?: (session: unknown, action: string, relPath?: string) => boolean;
+    /** 头部隔离区胶囊同步后通知外部视图（如摘要面板分区显隐与名称）。 */
+    onChipSync?: () => void;
 };
 
 export function createAIWorktree(deps: WorktreeDeps) {
@@ -639,6 +641,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
                 ? '隔离区已开启：改动只落在 ' + worktreeRelPath(wt.name) + '/（点击关闭 = 丢弃隔离区）'
                 : '隔离工作区：普通文件夹无需 Git，改动只落在 .cadt/worktree/<slug>/，完成后经补丁审阅回灌';
         }
+        deps.onChipSync?.();
     }
 
     // 终端占用检查（对齐 ZCode §3.11「请先关闭在该目录中运行的终端」）：初始 cwd 落在
@@ -664,6 +667,11 @@ export function createAIWorktree(deps: WorktreeDeps) {
 
     // 实际删除（无二次确认）：清登记、持久化、刷新胶囊/开关。调用方负责弹窗确认。
     // 运行中/并发保护放在这里（胶囊信息卡的【丢弃】也走本函数，不能只靠 pill 的 toggle 守卫）。
+    function sharedIsolation(session:any, wt:{name:string}) {
+        return getSessions().some((other:any)=>other.id!==session.id && other.worktree?.name===wt.name &&
+            legacyPathKey(getScopeRoot(other))===legacyPathKey(getScopeRoot(session)));
+    }
+
     async function removeWorktreeNow(session: any, wt: NormalizedWorktree) {
         if (requireWriteSession(session)) return false;
         if (isRunning(session.id)) {
@@ -698,6 +706,10 @@ export function createAIWorktree(deps: WorktreeDeps) {
                 flash('隔离区 ' + wt.name + ' 的登记路径（' + wt.path + '）与本工作区的隔离区位置不符：已拒绝丢弃', true);
                 return false;
             }
+        }
+        if (sharedIsolation(session,wt) || worktreeBusy.has(session.id) || session.worktree?.name!==wt.name) {
+            flash('隔离区仍由其他会话引用或登记已变化，未丢弃',true);
+            return false;
         }
         worktreeBusy.add(session.id);
         try {
@@ -1561,7 +1573,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
         }
         const root = getScopeRoot(session);
         // 保底快照（L3）：丢弃前把未导出改动落盘 .cadt/patches/，绝不静默丢工作
-        if (checkedRoot !== root || worktreeBusy.has(session.id) || requireWriteSession(session)
+        if (sharedIsolation(session,wt) || checkedRoot !== root || worktreeBusy.has(session.id) || requireWriteSession(session)
             || resolveTarget(session, wt.name)?.wt?.name !== wt.name) {
             settleWorktreeApproval(session, toolMessage, 'cancelled', '会话状态已变化');
             return deny('WORKTREE_CONTEXT', '会话状态已变化，未丢弃副本');
@@ -1602,5 +1614,5 @@ export function createAIWorktree(deps: WorktreeDeps) {
         return note;
     }
 
-    return {manageTool, mountChip, syncChip, pruneStartup, blockFor, openChipDialog, createForSession, toggleForSession};
+    return {changing:(id:string)=>worktreeBusy.has(id), manageTool, mountChip, syncChip, pruneStartup, blockFor, openChipDialog, createForSession, toggleForSession};
 }

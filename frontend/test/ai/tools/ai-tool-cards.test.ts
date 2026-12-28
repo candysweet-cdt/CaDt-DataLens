@@ -717,3 +717,87 @@ test('禁用配图（真实 DOM）：聊天会话禁用档下，主回答的渲�
         check(after[1] && after[1].visualOff === undefined, '较多档不带 visualOff');
     });
 });
+
+// 错误中断的「续写」入口：error 消息不进模型上下文，点「续写」时把半截正文的尾部片段
+// 包进续写消息的 <interrupted_output> 块（见 ai-truncation.ts errorContinuationPrompt）。
+test('错误中断的续写入口（真实 DOM）：仅最后一条 error 有正文时出现，点击带上尾部片段', t => {
+    inBrowser(t, ['src/ai/tools/ai-tool-cards.ts'], async ({createAIToolCards}, check) => {
+        const submitted: any[] = [];
+        const flashes: string[] = [];
+        const session: any = {id: 's1', messages: []};
+        const tools = createAIToolCards({
+            settings: {}, toolStateText: () => '完成', currentSession: () => session,
+            getScopeRoot: () => '', appendActions: () => {},
+            assistantName: () => 'AI',
+            aiThinkKey: (m: any, i: any) => 's1:' + (m.ts || i),
+            aiThinkLabel: () => '已深度思考',
+            thinkFoldState: new Map(),
+            toggleThink: () => {},
+            resolveAIImages: () => {},
+            submitText: async (text: string, _truncateAt: any, extra: any) => {
+                submitted.push({text, extra}); return true;
+            },
+            flash: (text: string) => { flashes.push(text); },
+            ui: {
+                renderThinkBody: () => {},
+                renderMarkdown: (s: string) => '<p>' + s + '</p>',
+            },
+        } as any);
+        const mkWrap = () => {
+            const wrap = document.createElement('div');
+            wrap.className = 'ai-msg assistant';
+            const bubble = document.createElement('div');
+            bubble.className = 'ai-bubble';
+            const md = document.createElement('div');
+            md.className = 'ai-md';
+            bubble.appendChild(md);
+            wrap.appendChild(bubble);
+            return wrap;
+        };
+        // 正文 2000+ 字符：续写提示只带尾部 2000 字
+        const msg: any = {role: 'assistant', content: 'HEAD_MARK_' + '前'.repeat(500) + '后'.repeat(1600) + 'INTERRUPTED_TAIL_END',
+            error: 'AI 响应超时（300 秒无数据）', ts: 100, status: 'error', toolCalls: []};
+        session.messages = [msg];
+
+        const wrap = mkWrap();
+        tools.updateAssistantElement(wrap, msg, false, {session});
+        const btn = wrap.querySelector('.ai-error-continue-btn') as HTMLButtonElement | null;
+        check(!!btn && btn.textContent === '续写', '最后一条 error 且有正文：出现续写按钮');
+        btn!.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        check(submitted.length === 1, '点击后提交一条续写消息');
+        const sent = submitted[0] ? submitted[0].text : '';
+        check(sent.includes('<interrupted_output>') && sent.includes('INTERRUPTED_TAIL_END')
+            && sent.includes('继续'), '续写消息带上半截正文尾部与续写指令');
+        check(!sent.includes('HEAD_MARK_'), '只带尾部片段，不整段复述开头');
+        check(!!submitted[0].extra && submitted[0].extra.preserveScroll === true, '保留滚动位置');
+        check(!wrap.querySelector('.ai-error-continue-btn'), '发出成功后按钮不再显示');
+
+        // 非最后一条（用户已发过消息，例如已点过续写 / 手动继续）→ 不给入口
+        session.messages = [msg, {role: 'user', content: '继续'}];
+        const w2 = mkWrap();
+        tools.updateAssistantElement(w2, msg, false, {session});
+        check(!w2.querySelector('.ai-error-continue-btn'), '不是最后一条消息时不给续写入口');
+
+        // 无正文 / 带工具调用的 error → 不给入口
+        const emptyMsg: any = {role: 'assistant', content: '', error: '请求失败', ts: 101, status: 'error', toolCalls: []};
+        session.messages = [emptyMsg];
+        const w3 = mkWrap();
+        tools.updateAssistantElement(w3, emptyMsg, false, {session});
+        check(!w3.querySelector('.ai-error-continue-btn'), '没有正文的 error 不给续写入口');
+
+        const toolMsg: any = {role: 'assistant', content: '我先查一下', error: '请求失败', ts: 102, status: 'error',
+            toolCalls: [{id: 't1'}]};
+        session.messages = [toolMsg];
+        const w4 = mkWrap();
+        tools.updateAssistantElement(w4, toolMsg, false, {session});
+        check(!w4.querySelector('.ai-error-continue-btn'), '带工具调用的 error 不给续写入口');
+
+        // 非当前会话（阅读态）也不给
+        session.messages = [msg];
+        const other: any = {id: 'other', messages: [msg]};
+        const w5 = mkWrap();
+        tools.updateAssistantElement(w5, msg, false, {session: other});
+        check(!w5.querySelector('.ai-error-continue-btn'), '非当前会话的阅读态不给续写入口');
+    });
+});

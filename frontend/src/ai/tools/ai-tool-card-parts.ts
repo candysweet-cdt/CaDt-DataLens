@@ -30,6 +30,8 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
     const renderMarkdown = deps.renderMarkdown;
     const renderMermaidBlocks = deps.renderMermaidBlocks;
     const openExternal = deps.openExternal;
+    // 保存卡片产物后在标签页中打开（主窗 openTargets；浮窗未注入时只提示已保存）
+    const openTargets = typeof deps.openTargets === 'function' ? deps.openTargets : null;
     const settings = deps.settings;
     const getScopeRoot = deps.getScopeRoot;
     const scopeRootOf = typeof deps.scopeRootOf === 'function' ? deps.scopeRootOf : null;
@@ -74,6 +76,10 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
         const result = await backend.SaveFileChecked(path, payload.content || '', '\n', false, 'utf-8', '');
         if (result?.conflict || result?.ok === false) throw new Error('目标文件已变化，未写入');
         flash('已保存：' + path);
+        // 保存本地后直接在标签页打开落盘文件（打开失败由 openTargets 内部 flash 提示，不影响保存结果）
+        if (openTargets) {
+            try { await openTargets([{path}]); } catch { /* 打开失败已由 openTargets 内部提示 */ }
+        }
     }
 
     function renderCommandApprovalBody(container: any, message: any, approval: any) {

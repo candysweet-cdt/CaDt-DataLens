@@ -38,6 +38,23 @@ test('saveWidgetAs 在窗口工作区与会话根不同时仍能保存', async (
     assert.match(saved[0], /^D:\/project\/a\/\.cadt\/answers\/card-/);
 });
 
+test('saveWidgetAs 保存成功后经 openTargets 在标签页打开，且打开失败不影响保存结果', async () => {
+    const opened: any[] = [];
+    const {instance, saved} = build({openTargets: async (targets: any) => { opened.push(...targets); }});
+    await instance.saveWidgetAs({workspace: 'D:/project/a', valid: () => true, ext: 'html', content: '<b>x</b>'});
+    assert.equal(saved.length, 1);
+    assert.deepEqual(opened, [{path: saved[0]}]);
+
+    const {instance: failing} = build({openTargets: async () => { throw new Error('boom'); }});
+    await failing.saveWidgetAs({workspace: 'D:/project/a', valid: () => true, ext: 'html', content: 'x'});
+});
+
+test('saveWidgetAs 浮窗未注入 openTargets 时仅保存不报错', async () => {
+    const {instance, saved} = build({openTargets: null});
+    await instance.saveWidgetAs({workspace: 'D:/project/a', valid: () => true, ext: 'html', content: 'x'});
+    assert.equal(saved.length, 1);
+});
+
 test('saveWidgetAs 在卡片所属会话已切走时仍拒绝', async () => {
     const {instance, saved} = build();
     await assert.rejects(

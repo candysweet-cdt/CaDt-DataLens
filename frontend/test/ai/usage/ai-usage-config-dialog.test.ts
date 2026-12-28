@@ -47,7 +47,6 @@ test('用量配置弹层：切换查询方式与表单展开时窗口宽高恒�
             dialogFoot: document.getElementById('ai-dialog-foot') as HTMLElement,
         };
         const manage = createAIManageDialogs({el: elRefs});
-        (document.getElementById('ai-dialog-close') as HTMLButtonElement).addEventListener('click', () => manage.closeAIDialog());
 
         const profile = {
             id: 'p1', name: 'SenseNova-hzc', baseUrl: 'https://api.sensenova.cn/v1',
@@ -173,7 +172,9 @@ test('用量配置弹层：切换查询方式与表单展开时窗口宽高恒�
         check(card.querySelectorAll('[data-ai-dialog-extra]').length === 0, '头部注入的账号胶囊与启用开关已清理');
         manage.openAIDialog('其它弹窗', [], []);
         check(Math.round(card.getBoundingClientRect().height) !== Math.round(sizeOfAtBase[1]), '其它弹窗不复用固定高度');
-        manage.closeAIDialog();
+        // 右上角 X 的绑定归弹层外壳：设置窗不跑 bindPanelInteractions 也必须能点 close-icon 关闭
+        (document.getElementById('ai-dialog-close') as HTMLButtonElement).click();
+        check(rootEl.classList.contains('hidden'), '点右上角 X 关闭弹层');
         check(flashes.length > 0, '保存有 flash 提示');
     }, css, fixtureHtml);
 });

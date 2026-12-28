@@ -229,3 +229,20 @@ test('流式更新只写当前挂载的侧聊卡片，主会话同下标与卸�
     await new Promise(r=>setTimeout(r,100));
     assert.deepEqual(writes,['childB']);
 });
+
+test('侧聊与主面板共享提交，侧聊起轮不能消费主输入或主编辑态',async()=>{
+    const {domain,a,b,input,starts,runtime}=setup();
+    const prev=sessionList();
+    replaceSessionList([a,b]);
+    try {
+        assert.equal(await domain.submitText('过期',null,{sessionHost:{...b},attachments:[]}),false);
+        const send=domain.submitText('问题',null,{sessionHost:b,attachments:[{kind:'image',data:'ok'}]});
+        assert.ok(runtime.token('B'));
+        assert.equal(starts[0].options.allowPendingEdit,false);
+        assert.equal(starts[0].options.attachments.images.length,1);
+        starts[0].options.onStarted();
+        starts[0].gate.resolve({ok:true});
+        assert.ok(await send);
+        assert.equal(input.value,'old');
+    } finally {replaceSessionList(prev);}
+});

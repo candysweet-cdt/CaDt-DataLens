@@ -87,6 +87,21 @@ test('web_search：MCP 后端结果取 text；model 点名不存在时报可用�
     );
 });
 
+test('web_search：model 点名接受内置实现名；输出回显可点名的实际后端名', async () => {
+    const namedBuiltin = {name: 'backend-2', builtin: 'bing'};
+    const {handlers} = make({
+        chain: {backends: [namedBuiltin, mcpBackend('search')], autoFallback: false},
+        backend: {WebSearch: async () => ({results: [{title: 'T', url: 'https://x', snippet: 'S'}]})},
+    });
+    const out = await handlers.web_search({query: 'q', model: 'bing'}, {});
+    assert.match(out, /后端 backend-2 · 内置 Bing/, '结果头要写出后端名，模型才知道 model 该填什么');
+    assert.match(out, /T/);
+    await assert.rejects(
+        () => handlers.web_search({query: 'q', model: 'nope'}, {}),
+        /未找到后端「nope」；可用：backend-2（内置 bing）、search/,
+    );
+});
+
 test('web_search：autoFallback 开启时首个后端失败切到下一个，结果注明', async () => {
     const {handlers, calls} = make({
         chain: {backends: [mcpBackend('m'), bingBackend], autoFallback: true},

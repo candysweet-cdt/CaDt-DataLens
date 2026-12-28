@@ -350,7 +350,7 @@ export function createAIDesktopControl(ctx?: AIDesktopControlDeps) {
         coachFor,
         enabledOn,
         activeOn,
-        activeInfo,
+        activeInfo, ownerId: ():string => live.keys().next().value || '',
         watch,
         ownerFor: (session: any) => live.get(session?.id)?.owner,
         enter,

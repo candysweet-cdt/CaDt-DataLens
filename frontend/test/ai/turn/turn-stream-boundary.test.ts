@@ -18,6 +18,7 @@ function fixture() {
     };
     const view = {current: s, open: true, max: 5};
     const seen: string[] = [];
+    const notes: any[][] = [];
     const runtime = createAITurnRuntime({
         current: () => null, syncView() {}, clearUnread() {}, onTurnState() {}, flushNotices() {},
         inner: async () => undefined,
@@ -27,7 +28,8 @@ function fixture() {
         current: () => view.current, byId: id => id === s.id ? s : b, isOpen: () => view.open,
         profileOf: x => x.id, entryOf: x => x.id,
     }, {
-        showNote: () => seen.push('note'), renderMessages: () => seen.push('render'), setStreaming: () => seen.push('sync'),
+        showNote: (...args: any[]) => { seen.push('note'); notes.push(args); },
+        renderMessages: () => seen.push('render'), setStreaming: () => seen.push('sync'),
     }, {
         owns: runtime.owns, retryMax: () => view.max, persistSessions: () => seen.push('save'),
         cancelLoopGuard: (_, reason) => seen.push(reason),
@@ -35,11 +37,11 @@ function fixture() {
         startRound: current => { seen.push('start'); current.roundId = 'a#1-' + (current.streamRetried + 1); },
     });
     const failure = {id: stream.roundId, retryable: true, message: 'unexpected EOF'};
-    return {runtime, s, b, old, user, view, stream, seen, recover, failure};
+    return {runtime, s, b, old, user, view, stream, seen, notes, recover, failure};
 }
 
 test('断流仅重发本轮：清半截工具参数、计时和旧 ID，不再插入用户消息', () => {
-    const {runtime, s, user, stream, seen, recover, failure} = fixture();
+    const {runtime, s, user, stream, seen, notes, recover, failure} = fixture();
     stream.renderTimer = setTimeout(() => assert.fail('旧渲染定时器泄漏'), 20);
     assert.equal(recover(stream, failure), true);
     assert.deepEqual(s.messages, [user, {role: 'assistant', p: 'a', entry: 'a'}]);
@@ -50,6 +52,7 @@ test('断流仅重发本轮：清半截工具参数、计时和旧 ID，不再�
     assert.equal(runtime.byRound('a#1-2'), stream);
     assert.equal(recover(stream, failure), false);
     assert.deepEqual(seen, ['round-ended', 'save', 'render', 'note', 'sync', 'start']);
+    assert.equal(notes[0][3], 'stream-recovery', '重试胶囊要带 kind，由恢复出数据 / 收尾的事件权威摘掉');
 });
 
 test('流已结束、用户停止、同会话已有新主人、丢失占位或预算关闭均不重试', () => {

@@ -20,7 +20,7 @@ import {planModeBlock} from '../core/ai-system-context.ts';
 import {isDiscussionSideChat} from '../session/ai-session-scope.ts';
 import {visualDisabled} from '../session/ai-session-visual-mode.ts';
 import {normalizeUsageConfig} from '../core/ai-config-model.ts';
-import {prepareRoundCompact, projectCompactHistory, shrinkOverflowHistory} from './ai-round-compact.ts';
+import {hasCompleteToolPairs, prepareRoundCompact, projectCompactHistory, shrinkOverflowHistory} from './ai-round-compact.ts';
 import {estimateApiMessagesContext, estimateApiMessagesTokens} from '../chat/ai-token-estimate.ts';
 import {planApprovalKey} from '../chat/ai-plan-approval.ts';
 import {quoteMarkupFromAttachments} from '../chat/ai-quote.ts';
@@ -88,11 +88,10 @@ export type RoundQueuePort = {
     pause: (sessionId: string) => void;
 };
 
-// 压缩域：轮末自动压缩、连击计数清零、AI 登记的压缩、上下文溢出后的「压缩 + 重发」。
+// 压缩域：工具间压缩、溢出恢复、显式请求和连击计数清零。
 export type RoundCompactPort = {
     afterStop?: (session: any) => unknown;
     startBoundary?: (options: any) => boolean;
-    maybeAuto: (session: any) => any;
     clearLoopCounts: (sessionId: string) => void;
     runPending: (session: any) => any;
 
@@ -182,6 +181,24 @@ export type AIRoundRunnerDeps = {
 // ===== 回合运行器（createAIRoundRunner：startRound 起轮 → finishStream 收尾 / finishStreamError 错误收尾） =====
 export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
     const retries = new WeakMap<object, number[]>();
+    // 只保留同一流上次实际发送的前缀，避免用户切换模型、插件改包或历史修剪后误用旧计量。
+    const previous = new WeakMap<object, {assistant: any; size: number; prefix: string}>();
+    function packetPrefix(s: any, messages: any[]) {
+        return JSON.stringify([s.profileCfg?.model, s.tools, messages]);
+    }
+
+    function measuredInput(s: any, messages: any[]) {
+        const prior = previous.get(s);
+        if (!prior && s.roundNo !== 1) return 0;
+        const anchor = deps.build.anchor();
+        if (!anchor?.usage || anchor.usage.preCompact) return 0;
+        if (messages[anchor.index]?.role !== 'assistant') return 0;
+        if (prior && (anchor.usage !== prior.assistant.usage || anchor.index !== prior.size ||
+            prior.prefix !== packetPrefix(s, messages.slice(0, prior.size)))) return 0;
+        // 实测已含工具定义，只追加新工具结果和插话。
+        const view = estimateApiMessagesContext(messages, anchor);
+        return view.measured ? view.tokens : 0;
+    }
     function allowOverflowRetry(session: object) {
         const now = Date.now();
         const recent = (retries.get(session) || []).filter(t => now - t < 60000);
@@ -299,6 +316,16 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                     return;
                 }
                 session.messages.splice(insertAt, 0, ...drainedSteerMessages);
+                // 主请求交付前仍由队列拥有；停止、插件超限或权限变化时完整退回。
+                const preparedItems = drainedSteer;
+                const insertedMessages = new Set(drainedSteerMessages);
+                s.undoPreparedSteer = () => {
+                    if (deps.sessionById(s.sessionId) !== session) return;
+                    session.messages = session.messages.filter((message: any) => !insertedMessages.has(message));
+                    deps.queue.restoreItems(preparedItems, 'queue');
+                    deps.persistSessions(session);
+                    deps.queue.render();
+                };
                 deps.persistSessions(session);
                 deps.queue.render();
                 if (deps.isOpen() && deps.currentSession() === session) deps.ui.notify({type: 'messages-dirty'});
@@ -328,14 +355,15 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         const limits = s.compactLimits || compactLimitsFor(session, deps.getConfig(), s.compactWindow, s.profileCfg?.maxTokens);
         const force = phase === 'overflow';
         const tools = aiEstimateToolsTokens(s.tools || []);
-        // steer 会增加请求体积：超过窗口 90% 时把这批插话改回排队（不中断本轮，也不强塞超限请求）。
+        // steer 会增加请求体积：超过窗口时把这批插话改回排队（不中断本轮，也不强塞超限请求）。
         if (drainedSteerMessages && drainedSteerMessages.length) {
             const windowSize = s.compactWindow;
-            const tokens = Math.max(estimateApiMessagesTokens(apiMessages), estimateApiMessagesContext(apiMessages, deps.build.anchor()).tokens) + tools;
+            const tokens = measuredInput(s, apiMessages) || estimateApiMessagesTokens(apiMessages) + tools;
             if (windowSize > 0 && tokens >= limits.hard) {
                 const inserted = new Set(drainedSteerMessages);
                 session.messages = session.messages.filter((message: any) => !inserted.has(message));
                 deps.queue.restoreItems(drainedSteer, 'queue');
+                s.undoPreparedSteer = null;
                 drainedSteer = drainedSteerMessages = null;
                 deps.persistSessions(session);
                 deps.queue.render();
@@ -345,7 +373,9 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 apiMessages = deps.build.messages(rebuilt, rebuilt.messages.indexOf(s.assistant), s.systemPrompt);
             }
         }
-        const before = (force && s.overflowInput) || estimateApiMessagesTokens(apiMessages) + tools;
+        const localInput = estimateApiMessagesTokens(apiMessages) + tools;
+        const measured = s.bridgeAnswer || force ? 0 : measuredInput(s, apiMessages);
+        const before = (force && s.overflowInput) || measured || localInput;
         let reduced = false;
         if (force && !session.pendingCompact) {
             const smaller = shrinkOverflowHistory(projection);
@@ -358,12 +388,13 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 }
             }
         }
-        if (!reduced && !s.bridgeAnswer && deps.compact.startBoundary && phase !== 'resume' && (force || s.roundNo > 1)) {
+        if (!reduced && !s.bridgeAnswer && deps.compact.startBoundary && phase !== 'resume') {
             const id = s.roundId;
             const authority = [session.scope, session.planMode, session.workspace];
             const owns = () => ownsTurn(s) && s.roundId === id && deps.sessionById(s.sessionId) === session;
             const waiting = prepareRoundCompact({
-                session, stream: s, before, window: s.compactWindow, config: deps.getConfig(), force,
+                session, stream: s, before: force ? before : localInput, measured,
+                window: s.compactWindow, config: deps.getConfig(), force,
                 start: deps.compact.startBoundary, owns,
                 measure: view => (deps.build.measure?.(view, view.messages.indexOf(s.assistant), s.systemPrompt) ??
                     estimateApiMessagesTokens(deps.build.messages(view, view.messages.indexOf(s.assistant), s.systemPrompt))) + tools,
@@ -384,17 +415,29 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         }
         // 插桩点 agent/request（Cordis waterfall）：请求发出前，插件可改写 apiMessages；
         // 返回非数组时忽略（防止插件把请求换成垃圾导致整轮崩）。
+        // 插件可能原地改写消息或工具。只在请求不变时沿用组装时的实测值，避免重读共享锚点。
+        const originalPacket = measured ? packetPrefix(s, apiMessages) : null;
         if (!s.bridgeAnswer) {
             const hooked = deps.fireHook('agent/request', apiMessages, {
                 sessionId: s.sessionId, session, tools: s.tools, roundId: s.roundId,
             });
             if (Array.isArray(hooked)) apiMessages = hooked;
         }
-        const finalTokens = estimateApiMessagesTokens(apiMessages) + aiEstimateToolsTokens(s.tools || []);
-        if (!s.bridgeAnswer && s.compactWindow > 0 && (finalTokens >= limits.hard ||
-            (s.overflowInput > 0 && finalTokens > s.overflowInput * .9)))
+        if (!s.bridgeAnswer && !hasCompleteToolPairs(apiMessages)) {
+            s.compactStorageFailure = '请求中的工具调用与结果未配对，已暂停。请检查会话记录或请求插件。';
             return failBudget(s);
+        }
+        const finalPacket = measured ? packetPrefix(s, apiMessages) : undefined;
+        const finalTokens = originalPacket && originalPacket === finalPacket
+            ? measured : estimateApiMessagesTokens(apiMessages) + aiEstimateToolsTokens(s.tools || []);
+        if (!s.bridgeAnswer && s.compactWindow > 0 && (finalTokens >= limits.hard ||
+            (s.overflowInput > 0 && finalTokens > s.overflowInput * .9))) {
+            if (before < limits.hard && finalTokens >= limits.hard)
+                s.compactStorageFailure = '请求插件处理后超过发送上限，已暂停。请检查插件附加的内容。';
+            return failBudget(s);
+        }
         if (s.overflowInput && !allowOverflowRetry(session)) return failBudget(s);
+        s.undoPreparedSteer = null;
         s.sentInput = finalTokens;
         s.roundStartedAt = Date.now();
         // 应急收缩首次介入时落一条会话留痕：它只改「发出去的内容」、磁盘历史原样，
@@ -437,10 +480,9 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             } catch (e) { /* 忽略原因：快照只是可选增强，提交失败不影响这一轮请求。 */ }
         }
         // 本轮输入侧估算只存于内存流状态 s（不落 assistant / JSONL）：上游未回 usage 时流结束当场估算直写统计库。
-        s.estimatedPromptTokens = (s.overflowInput || s.compactPinned?.length) ? finalTokens : estimateApiMessagesContext(apiMessages, deps.build.anchor()).tokens
-            + (Array.isArray(s.tools) && s.tools.length ? aiEstimateToolsTokens(s.tools) : 0);
+        s.estimatedPromptTokens = finalTokens;
         try {
-            sendRoundRequest(s, apiMessages);
+            sendRoundRequest(s, apiMessages, finalPacket);
         } catch (e) {
             handleRoundSendError(((e as any) && (e as any).message) || String(e || '请求失败'), s, apiMessages);
         }
@@ -448,8 +490,11 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
 
     // 单次发送：Promise 拒绝与同步异常都汇入 handleRoundSendError（流开始前的失败才有重发机会——
     // 401/403 在状态行冒泡，此刻本轮尚未发出任何流事件，换成员重发不会截断半截流）。
-    function sendRoundRequest(s: any, apiMessages: any[]) {
+    function sendRoundRequest(s: any, apiMessages: any[], finalPacket?: string) {
         const requestId = s.roundId;
+        if (!s.bridgeAnswer) previous.set(s, {
+            assistant: s.assistant, size: apiMessages.length, prefix: finalPacket ?? packetPrefix(s, apiMessages),
+        });
         const result = deps.backend.AISendChat(requestId, s.profileCfg, apiMessages, s.tools, deps.getConfig().retryMax);
         if (result && typeof result.then === 'function') {
             result.catch((e: any) => {
@@ -467,6 +512,11 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         if (deps.accountRotation) {
             const retryCfg = deps.accountRotation.onRequestError(s, message);
             if (retryCfg) {
+                const nextWindow = Number(retryCfg.contextWindow) || s.compactWindow;
+                const rotated = compactLimitsFor(deps.sessionById(s.sessionId), deps.getConfig(), nextWindow, retryCfg.maxTokens);
+                if (!s.bridgeAnswer && nextWindow > 0 && s.sentInput >= rotated.hard) return failBudget(s);
+                s.compactWindow = nextWindow;
+                s.compactLimits = rotated;
                 s.profileCfg = retryCfg;
                 // 消息头标签跟随本轮实际请求的模型（与 startRound 开头的口径一致）
                 if (s.assistant && retryCfg.model) s.assistant.model = retryCfg.model;
@@ -538,6 +588,8 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         const current = target;
         if (!ownsTurn(current)) return;
         current.finished = true;
+        current.undoPreparedSteer?.();
+        current.undoPreparedSteer = null;
         // 回合收尾：日志里落一条 turn/close。崩溃路径走不到这里（进程已死），
         // 由载入时的未闭合回合检测补 crash。
         deps.audit.turnEvent(current.sessionId, current.sessionId + '#' + current.baseRound, 'close',
@@ -619,7 +671,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         // 仅接受后端确认停止的纯文本步骤。工具仍在收尾或只收到界面兜底时不能裁剪。
         const stopCompact = current.stopped && current.compactAfterStop && session;
         const safeStop = stopCompact && current.assistant.finishReason === 'stopped' &&
-            !current.toolCalls.size && !session.messages.some((m: any) => m.status === 'running' || m.interrupted);
+            !current.toolCalls.size && !session.messages.some((m: any) => m.status === 'running' || m.agent?.state === 'running' || m.interrupted);
         if (stopCompact && !safeStop) deps.flash('尚未确认所有操作已结束，已停止且未压缩。');
         const pendingFirst = !!session?.pendingCompact && !session.pendingCompact.needsConfirmation && !current.stopped && !current.overflowRecovered;
         const afterRelease = () => {
@@ -643,10 +695,8 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 return;
             }
             if (current.stopped) return;
-            if (!current.overflowRecovered && ['done', 'error'].includes(current.assistant.status)) {
-                if (current.assistant.status === 'done') deps.compact.clearLoopCounts(session.id);
-                if (deps.compact.maybeAuto(session)) return;
-            }
+            // 轮末没有待发的主请求，不因占用达到阈值而单独发起摘要。
+            if (!current.overflowRecovered && current.assistant.status === 'done') deps.compact.clearLoopCounts(session.id);
             deps.queue.flushNotices(session.id);
         };
         if (current.leaseHeld) {

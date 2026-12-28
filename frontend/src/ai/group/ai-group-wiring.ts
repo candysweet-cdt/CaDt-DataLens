@@ -52,8 +52,8 @@ export function createAIGroupWiring(deps: AIGroupWiringDeps): AIGroupWiring {
         resolveModel: (ref: any) => (panelApi() ? panelApi().resolveModel(ref) : null),
         // G5 落地：群成员只读文件工具执行体（读取/搜索/格式化助手在面板闭包里，
         // 路径边界在面板侧钳到群工作区）。漏传则成员请求不下发工具，退回纯对话。
-        execMemberTool: (name: any, argsJson: any, workspace: any) => (
-            panelApi() ? panelApi().execMemberTool(name, argsJson, workspace) : null
+        execMemberTool: (name: any, argsJson: any, workspace: any, owner?: any) => (
+            panelApi() ? panelApi().execMemberTool(name, argsJson, workspace, owner) : null
         ),
         flash: deps.flash,
         // 落盘 / 调度等后台失败：走消息中心 + toast + 节流（状态栏 flash 5s 就清，看不见）
