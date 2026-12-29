@@ -185,9 +185,142 @@ func TestTermTailTruncatesOnRuneBoundary(t *testing.T) {
 	}
 }
 
+// —— 增量读取（since / 游标）——
+
+func TestTermDeltaReadByOffset(t *testing.T) {
+	s := &termSession{id: "t-delta"}
+	s.append("line-1\r\n")
+	s.append("line-2\r\n") // 两行共 16 字节
+
+	text, start, end, missed := s.delta(0, 100)
+	if text != "line-1\r\nline-2\r\n" || start != 0 || end != 16 || missed != 0 {
+		t.Fatalf("from=0 应返回全量：text=%q start=%d end=%d missed=%d", text, start, end, missed)
+	}
+	// 从游标继续：只拿到第二行
+	text, start, end, missed = s.delta(8, 100)
+	if text != "line-2\r\n" || start != 8 || end != 16 || missed != 0 {
+		t.Fatalf("from=8 应只返回第二行：text=%q start=%d end=%d missed=%d", text, start, end, missed)
+	}
+	// 已经在最新位置：空增量（模型据此知道「无新增」）
+	text, start, end, missed = s.delta(16, 100)
+	if text != "" || start != 16 || end != 16 || missed != 0 {
+		t.Fatalf("from=16 应无新增：text=%q start=%d end=%d missed=%d", text, start, end, missed)
+	}
+	// 游标超前（理论上不应出现）同样收在流末尾，不报错
+	text, start, end, _ = s.delta(999, 100)
+	if text != "" || start != 16 || end != 16 {
+		t.Fatalf("超前游标应收敛到流末尾：text=%q start=%d end=%d", text, start, end)
+	}
+}
+
+func TestTermDeltaPaginatesAndReportsMissed(t *testing.T) {
+	s := &termSession{id: "t-delta-page"}
+	s.append("0123456789") // 10 字节
+
+	// 一页只给 4 字节：连续翻页正好拼回原文
+	cursor := int64(0)
+	all := ""
+	for i := 0; i < 3; i++ {
+		text, start, end, missed := s.delta(cursor, 4)
+		if start != cursor || missed != 0 {
+			t.Fatalf("第 %d 页区间异常：start=%d cursor=%d missed=%d", i, start, cursor, missed)
+		}
+		all += text
+		cursor = end
+	}
+	if all != "0123456789" || cursor != 10 {
+		t.Fatalf("分页拼回应为原文：%q cursor=%d", all, cursor)
+	}
+
+	// 灌满滚动缓冲把旧内容挤掉：since 落在丢弃区时从缓冲最早处开始并报 missed
+	chunk := strings.Repeat("x", 1024)
+	for i := 0; i < termBufferBytes/len(chunk)+4; i++ {
+		s.append(chunk)
+	}
+	base := s.seq - int64(len(s.buf))
+	total := s.seq
+	text, start, end, missed := s.delta(0, 64)
+	if missed != base || start != base || end != base+64 {
+		t.Fatalf("丢弃区起点应报 missed=%d 并从缓冲最早处开始：start=%d end=%d missed=%d", base, start, end, missed)
+	}
+	if len(text) != 64 || end > total || !strings.HasPrefix(string(s.buf), text) {
+		t.Fatalf("增量文本应是缓冲前缀：len=%d end=%d total=%d", len(text), end, total)
+	}
+}
+
+func TestTermDeltaRuneSafe(t *testing.T) {
+	s := &termSession{id: "t-delta-rune"}
+	src := "前缀中文内容"
+	s.append(src)
+	// 逐字节分页（每页上限小于一个中文字符的字节数）：任何一页都不能切碎多字节字符，
+	// 游标必须前进（至少给出一个完整字符），拼起来等于原文。
+	cursor := int64(0)
+	var out string
+	for cursor < s.seq {
+		text, start, next, missed := s.delta(cursor, 1)
+		if start != cursor || missed != 0 || !utf8.ValidString(text) {
+			t.Fatalf("分页异常：cursor=%d start=%d next=%d missed=%d text=%q", cursor, start, next, missed, text)
+		}
+		if next <= cursor {
+			t.Fatalf("游标卡死：cursor=%d next=%d text=%q", cursor, next, text)
+		}
+		out += text
+		cursor = next
+	}
+	if out != src {
+		t.Fatalf("逐字节分页拼回应为原文：%q", out)
+	}
+}
+
+func TestTermReadDeltaThroughBinding(t *testing.T) {
+	app := &Terminal{}
+	session := &termSession{id: "t-fake-delta", shell: "cmd", cwd: `C:\`}
+	session.append("hello\r\n")
+	terminals.mu.Lock()
+	terminals.sessions[session.id] = session
+	terminals.order = append(terminals.order, session.id)
+	terminals.mu.Unlock()
+	defer func() {
+		terminals.mu.Lock()
+		delete(terminals.sessions, session.id)
+		for i, id := range terminals.order {
+			if id == session.id {
+				terminals.order = append(terminals.order[:i], terminals.order[i+1:]...)
+				break
+			}
+		}
+		terminals.mu.Unlock()
+	}()
+
+	// 增量模式：since=0 读第一个词，End 作下一个游标
+	res, err := app.TermRead(session.id, 5, 0)
+	if err != nil {
+		t.Fatalf("TermRead delta: %v", err)
+	}
+	if res.Text != "hello" || res.Start != 0 || res.End != 5 || res.Bytes != 7 || res.Missed != 0 || res.Busy {
+		t.Fatalf("增量首读异常：%+v", res)
+	}
+	// 从游标继续：只拿到剩下的换行
+	res, err = app.TermRead(session.id, 100, 5)
+	if err != nil {
+		t.Fatalf("TermRead delta 2: %v", err)
+	}
+	if res.Text != "\r\n" || res.Start != 5 || res.End != 7 {
+		t.Fatalf("增量续读异常：%+v", res)
+	}
+	// 尾部模式（since < 0）也回报区间，游标可据此推进
+	res, err = app.TermRead(session.id, 100, -1)
+	if err != nil {
+		t.Fatalf("TermRead tail: %v", err)
+	}
+	if res.Text != "hello\r\n" || res.Start != 0 || res.End != 7 || res.Missed != 0 {
+		t.Fatalf("尾部模式区间异常：%+v", res)
+	}
+}
+
 func TestTermReadUnknownSession(t *testing.T) {
 	app := &Terminal{}
-	if _, err := app.TermRead("term-not-exist", 100); err == nil {
+	if _, err := app.TermRead("term-not-exist", 100, -1); err == nil {
 		t.Fatal("未知会话应报错")
 	}
 }
@@ -213,7 +346,7 @@ func TestTermReadAndListAfterExit(t *testing.T) {
 	}()
 
 	// 未退出：exited=false
-	res, err := app.TermRead(session.id, 0)
+	res, err := app.TermRead(session.id, 0, -1)
 	if err != nil {
 		t.Fatalf("TermRead: %v", err)
 	}
@@ -226,7 +359,7 @@ func TestTermReadAndListAfterExit(t *testing.T) {
 	session.exited = true
 	session.exitCode = 7
 	session.bufMu.Unlock()
-	res, err = app.TermRead(session.id, 0)
+	res, err = app.TermRead(session.id, 0, -1)
 	if err != nil {
 		t.Fatalf("退出后 TermRead: %v", err)
 	}

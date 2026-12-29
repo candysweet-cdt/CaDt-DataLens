@@ -852,8 +852,8 @@ export interface Backend {
     TermCreate(cols: number, rows: number, shell: string, cwd: string): Promise<Record<string, string>>;
     /** @go TermList() → ([]TermInfo) // 待补: TermInfo */
     TermList(): Promise<unknown[]>;
-    /** @go TermRead(id string, maxChars int) → (*TermReadResult, error) // 待补: TermReadResult */
-    TermRead(id: string, maxChars: number): Promise<unknown>;
+    /** @go TermRead(id string, maxChars int, since int) → (*TermReadResult, error) // 待补: TermReadResult */
+    TermRead(id: string, maxChars: number, since: number): Promise<unknown>;
     TermResize(id: string, cols: number, rows: number): Promise<void>;
     TermShells(): Promise<Record<string, string>[]>;
     TermWrite(id: string, data: string): Promise<void>;

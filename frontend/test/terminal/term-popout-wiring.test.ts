@@ -26,7 +26,7 @@ test('终端页签菜单提供「在独立窗口打开」且走 PopOutTerminal',
 test('接回路径：切事件归属 + TermRead 快照回放，且不允许漏掉暂存清理', () => {
     const fn = sessionsSrc.slice(sessionsSrc.indexOf('async function attachResumedTermSession'));
     assert.match(fn, /RegisterEventOwner\('term', id\)/);
-    assert.match(fn, /TermRead\(id, TERM_REPLAY_CHARS\)/);
+    assert.match(fn, /TermRead\(id, TERM_REPLAY_CHARS, -1\)/);
     assert.match(fn, /discardPendingTermOut\(id\)/, '快照已覆盖暂存期，不清会双写');
     assert.match(fn, /await awaitHandoff\(\(\) => deps.backend.RegisterEventOwner/);
     assert.match(fn, /stream.start\(replay.text/);

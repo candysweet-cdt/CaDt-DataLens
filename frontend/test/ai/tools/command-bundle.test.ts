@@ -242,6 +242,7 @@ function makeRun(opts) {
                 return {shell: 'bash', code: 0, sandboxMode: mode, enforcement: 'partial'};
             },
             TermList: async () => { log.termList.push(1); return [{id: 't1', shell: 'bash', exited: false}]; },
+            TermRead: o.termRead,
             GitGuardCheck: o.gitGuard,
         },
         jobOwnerOf: () => undefined,
@@ -345,7 +346,7 @@ test('run_command：interrupted 两个时点各自收尾，不标失败', async 
 test('terminal：list/read 免审批，send/open 走审批且停止后不执行', async () => {
     const host = {list: () => [{id: 't1', label: '我的终端', shell: 'bash'}], open: async (shell, opts) => ({id: 't1', shell: 'bash'}), send: async () => {}, close: async () => {}};
     const {handlers, log} = makeRun({host});
-    assert.equal(await handlers.terminal({action: 'list'}, rctx()), '内置终端（1 个）：\n- t1（我的终端 · bash · 运行中）\n读输出用 terminal read（id 传上面的 id）；写入用 terminal send（文本自带 \\r 才回车）。');
+    assert.equal(await handlers.terminal({action: 'list'}, rctx()), '内置终端（1 个）：\n- t1（我的终端 · bash · 运行中）\n读输出用 terminal read（默认只返回上次之后的新增；tail 看最后 N 行）；写入用 terminal send（自动回车并带回新输出）。');
     assert.equal(log.termList.length, 1, 'list 要走后端 TermList（本地 + 后端合并）');
     assert.equal(log.approved.length, 0, 'list 是只读，不该问');
 
@@ -368,6 +369,107 @@ test('terminal：缺 action / 缺 id / 未知 action 各有明确拒绝', async 
     await assert.rejects(() => handlers.terminal({action: 'nope', id: 't1'}, rctx()), /未知的 action：nope/);
     const noHost = makeRun({host: null});
     await assert.rejects(() => noHost.handlers.terminal({action: 'list'}, rctx()), /当前版本不支持终端操作/);
+});
+
+test('terminal send：默认自动回车，noEnter 原样写入', async () => {
+    const sent = [];
+    const host = {
+        list: () => [], open: async () => ({id: 't1', shell: 'bash'}),
+        send: async (id, data) => { sent.push(data); }, close: async () => {},
+    };
+    const {handlers} = makeRun({host});
+    // 模型只给命令文本：自动补一个 \r
+    const out = await handlers.terminal({action: 'send', id: 't1', text: 'echo hi'}, rctx());
+    assert.equal(sent[0], 'echo hi\r');
+    assert.match(out, /已回车执行/);
+    // 多行文本逐行回车（换行统一成 \r，等同每行按一次 Enter）
+    await handlers.terminal({action: 'send', id: 't1', text: 'a\nb'}, rctx());
+    assert.equal(sent[1], 'a\rb\r');
+    // 已经带换行的不重复补
+    await handlers.terminal({action: 'send', id: 't1', text: 'ls\n'}, rctx());
+    assert.equal(sent[2], 'ls\r');
+    // noEnter：原样写入（控制键 / 半截输入），不回车也不等待
+    const rawOut = await handlers.terminal({action: 'send', id: 't1', text: '\u001b[A', noEnter: true}, rctx());
+    assert.equal(sent[3], '\u001b[A');
+    assert.match(rawOut, /未回车/);
+});
+
+// 假终端流：只有追加，TermRead 按 since/maxChars 切（与 Go 侧增量口径一致）
+function fakeTermStream(initial = 'boot\r\n$ ') {
+    const stream: any = { text: initial, sent: [], reads: [] };
+    stream.TermRead = async (id, maxChars, since) => {
+        stream.reads.push({maxChars, since});
+        const total = stream.text.length;
+        if (since < 0) {
+            const start = Math.max(0, total - maxChars);
+            return {id, shell: 'bash', cwd: '', text: stream.text.slice(start), truncated: start > 0,
+                exited: false, exitCode: 0, bytes: total, start, end: total, missed: 0, busy: false};
+        }
+        const start = Math.max(0, Math.min(since, total));
+        const end = Math.min(total, start + maxChars);
+        return {id, shell: 'bash', cwd: '', text: stream.text.slice(start, end), truncated: false,
+            exited: false, exitCode: 0, bytes: total, start, end, missed: 0, busy: false};
+    };
+    stream.host = {
+        list: () => [], open: async () => ({id: 't1', shell: 'bash'}),
+        send: async (id, data) => { stream.sent.push(data); stream.text += data.replace(/\r/g, '') + '\r\nok\r\n'; },
+        close: async () => {},
+    };
+    return stream;
+}
+
+test('terminal send/read：游标增量——send 带回新输出，read 只返回新增，tail 看整屏', async () => {
+    const stream = fakeTermStream();
+    const {handlers} = makeRun({host: stream.host, termRead: stream.TermRead});
+
+    // 首次 read 没有游标：给尾部一屏作上下文（'boot\r\n$ ' 共 8 字节）
+    const first = await handlers.terminal({action: 'read', id: 't1'}, rctx());
+    assert.match(first, /boot/);
+    assert.match(first, /读取 0→8 \/ 总 8/);
+
+    // send（waitMs 给个小值避免真等 1.2s）：自动回车 + 带回本次新增输出
+    const sent = await handlers.terminal({action: 'send', id: 't1', text: 'echo hi', waitMs: 60}, rctx());
+    assert.equal(stream.sent[0], 'echo hi\r');
+    assert.match(sent, /已回车执行/);
+    assert.match(sent, /读取 8→21 \/ 总 21/);
+    assert.match(sent, /ok/);
+    assert.doesNotMatch(sent, /boot/, 'send 只带回新增，不重放旧输出');
+
+    // 再 read：自游标以来没变化 → 明说无新增（不重放尾巴）
+    const idle = await handlers.terminal({action: 'read', id: 't1'}, rctx());
+    assert.match(idle, /无新增输出/);
+    assert.doesNotMatch(idle, /ok/);
+
+    // 新输出出现后 read 只返回增量
+    stream.text += 'more\r\n';
+    const delta = await handlers.terminal({action: 'read', id: 't1'}, rctx());
+    assert.match(delta, /读取 21→27 \/ 总 27/);
+    assert.match(delta, /more/);
+    assert.doesNotMatch(delta, /boot/);
+
+    // 另一个会话各自读各自的增量（游标按会话隔离）
+    const other = await handlers.terminal({action: 'read', id: 't1'}, ctx('s2'));
+    assert.match(other, /读取 0→27 \/ 总 27/);
+
+    // 显式 tail：看整屏最后 2 行，并把游标推进到流末尾
+    const tail = await handlers.terminal({action: 'read', id: 't1', tail: 2}, rctx());
+    assert.match(tail, /按行取最后 2 行/);
+    assert.match(tail, /more/);
+    const afterTail = await handlers.terminal({action: 'read', id: 't1'}, rctx());
+    assert.match(afterTail, /无新增输出/);
+});
+
+test('terminal read：maxChars 之后还有未读会明说，下次 read 接着读', async () => {
+    const stream = fakeTermStream('');
+    const {handlers} = makeRun({host: stream.host, termRead: stream.TermRead});
+    await handlers.terminal({action: 'read', id: 't1'}, rctx()); // 建游标（总 0）
+    stream.text = 'A'.repeat(500);
+    const first = await handlers.terminal({action: 'read', id: 't1', maxChars: 200}, rctx());
+    assert.match(first, /读取 0→200 \/ 总 500/);
+    assert.match(first, /后面还有 300 字节未读/);
+    const second = await handlers.terminal({action: 'read', id: 't1', maxChars: 400}, rctx());
+    assert.match(second, /读取 200→500 \/ 总 500/);
+    assert.doesNotMatch(second, /未读/);
 });
 
 // ---- P1：起进程前的 Git 守卫闸（规则真源在 tools/hooks/git-guard.mjs，这里测接线）----

@@ -33,6 +33,13 @@ type TermReadResult struct {
 	Exited         bool   `json:"exited"`
 	ExitCode       int32  `json:"exitCode"`
 	Bytes          int64  `json:"bytes"`
+	// Start / End 是 Text 在会话输出流里的字节区间；End 同时是下一次增量读取的游标。
+	Start int64 `json:"start"`
+	End   int64 `json:"end"`
+	// Missed 是 since 之后已滚出滚动缓冲、本次没读到的字节数（仅增量读取）。
+	Missed int64 `json:"missed,omitempty"`
+	// Busy 表示 shell 仍有活着的后代进程（前台程序 / 命令仍在执行，尚未回到提示符）。
+	Busy bool `json:"busy"`
 }
 
 // TermInfo 是 TermList 的条目（含已退出的会话）。

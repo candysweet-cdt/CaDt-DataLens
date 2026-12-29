@@ -491,7 +491,7 @@ async function attachResumedTermSession(id: string, shell: string) {
         if (!deps.backend.RegisterEventOwner) throw Error('没有事件归属绑定');
         await awaitHandoff(() => deps.backend.RegisterEventOwner('term', id),controller.signal);
         if (resumeStreams.get(id) !== stream) throw Error('终端交接已取消');
-        const replay = await awaitHandoff(() => deps.backend.TermRead(id, TERM_REPLAY_CHARS),controller.signal);
+        const replay = await awaitHandoff(() => deps.backend.TermRead(id, TERM_REPLAY_CHARS, -1),controller.signal);
         if (resumeStreams.get(id) !== stream) throw Error('终端交接已取消');
         if (!replay || issue) throw Error(issue || '没有可读取的终端快照');
         const usedShell = shell || replay.shell || 'powershell';

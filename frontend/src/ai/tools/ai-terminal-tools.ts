@@ -13,22 +13,48 @@ export function tailText(text: unknown, n: unknown): string {
     return parts.slice(-count).join('\n');
 }
 
-// terminal read 的返回：头部状态 + 输出正文（截断时说明只给了尾部）
-// tailLines > 0 时按「最后 N 行」取（优先于 maxChars 的字符口径）。
-export function formatTerminalRead(id: unknown, res: { exited?: unknown; exitCode?: unknown; text?: unknown; truncated?: unknown; } | null | undefined, maxChars: unknown, tailLines: unknown): string {
+// 取可能为 undefined / null 的数值字段；非数值返回 null（老后端 / 桩对象兼容）。
+function numField(v: unknown): number | null {
+    if (v == null || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+}
+
+// terminal read 的返回：头部状态（忙闲 + 读取区间）+ 输出正文。
+// tailLines > 0 时按「最后 N 行」取（优先于 maxChars 的字符口径）；
+// delta=true 表示增量读（自上次游标起的输出），无新增时明说「无新增输出」。
+export function formatTerminalRead(id: unknown, res: {
+    exited?: unknown; exitCode?: unknown; text?: unknown; truncated?: unknown;
+    busy?: unknown; start?: unknown; end?: unknown; bytes?: unknown; missed?: unknown;
+} | null | undefined, maxChars: unknown, tailLines: unknown, delta?: boolean): string {
     const termId = String(id || '').trim() || '?';
     const exited = !!(res && res.exited);
-    const head = '终端 ' + termId + (exited ? '（已退出，退出码 ' + Number(res && res.exitCode) + '）' : '（运行中）');
+    let state = exited ? '已退出，退出码 ' + Number(res && res.exitCode) : '运行中';
+    if (!exited && res && typeof res.busy === 'boolean') state += res.busy ? ' · 前台程序执行中' : ' · 空闲';
+    const start = numField(res && res.start);
+    const end = numField(res && res.end);
+    const total = numField(res && res.bytes);
+    const missed = numField(res && res.missed) || 0;
+    let head = '终端 ' + termId + '（' + state + '）';
+    if (start != null && end != null && total != null) head += ' 读取 ' + start + '→' + end + ' / 总 ' + total;
     let text = normalizeTermText(res && res.text);
     const lines = [head];
     const wantTail = Number(tailLines) > 0;
     if (wantTail) {
         text = tailText(text, tailLines);
         lines.push('（按行取最后 ' + Math.floor(Number(tailLines)) + ' 行）');
-    } else if (res && res.truncated) {
+    } else if (delta && !text) {
+        lines.push('（无新增输出）');
+    } else if (res && res.truncated && !delta) {
         lines.push('（只返回了最近约 ' + (Number(maxChars) || 0) + ' 个字符，更早的输出已滚出缓冲）');
     }
-    lines.push(text || '（暂无输出：程序可能还在启动，稍等再 read 一次）');
+    if (missed > 0) lines.push('（更早的 ' + missed + ' 字节已滚出缓冲，未读到）');
+    if (end != null && total != null && end < total) lines.push('（后面还有 ' + (total - end) + ' 字节未读；再 read 一次继续）');
+    if (!text) {
+        if (!delta && !wantTail) lines.push('（暂无输出：程序可能还在启动，稍等再 read 一次）');
+        return lines.join('\n');
+    }
+    lines.push(text);
     return lines.join('\n');
 }
 
@@ -68,7 +94,7 @@ export function formatTerminalList(local: unknown, backendList: unknown): string
         lines.push('- ' + id + '（' + label + shellPart + ' · ' + state +
             (localItem.active ? ' · 当前页签' : '') + '）' + (info.last ? ' 最后一行：' + info.last : ''));
     }
-    lines.push('读输出用 terminal read（id 传上面的 id）；写入用 terminal send（文本自带 \\r 才回车）。');
+    lines.push('读输出用 terminal read（默认只返回上次之后的新增；tail 看最后 N 行）；写入用 terminal send（自动回车并带回新输出）。');
     return lines.join('\n');
 }
 

@@ -65,6 +65,26 @@ test('formatTerminalRead：tail 按行取，带「最后 N 行」提示', () => 
     assert.doesNotMatch(out, /个字符/);
 });
 
+test('formatTerminalRead：增量头（忙闲 + 区间）/ 无新增 / 丢失 / 还有未读', () => {
+    const delta = formatTerminalRead('term-1',
+        {text: 'new line\r\n', exited: false, busy: false, start: 10, end: 20, bytes: 20, missed: 0}, 4000, 0, true);
+    assert.match(delta, /终端 term-1（运行中 · 空闲） 读取 10→20 \/ 总 20/);
+    assert.match(delta, /new line/);
+    assert.doesNotMatch(delta, /暂无输出|无新增/);
+
+    const empty = formatTerminalRead('term-1',
+        {text: '', exited: false, busy: true, start: 20, end: 20, bytes: 20}, 4000, 0, true);
+    assert.match(empty, /前台程序执行中/);
+    assert.match(empty, /无新增输出/);
+    assert.doesNotMatch(empty, /暂无输出/);
+
+    const missed = formatTerminalRead('term-1',
+        {text: 'tail', exited: false, busy: true, start: 100, end: 104, bytes: 204, missed: 96}, 4000, 0, true);
+    assert.match(missed, /更早的 96 字节已滚出缓冲/);
+    assert.match(missed, /后面还有 100 字节未读/);
+    assert.match(missed, /tail/);
+});
+
 test('formatTerminalList：无终端时给 open 提示', () => {
     assert.match(formatTerminalList([], []), /没有打开的终端/);
     assert.match(formatTerminalList(null, undefined), /没有打开的终端/);

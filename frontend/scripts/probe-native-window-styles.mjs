@@ -222,7 +222,7 @@ try {
         const term = await main.evaluate("window.__backend.TermCreate(100,36,'cmd'," + q(cwd) + ")");
         const termId = q(term.id);
         await main.evaluate("window.__backend.TermWrite(" + termId + "," + q('echo PROBE-STYLE-START\r') + ")");
-        await main.waitFor("window.__backend.TermRead(" + termId + ",20000).then(x=>x.text.includes('PROBE-STYLE-START'))");
+        await main.waitFor("window.__backend.TermRead(" + termId + ",20000,-1).then(x=>x.text.includes('PROBE-STYLE-START'))");
         const {view, target} = await openWindow('window.__backend.PopOutTerminal(' + termId + ')',
             "!!document.querySelector('#term-body .xterm-helper-textarea')", {label: 'terminal'});
         try {

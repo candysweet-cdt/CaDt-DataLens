@@ -59,7 +59,10 @@ type CommandBackend = Omit<import('../../../types/backend').Backend,
     AICommandStop: (jobId: string) => Promise<AICommandJobStatusLike>;
     AIRunShellCommand: (command: string, cwd: string, timeoutMs: number, runId: string, shell: string) => Promise<AIShellCommandResultLike>;
     AIRunShellCommandConfined: (command: string, cwd: string, timeoutMs: number, runId: string, mode: string, workspaceRoot: string, shell: string) => Promise<AIShellCommandResultLike>;
-    TermRead: (id: string, maxChars: number) => Promise<{exited?: unknown; exitCode?: unknown; text?: unknown; truncated?: unknown} | null>;
+    TermRead: (id: string, maxChars: number, since: number) => Promise<{
+        exited?: unknown; exitCode?: unknown; text?: unknown; truncated?: unknown;
+        bytes?: unknown; start?: unknown; end?: unknown; missed?: unknown; busy?: unknown;
+    } | null>;
 };
 
 /** 命令审批决定（run_command / background_command / terminal 共用）。 */
@@ -179,6 +182,56 @@ function annotateSandboxError(error: any, sandbox: any): any {
 }
 
 export function createCommandToolHandlers(deps: CommandBundleDeps) {
+    // 内置终端读取游标：会话 × 终端 → 已读到的流偏移（字节）。
+    // 键含会话 id：同窗口内多个会话共用同一批终端，但各自读各自的增量（偏移是流上的绝对坐标）。
+    // 只在内存里，终端关闭 / 应用退出即消失。
+    const termCursors = new Map<string, number>();
+    const termKeyOf = (ctx: any, id: string) => String((ctx && ctx.session && ctx.session.id) || '') + '\u0000' + id;
+    const cursorOf = (key: string): number | null => {
+        const v = termCursors.get(key);
+        return typeof v === 'number' && Number.isFinite(v) ? v : null;
+    };
+    const numOf = (v: any): number => (v == null || v === '' ? NaN : Number(v));
+    const setCursor = (key: string, res: any, fallback: number | null) => {
+        const end = numOf(res ? res.end : undefined);
+        const bytes = numOf(res ? res.bytes : undefined);
+        const next = Number.isFinite(end) ? end : (Number.isFinite(bytes) ? bytes : fallback);
+        if (next != null && Number.isFinite(next)) termCursors.set(key, next);
+    };
+    const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+    // 等输出安静（或到 waitMs 上限）后再做一次增量读：
+    // 有新增输出且停了 quietMs，或已回到空闲提示符（无前台后代进程）时提前收工；
+    // waitMs <= 0 不等待，直接返回当前增量。
+    const readDeltaAfterWait = async (id: string, since: number, maxChars: number, waitMs: number): Promise<any> => {
+        if (waitMs <= 0) return deps.backend.TermRead(id, maxChars, since);
+        const quietMs = 300;
+        const stepMs = 100;
+        const started = Date.now();
+        const deadline = started + waitMs;
+        let prevTotal: number | null = null;
+        let lastChangeAt = started;
+        let idlePrompt = false;
+        for (;;) {
+            const probe: any = await deps.backend.TermRead(id, 64, since);
+            const total = Number(probe && probe.bytes);
+            const hasTotal = probe && probe.bytes != null && Number.isFinite(total);
+            const now = Date.now();
+            if (!hasTotal || total !== prevTotal) {
+                if (hasTotal) prevTotal = total;
+                lastChangeAt = now;
+            }
+            if (probe && probe.busy === false) idlePrompt = true;
+            const grew = hasTotal && total > since;
+            const stable = now - lastChangeAt >= quietMs;
+            // 有新输出且安静下来、或已回到空闲提示符且安静下来 → 收工；否则等到 waitMs
+            if (stable && (grew || idlePrompt)) break;
+            if (now >= deadline) break;
+            await sleep(Math.min(stepMs, Math.max(1, deadline - Date.now())));
+        }
+        return deps.backend.TermRead(id, maxChars, since);
+    };
+
     return {
         check_command: async (input: any, ctx: any) => {
             const jobId = aiTextOf(input.jobId).trim();
@@ -345,20 +398,51 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
                 // 记录发起会话 id：终端 shell 退出时经信箱唤醒该会话（term-exit → notifyAITerminalExit）
                 const created = await host.open(shell, {sessionId: ctx.session.id});
                 return '已创建终端：' + created.id + '（' + created.shell + '），底部终端面板已打开。' +
-                    '写入命令用 terminal send（文本自带 \\r 才回车），读输出用 terminal read。';
+                    '写入命令用 terminal send（自动回车，默认等输出安静并带回新输出）；读输出用 terminal read（默认只读上次之后的新增，tail 看最后 N 行）。';
             }
 
             const id = aiTextOf(input.id).trim();
             if (!id) throw new Error('id 不能为空（先用 terminal list 取 id）');
+            const key = termKeyOf(ctx, id);
 
             if (action === 'send') {
-                const text = aiTextOf(input.text);
-                if (!text) throw new Error('text 不能为空（需要回车请自带 \\r）');
-                const denied = await approve(terminalSendLabel(text), '终端 ' + id);
+                const rawText = aiTextOf(input.text);
+                if (!rawText) throw new Error('text 不能为空');
+                const noEnter = input.noEnter === true;
+                // 自动回车：末尾没有换行就补 \r；多行文本逐行回车（\r\n）。
+                // 模型不需要也不该自己写 \r 转义（写错会变成字面两字符发进 shell）。
+                let payload = rawText;
+                if (!noEnter) {
+                    // 换行统一成回车（\r，等同按 Enter，不用 \r\n 免得某些 shell 多出一行空行）；
+                    // 末尾没有回车就补一个。
+                    const normalized = rawText.replace(/\r\n/g, '\r').replace(/\n/g, '\r');
+                    payload = normalized.endsWith('\r') ? normalized : normalized + '\r';
+                }
+                const denied = await approve(terminalSendLabel(payload), '终端 ' + id);
                 if (denied) return denied;
                 if (deps.approval.halted(ctx.toolMessage)) return '用户已停止生成，未写入终端。';
-                await host.send(id, text);
-                return '已向终端 ' + id + ' 写入 ' + text.length + ' 个字符。交互式程序可能需要等一会，用 terminal read 看输出。';
+                // 游标：没有就从当前流末尾起算「本次命令的新增输出」（之前的历史输出不在 send 的返回里）
+                let since = cursorOf(key);
+                if (since == null) {
+                    const probe: any = deps.backend.TermRead ? await deps.backend.TermRead(id, 1, -1) : null;
+                    const bytes = numOf(probe ? probe.bytes : undefined);
+                    since = Number.isFinite(bytes) ? bytes : 0;
+                    termCursors.set(key, since);
+                }
+                await host.send(id, payload);
+                const headNote = '已向终端 ' + id + ' 写入 ' + payload.length + ' 个字符' +
+                    (noEnter ? '（未回车，原样写入）。' : '（已回车执行）。');
+                // 回车型发送默认等输出安静（最多 ~1.2s）并把新增输出直接带回，省掉一次 read 往返
+                const defaultWait = noEnter ? 0 : 1200;
+                const waitMs = aiClampInt(
+                    input.waitMs == null || input.waitMs === '' ? defaultWait : input.waitMs, 0, 10000, defaultWait);
+                if (!waitMs || !deps.backend.TermRead) {
+                    return headNote + (noEnter ? '需要看输出时用 terminal read。' : '用 terminal read 看输出。');
+                }
+                const maxChars = aiClampInt(input.maxChars, 200, 20000, 4000);
+                const res = await readDeltaAfterWait(id, since, maxChars, waitMs);
+                setCursor(key, res, since);
+                return headNote + '\n' + formatTerminalRead(id, res, maxChars, 0, true);
             }
 
             if (action === 'signal') {
@@ -370,18 +454,36 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
 
             if (action === 'read') {
                 if (!deps.backend.TermRead) throw new Error('当前版本不支持读取终端输出（请重新构建或更新应用）');
-                // tail（最后 N 行）与 maxChars 二选一：tail 优先。Go 侧只按字节取尾部，
-                // 这里把读取量拉到上限再在前端按行切——不改 Go 绑定 / 前端绑定层 / exe。
                 const tailLines = input.tail == null || input.tail === '' ? 0 : aiClampInt(input.tail, 1, 200, 0);
-                const maxChars = tailLines ? 20000 : aiClampInt(input.maxChars, 200, 20000, 4000);
-                const res = await deps.backend.TermRead(id, maxChars);
-                return formatTerminalRead(id, res, maxChars, tailLines);
+                if (tailLines) {
+                    // 显式 tail：看整屏最后 N 行（不依赖游标），读完把游标推进到流末尾。
+                    // Go 侧只按字节取尾部，这里把读取量拉到上限再在前端按行切。
+                    const res = await deps.backend.TermRead(id, 20000, -1);
+                    setCursor(key, res, cursorOf(key));
+                    return formatTerminalRead(id, res, 20000, tailLines, false);
+                }
+                const maxChars = aiClampInt(input.maxChars, 200, 20000, 4000);
+                const cursor = cursorOf(key);
+                if (cursor == null) {
+                    // 第一次读（该会话还没读过这个终端）：给尾部一屏作上下文，并记下游标
+                    const res = await deps.backend.TermRead(id, maxChars, -1);
+                    setCursor(key, res, null);
+                    return formatTerminalRead(id, res, maxChars, 0, false);
+                }
+                const waitMs = aiClampInt(
+                    input.waitMs == null || input.waitMs === '' ? 0 : input.waitMs, 0, 10000, 0);
+                const res = await readDeltaAfterWait(id, cursor, maxChars, waitMs);
+                setCursor(key, res, cursor);
+                return formatTerminalRead(id, res, maxChars, 0, true);
             }
 
             if (action === 'close') {
                 const denied = await approve('关闭终端 ' + id, '终端 ' + id);
                 if (denied) return denied;
                 await host.close(id);
+                for (const k of [...termCursors.keys()]) {
+                    if (k.endsWith('\u0000' + id)) termCursors.delete(k);
+                }
                 return '已关闭终端 ' + id + '。';
             }
             throw new Error('未知的 action：' + action + '（可用 list / open / send / read / signal / close）');

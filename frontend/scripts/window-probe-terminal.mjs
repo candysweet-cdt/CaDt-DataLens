@@ -13,7 +13,7 @@ export async function runTerminalProbe({main, cwd, targets, until, attachPage, r
     const base = await main.evaluate("window.__backend.TermCreate(100,36,'cmd',"+q(cwd)+")");
     const id=q(base.id), marker='P2-' + Math.random().toString(36).slice(2);
     await main.evaluate("window.__backend.TermWrite("+id+", "+q('echo '+marker+'-START\r')+")");
-    await main.waitFor("window.__backend.TermRead("+id+",20000).then(x=>x.text.includes("+q(marker+'-START')+"))");
+    await main.waitFor("window.__backend.TermRead("+id+",20000,-1).then(x=>x.text.includes("+q(marker+'-START')+"))");
     const behavior=!!process.env.BOOT_TERMINAL_BEHAVIOR;
     const times = behavior?3:1+Number(process.argv[3] || 0);
     let handedBack=false;
@@ -37,7 +37,7 @@ export async function runTerminalProbe({main, cwd, targets, until, attachPage, r
             await view.evaluate("document.querySelector('#term-body .xterm-helper-textarea').focus()");
             await view.insertText('echo '+typed);
             await view.pressKey('Enter',{code:'Enter',virtualKeyCode:13});
-            await main.waitFor("window.__backend.TermRead("+id+",20000).then(x=>x.text.split("+q(typed)+").length>=3)",{timeoutMs:5000});
+            await main.waitFor("window.__backend.TermRead("+id+",20000,-1).then(x=>x.text.split("+q(typed)+").length>=3)",{timeoutMs:5000});
             const inputMs=Date.now()-at;
             const metrics=await view.evaluate("({bytes:performance.getEntriesByType('resource').reduce((n,r)=>n+r.decodedBodySize,0),resources:performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname),chars:document.querySelector('#term-body')?.textContent.length})");
             const scene=i?'reopen':warm?'warm':'cold';
@@ -115,7 +115,7 @@ export async function runTerminalProbe({main, cwd, targets, until, attachPage, r
                 // Actual last-main close in this temporary per-round APPDATA: cancel
                 // the close, verify the PTY still runs, then leave it alive for --quit.
                 await backup.evaluate("window.__backend.TermWrite("+q(session.id)+","+q("powershell.exe -NoProfile -NonInteractive -Command \"Write-Output ('P2'+'SLEEPING'); Start-Sleep -Seconds 15\"\r")+")");
-                await backup.waitFor("window.__backend.TermRead("+q(session.id)+",20000).then(x=>x.text.includes('P2SLEEPING'))");
+                await backup.waitFor("window.__backend.TermRead("+q(session.id)+",20000,-1).then(x=>x.text.includes('P2SLEEPING'))");
                 await backup.evaluate("window.__backend.SetCloseAction('exit')");
                 await backup.evaluate("void import('/wails/runtime.js').then(m=>m.Window.Close())");
                 const cancel="[...document.querySelectorAll('button')].find(b=>b.offsetHeight && b.textContent.trim()==='取消')";

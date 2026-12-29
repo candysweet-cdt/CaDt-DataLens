@@ -2787,19 +2787,44 @@ const mockBackend: any = {
             push(data);
         }
     },
-    async TermRead(id: any, maxChars: any) {
+    async TermRead(id: any, maxChars: any, since: any) {
         const text = String((window.__mockTermLogs || {})[id] || '');
-        const limit = Math.max(200, Math.min(Number(maxChars) || 4000, 20000));
+        const limit = Math.max(1, Math.min(Number(maxChars) || 4000, 20000));
+        const total = text.length;
+        const wantSince = Number(since);
+        if (Number.isFinite(wantSince) && wantSince >= 0) {
+            const start = Math.max(0, Math.min(Math.floor(wantSince), total));
+            const end = Math.min(total, start + limit);
+            return {
+                id,
+                shell: String((window.__mockTermShells || {})[id] || 'pwsh'),
+                cwd: '',
+                text: text.slice(start, end),
+                truncated: false,
+                exited: false,
+                exitCode: 0,
+                bytes: total,
+                start,
+                end,
+                missed: 0,
+                busy: false,
+            };
+        }
         const truncated = text.length > limit;
+        const start = truncated ? text.length - limit : 0;
         return {
             id,
             shell: String((window.__mockTermShells || {})[id] || 'pwsh'),
             cwd: '',
-            text: truncated ? text.slice(text.length - limit) : text,
+            text: text.slice(start),
             truncated,
             exited: false,
             exitCode: 0,
-            bytes: new TextEncoder().encode(text).length,
+            bytes: total,
+            start,
+            end: total,
+            missed: 0,
+            busy: false,
         };
     },
     async TermList() {

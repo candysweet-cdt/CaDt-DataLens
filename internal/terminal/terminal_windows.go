@@ -343,6 +343,57 @@ func (s *termSession) tail(maxChars int) (string, bool) {
 	return s.tailLocked(maxChars)
 }
 
+// delta 增量读取（从流偏移 since 起取最多 maxBytes 字节），返回文本、区间起止与丢失字节数。
+func (s *termSession) delta(since int64, maxBytes int) (string, int64, int64, int64) {
+	s.bufMu.Lock()
+	defer s.bufMu.Unlock()
+	return s.deltaLocked(since, maxBytes)
+}
+
+// deltaLocked 从流偏移 since 起取最多 maxBytes 字节的完整 UTF-8 文本（从旧到新，供分页续读）。
+// 缓冲只保留尾部 termBufferBytes：since 之前的内容可能已滚出，此时从缓冲最早处开始并把
+// 缺口记进 missed（调用方据此明说「中间丢了多少字节」，而不是静默返回一段对不上的尾巴）。
+// 返回的 from 是本次文本起点（对齐到字符边界），end 是终点（下一个游标）。
+func (s *termSession) deltaLocked(since int64, maxBytes int) (text string, from, end, missed int64) {
+	base := s.seq - int64(len(s.buf)) // 缓冲里最早那个字节对应的流偏移
+	if since < 0 {
+		since = 0
+	}
+	missed = 0
+	from = since
+	if from < base {
+		missed = base - from
+		from = base
+	}
+	if from > s.seq {
+		from = s.seq
+	}
+	rel := int(from - base)
+	// 缓冲前缘按字节裁切时可能落在多字节字符中间：跳到下一个字符起点，跳过的字节算丢失。
+	for rel < len(s.buf) && !utf8.RuneStart(s.buf[rel]) {
+		rel++
+		from++
+		missed++
+	}
+	relEnd := rel + maxBytes
+	if relEnd > len(s.buf) {
+		relEnd = len(s.buf)
+	}
+	// 终点不切碎多字节字符（还有后续输出时回退到字符起点，下一页从完整字符继续）。
+	for relEnd < len(s.buf) && relEnd > rel && !utf8.RuneStart(s.buf[relEnd]) {
+		relEnd--
+	}
+	// 上限小到连一个多字节字符都装不下时，至少给一个完整字符，保证游标一定前进。
+	if relEnd == rel && rel < len(s.buf) {
+		relEnd = rel + 1
+		for relEnd < len(s.buf) && !utf8.RuneStart(s.buf[relEnd]) {
+			relEnd++
+		}
+	}
+	end = base + int64(relEnd)
+	return string(s.buf[rel:relEnd]), from, end, missed
+}
+
 // tailLocked copies a complete UTF-8 suffix while the same lock protects the reported end offset.
 func (s *termSession) tailLocked(maxBytes int) (string, bool) {
 	start := 0
@@ -481,9 +532,12 @@ func (t *Terminal) TermClose(id string) error {
 
 // TermReadResult / TermInfo 类型在 terminal.go（共享契约，非 Windows 桩也要编译）。
 
-// TermRead 返回某个终端会话的最近输出（AI terminal 工具的 read 动作）。
+// TermRead 返回某个终端会话的输出（AI terminal 工具的 read / send 动作）。
+// since < 0：返回尾部最多 maxChars 字节（旧口径）；since >= 0：增量模式，返回 since 之后
+// 最多 maxChars 字节（从旧到新，可连续分页）。Start / End 给出本次区间（End 即下一个游标），
+// Missed 报告已滚出缓冲、没读到的字节数，Busy 报告是否有前台程序仍在执行。
 // 会话退出后仍可读（输出缓冲保留到 TermClose）。
-func (t *Terminal) TermRead(id string, maxChars int) (*TermReadResult, error) {
+func (t *Terminal) TermRead(id string, maxChars int, since int) (*TermReadResult, error) {
 	if maxChars <= 0 {
 		maxChars = termReadDefaultChars
 	}
@@ -501,10 +555,26 @@ func (t *Terminal) TermRead(id string, maxChars int) (*TermReadResult, error) {
 	exited := s.exited
 	code := s.exitCode
 	incomplete := s.tailIncomplete
-	text, truncated := s.tailLocked(maxChars)
+	var text string
+	var truncated bool
+	var start, end, missed int64
+	if since < 0 {
+		text, truncated = s.tailLocked(maxChars)
+		start = total - int64(len(text))
+		end = total
+	} else {
+		text, start, end, missed = s.deltaLocked(int64(since), maxChars)
+	}
+	shellPID := s.shellPID
 	s.bufMu.Unlock()
+	// 进程快照遍历放锁外（锁内做会拖住 TermWrite）；已退出的会话没有前台程序可言。
+	busy := false
+	if !exited && shellPID != 0 {
+		busy = hasAliveDescendant(shellPID)
+	}
 	return &TermReadResult{
 		ID: id, Shell: s.shell, Cwd: s.cwd, Text: text,
+		Start: start, End: end, Missed: missed, Busy: busy,
 		Truncated: truncated, Exited: exited, ExitCode: code, Bytes: total, TailIncomplete: incomplete,
 	}, nil
 }
