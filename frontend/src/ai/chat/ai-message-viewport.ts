@@ -57,7 +57,16 @@ export function createAIMessageViewport(deps: AIMessageViewportDeps) {
         },
         renderPagedHistory: history?.render,
         notifyStructure: outline.notify, jumpToSessionMessage,
-        scrollToBottom: layout.scrollToBottom, messagesBottomGap: layout.messagesBottomGap,
+        scrollToBottom: (smooth = false) => {
+            // 历史窗口的物理底部并非会话尾部。先同步切到尾页，再由视图完成贴底。
+            if (el.messages?.querySelector?.('.ai-load-newer')) {
+                setStickBottom(true);
+                deps.outline.renderMessages(false);
+                return;
+            }
+            layout.scrollToBottom(smooth);
+        },
+        messagesBottomGap: layout.messagesBottomGap,
         positionOverlays: layout.positionOverlays, updateScrollButton: layout.updateScrollButton,
         lastTop: layout.lastTop, setLastTop: layout.setLastTop, dispose,
     };

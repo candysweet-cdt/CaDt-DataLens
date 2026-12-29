@@ -4,6 +4,48 @@
 // active，就是两个条目同时高亮；父会话删除后批次缩进残留，就是挂在不存在的父下。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createSessionRowPool, syncSessionRows} from '../../../src/ai/session/session-list-rows.ts';
+
+test('会话行增删只动差异，重排沿用旧节点且不重复插入', () => {
+    const children: any[] = [];
+    let writes = 0;
+    const row = () => ({
+        get nextElementSibling(): any { return children[children.indexOf(this)+1] ?? null; },
+        remove() { writes++; children.splice(children.indexOf(this),1); },
+    } as any);
+    const host = {
+        children, get firstElementChild() {return children[0] ?? null;},
+        insertBefore(node:any, before:any) {
+            writes++;
+            if (children.includes(node)) children.splice(children.indexOf(node),1);
+            children.splice(before ? children.indexOf(before) : children.length,0,node);
+        },
+    } as any;
+    const a = row(), b = row(), c = row();
+    children.push(a,b);
+    syncSessionRows(host,[c,a,b]);
+    assert.equal(writes,1);
+    syncSessionRows(host,[c,a,b]);
+    assert.equal(writes,1);
+    syncSessionRows(host,[b,c]);
+    assert.equal(writes,3);
+    assert.equal(children.length,2);
+    assert.equal(children[0],b);
+    assert.equal(children[1],c);
+});
+
+test('同一会话的最近和正本分别领取，复杂行和已消费的行不会重复命中', () => {
+    const row = (section:string) => ({dataset:{aiSessionId:'a',aiListSection:section}} as any);
+    const recent = row('recent'), main = row('canonical'), other = row('tags');
+    const doc = {createElement: () => ({ownerDocument:doc})};
+    const list = {ownerDocument:doc,querySelectorAll:()=>[recent,main,other]} as any;
+    const pool = createSessionRowPool(list,new WeakSet([recent,main]));
+    const parent = {appendChild() {}} as any;
+    assert.equal(pool.take(parent,'canonical','a'),main);
+    assert.equal(pool.take(parent,'recent','a'),recent);
+    assert.equal(pool.take(parent,'recent','a'),undefined);
+    assert.equal(pool.take(parent,'tags','a'),undefined);
+});
 import {
     buildOrchMaps,
     isOrchGroupExpanded,

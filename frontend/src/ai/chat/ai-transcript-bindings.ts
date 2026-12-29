@@ -24,7 +24,7 @@ export type AITranscriptBindingsDeps = {
     showAIMessageContextMenu: (e: MouseEvent) => void;
     scrollToBottom: (smooth: boolean) => void;
     updateScrollButton: () => void;
-    loadEarlierMessages: () => void;
+    loadEarlierMessages: (newer?: boolean) => void;
     scheduleOutlineSync: () => void;
     /** 消息区距底像素（滚动钮显隐与「长高是否还该跟随」共用同一口径）。 */
     messagesBottomGap: () => number;
@@ -72,7 +72,9 @@ function bindInto(host: HostLike, deps: AITranscriptBindingsDeps): void {
         // （.ai-bottom-stack 是 overlay，消息区靠 padding-bottom 让位），滚动条 thumb 被顶上去；overlay 收起 / 面板缩放还会把
         // scrollTop 钳小。这些都不是用户在滚——照旧按「距底 > 80 或 scrollTop 变小」判上翻就再也不跟随触底了。
         // 贴底态被挤离底部时这里直接补回去。
-        const shrunk = top < deps.getScrollLastTop() - 0.5;
+        const delta = top - deps.getScrollLastTop();
+        const shrunk = delta < -0.5;
+        const newer = !!host.querySelector?.('.ai-load-newer');
         let byUser = deps.scrollGesture.active();
         // observing：非手势的单发减小——先观望再决定是不是补底，否则「补底」会立刻
         // 把 scrollTop 顶回去，连续减小的兜底永远攒不起来（无 wheel 的环境上翻失效）
@@ -87,18 +89,34 @@ function bindInto(host: HostLike, deps: AITranscriptBindingsDeps): void {
             {stickBottom: stickBottomOn(), lastTop: deps.getScrollLastTop(), byUser},
             {top, distance},
         );
-        setStickBottom(next.stickBottom);
+        setStickBottom(!newer && next.stickBottom);
         // 平滑滚动动画期间的中间帧、以及正在观望的减小都不算「被挤离底部」
-        if (next.refollow && !observing && !smoothScrollActive(performance.now())) deps.scrollToBottom(false);
+        if (!newer && next.refollow && !observing && !smoothScrollActive(performance.now())) deps.scrollToBottom(false);
         deps.setScrollLastTop(host.scrollTop);
         deps.updateScrollButton();
         // 拼接截图时滚到顶是程序滚动，不是用户翻历史：这时插入更早的消息会让后面的片整体错位
-        if (host.scrollTop <= 24 && !scrollHeld()) deps.loadEarlierMessages();
+        // 回收旧轮后内容可能恰好不足一屏。程序贴底到 0 不能马上把刚移走的历史再加载回来。
+        // 提前一小段续读。补偿后的 scrollTop 已同步到基线，不能反向触发另一次补页。
+        const margin = Math.min(200, host.clientHeight / 3);
+        if (!scrollHeld() && byUser && !host.dataset?.aiRailJump) {
+            if (newer && delta > 0.5 && distance <= margin) deps.loadEarlierMessages(true);
+            else if (shrunk && top <= margin) deps.loadEarlierMessages();
+        }
         deps.scheduleOutlineSync();
     });
     // 用户滚动意图（判定的另一半）：滚轮 / 触摸移动按次刷新宽限期，
     // 滚动条与触屏拖拽用 begin/end 覆盖整段手势（拖拽期间不产生 wheel）。
-    host.addEventListener('wheel', () => deps.scrollGesture.note(), {passive: true});
+    host.addEventListener('wheel', (event: WheelEvent) => {
+        deps.scrollGesture.note();
+        // 短页或滑轨正好落到边界时，继续滚动不会再有 scroll 事件。
+        if (scrollHeld() || event.ctrlKey) return;
+        if (event.deltaY < 0 && host.scrollTop <= 0) deps.loadEarlierMessages();
+        if (event.deltaY > 0 && host.scrollHeight - host.clientHeight <= host.scrollTop + 1 &&
+            host.querySelector?.('.ai-load-newer')) deps.loadEarlierMessages(true);
+    }, {passive: true});
+    host.addEventListener('keydown', (event: KeyboardEvent) => {
+        if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '].includes(event.key)) deps.scrollGesture.note();
+    });
     host.addEventListener('touchstart', () => deps.scrollGesture.begin(), {passive: true});
     host.addEventListener('touchmove', () => deps.scrollGesture.note(), {passive: true});
     host.addEventListener('touchend', () => deps.scrollGesture.end(), {passive: true});

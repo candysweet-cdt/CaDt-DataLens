@@ -23,7 +23,7 @@ import {agentLevelText} from '../group/ai-team-model.ts';
 import {formatCommandDuration} from './ai-terminal-tools.ts';
 import {hasSensitiveStepArgs, quoteStepOutcome, quoteStepPrimary} from '../chat/ai-step-trace.ts';
 import {answerThinkingDefaultCollapsed} from '../chat/ai-always-collapse.ts';
-import {revealAnswerTail} from '../chat/ai-answer-reveal.ts';
+import {replaceAnswerTail, revealAnswerTail} from '../chat/ai-answer-reveal.ts';
 import {askQuoteFirstQuestion, askQuoteTail, askQuoteTitle} from '../chat/ai-ask-quote.ts';
 import {aiThinkTickerAppend, aiThinkTickerFlat, aiThinkTickerTrim} from '../panel/pure-format.ts';
 import {CONTINUATION_PROMPT, truncatedNotice, canContinueFromError, errorContinuationPrompt} from '../chat/ai-truncation.ts';
@@ -1875,6 +1875,11 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     const withVisual = (extra: any) => (visualOff ? {...extra, visualOff: true} : extra);
                     if (!streaming && options?.deferCodeHighlight) {
                         md.innerHTML = ctx.ui.renderMarkdown(content, withVisual({deferCodeHighlight: true}));
+                    } else if (streaming && previous?.owner === ownerKey && ownerKey &&
+                            previous.content && content.startsWith(previous.content) &&
+                            md.dataset.renderSig?.startsWith('s') && !parkedImages.length && !parked.length) {
+                        const opts = highlightCache ? withVisual({highlightCache}) : visualOff ? {visualOff: true} : undefined;
+                        replaceAnswerTail(md, ctx.ui.renderMarkdown(content, opts));
                     } else if (highlightCache) {
                         md.innerHTML = ctx.ui.renderMarkdown(content, withVisual({highlightCache}));
                     } else {

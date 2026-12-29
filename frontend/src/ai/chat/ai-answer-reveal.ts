@@ -6,6 +6,34 @@ const frames = new WeakMap<HTMLElement, Frame>();
 const duration = 190;
 const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : undefined;
 
+// 只复用完整且逐字一致的普通块。增强节点、动画中的 span、属性和实体序列化
+// 差异都会使匹配提前停止，剩余部分仍由浏览器在原容器上下文解析。
+export function replaceAnswerTail(md: HTMLElement, html: string): void {
+    let offset = 0;
+    let last: Element | null = null;
+    for (let block = md.firstElementChild; block; block = block.nextElementSibling) {
+        // 代码卡外壳和复制按钮是渲染后附加的，只比对其原始 pre（含高亮）。
+        const pre = block.classList.contains('ai-code-card')
+            ? block.querySelector(':scope > .ai-code-body > pre:only-child') : null;
+        if (!pre && !/^(P|H[1-6]|UL|OL|BLOCKQUOTE|HR)$/.test(block.tagName)) break;
+        const gap = block.previousSibling;
+        const space = gap && gap.nodeType === 3 ? gap.textContent || '' : '';
+        if (gap !== last && (!gap || gap.nodeType !== 3 || gap.previousSibling !== last || /\S/.test(space))) break;
+        const markup = (pre || block).outerHTML;
+        // 标题锚点也参与完整比对，重复标题导致编号变化时必须重画。
+        if (!pre && /<(?!h[1-6] id="[^"]*">|\/?(?:p|h[1-6]|ul|ol|li|blockquote|hr|strong|em|s|code|br)>)/.test(markup)) break;
+        if (!html.startsWith(space + markup, offset)) break;
+        offset += space.length + markup.length;
+        last = block;
+    }
+    if (!last) {
+        md.innerHTML = html;
+        return;
+    }
+    while (last.nextSibling) last.nextSibling.remove();
+    md.insertAdjacentHTML('beforeend', html.slice(offset));
+}
+
 function planRuns(text: string, previous: Frame, now: number, added: number): Run[] {
     // 围栏、加粗或链接闭合可能改写前文，不对已显示的段落重放动画。
     const stable = text.startsWith(previous.text);

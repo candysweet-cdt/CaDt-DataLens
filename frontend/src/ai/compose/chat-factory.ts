@@ -34,7 +34,9 @@ import {lastBuildSavedTokens} from '../chat/ai-build-metrics.ts';
 import {estimateApiMessagesContext, estimateMessageTokens} from '../chat/ai-token-estimate.ts';
 // B14 消息窗口 / 统计行 / 思考链迁入：下面这批同样是纯函数与常量，直连 import 不占端口键。
 import {aiThinkLabel} from '../panel/pure-format.ts';
-import {groupTurns, loopGuardLabel} from '../panel/pure-metrics.ts';
+import {loopGuardLabel} from '../panel/pure-metrics.ts';
+import {protectTranscriptWindow, transcriptRangeStep, type TranscriptRange} from '../chat/ai-transcript-window.ts';
+import {scrollHeld} from '../chat/ai-scroll-runtime.ts';
 import {windowStartFrom} from '../panel/pure-imports.ts';
 import {processThinkingDefaultCollapsed} from '../chat/ai-always-collapse.ts';
 import {aiThinkScrollState} from '../chat/ai-think-scroll.ts';
@@ -42,6 +44,7 @@ import {parkImagesForRerender, restoreParkedImages} from '../chat/ai-image-view.
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 import {nextCtxPopGeneration, isCurrentCtxPopGeneration} from '../core/ai-seq.ts';
 import {iconSvg} from '../../core/icons.ts';
+import {createButton} from '../../core/ui/public.ts';
 import {classifyMarkdownLink, resolveMarkdownLocalPath} from '../../core/render/markdown.ts';
 
 export type ChatPorts = {
@@ -88,7 +91,7 @@ export type ChatPorts = {
         renderLoadFailureCard: (session: any) => void;
         emptyState: (kind: string) => any;
         profileOf: (session: any) => any;
-        groupTurns: (session: any, start: number) => any;
+        groupTurns: (session: any, start: number, end?: number) => any;
         appendInterruptedTurnNotice: (host: any, session: any) => void;
         paintRetryNote: (bar: any, note: any) => void;
         paintQueueNote: (bar: any, note: any) => void;
@@ -257,9 +260,9 @@ export type ChatDomain = {
     noteForSession: (sessionId: string, text: string, isError?: boolean, ttlMs?: number) => void;
     /** B14 消息窗口宿主：加载态 / 渲染窗口 / 上滑分页。 */
     renderSessionsLoading: () => void;
-    renderWindowState: (session: any) => {start: number; len: number};
+    renderWindowState: (session: any, follow?: boolean) => TranscriptRange;
     renderLoadEarlier: (start: number) => void;
-    loadEarlierMessages: () => void;
+    loadEarlierMessages: (newer?: boolean) => void;
     /** B14 常用消息操作与右键菜单。 */
     copyMessage: (message: any) => void;
     showAIMessageContextMenu: (event: any) => void;
@@ -658,31 +661,57 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         transcriptView.resetRendered();
     }
 
-    function renderWindowState(session: any): {start: number; len: number} {
+    function renderWindowState(session: any, follow = false): TranscriptRange {
         const len = session.messages.length;
+        const tail = session.messages[len - 1];
+        const tailChars = aiTextOf(tail?.content).length + aiTextOf(tail?.reasoning).length;
         let state = ports.session.renderWindows.get(session.id);
         // 消息变少（/compact、编辑重发、清空）时旧窗口索引失效，重新计算。
         if (state && len < state.len) state = null;
         if (!state) {
-            state = {start: windowStartFrom(session, len), len};
+            state = {start: windowStartFrom(session, len), len, tailChars};
             ports.session.renderWindows.set(session.id, state);
+        } else if (len > state.len || tailChars > state.tailChars) {
+            // 已经离开底部但还没触发前插时，后续新轮也不能无限追加到阅读窗口。
+            // 当前轮继续补全，只有下一轮的完整边界才能成为窗口终点。
+            if (!follow && state.end == null && state.len > state.start && len > state.len &&
+                session === ports.currentSession() && !ports.scroll.stickBottomOn() && !scrollHeld() &&
+                windowStartFrom(session, len) > state.start) {
+                let boundary = state.len;
+                while (boundary < len && !isTurnBoundaryMessage(session.messages[boundary])) boundary++;
+                if (boundary < len) state.end = boundary;
+            }
+            // 若大纲跳转或手动翻页改了起点，不能用旧请求收掉新展开的历史。
+            state.trimFrom = state.start;
+        }
+        if (follow && state.end == null && state.trimFrom === state.start) {
+            state.start = Math.max(state.start, windowStartFrom(session, len));
+            delete state.trimFrom;
         }
         state.len = len;
+        state.tailChars = tailChars;
         if (state.start > len) state.start = 0;
         return state;
     }
 
-    function renderLoadEarlier(start: number): void {
+    function renderLoadEarlier(start: number, newer = false): void {
         const row = document.createElement('div');
-        row.className = 'ai-load-earlier';
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'ai-load-earlier-btn';
-        btn.textContent = '↑ 上方还有 ' + start + ' 条更早消息';
+        row.className = newer ? 'ai-load-newer' : 'ai-load-earlier';
+        if (!newer) row.dataset.earlierStart = String(start);
+        const btn = createButton({
+            appearance: 'plain', className: 'ai-load-earlier-btn',
+            label: newer ? '↓ 下方还有 ' + start + ' 条较新消息' : '↑ 上方还有 ' + start + ' 条更早消息',
+        });
         const host = msgHost();
         const session = transcriptView.renderSessionOf();
         btn.addEventListener('click', () => {
-            if (host === el.messages) return loadEarlierMessages();
+            if (host === el.messages) {
+                // 辅助技术也可能直接激活屏幕外的按钮。先定位到翻页边界，避免把远端视口整段保留。
+                if (!row.isConnected || ports.currentSession() !== session || scrollHeld()) return;
+                const box = host.getBoundingClientRect(), rect = row.getBoundingClientRect();
+                if (rect.bottom < box.top || rect.top > box.bottom) row.scrollIntoView({block: 'nearest', behavior: 'instant'});
+                return loadEarlierMessages(newer);
+            }
             if (!session || !host.isConnected) return;
             const state = renderWindowState(session);
             const height = host.scrollHeight, top = host.scrollTop;
@@ -694,49 +723,33 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         msgHost().appendChild(row);
     }
 
-    function loadEarlierMessages(): void {
-        if (ports.session.loadingEarlier.get()) return;
+    function loadEarlierMessages(newer = false): void {
+        if (ports.session.loadingEarlier.get() || scrollHeld()) return;
         const session = ports.currentSession();
         if (!session) return;
-        const state = ports.session.renderWindows.get(session.id);
-        if (!state || state.start <= 0) return;
+        const state: TranscriptRange | undefined = ports.session.renderWindows.get(session.id);
+        if (!state || (newer ? state.end == null : state.start <= 0)) return;
+        const host = el.messages;
+        if (session.id !== transcriptView.lastRenderedId() || state.len > session.messages.length) return;
         ports.session.loadingEarlier.set(true);
         try {
-            const oldStart = state.start;
-            const newStart = windowStartFrom(session, oldStart);
-            const row = el.messages.querySelector('.ai-load-earlier');
-            if (newStart >= oldStart) {
-                if (row) row.remove();
-                return;
-            }
-            const prevHeight = el.messages.scrollHeight;
-            const prevTop = el.messages.scrollTop;
-            state.start = newStart;
-            const fragment = document.createDocumentFragment();
-            const groups = groupTurns(session, newStart, oldStart);
-            const nodesByIndex: any[][] = [];
-            // M1：折叠头与滚动补偿指向真实宿主（fragment 插空后不再承载交互查询）。
-            groups.forEach((group: any) => {
-                const turnFragment = document.createDocumentFragment();
-                transcriptBlocks.renderTurn(group, session, false, turnFragment as any,
-                    {foldScope: el.messages, scrollHost: el.messages});
-                nodesByIndex.push(Array.from(turnFragment.childNodes));
-                fragment.appendChild(turnFragment);
-            });
-            el.messages.insertBefore(fragment, row ? row.nextSibling : el.messages.firstChild);
-            // 把前插的历史轮并进增量登记（窗口起点与外壳签名跟着更新）；没有登记时清旧基线。
-            if (!transcriptIncremental.prepend(el.messages, session, groups, nodesByIndex, newStart)) {
-                transcriptIncremental.forget(el.messages);
-            }
-            if (row) {
-                if (newStart <= 0) row.remove();
-                else {
-                    const btn = row.querySelector('.ai-load-earlier-btn');
-                    if (btn) btn.textContent = '↑ 上方还有 ' + newStart + ' 条更早消息';
-                }
-            }
-            // 保持视口内容不动：新增内容在顶部，补偿对应高度。
-            el.messages.scrollTop = prevTop + (el.messages.scrollHeight - prevHeight);
+            const hit = transcriptIncremental.visibleTurns(host);
+            // 选区、编辑器和失去登记的宿主仍能续读，但本次不移除任何已显示的轮次。
+            const keep = !hit || ports.inlineEdit.inlineEditOf() || protectTranscriptWindow(host);
+            const next = transcriptRangeStep(session, state, newer,
+                keep ? {start: state.start, end: state.end ?? session.messages.length} : hit);
+            const height = host.scrollHeight, top = host.scrollTop;
+            ports.scroll.setStickBottom(false);
+            state.start = next.start;
+            if (next.end == null) delete state.end;
+            else state.end = next.end;
+            delete state.trimFrom;
+            transcriptView.renderPage();
+            // 上下两端可能同时变化，用保留节点的屏幕位置补偿，不能用总高度差。
+            if (hit && hit.anchor.parentNode === host) {
+                host.scrollTop += hit.anchor.getBoundingClientRect().top - hit.top;
+            } else if (!newer && keep) host.scrollTop = top + host.scrollHeight - height;
+            ports.scroll.setScrollLastTop(host.scrollTop);
         } finally {
             ports.session.loadingEarlier.set(false);
         }
@@ -848,7 +861,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         }
         // 文件定位：右键落在文件引用芯片（绝对路径已由 enhanceAIFileRefs 校验并存进
         // dataset.aiRefPath）或本地文件链接（按会话工作区根解析相对引用）时，
-        // 给一条「在文件资源管理器中打开」——后端没有 ShowInFolder 时不显示该项。
+        // 给「用默认应用打开」与「在文件资源管理器中打开」两条——后端缺对应方法时不显示该项。
         const refPath = codeEl && codeEl.dataset ? String(codeEl.dataset.aiRefPath || '') : '';
         const linkEl = event.target && event.target.closest ? event.target.closest('.ai-md a[href]') : null;
         const linkHref = linkEl && linkEl.getAttribute ? String(linkEl.getAttribute('href') || '') : '';
@@ -862,6 +875,12 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
                 ? resolveMarkdownLocalPath(scopeBase, linkTarget.value)
                 : '');
         const backend = ports.files.backend;
+        if (revealPath && backend && typeof backend.OpenWithDefaultApp === 'function') {
+            items.push({label: '用默认应用打开', icon: 'open-folder', action: () => {
+                Promise.resolve(backend.OpenWithDefaultApp(revealPath))
+                    .catch((e: any) => ports.host.flash('用默认应用打开失败：' + e, true));
+            }});
+        }
         if (revealPath && backend && typeof backend.ShowInFolder === 'function') {
             items.push({label: '在文件资源管理器中打开', icon: 'folder', action: () => {
                 Promise.resolve(backend.ShowInFolder(revealPath))

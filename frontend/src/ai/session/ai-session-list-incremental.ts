@@ -162,7 +162,7 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
 
 
     /** 条目徽标的结构键输入（结构计算与渲染共用，避免两处判断漂移）。 */
-    function itemTokenInputOf(session: any, archived: boolean, env: {liveIds: Set<string>; orchChildren: Map<string, any[]>}) {
+    function itemTokenInputOf(session: any, archived: boolean, env: {liveIds: Set<string>; orchChildren: Map<string, any[]>; listWidth: number}) {
         const schedTasks = deps.scheduleTasks(session.id) || [];
         const children = env.orchChildren.get(session.id) || null;
         let orchParent: OrchParentSummary | null = null;
@@ -197,7 +197,7 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             schedIds: (sessionScheduleTasksOf(schedTasks, session.id) as any[]).map((task: any) => String((task && task.id) || '')),
             orchParent,
             orchChild,
-            tagsToken: tagBadgePlan(session.tags, (typeof deps.listEl === 'function' ? deps.listEl()?.clientWidth : 0) || 0, {
+            tagsToken: tagBadgePlan(session.tags, env.listWidth, {
                 pinned: !!(session.pinned && !archived),
                 schedCount: activeSchedCount,
                 hasOrchBadges: !!(children || orchChild),
@@ -207,7 +207,7 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
     }
 
     /** 当前应渲染的结构（节点序列 + 键）：不建 DOM，只决定骨架。 */
-    function computeStructure() {
+    function computeStructure(listWidth: number) {
         const all = deps.sessions();
         // 仅本次渲染的快照，不保留正文；磁盘占位只读索引时间，不触发补水。
         const byId = new Map(all.map(session => [String(session.id), session]));
@@ -223,6 +223,7 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             !(session.sideChatMode === 'work' && session.sideOf && byId.has(session.sideOf) && !byId.get(session.sideOf)?.sideOf)).sort((a, b) => at(b) - at(a))));
         const orch = buildOrchMaps(ordered, all);
         const liveIds = new Set(all.map((session: any) => session.id));
+        const tokenEnv = {liveIds, orchChildren: orch.children, listWidth};
         const sessions = ordered.map((session: any) => ({
             id: String(session.id || ''),
             title: String(session.title || ''),
@@ -233,7 +234,7 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             group: String(session.group || ''),
             activity: at(session),
             runAt: run.get(session.id),
-            token: itemStructureToken(itemTokenInputOf(session, !!session.archivedAt, {liveIds, orchChildren: orch.children})),
+            token: itemStructureToken(itemTokenInputOf(session, !!session.archivedAt, tokenEnv)),
         }));
         const currentId = String(deps.currentSession()?.id || '');
         const structure = captureSessionListStructure({
@@ -328,9 +329,13 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
 
     // 单聊行按已排序的结构键复用。只在行状态变化时写 DOM，保持焦点和转环。
     let chatKey = '';
-    function refreshChats(host: HTMLElement, active: any[], archived: any[], folded: boolean, expanded: boolean) {
+    function refreshChats(host: HTMLElement, active: any[], archived: any[],
+            {folded, expanded, width}: {folded: boolean; expanded: boolean; width: number}) {
         const visible = folded ? [] : expanded ? active.concat(archived) : active;
-        const key = JSON.stringify([folded, expanded, archived.length, visible.map(s => [s.id, !!s.pinned, !!s.archivedAt, s.tags || [], tagBadgePlan(s.tags, host.clientWidth || 0, {pinned: !!s.pinned && !s.archivedAt}).token])]);
+        const key = JSON.stringify([folded, expanded, archived.length, visible.map(s => [
+            s.id, !!s.pinned, !!s.archivedAt, s.tags || [],
+            tagBadgePlan(s.tags, width, {pinned: !!s.pinned && !s.archivedAt}).token,
+        ])]);
         const same = chatKey === key;
         chatKey = key;
         if (!same || !host.childElementCount) return false;

@@ -277,7 +277,65 @@ test('租约释放后挂起恢复凭据，增量重绘必须刷新横幅', () =>
     assert.equal(engine.shellSignature(session, 0), before);
 });
 
-test('会话切换与窗口起点变化：拒绝增量', () => {
+test('整轮前移只移除过期节点，保留重叠区身份、后缀和后续追加能力', () => {
+    const h = createHarness();
+    const session = sessionOf();
+    const groups = [1, 3, 5, 7].map(i => makeGroup(user(i), [assistant(i + 1)]));
+    session.messages = groups.flatMap(g => [g.user, g.items[0].message]);
+    const nodes = h.register(session, groups.slice(0, 3));
+    const before = h.rendered.length;
+    assert.equal(h.engine.tryApply(h.host, session, groups.slice(2), {start:4}), true);
+    assert.equal(h.rendered.length, before + 1);
+    assert.equal(nodes[0][0].parentNode, null);
+    assert.equal(nodes[1][0].parentNode, null);
+    assert.equal(h.engine.firstNode(h.host), nodes[2][0]);
+    const newest = h.engine.lastNode(h.host);
+    assert.equal(newest.nextSibling, h.bar);
+    assert.equal(h.engine.tryApply(h.host, session, groups.slice(3), {start:6}), true);
+    assert.equal(h.engine.firstNode(h.host), newest);
+    assert.equal(h.host.childNodes.length, 2);
+    assert.equal(h.rendered.length, before + 1);
+});
+
+test('双向换页只替换两端，历史末轮不接管真实流式工具卡，返回尾页恢复最后一轮', () => {
+    const h = createHarness();
+    const session = sessionOf();
+    const groups = [1,2,3,4,5].map(i => makeGroup(user(i), []));
+    session.messages = groups.map(item => item.user);
+    h.state.live = {startedAt: 123};
+    const nodes = h.register(session, groups.slice(2));
+    h.engine.register(h.host, session, groups.slice(2), {start:2}, nodes);
+    assert.ok(h.engine.tryApply(h.host, session, groups.slice(0,3), {start:0, end:3}));
+    assert.deepEqual(h.host.childNodes.map(n => n.dataset.key), ['1','2','3',undefined]);
+    assert.equal(h.host.childNodes[2], nodes[0][0]);
+    assert.equal(nodes[2][0].parentNode, null);
+    assert.ok(h.rendered.slice(3).every(row => !row.isLast));
+    const tool = new FakeNode('ai-msg tool');
+    assert.ok(h.engine.placeToolCard(h.host, session, tool, 4));
+    assert.equal(tool.parentNode, null);
+    assert.ok(h.engine.tryApply(h.host, session, groups.slice(2), {start:2}));
+    assert.deepEqual(h.host.childNodes.map(n => n.dataset.key), ['3','4','5',undefined]);
+    assert.equal(h.host.childNodes[0], nodes[0][0]);
+    assert.equal(h.rendered.at(-1).isLast, true);
+    assert.ok(h.engine.placeToolCard(h.host, session, tool, 4));
+    assert.ok(tool.parentNode);
+});
+
+test('窗口起点落在轮中、保留轮身份错位或旧节点失联时不做部分删除', () => {
+    for (const mode of ['partial','mismatch','detached']) {
+        const h = createHarness();
+        const session = sessionOf();
+        const groups = [makeGroup(user(1), [assistant(2)]), makeGroup(user(3), [])];
+        const nodes = h.register(session, groups);
+        if (mode === 'detached') h.host.removeChild(nodes[1][0]);
+        const next = mode === 'mismatch' ? [makeGroup(user(4), [])] : groups.slice(1);
+        assert.equal(h.engine.tryApply(h.host, session, next, {start:mode === 'partial' ? 1 : 2}), false);
+        assert.equal(nodes[0][0].parentNode, h.host);
+        assert.equal(h.engine.firstNode(h.host), null);
+    }
+});
+
+test('会话切换与窗口起点越界：拒绝增量', () => {
     const h = createHarness();
     const session = sessionOf('s1');
     const u1 = user(1);

@@ -66,7 +66,7 @@ export function createAIScrollLayout(deps: AIScrollLayoutDeps) {
         syncScrollbarGutter();
         const {el} = deps.nodes();
         if (!el.scrollBtn || !el.messages) return;
-        el.scrollBtn.classList.toggle('hidden', messagesBottomGap() <= 200);
+        el.scrollBtn.classList.toggle('hidden', messagesBottomGap() <= 200 && !el.messages.querySelector?.('.ai-load-newer'));
     }
 
     function positionOverlays() {
@@ -124,7 +124,7 @@ export function createAIScrollLayout(deps: AIScrollLayoutDeps) {
             // 留白变化直接改「距底距离」（scrollHeight 变大），但 scrollTop 不动、也不派发 scroll 事件——贴底态就地补回去。
             // 否则任务清单 / 审批卡出现后要等下一个流式帧 才跟到底，流已结束（正在等审批）时就永远停在被顶上去的位置。
             // 严格贴底（gap ≈ 0）也算贴底并顺手把 stickBottom 修回来：旧版本被布局误判掉 的贴底态不必等用户手动再滚一次才恢复
-            if (stickBottomOn() || gap <= STRICT_BOTTOM_PX) {
+            if ((stickBottomOn() || gap <= STRICT_BOTTOM_PX) && !el.messages.querySelector?.('.ai-load-newer')) {
                 setStickBottom(true);
                 scrollToBottom(false);
             }

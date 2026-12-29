@@ -1,4 +1,5 @@
 import {groupWorkSides} from './side-work.ts';
+import {createSessionRowPool} from './session-list-rows.ts';
 // ai-session-list.ts：会话列表的**渲染层**（侧栏列表 / 工作区分组 / 未读标记 + 搜索 + 右键菜单）。
 //
 // 拆分：决策层（徽标聚合 / 排序 / 分组 / 过滤 / 菜单项构建 / 超限判定）已迁到
@@ -28,6 +29,7 @@ import {
     sideBadgeOn,
 } from './ai-session-list-incremental.ts';
 import {sessionActivityTs} from './ai-session-store.ts';
+import {transcriptRangeAt, type TranscriptRange} from '../chat/ai-transcript-window.ts';
 import {normalizeSessionTags, tagBadgePlan} from './ai-session-tags.ts';
 import {createSessionTagsView} from './ai-session-tags-view.ts';
 import {isChatSession} from './ai-session-scope.ts';
@@ -110,7 +112,7 @@ type AISessionGroup = {
  * 表与宿主共管（宿主 renderWindowState / loadEarlierMessages / 大纲控制器都读写它），
  * 所以这里只借「设一格」的写口，形状必须与宿主那份一致。
  */
-type AISessionRenderWindow = {start: number; len: number};
+type AISessionRenderWindow = TranscriptRange;
 
 /**
  * 会话条目的层级缩进（px，写到条目的 --ai-session-indent 上，见 app.css 的 .ai-session-item）。
@@ -265,6 +267,7 @@ export type AISessionListDeps = {
 export function createAISessionList(ctx: AISessionListDeps) {
     const el = ctx.el;
     const sessionListEl = ctx.sessionListEl;
+    const plainRows = new WeakSet<HTMLElement>();
     // 会话过滤（侧栏头部漏斗按钮 + 分段下方的过滤行，同文件树的过滤交互）
     const sessionFilterBtn = ctx.sessionFilterBtn;
     const sessionFilterRow = ctx.sessionFilterRow;
@@ -557,10 +560,10 @@ export function createAISessionList(ctx: AISessionListDeps) {
     function jumpToMessage(session: any, index: any) {
         if (!session || index < 0 || index >= (session.messages || []).length) return;
         setStickBottom(false);
-        ctx.setRenderWindow(session.id, {start: Math.max(0, index - 3), len: session.messages.length});
+        ctx.setRenderWindow(session.id, transcriptRangeAt(session, index));
         if (currentSession() === session) ctx.ui.renderMessages(true);
         setTimeout(() => {
-            if (!el.messages) return;
+            if (!el.messages || currentSession() !== session) return;
             const node = el.messages.querySelector('.ai-msg[data-ai-idx="' + index + '"]');
             if (!node) return;
             node.scrollIntoView({block: 'center'});
@@ -822,8 +825,9 @@ export function createAISessionList(ctx: AISessionListDeps) {
         if (!sessionsPending()) ctx.ui.updateHeadHud();
         // 活动栏状态点跟随每次列表刷新（读盘期间也重算一次，占位会话不产生点）
         refreshBadge();
-        // 聊天段与会话段同源刷新：切段只切显隐，两边都保持最新（容器不存在时跳过）。
-        renderChatSection();
+        // 结构键、标签区和条目共用本次宽度。逐行插入 DOM 后再读 clientWidth 会反复触发布局。
+        const listWidth = sessionListEl?.clientWidth || 0;
+        renderChatSection(listWidth);
         if (!sessionListEl) return;
 
         // 过滤态 / 读盘中不可拖动排序：容器属性驱动光标还原（canDrag 同时拦截起拖）。
@@ -837,7 +841,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
         // 结构相同（运行期绝大多数刷新：状态 / 标题 / 条数 / 高亮）→ 只原地刷新条目内容。
         // 整树重建会把转环相位拨回起点、丢键盘焦点、让滚动条微抖——这三样都由结构没变引起，
         // 没有重建的必要。注意 updateHeadHud / refreshBadge 已在上面跑过，快路径同样带上。
-        const snapshot = incremental.computeStructure();
+        const snapshot = incremental.computeStructure(listWidth);
         const drafts = ctx.side?.drafts() || [];
         const sides = groupWorkSides([...getSessions(), ...drafts]);
         const sideOpen = (id:string) => !!sessionFilterText || (sideExpanded.get(id) ?? currentSession()?.id === id);
@@ -870,7 +874,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             matchesSearch: (s: any) => !sessionFilterText || sessionFilterHit(s, sessionFilterText) ||
                 profileFor(sessionWorkspacePath(s))?.name.toLowerCase().includes(sessionFilterText.toLowerCase()) || false,
             activityOf: (s: any) => snapshot.activity.get(s.id) || 0,
-            planTokenOf: (s: any) => tagBadgePlan(s.tags, sessionListEl.clientWidth || 0, tagRowFlags(s, 'tags')).token,
+            planTokenOf: (s: any) => tagBadgePlan(s.tags, listWidth, tagRowFlags(s, 'tags')).token,
         };
         snapshot.key += '\n' + tagsView.structureSuffix(tagSectionQuery);
         tagsView.syncBadgeColors(sessionListEl);
@@ -878,9 +882,9 @@ export function createAISessionList(ctx: AISessionListDeps) {
 
         const focusId = incremental.activeItemId();
         const scrollTop = sessionListEl.scrollTop;
-        sessionListEl.innerHTML = '';
         const current = currentSession();
         if (sessionsPending()) {
+            sessionListEl.innerHTML = '';
             // 启动第一个几百毫秒：磁盘会话还在读，占位列表画出来只会闪一下再被替换
             const loading = document.createElement('div');
             loading.className = 'ai-session-empty';
@@ -892,6 +896,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
         }
         const ordered = snapshot.ordered;
         if (!ordered.length && !workspaceMenuHost.createWorkspace) {
+            sessionListEl.innerHTML = '';
             // 空态收编 core/empty-state.js：统一 icon 圈 + 标题 + 弱化动作按钮
             sessionListEl.appendChild(renderEmptyState({
                 icon: 'tray',
@@ -919,6 +924,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             return !parent || orchExpanded(parent);
         });
         if (!filtered.length && !workspaceMenuHost.createWorkspace) {
+            sessionListEl.innerHTML = '';
             sessionListEl.appendChild(renderEmptyState(sessionFilterText
                 ? {icon: 'search', title: '没有匹配的会话'}
                 : {icon: 'tray', title: '没有进行中的会话'}));
@@ -928,13 +934,37 @@ export function createAISessionList(ctx: AISessionListDeps) {
         // 支线徽标只在母会话仍存在时显示：母会话删除后回落为普通会话（元数据不追着清，
         // 「带回主对话」会给出明确提示）
         const liveIds = new Set(getSessions().map((item: any) => item.id));
+        const pool = createSessionRowPool(sessionListEl, plainRows);
         // indent：分组层级缩进（px），由调用方按「这条挂在什么头下面」给出。
         // 写内联变量而不是类名：快路径 refreshItemStates 会整串重写 className，
         // 类名会被冲掉，内联 style 不会。
         const renderItem = (host: HTMLElement, session: any, archived: boolean, indent: number,
             section: 'canonical' | 'recent' | 'tags' = 'canonical') => {
             if (section !== 'canonical' && session.sideChatMode === 'work' && sides.has(session.sideOf)) return;
+            const plain = section !== 'tags' && !session.pinned && !session.sideOf && !sides.has(session.id) &&
+                !session.orchestration && !orchChildren.has(session.id) && !orchChildOf.has(session.id) &&
+                !sessionOverLimitOf(session) && !normalizeSessionTags(session.tags).length &&
+                !sessionScheduleTasksOf(getScheduleMod()?.tasksOf(session.id) || [], session.id).length;
+            const existing = plain && pool.take(host, section, session.id);
+            if (existing) {
+                const classes = sessionItemClassList(session, snapshot.currentId, liveIds, false,
+                    section, snapshot.hasCanonicalCurrent).join(' ');
+                if (existing.className !== classes) existing.className = classes;
+                if (existing.style.getPropertyValue('--ai-session-indent') !== indent + 'px')
+                    existing.style.setProperty('--ai-session-indent', indent + 'px');
+                const title = existing.querySelector<HTMLElement>('.ai-session-title')!;
+                const label = String(session.title || '').trim() || '新会话';
+                if (title.textContent !== label) title.textContent = label;
+                if (existing.classList.contains('active')) title.setAttribute('aria-current', 'true');
+                else title.removeAttribute('aria-current');
+                const meta = existing.querySelector<HTMLElement>('.ai-session-meta')!;
+                const text = sessionMetaText(messageCountOf(session), archived, aiFormatSessionTime(snapshot.activity.get(session.id) || 0));
+                if (meta.textContent !== text) meta.textContent = text;
+                incremental.refreshItemSide(existing, session, archived);
+                return;
+            }
             const item = document.createElement('div');
+            if (plain) plainRows.add(item);
             // 类名单一来源：首次渲染与原地刷新共用 sessionItemClassList（高亮不会留在旧条目）。
             item.className = sessionItemClassList(session, snapshot.currentId, liveIds, orchChildOf.has(session.id),
                 section, snapshot.hasCanonicalCurrent).join(' ');
@@ -1039,7 +1069,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             const origin = section === 'tags' ? tagsView.originOf(session) : '';
             if (origin) item.dataset.aiTagOrigin = origin;
             meta.textContent = (origin ? origin + ' · ' : '') + sessionMetaText(messageCountOf(session), archived, aiFormatSessionTime(snapshot.activity.get(session.id) || 0));
-            const tagPlan = tagBadgePlan(session.tags, sessionListEl.clientWidth || 0, tagRowFlags(session, section));
+            const tagPlan = tagBadgePlan(session.tags, listWidth, tagRowFlags(session, section));
             const tagBadges = tagsView.buildItemBadges(tagPlan.layout, normalizeSessionTags(session.tags), !archived && !session.archivedAt);
             if (tagPlan.layout === 'inline' && tagBadges) titleRow.appendChild(tagBadges);
             if (tagPlan.layout === 'below' && tagBadges) main.append(titleRow, tagBadges, meta);
@@ -1438,17 +1468,17 @@ export function createAISessionList(ctx: AISessionListDeps) {
         const pinnedList = activeList.filter((session: any) => session.pinned);
         const restActive = activeList.filter((session: any) => !session.pinned);
         if (pinnedList.length) {
-            const {body} = renderSection(sessionListEl, 'pinned', '置顶');
+            const {body} = renderSection(pool.stage, 'pinned', '置顶');
             if (!body.hidden) for (const session of pinnedList) renderItem(body, session, false, SESSION_INDENT_SECTION);
         }
         if (workspaceMenuHost.createWorkspace) {
-            renderWorkspaceGroups(restActive, false, true, sessionListEl);
+            renderWorkspaceGroups(restActive, false, true, pool.stage);
             if (!filtered.length && sessionFilterText && !profiles.some(p => {
                 const path = p.roots.find(r => r.id === p.major)?.path || '';
                 return !isWorkspaceHidden(path) && (p.name.toLowerCase().includes(sessionFilterText.toLowerCase()) ||
                     path.toLowerCase().includes(sessionFilterText.toLowerCase()));
             })) {
-                sessionListEl.appendChild(renderEmptyState({icon: 'search', title: '没有匹配的会话或工作区'}));
+                pool.stage.appendChild(renderEmptyState({icon: 'search', title: '没有匹配的会话或工作区'}));
             }
         } else if (!restActive.length) {
             // 过滤时这个空态让位：命中只在置顶 / 归档区时它就是一句噪音
@@ -1456,21 +1486,21 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 const empty = document.createElement('div');
                 empty.className = 'ai-session-archive-empty';
                 empty.textContent = '没有进行中的会话';
-                sessionListEl.appendChild(empty);
+                pool.stage.appendChild(empty);
             }
         } else {
-            renderWorkspaceGroups(restActive, false, true, sessionListEl);
+            renderWorkspaceGroups(restActive, false, true, pool.stage);
         }
         // 「标签 ›」：位于工作区之下、最近之上；无未归档带标签会话时内部直接不渲染（含分区头）。
         tagsView.renderTagSection({
-            container: sessionListEl,
-            openSection: () => renderSection(sessionListEl, 'tags', '标签'),
+            container: pool.stage,
+            openSection: () => renderSection(pool.stage, 'tags', '标签'),
             renderRow: (host, s) => renderItem(host, s, false, SESSION_INDENT_SECTION, 'tags'),
             query: tagSectionQuery,
         });
         // 最近是到原会话的快捷入口：骨架和这棵 DOM 共用同一份分页结果。
         if (!sessionFilterText) {
-            const {body} = renderSection(sessionListEl, 'recent', '最近');
+            const {body} = renderSection(pool.stage, 'recent', '最近');
             for (const node of snapshot.nodes) {
                 if (node.kind === 'recentItem') {
                     const session = snapshot.byId.get(node.id);
@@ -1493,15 +1523,17 @@ export function createAISessionList(ctx: AISessionListDeps) {
             }
         }
         if (archivedList.length) {
-            const {body} = renderSection(sessionListEl, 'archive', '已归档 ' + archivedList.length);
+            const {body} = renderSection(pool.stage, 'archive', '已归档 ' + archivedList.length);
             if (!body.hidden) renderWorkspaceGroups(archivedList, true, false, body);
         }
-        sessionListEl.scrollTop = scrollTop;
+        pool.commit();
+        // 原容器仍在，位于顶部时无需写回 0，避免在正文切换前强制结算布局。
+        if (scrollTop) sessionListEl.scrollTop = scrollTop;
         incremental.restoreItemFocus(focusId);
     }
 
     // 聊天段（mode=chat）：与「会话」段同源刷新，独立容器与独立折叠状态；容器缺失（浮窗/测试）时跳过。
-    function renderChatSection() {
+    function renderChatSection(listWidth = sessionListEl?.clientWidth || 0) {
         if (!chatSectionHost) return;
         if (sessionsPending()) { chatSectionHost.innerHTML = ''; return; }
         const current = currentSession();
@@ -1510,7 +1542,10 @@ export function createAISessionList(ctx: AISessionListDeps) {
             (Number(!!b.pinned) - Number(!!a.pinned)) || (sessionActivityTs(b) - sessionActivityTs(a)));
         const archivedChats = chats.filter((s: any) => !!s.archivedAt)
             .sort((a: any, b: any) => sessionActivityTs(b) - sessionActivityTs(a));
-        if (incremental.refreshChats(chatSectionHost, active, archivedChats, chatSectionFolded, chatArchivedOpen)) return;
+        const width = chatSectionHost.clientWidth || listWidth;
+        if (incremental.refreshChats(chatSectionHost, active, archivedChats, {
+            folded: chatSectionFolded, expanded: chatArchivedOpen, width,
+        })) return;
         const scrollTop = chatSectionHost.scrollTop;
         chatSectionHost.innerHTML = '';
         const region = document.createElement('section');
@@ -1549,7 +1584,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 body.appendChild(renderEmptyState({icon: 'tray', title: '还没有聊天',
                     action: {label: '新建聊天', onClick: () => { ensureOpen(); newChatSession(); }}}));
             }
-            for (const session of active) renderChatItem(body, session, false, current);
+            for (const session of active) renderChatItem(body, session, false, current, width);
             if (archivedChats.length) {
                 const archToggle = Button({label: '已归档 ' + archivedChats.length,
                     icon: chatArchivedOpen ? 'chevron-down' : 'chevron-right', iconSize: 12, appearance: 'plain',
@@ -1560,14 +1595,14 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 archToggle.dataset.aiListFocus = 'section:chats-archive';
                 archToggle.setAttribute('aria-expanded', String(chatArchivedOpen));
                 body.appendChild(archToggle);
-                if (chatArchivedOpen) for (const session of archivedChats) renderChatItem(body, session, true, current);
+                if (chatArchivedOpen) for (const session of archivedChats) renderChatItem(body, session, true, current, width);
             }
         }
         chatSectionHost.scrollTop = scrollTop;
     }
 
     // 聊天条目：复用会话条目的样式类与事件委托协议（点击 / 右键 / 停止由容器级委托按 dataset.aiSessionId 处理）。
-    function renderChatItem(host: HTMLElement, session: any, archived: boolean, current: any) {
+    function renderChatItem(host: HTMLElement, session: any, archived: boolean, current: any, width: number) {
         const item = document.createElement('div');
         item.className = 'ai-session-item' + (current && current.id === session.id ? ' active' : '') + (archived ? ' archived' : '');
         item.style.setProperty('--ai-session-indent', SESSION_INDENT_SECTION + 'px');
@@ -1590,7 +1625,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
         const meta = document.createElement('div');
         meta.className = 'ai-session-meta';
         meta.textContent = sessionMetaText(messageCountOf(session), archived, aiFormatSessionTime(sessionActivityTs(session) || 0));
-        const chatTagPlan = tagBadgePlan(session.tags, chatSectionHost?.clientWidth || sessionListEl.clientWidth || 0, {
+        const chatTagPlan = tagBadgePlan(session.tags, width, {
             pinned: !!(session.pinned && !archived),
         });
         const chatTagBadges = tagsView.buildItemBadges(chatTagPlan.layout, normalizeSessionTags(session.tags), false);
@@ -1781,17 +1816,21 @@ export function createAISessionList(ctx: AISessionListDeps) {
         host.appendChild(create);
     }
     // 事件委托只挂一次（节点会被重建/复用，逐节点监听会捕获废弃的会话实例）。
-    // 侧栏宽度拖拽改变行内容宽：宽度实际变化时重算 D1 自适应 badge（宽度未变不重绘，防循环）
-    if (typeof ResizeObserver === 'function' && sessionListEl) {
-        let lastObservedWidth = sessionListEl.clientWidth || 0;
-        const tagWidthObserver = new ResizeObserver(() => {
-            const w = sessionListEl.clientWidth || 0;
-            if (Math.abs(w - lastObservedWidth) < 2) return;
-            lastObservedWidth = w;
-            renderSessionList();
+    // 切到聊天时会话容器隐藏，拖拽不再改变它的宽度。两个容器各自只在可见宽度变化时重算标签。
+    function observeTagWidth(host: HTMLElement | null, refresh: () => void) {
+        if (!host || typeof ResizeObserver !== 'function') return;
+        let lastWidth = host.clientWidth;
+        const observer = new ResizeObserver(() => {
+            const width = host.clientWidth;
+            if (Math.abs(width - lastWidth) < 2) return;
+            lastWidth = width;
+            // 延后到下一帧，避免在尺寸通知里同步改写被观察容器的高度。
+            if (width) requestAnimationFrame(refresh);
         });
-        tagWidthObserver.observe(sessionListEl);
+        observer.observe(host);
     }
+    observeTagWidth(sessionListEl, renderSessionList);
+    observeTagWidth(chatSectionHost, () => renderChatSection());
     bindListEvents(sessionListEl);
     // 聊天段容器缺失（浮窗 / 测试夹具）时跳过：否则无参数回落会把同一会话列表绑两次（一次点击切两次）。
     if (chatSectionHost) bindListEvents(chatSectionHost);

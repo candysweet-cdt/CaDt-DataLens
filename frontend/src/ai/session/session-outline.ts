@@ -4,6 +4,7 @@
 import {MEMORY_ARCHIVE_BASE, SIDECAR_ARCHIVE_BASE, lookupTranscriptIndex, transcriptIndex} from './ai-history-locator.ts';
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 import {splitQuotePrefix} from '../chat/ai-quote.ts';
+import {protectTranscriptWindow, transcriptRangeAt, type TranscriptRange} from '../chat/ai-transcript-window.ts';
 
 const MAX_TEXT = 160;
 const MAX_ITEMS = 400;
@@ -164,8 +165,8 @@ type SessionOutlineCtx = {
     sidecarStateOf?: (sessionId: string) =>
         { messages?: ReadonlyArray<SessionOutlineMsg | null | undefined>; } | null | undefined;
     onPanelStateChange?: () => void;
-    renderWindowState: (session: { id: string; }) => { start: number; len: number; };
-    renderWindows: { set: (id: string, state: { start: number; len: number; }) => unknown; };
+    renderWindowState: (session: { id: string; }) => TranscriptRange;
+    renderWindows: { set: (id: string, state: TranscriptRange) => unknown; };
     renderMessages: (full?: boolean) => void;
     onActiveChange?: (index: number) => void;
 };
@@ -197,7 +198,10 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
     let archiveNodes: {outline: ArchiveOutline; anchor?: HTMLElement; byIndex: Map<number, HTMLElement>} | null = null;
     let jumpTarget: HTMLElement | null = null;
     let jumpUntil = 0;
-    function releaseJump() { jumpTarget = null; }
+    function releaseJump() {
+        jumpTarget = null;
+        if (el.messages?.dataset) delete el.messages.dataset.aiRailJump;
+    }
     const interrupts = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
     for (const event of interrupts) el.messages?.addEventListener?.(event, releaseJump, {passive: true});
     let disposed = false;
@@ -358,9 +362,11 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
         if (!session || !Number.isFinite(idx) || idx < 0) return false;
         const liveCount = session.messages.length;
         const state = renderWindowState(session);
-        if (idx < liveCount && idx < state.start) {
-            state.start = Math.max(0, idx - 8);
-            state.len = session.messages.length;
+        if (idx < liveCount && (idx < state.start || idx >= (state.end ?? liveCount))) {
+            const range = transcriptRangeAt(session, idx, protectTranscriptWindow(el.messages) ? state : undefined);
+            delete state.end;
+            delete state.trimFrom;
+            Object.assign(state, range);
             renderWindows.set(session.id, state);
             renderMessages(true);
         }
@@ -369,6 +375,8 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
         const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
         jumpTarget = node;
         jumpUntil = reduce ? 0 : performance.now() + 1400;
+        // 平滑定位的连续减小也会命中滚动监听的手势兜底。用户接管前不能再自动翻页。
+        if (el.messages?.dataset) el.messages.dataset.aiRailJump = '1';
         if (node.scrollIntoView) node.scrollIntoView({block: 'center', behavior: reduce ? 'instant' : 'smooth'});
         node.classList.remove('ai-msg-flash');
         void node.offsetWidth;

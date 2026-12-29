@@ -7,8 +7,10 @@
 // 且都只在真机偶发。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {setCompactRun} from '../../../src/ai/session/ai-compact-run.ts';
 
 import {createAITranscriptView} from '../../../src/ai/chat/ai-transcript-view.ts';
+import {setScrollHeld} from '../../../src/ai/chat/ai-scroll-runtime.ts';
 
 function makeEl() {
     const el: any = {
@@ -20,7 +22,7 @@ function makeEl() {
         scrollHeight: 500,
         childNodes: [],
         classList: {remove() {}, add() {}},
-        append() {},
+        append(...nodes: any[]) { for (const node of nodes) el.appendChild(node); },
         appendChild(node: any) {
             if (node && node.__isFragment) {
                 for (const kid of node.childNodes.slice()) el.appendChild(kid);
@@ -100,15 +102,18 @@ function makeEnv(options: any = {}) {
         renderLoadFailureCard: () => makeEl(),
         emptyState: (kind) => { calls.push('empty:' + kind); return makeEl(); },
         profileOf: () => ({profile: true}),
-        renderWindowState: () => ({start: options.start || 0}),
+        renderWindowState: (_session, follow) => {
+            options.onWindow?.(follow);
+            return options.bounds ?? {start: options.start || 0};
+        },
         renderArchivedSummaryCard: () => {
             calls.push('archivedCard');
             for (let i = 0; i < (options.archiveSize || 0); i++) panelHost.appendChild(makeEl());
         },
-        renderLoadEarlier: () => calls.push('loadEarlier'),
-        groupTurns: (_session,start) => { options.observe?.(start); return options.groups || [{turn: 1}]; },
+        renderLoadEarlier: (_count, newer) => calls.push(newer ? 'loadNewer' : 'loadEarlier'),
+        groupTurns: (_session,start,end) => { options.observe?.(start,end); return options.groups || [{turn: 1}]; },
         renderTurn: (_group, _session, _last, _host, renderOptions) => {
-            options.onTurn?.(renderOptions);
+            options.onTurn?.(renderOptions, _last);
             calls.push('renderTurn');
             if (options.renderTurnThrows) throw new Error('render boom');
         },
@@ -161,16 +166,46 @@ function makeEnv(options: any = {}) {
     return {calls, view: createAITranscriptView(deps), panelHost, session, options, forgetsOf: () => forgets};
 }
 
-test('聊天顶部入口跟随工作工具开关，增量刷新及切回工作会话都同步', () => {
+test('历史窗口传递右边界且不标记运行中的最后一轮，返回底部后恢复真实尾页', () => {
+    const ranges: number[][] = [], last: boolean[] = [];
+    const {view, options, calls} = makeEnv({
+        session:{messages:Array.from({length:200}, () => ({role:'user'}))},
+        observe:(start:number,end:number) => ranges.push([start,end]),
+        onTurn:(_opts:unknown,tail:boolean) => last.push(tail),
+    });
+    view.renderMessages();
+    options.bounds = {start:15,end:31};
+    view.renderMessages(true);
+    assert.deepEqual(ranges.at(-1), [15,31]);
+    assert.equal(last.at(-1),false);
+    assert.ok(calls.includes('loadNewer'));
+    view.renderMessages(false);
+    assert.deepEqual(ranges.at(-1),[184,undefined]);
+    assert.equal(last.at(-1),true);
+});
+
+test('增量翻页刷新大纲位置，保留输入菜单及上下文统计', () => {
+    const {view, calls} = makeEnv({incremental:true});
+    view.renderMessages();
+    calls.length = 0;
+    view.renderPage();
+    assert.ok(calls.includes('incrementalApply'));
+    assert.ok(calls.includes('scheduleOutlineSync'));
+    for (const name of ['updateContextCount','resetSlash','renderTodos','refreshSessionRail']) {
+        assert.ok(!calls.includes(name), name);
+    }
+});
+
+test('聊天样式与工作工具开关独立，切回工作会话恢复', () => {
     const {view, panelHost, session} = makeEnv({incremental:true});
     const classes = new Set<string>();
     panelHost.classList = {add: (name:string) => classes.add(name), remove: (name:string) => classes.delete(name)};
-    for (const [mode, workTools, hidden] of [
-        ['chat', false, true], ['chat', true, false], ['chat', false, true], ['work', false, false],
+    for (const [mode, workTools] of [
+        ['chat', false], ['chat', true], ['work', false],
     ] as const) {
         Object.assign(session, {mode, workTools});
         view.renderMessages();
-        assert.equal(classes.has('ai-chat-tools-off'), hidden);
+        assert.equal(classes.has('ai-chat-mode'), mode === 'chat');
     }
 });
 
@@ -299,6 +334,23 @@ test('空会话与无 profile 走空状态，不画轮次', () => {
     assert.ok(!empty.calls.includes('renderTurn'));
 });
 
+test('独立压缩起止更新增量正文，已有回复流时只显示一条进度', () => {
+    for (const live of [null, {startedAt: 123}]) {
+        const env = makeEnv({incremental: true, live});
+        const bars = () => env.panelHost.childNodes.filter((n: any) => n.className === 'ai-streaming-bar');
+        env.view.renderMessages();
+        setCompactRun({id: 'job', sessionId: 's1', startedAt: 456, buffer: '摘要'});
+        try {
+            env.view.renderMessages(true);
+            assert.equal(bars().length, 1);
+            assert.equal(bars()[0].dataset.processStart, live ? '123' : '456');
+            assert.equal(bars()[0].childNodes[1].textContent, '正在压缩上下文 · 已生成 2 字符');
+        } finally { setCompactRun(null); }
+        env.view.renderMessages(true);
+        assert.equal(bars().length, live ? 1 : 0);
+    }
+});
+
 test('有流时画状态条并恢复限流/排队提示；无流时挂中断横幅', () => {
     const live = makeEnv({live: {startedAt: Date.now(), roundId: 'r2', retryNote: {text: '等待', roundId: 'r2'}, queueNote: {text: '排队', roundId: 'r1'}}});
     live.view.renderMessages();
@@ -383,6 +435,38 @@ test('live updates keep 10,000 archive nodes without even enumerating them', () 
     panelHost.childNodes = nodes; options.archiveSig = 'replaced';
     view.renderMessages(true);
     assert.equal(calls.filter(name => name === 'archivedCard').length, 2, '新归档版本时独立刷新');
+});
+
+test('只有跟随时允许收起旧轮，上翻、编辑、选择文字和拼接截图暂停回收', () => {
+    const flags: boolean[] = [];
+    const {view, panelHost, options} = makeEnv({incremental:true, onWindow:(follow:boolean) => flags.push(follow)});
+    view.renderMessages(true);
+    panelHost.scrollTop = 100;
+    view.renderMessages(true);
+    assert.equal(panelHost.scrollTop, 100);
+    options.stickBottom = true;
+    options.inlineEdit = {index:0};
+    view.renderMessages(true);
+    options.inlineEdit = null;
+    panelHost.ownerDocument = {getSelection:()=>({isCollapsed:false,containsNode:(n:any)=>n===panelHost})};
+    view.renderMessages(true);
+    panelHost.ownerDocument = null;
+    setScrollHeld(true);
+    try { view.renderMessages(true); } finally { setScrollHeld(false); }
+    view.renderMessages(true);
+    assert.deepEqual(flags, [true,false,false,false,false,true]);
+});
+
+test('支线按自身宿主判定贴底，不继承主面板状态，原位重绘和展开历史不回收', () => {
+    const flags: boolean[] = [];
+    const {view} = makeEnv({incremental:true, onWindow:(follow:boolean) => flags.push(follow)});
+    const host = makeEl();
+    host.clientHeight = 200;
+    view.renderSideChatInto(host, 's1', false);
+    host.scrollTop = 300;
+    view.renderSideChatInto(host, 's1', false);
+    view.renderSideChatInto(host, 's1', true);
+    assert.deepEqual(flags, [false,true,false]);
 });
 
 test('长历史侧聊只为可见窗口分组，展开后也按普通会话分页',()=>{

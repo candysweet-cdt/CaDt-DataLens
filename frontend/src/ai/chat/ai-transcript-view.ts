@@ -14,13 +14,17 @@
 //      新会话 DOM 上（跳会话 bug 的第二个症状）；
 //   ③ 面板外壳单例只在 `forPanel` 时刷新；外部宿主自己管滚动与状态条。
 import {observeCodeHighlights} from '../../core/render/markdown.ts';
+import {compactRunOf, compactProgressText} from '../session/ai-compact-run.ts';
 import {aiFormatLiveDuration} from '../core/ai-constants.ts';
 import {isChatSession} from '../session/ai-session-scope.ts';
 import {phrasesForPhase, mascotPhraseIndex, randomMascotSalt} from '../core/ai-mascot-phrases.ts';
 import {restoreThinkScrolls, snapshotThinkScrolls} from './ai-think-scroll.ts';
+import {transcriptPageEdge, protectTranscriptWindow} from './ai-transcript-window.ts';
+import {scrollHeld, smoothScrollActive} from './ai-scroll-runtime.ts';
 
 type SessionLike = any;
 type HostLike = any;
+type WindowBounds = {start: number; end?: number; floor?: number};
 
 /** 增量执行器的最小接口（实现见 ai-transcript-incremental.ts）。 */
 export type TranscriptIncrementalPort = {
@@ -30,13 +34,13 @@ export type TranscriptIncrementalPort = {
         host: HostLike,
         session: SessionLike,
         groups: unknown[],
-        ctx: {start: number},
+        ctx: WindowBounds,
     ) => boolean;
     register: (
         host: HostLike,
         session: SessionLike,
         groups: unknown[],
-        ctx: {start: number},
+        ctx: WindowBounds,
         nodesByIndex: unknown[][],
     ) => void;
     forget: (host: HostLike | null | undefined) => void;
@@ -77,10 +81,10 @@ export type AITranscriptViewDeps = {
     renderLoadFailureCard: (session: SessionLike) => HostLike;
     emptyState: (kind: string) => HostLike;
     profileOf: (session: SessionLike) => unknown;
-    renderWindowState: (session: SessionLike) => {start: number};
+    renderWindowState: (session: SessionLike, follow?: boolean) => WindowBounds;
     renderArchivedSummaryCard: (session: SessionLike) => void;
-    renderLoadEarlier: (start: number) => void;
-    groupTurns: (session: SessionLike, start: number) => unknown[];
+    renderLoadEarlier: (start: number, newer?: boolean) => void;
+    groupTurns: (session: SessionLike, start: number, end?: number) => unknown[];
     renderTurn: (group: unknown, session: SessionLike, isLast: boolean, parent?: HostLike, options?: unknown) => void;
     /** 轮次增量执行器（宿主注入；无法增量时一律回落全量）。 */
     transcriptIncremental: TranscriptIncrementalPort;
@@ -110,6 +114,7 @@ export type AITranscriptView = {
     msgHost: () => HostLike;
     renderSessionOf: () => SessionLike | null;
     renderMessages: (keepScroll?: boolean, forceFull?: boolean) => void;
+    renderPage: () => void;
     renderSideChatInto: (root: HostLike, sessionId: string, keepScroll?: boolean, forceFull?: boolean) => boolean;
     /** 面板「上次画的是谁」的游标（配置读盘后用它判断要不要把视图切到真正的当前会话）。 */
     lastRenderedId: () => string;
@@ -153,7 +158,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
     }
 
 // ===== 消息列表渲染入口 =====
-    function renderMessages(keepScroll?: boolean, forceFull?: boolean): void {
+    function renderMessages(keepScroll?: boolean, forceFull?: boolean, paging = false): void {
         // 首次读盘未完成：此时 sessions 只是占位（老快照 / 一个空会话），任何来源的重绘
         // 都只会画出一个错误会话再被替换。统一压成加载态，读盘结束后 refreshSessionUI 画真内容。
         if (deps.sessionsPending()) {
@@ -164,12 +169,16 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
             deps.renderSessionsLoading();
             return;
         }
-        renderMessagesInner(keepScroll, forceFull);
+        renderMessagesInner(keepScroll, forceFull, paging);
         // 全量重绘已完成（或提前进入空态）：恢复原地编辑态。增量路径不会设置它。
         if (pendingInlineRestore) {
             const snap = pendingInlineRestore;
             pendingInlineRestore = null;
             deps.restoreInlineEdit(snap);
+        }
+        if (paging) {
+            deps.scheduleOutlineSync();
+            return;
         }
         // 消息流变了：结构面板的会话大纲要跟着更新（新增轮次 / 切换会话 / 压缩 / 编辑重发）
         deps.notifyStructure();
@@ -203,14 +212,36 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
     }
 
 // ===== 逐条渲染与增量复用 =====
-    function visibleWindow(host:HostLike, session:SessionLike, panel:boolean) {
-        const state = deps.renderWindowState(session);
+    function canAdvanceWindow(host: HostLike, panel: boolean, keepScroll: boolean, changed: boolean): boolean {
+        if (scrollHeld() || smoothScrollActive(performance.now())) return false;
+        if (panel) {
+            if (deps.inlineEditOf() || (!changed && keepScroll && !deps.stickBottomOn())) return false;
+        } else {
+            // 支线由标签页自行恢复位置，与 bridge-sidechat-view 的贴底判定一致。
+            if (keepScroll || !host.clientHeight || host.scrollHeight - host.scrollTop - host.clientHeight >= 60 ||
+                host.querySelector('.ai-edit')) return false;
+        }
+        const selection = host.ownerDocument?.getSelection();
+        return !selection || selection.isCollapsed || !selection.containsNode(host, true);
+    }
+
+    function visibleWindow(host: HostLike, session: SessionLike, panel: boolean, follow: boolean, tail: boolean): WindowBounds {
+        let state = deps.renderWindowState(session, follow);
+        if (state.end != null && !panel) {
+            // 支线标签页独立贴底，不能被主面板正在浏览的历史页截断。
+            state = {start: transcriptPageEdge(session, session.messages.length, -1)};
+        } else if (state.end != null && tail) {
+            if (follow || (!deps.inlineEditOf() && !protectTranscriptWindow(host))) {
+                state.start = transcriptPageEdge(session, session.messages.length, -1);
+            }
+            delete state.end;
+        }
         if (panel || host.closest?.('.sidechat-source-open')) return state;
         let first = 0;
         while (session.messages[first]?.sideInherited || session.messages[first]?.kind === 'sidechat-context') first++;
         return first ? {...state,start:Math.max(first,state.start),floor:first} : state;
     }
-    function renderMessagesInner(keepScroll?: boolean, forceFull?: boolean): void {
+    function renderMessagesInner(keepScroll?: boolean, forceFull?: boolean, paging = false): void {
         const host = msgHost();
         if (!host) return;
         const forPanel = !renderTarget;
@@ -218,11 +249,8 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         const session = renderSessionOf();
         // 样式跟随实际渲染的会话，不依赖侧栏当前显示的列表。
         if (forPanel) {
-            const chat = isChatSession(session);
-            if (chat) host.classList.add('ai-chat-mode');
+            if (isChatSession(session)) host.classList.add('ai-chat-mode');
             else host.classList.remove('ai-chat-mode');
-            if (chat && !session?.workTools) host.classList.add('ai-chat-tools-off');
-            else host.classList.remove('ai-chat-tools-off');
         }
         // 会话是否真的换了（相对上次画进面板的）。keepScroll 只对「同一会话的重绘」有意义：程序化改指路径（工作区对齐 /
         // 磁盘重读兜底 / 后台会话事件的兜底重绘）传 keepScroll=true 时若会话已变，旧会话的 scrollTop 会被原样写到新会话的 DOM 上
@@ -255,22 +283,31 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         // 不用「宿主里有没有 .ai-edit」去猜：编辑中的正常 DOM 也在那里，按 DOM 猜必然要
         // 在「编辑中」和「已收口」之间二分，而真正可靠的信息只有编辑态生命周期本身。
         if (forceFull) deps.transcriptIncremental.forget(host);
-        // 轮次增量（B2–B5）：同一会话、窗口起点不变时复用已有轮次 DOM；外壳单独增删。
+        // 在清 DOM 前判定跟随，避免全量回退时把原有选区、编辑态或上翻位置误判为贴底。
+        const state = session && !session._stub && session.messages?.length &&
+            !(session._loadError && (session._tidyFailed || session._liveDominant))
+            ? visibleWindow(host, session, forPanel, canAdvanceWindow(host, forPanel, !!keepScroll, sessionChanged),
+                sessionChanged || !keepScroll || deps.stickBottomOn())
+            : null;
+        const groups = state ? deps.groupTurns(session, state.start, state.end) : [];
+        const bounds = state?.end == null ? {start: state?.start ?? 0} : {start: state.start, end: state.end};
+        // 轮次增量（B2–B5）：窗口前移时整轮退场，重叠区间仍可复用；外壳单独增删。
         // 失败 / 不适用时执行器自己清登记，这里继续走下面的全量路径。
-        if (!sessionChanged && !deps.sessionsPending() && session && !session._stub &&
-            !(session._loadError && (session._tidyFailed || session._liveDominant)) &&
-            Array.isArray(session.messages) && session.messages.length > 0) {
-            const windowState = visibleWindow(host, session, forPanel);
-            const groups = deps.groupTurns(session, windowState.start);
-            if (deps.transcriptIncremental.tryApply(host, session, groups, {start: windowState.start})) {
-                const shellSig = deps.transcriptIncremental.shellSignature(session, windowState.start);
+        if (!sessionChanged && !deps.sessionsPending() && state) {
+            if (deps.transcriptIncremental.tryApply(host, session, groups, bounds)) {
+                const shellSig = shellSignature(session, state.start, state.end);
                 syncArchive(host, session, shellLedgers.get(host)?.earlier || deps.transcriptIncremental.firstNode(host));
                 const ledger = shellLedgers.get(host);
-                if (!ledger || ledger.sig !== shellSig) {
-                    rebuildShell(host, session, windowState.start, shellSig, forPanel);
+                // 前插会原地改写或移除按钮。贴底回收可能恰好回到前插前的起点，签名相同也要校正。
+                const earlier = ledger?.earlier;
+                const staleEarlier = earlier && (earlier.parentNode !== host || earlier.dataset.earlierStart !== String(state.start));
+                if (!ledger || ledger.sig !== shellSig || staleEarlier) {
+                    rebuildShell(host, session, state, shellSig, forPanel);
                 }
                 // 浮层锚点仍连接就保留；被替换或删除的锚点必须收掉（B4）
                 if (forPanel && !deps.turnUsageAnchorConnected()) deps.closeTurnUsagePop();
+                // 翻页只改变可见范围，调用方负责锚点补偿。不要重算上下文或关闭正在使用的输入菜单。
+                if (paging) return;
                 // 结构写入跳过了，但面板外壳仍按现有契约刷新（D8）
                 if (forPanel) {
                     deps.renderTodos();
@@ -342,26 +379,26 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
             finishPanelRender(forPanel);
             return;
         }
-        if (!session.messages.length) {
+        if (!state) {
             host.appendChild(deps.emptyState('empty'));
             finishPanelRender(forPanel);
             return;
         }
-        const state = visibleWindow(host, session, forPanel);
-        const shellSig = deps.transcriptIncremental.shellSignature(session, state.start);
+        const shellSig = shellSignature(session, state.start, state.end);
         const shellNodes: HostLike[] = [];
         let earlier: HostLike | null = null;
         syncArchive(host, session, null);
-        if (state.start > ('floor' in state ? Number(state.floor) : 0)) {
+        if (state.start > (state.floor ?? 0)) {
             const newEarlier = captureAppended(host, () => deps.renderLoadEarlier(state.start));
             earlier = newEarlier[0] || null; shellNodes.push(...newEarlier);
         }
-        const groups = deps.groupTurns(session, state.start);
-        const nodesByIndex = renderTurnsTracked(host, session, groups);
-        deps.transcriptIncremental.register(host, session, groups, {start: state.start}, nodesByIndex);
+        const nodesByIndex = renderTurnsTracked(host, session, groups, state.end == null);
+        deps.transcriptIncremental.register(host, session, groups, bounds, nodesByIndex);
+        if (state.end != null) shellNodes.push(...captureAppended(host, () =>
+            deps.renderLoadEarlier(session.messages.length - state.end!, true)));
         // 新卡片已建好：把历史思考卡的视口位置写回，别让正在读的那段被弹回顶部。
         restoreThinkScrolls(host, thinkScrollSnap);
-        const live = deps.streamOf(session.id);
+        const live = deps.streamOf(session.id) || compactRunOf(session.id);
         // 回合中断横幅（进程强杀残留的 turnInFlight）：只在无流时挂——流式中的会话
         // 是活回合，挂中断条反而自相矛盾
         if (!live) {
@@ -400,6 +437,12 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
 
 // ===== 流式状态条 =====
     /** 流式状态条：看板娘 + 随机开场文案 + 实时计时 + 限流 / 排队提示。 */
+    function shellSignature(session: SessionLike, start: number, end?: number): string {
+        const sig = deps.transcriptIncremental.shellSignature(session, start) +
+            (end == null ? '' : '|later:' + end + ':' + session.messages.length);
+        return compactRunOf(session.id) ? sig + '|compact' : sig;
+    }
+
     function renderStreamingBar(host: HostLike, session: SessionLike, live: any, forPanel: boolean): HostLike[] {
         // 流式状态条钉在消息区最底部（任务清单卡片上方）：看板娘 + 随机开场文案 + 实时计时
         const bar = document.createElement('div');
@@ -417,7 +460,8 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         mascot.draggable = false;
         const label = document.createElement('span');
         label.className = 'ai-streaming-label';
-        label.textContent = deps.personaText(waitPhrases[mascotPhraseIndex(0, phraseSalt, waitPhrases.length)]);
+        const compact = compactRunOf(session.id);
+        label.textContent = compact ? compactProgressText(compact) : deps.personaText(waitPhrases[mascotPhraseIndex(0, phraseSalt, waitPhrases.length)]);
         const dots = document.createElement('span');
         dots.className = 'ai-process-dots';
         dots.innerHTML = '<i></i><i></i><i></i>';
@@ -450,7 +494,8 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
      * 外壳增量（B5）：只增删 / 重画轮次之外的卡片与状态条，不动已登记的轮次。
      * 渲染器只会往宿主尾部追加，所以归档卡与加载更早入口要再搬到首轮之前。
      */
-    function rebuildShell(host: HostLike, session: SessionLike, start: number, sig: string, forPanel: boolean): void {
+    function rebuildShell(host: HostLike, session: SessionLike, {start, end, floor = 0}: WindowBounds,
+            sig: string, forPanel: boolean): void {
         const previous = shellLedgers.get(host);
         if (previous) {
             for (const node of previous.nodes) {
@@ -459,7 +504,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         }
         const shellNodes: HostLike[] = [];
         let earlier: HostLike | null = null;
-        if (start > Number((visibleWindow(host,session,forPanel) as any).floor || 0)) {
+        if (start > floor) {
             const newEarlier = captureAppended(host, () => deps.renderLoadEarlier(start));
             earlier = newEarlier[0] || null; shellNodes.push(...newEarlier);
         }
@@ -468,7 +513,8 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         for (const node of shellNodes.slice()) {
             if (firstTurn && firstTurn.parentNode === host) host.insertBefore(node, firstTurn);
         }
-        const live = deps.streamOf(session.id);
+        if (end != null) shellNodes.push(...captureAppended(host, () => deps.renderLoadEarlier(session.messages.length - end, true)));
+        const live = deps.streamOf(session.id) || compactRunOf(session.id);
         if (!live) {
             shellNodes.push(...captureAppended(host, () => deps.appendInterruptedTurnNotice(host, session)));
         }
@@ -501,7 +547,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
      * 全量路径的逐轮绘制：每轮先画进 fragment 再整体挂载，
      * 以便把每轮占用的顶层节点登记给增量执行器。foldScope 指向真实宿主（M1）。
      */
-    function renderTurnsTracked(host: HostLike, session: SessionLike, groups: unknown[]): unknown[][] {
+    function renderTurnsTracked(host: HostLike, session: SessionLike, groups: unknown[], atTail: boolean): unknown[][] {
         const nodesByIndex: unknown[][] = [];
         // 短会话、支线及当前轮照常即时着色。旧轮的成千上万高亮节点只在接近视口时生成。
         if (!renderTarget && groups.length >= 24 && typeof IntersectionObserver === 'function') {
@@ -510,7 +556,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         const observer = renderTarget ? null : highlights;
         groups.forEach((group: any, groupIndex: number) => {
             const fragment = document.createDocumentFragment();
-            const last = groupIndex === groups.length - 1;
+            const last = atTail && groupIndex === groups.length - 1;
             const options = {foldScope: host, scrollHost: host, ...(observer && !last ? {deferCodeHighlight: true} : {})};
             deps.renderTurn(group, session, last, fragment, options);
             if (observer && !last) fragment.querySelectorAll('pre > code[data-ai-highlight]').forEach(el => observer.observe(el));
@@ -525,6 +571,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         msgHost,
         renderSessionOf,
         renderMessages,
+        renderPage: () => renderMessages(true, false, true),
         renderSideChatInto,
         lastRenderedId: () => lastRenderedId,
         resetRendered: () => { clearHighlights(); lastRenderedId = ''; },

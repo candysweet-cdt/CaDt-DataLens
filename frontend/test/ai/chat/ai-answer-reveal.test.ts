@@ -3,6 +3,31 @@
 import test from 'node:test';
 import {inBrowser} from '../../_helpers/ui-browser.ts';
 
+test('流式正文只复用完全一致的普通块，改写与增强节点重建', t => {
+    inBrowser(t, ['src/ai/chat/ai-answer-reveal.ts'], async ({replaceAnswerTail}, check) => {
+        const md = document.createElement('div');
+        const prefix = '<h2 id="heading">标题</h2>\n<ul>\n<li>一</li>\n</ul>\n';
+        md.innerHTML = prefix + '<p>正在</p>';
+        const list = md.children[1];
+        replaceAnswerTail(md, prefix + '<p>正在输出</p>\n');
+        check(md.children[1] === list && md.innerHTML === prefix + '<p>正在输出</p>\n', '普通块及换行');
+        replaceAnswerTail(md, '<p>改写 <strong>前文</strong></p>');
+        check(md.innerHTML === '<p>改写 <strong>前文</strong></p>', '回改');
+        md.innerHTML = '<p><span>动画</span></p>';
+        const animated = md.firstChild;
+        replaceAnswerTail(md, md.innerHTML + '<p>后文</p>');
+        check(md.firstChild !== animated && md.textContent === '动画后文', '动画节点不嵌套');
+        const code = '<pre><code class="hljs">abc</code></pre>';
+        md.innerHTML = '<div class="ai-code-card"><button>复制</button><div class="ai-code-body">' +
+            code + '</div></div>\n<p>旧</p>';
+        const copy = md.querySelector('button');
+        replaceAnswerTail(md, code + '\n<p>新</p>');
+        check(md.querySelector('button') === copy && md.lastElementChild?.textContent === '新', '保留代码工具栏');
+        replaceAnswerTail(md, code.replace('abc', 'abcd'));
+        check(!md.querySelector('button') && md.textContent === 'abcd', '代码改变时重建');
+    });
+});
+
 test('正文增量原位渐显，跨帧续播，历史、停止和减弱动效不播放', t => {
     inBrowser(t, ['src/ai/chat/ai-answer-reveal.ts'], async ({revealAnswerTail}, check) => {
         let now = 100;

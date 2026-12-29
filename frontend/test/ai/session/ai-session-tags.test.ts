@@ -709,7 +709,7 @@ test('D2 挂载顺序：标签区位于工作区分组之下、最近之上（�
     const src = readFileSync(new URL('../../../src/ai/session/ai-session-list.ts', import.meta.url), 'utf8');
     const ws = src.indexOf('renderWorkspaceGroups(restActive');
     const tag = src.indexOf('tagsView.renderTagSection({');
-    const recent = src.indexOf("renderSection(sessionListEl, 'recent', '最近')");
+    const recent = src.indexOf("renderSection(pool.stage, 'recent', '最近')");
     assert.ok(ws > 0 && tag > ws && recent > tag, '侧栏分区顺序必须为 工作区 → 标签 → 最近');
 });
 

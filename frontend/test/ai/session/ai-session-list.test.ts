@@ -11,9 +11,10 @@ import {createSessionListIncremental} from '../../../src/ai/session/ai-session-l
 
 const baseEnv = {pendingNoticeCount: () => 0, diskStorage: true};
 test('聊天不占工作最近分页，置顶、归档、重新读盘也不混入', () => {
-    const work = {id:'work', _stub:true, _endTs:100};
+    const work = {id:'work', _stub:true, _endTs:100, tags:['设计', '前端']};
     const chat = {...work, id:'chat', mode:'chat', _endTs:200};
     const list = createSessionListIncremental({
+        listEl: () => { throw new Error('结构计算不应逐行读取 DOM'); },
         sessions: () => [chat, work], currentSession: () => chat, scheduleTasks: () => [],
         canOpenOrchestration: () => false, aiWorkspaceKey: () => '', sessionWorkspacePath: () => '',
         pending: () => false, filterText: () => '', archivedOpen: () => true, sectionFolded: () => false,
@@ -23,10 +24,11 @@ test('聊天不占工作最近分页，置顶、归档、重新读盘也不混�
     } as any);
     for (const flags of [{}, {pinned:true}, {archivedAt:300}, {_stub:false, messages:[], archivedAt:0}]) {
         Object.assign(chat, flags);
-        const {nodes, ordered} = list.computeStructure();
+        const {nodes, ordered} = list.computeStructure(240);
         assert.deepEqual(ordered.map(s => s.id), ['work']);
         assert.deepEqual(nodes.flatMap(n => n.kind === 'recentItem' ? [n.id] : []), ['work']);
     }
+    assert.notEqual(list.computeStructure(240).key, list.computeStructure(600).key, '宽度跨过标签换行阈值后重新布局');
     const labels = buildSessionMenuItems(chat, baseEnv).map(item => item.label);
     assert.ok(labels.includes('新建聊天'));
     assert.ok(!labels.includes('新建侧聊'));
@@ -775,18 +777,22 @@ test('输入区会话上下文只同步作用域提示，不再挂载后台生�
 });
 
 test('单聊结构稳定复用原行，同步标题和选择，置顶及折叠触发结构更新', () => {
-    const chat = {id:'a',title:'新标题',pinned:false};
+    const chat = {id:'a',title:'新标题',pinned:false,tags:['设计','前端']};
     const inc = createSessionListIncremental({currentSession:()=>chat,messageCount:()=>2} as any);
     const title = {textContent:'旧标题',setAttribute:()=>{}};
     let active = false;
     const row = {dataset:{aiSessionId:'a'},classList:{contains:()=>active,toggle:(_,v)=>{active=v;}},
         querySelector: q => q === '.ai-session-title' ? title : q === '.ai-session-meta' ? {} : null};
-    const host = {childElementCount:1,querySelectorAll:()=>[row]} as any;
-    const refresh = (folded=false) => inc.refreshChats(host,[chat],[],folded,false);
+    const host = {childElementCount:1,querySelectorAll:()=>[row],
+        get clientWidth() { throw new Error('聊天结构计算不应逐行读取宽度'); }} as any;
+    const refresh = (folded=false, width=240) => inc.refreshChats(host,[chat],[],{folded,expanded:false,width});
     assert.equal(refresh(),false);
     assert.equal(refresh(),true);
     assert.equal(active,true);
     assert.equal(title.textContent,'新标题');
+    assert.equal(refresh(false,600),false, '标签从换行改为同行时重建');
+    assert.equal(refresh(false,610),true, '宽度变化但标签布局相同可复用');
+    assert.equal(refresh(),false);
     chat.pinned = true;
     assert.equal(refresh(),false);
     assert.equal(refresh(true),false);

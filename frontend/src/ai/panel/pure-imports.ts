@@ -1,6 +1,7 @@
 // pure-imports.ts：零宿主闭包依赖、但依赖 1–2 个已导出符号的纯函数。
 // 与 pure-misc.ts 的差别只是「需要 import」——判据仍是「不碰宿主状态」。
 
+import {transcriptPageEdge} from '../chat/ai-transcript-window.ts';
 import {isSessionListLoaded} from '../session/ai-session-list-state.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 import {turnStartMs} from '../panel/pure-metrics.ts';
@@ -64,11 +65,7 @@ export function generatedTitle(text: any) {
 }
 
 export function windowStartFrom(session: any, fromIndex: number, turns = 16) {
-    // 仅决定 DOM 起点，整轮前插，不截断模型请求使用的 messages。
-    for (let i = fromIndex - 1; i >= 0; i--) {
-        if (isTurnBoundaryMessage(session.messages[i]) && --turns === 0) return i;
-    }
-    return 0;
+    return transcriptPageEdge(session, fromIndex, -1, turns);
 }
 
 export function turnDurationMs(group: any, finalItem: any, live: any) {

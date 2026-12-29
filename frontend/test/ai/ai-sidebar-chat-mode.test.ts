@@ -48,14 +48,28 @@ test('分段切换与群聊分区：applyListMode 认 chats，renderGroupSection
 
 test('聊天分区：会话段排除聊天；聊天段独立渲染并复用会话条目委托', () => {
     assert.match(list, /if \(isChatSession\(session\)\) return false;/);
-    assert.match(list, /renderChatSection\(\);\s*\n\s*if \(!sessionListEl\) return;/);
-    assert.match(list, /function renderChatSection\(\)/);
+    assert.match(list, /renderChatSection\(listWidth\);\s*\n\s*if \(!sessionListEl\) return;/);
+    assert.match(list, /function renderChatSection\(listWidth = /);
     assert.match(list, /dataset\.aiSessionSection = 'chats'/);
     assert.match(list, /accessibleName: '新建聊天'/);
     assert.match(list, /function bindChatActions\(\)/);
     assert.match(list, /create\.addEventListener\('click', \(\) => \{ ensureOpen\(\); newChatSession\(\); \}\)/);
     assert.match(list, /if \(chatSectionHost\) bindListEvents\(chatSectionHost\)/);
     assert.match(list, /dataset\.aiListSection = 'chat'/);
+});
+
+test('列表重建期间逐行生成条目和计算标签布局都不再读取容器宽度', () => {
+    const work = list.slice(list.indexOf('const snapshot = incremental.computeStructure('), list.indexOf('function renderChatSection('));
+    const chat = list.slice(list.indexOf('function renderChatItem('), list.indexOf('function showSessionMenu('));
+    assert.match(work, /incremental\.computeStructure\(listWidth\)/);
+    assert.match(work, /tagBadgePlan\(session.tags, listWidth,/);
+    assert.match(chat, /tagBadgePlan\(session.tags, width,/);
+    assert.doesNotMatch(work + chat, /\.clientWidth\b/);
+});
+
+test('会话和聊天独立监听宽度，切换到聊天后拖动侧栏仍可重排标签', () => {
+    assert.match(list, /observeTagWidth\(sessionListEl, renderSessionList\)/);
+    assert.match(list, /observeTagWidth\(chatSectionHost, \(\) => renderChatSection\(\)\)/);
 });
 
 test('新建聊天入口：mode chat + 会话沙盒 + 与旧沙盒互不复用', () => {

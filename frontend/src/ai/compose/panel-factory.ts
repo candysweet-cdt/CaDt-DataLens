@@ -29,7 +29,7 @@ export type PanelTranscriptPort = {
     showAIMessageContextMenu: (...args: any[]) => void;
     scrollToBottom: (...args: any[]) => void;
     updateScrollButton: (...args: any[]) => void;
-    loadEarlierMessages: (...args: any[]) => void;
+    loadEarlierMessages: (newer?: boolean) => void;
     scheduleOutlineSync: (...args: any[]) => void;
     messagesBottomGap: () => number;
     scrollGesture: any;

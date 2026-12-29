@@ -1565,7 +1565,7 @@ export function createAIPanel(options: AIPanelOptions) {
             emptyState: (kind) => emptyState(kind),
             profileOf: (session: any) => profileOf(session),
             // B14：窗口状态 / 分页 / 轮次块已是工厂内部实现，不再经端口
-            groupTurns: (session: any, start) => groupTurns(session, start),
+            groupTurns,
             appendInterruptedTurnNotice: (host: any, session: any) => appendInterruptedTurnNotice(host, session),
             paintRetryNote: (bar: any, note: any) => paintRetryNote(bar, note),
             paintQueueNote: (bar: any, note: any) => paintQueueNote(bar, note),

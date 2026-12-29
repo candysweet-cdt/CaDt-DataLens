@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {createAITranscriptBindings} from '../../../src/ai/chat/ai-transcript-bindings.ts';
-import {setStickBottom} from '../../../src/ai/chat/ai-scroll-runtime.ts';
+import {setStickBottom, setScrollHeld, stickBottomOn} from '../../../src/ai/chat/ai-scroll-runtime.ts';
 
 // ---- 最小 DOM / 浏览器 API ----
 // 观察者桩形状对不上完整 ResizeObserver/MutationObserver 接口，且要在实例上挂 cb 回指，
@@ -70,7 +70,7 @@ function makeEnv(options: any = {}) {
         showAIMessageContextMenu: (e) => calls.push('contextMenu'),
         scrollToBottom: (smooth) => calls.push('scrollToBottom:' + smooth),
         updateScrollButton: () => calls.push('updateScrollButton'),
-        loadEarlierMessages: () => calls.push('loadEarlier'),
+        loadEarlierMessages: (newer?: boolean) => calls.push(newer ? 'loadNewer' : 'loadEarlier'),
         scheduleOutlineSync: () => calls.push('outlineSync'),
         messagesBottomGap: () => (options.gap == null ? 200 : options.gap),
         scrollGesture: gesture,
@@ -147,12 +147,44 @@ test('贴底态被挤出底部（非手势）：补一次底', () => {
 });
 
 test('滚到顶部触发加载更早消息，并刷新滚动钮与大纲', () => {
-    const {host, calls} = makeEnv({gestureActive: true, hostProps: {scrollTop: 10}});
+    const {host, calls} = makeEnv({gestureActive: true, lastTop: 150, hostProps: {scrollTop: 10}});
     host.fire('scroll');
     assert.ok(calls.includes('loadEarlier'));
     assert.ok(calls.includes('updateScrollButton'));
     assert.ok(calls.includes('outlineSync'));
     assert.ok(calls.some((c) => c.startsWith('lastTop:')));
+});
+
+test('历史页向下续读不误判为贴底，补偿的同位置事件不连翻，截图时不触发', () => {
+    const props = {scrollTop: 500, querySelector: (s: string) => s === '.ai-load-newer' ? {} : null};
+    const {host, calls} = makeEnv({gestureActive:true, lastTop:300, hostProps:props});
+    host.fire('scroll');
+    assert.ok(calls.includes('loadNewer'));
+    assert.equal(stickBottomOn(), false);
+    const stationary = makeEnv({gestureActive:true, lastTop:500, hostProps:props});
+    stationary.host.fire('scroll');
+    assert.ok(!stationary.calls.includes('loadNewer'));
+    stationary.host.fire('wheel', {deltaY:50});
+    assert.ok(stationary.calls.includes('loadNewer'));
+    const rail = makeEnv({gestureActive:true, lastTop:300, hostProps:{...props, dataset:{aiRailJump:'1'}}});
+    rail.host.fire('scroll');
+    assert.ok(!rail.calls.includes('loadNewer'));
+    calls.length = 0;
+    setScrollHeld(true);
+    try {
+        host.fire('scroll');
+        host.fire('wheel', {deltaY:50});
+        host.scrollTop = 0;
+        host.fire('scroll');
+        host.fire('wheel', {deltaY:-50});
+        assert.ok(!calls.includes('loadNewer') && !calls.includes('loadEarlier'));
+    } finally { setScrollHeld(false); }
+});
+
+test('回收旧轮导致内容不足一屏时，程序贴底不自动加载更早消息', () => {
+    const {host, calls} = makeEnv({stickBottom:true, lastTop:600, hostProps:{scrollTop:0, scrollHeight:500}});
+    host.fire('scroll');
+    assert.ok(!calls.includes('loadEarlier'));
 });
 
 test('滚轮 / 触摸刷新手势窗口；滚动条槽按下才算拖拽', () => {

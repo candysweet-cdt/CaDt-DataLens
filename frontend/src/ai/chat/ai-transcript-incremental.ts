@@ -37,7 +37,7 @@ export type TranscriptIncrementalDeps = {
     createChain?: () => HostLike;
 };
 
-export type TranscriptIncrementalContext = {start: number};
+export type TranscriptIncrementalContext = {start: number; end?: number};
 
 type TurnRecord = {desc: TranscriptTurnDesc; nodes: HostLike[]};
 
@@ -45,10 +45,12 @@ type HostState = {
     sessionId: string;
     start: number;
     actionSig: string;
+    historical: boolean;
     turns: TurnRecord[];
 };
 
 export type TranscriptIncremental = {
+    visibleTurns: (host: HTMLElement) => {start: number; end: number; anchor: HTMLElement; top: number} | null;
     archiveSignature: (session: SessionLike) => string;
     shellSignature: (session: SessionLike, start: number) => string;
     tryApply: (host: HostLike, session: SessionLike, groups: unknown[], ctx: TranscriptIncrementalContext) => boolean;
@@ -102,6 +104,16 @@ function sessionIdOf(session: SessionLike): string {
     return String((session && session.id) || '');
 }
 
+// 登记里每一轮含用户消息及全部过程项。只允许沿完整轮次前移，剩余区间还要通过对象身份校验。
+function prefixTurnCount(state: HostState, start: number): number {
+    let offset = state.start;
+    let count = 0;
+    while (offset < start && count < state.turns.length) {
+        offset += state.turns[count++].desc.messages.length;
+    }
+    return offset === start ? count : -1;
+}
+
 export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): TranscriptIncremental {
     const states = new WeakMap<object, HostState>();
     const newFragment = () => (deps.createFragment ? deps.createFragment() : document.createDocumentFragment());
@@ -117,10 +129,10 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         });
     }
 
-    function describeGroups(groups: unknown[], session: SessionLike): TranscriptTurnDesc[] {
+    function describeGroups(groups: unknown[], session: SessionLike, historical: boolean): TranscriptTurnDesc[] {
         const live = deps.streamOf(sessionIdOf(session));
         return groups.map((group: any, index: number) =>
-            describeTurn(group, flagsOf(live, index === groups.length - 1)));
+            describeTurn(group, flagsOf(live, !historical && index === groups.length - 1)));
     }
 
     // 两段静态归档不使用 live 数量、流式状态或当前窗口起点作为可见内容的版本。
@@ -179,11 +191,12 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         ctx: TranscriptIncrementalContext,
         nodesByIndex: HostLike[][],
     ): void {
-        const descs = describeGroups(groups, session);
+        const descs = describeGroups(groups, session, ctx.end != null);
         states.set(host, {
             sessionId: sessionIdOf(session),
             start: Number(ctx && ctx.start) || 0,
             actionSig: actionSignature(session),
+            historical: ctx.end != null,
             turns: descs.map((desc, index) => ({desc, nodes: (nodesByIndex && nodesByIndex[index]) || []})),
         });
     }
@@ -222,14 +235,26 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         const state = states.get(host);
         const sid = sessionIdOf(session);
         const start = Number(ctx && ctx.start) || 0;
-        // 只校验会话与窗口起点；外壳（归档卡 / 加载更早入口 / 横幅 / 状态条）由视图
-        // 单独增删（B5），不再让它把轮次登记一起作废。
-        if (!state || state.sessionId !== sid || state.start !== start) {
+        // 外壳（归档卡 / 加载更早入口 / 横幅 / 状态条）由视图单独增删。
+        if (!state || state.sessionId !== sid) {
             forget(host);
             return false;
         }
-        const nextDescs = describeGroups(groups, session);
-        const plan = planTranscriptTurns(state.turns.map((turn) => turn.desc), nextDescs);
+        const historical = ctx.end != null;
+        const nextDescs = describeGroups(groups, session, historical);
+        // 仅在完整轮次对齐且身份匹配时复用交集。向前翻可同时前插和移除尾部。
+        const drop = start < state.start ? 0 : prefixTurnCount(state, start);
+        let prefix = 0, offset = start;
+        while (offset < state.start && prefix < nextDescs.length) {
+            offset += nextDescs[prefix++].messages.length;
+        }
+        if (drop < 0 || drop === state.turns.length || (prefix && offset !== state.start)) {
+            forget(host);
+            return false;
+        }
+        const remaining = nextDescs.slice(prefix);
+        const retained = state.turns.slice(drop, historical ? drop + remaining.length : undefined);
+        const plan = planTranscriptTurns(retained.map((turn) => turn.desc), remaining);
         if (plan.full) {
             forget(host);
             return false;
@@ -251,15 +276,24 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         }
         // 快照只拍将要替换的活动轮次；不进入不变的历史区。
         try {
+            for (let i = 0; i < drop; i++) {
+                for (const node of state.turns[i].nodes) host.removeChild(node);
+            }
+            for (const turn of state.turns.slice(drop + retained.length)) {
+                for (const node of turn.nodes) host.removeChild(node);
+            }
+            state.turns = retained;
+            state.start = start;
+            state.historical = historical;
             for (let i = 0; i < plan.ops.length; i++) {
                 const op = plan.ops[i];
                 if (op.mode === 'keep') {
-                    state.turns[i].desc = nextDescs[i];
+                    state.turns[i].desc = remaining[i];
                     continue;
                 }
                 const fragment = newFragment();
                 // foldScope / scrollHost：节点先进 fragment，折叠头与滚动补偿必须指向真实宿主（M1）。
-                deps.renderTurn(groups[i], session, i === groups.length - 1, fragment, {foldScope: host, scrollHost: host});
+                deps.renderTurn(groups[i + prefix], session, !historical && i === remaining.length - 1, fragment, {foldScope: host, scrollHost: host});
                 const nodes: HostLike[] = Array.from(fragment.childNodes || []);
                 if (op.mode === 'rebuild') {
                     const record = state.turns[i];
@@ -271,11 +305,24 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
                     }
                     host.insertBefore(fragment, insertRef || findSuffix(host));
                     for (const node of nodes) for (const snap of snaps) restoreThinkScrolls(node, snap);
-                    state.turns[i] = {desc: nextDescs[i], nodes};
+                    state.turns[i] = {desc: remaining[i], nodes};
                 } else {
-                    host.insertBefore(fragment, findSuffix(host));
-                    state.turns.push({desc: nextDescs[i], nodes});
+                    const tail = lastNode(host);
+                    host.insertBefore(fragment, tail?.nextSibling || findSuffix(host));
+                    state.turns.push({desc: remaining[i], nodes});
                 }
+            }
+            if (prefix) {
+                const fragment = newFragment();
+                const records = nextDescs.slice(0, prefix).map((desc, i) => {
+                    const part = newFragment();
+                    deps.renderTurn(groups[i], session, false, part, {foldScope: host, scrollHost: host});
+                    const nodes = Array.from(part.childNodes);
+                    for (const node of nodes) fragment.appendChild(node);
+                    return {desc, nodes};
+                });
+                host.insertBefore(fragment, firstNode(host) || findSuffix(host));
+                state.turns = records.concat(state.turns);
             }
         } catch (err) {
             // 半更新不可作为下一次比较的基线：清登记后交全量重建（E7），异常必须可见。
@@ -290,6 +337,28 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
             deps.refreshActions(host, session, state.turns.flatMap(turn => turn.nodes));
         }
         return true;
+    }
+
+    // 翻页前一次性读取几何信息。只看轮次顶层节点，折叠体内部无需遍历。
+    function visibleTurns(host: HTMLElement) {
+        const state = states.get(host);
+        if (!state) return null;
+        const box = host.getBoundingClientRect();
+        let pos = state.start;
+        let hit: {start: number; end: number; anchor: HTMLElement; top: number} | null = null;
+        for (const turn of state.turns) {
+            const end = pos + turn.desc.messages.length;
+            for (const node of turn.nodes) {
+                if (node.parentNode !== host || !node.getBoundingClientRect) continue;
+                const rect = node.getBoundingClientRect();
+                if (rect.bottom <= box.top || rect.height <= 0) continue;
+                if (rect.top >= box.bottom) return hit;
+                if (!hit) hit = {start: pos, end, anchor: node, top: rect.top};
+                hit.end = end;
+            }
+            pos = end;
+        }
+        return hit;
     }
 
     /** 已登记轮次的首 / 末顶层节点：外壳增量据此把归档卡 / 加载更早入口摆到轮次之前。 */
@@ -356,6 +425,8 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
     function placeToolCard(host: HostLike, session: SessionLike, wrap: HostLike, messageIndex: number): boolean {
         const state = states.get(host);
         if (!state || state.sessionId !== sessionIdOf(session) || !state.turns.length) return false;
+        // 浏览历史时，工具仍写入真实消息数组，等尾页进入窗口才渲染，不能挂到历史轮。
+        if (state.historical) return true;
         const messages = Array.isArray(session && session.messages) ? session.messages : [];
         // 只接管「最新一条」工具消息：迟到的 append 若属于更早的轮次，挂进末轮就是错位。
         if (Number(messageIndex) !== messages.length - 1) return false;
@@ -383,5 +454,5 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         return true;
     }
 
-    return {archiveSignature, shellSignature, tryApply, register, prepend, forget, firstNode, lastNode, placeToolCard};
+    return {visibleTurns, archiveSignature, shellSignature, tryApply, register, prepend, forget, firstNode, lastNode, placeToolCard};
 }

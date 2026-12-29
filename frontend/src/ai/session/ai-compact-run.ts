@@ -18,6 +18,12 @@ export type CompactRun = {
     [key: string]: any;
 };
 
+/** 正文状态行只展示当前会话的压缩进度。 */
+export function compactProgressText(job: CompactRun): string {
+    if (job.committing || job.saving) return '正在保存压缩结果';
+    return job.buffer ? '正在压缩上下文 · 已生成 ' + job.buffer.length + ' 字符' : '正在压缩上下文';
+}
+
 let current: CompactRun | null = null;
 
 /** 当前压缩任务（null = 没有在跑）。 */

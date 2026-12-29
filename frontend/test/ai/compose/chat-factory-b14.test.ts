@@ -8,6 +8,62 @@ import assert from 'node:assert/strict';
 import {createChatDomain} from '../../../src/ai/compose/chat-factory.ts';
 
 import {windowStartFrom} from '../../../src/ai/panel/pure-imports.ts';
+import {transcriptPageEdge, transcriptRangeAt, transcriptRangeStep, type TranscriptRange} from '../../../src/ai/chat/ai-transcript-window.ts';
+
+test('滑轨按目标整轮定位，跨大工具链和插话都不能截断目标，保护区可临时扩张', () => {
+    const messages = Array.from({length:1000}, () => ({role:'user'} as any));
+    messages.splice(301, 94, {role:'user', steer:true}, ...Array.from({length:93}, () => ({role:'tool'})));
+    const session = {messages};
+    const original = structuredClone(messages);
+    for (const index of [300,301,330,394]) {
+        assert.deepEqual(transcriptRangeAt(session,index), {start:300,end:395,len:1000});
+    }
+    assert.deepEqual(transcriptRangeAt(session,395), {start:395,end:411,len:1000});
+    assert.deepEqual(transcriptRangeAt(session,999), {start:997,len:1000});
+    assert.deepEqual(transcriptRangeAt(session,0,{start:984,len:1000}), {start:0,len:1000});
+    assert.deepEqual(messages, original);
+});
+
+test('长回答远跳保留上下文，保护区优先，短回答与长思考不缩页', () => {
+    const messages = Array.from({length:20}, () => [
+        {role:'user', content:'q'}, {role:'assistant', content:'a'.repeat(1600), reasoning:'r'.repeat(3100)},
+    ]).flat();
+    const session = {messages};
+    assert.deepEqual(transcriptRangeAt(session, 9), {start:4,end:12,len:40});
+    assert.deepEqual(transcriptRangeAt(session, 9, {start:0,end:24,len:40}), {start:0,end:24,len:40});
+    const next = transcriptRangeStep(session, {start:4,end:12,len:40}, true, {start:8,end:12});
+    assert.ok((next.end ?? 40) > 12 && next.start <= 8);
+    for (const item of messages) item.content = 'a';
+    assert.deepEqual(transcriptRangeAt(session, 9), {start:4,end:36,len:40});
+});
+
+test('不同大小的整轮滚动往返不丢消息，保留可见区且不会累积整份历史', () => {
+    const messages = Array.from({length:1000}, (_, i) => [
+        {role:'user',content:String(i)}, {role:'assistant',reasoning:i % 7 ? '' : 'x'.repeat(60001)},
+    ]).flat();
+    const session = {messages};
+    const len = messages.length;
+    let state: TranscriptRange = {start:windowStartFrom(session,len),len};
+    const seen = new Set<number>();
+    for (const newer of [false,true]) {
+        seen.clear();
+        for (let step = 0; step < len; step++) {
+            const end = state.end ?? len;
+            for (let i = state.start; i < end; i++) seen.add(i);
+            if (newer ? end === len : state.start === 0) break;
+            const visible = newer ? {start:end-2,end} : {start:state.start,end:state.start+2};
+            const next = transcriptRangeStep(session,state,newer,visible);
+            assert.ok(next.start <= visible.start && (next.end ?? len) >= visible.end);
+            assert.ok(newer ? (next.end ?? len) > end : next.start < state.start);
+            assert.ok((next.end ?? len)-next.start <= 64);
+            assert.equal(next.start % 2, 0);
+            assert.equal((next.end ?? len) % 2, 0);
+            state = next;
+        }
+        assert.equal(seen.size,len);
+    }
+    assert.equal(transcriptPageEdge(session,0,1),14);
+});
 
 test('首屏及前插每页 16 个完整回合，插话不切轮，原始历史不变', () => {
     const {domain} = makeDomain();
@@ -22,6 +78,107 @@ test('首屏及前插每页 16 个完整回合，插话不切轮，原始历史�
     assert.equal(earlier, 3 * 3);
     assert.equal(windowStartFrom(session, earlier), 0);
     assert.deepEqual(session, before);
+});
+
+test('首屏及前插最多 60 条，超出时整轮留给下一页', () => {
+    const {domain} = makeDomain();
+    const turn = (n: number) => [{role:'user'}, ...Array.from({length:n - 1}, () => ({role:'tool'}))];
+    const messages = [...turn(40), ...turn(35), ...turn(30), ...turn(30)];
+    const session = {id:'tools', messages};
+    const before = structuredClone(session);
+    const state = domain.renderWindowState(session);
+    assert.equal(state.start, 75);
+    assert.equal(windowStartFrom(session, state.start), 40);
+    assert.equal(windowStartFrom(session, 40), 0);
+    assert.deepEqual(session, before);
+    messages.push({role:'assistant'});
+    assert.equal(domain.renderWindowState(session).start, 75, '流式追加不移动已有窗口');
+    assert.equal(windowStartFrom(session, messages.length), 105, '首次打开时不拆分超出预算的上一轮');
+});
+
+test('刚离开底部还未翻页，持续后台追加只补齐当前轮，新轮留给下页', () => {
+    const session = {id:'reading',messages:Array.from({length:16}, () => ({role:'user'}))};
+    const {domain} = makeDomain({ports:{currentSession:() => session}});
+    const state = domain.renderWindowState(session);
+    session.messages.push({role:'tool'}, {role:'assistant'}, {role:'user'});
+    for (let n = 0; n < 100; n++) {
+        session.messages.push({role:'user'});
+        domain.renderWindowState(session, false);
+        assert.equal(state.start, 0);
+        assert.equal(state.end, 18);
+    }
+    session.messages.length = 5;
+    assert.equal(domain.renderWindowState(session).end, undefined);
+});
+
+test('贴底连续追加 1000 轮只保留最近 16 轮，翻页和只读查询不收起历史', () => {
+    const {domain} = makeDomain();
+    const session = {id:'rolling', messages:[] as any[]};
+    for (let i = 0; i < 1000; i++) {
+        session.messages.push({role:'user', content:String(i)}, {role:'assistant'});
+        const state = domain.renderWindowState(session, true);
+        assert.equal(state.start, Math.max(0, session.messages.length - 32));
+    }
+    const state = domain.renderWindowState(session);
+    state.start = windowStartFrom(session, state.start);
+    assert.equal(domain.renderWindowState(session, true).start, 1936);
+    session.messages.push({role:'user'});
+    assert.equal(domain.renderWindowState(session).start, 1936);
+    assert.equal(domain.renderWindowState(session, true).start, 1970);
+    assert.equal(session.messages.length, 2001);
+    assert.equal(session.messages[0].content, '0');
+});
+
+test('上翻期间暂停回收，恢复跟随时检查积压增长，跳转到历史则取消旧回收', () => {
+    const {domain} = makeDomain();
+    const session = {id:'reading', messages:Array.from({length:20}, () => ({role:'user'}))};
+    const state = domain.renderWindowState(session, true);
+    session.messages.push({role:'user'});
+    assert.equal(domain.renderWindowState(session, false).start, 4);
+    assert.equal(domain.renderWindowState(session, true).start, 5);
+    session.messages.push({role:'user'});
+    domain.renderWindowState(session, false);
+    state.start = 0;
+    assert.equal(domain.renderWindowState(session, true).start, 0);
+    session.messages.push({role:'user'});
+    assert.equal(domain.renderWindowState(session, true).start, 7);
+    session.messages.length = 2;
+    assert.equal(domain.renderWindowState(session, true).start, 0);
+});
+
+test('同一条流式回复变长和工具追加都能触发整轮回收，超预算末轮始终完整', () => {
+    const {domain} = makeDomain();
+    const reply = {role:'assistant', content:'', reasoning:''};
+    const session = {id:'stream', messages:[{role:'user', content:'a'}, {role:'user'}, reply]};
+    assert.equal(domain.renderWindowState(session, true).start, 0);
+    reply.reasoning = 'x'.repeat(120_000);
+    assert.equal(domain.renderWindowState(session, true).start, 1);
+    session.messages.push({role:'user'}, ...Array.from({length:80}, () => ({role:'tool'})));
+    assert.equal(domain.renderWindowState(session, true).start, 3);
+    assert.equal(windowStartFrom(session, 3), 1, '前插也受思考字符预算约束');
+    assert.equal(windowStartFrom(session, 1), 0);
+});
+
+test('首屏 12 万字符按正文及思考合计，恰好够时保留，插话和通知不切轮', () => {
+    const messages = [
+        {role:'user', content:'a'}, {role:'tool', content:'x'.repeat(59_999)},
+        {role:'user'}, {role:'user', steer:true}, {role:'user', notice:true},
+        {role:'assistant', reasoning:'y'.repeat(60_000)},
+    ];
+    assert.equal(windowStartFrom({messages}, messages.length), 0);
+    messages[0].content = 'ab';
+    assert.equal(windowStartFrom({messages}, messages.length), 2);
+    messages[2].content = 'z'.repeat(120_001);
+    assert.equal(windowStartFrom({messages}, messages.length), 2, '超大末轮必须完整显示');
+});
+
+test('只有一轮或没有用户边界时仍能看到整段历史', () => {
+    const tools = Array.from({length:80}, () => ({role:'tool'}));
+    assert.equal(windowStartFrom({messages:tools}, tools.length), 0);
+    const messages = [{role:'user'}, {role:'user'}, ...tools];
+    assert.equal(windowStartFrom({messages}, messages.length), 1);
+    assert.equal(windowStartFrom({messages}, 1), 0);
+    assert.equal(windowStartFrom({messages:[]}, 0), 0);
 });
 
 const noop = () => {};
@@ -245,9 +402,10 @@ test('showAIMessageContextMenu：菜单项顺序固定为 复制所选 → 引�
     assert.deepEqual(calls.filter((c) => c.startsWith('toolChainStyle:')), ['toolChainStyle:quote', 'toolChainStyle:card']);
 });
 
-test('showAIMessageContextMenu：右键文件引用芯片时出现「在文件资源管理器中打开」，点击走 ShowInFolder', async () => {
+test('showAIMessageContextMenu：右键文件引用芯片时依次给出「用默认应用打开」「在文件资源管理器中打开」', async () => {
     const items = [];
     const shown = [];
+    const opened = [];
     const {domain, el, viewing} = makeDomain({
         showContextMenu: (list) => items.push(...list),
         ports: {
@@ -255,7 +413,10 @@ test('showAIMessageContextMenu：右键文件引用芯片时出现「在文件�
             files: {
                 openPath: noop, openVirtualDoc: noop, getScopeRoot: () => '',
                 scopeRootOf: () => 'D:\\work',
-                backend: {ShowInFolder: async (p) => { shown.push(p); }},
+                backend: {
+                    ShowInFolder: async (p) => { shown.push(p); },
+                    OpenWithDefaultApp: async (p) => { opened.push(p); },
+                },
                 rollbackGitPaths: noop, openLink: noop,
             },
         },
@@ -268,9 +429,11 @@ test('showAIMessageContextMenu：右键文件引用芯片时出现「在文件�
         clientX: 1, clientY: 2,
     });
     assert.deepEqual(items.map((item) => item.label || (item.sep ? '--' : '?')),
-        ['复制代码', '在文件资源管理器中打开', '复制整条回复', '--', '全选对话', '过程步骤样式']);
+        ['复制代码', '用默认应用打开', '在文件资源管理器中打开', '复制整条回复', '--', '全选对话', '过程步骤样式']);
     items[1].action();
+    items[2].action();
     await Promise.resolve();
+    assert.deepEqual(opened, ['D:\\work\\out\\frame-transparent.png']);
     assert.deepEqual(shown, ['D:\\work\\out\\frame-transparent.png']);
 });
 
