@@ -344,15 +344,43 @@ type responsesItem struct {
 // 同一调用可在 added、参数完成、item 完成和最终快照中多次出现。
 // 只保留完整参数，等终态确认后再投递，避免工具重复执行或执行截断的调用。
 type responsesCall struct {
-	conflict bool
-	item     responsesItem
-	index    *int
-	ready    bool
+	conflict  bool
+	item      responsesItem
+	index     *int
+	ready     bool
+	sources   responsesValueSources
+	conflicts []responsesConflictDetail
+}
+
+// 记录各字段首次被填入的事件类型，仅用于冲突诊断。
+type responsesValueSources struct {
+	id, callID, name, args string
+}
+
+func (s responsesValueSources) forField(field string) string {
+	switch field {
+	case "item_id":
+		return s.id
+	case "call_id":
+		return s.callID
+	case "name":
+		return s.name
+	case "arguments":
+		return s.args
+	}
+	return ""
+}
+
+func (call *responsesCall) noteConflict(field, source, before, after string) {
+	call.conflict = true
+	call.conflicts = append(call.conflicts, responsesConflictDetail{
+		field: field, from: call.sources.forField(field), to: source, oldVal: before, newVal: after,
+	})
 }
 
 type responsesCalls []responsesCall
 
-func (calls *responsesCalls) merge(item responsesItem, index *int, ready bool) {
+func (calls *responsesCalls) merge(item responsesItem, index *int, ready bool, source string) {
 	if item.Type != "function_call" {
 		return
 	}
@@ -363,7 +391,7 @@ func (calls *responsesCalls) merge(item responsesItem, index *int, ready bool) {
 		case item.CallId != "" && old.CallId != "":
 			if item.CallId != old.CallId {
 				if item.ID != "" && old.ID == item.ID {
-					call.conflict = true
+					call.noteConflict("call_id", source, old.CallId, item.CallId)
 					return
 				}
 				continue
@@ -377,23 +405,51 @@ func (calls *responsesCalls) merge(item responsesItem, index *int, ready bool) {
 				continue
 			}
 		}
-		if (old.ID != "" && item.ID != "" && old.ID != item.ID) ||
-			(old.Name != "" && item.Name != "" && old.Name != item.Name) ||
-			(call.ready && ready && old.Arguments != "" && item.Arguments != "" && old.Arguments != item.Arguments) {
-			call.conflict = true
+		switch {
+		case old.ID != "" && item.ID != "" && old.ID != item.ID:
+			call.noteConflict("item_id", source, old.ID, item.ID)
+		case old.Name != "" && item.Name != "" && old.Name != item.Name:
+			call.noteConflict("name", source, old.Name, item.Name)
+		case call.ready && ready && old.Arguments != "" && item.Arguments != "" && !responsesArgsEquivalent(old.Arguments, item.Arguments):
+			call.noteConflict("arguments", source, old.Arguments, item.Arguments)
 		}
 		call.index = cmp.Or(call.index, index)
-		old.CallId = cmp.Or(item.CallId, old.CallId)
-		old.ID = cmp.Or(item.ID, old.ID)
-		old.Name = cmp.Or(item.Name, old.Name)
-		old.Arguments = cmp.Or(item.Arguments, old.Arguments)
+		if item.CallId != "" && old.CallId == "" {
+			old.CallId = item.CallId
+			call.sources.callID = source
+		}
+		if item.ID != "" && old.ID == "" {
+			old.ID = item.ID
+			call.sources.id = source
+		}
+		if item.Name != "" && old.Name == "" {
+			old.Name = item.Name
+			call.sources.name = source
+		}
+		if item.Arguments != "" && old.Arguments == "" {
+			old.Arguments = item.Arguments
+			call.sources.args = source
+		}
 		if ready {
 			old.Status = item.Status
 		}
 		call.ready = call.ready || ready
 		return
 	}
-	*calls = append(*calls, responsesCall{item: item, index: index, ready: ready})
+	call := responsesCall{item: item, index: index, ready: ready}
+	if item.CallId != "" {
+		call.sources.callID = source
+	}
+	if item.ID != "" {
+		call.sources.id = source
+	}
+	if item.Name != "" {
+		call.sources.name = source
+	}
+	if item.Arguments != "" {
+		call.sources.args = source
+	}
+	*calls = append(*calls, call)
 }
 
 func (calls responsesCalls) send(id string, emit Emitter) error {
@@ -402,7 +458,7 @@ func (calls responsesCalls) send(id string, emit Emitter) error {
 		indexed = indexed && call.index != nil
 		item := call.item
 		if call.conflict {
-			return errors.New("Responses 同一工具调用对应不同输出项或参数，未执行")
+			return &responsesCallConflictError{details: call.conflicts}
 		}
 		if !call.ready || strings.TrimSpace(item.Name) == "" || strings.TrimSpace(item.Arguments) == "" || (item.Status != "" && item.Status != "completed") {
 			return fmt.Errorf("%w：Responses 工具调用不完整，未执行", ErrStreamTruncated)
@@ -580,7 +636,7 @@ func streamResponsesSSE(body io.Reader, id string, emit Emitter, touch func()) (
 				if ev.Item.Type == "function_call" && (ev.Item.Name != "" || ev.Item.CallId != "" || ev.Item.Arguments != "") {
 					touch()
 				}
-				calls.merge(*ev.Item, ev.Index, done)
+				calls.merge(*ev.Item, ev.Index, done, ev.Type)
 				if done {
 					out.message(index, *ev.Item)
 				}
@@ -596,7 +652,7 @@ func streamResponsesSSE(body io.Reader, id string, emit Emitter, touch func()) (
 			if ev.Arguments != "" {
 				touch()
 			}
-			calls.merge(responsesItem{Type: "function_call", ID: ev.ItemID, Arguments: ev.Arguments}, ev.Index, true)
+			calls.merge(responsesItem{Type: "function_call", ID: ev.ItemID, Arguments: ev.Arguments}, ev.Index, true, ev.Type)
 		case "response.completed", "response.incomplete":
 			completed = ev.Type == "response.completed"
 			if r := ev.Response; r != nil {
@@ -610,7 +666,7 @@ func streamResponsesSSE(body io.Reader, id string, emit Emitter, touch func()) (
 					return errors.New("Responses 输出被内容过滤器中止")
 				}
 				for i, item := range r.Output {
-					calls.merge(item, &i, true)
+					calls.merge(item, &i, true, ev.Type)
 					out.message(i, item)
 				}
 			}

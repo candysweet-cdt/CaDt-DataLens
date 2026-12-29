@@ -261,6 +261,10 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 		default:
 			streamErr = streamOpenAISSE(resp.Body, id, wrapped, touch)
 		}
+		var conflict *responsesCallConflictError
+		if errors.As(streamErr, &conflict) {
+			t.logf("warn", "Responses 工具调用冲突已拦截（请求 %s，模型 %s）：%s", id, cfg.Model, conflict.Diagnostic())
+		}
 		// HTTP/1.1 的终帧可能比分块结束符先到。done 已投递，短暂读到 EOF
 		// 让连接回池；网关不收尾时只取消子请求，不能影响会话和下一轮。
 		if streamErr == nil && resp.ProtoMajor == 1 && !resp.Close && ctx.Err() == nil {
