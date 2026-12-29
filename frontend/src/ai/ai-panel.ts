@@ -1703,7 +1703,7 @@ export function createAIPanel(options: AIPanelOptions) {
         toggleThink,
         aiThinkKey,
     } = chatDomain;
-
+    todosMod.setSummaryListener(() => summaryPanel?.invalidate('todos'));
     const renderTodos = () => todosMod.renderTodos();
 
     // 变更记录 UI（阶段 3 拆出：ai-changes-ui.js）
@@ -4189,7 +4189,7 @@ export function createAIPanel(options: AIPanelOptions) {
                 currentScope: () => currentScope(),
                 setScope: (value) => setScope(value),
                 togglePlanMode: () => togglePlanMode(),
-                setVisualMode: (mode) => permissionActions.setVisualMode(mode),
+                setVisualMode: (mode) => permissionActions.setVisualMode(mode), persistSessionMeta: () => persistence.persist(),
                 isSessionBusy: (id) => isSessionBusy(id),
                 availability: () => desktopAvail,
                 installed: () => toolsFunctions.desktopInstalledForUI(),
@@ -5777,7 +5777,7 @@ export function createAIPanel(options: AIPanelOptions) {
     const mountTeamView = (...args: Parameters<typeof subagentsMod.mountTeamView>) => subagentsMod.mountTeamView(...args);
     const unmountTeamView = (...args: Parameters<typeof subagentsMod.unmountTeamView>) => subagentsMod.unmountTeamView(...args);
     summaryPanel = createAiSummaryPanel({
-        panel, root: el.summaryPanel || panel, toggleBtn: el.summaryBtn || panel,
+        elements: {panel, root: el.summaryPanel || panel, toggleBtn: el.summaryBtn || panel},
         settings, persistLight: typeof opts.persistSettingsLight === 'function' ? opts.persistSettingsLight : () => saveSettings(),
         currentSession: () => currentSession(),
         subagents: {
@@ -5798,6 +5798,7 @@ export function createAIPanel(options: AIPanelOptions) {
             toggle: () => toggleDesktopControlForCurrent(),
         },
         hideLegacyOverlays: () => { subagentsMod.hideChipsPop(); hideStatsPops(); hideCtxPop(); hideSlash(); hideChangesPopover(); },
+        onLayout: () => positionOverlays(),
     });
     // 团队详情标签页的主代理信息：标题 / 模型标签 / 权限档 / 生成状态（流注册表在面板闭包）
     function mainAgentInfoOf(sessionId: any) {

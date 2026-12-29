@@ -297,7 +297,7 @@ function makeEnv(over: any = {}) {
     changesReal.updateChangesUI();
 
     const deps: AISummaryPanelDeps = {
-        panel: tree.panel, root: tree.root, toggleBtn: tree.toggleBtn,
+        elements: {panel: tree.panel, root: tree.root, toggleBtn: tree.toggleBtn},
         settings, persistLight: () => { persistCalls.push(settings.aiSummaryOpen); },
         currentSession: () => session,
         subagents: {
@@ -427,6 +427,33 @@ test('待处理提问周期：初次默认展开、同批手动折叠不强开�
 });
 
 // ---------- ③ 摘要 DOM 行为 ----------
+
+test('聊天摘要展示全部任务和实时进度，清空或切回工作会话时隐藏', async () => {
+    const session = {id:'chat', mode:'chat', workTools:true, todos:[
+        {status:'completed', content:'第一步'}, {status:'in_progress', content:'第二步'}, {status:'pending', content:'第三步'},
+    ]};
+    const e = makeEnv({width:900, aiSummaryOpen:true, session});
+    try {
+        assert.equal(e.secMeta('todos'), '已完成 1/3');
+        e.secEl('todos').querySelector('.ai-sum-sec-head').fire('click');
+        const texts = () => Array.from(e.secBody('todos').querySelectorAll('.ai-todo-text'), (n:any) => n.textContent);
+        assert.deepEqual(texts(), ['第一步','第二步','第三步']);
+        session.todos = [{status:'completed', content:'收尾'}];
+        e.handle.invalidate('todos');
+        await flushMicro();
+        assert.equal(e.secMeta('todos'), '已完成 1/1');
+        assert.deepEqual(texts(), ['收尾']);
+        session.todos = [];
+        e.handle.invalidate('todos');
+        assert.ok(e.secEl('todos').classList.contains('hidden'));
+        assert.deepEqual(texts(), []);
+        e.setSession({id:'work', mode:'work', todos:[{status:'pending',content:'工作任务'}]});
+        e.handle.invalidate('session');
+        assert.ok(e.secEl('todos').classList.contains('hidden'));
+    } finally {
+        e.cleanup();
+    }
+});
 
 test('默认折叠：仅待处理提问展开，其余分区与底部变更全部折叠，且无胶囊元素', () => {
     const e = makeEnv({width: 900, aiSummaryOpen: true});

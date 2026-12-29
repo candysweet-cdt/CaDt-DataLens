@@ -8,6 +8,8 @@ const MODULES = [
     './src/settings/runtime/ai-privacy-settings-pane.ts',
     './src/core/ai-settings/account-editor-view.ts',
     './src/core/ui/overlay-stack.ts',
+    './src/ai/settings/ai-settings-menus.ts',
+    './src/core/ui/contextmenu.ts',
 ];
 
 test('隐私 DOM 集成：提醒条与 Switch、气泡提示与对照浮层 Esc 关闭、设置页开关与试算联动', t => {
@@ -40,20 +42,7 @@ test('隐私 DOM 集成：提醒条与 Switch、气泡提示与对照浮层 Esc 
         check(banner.element.nextElementSibling === todos, '提醒条插在 #ai-todos 之前');
         check(banner.element.classList.contains('hidden'), '初始空输入提醒条隐藏');
 
-        // 回归：隐私未开启时胶囊入口也必须常驻可见（ai.css 的 .ai-mode-pill 默认 display:none）
-        const prevSession = currentSession, prevAccount = accountPrivacy;
-        accountPrivacy = {enabled: false, level: 'l2'};
-        currentSession = {id: 'dom-sess-off', privacyMode: 'inherit'};
-        banner.applyView();
-        const modeRule = document.createElement('style');
-        modeRule.textContent = '.ai-mode-pill { display: none; }';
-        document.head.appendChild(modeRule);
-        check(banner.pillElement.isConnected, '隐私胶囊已挂进 DOM');
-        check(!banner.pillElement.classList.contains('ai-mode-pill'), '隐私胶囊不带默认隐藏的 ai-mode-pill 类');
-        check(getComputedStyle(banner.pillElement).display !== 'none', '隐私未开启时胶囊入口仍可见');
-        modeRule.remove();
-        currentSession = prevSession; accountPrivacy = prevAccount;
-        banner.applyView();
+        check(!document.querySelector('.ai-privacy-pill'), '底栏不再单独挂「隐私」胶囊入口');
 
         input.value = '我的手机号是 13838385438';
         banner.applyView();
@@ -82,16 +71,77 @@ test('隐私 DOM 集成：提醒条与 Switch、气泡提示与对照浮层 Esc 
         currentSession = sessionB;
         banner.applyView();
         check(getComposerSwitchChecked('dom-sess-b') === true, '切到 B 会话后 Switch 强制复位为开');
-
-        // 胶囊菜单改会话 privacyMode 并持久化
         currentSession = sessionA;
-        banner.pillElement.click();
-        const menu = document.querySelector('.ai-privacy-menu-pop');
-        check(!!menu, '胶囊菜单弹出');
-        const onBtn = Array.from(menu!.querySelectorAll('button')).find(b => b.textContent === '本会话开启隐私保护') as HTMLButtonElement;
-        onBtn.click();
-        check(sessionA.privacyMode === 'on', '菜单选择「本会话开启」写入 session.privacyMode');
-        check(saved.length >= 1, '菜单选择触发 persistSession');
+
+        // --- 1b. 「隐私」入口在完全权限菜单里、桌面控制正下方，子菜单为原生 ctx-menu ---
+        const permAnchor = document.createElement('button');
+        permAnchor.textContent = '完全权限';
+        document.body.appendChild(permAnchor);
+        let persistCount = 0;
+        let openedPane = '';
+        const ctxMenu = api.createContextMenu();
+        const menusMod = api.createAISettingsMenus({
+            el: {permission: permAnchor} as any, panel: document.body, settings: {}, opt: {},
+            modelCatalog: {} as any, showContextMenu: (items: any[], x: any, y: any, options: any) => ctxMenu.open(items, x, y, options),
+            currentSession: () => currentSession, getConfig: () => ({profiles: []}) as any,
+            view: {isOpen: () => true, renderMessages: () => {}, saveSettings: () => {}, applyPanelSettings: () => {}},
+            layout: {} as any,
+            permission: {
+                currentScope: () => 'full', setScope: () => {}, togglePlanMode: () => {}, setVisualMode: () => true,
+                isSessionBusy: () => false, availability: () => null, installed: () => true,
+                activeOn: () => false, enabledOn: () => false, toggle: () => {},
+                persistSessionMeta: () => { persistCount++; },
+            },
+            worktree: {} as any, sessionActions: {} as any, cross: {} as any,
+            dialogs: {openSettings: (p: string) => { openedPane = p; }, prompt: () => {}, memory: () => {}, skills: () => {}, openLogDir: () => {}} as any,
+            modelList: {} as any, usage: {} as any,
+            handles: {} as any,
+        });
+        menusMod.showPermissionMenu();
+        const rootPanel = document.querySelector('.ctx-menu:not(.ctx-sub)') as HTMLElement;
+        check(!!rootPanel, '权限菜单根面板弹出');
+        const topRows = Array.from(rootPanel.querySelectorAll(':scope > button.menu-item')) as HTMLElement[];
+        const labels = topRows.map(r => r.textContent || '');
+        const dtIdx = labels.findIndex(t => t.startsWith('桌面控制'));
+        const pvIdx = labels.findIndex(t => t.startsWith('隐私保护'));
+        check(dtIdx >= 0 && pvIdx === dtIdx + 1, '隐私保护紧跟在桌面控制下面，实际顺序 ' + JSON.stringify(labels.slice(0, 6)));
+        check(!topRows[pvIdx].classList.contains('ctx-menu-pop'), '权限菜单项原生渲染');
+
+        // 点击展开子菜单（父行无 defaultSubKey，点击只展开不切换）
+        const beforeMode = sessionA.privacyMode;
+        topRows[pvIdx].click();
+        const sub = document.querySelector('.ctx-menu.ctx-sub') as HTMLElement;
+        check(!!sub, '隐私子菜单弹出');
+        check(sessionA.privacyMode === beforeMode, '点击父行只展开子菜单不改会话设置');
+        const subStyle = getComputedStyle(sub);
+        check(subStyle.backgroundColor !== 'rgba(0, 0, 0, 0)' && subStyle.backgroundColor !== 'transparent',
+            '子菜单背景为实色不透明（非穿字透明），实际 ' + subStyle.backgroundColor);
+        const subBtns = Array.from(sub.querySelectorAll('button.menu-item')) as HTMLButtonElement[];
+        const onOpt = subBtns.find(b => b.textContent!.includes('开启保护'))!;
+        onOpt.click();
+        check(sessionA.privacyMode === 'on' && persistCount === 1, '子菜单选「本会话开启」写入 privacyMode 并触发一次落盘');
+        check(!document.querySelector('.ctx-menu.ctx-sub') && rootPanel.classList.contains('hidden'), '选择后菜单自动关闭');
+
+        // 等级行：选择 L3 后开启并写入 privacyLevel
+        menusMod.showPermissionMenu();
+        const pvRow2 = Array.from((document.querySelector('.ctx-menu:not(.ctx-sub)') as HTMLElement).querySelectorAll(':scope > button.menu-item')).find(r => (r.textContent || '').startsWith('隐私保护')) as HTMLElement;
+        pvRow2.click();
+        const sub2 = document.querySelector('.ctx-menu.ctx-sub') as HTMLElement;
+        const l3Btn = Array.from(sub2.querySelectorAll('button.menu-item')).find(b => b.textContent!.includes('L3 严格保护')) as HTMLButtonElement;
+        l3Btn.click();
+        check(sessionA.privacyMode === 'on' && sessionA.privacyLevel === 'l3' && persistCount === 2, '选 L3 写入 privacyLevel=l3 并落盘');
+
+        // 底部「识别规则与本地试算…」跳设置页 privacy
+        menusMod.showPermissionMenu();
+        (Array.from((document.querySelector('.ctx-menu:not(.ctx-sub)') as HTMLElement).querySelectorAll(':scope > button.menu-item')).find(r => (r.textContent || '').startsWith('隐私保护')) as HTMLElement).click();
+        const ruleBtn = Array.from((document.querySelector('.ctx-menu.ctx-sub') as HTMLElement).querySelectorAll('button.menu-item')).find(b => b.textContent!.includes('识别规则与本地试算')) as HTMLButtonElement;
+        ruleBtn.click();
+        check(openedPane === 'privacy', '菜单底部入口直达「隐私」识别规则页');
+
+        // 菜单切换隐私后派发 ai-privacy-changed 让提醒条立即刷新（无需等防抖）
+        sessionA.privacyMode = 'on';
+        window.dispatchEvent(new CustomEvent('ai-privacy-changed'));
+        check(!banner.element.classList.contains('hidden'), 'ai-privacy-changed 立即驱动提醒条按当前输入显示');
 
         // --- 2. 气泡提示与对照浮层 ---
         const info: any = {
@@ -131,6 +181,14 @@ test('隐私 DOM 集成：提醒条与 Switch、气泡提示与对照浮层 Esc 
         renderAIPrivacySettingsPane(container, {store: fakeStore, flash: () => {}});
         const kindRows = container.querySelectorAll('.ai-privacy-kind-row');
         check(kindRows.length >= 11, '逐类别开关行按元信息表全部渲染，实际 ' + kindRows.length);
+        const directGroups = Array.from(container.children).filter(el => el.classList.contains('set-group-title') || el.classList.contains('ai-privacy-group-bar'));
+        check(directGroups.length === 3, '三个分组头都是 pane 容器直系子节点（在卡片外），实际 ' + directGroups.length);
+        check(!container.querySelector('.set-card .set-group-title'), '卡片内部不出现 .set-group-title 分组头');
+        const sandboxToggle = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '收起试算') as HTMLButtonElement;
+        check(sandboxToggle && sandboxToggle.classList.contains('dlg-btn') && sandboxToggle.getAttribute('aria-expanded') === 'true', '收起试算为标准 dlg-btn 按钮');
+        sandboxToggle.click();
+        check(sandboxToggle.textContent === '展开试算' && (container.querySelector('.ai-privacy-sandbox-body') as HTMLElement).classList.contains('hidden'), '点击收起后试算体折叠');
+        sandboxToggle.click();
 
         const phoneRow = container.querySelector('.ai-privacy-kind-row[data-kind="phone"]') as HTMLElement;
         const phoneSwitch = phoneRow.querySelector('input[type="checkbox"]') as HTMLInputElement;
@@ -149,14 +207,21 @@ test('隐私 DOM 集成：提醒条与 Switch、气泡提示与对照浮层 Esc 
         check(container.textContent!.includes('有效 1 条 · 已忽略 1 条'), '自定义词实时计数正确');
         check(viewData.privacyCustomWords.length === 0, 'input 过程不提前写词表');
 
-        // --- 4. 账号隐私行幂等挂载 ---
-        const r1 = ensureAccountPrivacyRowControls();
-        const r2 = ensureAccountPrivacyRowControls();
+        // --- 4. 账号隐私行：位于温度行正下方、幂等复用、控件与表单原生同款 ---
+        const tempField = document.getElementById('ai-opt-temp-field')!;
+        const r1 = ensureAccountPrivacyRowControls(() => {})!;
+        const r2 = ensureAccountPrivacyRowControls(() => {})!;
         check(r1 === r2 && document.querySelectorAll('#ai-privacy-account-row').length === 1, '账号隐私行幂等复用不重复插入');
+        check(r1.row.previousElementSibling === tempField, '账号隐私行紧接在温度行正下方（高级连接设置上方）');
+        const rb = r1.row.querySelector('button.ai-privacy-rules-btn') as HTMLButtonElement;
+        check(!!rb && rb.classList.contains('dlg-btn') && rb.classList.length >= 1, '识别规则按钮为标准 dlg-btn（非 plain 裸按钮）');
+        check(!!r1.row.querySelector('.set-select.ai-privacy-level-select'), '等级下拉为单一自绘 set-select 控件且挂宽度类');
+        check(r1.row.querySelector('label.set-switch.me-switch') !== null, '开关带 me-switch 与完整 URL 同尺寸');
     },
-    '',
+    `:root { --panel2: #ffffff; --line: #d0d7de; --elev-2: 0 8px 24px rgba(0,0,0,0.12); --r-md: 8px; --text: #1f2328; --muted: #59636e; --accent: #0969da; --accent-weak: #ddf4ff; --border: #d0d7de; --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --fs-11: 11px; --fs-12: 12px; --fs-13: 13px; } body { margin: 0; font-family: sans-serif; background: #ffffff; color: var(--text); } button { font: inherit; } .ctx-menu { position: fixed; min-width: 220px; padding: 4px; background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--elev-2); } .ctx-menu.hidden { display: none; } .menu-item { display: flex; align-items: center; width: 100%; border: 0; background: transparent; color: var(--text); text-align: left; padding: 6px 8px; } .menu-item.ctx-rich { align-items: flex-start; gap: 8px; } .mi-icon { width: 16px; flex: none; } .mi-text { flex: 1; display: flex; flex-direction: column; } .mi-desc { color: var(--muted); font-size: 11px; } .mi-check { color: var(--accent); } .ctx-sub { min-width: 220px; }`,
     `<div class="ai-bottom-stack"><div id="ai-ctx-banner" class="hidden"></div><div id="ai-todos" class="hidden"></div></div>
      <div class="ai-composer-bottom"><button id="ai-worktree" type="button">隔离</button></div>
      <div class="me-field"><label class="me-inline-check" for="ai-opt-fullurl"><input type="checkbox" id="ai-opt-fullurl"></label></div>
+     <div class="me-field" id="ai-opt-temp-field"></div>
      <textarea id="ai-input"></textarea>`);
 });

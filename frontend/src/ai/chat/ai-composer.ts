@@ -1384,7 +1384,14 @@ export function createAIComposer(ctx: AIComposerDeps) {
         el.input.style.height = 'auto';
         const cs = getComputedStyle(el.input);
         const line = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 13) * 1.5;
-        const max = Math.round(line * 8 + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0));
+        const padding = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+        const max = Math.round(line * 8 + padding);
+        // 主动换行立即分排。自动折行到第三行再分排，回到单行才收起，避免变宽后反复切换。
+        const input = el.input;
+        const rows = Math.round((input.scrollHeight - padding) / line);
+        const multiline = input.value.includes('\n') || rows >= 3
+            || (rows === 2 && input.classList?.contains('is-multiline'));
+        input.classList?.toggle('is-multiline', !!input.value && multiline);
         el.input.style.height = Math.min(max, Math.max(44, el.input.scrollHeight)) + 'px';
         updateExpandButton(line);
         // 正文统一出口：打字 / 草稿回填 / 建议采纳都汇到这里，展开页对账也挂这一处

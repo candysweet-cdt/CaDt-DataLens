@@ -84,7 +84,7 @@ test('聊天权限图标提示跟随当前档位，切回工作模式时清除',
     session.scope = 'read';
     view.refresh();
     assert.equal(nodes.permission.dataset.scope, 'read');
-    assert.match(nodes.permission.dataset.tip, /^只读访问 .*只能查看/);
+    assert.match(nodes.permission.dataset.tip, /^只读访问 .*仅查看文件和页面，不做修改$/);
     session.mode = 'work';
     view.refresh();
     assert.equal(nodes.permission.dataset.tip, undefined);

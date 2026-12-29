@@ -192,6 +192,26 @@ function composerFixture(opts: {settings?: Record<string, unknown>; slashOpen?: 
         switchSession: (s: any) => { current = s; }};
 }
 
+test('输入框主动换行或长文折行后分排，删回短句恢复同行', () => {
+    const {stack, input} = composerFixture();
+    const classes = new Set<string>();
+    Object.assign(input, {classList: {
+        contains: (name: string) => classes.has(name),
+        toggle: (name: string, on: boolean) => on ? classes.add(name) : classes.delete(name),
+    }});
+    function resize(value: string, rows: number) {
+        input.value = value;
+        input.scrollHeight = rows * 20;
+        stack.composerMod.resizeInput();
+        return classes.has('is-multiline');
+    }
+    assert.equal(resize('第一行\n第二行', 2), true);
+    assert.equal(resize('短句', 1), false);
+    assert.equal(resize('长文', 3), true);
+    assert.equal(resize('长文', 2), true);
+    assert.equal(resize('', 2), false);
+});
+
 test('未选择补全时回车发送原始前缀，切会话后丢弃迟到的解析结果', async () => {
     const {key, setInput, sent, switchSession} = composerFixture({slashOpen:true});
     setInput('/c');

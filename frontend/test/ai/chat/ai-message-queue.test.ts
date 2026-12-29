@@ -2,7 +2,7 @@
 // 方案见 docs/finished-plans/ai-turn-steering.md §6.1。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createQueueModel, createAIMessageQueue, formatSteerMessage, queuedAttachmentsPayload, persistSafeItem, restorableQueueItems} from '../../../src/ai/chat/ai-message-queue.ts';
+import {composerGenerationHint, createQueueModel, createAIMessageQueue, formatSteerMessage, queuedAttachmentsPayload, persistSafeItem, restorableQueueItems} from '../../../src/ai/chat/ai-message-queue.ts';
 // planApprovalKey 已改 import（user 依赖倒置 R1）：真键含 markdown 长度，
 // 不再是测试桩里的 s.id + ':' + plan.ts。夹具必须用同一个函数算键。
 import {planApprovalKey} from '../../../src/ai/chat/ai-plan-approval.ts';
@@ -12,6 +12,16 @@ import {planApprovalKey} from '../../../src/ai/chat/ai-plan-approval.ts';
 const makeQueueShell = (deps: any = {}): any => createAIMessageQueue(deps as any);
 
 const item = (over = {}) => ({sessionId: 's1', text: 'hi', attachments: [], ...over});
+
+test('聊天不显示生成提示，工作模式保留原有提示和模型名', () => {
+    for (const workTools of [false, true]) {
+        const chat = {mode: 'chat', workTools};
+        assert.equal(composerGenerationHint(chat), '');
+        assert.equal(composerGenerationHint(chat, 'Qwen'), '');
+    }
+    assert.equal(composerGenerationHint({mode: 'work'}), '生成中');
+    assert.equal(composerGenerationHint({mode: 'work'}, 'Qwen'), '生成中 · Qwen');
+});
 
 test('enqueue：默认 queue 车道，显式 steer 生效，id 是唯一字符串', () => {
     const model = createQueueModel(undefined);

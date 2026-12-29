@@ -6,6 +6,7 @@
 // ③ 六个页面交互分支都调用 browserActGate（漏一个 = 该工具在 read 档能直接执行）；
 // ④ 动作审批卡支持通用 rememberLabel，decideApproval 会把站点记进会话。
 
+import {scopeDescription} from '../../../src/ai/panel/pure-misc.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -88,9 +89,9 @@ test('会话字段两处登记：normalizeSession 与 buildSessionMeta', () => {
 });
 
 test('auto 档文案与行为同源（页面交互也会问）', () => {
-    // scopeDescription 已随 ai-panel 瘦身搬进 panel/pure-misc.ts
-    assert.ok(src('ai/panel/pure-misc.ts').includes('仅在检测到潜在风险时询问（页面点击 / 输入也会问）'),
-        'auto 档说明必须承认页面交互会询问，否则又是文案漂移');
+    const description = scopeDescription('auto');
+    assert.match(description, /风险.*询问/);
+    assert.match(description, /网页.*点击.*输入.*询问/, '页面点击和输入必须明确提示会询问');
 });
 
 test('工具表可见性与表一致：read 档看不到任何 deny 能力的工具', async () => {

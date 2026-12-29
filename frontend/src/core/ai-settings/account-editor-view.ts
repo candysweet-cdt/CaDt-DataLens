@@ -368,17 +368,29 @@ export type AccountPrivacyRowControls = {
 
 let cachedAccountPrivacyRow: AccountPrivacyRowControls | null = null;
 
-/** 按固定 id 幂等创建/复用隐私模式行（插在请求地址 .me-field 之后），绝不重复插入。 */
+/** 按固定 id 幂等创建/复用隐私模式行（插在「温度」行 #ai-opt-temp-field 之后、「高级连接设置」之前），绝不重复插入。 */
 export function ensureAccountPrivacyRowControls(onOpenRules?: () => void): AccountPrivacyRowControls | null {
+    if (typeof document === 'undefined' || !document?.createElement) return null;
+    const tempAnchor = document.getElementById('ai-opt-temp-field')
+        || document.getElementById('ai-opt-temp')?.closest('.me-field')
+        || null;
+    if (!tempAnchor || !tempAnchor.parentElement) return null;
+
+    // 若旧挂载仍在其它位置，先统一归位到温度行正下方（幂等，不改变节点身份与已绑定监听）。
+    const placeAfterTemp = (row: HTMLElement) => {
+        if (row.previousElementSibling !== tempAnchor) tempAnchor.after(row);
+    };
+
     if (cachedAccountPrivacyRow && cachedAccountPrivacyRow.row.isConnected !== false) {
+        placeAfterTemp(cachedAccountPrivacyRow.row);
         return cachedAccountPrivacyRow;
     }
-    if (typeof document === 'undefined' || !document?.createElement) return null;
     const existing = document.getElementById('ai-privacy-account-row') as HTMLElement | null;
     if (existing) {
         const sw = existing.querySelector<HTMLInputElement>('input[type="checkbox"]');
         const lv = existing.querySelector<HTMLSelectElement>('select');
         if (sw && lv) {
+            placeAfterTemp(existing);
             cachedAccountPrivacyRow = {
                 row: existing, switchControl: sw, levelControl: lv,
                 setLevel: (level: string) => { lv.value = level; refreshSelect(lv); },
@@ -387,9 +399,6 @@ export function ensureAccountPrivacyRowControls(onOpenRules?: () => void): Accou
         }
         existing.remove();
     }
-    const fullUrl = document.getElementById('ai-opt-fullurl');
-    const anchorField = fullUrl?.closest('.me-field') as HTMLElement | null;
-    if (!anchorField || !anchorField.parentElement) return null;
 
     const row = document.createElement('div');
     row.className = 'me-field';
@@ -402,17 +411,17 @@ export function ensureAccountPrivacyRowControls(onOpenRules?: () => void): Accou
     const label = document.createElement('label');
     label.className = 'mcfg-label';
     label.textContent = '隐私模式';
-    label.dataset.tip = '开启后，发往该模型账号的历史、输入与工具读取内容会自动脱敏；本地聊天界面仍显示原文。';
-    labelInline.append(label);
+    label.dataset.tip = '开启后，发往该模型账号的输入、历史与工具读取内容会自动脱敏；聊天界面与本地记录仍显示原文。';
     const hint = document.createElement('span');
-    hint.className = 'me-muted-text';
-    hint.textContent = '本地显示原文';
-    labelInline.appendChild(hint);
+    hint.className = 'me-f-hint';
+    hint.textContent = '发往模型的内容自动脱敏，本地显示原文';
+    labelInline.append(label, hint);
 
     const inlineCtl = document.createElement('span');
     inlineCtl.className = 'me-inline-check ai-privacy-account-controls';
+    // 不传 mcfg-select 等框样式类：adoptNativeSelect 会把 sel.className 合并到外层 .set-select 上造成双框；
+    // 自绘下拉本体已有 .set-select 标准外观，这里只挂宽度类。
     const levelSelect = createSelect({
-        variant: 'compact',
         title: '隐私保护等级',
         options: [
             {value: 'l2', label: 'L2 全量出站'},
@@ -427,10 +436,14 @@ export function ensureAccountPrivacyRowControls(onOpenRules?: () => void): Accou
         title: '开启：发往该模型的内容自动脱敏；关闭：不写 privacy 键。开启 L3 后额外拦截 .env 等高敏文件读取并省略媒体。',
         attrs: {'aria-label': '账号隐私模式'},
     });
+    // 与「完整 URL」右侧开关同尺寸（.me-switch 缩放规则）
+    sw.element.classList.add('me-switch');
     inlineCtl.append(levelSelect.element, sw.element);
     if (onOpenRules) {
+        // 不传 appearance:'plain'：使用标准 dlg-btn，与「测试连接」「拉取模型列表」按钮完全一致
         const rulesBtn = createButton({
-            label: '识别规则…', appearance: 'plain', size: 'sm',
+            label: '识别规则…',
+            className: 'ai-privacy-rules-btn',
             tip: '打开设置页「隐私」分区，单独开关各类识别规则与自定义词表',
             onClick: () => onOpenRules(),
         });
@@ -439,7 +452,7 @@ export function ensureAccountPrivacyRowControls(onOpenRules?: () => void): Accou
 
     labelRow.append(labelInline, inlineCtl);
     row.appendChild(labelRow);
-    anchorField.after(row);
+    placeAfterTemp(row);
 
     cachedAccountPrivacyRow = {
         row,

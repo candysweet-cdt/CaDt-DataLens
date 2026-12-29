@@ -14,6 +14,8 @@ import {iconSvg} from '../../core/icons.ts';
 import {createButton, createIconButton, attachDismissibleLayer} from '../../core/ui/public.ts';
 import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
 import {isSnapshot} from '../tools/isolation-provider.ts';
+import {isChatSession} from '../session/ai-session-scope.ts';
+import {appendAITodoRows} from '../chat/ai-todos.ts';
 
 export const SUMMARY_MIN_WIDTH = 250;
 export const SUMMARY_MAX_WIDTH = 440;
@@ -23,7 +25,7 @@ export const SUMMARY_DRAWER_MAX_WIDTH = 300;
 export const SUMMARY_DRAWER_RATIO = 0.86;
 
 export type SummaryLayoutMode = 'split' | 'drawer';
-export type SummarySectionKind = 'pending' | 'desktop' | 'agents' | 'terms' | 'timers' | 'mailbox' | 'schedules' | 'worktree';
+export type SummarySectionKind = 'pending' | 'todos' | 'desktop' | 'agents' | 'terms' | 'timers' | 'mailbox' | 'schedules' | 'worktree';
 
 export function clampSummaryWidth(value: unknown): number {
     const n = Number(value);
@@ -123,9 +125,7 @@ export function createPendingCycleTracker() {
 }
 
 export type AISummaryPanelDeps = {
-    panel: HTMLElement;
-    root: HTMLElement;
-    toggleBtn: HTMLElement;
+    elements: {panel: HTMLElement; root: HTMLElement; toggleBtn: HTMLElement};
     settings: Record<string, any>;
     persistLight: () => void;
     currentSession: () => any;
@@ -163,6 +163,8 @@ export type AISummaryPanelDeps = {
         toggle: () => unknown;
     };
     hideLegacyOverlays: () => void;
+    /** 摘要让位宽变化后请宿主重排 JS 定位的浮层（回到底部按钮等按 composer 中心写内联坐标）。 */
+    onLayout?: () => void;
 };
 
 export type AISummaryPanelHandle = {
@@ -181,6 +183,7 @@ export type AISummaryPanelHandle = {
 
 const SECTION_DEFS: Array<{kind: SummarySectionKind; title: string}> = [
     {kind: 'pending', title: '待处理提问'},
+    {kind: 'todos', title: '任务列表'},
     {kind: 'desktop', title: '桌面控制'},
     {kind: 'agents', title: '智能体团队'},
     {kind: 'terms', title: '后台终端'},
@@ -211,10 +214,8 @@ function focusSafely(el: {focus?: (opts?: any) => void} | null) {
 }
 
 export function createAiSummaryPanel(deps: AISummaryPanelDeps): AISummaryPanelHandle {
-    const panel = deps.panel;
-    const root = deps.root;
+    const {panel, root, toggleBtn} = deps.elements;
     const settings = deps.settings;
-    const toggleBtn = deps.toggleBtn;
     const closeBtn = createIconButton({
         icon: 'close', accessibleName: '收起摘要面板',
         tip: '收起摘要', appearance: 'plain', className: 'ai-icon-btn',
@@ -319,9 +320,19 @@ export function createAiSummaryPanel(deps: AISummaryPanelDeps): AISummaryPanelHa
         };
     }
 
+    function chatTodos(): {status: string; content: string}[] {
+        const session = deps.currentSession();
+        return isChatSession(session) && Array.isArray(session.todos) ? session.todos : [];
+    }
+
     function sectionMeta(kind: SummarySectionKind): {visible: boolean; meta: string} {
         const session = deps.currentSession();
         switch (kind) {
+        case 'todos': {
+            const list = chatTodos();
+            const done = list.filter(item => item.status === 'completed').length;
+            return {visible: list.length > 0, meta: '已完成 ' + done + '/' + list.length};
+        }
         case 'pending': {
             const count = deps.pending.list().length;
             return {visible: true, meta: count > 0 ? String(count) : '0'};
@@ -469,6 +480,9 @@ export function createAiSummaryPanel(deps: AISummaryPanelDeps): AISummaryPanelHa
         } else if (kind === 'pending') {
             ref.body.textContent = '';
             deps.pending.renderPop(ref.body, {showTitle: false, onNavigate: onPendingNavigate});
+        } else if (kind === 'todos') {
+            ref.body.textContent = '';
+            appendAITodoRows(ref.body, chatTodos());
         } else if (kind === 'agents') {
             deps.subagents.renderChipsPop('agents', {host: ref.body, showTitle: false, onNavigate: onBusinessNavigate});
         } else if (kind === 'terms') {
@@ -712,6 +726,7 @@ export function createAiSummaryPanel(deps: AISummaryPanelDeps): AISummaryPanelHa
         rootEl.style.width = appliedWidth + 'px';
 
         syncDrawerStack();
+        deps.onLayout?.();
 
         if (!effectiveOpen) {
             dirtySections.clear();
@@ -813,6 +828,7 @@ export function createAiSummaryPanel(deps: AISummaryPanelDeps): AISummaryPanelHa
         if (effectiveOpen) {
             panel.style.setProperty('--ai-summary-w', appliedWidth + 'px');
             root.style.width = appliedWidth + 'px';
+            deps.onLayout?.();
             syncAllSectionChrome();
             if (sessionChanged) {
                 renderOpenBodiesNow();

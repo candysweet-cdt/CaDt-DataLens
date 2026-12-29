@@ -351,6 +351,14 @@
     min-width: 0;
     max-width: none;
 }
+/* 换侧按钮只在「标签页（内容区）与 AI 面板」真正并排时显示：
+   只剩 AI 面板（无活动文档时 ai-dock-fill 占满 / 编辑区收起 ai-editor-collapsed）、
+   全屏覆盖内容区、独立悬浮窗里换边既看不出来点了也没效果，一律收起。
+   （标签页 / 文档开关会让 refreshDockFill 切换 ai-dock-fill，此规则随之生效） */
+#top-row.ai-dock-fill #ai-side-btn,
+#top-row.ai-editor-collapsed #ai-side-btn,
+#ai-panel.ai-fullscreen #ai-side-btn,
+body.ai-float-window #ai-side-btn { display: none; }
 #ai-panel.ai-snap,
 #ai-panel.ai-float {
     position: absolute;
@@ -694,8 +702,8 @@
     overflow-anchor: none;
 }
 .ai-messages > :first-child { margin-top: 14px; }
-.ai-messages > :last-child { margin-bottom: 18px; }
-.ai-load-earlier { align-self: stretch; flex: none; display: flex; justify-content: center; }
+.ai-messages > :last-child { margin-bottom: 8px; }
+.ai-load-earlier, .ai-load-newer { align-self: stretch; flex: none; display: flex; justify-content: center; }
 .ai-load-earlier-btn {
     max-width: 100%;
     padding: 3px 12px;
@@ -1928,9 +1936,7 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 .ai-msg:is(:hover, :focus-within) .ai-msg-actions,
 .ai-msg.actions-visible .ai-msg-actions { opacity: 1; }
 /* 单聊保留页脚时间与操作，工作入口随当前消息区切换。 */
-#ai-panel:not(.ai-group-mode):has(> #ai-messages.ai-chat-mode) :is(#ai-git, #ai-new-session),
-#ai-panel:not(.ai-group-mode):has(> #ai-messages.ai-chat-tools-off) :is(#ai-chip-agents, #ai-chip-terms),
-#ai-panel:not(.ai-group-mode):has(> #ai-messages.ai-chat-mode) :is(#ai-chip-agents, #ai-chip-terms):has(.ai-chip-count.hidden) .ai-chip-label,
+#ai-panel:not(.ai-group-mode):has(> #ai-messages.ai-chat-mode) :is(#ai-git, #ai-new-session, #ai-chip-agents, #ai-chip-terms),
 #ai-messages.ai-chat-mode > .ai-msg.assistant > .ai-msg-meta {
     display: none;
 }
@@ -3193,6 +3199,30 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     font-size: var(--fs-11);
 }
 .ai-stats.hidden { display: none; }
+/* 聊天权限与可见统计共用一行，按统计栏实际可用宽度收起档位名称。 */
+.ai-stats-wrap:has(> #ai-permission) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px 10px;
+    container-type: inline-size;
+    & .ai-stats:not(.hidden) { display: contents; }
+    & #ai-permission {
+        flex: none;
+        height: var(--ctl-h-xs);
+        padding: 0 var(--sp-3);
+        gap: var(--sp-2);
+        font-size: var(--fs-11);
+    }
+    & #ai-permission .ai-chip-chev { display: none; }
+    & #ai-permission[data-scope="read"] { color: var(--muted); }
+    & #ai-permission[data-scope="auto"] { color: var(--accent); }
+    @container (max-width: 540px) {
+        & #ai-permission .ai-permission-label { display: none; }
+    }
+}
+.ai-composer.is-archived + .ai-stats-wrap #ai-permission { opacity: .5; pointer-events: none; }
 /* 空会话作用域行（本地 · 工作区 · 分支）：与统计行同一块位置，互斥显示。
    左对齐、与统计行同字号同色——它是一条元信息，不是一组控件：
    整行不画外框、不铺底色，只有两个可点项在 hover 时浮一层浅底（与 .ai-stat-btn 同款）。 */
@@ -7144,7 +7174,7 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
         margin-bottom: min(3vh, 24px);
     }
 }
-/* 单行聊天框。保留按钮原有 DOM 与事件，附件、队列与提示独占一行。 */
+/* 聊天框短句与按钮同行，长文或窄面板将工具栏排在正文下方。 */
 #ai-panel:not(.ai-group-mode):has(> #ai-messages.ai-chat-mode) .ai-composer:not(.ai-takeover-active) {
     --ai-composer-focus-line: var(--ai-composer-line);
     flex-flow: row wrap;
@@ -7157,17 +7187,6 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     & > :not(.ai-input-wrap, .ai-composer-bottom) { flex: 1 0 100%; min-width: 0; }
     & .ai-composer-bottom { display: contents; }
     & #ai-scope-notice { display: none; }
-    & #ai-permission {
-        flex: none;
-        width: var(--ctl-h-lg);
-        height: var(--ctl-h-lg);
-        padding: 0;
-        justify-content: center;
-    }
-    & #ai-permission :is(.ai-permission-label, .ai-chip-chev) { display: none; }
-    & #ai-permission .ai-permission-icon svg { width: 16px; height: 16px; }
-    & #ai-permission[data-scope="read"] { color: var(--muted); }
-    & #ai-permission[data-scope="auto"] { color: var(--accent); }
     & .ai-plus-btn { width: 34px; height: 34px; font-size: var(--fs-20); color: var(--text); }
     & .ai-input-wrap { order: 1; flex: 1 1 100px; min-width: 0; }
     & .ai-input {
@@ -7186,9 +7205,14 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     & #ai-model-chip { max-width: min(34cqi, 230px); }
     & .ai-send-btn { width: 34px; height: 34px; }
     & .ai-send-btn svg { width: 18px; height: 18px; }
+    & .ai-input-wrap:has(.ai-input.is-multiline) {
+        order: 0;
+        flex-basis: 100%;
+        padding-inline: 6px;
+    }
+    & .ai-input-wrap:has(.ai-expand-btn:not(.hidden)) { padding-right: 30px; }
     @container (max-width: 420px) {
         & .ai-input-wrap { order: 0; flex-basis: 100%; padding-inline: 6px; }
-        & :is(.ai-plus-btn, #ai-permission) { order: 1; }
         & #ai-model-chip { max-width: 48cqi; }
     }
     @container (width > 400px) {

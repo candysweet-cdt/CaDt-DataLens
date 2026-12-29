@@ -14,6 +14,7 @@
 //      提前求值会撞 TDZ。
 //   ③ 工厂内部不 import 其他 compose 工厂（`compose-boundary.test.ts` ①）；需要别的域能力时由主文件经第二实参 `cross` 传入。
 import {createAITodos} from '../chat/ai-todos.ts';
+import {isChatSession} from '../session/ai-session-scope.ts';
 import {createAIChangesUI} from '../chat/ai-changes-ui.ts';
 import {createAIReminders} from '../chat/ai-reminders.ts';
 import {createAITranscriptView} from '../chat/ai-transcript-view.ts';
@@ -911,6 +912,15 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
 
     function renderStats(estimate?: {percent: number}): void {
         const session = ports.currentSession();
+        // 复用原按钮和菜单锚点。空聊天的统计行会隐藏，权限放在它的外层。
+        const {permission, statsWrap, attachBtn} = el;
+        if (permission && statsWrap && attachBtn) {
+            if (isChatSession(session)) {
+                if (permission.parentElement !== statsWrap) statsWrap.prepend(permission);
+            } else if (permission.parentElement === statsWrap) {
+                attachBtn.after(permission);
+            }
+        }
         const show = !!(session && ((session.messages && session.messages.length) || (session.archived && session.archived.length)));
         // 空会话时统计行为空（下面整行隐藏）：同一块位置改画作用域行（本地 · 工作区 · 分支）。
         // 两者互斥、共用 .ai-stats-wrap 的高度，所以「没有用量」不再是纯空白。

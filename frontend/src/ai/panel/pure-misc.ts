@@ -81,10 +81,10 @@ export function scopeIcon(scope: any) {
 }
 
 export function scopeDescription(scope: any) {
-    if (scope === 'full') return '不再询问，可自由访问用户的文件、终端和网络';
-    if (scope === 'auto') return '仅在检测到潜在风险时询问（页面点击 / 输入也会问）';
-    if (scope === 'edit') return '执行命令、修改工作区文件前，始终询问';
-    return '只能查看文件与页面，不执行修改';
+    if (scope === 'full') return '不再询问，可访问文件、终端和网络';
+    if (scope === 'auto') return '遇到风险或在网页上点击、输入时询问';
+    if (scope === 'edit') return '执行命令、修改文件前询问';
+    return '仅查看文件和页面，不做修改';
 }
 
 /**

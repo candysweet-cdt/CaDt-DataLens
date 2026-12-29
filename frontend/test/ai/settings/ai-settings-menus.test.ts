@@ -194,7 +194,7 @@ function makeEnv(over = {}) {
 
 const labelsOf = (items) => items.filter((item) => item && item.label).map((item) => item.label);
 
-test('权限菜单：三行会话模式 + 四档权限 + 分隔线，档位图标/危险色/徽标齐全', () => {
+test('权限菜单：会话模式（含桌面控制下方的隐私保护）+ 四档权限 + 分隔线，档位图标/危险色/徽标齐全', () => {
     const env = makeEnv({getConfig: () => ({autoClassifier: true, localClassifierEnabled: false})});
     withFakeDom(() => {
         createAISettingsMenus(env.deps).showPermissionMenu();
@@ -202,7 +202,9 @@ test('权限菜单：三行会话模式 + 四档权限 + 分隔线，档位图�
     assert.equal(env.calls.menus.length, 1, '必须转调宿主的上下文菜单');
     const items = env.calls.menus[0].items;
     assert.deepEqual(labelsOf(items),
-        ['计划模式', '隔离工作区', '桌面控制', '只读访问', '每次询问', '自动审批', '完全权限']);
+        ['计划模式', '隔离工作区', '桌面控制', '隐私保护 · 关', '只读访问', '每次询问', '自动审批', '完全权限']);
+    const pvItem = items[items.findIndex((item) => String(item.label || '').startsWith('桌面控制')) + 1];
+    assert.ok(pvItem && String(pvItem.label).startsWith('隐私保护') && Array.isArray(pvItem.submenu), '隐私保护必须紧跟在桌面控制正下方且为子菜单');
     // 底部权限胶囊：向上展开、底边贴胶囊，锚点必须是 el.permission
     assert.equal(env.calls.menus[0].opts.anchor, env.deps.el.permission);
     assert.equal(env.calls.menus[0].opts.anchorAbove, true);
@@ -250,7 +252,7 @@ test('权限菜单：点档位走宿主的 setScope（菜单不自己写会话�
     assert.equal(env.session.scope, 'full');
 });
 
-test('权限菜单：聊天会话多一行「聊天配图」子菜单（四个档位名、无说明、父行带当前档）；工作会话没有', () => {
+test('权限菜单：聊天会话多一行「聊天配图」子菜单（隐私保护之下、四个档位名、无说明、父行带当前档）；工作会话没有', () => {
     const isVisual = (item) => String(item && item.label).startsWith('聊天配图');
     const work = makeEnv();
     withFakeDom(() => {
@@ -268,9 +270,9 @@ test('权限菜单：聊天会话多一行「聊天配图」子菜单（四个�
         createAISettingsMenus(env.deps).showPermissionMenu();
     });
     const items = env.calls.menus[0].items;
-    // 位置：三个模式项之后、四档权限之前
+    // 位置：隐私保护之后、四档权限之前
     assert.deepEqual(labelsOf(items),
-        ['计划模式', '隔离工作区', '桌面控制', '聊天配图 · 适中', '只读访问', '每次询问', '自动审批', '完全权限']);
+        ['计划模式', '隔离工作区', '桌面控制', '隐私保护 · 关', '聊天配图 · 适中', '只读访问', '每次询问', '自动审批', '完全权限']);
     const item = items.find(isVisual);
     assert.equal(item.icon, 'image');
     assert.deepEqual(item.submenu.map((sub) => sub.label), ['较多', '适中', '较少', '禁用']);

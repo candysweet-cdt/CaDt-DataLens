@@ -4,6 +4,7 @@
 // todosReminderText / assistantMessagesSinceTodoAnchor / todosReminderDue / isTodoReminderMessage。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type {SessionLike} from '../../../src/ai/core/ai-contract-types.ts';
 import {
     assistantMessagesSinceTodoAnchor,
     createAITodos,
@@ -17,6 +18,22 @@ import {
     todosReminderText,
     todoSummaryNoteOf,
 } from '../../../src/ai/chat/ai-todos.ts';
+
+test('聊天任务只通知摘要，工作工具开关不改变位置，整表替换才刷新', () => {
+    const session = {id:'chat', mode:'chat', workTools:false, todos:[{status:'pending', content:'整理'}]};
+    let updates = 0;
+    const todos = {innerHTML:'旧任务', classList:{add(name:string) { assert.equal(name, 'hidden'); }}};
+    const mod = createAITodos({el:{todos} as any, currentSession:()=>session as SessionLike, settings:{}, positionOverlays() {}});
+    mod.setSummaryListener(() => updates++);
+    mod.renderTodos();
+    assert.equal(todos.innerHTML, '');
+    session.workTools = true;
+    mod.renderTodos();
+    assert.equal(updates, 1);
+    session.todos = [];
+    mod.renderTodos();
+    assert.equal(updates, 2);
+});
 
 function makeMod(settings) {
     return createAITodos({

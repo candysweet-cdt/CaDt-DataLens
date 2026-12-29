@@ -70,37 +70,46 @@ export function renderAIPrivacySettingsPane(container: HTMLElement, deps: AIPriv
 
     container.replaceChildren();
 
-    // 1) 说明卡
-    const introCard = document.createElement('div');
-    introCard.className = 'set-card ai-privacy-intro-card';
-    const introTitle = document.createElement('div');
-    introTitle.className = 'set-group-title';
-    introTitle.textContent = '隐私识别与出站脱敏';
-    const introDesc = document.createElement('div');
-    introDesc.className = 'set-desc';
-    introDesc.textContent = '这里决定「识别哪些类型的敏感信息」。某类关闭后，发送前提醒与发往模型的脱敏都不再处理这一类；对哪些模型账号和会话启用脱敏，由账号编辑器里的「隐私模式」和会话「隐私」菜单分别控制。所有识别均在本地完成；聊天界面与本地记录始终显示原文。';
-    introCard.append(introTitle, introDesc);
-    container.appendChild(introCard);
+    // 严格按设置页原生版式：组标题 .set-group-title 放在卡片 .set-card 外部正上方（同级兄弟），
+    // 卡片内部只用 .set-row / .set-row-top 承载内容，绝不把组标题塞进卡里。
 
-    // 2) 全局显示选项卡（2 行）
+    function makeGroupTitle(text: string): HTMLElement {
+        const el = document.createElement('div');
+        el.className = 'set-group-title';
+        el.textContent = text;
+        return el;
+    }
+
+    function makeSettingRow(titleText: string, descText: string): {row: HTMLElement; control: HTMLElement} {
+        const row = document.createElement('div');
+        row.className = 'set-row';
+        const main = document.createElement('div');
+        main.className = 'set-main';
+        const title = document.createElement('div');
+        title.className = 'set-title';
+        title.textContent = titleText;
+        const desc = document.createElement('div');
+        desc.className = 'set-desc';
+        desc.textContent = descText;
+        main.append(title, desc);
+        const control = document.createElement('div');
+        control.className = 'set-control';
+        row.append(main, control);
+        return {row, control};
+    }
+
+    // 1) 识别与媒体选项（组头在卡片外）
+    const optGroup = makeGroupTitle('识别与媒体选项');
     const optCard = document.createElement('div');
     optCard.className = 'set-card';
 
-    const styleRow = document.createElement('div');
-    styleRow.className = 'set-row';
-    const styleMain = document.createElement('div');
-    styleMain.className = 'set-main';
-    const styleTitle = document.createElement('div');
-    styleTitle.className = 'set-title';
-    styleTitle.textContent = '掩码风格';
-    const styleDesc = document.createElement('div');
-    styleDesc.className = 'set-desc';
-    styleDesc.textContent = '手机号等可读信息如何打码；密钥类始终保持编号占位不露首尾。';
-    styleMain.append(styleTitle, styleDesc);
-    const styleControl = document.createElement('div');
-    styleControl.className = 'set-control';
+    const scopeNote = document.createElement('div');
+    scopeNote.className = 'ai-privacy-card-note';
+    scopeNote.textContent = '所有识别均在本机完成：聊天界面与本地会话记录始终显示原文，只对发往模型的内容打码。开关作用在识别层（决定哪些类型会被打码）；要启用或关闭脱敏本身，到权限菜单「桌面控制」下方的「隐私保护」子菜单、或账号编辑器里的「隐私模式」开关操作。';
+
     const styleSelect = createSelect({
         title: '掩码风格',
+        className: 'ai-privacy-opt-select',
         options: [
             {value: 'smart', label: '智能掩码（手机号 138****5438）'},
             {value: 'placeholder', label: '全部编号占位（如 [PRIV_PHONE_1]）'},
@@ -108,38 +117,26 @@ export function renderAIPrivacySettingsPane(container: HTMLElement, deps: AIPriv
         value: style,
     });
     styleSelect.setValue(style);
-    styleControl.appendChild(styleSelect.element);
-    styleRow.append(styleMain, styleControl);
+    const styleBuilt = makeSettingRow('掩码风格', '手机号等可读信息如何打码；密钥类始终保持编号占位不露首尾。');
+    styleBuilt.control.appendChild(styleSelect.element);
 
-    const mediaRow = document.createElement('div');
-    mediaRow.className = 'set-row';
-    const mediaMain = document.createElement('div');
-    mediaMain.className = 'set-main';
-    const mediaTitle = document.createElement('div');
-    mediaTitle.className = 'set-title';
-    mediaTitle.textContent = '图片/视频媒体处理';
-    const mediaDesc = document.createElement('div');
-    mediaDesc.className = 'set-desc';
-    mediaDesc.textContent = 'L2 下图片本身不做文字识别；L3 等级始终默认省略媒体。';
-    mediaMain.append(mediaTitle, mediaDesc);
-    const mediaControl = document.createElement('div');
-    mediaControl.className = 'set-control';
     const mediaSelect = createSelect({
         title: '媒体处理方式',
+        className: 'ai-privacy-opt-select',
         options: [
-            {value: 'keep', label: '按等级默认（L1/L2 照发并提示，L3 省略）'},
+            {value: 'keep', label: '按等级默认（L1/L2 照发，L3 省略）'},
             {value: 'omit', label: '一律省略媒体（任何等级都不发图片/视频）'},
         ],
         value: mediaMode,
     });
     mediaSelect.setValue(mediaMode);
-    mediaControl.appendChild(mediaSelect.element);
-    mediaRow.append(mediaMain, mediaControl);
+    const mediaBuilt = makeSettingRow('图片/视频媒体处理', 'L2 下图片本身不做文字识别；L3 等级始终默认省略媒体。');
+    mediaBuilt.control.appendChild(mediaSelect.element);
 
-    optCard.append(styleRow, mediaRow);
-    container.appendChild(optCard);
+    optCard.append(scopeNote, styleBuilt.row, mediaBuilt.row);
+    container.append(optGroup, optCard);
 
-    // 4) 本地试算预览先建引用（类别行开关变化时立刻刷新它）
+    // 2) 逐类别配置（组头在卡片外；试算预览先建引用，类别开关变化时零延迟刷新）
     const sandboxInput = createTextarea({
         rows: 3,
         placeholder: '输入想测试的文字…',
@@ -165,13 +162,9 @@ export function renderAIPrivacySettingsPane(container: HTMLElement, deps: AIPriv
         sandboxCount.textContent = r.count > 0 ? `命中 ${r.count} 处：${summary}` : '命中：无敏感信息';
     }
 
-    // 3) 逐类别配置行
+    const kindsGroup = makeGroupTitle('识别类别开关（每个类别可单独控制）');
     const kindsCard = document.createElement('div');
     kindsCard.className = 'set-card';
-    const kindsTitle = document.createElement('div');
-    kindsTitle.className = 'set-group-title';
-    kindsTitle.textContent = '识别类别开关（每个类别可单独控制）';
-    kindsCard.appendChild(kindsTitle);
 
     const sampleNodes: Partial<Record<PrivacyKind, HTMLElement>> = {};
     function refreshSamples() {
@@ -211,6 +204,7 @@ export function renderAIPrivacySettingsPane(container: HTMLElement, deps: AIPriv
 
     const wordsWrap = document.createElement('div');
     wordsWrap.className = 'ai-privacy-words-box';
+    // 不传 appearance:'plain'：保留核心 dlg-btn + sm 标准按钮外观（plain 会剥掉按钮类变成原生裸按钮）。
     const wordsSaveBtn = createButton({label: '保存词表', size: 'sm', onClick: saveWords});
     const wordsBtnRow = document.createElement('div');
     wordsBtnRow.className = 'ai-privacy-words-actions';
@@ -233,22 +227,11 @@ export function renderAIPrivacySettingsPane(container: HTMLElement, deps: AIPriv
     }
 
     for (const meta of PRIVACY_KIND_META) {
-        const row = document.createElement('div');
-        row.className = 'set-row ai-privacy-kind-row';
-        row.dataset.kind = meta.kind;
+        const built = makeSettingRow(meta.label, meta.description);
+        built.row.classList.add('ai-privacy-kind-row');
+        built.row.dataset.kind = meta.kind;
+        built.control.classList.add('ai-privacy-kind-control');
 
-        const main = document.createElement('div');
-        main.className = 'set-main';
-        const title = document.createElement('div');
-        title.className = 'set-title';
-        title.textContent = meta.label;
-        const desc = document.createElement('div');
-        desc.className = 'set-desc';
-        desc.textContent = meta.description;
-        main.append(title, desc);
-
-        const control = document.createElement('div');
-        control.className = 'set-control ai-privacy-kind-control';
         const sampleCode = document.createElement('code');
         sampleCode.className = 'ai-privacy-kind-sample';
         sampleNodes[meta.kind] = sampleCode;
@@ -261,17 +244,16 @@ export function renderAIPrivacySettingsPane(container: HTMLElement, deps: AIPriv
         sw.control.addEventListener('change', () => {
             const next = setPrivacyKindEnabled(kindsMap, meta.kind, sw.control.checked);
             kindsMap = next;
-            runSandbox(); // 立即生效试算，不等网络/磁盘往返
+            runSandbox();
             saveKey('privacyKinds', next);
         });
 
-        control.append(sampleCode, sw.element);
-        row.append(main, control);
-        kindsCard.appendChild(row);
+        built.control.replaceChildren(sampleCode, sw.element);
+        kindsCard.appendChild(built.row);
 
         if (meta.kind === 'custom') {
             const customBox = document.createElement('div');
-            customBox.className = 'set-row-top';
+            customBox.className = 'set-row-top ai-privacy-words-section';
             const label = document.createElement('div');
             label.className = 'set-desc';
             label.textContent = '自定义敏感词（字面匹配，正则元字符按普通字符处理）：';
@@ -279,20 +261,17 @@ export function renderAIPrivacySettingsPane(container: HTMLElement, deps: AIPriv
             kindsCard.appendChild(customBox);
         }
     }
+    container.append(kindsGroup, kindsCard);
 
-    // 4) 本地试算卡
-    const sandboxCard = document.createElement('div');
-    sandboxCard.className = 'set-card ai-privacy-sandbox-card';
-    const sandboxHead = document.createElement('div');
-    sandboxHead.className = 'ai-privacy-sandbox-head';
-    const sandboxTitle = document.createElement('span');
-    sandboxTitle.className = 'set-group-title';
-    sandboxTitle.textContent = '试试识别效果（纯本地测试，不会发送或保存）';
+    // 3) 本地试算：组标题与「收起/展开试算」标准按钮同排放在卡片外面上方，卡片内只放试算内容
+    const sandboxGroupBar = document.createElement('div');
+    sandboxGroupBar.className = 'ai-privacy-group-bar';
+    sandboxGroupBar.appendChild(makeGroupTitle('本地试算（纯本地测试，不会发送或保存）'));
     const sandboxBody = document.createElement('div');
-    sandboxBody.className = 'ai-privacy-sandbox-body';
+    sandboxBody.className = 'set-row-top ai-privacy-sandbox-body';
     sandboxBody.append(sandboxInput.element, sandboxResult, sandboxCount);
     const toggleSandboxBtn = createButton({
-        label: '收起试算', size: 'sm', appearance: 'plain',
+        label: '收起试算', size: 'sm',
         onClick: () => {
             const hidden = sandboxBody.classList.toggle('hidden');
             toggleSandboxBtn.textContent = hidden ? '展开试算' : '收起试算';
@@ -300,10 +279,13 @@ export function renderAIPrivacySettingsPane(container: HTMLElement, deps: AIPriv
         },
     });
     toggleSandboxBtn.setAttribute('aria-expanded', 'true');
-    sandboxHead.append(sandboxTitle, toggleSandboxBtn);
-    sandboxCard.append(sandboxHead, sandboxBody);
+    sandboxGroupBar.appendChild(toggleSandboxBtn);
 
-    container.append(kindsCard, sandboxCard);
+    const sandboxCard = document.createElement('div');
+    sandboxCard.className = 'set-card ai-privacy-sandbox-card';
+    sandboxCard.appendChild(sandboxBody);
+
+    container.append(sandboxGroupBar, sandboxCard);
 
     styleSelect.control.addEventListener('change', () => {
         style = normalizePrivacyStyle(styleSelect.control.value);

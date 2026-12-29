@@ -17,6 +17,8 @@
 
 import {AI_SCOPES, aiNowId} from '../core/ai-constants.ts';
 import {isChatSession} from '../session/ai-session-scope.ts';
+import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';
+import {buildPrivacyMenuItem} from '../chat/ai-privacy-session-menu.ts';
 import {CHAT_VISUAL_MODES, CHAT_VISUAL_MODE_LABELS, chatVisualModeOf} from '../session/ai-session-visual-mode.ts';
 import {createInput} from '../../core/ui/public.ts';
 import {iconSvg} from '../../core/icons.ts';
@@ -93,6 +95,8 @@ export type AISettingsMenusDeps = {
         togglePlanMode: () => void;
         /** 改当前聊天会话的配图档位（较多 / 适中 / 较少 / 禁用）；非聊天会话与生成中返回 false。 */
         setVisualMode: (mode: string) => boolean;
+        /** 隐私模式开关写入 session.privacyMode/privacyLevel 后触发会话元数据落盘。 */
+        persistSessionMeta?: () => void;
         isSessionBusy: (id: string) => boolean;
         /** 桌面控制可用性快照（可变 let，getter 只读）：kind 五态决定菜单描述文案。 */
         availability: () => {kind?: string; state?: string} | null;
@@ -222,9 +226,7 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
                 label: '计划模式',
                 description: running
                     ? '生成中不能切换，请先停止当前轮次'
-                    : (session && session.planMode
-                        ? '编辑前先出只读计划；批准后我再动手（点此关闭）'
-                        : '编辑前先出只读计划，批准后再动手'),
+                    : '先出计划，批准后再改',
                 icon: 'compass',
                 selected: !!(session && session.planMode),
                 disabled: running,
@@ -235,8 +237,8 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
                 description: running
                     ? '生成中不能切换，请先停止当前轮次'
                     : (worktree
-                        ? '改动落在 ' + worktreeRelPath(worktree.name) + '/；点此查看路径与改动统计（可丢弃）'
-                        : '在目录快照或 Git 工作树内试改；完成后逐文件审批回灌'),
+                        ? '查看路径与改动：' + worktreeRelPath(worktree.name) + '/'
+                        : '在副本中修改，逐文件确认后合并'),
                 icon: 'folder',
                 selected: !!worktree,
                 disabled: running,
@@ -252,10 +254,8 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
                 description: (desktopAvail && desktopAvail.kind !== DESKTOP_AVAILABILITY.READY)
                     ? (desktopAvailabilitySummary(desktopAvail) || '不可用：请到 应用页面 → 外部工具 → 桌面控制 检查')
                     : (session && deps.permission.activeOn(session)
-                        ? 'AI 正在控制你的电脑；点此关闭并立即收回'
-                        : (session && deps.permission.enabledOn(session)
-                            ? '本会话已启用（AI 进入控制模式后才动手）；点此关闭'
-                            : '让 AI 操作第三方原生窗口：点击、输入、滚动；开启后仍需 AI 进入控制模式才动手')),
+                        ? 'AI 正在控制电脑，点击立即收回'
+                        : '进入控制模式后，AI 才能操作其他窗口'),
                 icon: 'cursor',
                 selected: !!(session && deps.permission.enabledOn(session)),
                 // 只有真没装才置灰；已装但没起来要让用户点得动（点了会给出真因与修法）
@@ -264,7 +264,21 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
                 action: () => side ? side.option('desktop',String(!deps.permission.enabledOn(side.session))) : deps.permission.toggle(),
             },
         ];
-        // 「聊天配图」排在三个模式项之后、权限档之前：它也是会话级的状态，只是只对聊天会话存在
+        // 隐私保护入口排在「桌面控制」正下方：复用原生 ctx-menu 二级菜单，不另挂底栏胶囊。
+        modeItems.push(buildPrivacyMenuItem({
+            session,
+            accountPrivacy: resolveSessionModelRef(session as any, config).profile?.privacy,
+            onApply: (patch) => {
+                if (!session) return;
+                if (patch.privacyMode) (session as any).privacyMode = patch.privacyMode;
+                if (patch.privacyLevel) (session as any).privacyLevel = patch.privacyLevel;
+                if (!(session as any).privacyLevel) (session as any).privacyLevel = 'l2';
+                deps.permission.persistSessionMeta?.();
+                window.dispatchEvent(new CustomEvent('ai-privacy-changed'));
+            },
+            onOpenRules: () => deps.dialogs.openSettings('privacy'),
+        }));
+        // 「聊天配图」排在模式项之后、权限档之前：它也是会话级的状态，只是只对聊天会话存在
         if (side) modeItems.splice(1,1); // 侧聊与父会话共用工作区，不能另建隔离区。
         const visualItem = chatVisualItem(session, running);
         const items: any[] = modeItems.concat(

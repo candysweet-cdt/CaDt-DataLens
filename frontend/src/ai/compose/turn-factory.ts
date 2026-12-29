@@ -31,6 +31,7 @@ import {getComposerSwitchChecked, setComposerSwitchChecked, computeRawValuesForT
 import {createAIPrivacyBanner} from '../chat/ai-privacy-banner.ts';
 import {normalizeAccountPrivacy} from '../../core/ai-settings/privacy-policy.ts';
 import {canSendMessage, isChatSession} from '../session/ai-session-scope.ts';
+import {composerGenerationHint} from '../chat/ai-message-queue.ts';
 import type {createAITurnRuntime} from '../turn/ai-turn-runtime.ts';
 import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from '../chat/ai-layout-motion.ts';
 import {shouldRebuildBeforeToolCard} from '../chat/ai-transcript-incremental.ts';
@@ -554,7 +555,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         if (mirrorStream) {
             // 提示本轮实际使用的模型；对话中切换模型要到下一条消息才生效
             const running = (mirrorStream.profileCfg && mirrorStream.profileCfg.model) || (entryOf(currentSession()) || {}).model || '';
-            if (el.hint) el.hint.textContent = '生成中' + (running ? ' · ' + running : '');
+            if (el.hint) el.hint.textContent = composerGenerationHint(viewing, running);
         } else if (compact) {
             if (el.hint) el.hint.textContent = '正在压缩上下文…';
         }

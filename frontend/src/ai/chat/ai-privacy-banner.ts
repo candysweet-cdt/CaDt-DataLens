@@ -1,14 +1,14 @@
-// 输入框上方隐私风险提醒条（带 Switch）+ 会话隐私胶囊与菜单。
+// 输入框上方隐私风险提醒条（带 Switch 单次放行）。会话开关入口在「权限」菜单的「隐私保护」子菜单。
 // Switch 状态真源在 ai-privacy-queue.ts（按会话内存保存，切会话强制复位开、入队/提交受理即复位开）。
 
 import {iconSvg} from '../../core/icons.ts';
 import {
-    createButton, createIconButton, openModal, createSwitch, createSelect,
+    createButton, createIconButton, openModal, createSwitch,
     attachDismissibleLayer, placePopover,
 } from '../../core/ui/public.ts';
 import {
     resolvePrivacyDecision, normalizeAccountPrivacy, disabledKindsFromMap,
-    type AccountPrivacyConfig, type PrivacyKind, type PrivacyLevel,
+    type AccountPrivacyConfig, type PrivacyKind,
 } from '../../core/ai-settings/privacy-policy.ts';
 import {
     redactPrivacyText, formatPrivacyByKindSummary, PRIVACY_KIND_SHORT_LABEL,
@@ -129,7 +129,7 @@ export type PrivacyBannerHost = {
 };
 
 const NOOP_BANNER = {
-    element: null, pillElement: null,
+    element: null,
     scheduleRefresh: () => {}, refreshNow: () => {},
     refreshForSession: (_session?: any) => {}, applyView: () => {},
 };
@@ -166,14 +166,6 @@ export function createAIPrivacyBanner(deps: PrivacyBannerHost) {
     const todosEl = document.getElementById('ai-todos');
     if (stack) stack.insertBefore(root, todosEl && todosEl.parentElement === stack ? todosEl : null);
     else root.classList.add('hidden');
-
-    // 会话隐私胶囊（放在 #ai-worktree 旁）
-    // 绝不能带 ai-mode-pill：该类在 ai.css 中默认 display:none、仅 .active 才显示，会把未开启时的入口藏起来。
-    const pill = createButton({label: '隐私', icon: 'shield', iconSize: 14, appearance: 'plain', className: 'ai-privacy-pill ai-pill'});
-    pill.setAttribute('aria-pressed', 'false');
-    const worktreeEl = document.getElementById('ai-worktree');
-    if (worktreeEl && worktreeEl.parentElement) worktreeEl.after(pill);
-    else document.querySelector('.ai-composer-bottom')?.appendChild(pill);
 
     const confirmedHighRiskSessions = new Set<string>();
     let boundSessionId = '';
@@ -218,7 +210,6 @@ export function createAIPrivacyBanner(deps: PrivacyBannerHost) {
             setComposerSwitchChecked(sid, true);
             switchBuilt.control.checked = true;
             root.classList.add('hidden');
-            updatePill();
             return;
         }
         root.classList.toggle('hidden', !vm.visible);
@@ -235,7 +226,6 @@ export function createAIPrivacyBanner(deps: PrivacyBannerHost) {
             switchBuilt.control.checked = vm.switchChecked;
             switchBuilt.control.disabled = vm.switchDisabled;
         }
-        updatePill();
     }
 
     function scheduleRefresh() {
@@ -252,20 +242,6 @@ export function createAIPrivacyBanner(deps: PrivacyBannerHost) {
             debounceTimer = null;
         }
         applyView();
-    }
-
-    function updatePill() {
-        const session = deps.getCurrentSession();
-        const accountPrivacy = session ? normalizeAccountPrivacy(deps.getAccountPrivacy(session)) : {enabled: false, level: 'l2' as const};
-        const policy = resolvePrivacyDecision({
-            sessionMode: session?.privacyMode, sessionLevel: session?.privacyLevel, accountPrivacy,
-        });
-        pill.classList.toggle('is-active', policy.active);
-        pill.classList.toggle('active', policy.active);
-        pill.setAttribute('aria-pressed', String(policy.active));
-        if (!policy.active) pill.dataset.tip = '会话隐私保护：未开启（点击设置跟随账号 / 开启 / 关闭）';
-        else if (policy.source === 'account') pill.dataset.tip = `隐私保护：账号已开启（${policy.level.toUpperCase()}）`;
-        else pill.dataset.tip = `隐私保护：本会话已开启（${policy.level.toUpperCase()}）`;
     }
 
     switchBuilt.control.addEventListener('change', () => {
@@ -333,17 +309,6 @@ export function createAIPrivacyBanner(deps: PrivacyBannerHost) {
         attachDismissibleLayer({id: 'ai-privacy-info-pop', kind: 'popover', element: pop, anchor, outside: true, close}, ac.signal);
     }
 
-    let closeSessionMenu: (() => void) | null = null;
-    pill.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (closeSessionMenu) { closeSessionMenu(); closeSessionMenu = null; return; }
-        closeSessionMenu = openSessionPrivacyMenu(pill, () => { closeSessionMenu = null; }, () => {
-            updatePill();
-            refreshNow();
-            deps.renderMessages?.();
-        }, deps);
-    });
-
     onComposerSwitchChange((sid, checked) => {
         const cur = String(deps.getCurrentSession()?.id || '');
         if (sid !== cur) return;
@@ -354,10 +319,10 @@ export function createAIPrivacyBanner(deps: PrivacyBannerHost) {
         if (sid === String(deps.getCurrentSession()?.id || '')) scheduleRefresh();
     });
     onAppEvent('ai-config-changed', () => scheduleRefresh());
+    window.addEventListener('ai-privacy-changed', () => refreshNow());
 
     return {
         element: root,
-        pillElement: pill,
         scheduleRefresh,
         refreshNow,
         refreshForSession: (session: any) => {
@@ -379,101 +344,4 @@ function openConfirmDialog(message: string, onOk: () => void, okLabel: string, t
     const cancel = createButton({label: '取消', onClick: () => dialog?.close()});
     const ok = createButton({label: okLabel, variant: 'primary', onClick: () => { dialog?.close(); onOk(); }});
     dialog = openModal({id: 'ai-privacy-confirm', mask: 'auto', tier: 'modal', initialFocus: cancel}, {title, body, footer: [cancel, ok]});
-}
-
-function openSessionPrivacyMenu(anchor: HTMLElement, onClosed: () => void, onChanged: () => void, deps: PrivacyBannerHost): () => void {
-    const session = deps.getCurrentSession();
-    const pop = document.createElement('div');
-    pop.className = 'ai-privacy-popover ai-privacy-menu-pop';
-    pop.setAttribute('role', 'group');
-
-    const title = document.createElement('div');
-    title.className = 'ai-privacy-pop-title';
-    title.textContent = '会话隐私保护';
-    pop.appendChild(title);
-
-    const accountPrivacy = session ? deps.getAccountPrivacy(session) : {enabled: false, level: 'l2' as const};
-    const currentMode = session?.privacyMode === 'on' || session?.privacyMode === 'off' ? session.privacyMode : 'inherit';
-
-    let closed = false;
-    const ac = new AbortController();
-    const close = () => {
-        if (closed) return;
-        closed = true;
-        pop.remove();
-        ac.abort();
-        onClosed();
-    };
-    attachDismissibleLayer({id: 'ai-privacy-session-menu', kind: 'menu', element: pop, anchor, outside: true, close}, ac.signal);
-
-    const persistChoice = (mode: 'inherit' | 'on' | 'off', level?: PrivacyLevel) => {
-        if (!session) return;
-        session.privacyMode = mode;
-        if (level) session.privacyLevel = level;
-        else session.privacyLevel = session.privacyLevel || 'l2';
-        deps.persistSession(session);
-        onChanged();
-        close();
-    };
-
-    const optInherit = createButton({
-        label: `跟随账号默认（当前：${accountPrivacy.enabled ? '开 · ' + String(accountPrivacy.level).toUpperCase() : '关'}）`,
-        appearance: 'plain', className: 'ai-privacy-menu-opt',
-        onClick: () => persistChoice('inherit'),
-    });
-    optInherit.dataset.mode = 'inherit';
-    if (currentMode === 'inherit') optInherit.classList.add('is-selected');
-
-    const optOn = createButton({
-        label: '本会话开启隐私保护', appearance: 'plain', className: 'ai-privacy-menu-opt',
-        onClick: () => persistChoice('on', currentLevel()),
-    });
-    optOn.dataset.mode = 'on';
-    if (currentMode === 'on') optOn.classList.add('is-selected');
-
-    const levelLabel = document.createElement('div');
-    levelLabel.className = 'ai-privacy-menu-sub';
-    levelLabel.textContent = '保护等级';
-    const levelSelect = createSelect({
-        title: '隐私保护等级',
-        options: [
-            {value: 'l2', label: 'L2 全量出站脱敏（推荐）'},
-            {value: 'l1', label: 'L1 仅本条输入脱敏（不保护历史/工具）'},
-            {value: 'l3', label: 'L3 源头门禁严格档（含高敏文件读前拦截）'},
-        ],
-        value: currentLevel(),
-    });
-    levelSelect.control.value = currentLevel();
-    function currentLevel(): PrivacyLevel {
-        return session?.privacyLevel === 'l1' || session?.privacyLevel === 'l3' ? session.privacyLevel : 'l2';
-    }
-    levelSelect.control.addEventListener('change', () => {
-        if (!session) return;
-        session.privacyLevel = (levelSelect.control.value as PrivacyLevel) || 'l2';
-        if (session.privacyMode !== 'on') session.privacyMode = 'on';
-        deps.persistSession(session);
-        onChanged();
-        close();
-    });
-
-    const optOff = createButton({
-        label: '关闭会话级隐私增强', appearance: 'plain', className: 'ai-privacy-menu-opt',
-        onClick: () => persistChoice('off'),
-    });
-    optOff.dataset.mode = 'off';
-    if (currentMode === 'off') optOff.classList.add('is-selected');
-
-    const note = document.createElement('div');
-    note.className = 'ai-privacy-menu-note';
-    note.textContent = '说明：气泡与本地记录始终显示原文，仅出站脱敏。L1 不保护历史消息与工具读取内容；L3 默认省略图片/视频并拦截 .env 等高敏文件读取。若账号本身已开隐私模式，「关闭会话级」不会关闭账号底线。';
-
-    const settingsBtn = createButton({
-        label: '识别规则设置 ›', appearance: 'plain', className: 'ai-privacy-menu-settings',
-        onClick: () => { close(); deps.openPrivacySettings(); },
-    });
-
-    pop.append(optInherit, optOn, levelLabel, levelSelect.element, optOff, note, settingsBtn);
-    document.body.appendChild(pop);
-    placePopover(pop, anchor, {placement: 'top', align: 'left'});
-    return close;
 }

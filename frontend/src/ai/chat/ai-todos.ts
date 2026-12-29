@@ -2,6 +2,7 @@
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // 收起态 Map 本模块自持（S0-1 从宿主闭包迁入）；DOM 表/回调经 ctx 注入。
 import {aiTextOf} from '../core/ai-constants.ts';
+import {isChatSession} from '../session/ai-session-scope.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {kvGet, kvSet} from '../../core/kv-store.ts';
 import {AI_TODOS_BADGE_KEY} from '../../core/storage-keys.ts';
@@ -161,11 +162,21 @@ export function todoSummaryNoteOf(session: any): string {
     ].join('\n');
 }
 
-/**
- * createAITodos 的依赖（由模块内实际用法反推，值类型暂标 any）。
- *
- * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
- */
+// 工作会话的输入区与聊天摘要共用同一套状态标识、顺序和正文。
+export function appendAITodoRows(body: HTMLElement, list: readonly {status: string; content: string}[]) {
+    for (const item of list) {
+        const row = document.createElement('div');
+        row.className = 'ai-todo-item ' + item.status;
+        const dot = document.createElement('span');
+        dot.className = 'ai-todo-dot';
+        const text = document.createElement('span');
+        text.className = 'ai-todo-text';
+        text.textContent = item.content;
+        row.append(dot, text);
+        body.appendChild(row);
+    }
+}
+
 /**
  * createAITodos 的依赖。
  *
@@ -239,11 +250,27 @@ export function createAITodos(ctx: AITodosDeps) {
         renderTodos();
     }
 
+    let summaryListener: (() => void) | undefined;
+    let lastChatId = '';
+    let lastList: unknown;
+    function setSummaryListener(listener: () => void) {
+        summaryListener = listener;
+    }
+
     function renderTodos() {
-        if (!el.todos) return;
         const session = currentSession();
+        const chat = isChatSession(session);
+        // todo_write 和起轮清空均整表替换，流式重绘时不重复刷新摘要。
+        const chatId = chat ? session?.id || '' : '';
+        const chatList = chat ? session?.todos : undefined;
+        if (lastChatId !== chatId || lastList !== chatList) {
+            lastChatId = chatId;
+            lastList = chatList;
+            summaryListener?.();
+        }
+        if (!el.todos) return;
         const list = session && Array.isArray(session.todos) ? session.todos : [];
-        if (!session || !list.length) {
+        if (chat || !session || !list.length) {
             el.todos.classList.add('hidden');
             el.todos.innerHTML = '';
             positionOverlays();
@@ -319,17 +346,7 @@ export function createAITodos(ctx: AITodosDeps) {
         if (!state.collapsed) {
             const body = document.createElement('div');
             body.className = 'ai-todos-body';
-            for (const item of list) {
-                const row = document.createElement('div');
-                row.className = 'ai-todo-item ' + item.status;
-                const dot = document.createElement('span');
-                dot.className = 'ai-todo-dot';
-                const text = document.createElement('span');
-                text.className = 'ai-todo-text';
-                text.textContent = item.content;
-                row.append(dot, text);
-                body.appendChild(row);
-            }
+            appendAITodoRows(body, list);
             el.todos.appendChild(body);
         }
         if (allDone && !state.collapsed && !state.timer && !state.doneCollapsed) {
@@ -346,5 +363,5 @@ export function createAITodos(ctx: AITodosDeps) {
         // 渲染完成后刷新悬浮层位置：回到底部按钮等以 todos 当前高度为基准。
         positionOverlays();
     }
-    return {todoStateOf, renderTodos, applyDefaultCollapse, resetDoneTimer};
+    return {todoStateOf, renderTodos, applyDefaultCollapse, resetDoneTimer, setSummaryListener};
 }

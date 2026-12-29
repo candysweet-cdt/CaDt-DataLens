@@ -350,6 +350,31 @@ test('renderStats：无消息时只画额度胶囊并收起弹层，不写四个
     assert.equal(el.statsTurns.textContent, '');
 });
 
+test('聊天权限常驻统计左侧，空会话仍可用，切回工作会话还原原按钮', () => {
+    const session = {id: 'chat', mode: 'chat', messages: [] as unknown[]};
+    const {domain, el} = makeDomain({ports: {currentSession: () => session}});
+    const moves: string[] = [];
+    el.permission = node();
+    el.statsWrap = {prepend(button: any) {
+        assert.equal(button, el.permission);
+        button.parentElement = el.statsWrap;
+        moves.push('stats');
+    }};
+    el.attachBtn = {after(button: any) {
+        assert.equal(button, el.permission);
+        button.parentElement = null;
+        moves.push('composer');
+    }};
+    domain.renderStats();
+    assert.deepEqual(moves, ['stats']);
+    session.messages.push({role:'user'});
+    domain.renderStats();
+    session.mode = 'work';
+    domain.renderStats();
+    domain.renderStats();
+    assert.deepEqual(moves, ['stats', 'composer']);
+});
+
 test('renderStats：有消息时按用量合计写四格，并按打开的弹层种类重绘', () => {
     const {domain, calls, el} = makeDomain({
         ports: {currentSession: () => ({id: 's1', messages: [{role: 'assistant', content: 'x'}]})},

@@ -10,7 +10,7 @@ import {
 import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {AI_MSG_QUEUE_KEY} from '../../core/storage-keys.ts';
 import {workSideAllowed} from '../session/side-work.ts';
-import {createSessionBusyProbe, canStartTurn} from '../session/ai-session-scope.ts';
+import {createSessionBusyProbe, canStartTurn, isChatSession} from '../session/ai-session-scope.ts';
 import {AI_QUOTE_KIND, quoteMarkupFromAttachments, groupAttachmentsForTurn} from './ai-quote.ts';
 import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from './ai-layout-motion.ts';
 // 纯函数改 import（依赖倒置 R1）。
@@ -19,6 +19,11 @@ import {planAwaitingUserReply} from '../core/ai-plan-file.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
+
+// 流状态切换和队列清空都会重写提示。聊天已有停止按钮，留空让输入框不额外增高。
+export function composerGenerationHint(session: unknown, model = '') {
+    return isChatSession(session) ? '' : '生成中' + (model ? ' · ' + model : '');
+}
 
 // 队列条目 → startSessionTurn 的附件载荷：分组本体在 ai-quote.js 的 groupAttachmentsForTurn
 // （手动发送 / 排队冲刷 / 原地编辑三条路共用）。保留这个导出名给测试桩与旧调用方。
@@ -653,7 +658,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
                 const steerCount = items.filter((item: any) => item.delivery === 'steer').length;
                 const queueCount = items.length - steerCount;
                 if (!items.length) {
-                    el.hint.textContent = '生成中';
+                    el.hint.textContent = composerGenerationHint(session);
                 } else {
                     const parts: any[] = [];
                     if (queueCount) parts.push('排队 ' + queueCount + ' 条');

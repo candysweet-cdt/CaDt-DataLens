@@ -362,12 +362,15 @@ test('输入区提示：按键说明只在 placeholder / tooltip，hint 不重�
     // hint（生成中状态行、排队条数行）不再显示按键提示：手势说明已在 placeholder 与发送按钮 tooltip 给出
     const render = sliceBetween(queue, 'function renderMessageQueue() {', 'function enqueueComposerMessage(opts: any) {');
     assert.doesNotMatch(render, /Enter 排队|Ctrl\+Enter 插话|Ctrl\+Shift\+Enter 抢占/);
-    assert.match(render, /el\.hint\.textContent = '生成中'/);
+    // 文案按会话模式生成，具体返回值由 ai-message-queue.test.ts 覆盖。
+    assert.match(render, /if \(!items\.length\) \{\s*el\.hint\.textContent = composerGenerationHint\(session\);/);
     const streaming = sliceBetween(turn, 'function setStreamingUI(): void {', 'function setCtxGate(next: any): void {');
     // 只看 hint 赋值部分（placeholder 的调用之后），确认 hint 本身不带按键提示
     const hintPart = streaming.slice(streaming.indexOf('updateSendState();'));
     assert.doesNotMatch(hintPart, /Enter 排队|Ctrl\+Enter 插话|Ctrl\+Shift\+Enter 抢占/);
-    assert.match(streaming, /正在压缩上下文：消息将排队/); // placeholder 仍保留手势
+    assert.match(hintPart, /el\.hint\.textContent = composerGenerationHint\(viewing, running\);/);
+    assert.match(streaming, /input\.placeholder\s*=[\s\S]*?'输入消息：Enter 排队 · Ctrl\+Enter 插话 · Ctrl\+Shift\+Enter 抢占'/);
+    assert.match(streaming, /正在压缩上下文：消息将排队/);
     // 发送按钮 tooltip：生成中且有内容时显示三行简洁文案
     const sendBtn = sliceBetween(turn, 'function syncSendStopButtons(busy: boolean): void {', 'function setStreamingUI(): void {');
     assert.match(sendBtn, /发送消息 Enter\\n插话 Ctrl \+ Enter\\n抢占 Ctrl \+ Shift \+ Enter/);

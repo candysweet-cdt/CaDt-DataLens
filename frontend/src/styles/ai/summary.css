@@ -29,9 +29,12 @@
     margin-right: var(--ai-summary-w, 300px);
 }
 #ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-messages { min-width: 0; }
-/* 聊天模式居中列：#ai-messages 的 padding 百分比相对面板宽 W 求值，扣掉 S 后与右移 S 的输入框等宽对齐。 */
-#ai-panel.ai-summary-open.ai-dock:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-messages.ai-chat-mode,
-#ai-panel.ai-summary-open.ai-fullscreen:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-messages.ai-chat-mode {
+/* 居中列（工作模式与聊天模式通用）：#ai-messages 的 padding 百分比相对面板宽 W 求值，
+   ai.css 的 `#ai-panel.ai-dock .ai-messages` 不扣摘要宽 S，盒子右移 S 后被压窄 S
+   （消息列比同样右移的输入框窄 300px）。扣掉 S 后才与输入框等宽对齐。
+   原先这里只写了 .ai-chat-mode，工作模式打开摘要时消息列会被凭空压窄。 */
+#ai-panel.ai-summary-open.ai-dock:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-messages,
+#ai-panel.ai-summary-open.ai-fullscreen:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-messages {
     padding-left: max(11px, calc((100% - var(--ai-summary-w, 300px) - var(--ai-fullscreen-width, 100%)) / 2));
     padding-right: max(11px, calc((100% - var(--ai-summary-w, 300px) - var(--ai-fullscreen-width, 100%)) / 2));
 }

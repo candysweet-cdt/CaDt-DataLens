@@ -61,19 +61,6 @@
     opacity: 0.85;
 }
 
-.ai-privacy-pill {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: var(--sp-1);
-}
-
-.ai-privacy-pill.is-active {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-    background: var(--accent-weak);
-}
-
 .ai-queue-raw-badge {
     flex: none;
     padding: 0 var(--sp-1);
@@ -148,10 +135,10 @@
     max-height: min(72vh, 560px);
     overflow: auto;
     padding: var(--sp-3);
-    background: var(--elev-2, var(--panel));
-    border: 1px solid var(--border);
+    background: var(--panel2);
+    border: 1px solid var(--line);
     border-radius: var(--r-md);
-    box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.25));
+    box-shadow: var(--elev-2);
     color: var(--text);
     font-size: var(--fs-12);
 }
@@ -250,39 +237,18 @@
     line-height: 1.6;
 }
 
-.ai-privacy-menu-pop {
-    width: min(340px, calc(100vw - 24px));
-}
+/* 设置页「隐私」分区：组标题由 settings.css 原生 .set-group-title 提供并放在卡片外部，
+   这里只补卡片内辅助排版与试算控件样式，所有背景/描边/阴影均引用全局主题令牌。 */
 
-.ai-privacy-menu-opt {
-    justify-content: flex-start;
-    text-align: left;
-    width: 100%;
-    color: var(--text);
+.ai-privacy-card-note {
+    padding: var(--sp-3) 0 var(--sp-1);
     font-size: var(--fs-12);
-}
-
-.ai-privacy-menu-opt.is-selected {
-    color: var(--accent);
-    background: var(--accent-weak);
-}
-
-.ai-privacy-menu-sub {
     color: var(--muted);
-    font-size: var(--fs-11);
-    margin-top: var(--sp-1);
+    line-height: 1.6;
 }
 
-.ai-privacy-menu-settings {
-    align-self: flex-end;
-    color: var(--accent);
-    font-size: var(--fs-12);
-}
-
-/* 设置页「隐私」分区 */
-.ai-privacy-intro-card,
-.ai-privacy-kind-row {
-    font-size: var(--fs-13);
+.set-control .opt-select.ai-privacy-opt-select {
+    width: var(--ctl-w-lg);
 }
 
 .ai-privacy-kind-control {
@@ -292,6 +258,7 @@
 }
 
 .ai-privacy-kind-sample {
+    font-family: var(--font-mono);
     font-size: var(--fs-11);
     color: var(--muted);
     white-space: nowrap;
@@ -305,6 +272,7 @@
     flex-direction: column;
     gap: var(--sp-2);
     width: 100%;
+    margin-top: var(--sp-2);
 }
 
 .ai-privacy-words-actions {
@@ -312,12 +280,17 @@
     justify-content: flex-end;
 }
 
-.ai-privacy-sandbox-head {
+/* 试算组头条：外边距与原生 .set-group-title（22px 2px 2px）完全一致，内部标题去掉自身 margin */
+.ai-privacy-group-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--sp-2);
-    margin-bottom: var(--sp-2);
+    gap: var(--sp-3);
+    margin: 22px 2px 2px;
+}
+
+.ai-privacy-group-bar > .set-group-title {
+    margin: 0;
 }
 
 .ai-privacy-sandbox-body {
@@ -326,15 +299,20 @@
     gap: var(--sp-2);
 }
 
+.ai-privacy-sandbox-body.hidden {
+    display: none;
+}
+
 .ai-privacy-sandbox-result {
     margin: 0;
-    padding: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
-    background: var(--panel);
+    background: var(--bg);
     color: var(--text);
-    font-family: var(--editor-font-family, monospace);
+    font-family: var(--font-mono);
     font-size: var(--fs-12);
+    line-height: 1.6;
     white-space: pre-wrap;
     word-break: break-word;
     user-select: text;
@@ -344,9 +322,14 @@
     gap: var(--sp-2);
 }
 
-.ai-privacy-level-select {
-    width: auto;
-    min-width: 110px;
+#dlg-model-editor .set-select.ai-privacy-level-select {
+    width: 122px;
+    flex: none;
+}
+
+#dlg-model-editor .ai-privacy-account-controls .dlg-btn {
+    flex: none;
+    margin-left: var(--sp-1);
 }
 
 @media (max-width: 420px) {
