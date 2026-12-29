@@ -194,30 +194,8 @@ export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras
         if (opt.promptDel) opt.promptDel.disabled = !selected || !!selected.builtin;
     }
 
-    function addPresetProfile(): void {
-        if (!opt.preset) return;
-        const preset = presets.find((item) => item.id === opt.preset.value);
-        if (!preset) return;
-        const profile = defaultProfile();
-        // 无默认账号可复制时直接退出（旧代码会拿到 null 再写 .name 崩掉）
-        if (!profile) return;
-        profile.name = preset.name;
-        profile.provider = preset.provider;
-        profile.baseURL = preset.baseURL;
-        // 不再预置模型 ID：让用户填好 Key 后用「拉取模型列表」自己选。
-        // 预置的 model 只是模板猜测值，常常与实际可用 ID 不符，反而要手动删。
-        getConfig().profiles.push(profile);
-        getConfig().activeProfileId = profile.id;
-        saveAIConfig();
-        ctx.ui.renderProfileSelect?.();
-        extras.renderModelList?.();
-        extras.openModelEditor?.(profile.id);
-        extras.setSettingsStatus?.('预设已添加：' + preset.name + '，请填写 API Key 并拉取模型列表', 'ok');
-    }
-
     return {
         addPreference,
-        addPresetProfile,
         aiAddUnique,
         editPreference,
         refreshPromptSettings,

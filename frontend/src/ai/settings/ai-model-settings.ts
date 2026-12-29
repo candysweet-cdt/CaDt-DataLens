@@ -848,6 +848,10 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         return domEl(tag, className, text);
     }
     function openGroupDialog(options?: {group?: any; template?: any}) {
+        if (extras && typeof extras.openUnifiedGroup === 'function') {
+            extras.openUnifiedGroup(options || {});
+            return;
+        }
         const editing = options && options.group;
         const template = options && options.template;
         closeGroupDialog();
@@ -1305,6 +1309,10 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     }
 
     function openModelEditor(id?: any, opts?: {groupId?: string}) {
+        if (extras && typeof extras.openUnifiedEditor === 'function') {
+            extras.openUnifiedEditor(id == null ? null : String(id), opts || {});
+            return;
+        }
         if (!opt.modelEditor) return;
         if (modelEditorState && id) {
             switchEditorAccount(String(id));

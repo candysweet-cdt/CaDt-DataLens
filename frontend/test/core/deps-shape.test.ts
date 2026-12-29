@@ -49,6 +49,10 @@ const BASELINES = {
 
     // 15 → 18（2026-12-07 既存改动登记：+3 键，与展开编辑功能无关，随该批改动补基线）
     'settings/ai-model-settings.ts': {keys: 18, render: 0, sibling: 0},
+    // 2026-12-29：模型账号编辑器大一统弹层（主窗口设置）。15 键全是外部给什么（读写配置 / 反馈 / 模型目录 / 测试与用量端口）；渲染回调 0、兄弟域对象 0。
+    'settings/ai-unified-editor.ts': {keys: 15, render: 0, sibling: 0},
+    // 同批：用量页 OAuth 端口（login / status / logout / setProxy）。setProxy 是后端代理开关，不是 DOM 渲染回调，按字面命中登记 1。
+    'settings/ai-unified-usage-pane.ts': {keys: 4, render: 1, sibling: 0},
     // B25：后台作业的四张表与全部写口。4 键全是「外部能给它什么」的最小面：
     // 后端命令桥、单卡刷新、徽标刷新、退出唤醒。表本身不外传。
     'agent/ai-bg-jobs.ts': {keys: 4, render: 0, sibling: 0},

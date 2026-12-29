@@ -51,6 +51,7 @@ import './styles/ai.css';           // AI 助手面板全族
 import './styles/terminal.css';     // 终端独立窗口
 import './styles/writing.css';      // 写作模式
 import './styles/settings/common.css'; // 设置页共用业务样式（模型账号 / 权限页 / 每日目标输入）
+import './styles/settings/ai-unified-editor.css'; // 模型账号编辑器「大一统」动态弹层
 import './styles/settings.css';     // 设置页 + 表单控件 + 应用页面
 import './styles/onboarding.css';    // 首次启动向导 + 首屏示意图
 import './styles/overlay.css';      // 浮层动画 + AI 群聊 + 辅助独立窗

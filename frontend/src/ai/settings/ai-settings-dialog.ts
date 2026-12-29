@@ -13,6 +13,7 @@ import {createAIModelSettings} from './ai-model-settings.ts';
 import {createAIPermissionSettings} from '../security/ai-permission-settings.ts';
 import type {PermissionSettingsSessionReader} from '../security/ai-permission-settings.ts';
 import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.ts';
+import {createAIUnifiedEditor} from './ai-unified-editor.ts';
 import {createAIPreferenceSettings} from '../../core/ai-settings/preference-pane.ts';
 import {inheritHelperTaskModels, normalizeHelperTaskModels} from '../../core/ai-settings/helper-models.ts';
 import {ensureHelperModelControls} from '../../core/ai-settings/helper-model-controls.ts';
@@ -2259,7 +2260,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             });
         }
         permMod.bindSessionGrantClear(() => setSettingsStatus('已清除本会话命令授权', 'ok'));
-        if (opt.presetAdd) opt.presetAdd.addEventListener('click', prefMod.addPresetProfile);
         if (opt.modelCreate) opt.modelCreate.addEventListener('click', () => modelMod.openModelEditor(null));
         if (opt.modelCreateGroup) opt.modelCreateGroup.addEventListener('click', () => modelMod.openGroupDialog());
         if (opt.modelEditorClose) opt.modelEditorClose.addEventListener('click', () => modelMod.closeModelEditor(false));
@@ -2418,7 +2418,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         }
         refreshChatSettings();
         refreshSettingsPane();
-        prefMod.renderPresetSelect();
         prefMod.refreshPromptSettings();
         agentsMod.bindAgentsPane(); // 幂等；标签页 mount 时也会调（pane 已迁为应用页面，按钮绑定不再依赖设置窗打开）
     }
@@ -2433,6 +2432,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     // interface（profiles 是 unknown[]、无索引签名），结构上赋不过去。这两处此前也没有任何
     // 检查（ctx 字段全是 any），断言不降低实际安全性；要真正对齐得改那两个模块的 deps
     // （不属本片范围），留给后续批次。
+    let unifiedEditor: ReturnType<typeof createAIUnifiedEditor> | null = null;
     const usageMod = createAIUsageConfigDialog(ctx as unknown as Parameters<typeof createAIUsageConfigDialog>[0], {
         refreshSettingsPane,
         renderModelList: () => modelMod.renderModelList(),
@@ -2455,7 +2455,18 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const modelMod = createAIModelSettings(ctx, {
         setSettingsStatus,
         refreshSettingsPane,
-        openUsageConfigDialog: usageMod.openUsageConfigDialog,
+        openUsageConfigDialog: (profileId: any) => {
+            if (unifiedEditor) { unifiedEditor.openAccount(String(profileId), {tab: 'usage'}); return; }
+            usageMod.openUsageConfigDialog(profileId);
+        },
+        openUnifiedEditor: (id: string | null, opts: any) => {
+            if (unifiedEditor) unifiedEditor.openAccount(id, opts || {});
+        },
+        openUnifiedGroup: (options: any) => {
+            if (!unifiedEditor) return;
+            if (options && options.group && options.group.id) unifiedEditor.openGroup(String(options.group.id));
+            else unifiedEditor.openGroup(null, {templateAccountId: options && options.template ? String(options.template.id) : undefined});
+        },
         usageQuota: () => ctx.usageQuota(),
         onUsageQuotaUpdated: ctx.onUsageQuotaUpdated,
         // 账号卡「更多」菜单里的「测试连接」：复用设置页同一条 AITestConnection 通道
@@ -2532,6 +2543,54 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     // TODO(依赖倒置 P1)：createAIPermissionSettings 需要的 getScopeRoot
     // 不在本模块的 Deps 里——permission-settings 用 getScopeRoot 时**有兜底**（回落到空串），所以是权限面板里 scopeRoot 恒为空 → 功能退化，不是崩溃。
     // 这里显式断言是为了让 typecheck 过；**运行时行为未改**，待专门一批修。
+    // 统一账号/分组/模型/用量编辑器（草稿式；保存才写入并关窗）
+    unifiedEditor = createAIUnifiedEditor({
+        getConfig: () => getConfig(),
+        saveAIConfig: () => saveAIConfig(),
+        flash: (message: string, isError?: boolean) => flash(message, isError),
+        modelCatalog,
+        configForProfile: (profile: any) => configForProfile(profile),
+        backend: backend as any,
+        enhanceSelect: typeof enhanceSelect === 'function' ? (sel: HTMLSelectElement) => enhanceSelect(sel) : undefined,
+        testUsageConfig: (profile: any, draft: any) => ctx.usageQuota().testConfig(profile, draft),
+        peekUsage: (id: string) => {
+            try { return ctx.usageQuota().peek(id); } catch { return null; }
+        },
+        refreshUsage: (profileId: string) => {
+            const profile = (getConfig().profiles || []).find((item: any) => item && item.id === profileId);
+            if (!profile) return Promise.resolve(null);
+            return Promise.resolve(ctx.usageQuota().queryAccountUsage(profile, {force: true}));
+        },
+        oauth: {
+            login: (id: string, accountId: string, user: string, pass: string, remember: boolean) => backend.AIOAuthQuotaLogin(String(id), String(accountId), user, pass, remember) as any,
+            status: (id: string, accountId: string) => backend.AIOAuthQuotaStatus(String(id), String(accountId)) as any,
+            logout: (id: string, accountId: string) => backend.AIOAuthQuotaLogout(String(id), String(accountId)) as any,
+            setProxy: (id: string, accountId: string, useProxy: boolean) => backend.AIOAuthQuotaSetProxy(String(id), String(accountId), useProxy) as any,
+        },
+        openPrivacySettings: () => {
+            if (typeof (ctx.backend as any)?.OpenSettingsWindow === 'function') {
+                return (ctx.backend as any).OpenSettingsWindow('privacy', '');
+            }
+        },
+        openDir: async () => {
+            try {
+                if (!appDirCache && typeof backend.AIAppDir === 'function') appDirCache = String(await backend.AIAppDir() || '');
+                if (appDirCache && typeof backend.ShowInFolder === 'function') await backend.ShowInFolder(appDirCache);
+                else setSettingsStatus('未获取到应用数据目录', 'error');
+            } catch (e) {
+                setSettingsStatus('打开目录失败：' + (((e as Error)?.message) || e), 'error');
+            }
+        },
+        copyText: typeof backend.CopyText === 'function' ? async (text: string) => { await backend.CopyText(text); } : undefined,
+        onApplied: () => {
+            refreshSettingsPane();
+            modelMod.renderModelList();
+            ctx.ui.renderProfileSelect?.();
+            ctx.ui.renderModelChip?.();
+            ctx.ui.updateComposerState?.();
+        },
+    });
+
     const permMod = createAIPermissionSettings(ctx as any, {});
     // 个性化（称呼 / 名字 / 风格 / 人设 / 长期指令）：自管 DOM 与绑定，
     // 首次 render 时幂等 bind，之后由 refreshSettingsPane / 导航点击驱动
