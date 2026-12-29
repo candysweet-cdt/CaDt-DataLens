@@ -361,6 +361,27 @@ test('成功路径：先落用户消息 + 占位，再注册流，最后发首�
     assert.equal(w.calls.pinned, true, '非回落值要把模型 pin 到会话');
 });
 
+test('持续目标在写入消息前激活并标记本轮；取消准备不写消息不落盘', async () => {
+    const w = makeWorld();
+    w.deps.streams.get = () => w.stream;
+    let activated = false;
+    const r = await w.turnStart.startSessionTurnInner(w.session, '目标首轮', {app: {kind: 'continuous-goal', label: '开始'},
+        prepareGoal: (s: any) => { activated = true; s.continuousGoal = {id: 'g1', title: '目标', criteria: ['完成'], status: 'active'}; s._continuousGoalRun = 'g1'; return true; },
+    }, 'tok-1');
+    assert.equal(r.ok, true);
+    assert.equal(activated, true);
+    assert.equal((w.stream as any).continuousGoalRun, 'g1');
+    assert.equal((w.stream as any).continuousGoalWake, true);
+    assert.equal(w.session.messages.length, 2);
+    const rejected = makeWorld();
+    rejected.deps.streams.get = () => rejected.stream;
+    const cancelled = await rejected.turnStart.startSessionTurnInner(rejected.session, '不该发送', {prepareGoal: () => false}, 'tok-1');
+    assert.equal(cancelled.ok, false);
+    assert.equal(rejected.session.messages.length, 0);
+    assert.equal(rejected.calls.persisted, 0);
+    assert.deepEqual(rejected.calls.released, ['s1']);
+});
+
 test('轻量窗只在普通用户发送时预取一次；预算预检、后台唤醒与跨会话不带入窗口', async () => {
     for (const [opts, flags, count] of [
         [{}, {}, 1],

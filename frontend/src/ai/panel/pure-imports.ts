@@ -189,6 +189,7 @@ export function sessionMetaMatches(meta: any, session: any) {
     for (const key of ['profileId', 'modelId', 'level']) {
         if (meta.reasoningOverride?.[key] !== session.reasoningOverride?.[key]) return false;
     }
+    if (aiTextOf(meta.advisorModelRef) !== aiTextOf(session.advisorModelRef)) return false;
     if (aiTextOf(meta.sideOf) !== aiTextOf(session.sideOf)) return false;
     if (aiTextOf(meta.title) !== aiTextOf(session.title)) return false;
     if ((Number(meta.updatedAt) || 0) !== (Number(session.updatedAt) || 0)) return false;

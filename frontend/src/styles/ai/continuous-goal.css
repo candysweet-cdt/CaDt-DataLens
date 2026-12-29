@@ -1,0 +1,52 @@
+#ai-continuous-goal.goal-active,
+#ai-continuous-goal[aria-expanded="true"] {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.ai-goal-popover {
+    position: fixed;
+    box-sizing: border-box;
+    width: min(400px, calc(100vw - 24px));
+    max-height: min(76vh, 600px);
+    overflow: auto;
+    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
+    padding: var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--panel2);
+    color: var(--text);
+    box-shadow: var(--elev-2);
+    font-size: var(--fs-12);
+    line-height: 1.55;
+    white-space: pre-wrap;
+}
+
+.ai-goal-popover > * + * { margin-top: var(--sp-2); }
+.ai-goal-popover label { display: block; }
+.ai-goal-popover textarea {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    margin-top: var(--sp-1);
+    resize: vertical;
+}
+.ai-goal-popover ol { padding-left: var(--sp-4); }
+.ai-goal-popover li + li { margin-top: var(--sp-2); }
+.ai-goal-popover .goal-note { color: var(--muted); }
+.ai-goal-popover .goal-head,
+.ai-goal-popover .goal-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+}
+.ai-goal-popover .goal-head,
+.ai-goal-popover .goal-title { font-size: var(--fs-13); font-weight: 600; }
+.ai-goal-popover .goal-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    border-top: 1px solid var(--line);
+    padding-top: var(--sp-2);
+}

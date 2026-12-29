@@ -106,6 +106,7 @@ export type AISessionLifecycleDeps = {
     };
     /** 操作留痕（channel = 'ai.session'；event / opts 是各动作自己的形状）。 */
     log: (channel: string, id: string, event: unknown, opts: unknown) => void;
+    goal?: {halt: (id: string) => void};
     workspace: {
         isMulti: () => boolean;
         windowPath: () => string;
@@ -188,6 +189,7 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
         }
         session.archivedAt = archived ? Date.now() : 0;
         if (archived) {
+            deps.goal?.halt(session.id);
             deps.cleanup.queue(session.id);
             // 信箱一起清：归档后 deliverAgentNotice 会以 archived 拒收，已入队的通知再也没有
             // 消费时机（compute 点只服务活跃会话），留着只是内存与角标噪音。
@@ -273,6 +275,7 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
                 deps.persist.queueLog(child);
             }
             for (const draft of latest) deps.cleanup.composerDraft(draft.id);
+            deps.goal?.halt(session.id);
             deps.registry.removeById(session.id);
             deps.cleanup.approvalRules(session.id);
             deps.cleanup.modelNotes(session.id);

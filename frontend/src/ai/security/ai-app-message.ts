@@ -43,6 +43,7 @@ export const APP_MESSAGE_ICONS: Record<string, string> = {
     'subagent-round': 'clock',
     // 桌面控制急停 / 执行器停止：应用代发的停止通知（警告图标）
     'desktop-emergency': 'warn',
+    'continuous-goal': 'compass',
 };
 
 /** 会话 id 的宽松白名单：只允许常见 id 字符，杜绝把整段正文/标题当 id 灌进跳转或提示词。 */
@@ -139,6 +140,9 @@ export function detectAppMessage(content: unknown): { kind: string; label: strin
     }
     // 中断回合续跑（进程被强杀后点「继续回合」）：应用代发的续跑指令，旧会话没有 app 元数据，
     // 按定稿文案前缀认回，否则历史里继续显示成用户胶囊。
+    if (/^持续目标尚未提交完成。请从已保存的进度继续/.test(text)) {
+        return {kind: 'continuous-goal', label: '持续模式 · 继续目标', icon: 'compass'};
+    }
     if (/^（上一回合因应用被强制退出而中断/.test(text)) {
         return {kind: 'interrupted', label: '中断续跑', icon: ''};
     }

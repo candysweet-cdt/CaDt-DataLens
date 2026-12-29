@@ -1,4 +1,5 @@
 @import './windows/debug-console.css';
+@import './ai/continuous-goal.css';
 /* ai.css
  * AI 助手面板全族：会话视图 / 内容视图 / 滑轨 / 审批卡 / diff / 桌面控制跑马灯
  *
@@ -7439,3 +7440,58 @@ body.ai-float-window.ai-float-collapsed .ai-popover { display: none !important; 
     outline: 2px solid var(--focus-ring);
     outline-offset: 1px;
 }
+.ai-advisor-picker {
+    position: fixed;
+    z-index: var(--z-popover);
+    display: flex;
+    flex-direction: column;
+    width: min(320px, calc(100vw - 16px));
+    max-height: min(520px, calc(100vh - 16px));
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    box-shadow: var(--elev-2);
+    overflow: hidden;
+    animation: ai-pop-in var(--dur-2) var(--ease-out);
+}
+.ai-advisor-picker > .dlg-input { width: auto; margin: 10px 10px 6px; }
+.ai-advisor-picker > [role="status"] {
+    padding: 2px 12px 8px;
+    color: var(--muted);
+    font-size: var(--fs-11);
+    line-height: 1.45;
+}
+.ai-advisor-list {
+    flex: 1;
+    min-height: 0;
+    max-height: 352px;
+    overflow: auto;
+    padding: 4px 6px 6px;
+    border-top: 1px solid var(--border);
+}
+.ai-advisor-list strong {
+    display: block;
+    padding: 9px 6px 4px;
+    color: var(--muted);
+    font-size: var(--fs-11);
+    font-weight: 500;
+}
+.ai-advisor-list button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 7px 8px;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--fs-12);
+    text-align: left;
+    cursor: pointer;
+}
+.ai-advisor-list button:hover:not(:disabled) { background: var(--accent-weak); }
+.ai-advisor-list button:disabled { opacity: 0.45; cursor: default; }
+.ai-advisor-list button > span { display: grid; flex: none; place-items: center; color: var(--accent); }
+.ai-advisor-list button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }

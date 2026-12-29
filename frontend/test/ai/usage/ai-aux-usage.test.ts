@@ -27,10 +27,10 @@ function makeBackend() {
 
 const realUsage = {promptTokens: 800, completionTokens: 40, totalTokens: 840, cachedTokens: 100, reasoningTokens: 12};
 
-test('四类辅助请求：拿到真实 usage 后按各自 callKind 上报一次，字段与主路径口径对齐', () => {
+test('五类辅助请求：拿到真实 usage 后按各自 callKind 上报一次，字段与主路径口径对齐', () => {
     clearAuxUsageTracking();
     const {backend, calls} = makeBackend();
-    const kinds = ['predict', 'title', 'classifier', 'compact'] as const;
+    const kinds = ['predict', 'title', 'classifier', 'compact', 'advisor'] as const;
     for (const kind of kinds) {
         trackAuxRequest({
             id: 'req-' + kind, sessionId: 's1', kind, model: 'aux-model',
@@ -41,7 +41,7 @@ test('四类辅助请求：拿到真实 usage 后按各自 callKind 上报一次
         // 终态重放不应重复上报
         handleAuxUsageStreamEvent(backend, 'ai-done', {id: 'req-' + kind, finishReason: 'stop', statusCode: 200, usage: realUsage});
     }
-    assert.equal(calls.length, 4);
+    assert.equal(calls.length, 5);
     const byKind = new Map(calls.map((raw) => {
         const p = JSON.parse(raw);
         return [p.callKind, p];
@@ -138,6 +138,7 @@ test('callKindLabel 与面板兜底结构一致', () => {
     assert.equal(callKindLabel('title'), '标题生成');
     assert.equal(callKindLabel('classifier'), '自动分类器');
     assert.equal(callKindLabel('compact'), '上下文压缩');
+    assert.equal(callKindLabel('advisor'), '顾问咨询');
     assert.equal(callKindLabel(''), '');
     clearAuxUsageTracking();
 });

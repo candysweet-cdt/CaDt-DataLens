@@ -151,6 +151,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         // 不拿归一化后的 finishReason 反推（缺省值就是 stop）。
         current.naturalEnd = payload.naturalEnd === true;
         current.sourceReusable = payload.sourceReusable === true;
+        current.goalFailure = undefined;
         if (payload.thinkingSignature) current.assistant.thinkingSignature = payload.thinkingSignature;
         if (payload.usage) current.assistant.usage = payload.usage;
         if (current.stopped || payload.finishReason === 'stopped') {
@@ -176,6 +177,8 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
             deps.turn.finishError('桥接自动回信仅接受文本回复', current);
             return;
         }
+        // 持续目标提交只能单工具调用；宿主成功写入后才设置 goalStop。
+        current.continuousGoalOnlyTool = calls.length === 1 && calls[0].name === 'submit_goal_completion';
         if (payload.finishReason === 'tool' && calls.length) {
             // 工具续轮跳过 finishStream，这条请求的用量在这里记（无 usage 时按 hint 当场估算直写库，不改消息字段）。
             deps.turn.reportUsage(current.sessionId, current.assistant, {promptTokens: current.estimatedPromptTokens, toolCalls: calls, stopped: !!current.stopped});
@@ -268,6 +271,11 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
     }
 
     function onError(current: any, payload: any, onScreen: boolean) {
+        current.goalFailure = {
+            kind: payload?.failureKind === 'fatal' ||
+                /(?:does not support|do not support|not supported).{0,24}tool(?:s| calls?)?|tool(?:s| calls?) (?:is|are) not supported/i.test(String(payload?.message || '')) ? 'fatal' : 'transient',
+            code: payload?.failureCode || '', retryAfterMs: Number(payload?.retryAfterMs) || 0,
+        };
         commitThinkTime(current);
         deps.notes.clearRetry(current); deps.notes.clearQueue(current);
         clearRecoveryNote(onScreen);

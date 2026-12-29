@@ -521,6 +521,11 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             if (leaseHeld) await deps.lease.releaseNow(session.id);
             return {ok: false, reason: 'context_changed'};
         }
+        // 持续目标仅在写用户消息前激活：前面的任何失败 / 取消都不改动旧目标。
+        if (typeof opts.prepareGoal === 'function' && !opts.prepareGoal(session)) {
+            if (leaseHeld) await deps.lease.releaseNow(session.id);
+            return {ok: false, reason: 'cancelled'};
+        }
         clearCompactPause(session);
         let frozenTurn: TurnContextSnapshot | undefined;
         let run = null;
@@ -634,6 +639,10 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             finished: false,
             stopped: false,
             toolCalls: new Map(),
+            goalStop: false,
+            continuousGoalRun: session._continuousGoalRun,
+            continuousGoalWake: !!(opts.app && opts.app.kind === 'continuous-goal'),
+            continuousGoalOnlyTool: false,
             tools: bridgeAnswer ? [] : deps.scope.tools(scope, !!session.planMode, session),
             bridgeAnswer,
             profileCfg: turnProfileCfg,

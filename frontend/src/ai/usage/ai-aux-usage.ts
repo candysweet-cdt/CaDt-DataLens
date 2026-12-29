@@ -8,7 +8,7 @@
 // 幂等与防重：messageId 用 'aux:' + 请求 id（后端幂等键 = sessionId + ':' + messageId），
 // 且本地在收到终态（ai-done / ai-error）或 stopped 时即摘除登记——重放终态事件不会重复写。
 
-export type AuxCallKind = 'predict' | 'title' | 'classifier' | 'compact';
+export type AuxCallKind = 'predict' | 'title' | 'classifier' | 'compact' | 'advisor';
 
 type AuxJobMeta = {
     id: string;

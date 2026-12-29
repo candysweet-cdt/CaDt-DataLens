@@ -338,6 +338,8 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
             case 'cognition_status': return {verb: '索引治理报告', icon: 'chart'};
             case 'plan_mode': return {verb: '计划模式', icon: 'compass'};
             case 'submit_plan': return {verb: '提交计划', icon: 'compass'};
+            case 'submit_goal_completion': return {verb: '目标完成', icon: 'compass'};
+            case 'consult_advisor': return {verb: '咨询顾问', icon: 'compass'};
             case 'ask_user': return {verb: '提问', icon: 'info'};
             case 'ask_user_async': return {verb: '提问', icon: 'question'};
             case 'app_control': return {verb: '应用操作', icon: 'gear'};
@@ -445,6 +447,8 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
                 const workAction = aiTextOf(args.action).trim();
                 return {primary: workAction === 'exit' ? '收回' : workAction === 'status' ? '状态' : '进入', dir: ''};
             }
+            case 'submit_goal_completion':
+                return {primary: aiTextOf(args.summary).trim().slice(0, 60) || '完成目标', dir: ''};
             case 'submit_plan':
                 // 计划正文很长，卡头只显示标题（缺省「计划文档」），绝不把 plan 参数塞进摘要
                 return {primary: aiTextOf(args.title).trim().slice(0, 60) || '计划文档', dir: ''};
@@ -507,6 +511,8 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
                 return {primary: aiTextOf(args.action).trim() || '—', dir: ''};
             case 'query_app_action':
                 return {primary: aiTextOf(args.query).trim() || (args.group ? '域：' + aiTextOf(args.group).trim() : '—'), dir: ''};
+            case 'consult_advisor':
+                return {primary: aiTextOf(message.advisorName).trim().replace(/\s+/g, ' ').slice(0, 80), dir: ''};
             case 'ask_user': case 'ask_user_async': case 'todo_write':
                 return {primary: '', dir: ''};
             default:

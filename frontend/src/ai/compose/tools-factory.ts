@@ -32,9 +32,11 @@ import {createTodoToolHandlers} from '../tools/bundles/todo-bundle.ts';
 import {createFileWriteToolHandlers} from '../tools/bundles/file-write-bundle.ts';
 import {createCommandToolHandlers} from '../tools/bundles/command-bundle.ts';
 import {createPlanToolHandlers} from '../tools/bundles/plan-bundle.ts';
+import {createGoalToolHandlers} from '../tools/bundles/goal-bundle.ts';
 import {createAppControlToolHandlers} from '../tools/bundles/app-bundle.ts';
 import {createExternalServiceToolHandlers} from '../tools/bundles/external-service-bundle.ts';
 import {createGenToolHandlers} from '../tools/bundles/gen-bundle.ts';
+import {createAdvisorToolHandlers, type AdvisorBundleDeps} from '../tools/bundles/advisor-bundle.ts';
 import {createSpawnToolHandlers} from '../tools/bundles/spawn-bundle.ts';
 import {
     AI_WRITE_LIMIT,
@@ -369,6 +371,8 @@ export type ToolsPorts = {
         cognitionWorkspace: (session: any) => any;
         cognitionCall: (...args: any[]) => any;
         agentToolHandler: (...args: any[]) => any;
+        advisorAvailable?: AdvisorBundleDeps['advisorAvailable'];
+        consultAdvisor?: AdvisorBundleDeps['consultAdvisor'];
         // 偏好三件：模块拿不到 config 对象，写必须走宿主 mutate（落盘 + 重绘）
         prefsList: () => any[];
         prefsWorklogEnabled: () => boolean;
@@ -452,6 +456,8 @@ export type ToolsPorts = {
         mcpConfigActions: string[];
         countupStopSuppressor: any;
     };
+    /** 持续目标完成：宿主负责版本、归属、解锁与持久化确认。 */
+    goalCompletion?: (input: any, ctx: any) => unknown;
 };
 
 export type ToolsDomain = {
@@ -517,6 +523,10 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
     // 原 switch 尾部两组薄分发（会话消息化 7 标签 → agentToolHandler、编排 4 标签 →
     // orchestration.runTool）迁出于此，各自 case 内的守卫随迁进 run 闭包，异常语义逐字保持。
     const toolRegistry = createAIToolRegistry([
+        createGoalToolHandlers({complete: (input, ctx) => {
+            if (!ports.goalCompletion) throw new Error('当前版本不支持持续目标提交。');
+            return ports.goalCompletion(input, ctx);
+        }}),
         forwardEntries(
             ['agent_tree', 'agent_send', 'agent_stop', 'wait_agent', 'agent_compact', 'session_list', 'session_send'],
             (name, input, ctx) => {
@@ -826,6 +836,7 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
         createGenToolHandlers({gen: mods.gen()}),
         forwardEntries(['propose_patch'], (name, input, ctx) => mods.patch().execute(input, ctx)),
         forwardEntries(['worktree_manage'], (name, input, ctx) => mods.worktree().manageTool(ctx, input)),
+        createAdvisorToolHandlers({advisorAvailable: host.advisorAvailable, consultAdvisor: host.consultAdvisor}),
     ]);
     // B11：读授权链与 MCP 配置动作随域返回——主文件的存量调用点（resolveScanRoot / ocr /
     // 转写等）经解构引用同名符号，无需改动。

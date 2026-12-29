@@ -1,4 +1,5 @@
 // ai-session-normalize.ts：会话记录的**读回归一化**（N2 自 ai-panel.js 迁出）。
+import {normalizeAdvisorModelRef} from '../core/ai-advisor-model.ts';
 import {reasoningSnapshot} from '../core/ai-session-reasoning.ts';
 //
 // 与 chat/ai-message-normalize.ts 同族：给磁盘上来路不明的 JSON（旧版本写的、被手工改过的、
@@ -32,6 +33,7 @@ import {sideModeOf,sideSourceOf} from './side-work.ts';
 
 import {takeCompactIntent} from './ai-compact-intent.ts';
 import {normalizeSessionPrivacyMode, normalizePrivacyLevel} from '../../core/ai-settings/privacy-policy.ts';
+import {normalizeContinuousGoal} from '../core/ai-continuous-goal.ts';
 export function normalizeSession(raw: unknown, index = 0) {
     if (!isConfigObject(raw)) return null;
     const createdAt = Number(raw.createdAt) || Date.now();
@@ -63,6 +65,7 @@ export function normalizeSession(raw: unknown, index = 0) {
         profileId: aiTextOf(raw.profileId),
         // 会话级模型：账号 + 条目 id（未选择时回落到窗口默认）
         modelId: aiTextOf(raw.modelId),
+        advisorModelRef: normalizeAdvisorModelRef(raw.advisorModelRef),
         // 账号分组轮换（rotation 方案 §3.5）：会话跟随的组节点。与上面 group（用户自定义
         // 分组）无关；悬空 id（组已解散）在解析侧按「不跟随」兜底。
         accountGroupId: aiTextOf(raw.accountGroupId),
@@ -90,6 +93,8 @@ export function normalizeSession(raw: unknown, index = 0) {
         // 会话在后台结束（用户没在看它 / 面板关着）时置位，用于列表右侧的「未查看」圆点。
         unread: raw.unread === 'error' ? 'error' : (raw.unread === 'done' || raw.unread === true ? 'done' : ''),
         planMode: raw.planMode === true,
+        // 持续目标只存用户意图与终态；窗口运行权不随会话转移，重启后须用户恢复。
+        continuousGoal: normalizeContinuousGoal(raw.continuousGoal),
         // 会话级桌面控制启用（与 planMode 同族）：不写这一行，落盘 / 读回后字段就丢了，
         // 表现为「开了开关、装好了、胶囊也亮着，但 windows_control_mode 说尚未启用」
         desktopEnabled: raw.desktopEnabled === true,

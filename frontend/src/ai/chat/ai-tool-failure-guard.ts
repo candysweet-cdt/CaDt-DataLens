@@ -205,7 +205,7 @@ export const TOOL_PARAM_REGISTERED = Object.freeze(new Set([
     'memory_read', 'memory_write', 'query_app_action', 'preference_write', 'preference_remove',
     'skill_use', 'session_history', 'session_search', 'session_read', 'notify_send',
     'reminder_add', 'reminder_update', 'reminder_remove', 'start_timer', 'stop_timer',
-    'write_worklog', 'plan_mode', 'submit_plan', 'ask_user', 'ask_user_async', 'app_control', 'propose_patch',
+    'write_worklog', 'plan_mode', 'submit_plan', 'submit_goal_completion', 'consult_advisor', 'ask_user', 'ask_user_async', 'app_control', 'propose_patch',
     'worktree_manage', 'write_file', 'edit_file', 'delete_path', 'todo_write', 'run_command',
     'background_command', 'check_command', 'stop_command', 'schedule_create', 'schedule_delete',
     'schedule_toggle', 'spawn_agent', 'agent_send', 'agent_stop', 'session_list', 'session_send',

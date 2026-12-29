@@ -236,6 +236,8 @@ export type TurnPorts = {
         subAgents: (sessionId: string, options?: unknown) => void;
         /** 撤销在飞的自动审批分类请求（工具会转人工确认）。 */
         classifierJobs: (sessionId: string) => void;
+        /** 取消在途顾问请求，释放工具等待与上游额度。 */
+        advisorJobs: (sessionId: string) => void;
         approvals: (reason: string, sessionId?: string) => void;
         asks: (reason: string, sessionId?: string) => void;
         envCreations: (reason: string, sessionId?: string) => void;
@@ -255,6 +257,7 @@ export type TurnPorts = {
         queuePause: (sessionId: string) => void;
         releaseDesktop: (sessionId: string) => void;
         queueResume: (sessionId: string) => void;
+        haltGoal?: (sessionId: string) => void;
         flash: AIFlash;
     };
     /** 消息动作（retryLast 转调的重生成）。 */
@@ -1189,6 +1192,8 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         }
         if (!ports.turnStart.beginStop(current)) return;
         const sessionId = current.sessionId;
+        // 用户随时可以停住持续模式；普通内容停止同样让调度器暂停，绝不绕开停止继续起轮。
+        if (typeof ports.stop.haltGoal === 'function') ports.stop.haltGoal(sessionId);
         if (byUser && options?.compactAfterStop && !compactOf(sessionId)) current.compactAfterStop = true;
         if (compactOf(sessionId)?.boundary) cancelOneShot();
         // 用户主动停止：标记 pauseOnce，finishStream 收尾时据此暂停队列（排队消息不再自动
@@ -1215,6 +1220,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         stopSubAgentsOf(sessionId, options);
         // 排队的 / 在飞的自动审批分类请求也一并撤销：工具会转人工确认，不会白等 12 秒
         cancelClassifierJobs(sessionId);
+        ports.stop.advisorJobs(sessionId);
         cancelPendingApprovals('用户已停止生成，写操作已取消', sessionId);
         cancelPendingAsks('用户已停止生成，问题未回答', sessionId);
         cancelPendingEnvCreations('用户已停止生成，变量创建已取消', sessionId);

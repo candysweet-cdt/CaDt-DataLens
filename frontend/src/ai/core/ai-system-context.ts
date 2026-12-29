@@ -14,6 +14,7 @@ import {remindersForPrompt} from '../chat/ai-reminders.ts';
 import {isReadableImagePath} from '../tools/ai-image-encode.ts';
 import {isReadableVideoPath} from './ai-constants.ts';
 import {collectTurnSections, type TurnAuthorityStamp, type TurnContextMeta, type TurnContextSnapshot, type TurnSection} from './ai-turn-context.ts';
+import {continuousGoalPrompt} from './ai-continuous-goal.ts';
 import {cognitionRulesText} from '../settings/ai-cognition.ts';
 import {isChatSession, isDiscussionSideChat, isNoWorkspaceSession} from '../session/ai-session-scope.ts';
 // 路径归属判定与 aiPathInside 同口径（大小写不敏感、只认完整目录段）——<workspace_context>
@@ -543,6 +544,9 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
             }
         }
 
+        const goalText = session?._continuousGoalRun && session._continuousGoalRun === session.continuousGoal?.id
+            ? continuousGoalPrompt(session.continuousGoal) : '';
+        if (goalText) add('goal', goalText);
         // 工作区状态（活动文件 / 光标 / 选区 / 可见范围 / 已打开文件）
         if (!unbound) {
             const context = override ? override.context : (ctx.getWorkspaceContext() || {});

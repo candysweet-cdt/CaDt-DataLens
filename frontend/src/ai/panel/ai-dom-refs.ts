@@ -324,7 +324,12 @@ export function createAIDomRefs(panel: HTMLElement) {
         return element;
     };
     // 摘要开关与底部「变更」按钮经 core/ui 工厂创建（UI 边界禁裸 button）：插入标题栏与摘要底部。
-    const summaryBtn = createIconButton({icon: 'layout-dock', accessibleName: '摘要 · 查看任务与变更', tip: '摘要 · 查看任务与变更', appearance: 'plain', className: 'ai-icon-btn'});
+    const advisorChip = createButton({label: '顾问', appearance: 'plain', className: 'ai-pill hidden'});
+    advisorChip.id = 'ai-advisor-chip';
+    advisorChip.setAttribute('aria-haspopup', 'listbox');
+    advisorChip.setAttribute('aria-expanded', 'false');
+    panel.querySelector<HTMLButtonElement>('#ai-model-chip')?.after(advisorChip);
+    const summaryBtn = createIconButton({icon: 'summary-list', accessibleName: '摘要 · 查看任务与变更', tip: '摘要 · 查看任务与变更', appearance: 'plain', className: 'ai-icon-btn'});
     summaryBtn.id = 'ai-summary-btn';
     summaryBtn.setAttribute('aria-controls', 'ai-summary-panel');
     summaryBtn.setAttribute('aria-expanded', 'false');
@@ -410,6 +415,7 @@ export function createAIDomRefs(panel: HTMLElement) {
         plan: panel.querySelector<HTMLButtonElement>('#ai-plan'),
         worktreeToggle: panel.querySelector<HTMLButtonElement>('#ai-worktree'),
         modelChip: panel.querySelector<HTMLButtonElement>('#ai-model-chip'),
+        advisorChip,
         input: required<HTMLTextAreaElement>('#ai-input'),
         expandBtn: panel.querySelector<HTMLButtonElement>('#ai-expand-btn'),
         // 预测下一句的纯文本覆盖层（与 textarea 的文字区对齐，鼠标透传）

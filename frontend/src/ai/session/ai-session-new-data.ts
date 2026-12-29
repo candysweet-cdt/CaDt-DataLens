@@ -128,6 +128,7 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
                 : '',
             profileId: modelTarget ? (modelTarget.account ? modelTarget.account.id : '') : inherited.profileId,
             modelId: modelTarget ? (modelTarget.entry ? modelTarget.entry.id : '') : inherited.modelId,
+            advisorModelRef: '',
             // 新会话继承当前会话跟随的组（外部选中 = 组）；调用方显式指定模型时固定到该账号
             accountGroupId: modelTarget ? '' : inherited.groupId,
             ctxLimit: 0,

@@ -839,6 +839,22 @@ test('工具已开始输出后发送 Promise 拒绝，不轮换账号重放请�
     assert.equal(w.s.finished, true);
 });
 
+test('持续目标只在整回合租约释放后结算；goalStop 跳过自动队列/通知但继续正常终态写盘', () => {
+    const seen: any[] = [];
+    const w = makeWorld({
+        goal: {afterTurn: (session: any, stream: any) => seen.push([session.id, stream.baseRound, stream.finished, w.calls.released.length])},
+        releaseTurnLease: (id, done) => { w.calls.released.push(id); done(); },
+    });
+    w.runner.finishStream(w.s);
+    assert.deepEqual(seen, [['s1', 1, true, 1]]);
+    const w2 = makeWorld({goal: {afterTurn: () => assert.fail('提交完成收尾不触发续跑')}});
+    w2.s.goalStop = true;
+    w2.runner.startRound(w2.s);
+    assert.equal(w2.calls.sent.length, 0, '完成后任何迟到的 startRound 都不能发新请求');
+    w2.runner.finishStream(w2.s);
+    assert.equal(w2.s.finished, true, '仍走统一释放租约');
+});
+
 test('断点续写提示：追加在请求末尾，发出即消费（后续轮次不重复携带）', () => {
     const w = makeWorld();
     w.s.continuationPrompt = 'CONT-PROMPT';

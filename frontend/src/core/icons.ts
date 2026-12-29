@@ -44,6 +44,7 @@ const rawIcons: Record<string, string> = {
     'maximize': '<rect x="2.9" y="2.9" width="10.2" height="10.2" rx="0.8"/>',
     'restore': '<rect x="2.8" y="5.4" width="7.8" height="7.8" rx="0.8"/><path d="M5.4 5.4V3.6c0-.4.3-.8.8-.8h6.4c.4 0 .8.3.8.8V10c0 .4-.3.8-.8.8h-2"/>',
     'layout-dock': '<rect x="2.4" y="3" width="11.2" height="10" rx="1"/><path d="M9.8 3v10"/>',
+    'summary-list': '<g stroke-width="1.15"><circle cx="3.6" cy="4.5" r="2"/><circle cx="3.6" cy="11.5" r="2"/><path d="M8.8 4.5h5.6M8.8 11.5h5.6"/></g>',
     // 编排看板左目录折叠：分栏 + 指向左/右的箭头（展开/收起各一枚，不用通用 chevron）
     'panel-collapse': '<rect x="2.4" y="3" width="11.2" height="10" rx="1"/><path d="M6.2 3v10"/><path d="M11.2 5.8L9.4 8l1.8 2.2"/>',
     'panel-expand': '<rect x="2.4" y="3" width="11.2" height="10" rx="1"/><path d="M6.2 3v10"/><path d="M9.4 5.8L11.2 8l-1.8 2.2"/>',
@@ -56,6 +57,7 @@ const rawIcons: Record<string, string> = {
     'web-search': '<rect x="2.1" y="2.9" width="11.8" height="10.2" rx="1.2"/><path d="M2.1 5.3h11.8"/><circle cx="7.2" cy="8.5" r="2"/><path d="M8.7 10l1.5 1.5"/>',
     'eye': '<path d="M2.1 8c1.5-2.6 3.5-3.9 5.9-3.9s4.4 1.3 5.9 3.9c-1.5 2.6-3.5 3.9-5.9 3.9S3.6 10.6 2.1 8z"/><circle cx="8" cy="8" r="2.1"/>',
     'compass': '<circle cx="8" cy="8" r="5.6"/><path d="M10.6 5.4l-1.6 3.7-3.7 1.6 1.6-3.7 3.7-1.6z"/>',
+    'infinity': '<path d="M8 8C6.6 6 5.5 4.9 4 4.9a3.1 3.1 0 0 0 0 6.2C7 11.1 9 4.9 12 4.9a3.1 3.1 0 0 1 0 6.2C10.5 11.1 9.4 10 8 8Z"/>',
     'clock': '<circle cx="8" cy="8" r="5.9"/><path d="M8 4.6V8l2.4 1.6"/>',
     'bell': '<path d="M8 2.2a3.7 3.7 0 0 0-3.7 3.7v2.5L3 11.3h10l-1.3-2.9V5.9A3.7 3.7 0 0 0 8 2.2z"/><path d="M6.6 13.2a1.4 1.4 0 0 0 2.8 0"/>',
     'agents': '<circle cx="4" cy="4.6" r="2.1"/><circle cx="12" cy="4.6" r="2.1"/><circle cx="8" cy="11.8" r="2.1"/><path d="M5.7 6.1l1.5 3.6M10.3 6.1l-1.5 3.6M6.1 4.6h3.8"/>',
@@ -181,6 +183,7 @@ const rawIcons: Record<string, string> = {
     'quote': '<path d="M6.4 4.4c-2 .7-3.2 2.3-3.2 4.4h2.6v2.8H2.6V8.4C2.6 6.2 3.9 4.8 6.4 4.4z"/><path d="M13.2 4.4c-2 .7-3.2 2.3-3.2 4.4h2.6v2.8H9.4V8.4C9.4 6.2 10.7 4.8 13.2 4.4z"/>',
     'diff': '<path d="M8 2.2v11.6"/><path d="M2.8 5.6h3.4M4.5 3.9v3.4"/><path d="M9.8 10.4h3.4"/>',
     'feedback': '<path d="M2.6 4.2c0-.7.6-1.3 1.3-1.3h8.2c.7 0 1.3.6 1.3 1.3v5.4c0 .7-.6 1.3-1.3 1.3H7.6l-3.3 2.8v-2.8H3.9c-.7 0-1.3-.6-1.3-1.3V4.2z"/>',
+    'brain': '<g transform="scale(.666667)"><path d="M12 6a3 3 0 0 0-6 0 4 4 0 0 0-2 6 4 4 0 0 0 2 6 3 3 0 0 0 6 0V6a3 3 0 0 1 6 0 4 4 0 0 1 2 6 4 4 0 0 1-2 6 3 3 0 0 1-6 0"/></g>',
     'info': '<circle cx="8" cy="8" r="5.6"/><path d="M8 7.4v3.4"/><path d="M8 5.2v.1"/>',
     'star': '<path fill="currentColor" stroke="none" d="M8 1.9l1.9 3.9 4.2.6-3.1 2.9.9 4.2L8 11.4l-3.9 2.1.9-4.2L1.9 6.4l4.2-.6L8 1.9z"/>',
     'star-o': '<path d="M8 1.9l1.9 3.9 4.2.6-3.1 2.9.9 4.2L8 11.4l-3.9 2.1.9-4.2L1.9 6.4l4.2-.6L8 1.9z"/>',

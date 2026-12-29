@@ -179,6 +179,8 @@ export type AIRoundRunnerDeps = {
         /** 一轮自然完成：清当前成员的 429 连击。 */
         onSuccess?: (stream: any) => void;
     };
+    /** 会话回合完全结算（写盘 / 队列 / 租约）后通知持续目标调度，不在这里重发请求。 */
+    goal?: {afterTurn: (session: any, stream: any) => void};
 };
 
 // ===== 回合运行器（createAIRoundRunner：startRound 起轮 → finishStream 收尾 / finishStreamError 错误收尾） =====
@@ -229,6 +231,11 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         if (deps.streams.get(s.sessionId) !== s) return;
         const session = deps.sessionById(s.sessionId);
         if (!session) {
+            finishStream(s);
+            return;
+        }
+        if (s.goalStop) {
+            if (s.assistant.status === 'streaming') s.assistant.status = 'done';
             finishStream(s);
             return;
         }
@@ -795,6 +802,16 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         if (stopCompact && !safeStop) deps.flash('尚未确认所有操作已结束，已停止且未压缩。');
         const pendingFirst = !!session?.pendingCompact && !session.pendingCompact.needsConfirmation && !current.stopped && !current.overflowRecovered;
         const afterRelease = () => {
+            try { afterGoalPipeline(); }
+            finally {
+                if (session) {
+                    try { deps.goal?.afterTurn(session, current); }
+                    catch { deps.flash('持续模式状态更新失败', true); }
+                }
+            }
+        };
+        const afterGoalPipeline = () => {
+            if (current.goalStop) return;
             if (current.budgetPaused) {
                 if (!current.compactStorageFailure && session && deps.sessionById(current.sessionId) === session &&
                     !deps.streams.get(current.sessionId) && session.messages.includes(current.assistant)) {

@@ -3,7 +3,7 @@
 // 不持有编辑器对象、文件读句柄、用户消息或媒体，也不向消息历史登记新字段。
 import {wrapTurnReminder} from '../chat/ai-turn-reminder.ts';
 
-export type TurnSection = 'todos' | 'reminders' | 'plan' | 'workspace' | 'light' | 'attachments' |
+export type TurnSection = 'todos' | 'reminders' | 'plan' | 'goal' | 'workspace' | 'light' | 'attachments' |
     'cognition-index' | 'cognition-nudge' | 'time';
 
 export type TurnContextMeta = {

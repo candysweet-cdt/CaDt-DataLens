@@ -1041,6 +1041,23 @@ const pendingPlanSession = (over = {}) => ({
     ...over,
 });
 
+test('continuous_goal 只注入当前运行的活跃目标，提示完成工具与独立提交', () => {
+    const mod = createAISystemContext(makeCtx());
+    const goal = {id: 'goal-7', title: '修正解析', criteria: ['样例通过', '文档已补充'], status: 'active'};
+    const active = mod.turnContextBundle({todos: [], continuousGoal: goal, _continuousGoalRun: 'goal-7'}, []).text;
+    const block = sectionOf(active, 'continuous_goal');
+    assert.ok(block);
+    assert.ok(block.includes('goal-7') && block.includes('submit_goal_completion'));
+    assert.ok(block.includes('文档已补充'));
+    for (const session of [
+        {todos: [], continuousGoal: goal},
+        {todos: [], continuousGoal: {...goal, status: 'paused'}, _continuousGoalRun: 'goal-7'},
+        {todos: [], continuousGoal: {...goal, status: 'completed', summary: '完成', verification: [{criterion: '样例通过', evidence: 'ok'}, {criterion: '文档已补充', evidence: 'yes'}]}, _continuousGoalRun: 'goal-7'},
+    ]) {
+        assert.equal(sectionOf(mod.turnContextBundle(session, []).text, 'continuous_goal'), null);
+    }
+});
+
 test('plan_status：卡在输入框上方（待批准）→ 注入等批准状态', () => {
     const mod = createAISystemContext(makeCtx({
         ctx: {planApprovalCardVisible: () => true},

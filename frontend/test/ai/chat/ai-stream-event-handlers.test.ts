@@ -373,6 +373,28 @@ test('ai-error：retryTruncated 命中就不走错误收尾，否则 finishError
     assert.equal(fallback[2], s3);
 });
 
+test('持续目标只读结构化终态分类，成功完成清除错误；未知错误按可恢复处理', () => {
+    const fatal = setup({retry: false});
+    const s1 = makeStream();
+    fatal.handlers['ai-error'](s1, {message: '鉴权失败', failureKind: 'fatal', failureCode: 'auth'}, true);
+    assert.deepEqual(s1.goalFailure, {kind: 'fatal', code: 'auth', retryAfterMs: 0});
+    const unknown = setup({retry: false});
+    const s2 = makeStream();
+    unknown.handlers['ai-error'](s2, {message: '连接中断'}, true);
+    assert.equal(s2.goalFailure.kind, 'transient');
+    const wait = setup({retry: false});
+    const s3 = makeStream();
+    wait.handlers['ai-error'](s3, {message: '限流', failureCode: 'rate_limit', retryAfterMs: 90000}, true);
+    assert.equal(s3.goalFailure.retryAfterMs, 90000);
+    const noTools = setup({retry: false});
+    const s4 = makeStream();
+    noTools.handlers['ai-error'](s4, {message: 'This model does not support tools'}, true);
+    assert.equal(s4.goalFailure.kind, 'fatal', '不支持工具无法通过重试恢复');
+    const done = makeStream({goalFailure: {kind: 'fatal'}});
+    wait.handlers['ai-done'](done, {finishReason: 'stopped'}, true);
+    assert.equal(done.goalFailure, undefined);
+});
+
 test('ai-retry / ai-queue / ai-param-adjust：只转调对应端口，按 roundId 命中的那条流给参', () => {
     const {handlers, calls, noteStreams} = setup();
     const current = makeStream();

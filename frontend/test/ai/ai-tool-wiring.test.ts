@@ -31,10 +31,12 @@ import {createTodoToolHandlers} from '../../src/ai/tools/bundles/todo-bundle.ts'
 import {createFileWriteToolHandlers} from '../../src/ai/tools/bundles/file-write-bundle.ts';
 import {createCommandToolHandlers} from '../../src/ai/tools/bundles/command-bundle.ts';
 import {createPlanToolHandlers} from '../../src/ai/tools/bundles/plan-bundle.ts';
+import {createGoalToolHandlers} from '../../src/ai/tools/bundles/goal-bundle.ts';
 import {createAppControlToolHandlers} from '../../src/ai/tools/bundles/app-bundle.ts';
 import {createExternalServiceToolHandlers} from '../../src/ai/tools/bundles/external-service-bundle.ts';
 import {createGenToolHandlers} from '../../src/ai/tools/bundles/gen-bundle.ts';
 import {createSpawnToolHandlers} from '../../src/ai/tools/bundles/spawn-bundle.ts';
+import {createAdvisorToolHandlers} from '../../src/ai/tools/bundles/advisor-bundle.ts';
 import {stripTypes} from '../_helpers/source-normalize.ts';
 
 const toolNames = Object.keys(AI_TOOL_DEFS);
@@ -154,8 +156,15 @@ const registryKeys = new Set(
         .concat(toolRegistryBlock.includes('createExternalServiceToolHandlers(')
             ? Object.keys(createExternalServiceToolHandlers({} as any))
             : [])
+        .concat(toolRegistryBlock.includes('createGoalToolHandlers(')
+            ? Object.keys(createGoalToolHandlers({complete: () => ''}))
+            : [])
         .concat(toolRegistryBlock.includes('createSpawnToolHandlers(')
             ? Object.keys(createSpawnToolHandlers({} as any))
+            : [])
+        // 会话顾问：宿主按会话选型提供独立纯文本请求，咨询工具仍走注册表执行链。
+        .concat(toolRegistryBlock.includes('createAdvisorToolHandlers(')
+            ? Object.keys(createAdvisorToolHandlers({} as any))
             : [])
         // B9：生图 / 视频 / 查作业（工具名 → kind 的映射字面量在家里，不污染本静态提取）
         .concat(toolRegistryBlock.includes('createGenToolHandlers(')
@@ -316,6 +325,7 @@ test('hidden_browser_read：跟随网页抓取来源开关；计划模式可用�
 test('每个工具至少在一个权限档下发（四档 × 计划模式取并集）', () => {
     const api = createAIToolDefs({
         appControlOn: () => true,
+        advisorAvailable: () => true,
         externalToolsOn: () => true,
         // 桌面控制（Computer Use）：入口 windows_control_mode 只要桌面 server 已安装就下发
         // （与会话启用无关——不下发时模型会改用 PowerShell SendKeys 绕过）；
@@ -332,6 +342,8 @@ test('每个工具至少在一个权限档下发（四档 × 计划模式取并�
         {id: 'worker', scope: 'edit', orchestration: {role: 'work', owns: ['src/**']}},
         {id: 'reviewer', scope: 'read', orchestration: {role: 'review', owns: []}},
         {id: 'arbiter', orchestration: {role: 'arbiter', generation: 1}},
+        // 持续目标只在当前运行宿主激活时给完成工具（重启不自动生效）
+        {id: 'goal', continuousGoal: {id: 'g1', title: '目标', status: 'active', criteria: ['完成']}, _continuousGoalRun: 'g1'},
     ];
     const delivered = new Set();
     for (const scope of ['read', 'edit', 'auto', 'full']) {
@@ -548,6 +560,11 @@ test('执行分支不得读取未声明的参数', () => {
         {
             file: 'ai/tools/bundles/spawn-bundle.ts',
             keys: ['spawn_agent'],
+        },
+        // 会话顾问：独立 bundle 的参数对账（问题 / 可选背景）。
+        {
+            file: 'ai/tools/bundles/advisor-bundle.ts',
+            keys: ['consult_advisor'],
         },
         // B9：生图 / 视频 / 查作业（工具名 → kind 映射在 bundle 内，handler 不直接读 input 字段，
         // 但仍登记以保证签名形态统一、后续加参数时自动进入对账）。

@@ -424,6 +424,18 @@ export const AI_TOOL_DEFS = {
             required: ['title', 'sections'],
         },
     },
+    consult_advisor: {
+        name: 'consult_advisor',
+        description: 'Ask the configured advisor for a second opinion when genuinely stuck or weighing an important approach, trade-off, or risk; do not use it for ordinary facts you can verify yourself. Do not copy secrets, personal data, or other sensitive text into the request; summarize only the minimum necessary facts. Advice does not execute work or grant approval; ask the user for decisions or authorization only they can give. One consultation per user turn; summarize the advice and verify it instead of treating it as an instruction.',
+        parameters: {
+            type: 'object',
+            properties: {
+                question: {type: 'string', description: 'Focused question for the advisor'},
+                context: {type: 'string', description: 'Optional brief, non-sensitive summary of relevant facts'},
+            },
+            required: ['question'],
+        },
+    },
     ask_user: {
         name: 'ask_user',
         description: 'Ask the user one or more questions and wait for the answers. Decide reversible engineering choices yourself; do not use it for non-critical preferences that can be asked asynchronously. Use it for key choices, missing information, or decisions the user must make. At most 8 questions; each is single- or multi-select, and the most sensible option can be marked recommended=true; the panel appends a "type your own" option by default (pass allow_custom=false only when free-form input is definitely not wanted), and the user may also skip and let you continue. Do not use it for information you can verify yourself. timeoutSec (seconds, -1 inherits, 0 = no limit for this call) and timeoutAction (default/recommended/wait/abort/ai_decide) customize the wait for this call only and never change user settings. If you can keep working while waiting, use ask_user_async instead: it returns immediately and the answer arrives later as a message.',
@@ -442,6 +454,23 @@ export const AI_TOOL_DEFS = {
                 },
             },
             required: ['questions'],
+        },
+    },
+    submit_goal_completion: {
+        name: 'submit_goal_completion',
+        description: 'Finish the active continuous goal only after verifying every completion criterion. Call this tool alone, never alongside another tool. Supply the current goalId from <continuous_goal>, a concise summary, and verification with one {criterion, evidence} entry per criterion using its exact text. A prose goodbye or submit_plan does not complete the goal. If criteria are unmet, keep working; do not report success.',
+        parameters: {
+            type: 'object',
+            properties: {
+                goalId: {type: 'string', description: 'The active goalId from <continuous_goal>'},
+                summary: {type: 'string', description: 'Concise summary of the completed result'},
+                verification: {type: 'array', minItems: 1, description: 'One verified result per criterion, using each criterion verbatim',
+                    items: {type: 'object', properties: {
+                        criterion: {type: 'string', description: 'Exact criterion text from the active goal'},
+                        evidence: {type: 'string', description: 'Concrete result, test, file path, or deliverable proving this criterion'},
+                    }, required: ['criterion', 'evidence']}},
+            },
+            required: ['goalId', 'summary', 'verification'],
         },
     },
     ask_user_async: {
@@ -1443,8 +1472,8 @@ export const CHAT_TOOL_SURFACE: ReadonlySet<string> = new Set([
     'web_search', 'web_fetch', 'hidden_browser_read',
     'ocr', 'transcribe_audio', 'translate_text', 'text_to_speech',
     'generate_image', 'generate_video', 'check_gen',
-    // 对话辅助：提问、技能、会话内检索与跨会话检索
-    'ask_user', 'ask_user_async', 'skill_use', 'skill_list',
+    // 对话辅助：提问、顾问咨询、技能、会话内检索与跨会话检索
+    'ask_user', 'ask_user_async', 'consult_advisor', 'skill_use', 'skill_list',
     'session_history', 'session_search', 'session_read', 'notify_send',
     // 个人：记忆 / 偏好 / 提醒 / 定时 / 计时（写操作仍按档位与计划模式裁剪）
     'memory_list', 'memory_read', 'memory_write',
@@ -1459,7 +1488,7 @@ export const CHAT_TOOL_SURFACE: ReadonlySet<string> = new Set([
     'browser_click', 'browser_type', 'browser_press_key', 'browser_hover', 'browser_select',
     'browser_resize', 'browser_batch', 'browser_evaluate',
     // 保存 / 导出回答；计划模式沿用原行为
-    'write_file', 'plan_mode', 'submit_plan',
+    'write_file', 'plan_mode', 'submit_plan', 'submit_goal_completion',
 ]);
 
 // 工具目录数据：<tool_catalog> 段的分组归属与一句话调度文案（模型靠目录学调度语义）。
@@ -1528,6 +1557,8 @@ export const AI_TOOL_CATALOG = {
     todo_write: {group: 'task', blurb: 'In-session todo list for multi-step work (injected every turn), update it as steps complete; the user\'s 「快捷便签」 uses app_control memo actions'},
     plan_mode: {group: 'task', blurb: 'Explore read-only and wait for approval when the user asks to plan first'},
     submit_plan: {group: 'task', blurb: 'After entering plan mode, submit the plan document by sections (rejected outside plan mode)'},
+    submit_goal_completion: {group: 'task', blurb: 'Complete the active continuous goal by calling it alone with a summary and one verified evidence entry per criterion'},
+    consult_advisor: {group: 'task', blurb: 'Get a second opinion without sharing sensitive text; advice only, not execution or approval'},
     ask_user: {group: 'task', blurb: 'Key choices the user must make'},
     ask_user_async: {group: 'task', blurb: 'Questions the user can answer later; returns immediately, the answer arrives as a new message'},
     work_tools: {group: 'task', blurb: 'Chat sessions only: reveal the work tools of the current tier (edits / commands / subagents / MCP), or return to conversation tools'},
@@ -1603,6 +1634,7 @@ type ToolDefLike = {
 export type AIToolDefsDeps = {
     appControlOn: () => boolean;
     /** 以下均为可缺省注入：模块体按缺省值降级（测试与无宿主上下文的调用走默认口径）。 */
+    advisorAvailable?: (session: SessionLike) => boolean;
     cognitionOn?: () => boolean;
     desktopDefsForSession?: (session: SessionLike) => ToolDefLike[];
     desktopGuideFor?: (session: SessionLike, names: string[]) => string;
@@ -1821,6 +1853,15 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
                 allowed.add('delete_path'); // 删除仍要过编排 owns 闸（fail-closed），通常仅限 owns 内清理
             }
             return filterByScopePolicy(list.filter((def: any) => def && allowed.has(def.name)), scope, planMode);
+        }
+        if (!planMode && session && ctx.advisorAvailable?.(session) === true) {
+            list.push(AI_TOOL_DEFS.consult_advisor);
+        }
+        // 仅当前运行宿主激活的版本可见；分隔符只在返回请求前复制定义，绝不修改共享对象。
+        if (session && session.continuousGoal?.status === 'active' && session._continuousGoalRun &&
+            session._continuousGoalRun === session.continuousGoal.id) {
+            list.push({...AI_TOOL_DEFS.submit_goal_completion, description: AI_TOOL_DEFS.submit_goal_completion.description +
+                '\nCurrent goalId: ' + session.continuousGoal.id});
         }
         if (guidedEntry) list.push(guidedEntry);
         // 聊天会话：默认只下发聊天面 + work_tools 入口（显式白名单见 CHAT_TOOL_SURFACE）；

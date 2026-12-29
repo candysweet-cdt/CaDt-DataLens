@@ -262,3 +262,12 @@ test('八次调用分三批，最后一项待审批时不续发，媒体与通�
     assert.equal(w.calls.started.length,1);
     assert.equal(w.session.messages.filter(m=>m.role==='tool'&&m.status==='done').length,8);
 });
+
+test('持续目标成功完成后工具回合直接收尾，不再发起请求', async () => {
+    const w = makeWorld({executeTool: async () => { (w.s as any).goalStop = true; return '目标已完成'; }});
+    w.s.tools.push({name: 'submit_goal_completion'});
+    await w.round.handleToolRound(w.s, [call('g1', 'submit_goal_completion', '{"goalId":"g","summary":"ok","verification":[]}')], new Map());
+    assert.equal(w.calls.finished.length, 1);
+    assert.equal(w.calls.started.length, 0);
+    assert.equal(w.session.messages.filter(m => m.role === 'tool' && m.status === 'done').length, 1);
+});

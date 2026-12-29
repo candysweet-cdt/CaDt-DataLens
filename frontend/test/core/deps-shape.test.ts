@@ -147,7 +147,8 @@ const BASELINES = {
     'session/ai-session-workspace-nav.ts': {keys: 7, render: 0, sibling: 0},
     // B33：会话生命周期（改名/置顶/归档/删除/分组内新建/分支）。12 组端口里 cleanup 是
     // 九项窄动作口（删会话的连带清理漏一项就是内存残留）；切换本体仍走 navigation。
-    'session/ai-session-lifecycle.ts': {keys: 12, render: 0, sibling: 0},
+    // 持续模式：运行宿主只调度本面板激活的目标；goal 端口把停止与归档接到目标控制器。
+    'session/ai-session-lifecycle.ts': {keys: 13, render: 0, sibling: 0},
     // B34：图片局部视图。越界放行闸（已批准读根：会话/父会话/全局）与「原文件不在原位时
     // 用会话附图留档兜底」两条语义都在模块内收口。
     'chat/ai-image-view.ts': {keys: 9, render: 0, sibling: 0},
@@ -159,7 +160,12 @@ const BASELINES = {
     'security/ai-action-approval-card.ts': {keys: 7, render: 2, sibling: 0},
     'tools/ai-mcp.ts': {keys: 1, render: 0, sibling: 0},
     'session/ai-session-registry.ts': {keys: 3, render: 0, sibling: 0},
-    'tools/ai-tool-defs.ts': {keys: 14, render: 0, sibling: 0},
+    // 14 → 15（会话顾问）：+advisorAvailable 只读会话判定，仅在当前回合可达且已选目标模型时下发咨询工具。
+    'tools/ai-tool-defs.ts': {keys: 15, render: 0, sibling: 0},
+    // 顾问运行时：归属查询 / 目标解析 / 单次发送 / 取消四个窄动作口，不指挥 DOM、不持兄弟域。
+    'tools/ai-advisor-runtime.ts': {keys: 4, render: 0, sibling: 0},
+    // 咨询工具 bundle：可用性只读判定与宿主咨询执行，无渲染、无兄弟域。
+    'tools/bundles/advisor-bundle.ts': {keys: 2, render: 0, sibling: 0},
     'chat/ai-reminders.ts': {keys: 8, render: 0, sibling: 0},
     // P2-P4 外部工具来源统一（2026-12-10）：+ openExternalUrl（OAuth 授权用系统浏览器打开，A 类读口）
     'tools/ai-mcp-settings.ts': {keys: 9, render: 0, sibling: 0},
@@ -473,7 +479,11 @@ const BASELINES = {
     // 21 → 22（账号分组轮换：accountRotation 可选端口——发送失败现场换成员重发 + 成功清连击，
     // docs/unfinished-plans/ai-api-key-rotation.md §3.2；未注入时行为不变）。
     'turn/ai-turn-runtime.ts': {keys: 6, render: 0, sibling: 0},
-    'turn/ai-round-runner.ts': {keys: 22, render: 0, sibling: 0},
+    // 持续目标运行宿主（2026-12-29）：11 个顶层键全是宿主能力端口——查询 / 支持判定 /
+    // 统一门禁 / 起轮 / 写盘确认 / 租约内变更 / 停止 / 提交校验 / 脱敏 / UI 通知 / 时钟。
+    // 渲染回调 0（仅经 changed 回调通知宿主）；兄弟域 0（键名都不是整个域对象）。
+    'turn/ai-continuous-goal-host.ts': {keys: 11, render: 0, sibling: 0},
+    'turn/ai-round-runner.ts': {keys: 23, render: 0, sibling: 0},
     // R7：31 → 17（UI 7 事件 + 6 个端口 + 3 个纯函数改 import；getConfig 是新加的 B 类，
     // 模型解析需要它——键数没降到底是因为工具批次本来就读得少）。
     'turn/ai-tool-round.ts': {keys: 16, render: 0, sibling: 0},
@@ -504,7 +514,8 @@ const BASELINES = {
     // 实现侧的键数记在新工厂名下，见下方 tools-functions-factory 条目。
     // P2-P4：+ openExternalUrl 透传给 ai-mcp-settings（OAuth 授权开浏览器）
     // 摘要面板方案：WorktreePorts 增可选 onChipSync 通知（透传给 ai-worktree），其余不变。
-    'compose/tools-factory.ts': {keys: 51, render: 0, sibling: 0},
+    // 51 → 52：host 组新增顾问可用性/执行两个端口（对外仍是一个 host 组）。
+    'compose/tools-factory.ts': {keys: 52, render: 0, sibling: 0},
     // B8 handleEvent 薄化：8 个流式事件的处理体从 switch 迁到这里。7 个顶层端口
     // （平铺是 28 项宿主能力：sessions 5 / persistSessions 1 / ui 5 / notes 4 / turn 11 /
     // queue 1 / el 1），渲染回调 0（ui 端口方法名不进棘轮口径），兄弟域 0。

@@ -83,6 +83,8 @@ import {createAIDesktopNotify} from './notify/ai-desktop-notify.ts';
 import {recordUsageFact} from './usage/ai-usage-record.ts';
 import {handleAuxUsageStreamEvent} from './usage/ai-aux-usage.ts';
 import {createAIAccountGroupBridge} from './config/ai-account-group-bridge.ts';
+import {createAIAdvisorHost} from './tools/ai-advisor-host.ts';
+import {createAIAdvisorPicker} from './settings/ai-advisor-picker.ts';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from './session/ai-compact-flow.ts';
 import {createAIRoundRunner} from './turn/ai-round-runner.ts';
 import {createPanelSuggestion} from './panel/turn-suggestion.ts';
@@ -93,6 +95,7 @@ import {createOutputLimitFeedback} from './config/ai-output-limit-feedback.ts';
 import {createAIToolRound} from './turn/ai-tool-round.ts';
 import {createAITurnRuntime} from './turn/ai-turn-runtime.ts';
 import {createAITurnStart} from './turn/ai-turn-start.ts';
+import {createContinuousGoalDomain} from './compose/panel-goal-runtime.ts';
 import {createAISkillScan} from './skills/ai-skill-scan.ts';
 import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady} from './session/ai-session-list-state.ts';
 import {buildGuardNotice, WIPEGUARD_AI_ACTIVE_MS} from './security/ai-wipeguard.ts';
@@ -436,7 +439,9 @@ export function createAIPanel(options: AIPanelOptions) {
     // 会话回合开始 / 结束的宿主通知（attachStream / detachStream 处触发，零延迟），宿主据此做布局让位
     // （编辑区自动收起）。isCurrent 表示这个回合是否属于用户正在查看的会话——后台会话在跑不该改变
     // 当前布局，由宿主自行决定是否理会。只挂真正的会话回合：上下文压缩（oneShot）是后台动作，不改变布局。
-    const onTurnStateChange = typeof opts.onTurnStateChange === 'function' ? opts.onTurnStateChange : null;
+    const onTurnStateChange = typeof opts.onTurnStateChange === 'function'
+        ? (turnRunning: boolean, sid: string, isCurrent: boolean) => { advisorPicker?.render(); return opts.onTurnStateChange?.(turnRunning, sid, isCurrent); }
+        : (turnRunning: boolean, sid: string, isCurrent: boolean) => { advisorPicker?.render(); };
     const getWorkspaceContext = typeof opts.getWorkspaceContext === 'function' ? opts.getWorkspaceContext : () => ({workspaceFolder: '', activeFile: null, openFiles: []});
     const getGitRepo = typeof opts.getGitRepo === 'function' ? opts.getGitRepo : () => null;
     const openWorkspaceFolder = typeof opts.openWorkspaceFolder === 'function' ? opts.openWorkspaceFolder : null;
@@ -1948,6 +1953,8 @@ export function createAIPanel(options: AIPanelOptions) {
             getAttachments: (...args: Parameters<typeof getAttachments>) => getAttachments(...args),
         },
     });
+    const advisorPicker = createAIAdvisorPicker({chip: el.advisorChip, currentSession, config: () => config,
+        mainModel: sessionModelRef, isBusy: id => isSessionBusy(id), persist: () => { persistSessions(); }});
     // 转发别名改由工厂返回（名字逐字保留）；commandApprovalRules 是构造期属性快照，取值时机不变。
     const {
         settingsDialog: settingsMod, schedule: scheduleMod, timer: timerMod,
@@ -2226,6 +2233,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // 优雅退出（--quit）的窗口侧结算：停掉本窗口全部在飞回合与压缩（走既有 stopGeneration
     // 收口：工具卡标中断、终态落盘、释放租约），等写队列排空后由 main.js ack 给 Go。
     async function settleForShutdown() {
+        try { goalRuntime.dispose(); } catch (e) { console.warn('持续目标释放失败', e); }
         for (const id of desktopMod.snapshot().sessions) releaseDesktopControl({id});
         selection.dispose();
         try { hydration.dispose(); } catch {}
@@ -2250,6 +2258,7 @@ export function createAIPanel(options: AIPanelOptions) {
                 try { await sessionStore.whenIdle(id); } catch {}
             }
         }
+        advisorPicker?.dispose();
         summaryPanel?.dispose();
         inputBindings.dispose();
         composerExpand.dispose();
@@ -2917,7 +2926,11 @@ export function createAIPanel(options: AIPanelOptions) {
     const pluginToolAuth = () => (config && config.pluginTools && typeof config.pluginTools === 'object')
         ? config.pluginTools
         : {};
+    const advisorHost = createAIAdvisorHost({config: () => config, mainModel: sessionModelRef, catalog: catalogLookupSource,
+        ownsTurn: stream => turnRuntime.owns(stream), sendChat: (id, cfg, messages) => backend.AISendChat(id, cfg, messages, [], 0),
+        stopChat: id => backend.AIStop(id)});
     const toolDefsMod = createAIToolDefs({
+        advisorAvailable: advisorHost.available,
         appControlOn,
         // read_video 按会话视频能力裁剪：不支持的协议/模型连工具定义都不下发
         videoCapableOf,
@@ -3657,6 +3670,7 @@ export function createAIPanel(options: AIPanelOptions) {
         stop: {
             subAgents: (...a: Parameters<typeof stopSubAgentsOf>) => stopSubAgentsOf(...a),
             classifierJobs: (id) => cancelClassifierJobs(id),
+            advisorJobs: (id) => advisorHost.cancel(id),
             approvals: (r, id) => cancelPendingApprovals(r, id),
             asks: (r, id) => askFacade.cancelSession(r, id),
             envCreations: (r, id) => cancelPendingEnvCreations(r, id),
@@ -3668,6 +3682,7 @@ export function createAIPanel(options: AIPanelOptions) {
             releaseDesktop: (id: string) => releaseDesktopControl(sessionById(id) || {id}),
             queueResume: (id) => queueMod.resumeQueue(id),
             flash: (t, e) => flash(t, e),
+            haltGoal: (id) => goalRuntime.host.halt(id),
         },
         actions: {regenerateLast: (s: any) => regenerateLast(s)},
         backend,
@@ -3815,6 +3830,18 @@ export function createAIPanel(options: AIPanelOptions) {
             onSuccess: stream => accountGroupMod.onRoundSuccess(stream),
         },
         flash, persistSessions: persistence.persist, orchestration,
+        goal: {afterTurn: (session, stream) => goalRuntime.host.afterTurn(session, stream)},
+    });
+    const goalRuntime = createContinuousGoalDomain({
+        goalButton: panel.querySelector<HTMLButtonElement>('.ai-head-actions #ai-continuous-goal') || undefined,
+        selection, sessionById, currentSession, activeSession: () => sessionById(activeSessionId()),
+        startSessionTurn, updateComposerState, flash,
+        persistence, sessionUseDisk, sessionStore, recordStat: (session, stat) => { session._logStat = stat; },
+        backend, leaseMod, leaseOwnerLabel, errText, isSessionBusy, isSessionReloading,
+        isStarting: id => startingTurns.has(id), compactOf, compactPreparationSessionId,
+        planApprovalMessage: s => planApprovalMessage(s), currentPendingAskEntry: id => currentPendingAskEntry(id),
+        askFacade, takeover: approvals.takeover, systemTakeoverHost,
+        isSideChat, isArchived, streamOf, stopGeneration, redactToolText,
     });
     const startRound = (...args: Parameters<typeof roundRunner.startRound>) => roundRunner.startRound(...args);
     const finishStreamError = (...args: Parameters<typeof roundRunner.finishStreamError>) => roundRunner.finishStreamError(...args);
@@ -3939,6 +3966,7 @@ export function createAIPanel(options: AIPanelOptions) {
     function handleEvent(name: any, payload: any) {
         // 辅助模型请求（预测下一句/标题/分类器/压缩）的用量旁路上报必须先于各模块认领返回。
         handleAuxUsageStreamEvent(backend, name, payload);
+        if (advisorHost.handleStreamEvent(name, payload)) return;
         // 预测下一句先认领：本窗口的预测按完整 ID 消费；别窗口的预测同样静默吞掉，
         // 否则它会落进下面的 ai-param-adjust 全局提示或普通流路由。
         if (nextSuggestion && nextSuggestion.handleStreamEvent(name, payload)) return;
@@ -4149,6 +4177,7 @@ export function createAIPanel(options: AIPanelOptions) {
             ctxBanner: () => updateCtxBanner(),
             closePicker: () => closeModelPicker(),
             flash: (message, isError) => flash(message, isError),
+            afterRender: () => advisorPicker?.render(),
         },
     });
     function renderModelChip() {
@@ -4572,6 +4601,7 @@ export function createAIPanel(options: AIPanelOptions) {
             invalidateSwitch: () => invalidatePendingSwitch(),
         },
         log: (channel, id, event: any, opts: any) => logActivity(channel, id, event, opts),
+        goal: {halt: (id: string) => goalRuntime.host.halt(id)},
         workspace: {
             isMulti: () => isMultiWorkspace(),
             windowPath: () => windowWorkspacePath(),
@@ -5236,6 +5266,7 @@ export function createAIPanel(options: AIPanelOptions) {
 
     function bindPanelInteractions() {
         panelDomain.bind();
+        advisorPicker?.render();
         // 关窗 / 重载前把还没落盘的会话再冲一次：工具结果、轮次收尾这些消息都是异步追加的，用户刚看到结果就退出时不能只留在内存里
         // （磁盘模式才有意义，legacy 走 localStorage）。留在主文件而不进 panel 工厂：它读的是存储模式与会话加载状态，属持久化策略而非面板绑定。
         window.addEventListener('pagehide', () => {
@@ -5543,6 +5574,8 @@ export function createAIPanel(options: AIPanelOptions) {
             isOpen: () => isOpen(),
         },
         host: {
+            advisorAvailable: advisorHost.available,
+            consultAdvisor: advisorHost.consult,
             persistSessions: () => persistSessions(),
             currentSession,
             sessionById: (...args: Parameters<typeof sessionById>) => sessionById(...args),
@@ -5666,6 +5699,7 @@ export function createAIPanel(options: AIPanelOptions) {
             mcpConfigActions: MCP_CONFIG_ACTIONS,
             countupStopSuppressor,
         },
+        goalCompletion: (input: any, ctx: any) => goalRuntime.host.submit(input, ctx),
     });
 
     // 子代理域（阶段 3 拆出：ai-subagents.js）＋ 会话信箱（ai-agent-notices.js）：装配在 compose/agent-factory.ts（组合工厂 B6），

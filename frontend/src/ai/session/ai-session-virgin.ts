@@ -9,6 +9,7 @@
 //
 // 三者共享同一个判定与同一份清理清单，所以放在一个模块里；宿主只提供能力，不复制规则。
 
+import {normalizeAdvisorModelRef} from '../core/ai-advisor-model.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 import {isNoWorkspaceSession, workspaceKey} from './ai-session-scope.ts';
 
@@ -70,6 +71,7 @@ export function createAISessionVirgin(deps: AISessionVirginDeps): AISessionVirgi
         if (!session || session.sideOf || session.archivedAt) return false;
         // 懒加载占位不能当「没动过」判：它的 messages 是空的只是因为正文还没读
         if (session._stub) return false;
+        if (normalizeAdvisorModelRef(session.advisorModelRef)) return false;
         if ((session.messages || []).length) return false;
         if ((session.todos || []).length || (session.changes || []).length || (session.reminders || []).length) return false;
         if (session.summary) return false;

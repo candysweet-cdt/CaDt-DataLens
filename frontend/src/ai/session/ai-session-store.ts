@@ -6,7 +6,9 @@ import {reasoningSnapshot} from '../core/ai-session-reasoning.ts';
 //（ai-worktree.js 只 import ai-constants，无环）。
 import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
 import {normalizeActivePlan} from '../core/ai-plan-file.ts';
+import {normalizeContinuousGoal} from '../core/ai-continuous-goal.ts';
 import {normalizeSessionTags} from './ai-session-tags.ts';
+import {normalizeAdvisorModelRef} from '../core/ai-advisor-model.ts';
 import {normalizeSessionPrivacyMode, normalizePrivacyLevel} from '../../core/ai-settings/privacy-policy.ts';
 
 export {normalizeSessionTags} from './ai-session-tags.ts';
@@ -702,6 +704,7 @@ export function buildSessionMeta(session: any) {
         visualMode: session && session.mode === 'chat' ? textOf(session.visualMode) : '',
         profileId: textOf(session && session.profileId),
         modelId: textOf(session && session.modelId),
+        advisorModelRef: normalizeAdvisorModelRef(session?.advisorModelRef),
         // 账号分组轮换（docs/unfinished-plans/ai-api-key-rotation.md）：会话跟随的组节点。
         // 与上面的 group（用户自定义分组）无关；组解散后残留的悬空 id 在解析侧按不跟随处理。
         accountGroupId: textOf(session && session.accountGroupId),
@@ -712,6 +715,7 @@ export function buildSessionMeta(session: any) {
         systemPrompt: textOf(session && session.systemPrompt),
         promptTemplateId: textOf(session && session.promptTemplateId),
         planMode: !!(session && session.planMode),
+        continuousGoal: normalizeContinuousGoal(session?.continuousGoal),
         // 会话级桌面控制启用状态（随会话持久化；控制模式本身仍只存内存，重启即清）
         desktopEnabled: (session && session.desktopEnabled) === true,
         // 当前计划（唯一真源）：{title, goal, files, steps, verification, risks, markdown,
@@ -809,6 +813,10 @@ export function preserveSuspiciousMeta(meta: any, diskMeta: any, opts?: any) {
     const flags = opts && typeof opts === 'object' ? opts : {};
     const session = flags.session && typeof flags.session === 'object' ? flags.session : null;
     const out = meta;
+    // 缺失不是清除；清除由会话显式存成空串。
+    if (session && typeof session.advisorModelRef !== 'string' && typeof diskMeta.advisorModelRef === 'string') {
+        out.advisorModelRef = normalizeAdvisorModelRef(diskMeta.advisorModelRef);
+    }
     // 权限档：以「会话对象上的原始值」判可疑——meta 里的 'read' 是 buildSessionMeta 的兜底
     // 产物，光看 meta 分不出「用户真的设成 read」与「读侧没读出来」。非法/缺失才沿用磁盘值。
     const validScope = (value: any) => ['read', 'edit', 'auto', 'full'].includes(value);
