@@ -171,6 +171,24 @@ test('换模型后不沿用旧模型的实测值，也不复活更早的同名�
     assert.equal(budget.anchor.get()?.usage,messages[2].usage);
 });
 
+test('锚点护栏：上游 usage 与本地估算差得离谱就丢弃锚点，正常实测仍采信', () => {
+    const {budget} = make();
+    const big = 'x'.repeat(400000); // 估算 100,000 token
+    const bogus = [
+        {role: 'user', content: big},
+        {role: 'assistant', content: 'ok', usage: {totalTokens: 300000}},
+    ];
+    budget.buildApiMessages({id: 'A', messages: bogus}, null, 'system');
+    assert.equal(budget.anchor.get(), null, '实测 3 倍于本地估算 → 判不可信、退回纯估算');
+
+    const sane = [
+        {role: 'user', content: big},
+        {role: 'assistant', content: 'ok', usage: {totalTokens: 120000}},
+    ];
+    budget.buildApiMessages({id: 'A', messages: sane}, null, 'system');
+    assert.ok(budget.anchor.get(), '实测 1.2 倍于本地估算 → 仍是可信锚点');
+});
+
 test('预算：用真实组装器的实测锚点和增量，忽略压缩前 usage，诊断可还原原锚点', () => {
     const {budget} = make();
     const usage = {totalTokens: 7500};

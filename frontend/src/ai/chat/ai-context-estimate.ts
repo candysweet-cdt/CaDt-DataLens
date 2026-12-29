@@ -11,7 +11,9 @@ import {formatSteerMessage} from './ai-message-queue.ts';
 import {formatCrossSessionSourceHeader} from './ai-cross-session-source.ts';
 import {safeToolArguments} from '../tools/ai-tool-args.ts';
 import {desktopHistoryPlan} from './desktop-history.ts';
-import {summaryBlock} from './ai-compact-checkpoint.ts';
+import {compactSourceIdentity} from './ai-compact-continuity.ts';
+import {anchorUsagePlausible, estimateApiMessagesTokens, usageContextTokens} from './ai-token-estimate.ts';
+import {compactReferencePacket,summaryBlock} from './ai-compact-checkpoint.ts';
 import {isAnchorUsage} from './ai-compact.ts';
 import {
     slimToolResult, slimToolReplay, recentTurnStart, underContextPressure, recentToolIndexes,
@@ -27,6 +29,8 @@ type ContextEstimateDeps = {
     setSavedTokens: (value: SavedTokens) => void;
     setShrinkPressure: (value: boolean) => void;
     setShrinkRatio: (value: number) => void;
+    /** 工具定义的 token 估算（锚点合理性校验的分母之一；缺省按 0）。 */
+    toolsTokens?: (session: unknown) => number;
 };
 
 export function createAIContextEstimate(deps: ContextEstimateDeps) {
@@ -38,7 +42,7 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
         if (session.summary && aiTextOf(session.summary.text).trim()) {
             messages.push({
                 role: 'system',
-                content: summaryBlock(session.summary, deps.contextWindowOf(session)),
+                content: summaryBlock(session.summary, session._continuityWindow || deps.contextWindowOf(session)),
             });
             // compact 后计划回注（对齐 ZCode plan_file_reference）：归档会丢计划正文，
             // 摘要之后紧跟完整计划，压缩后的下一轮仍能「继续按计划执行 / 修订」。
@@ -53,6 +57,9 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
         // 两条请求路径都经此处，使用普通用户级参考资料，不能成为系统指令。
         const reference = session.sideSource ? sideReferenceText(session) : '';
         if (reference) messages.push({role:'user',content:reference});
+        const insertion = messages.length;
+        const visible = new Set<string>();
+        let anchor: {index:number; usage:unknown}|null = null;
         const limit = endIndex == null ? session.messages.length : endIndex;
         // 瞬态注入块去重（实时压缩式剔除）：同类 dedupeKey 的注入只保留**最新一条**发
         // 给模型——旧条目已过时（如清单状态早变了），重发既浪费上下文又可能用旧状态
@@ -154,6 +161,8 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
                         toolContent = replay;
                     }
                 }
+                if (session.summary?.continuity && toolContent === message.content)
+                    visible.add(compactSourceIdentity(session.messages[i]));
                 messages.push({
                     role: 'tool',
                     toolCallId: message.toolCallId,
@@ -236,14 +245,35 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
             // 退回纯字符口径，下一轮响应带回新 usage 后自动恢复「实测 + 增量」
             if (message.role === 'assistant' && isAnchorUsage(message)) {
                 // 切换模型后旧分词用量不能代表新请求，也不能退回更早的旧锚点。
-                deps.setAnchor(model && message.model && model !== message.model
-                    ? null : {index: messages.length - 1, usage: message.usage});
+                anchor = model && message.model && model !== message.model
+                    ? null : {index: messages.length - 1, usage: message.usage};
             }
             // 维护「待响应工具调用」集合：assistant 重置为可用 calls，user 清空。
             // 被跳过的 assistant（空内容/错误）不更新集合，其后的孤立 tool 消息自然被跳过。
             pendingCalls.clear();
             for (const call of item.toolCalls || []) pendingCalls.set(call.id, call);
         }
+        if (session.summary?.continuity && session.summary.cutKind && messages[1]?.role === 'system') {
+            const window = session._continuityWindow || deps.contextWindowOf(session);
+            const room = window - estimateApiMessagesTokens(messages) + aiEstimateTokens(messages[1].content)
+                - Math.ceil(window*.02) - (session._continuityReserve || 0);
+            const {block,extra} = compactReferencePacket(session,limit,visible,window,room);
+            if (extra) {
+                messages[1].content=block;
+                messages.splice(insertion,0,{role:'user',content:extra});
+                if (anchor) anchor.index++;
+            }
+        }
+        if (anchor) {
+            // 实测锚点护栏：上游 usage 偶发报出明显不可能的体量（中转在 reasoning effort 变更后
+            // 把缓存记账混进 prompt，能翻到本地估算的 2~3 倍）。采信它会把百分比推过 100%，
+            // 发送门禁与压缩入口一起锁死、这个会话再也发不出去——与本地估算差得离谱就丢掉
+            // 锚点、退回纯估算（见 ai-token-estimate.ts 的 anchorUsagePlausible 口径说明）。
+            const estimated = estimateApiMessagesTokens(messages) +
+                (Number(deps.toolsTokens?.(session)) || 0);
+            if (!anchorUsagePlausible(usageContextTokens(anchor.usage), estimated)) anchor = null;
+        }
+        if (anchor) deps.setAnchor(anchor);
         deps.setSavedTokens(savedTokens);
         deps.setShrinkPressure(shrinkPressure);
         deps.setShrinkRatio(shrinkRatio);

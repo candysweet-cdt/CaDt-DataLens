@@ -503,6 +503,28 @@ test('仅压缩来源的 checkpoint 重放不移动侧聊消息', async () => {
     assert.deepEqual(loaded.messages.map(m=>m.content),['问题']);
 });
 
+test('未落盘前缀在归档提交时映射为持久 ID，重放可查回来源',async()=>{
+    const backend=fakeBackend();
+    const store=makeDiskStore({backend});
+    const session=newSession({messages:[
+        {role:'user',content:'list'},
+        {role:'assistant',toolCalls:[{id:'a',name:'list_dir',arguments:'{}'}],status:'done'},
+        {role:'tool',toolCallId:'a',name:'list_dir',content:'目录：.\n[F] a.txt（9B）',status:'done'},
+        {role:'assistant',content:'tail',status:'done'},
+    ]});
+    const summary={text:'summary',continuity:{},upTo:3};
+    await store.commitCompact(session,3,summary,()=>true,()=>{
+        session.archived=session.messages.splice(0,3);
+        session.summary=summary;
+    });
+    const [loaded]=await store.loadAll(null,undefined);
+    const c=loaded.summary.continuity;
+    assert.equal(c.owner,loaded.archived[0]._mid);
+    assert.equal(c.through,loaded.archived[2]._mid);
+    assert.equal(c.rows[0].mid,c.through);
+    assert.doesNotMatch(JSON.stringify(c),/preview-/);
+});
+
 test('disk store: archive moves messages and keeps summary', async () => {
     const backend = fakeBackend();
     const store = makeDiskStore({backend});

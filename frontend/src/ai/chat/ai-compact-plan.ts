@@ -33,10 +33,21 @@ export type CompactMessage = {
     app?: unknown;
     from?: string;
     artifactPath?: string;
+    activityStatus?: string;
+    compactEvidence?: unknown;
+    persistBudgeted?: boolean;
+    approval?: {state?: string} | null;
+    bg?: {state?:string; jobId?:string; code?:number|null};
 };
 export type CompactSource = {
     sideSource?: unknown;
     id?: string;
+    worktree?: {branch?:string; path?:string} | null;
+    readRoots?: string[];
+    workspace?: string;
+    scope?: string;
+    privacyMode?: string;
+    privacyLevel?: string;
     rootSessionId?: string;
     parentSessionId?: string;
     messages?: CompactMessage[];
@@ -61,6 +72,8 @@ export type CompactRecord = {
     archiveTruncated?: boolean;
     archiveBytes?: number;
     recentFiles?: string[];
+    checkpointId?: string;
+    continuity?: unknown;
     receipts?: string[];
     turnOrigin?: {mid: string; startedAt: number};
     prev?: {
@@ -231,11 +244,11 @@ export function compactSummaryBudgetTokens(maxTokens: number, contextWindow: num
     return Math.max(0, Math.floor(Math.min(cap, fitted)));
 }
 // Exact snapshot of only compact-relevant fields. The preview can truncate; validation must not.
-function fingerprint(m: CompactMessage): string { return JSON.stringify([m.role, m.status, m.interrupted, m.agent?.state, typeof m.content === 'string' ? undefined : m.content, m.name, m.toolCallId, m.tool_call_id, m.toolCalls, m.tool_calls, m.steer, m.notice, m.app, m.systemNote, m.from, m.images, m.videos, m.artifactPath, m.turnStartedAt, m.ts]); }
+function fingerprint(m: CompactMessage): string { return JSON.stringify([m.role, m.status, m.interrupted, m.agent?.state, typeof m.content === 'string' ? undefined : m.content, m.name, m.toolCallId, m.tool_call_id, m.toolCalls, m.tool_calls, m.steer, m.notice, m.app, m.systemNote, m.from, m.images, m.videos, m.artifactPath, m.activityStatus, m.compactEvidence, m.persistBudgeted, m.bg, m.approval?.state, m.turnStartedAt, m.ts]); }
 export function compactSnapshot(session: CompactSource, cut: number) {
     const prefix = (session.messages || []).slice(0, cut);
-    const bodies = prefix.map(m => m.content), signature = prefix.map(fingerprint), summary = JSON.stringify([session.summary, session.todos, session.sideSource]);
-    return (now: CompactSource) => now === session && JSON.stringify([now.summary, now.todos, now.sideSource]) === summary && (now.messages || []).length >= cut &&
+    const bodies = prefix.map(m => m.content), signature = prefix.map(fingerprint), summary = JSON.stringify([session.summary, session.todos, session.sideSource, session.workspace, session.readRoots, session.worktree, session.scope, session.privacyMode, session.privacyLevel]);
+    return (now: CompactSource) => now === session && JSON.stringify([now.summary, now.todos, now.sideSource, now.workspace, now.readRoots, now.worktree, now.scope, now.privacyMode, now.privacyLevel]) === summary && (now.messages || []).length >= cut &&
         prefix.every((m, i) => now.messages?.[i] === m && m.content === bodies[i] && fingerprint(m) === signature[i]) && safeCutOnLiveTail(now.messages || [], cut);
 }
 function safeCutOnLiveTail(list: CompactMessage[], cut: number) {

@@ -1,6 +1,7 @@
 // AI 会话磁盘存储适配：把事件日志与 meta.json 落到 backend 提供的会话接口上。
 // 追加式 JSONL 为唯一真源；编码/重放/指纹等纯逻辑在 ai-session-store.js，本模块只做
 // 排队、写入、图片落盘、meta 同步与错误上报（依赖注入 backend，不碰 DOM）。
+import {archiveContinuity} from '../chat/ai-compact-continuity.ts';
 import {setCompactIntent, takeCompactIntent} from './ai-compact-intent.ts';
 import {collectArchiveEvents} from './ai-archive-events.ts';
 import {
@@ -580,6 +581,11 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
                 if (index >= 0) summary.turnOrigin = {...origin, mid: mids[index]};
             }
             summary.checkpointId = newMid();
+            if (summary.continuity) {
+                // runPersistSession 已为同一前缀的消息分配最终 mid，重建引用并随归档单次提交。
+                summary.continuity = archiveContinuity(session,count,summary.checkpointId);
+                if (summary.continuity?.unsafe) throw new Error('未决操作无法安全归档，原记录未变更。');
+            }
             const prior = session.archivedUsage ? [] : (session.archived || []);
             summary.archivedUsage = addArchivedUsage(session.archivedUsage, prior.concat(session.messages.slice(0, count)));
             summary.retainedThrough = mids.at(-1);

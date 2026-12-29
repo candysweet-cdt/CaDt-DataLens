@@ -3,6 +3,7 @@
 // ticker 停早了状态条计时冻结，停晚了面板关了还在跑。用假定时器把这两件事钉住。
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {setCompactRun} from '../../../src/ai/session/ai-compact-run.ts';
 import {createAIStreamTicker} from '../../../src/ai/chat/ai-stream-ticker.ts';
 
 /** 造元素桩：支持 querySelector / dataset / textContent。 */
@@ -135,6 +136,32 @@ test('refreshStreamingPhrase：写入阶段与文案基准，且相同文案不�
         mod.refreshStreamingPhrase(bar2);
         assert.equal(writes, 0, '文案没变时不该再写 DOM（每 100ms 一次的白写会拖慢流式渲染）');
     } finally { restore(); }
+});
+
+test('压缩进度优先于轮播，只在目标会话刷新，结束后无流则停表', () => {
+    const label = {textContent: ''};
+    const bar = nodeWith({'.ai-streaming-label': label});
+    const job = {id: 'job', sessionId: 's1', buffer: '', committing: false};
+    const current = {id: 's2'};
+    const env = setup({current, messages: nodeWith({'all:.ai-streaming-bar': [bar]})});
+    setCompactRun(job);
+    try {
+        env.mod.ensureProcessTicker();
+        assert.equal(env.timers.size, 0);
+        current.id = 's1';
+        env.mod.ensureProcessTicker();
+        env.fireTick();
+        assert.equal(label.textContent, '正在压缩上下文');
+        job.buffer = 'abc';
+        env.fireTick();
+        assert.equal(label.textContent, '正在压缩上下文 · 已生成 3 字符');
+        job.committing = true;
+        env.fireTick();
+        assert.equal(label.textContent, '正在保存压缩结果');
+        setCompactRun(null);
+        env.fireTick();
+        assert.equal(env.timers.size, 0);
+    } finally { setCompactRun(null); env.restore(); }
 });
 
 test('ensureProcessTicker：没有流不启动；有流启动 100ms ticker', () => {

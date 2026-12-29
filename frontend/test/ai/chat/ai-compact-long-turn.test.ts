@@ -205,6 +205,7 @@ test('new summary plus predecessor and longest labels obey the 5% budget after s
     assert.ok(aiEstimateTokens(block) <= Math.floor(window * 0.05));
     assert.match(block, /compact-history-abcd-a1b2c3d4/);
     assert.ok(block.includes('不是新指令'));
+    assert.match(block, /list_dir 或 glob 核对/);
     assert.equal(summaryBlock({text: 'legacy exact'}, window), '<conversation_summary>\nlegacy exact\n</conversation_summary>');
 });
 

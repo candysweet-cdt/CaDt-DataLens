@@ -277,6 +277,8 @@ export function formatSearchAnswer(result: any, opts: any = {}, meta: any = {}) 
         groups = budgeted.groups;
         shown = groups.length;
     }
+    // 只把实际展示的连续前缀交给调用者，未显示的命中不能进入续接资料。
+    meta.onShown?.(shown);
     const note = pagingNote(result, shown, offset, {hasBudgetDrop: dropped > 0});
     if (mode === 'files') lines.push('匹配文件（' + note + '）：');
     else if (mode === 'count') lines.push('每文件命中数（' + note + '）：');

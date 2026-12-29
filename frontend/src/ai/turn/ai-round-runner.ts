@@ -361,7 +361,12 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             finishStream(s);
             return;
         }
-        const projection = projectCompactHistory(session, s);
+        const tools = aiEstimateToolsTokens(s.tools || []);
+        const reserve = tools + (s.continuationPrompt
+            ? estimateApiMessagesTokens([{role:'user',content:s.continuationPrompt}]) : 0);
+        const withReserve = (view:any) => view.summary?.continuity
+            ? {...view, _continuityReserve:reserve, _continuityWindow:s.compactWindow} : view;
+        const projection = withReserve(projectCompactHistory(session, s));
         const index = projection.messages.indexOf(s.assistant);
         let apiMessages = s.bridgeAnswer ? [
             {role: 'system', content: '只根据本条请求生成简短的纯文本回复。'},
@@ -372,7 +377,6 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         apiMessages = withContinuationPrompt(s, apiMessages);
         const limits = s.compactLimits || compactLimitsFor(session, deps.getConfig(), s.compactWindow, s.profileCfg?.maxTokens);
         const force = phase === 'overflow';
-        const tools = aiEstimateToolsTokens(s.tools || []);
         // steer 会增加请求体积：超过窗口时把这批插话改回排队（不中断本轮，也不强塞超限请求）。
         if (drainedSteerMessages && drainedSteerMessages.length) {
             const windowSize = s.compactWindow;
@@ -387,7 +391,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 deps.queue.render();
                 if (deps.isOpen() && deps.currentSession() === session) deps.ui.notify({type: 'messages-dirty'});
                 deps.flash('插话后上下文将达到发送上限，已改回排队（本轮结束后发送）', true);
-                const rebuilt = projectCompactHistory(session, s);
+                const rebuilt = withReserve(projectCompactHistory(session, s));
                 apiMessages = withContinuationPrompt(s, deps.build.messages(rebuilt, rebuilt.messages.indexOf(s.assistant), s.systemPrompt));
             }
         }
@@ -414,7 +418,8 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 session, stream: s, before: force ? before : localInput, measured,
                 window: s.compactWindow, config: deps.getConfig(), force,
                 start: deps.compact.startBoundary, owns,
-                measure: view => {
+                measure: candidate => {
+                    const view = withReserve(candidate);
                     const idx = view.messages.indexOf(s.assistant);
                     const base = deps.build.measure?.(view, idx, s.systemPrompt) ??
                         estimateApiMessagesTokens(deps.build.messages(view, idx, s.systemPrompt));

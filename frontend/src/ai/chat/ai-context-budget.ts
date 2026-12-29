@@ -44,6 +44,7 @@ export function createAIContextBudget(deps: BudgetDeps) {
         setSavedTokens: setBuildSavedTokens,
         setShrinkPressure: setBuildShrinkPressure,
         setShrinkRatio: setBuildShrinkRatio,
+        toolsTokens: session => toolsTokenEstimate(session as BudgetSession | null),
     });
 
     function toolsTokenEstimate(session: BudgetSession | null) {

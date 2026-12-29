@@ -8,6 +8,7 @@
 import {
     phrasesForPhase, mascotPhraseIndex, randomMascotSalt,
 } from '../core/ai-mascot-phrases.ts';
+import {compactRunOf, compactProgressText} from '../session/ai-compact-run.ts';
 import {aiFormatLiveDuration} from '../core/ai-constants.ts';
 
 type NamedSession = {id: string; messages?: Array<{role?: string}>} & Record<string, unknown>;
@@ -72,6 +73,13 @@ export function createAIStreamTicker(deps: AIStreamTickerDeps) {
         if (!label) return;
         const session = deps.currentSession();
         if (!session) return;
+        const compact = compactRunOf(session.id);
+        if (compact) {
+            bar.dataset.phase = 'compact';
+            const text = compactProgressText(compact);
+            if (label.textContent !== text) label.textContent = text;
+            return;
+        }
         const live = deps.streamOf(session.id);
         if (!live) return;
         const phase = streamPhaseOf(session.id, live);
@@ -89,10 +97,14 @@ export function createAIStreamTicker(deps: AIStreamTickerDeps) {
         if (label.textContent !== text) label.textContent = text;
     }
 
+    function hasActivity(): boolean {
+        return deps.anyStreaming() || !!compactRunOf(deps.currentSession()?.id);
+    }
+
     function ensureProcessTicker(): void {
-        if (processTicker || !deps.anyStreaming()) return;
+        if (processTicker || !hasActivity()) return;
         processTicker = setInterval(() => {
-            if (!deps.anyStreaming() || !deps.isOpen()) {
+            if (!hasActivity() || !deps.isOpen()) {
                 stopProcessTicker();
                 return;
             }

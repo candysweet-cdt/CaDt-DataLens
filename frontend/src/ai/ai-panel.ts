@@ -3595,7 +3595,7 @@ export function createAIPanel(options: AIPanelOptions) {
         },
         running: () => !!compactRun(),
         start: options => startCompact(options),
-        notices: {isOpen, flash, note: text => showNote(text)},
+        notices: {note: (id, text) => compactFlow.notifyCompact(id, text, true)},
     });
     const {maybeAutoCompact} = compactPolicy;
 
@@ -3959,6 +3959,7 @@ export function createAIPanel(options: AIPanelOptions) {
         const compacting = compactRun();
         if (compacting && payload && payload.id === compacting.id) {
             if (compacting.committing || compacting.saving) return;
+            if ((name === 'ai-chunk' || name === 'ai-think') && payload.delta && !compacting.watchdog.progress()) return;
             if (name === 'ai-chunk' && payload.delta) {
                 const next = (compacting.buffer ?? '') + String(payload.delta);
                 compacting.buffer = next;
@@ -3971,12 +3972,7 @@ export function createAIPanel(options: AIPanelOptions) {
             } else if (name === 'ai-done') {
                 finishCompact(payload);
             } else if (name === 'ai-error') {
-                const message = String(payload.message || '请求失败');
-                const compactedId = compacting.sessionId;
-                const viewed = !!(currentSession() && currentSession().id === compactedId);
-                // 事件路径也必须统一释放租约并恢复信箱，否则其他窗口永久 session-busy。
-                settleCompact(compacting);
-                if (viewed) showNote('压缩失败：' + message, true);
+                compactFlow.failCompact(payload.id, String(payload.message || '请求失败'));
             }
             return;
         }
@@ -4775,7 +4771,8 @@ export function createAIPanel(options: AIPanelOptions) {
     // 压缩模块的兄弟域契约（R6）：一行一个端口，按「模块借来做什么」分组。
     const compactLease = {releaseNow: (id: any) => releaseLeaseNow(id), releaseTurn: (id: any, cb: any) => releaseTurnLease(id, cb), ownerLabel: () => leaseOwnerLabel()};
     const compactStore = {ready: () => sessionUseDisk(), whenIdle: (id: any) => sessionStore.whenIdle(id), persist: (x: any) => sessionStore.persistSession(x), sameLogStat: (a: any, b: any) => sessionStore.sameLogStat(a, b), reload: (x: any) => sessionStore.reloadSession(x), commit: sessionStore.commitCompact};
-    const compactNotices = {note: (t: any, e: any) => showNote(t, e), flash: (t: any, e: any) => flash(t, e), desktop: (o: any) => notifyDesktop(o)};
+    const compactNotices = {renderedSessionId: transcriptView.lastRenderedId, note: showNote, clearNoteKind, flash, desktop: (o: any) => notifyDesktop(o),
+        retry: (id: string, instruction: string) => turnDomain.requestCompactSmart({instruction}, {session: sessionById(id), toggle: false})};
     const compactQueue = {paused: (id: string) => queueMod.isQueuePaused(id), waiting: (id: string) => !!queueMod.itemsForSession(id).length, flush: (id: any) => flushMessageQueue(id), notices: (id: any) => flushAgentNotices(id), allNotices: (o: any) => flushAllAgentNotices(o)};
     const compactPersist = {sessions: () => persistSessions(), logSave: (x: any) => queueLogSave(x), archived: (x: any, m: any) => pushArchivedMessages(x, m)};
     const compactSessions = {wakePending: () => sessionList().some((s: any) => s.pendingCompact?.waitingForSlot && !streamOf(s.id) && insightMod.runPendingCompact(s)), current: () => currentSession(), byId: (id: any) => sessionById(id)};
@@ -4798,19 +4795,16 @@ export function createAIPanel(options: AIPanelOptions) {
         notifySideChatHosts,
     });
     const startCompact = (...args: Parameters<typeof compactFlow.startCompact>) => {
-        // 压缩一开始：按当前状态重画预览（藏起来），记录保留——压缩不改变上一条回复的上下文。
         if (nextSuggestion) nextSuggestion.invalidate('compact');
         return compactFlow.startCompact(...args);
     };
     const finishCompact = (...args: Parameters<typeof compactFlow.finishCompact>) => {
         const result = compactFlow.finishCompact(...args);
-        // 压缩结束：若该会话已有建议且输入区空着，重新显示出来。
         if (nextSuggestion) nextSuggestion.sync();
         return result;
     };
     const cancelOneShot = (...args: Parameters<typeof compactFlow.cancelOneShot>) => compactFlow.cancelOneShot(...args);
     const cancelCompactPreparation = (...args: Parameters<typeof compactFlow.cancelCompactPreparation>) => compactFlow.cancelCompactPreparation(...args);
-    const settleCompact = (...args: Parameters<typeof compactFlow.settleCompact>) => compactFlow.settleCompact(...args);
 
 
     // 用户手点的隔离区操作（pill / 菜单 / /worktree / 胶囊丢弃）没有 AI 工具调用可落历史，合成一条 worktree_manage 的 assistant+tool

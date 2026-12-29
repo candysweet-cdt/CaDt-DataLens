@@ -178,6 +178,26 @@ test('带 kind 的过程胶囊只留最新一条，并按 kind 清除（其它�
     } finally { restore(); }
 });
 
+test('超时提示只有在重试受理后移除', () => {
+    const restore = replaceGlobal('document', {createElement: node});
+    try {
+        const messages = node();
+        const view = createAIMessageNotes({
+            current: () => ({id: 'A'}), messages: () => messages,
+            stickBottomOn: () => false, scrollToBottom: () => {},
+        });
+        let accepted = false;
+        view.showNote('压缩超时', false, undefined, 'compact-timeout', () => accepted);
+        const button = messages.children[0].children[0];
+        assert.equal(button.textContent, '重新压缩');
+        button.listeners.get('click')();
+        assert.equal(messages.children.length, 1);
+        accepted = true;
+        button.listeners.get('click')();
+        assert.equal(messages.children.length, 0);
+    } finally { restore(); }
+});
+
 test('带 ttl 的判定胶囊到点自动移除，未带 ttl 的系统提示保留', async () => {
     const restore = replaceGlobal('document', {createElement: node});
     try {

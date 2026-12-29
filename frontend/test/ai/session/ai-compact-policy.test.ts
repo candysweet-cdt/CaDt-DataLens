@@ -28,7 +28,7 @@ function make() {
             current: () => state.active, byId: id => id === a.id ? state.original : b,
             awaitingUser: () => state.waiting, disposed: () => state.disposed,
         },
-        notices: {isOpen: () => state.open, note: text => notices.push(text), flash: text => notices.push(text)},
+        notices: {note: (id, text) => notices.push(id + text)},
         budget: {window: () => state.window, used: s => { budgets.push(s.id); return state.used; }},
         lease, running: () => state.running,
         start: options => { starts.push(options); if(state.started) options.onAccepted?.(); return state.started; },
@@ -37,7 +37,7 @@ function make() {
 }
 
 test('门禁与轮末共用实时阈值、两次上限和按会话重置；只计目标会话的预算', () => {
-    const {a, b, state, starts, budgets, policy} = make();
+    const {a, b, state, starts, budgets, policy, notices} = make();
     state.config = {autoCompact: true, autoCompactThreshold: 0.85};
     assert.equal(policy.maybeAutoCompact(), false);
     state.config.autoCompactThreshold = 0.8;
@@ -48,6 +48,7 @@ test('门禁与轮末共用实时阈值、两次上限和按会话重置；只�
     assert.equal(policy.maybeAutoCompact(), true);
     policy.clearLoopCounts(a.id);
     assert.equal(policy.maybeAutoCompact(a), true);
+    assert.deepEqual(notices, [], '后台会话达到上限不向前台发提示');
     assert.deepEqual(budgets, ['A', 'A', 'A', 'A', 'B', 'A']);
     assert.deepEqual(starts.map(s => s.session.id), ['A', 'A', 'B', 'A']);
     assert.ok(starts.every(s => s.auto && !s.force && !s.retryAfter));

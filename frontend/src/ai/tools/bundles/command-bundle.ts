@@ -12,6 +12,7 @@
 // 游标语义：cursors 每次读/停后写回后端返回的 cursor，保证下一次 check_command 只读增量；
 // 注意它同时是 check_command 的增量游标，别处读走会吞掉模型端未读输出。
 
+import {compactTestReport,stageCompactObservation} from '../../chat/ai-compact-evidence.ts';
 import {aiTextOf, aiClampInt} from '../../core/ai-constants.ts';
 // C 类纯函数：原本经 deps 传入，现直接 import（依赖倒置 R1）。
 // 判据：无副作用、不读宿主状态、不写 DOM —— 它们从来就不该是依赖。
@@ -248,6 +249,8 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             const st = await deps.backend.AICommandStatus(jobId, since);
             deps.jobs.writeCursor(jobId, Number(st.cursor) || since);
             deps.bgLive.syncCard(jobId, st);
+            if (st.state === 'exited' && st.code != null)
+                stageCompactObservation(ctx?.toolMessage,{kind:'exit',code:st.code,timedOut:false});
             const stateText = st.state === 'running' ? '运行中' : (st.state === 'exited' ? '已退出' : '不存在');
             const lines = [
                 '作业：' + jobId + (st.command ? '（' + st.command + '）' : ''),
@@ -599,6 +602,8 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             }
             if (result && result.timedOut) lines.push('（命令超时，已终止；以下为已捕获输出）');
             const stdout = clip(result && result.stdout);
+            if (result?.code != null) stageCompactObservation(ctx.toolMessage,
+                {kind:'exit',code:result.code,timedOut:!!result.timedOut,...compactTestReport(stdout)});
             const stderr = clip(result && result.stderr);
             if (stdout) lines.push('stdout：\n' + stdout);
             if (stderr) lines.push('stderr：\n' + stderr);

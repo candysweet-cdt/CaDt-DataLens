@@ -22,7 +22,9 @@ import { detectLanguage } from '../../../core/code-outline.ts';
 import { diffStats } from '../../chat/ai-diff-view.ts';
 import { filterSearchResult } from '../ai-search-advanced.ts';
 import { filterSearchResultToFile } from '../ai-search-advanced.ts';
-import { formatSearchAnswer } from '../ai-search-advanced.ts';
+import {fnv1a} from '../../chat/ai-tool-failure-guard.ts';
+import {stageCompactObservation} from '../../chat/ai-compact-evidence.ts';
+import { formatSearchAnswer, relativeToRoot } from '../ai-search-advanced.ts';
 import { globMatchPath } from '../ai-file-tools.ts';
 // 限定路径的显示口径：附加目录成员显示限定名（api::src/x.json），可被模型直接回填。
 import { workspaceMemberLabel, workspaceScanPrefix } from '../../core/ai-workspace-paths.ts';
@@ -177,6 +179,11 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
                 const sizeText = entry.isDir ? '' : humanSizeBytes(entry.size);
                 lines.push((entry.isDir ? '[D] ' : '[F] ') + entry.name + (sizeText ? '（' + sizeText + '）' : ''));
             }
+            if (lines[0] === '目录：' + dirLabel) {
+                const items = entries.map((e:any) => e.name);
+                stageCompactObservation(ctx?.toolMessage, {kind:'set',root:dirLabel,items,
+                    partial:!!listing?.truncated,total:listing?.total ?? (listing?.truncated ? 0 : items.length),offset:0});
+            }
             if (!entries.length) lines.push('（空目录）');
             if (listing && listing.truncated) {
                 lines.push('…（条目过多已截断：共 ' + (listing.total != null ? listing.total : entries.length + '+') + ' 项，只列前 ' + entries.length + ' 项）');
@@ -243,6 +250,15 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             let head = '文件：' + redactToolText(input.path || path, ctx && ctx.session) + '（' + (read.data && read.data.size) + ' 字节';
             if (view.startLine != null) head += '，行 ' + view.startLine + '-' + view.endLine + '，共 ' + view.totalLines + ' 行';
             head += '）\n\n';
+            const version = read.data?.mtime ? fnv1a(String(read.data.mtime)+'/'+read.data.size) : '';
+            const target = input.path || path;
+            if (view.startLine != null) {
+                stageCompactObservation(ctx?.toolMessage,{kind:'lines',target,version,first:view.startLine,
+                    last:view.nextStartLine != null ? view.nextStartLine-1 : view.endLine!,total:view.totalLines!});
+            } else if (view.nextOffset != null && view.text.length) {
+                stageCompactObservation(ctx?.toolMessage,{kind:'chars',target,version,first:view.nextOffset-view.text.length+1,
+                    last:view.nextOffset,total:read.text.length});
+            }
             return head + view.text + (view.hint ? '\n' + view.hint : '');
         },
         code_outline: async (input: any, ctx: any) => {
@@ -508,7 +524,9 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             // 结果路径相对扫描起点：多源工作区里拼回限定名，模型才能把结果直接回填给其它工具
             const pathPrefix = workspaceScanPrefix(sessionScopeRoot(ctx.session), parentRoot);
             const onlyFileLabel = onlyFile ? (workspaceMemberLabel(sessionScopeRoot(ctx.session), onlyFile) || onlyFile) : '';
-            return formatSearchAnswer(narrowed, opts, {
+            let shown = 0;
+            const answer = formatSearchAnswer(narrowed, opts, {
+                onShown: (count:number) => { shown = count; },
                 rootNorm,
                 start,
                 query,
@@ -516,6 +534,14 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
                 filterNote: filtered.note,
                 scopeNote: onlyFile ? '只搜索文件：' + onlyFileLabel + '（路径相对其所在目录）' : '',
             });
+            if (shown && !narrowed?.cancelled && !onlyFile) {
+                const rows = opts.outputMode === 'files' ? narrowed?.fileList : opts.outputMode === 'count' ? narrowed?.counts : narrowed?.hits;
+                const items = (rows || []).slice(0,shown).map((hit:any) => pathPrefix + relativeToRoot(hit.path ?? hit,rootNorm) +
+                    (hit.line && !hit.nameOnly ? ':'+hit.line : ''));
+                stageCompactObservation(ctx?.toolMessage,{kind:'set',root:pathPrefix ? '.' : start || '.',items,
+                    partial:true,refreshed:!!narrowed?.snapshotChanged,total:Number(narrowed?.total)||0,offset:Number(narrowed?.offset ?? opts.offset) || 0});
+            }
+            return answer;
         },
         glob: async (input: any, ctx: any) => {
             // 文件发现：Go FindFiles 只列名字与大小（不读内容），跳过表与时间预算与 search_text 共用。
@@ -542,6 +568,8 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
                 (prefix ? '；以下为可回填的路径（可直接交给其它工具）'
                     : (start ? '；以下路径相对该起点' : '；以下路径相对工作区根')) + '：';
             const lines = files.map((file) => prefix + file.path + (file.size ? '  ' + humanSizeBytes(file.size) : ''));
+            stageCompactObservation(ctx?.toolMessage,{kind:'set',root:prefix ? '.' : start || '.',
+                items:files.map((f:any)=>prefix+f.path),partial:!!result?.truncated,total:result?.truncated?0:files.length,offset:0});
             if (result && result.truncated) lines.push('…（结果已截断：缩小 pattern 或用 path 限定目录）');
             return head + '\n' + lines.join('\n');
         },

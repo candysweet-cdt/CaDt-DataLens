@@ -1,3 +1,4 @@
+import {Button} from '../../core/ui/public.ts';
 import {nextNoteSeq} from '../core/ai-seq.ts';
 import {noteRoundId, paintRetryNote} from '../panel/pure-metrics.ts';
 import {paintQueueNote} from '../panel/pure-imports.ts';
@@ -91,7 +92,7 @@ export function createAIMessageNotes(deps: AIMessageNotesDeps) {
     }
 
     // ttlMs > 0 时提示会自动消失：分类器判定这类过程胶囊只是瞬时反馈，不该永久占在消息流里。
-    function showNote(text: any, isError?: any, ttlMs?: any, kind?: string) {
+    function showNote(text: any, isError?: any, ttlMs?: any, kind?: string, retry?: () => boolean) {
         const messages = deps.messages();
         if (!messages) return;
         if (kind) clearNoteKind(kind);
@@ -103,6 +104,10 @@ export function createAIMessageNotes(deps: AIMessageNotesDeps) {
         const note = document.createElement('div');
         note.className = 'ai-note' + (isError ? ' error' : '');
         note.textContent = text;
+        if (retry) note.appendChild(Button({
+            label: '重新压缩', className: 'ai-usage-link-btn',
+            onClick: () => { if (retry()) note.remove(); },
+        }));
         note.dataset.aiNote = String(nextNoteSeq());
         if (kind) note.dataset.aiNoteKind = String(kind);
         // 流式状态条（看板娘条）钉在消息区最底：提示插到它之前，别让胶囊掉到看板娘下面

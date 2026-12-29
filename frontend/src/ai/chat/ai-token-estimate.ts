@@ -45,6 +45,23 @@ export function usageContextTokens(usage: any) {
         Math.max(0, Number(usage.completionTokens) || 0);
 }
 
+// ===== 实测锚点的合理性护栏 =====
+// 上游（尤其第三方中转）偶发报出明显不可能的 usage：本地全量估算约 40 万 token 的请求，
+// 回报 81 万 / 122 万（实测/估算 = 2.0 / 3.0，且「已超窗口仍 200 OK」）。锚点是「实测 + 增量」
+// 的基数，一旦采信，百分比直接被推过 100%，发送门禁与压缩入口一起锁死，会话再也发不出消息。
+// 判据只拦「明显不可能」：实测 > 本地估算 × 1.6 + 32K 就判不可信，调用方丢弃锚点退回纯估算。
+// 阈值留得很宽——正常偏差在 1.0~1.35 之间（CJK 加权口径差 + 系统提示/工具定义未全计入估算），
+// 误丢只会退回偏保守的估算，不放宽真实超窗（起轮硬预检与上游 4xx 仍在）。
+export const ANCHOR_SANITY_RATIO = 1.6;
+export const ANCHOR_SANITY_SLACK = 32768;
+
+export function anchorUsagePlausible(measured: number, estimated: number): boolean {
+    const m = Math.max(0, Number(measured) || 0);
+    if (m === 0) return true;
+    const e = Math.max(0, Number(estimated) || 0);
+    return m <= e * ANCHOR_SANITY_RATIO + ANCHOR_SANITY_SLACK;
+}
+
 // anchor = {index, usage}：buildApiMessages 记下的「最后一条带 usage 的 assistant」
 // 在发送数组里的位置。实测值 + 其后的增量估算 = 本轮真实上下文占用。
 export function estimateApiMessagesContext(messages: any, anchor: any) {

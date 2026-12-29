@@ -1,5 +1,4 @@
 // ai-compact-policy.ts：空闲时判断是否需要预防性压缩。轮内超窗由原请求持有者恢复。
-import type {AIFlash} from '../core/ai-contract-types.ts';
 import {takeCompactLoopWarnSlot} from '../core/ai-throttle.ts';
 import {compactLimitsFor} from '../chat/ai-compact-budget.ts';
 type Session = {id: string; archivedAt?: number; messages?: unknown[]};
@@ -22,7 +21,7 @@ type PolicyDeps = {
     };
     running: () => boolean;
     start: (options: {auto: true; session: Session; onAccepted?:()=>void; onDispatched?:()=>void}) => boolean;
-    notices: {isOpen: () => boolean; flash: AIFlash; note: (text: string) => void};
+    notices: {note: (sessionId: string, text: string) => void};
 };
 
 export function createAICompactPolicy(deps: PolicyDeps) {
@@ -50,8 +49,8 @@ export function createAICompactPolicy(deps: PolicyDeps) {
         if (deps.lease.busy(target.id) || windowSize <= 0 || deps.budget.used(target) < compactLimitsFor(target, config, windowSize).soft) return false;
         const count = automatic.get(target.id) || 0;
         if (count >= 2) {
-            if (takeCompactLoopWarnSlot(Date.now())) {
-                notices.flash('上下文已连续自动压缩 ' + count + ' 次仍接近上限，建议开启新会话或减少附件', true);
+            if (sessions.current()?.id === target.id && takeCompactLoopWarnSlot(Date.now())) {
+                notices.note(target.id, '上下文已连续自动压缩 ' + count + ' 次仍接近上限，建议开启新会话或减少附件');
             }
             return false;
         }

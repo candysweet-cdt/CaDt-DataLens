@@ -59,7 +59,9 @@ function makeFlow(session, overrides: any = {}) {
             },
         },
         notices: {
-            note: (text, isError) => calls.notes.push({text, isError: !!isError}),
+            renderedSessionId: () => session.id,
+            retry: () => false, clearNoteKind: () => {},
+            note: (text, isError, ttlMs) => calls.notes.push({text, isError: !!isError, ttlMs}),
             flash: (text, isError) => calls.flashes.push({text, isError: !!isError}),
             desktop: (opts) => calls.desktops.push(opts),
         },
@@ -149,6 +151,8 @@ test('准备闸：同一时刻只许一个压缩准备（跨会话也拦），�
 
     // 准备阶段（异步拿写盘锁之前）第二个压缩必须被挡：全局单例，不是按会话
     assert.equal(flow.startCompact({session: s2}), false);
+    assert.deepEqual(calls.notes, [], 's2 的拦截提示不能写进 s1');
+    assert.equal(flow.startCompact({session: s1}), false);
     assert.match(calls.notes.at(-1).text, /正在准备压缩/);
 
     // 取消：闸按会话释放，队列与信箱恢复（abort 收尾是 promise，等一拍）
@@ -184,6 +188,19 @@ test('成功路径：请求参数、独占槽登记、准备闸交接', async ()
     assert.equal(compactPreparationSessionId(), '', '租约已转交独占槽，准备闸必须让开');
 
     flow.finishCompact({});
+});
+
+test('收尾：正文状态行重绘失败仍释放租约', async () => {
+    resetModuleState();
+    const {flow, calls, deps} = makeFlow(makeSession('s1'));
+    flow.startCompact();
+    await tick();
+    deps.ui.notify = event => {
+        if (event.type === 'messages-dirty') throw new Error('模拟绘制失败');
+    };
+    flow.cancelOneShot();
+    assert.deepEqual(calls.released, ['s1']);
+    assert.equal(compactRun(), null);
 });
 
 test('收尾：空摘要 → 报错 + 释放租约 + 清槽', async () => {
@@ -222,6 +239,8 @@ test('收尾：正常摘要 → 归档 + 裁剪 + 落盘 + 释放租约', async 
     assert.equal(calls.persisted, 1);
     assert.deepEqual(calls.released, ['s1']);
     assert.equal(compactRun(), null);
+    assert.equal(calls.notes.at(-1).ttlMs, 3000);
+    assert.equal(calls.ui.filter(e => e.type === 'messages-dirty').length, 2);
     const noteText = calls.notes.at(-1).text;
     assert.equal(noteText, '已压缩上下文。', '完成提示只报一句结论，不给用户看任何数字明细');
     const trig = calls.archives[0].summary.trigger;
@@ -230,7 +249,7 @@ test('收尾：正常摘要 → 归档 + 裁剪 + 落盘 + 释放租约', async 
     assert.ok(Number(trig.maxTokens) > 0 && Number(trig.retainBudget) > 0, '摘要上限 / 保留预算进 summary.trigger');
 });
 
-test('收尾：请求失败（reject）→ 自动压缩走 flash、手动走面板提示，都要释放租约', async () => {
+test('收尾：请求失败（reject）→ 自动与手动压缩都只走本会话正文，都要释放租约', async () => {
     resetModuleState();
     const failing = {
         backend: {
@@ -243,7 +262,8 @@ test('收尾：请求失败（reject）→ 自动压缩走 flash、手动走面�
     auto.flow.startCompact({auto: true});
     await tick();
     await tick();
-    assert.match(auto.calls.flashes.at(-1).text, /自动压缩失败：boom/);
+    assert.deepEqual(auto.calls.flashes, []);
+    assert.match(auto.calls.notes.at(-1).text, /自动压缩失败：boom/);
     assert.deepEqual(auto.calls.released, ['s1']);
 
     resetModuleState();
@@ -405,6 +425,220 @@ test('自动、AI 和轮内共用额度，显式手动仍可执行', async () =>
 
 const verifiedSummary = '目标与硬约束\n禁止发布\n已决与否决\n推迟部署\n已完成事实与证据\n已记录\n未完成与下一步\n修复测试\n工作流状态\n待办';
 
+test('自动压缩无全局预告，落盘期间切会话或正文未同步都不显示完成提示', async () => {
+    for (const mode of ['active', 'switch', 'stale', 'closed']) {
+        resetModuleState();
+        const {flow, deps, calls, session} = makeFlow(makeSession('a'));
+        deps.store.ready = () => true;
+        const commit = deps.store.commit;
+        deps.store.commit = async (...args) => {
+            await commit(...args);
+            if (mode === 'switch') deps.sessions.current = () => makeSession('b');
+            if (mode === 'stale') deps.notices.renderedSessionId = () => 'b';
+            if (mode === 'closed') deps.isOpen = () => false;
+        };
+        assert.ok(flow.startCompact({session, auto: true}));
+        await tick();
+        assert.deepEqual(calls.flashes, []);
+        assert.deepEqual(calls.notes, []);
+        const job = compactRun();
+        job.buffer = verifiedSummary;
+        await flow.finishCompact({});
+        assert.equal(job.result.status, 'committed');
+        assert.deepEqual(calls.flashes, []);
+        assert.deepEqual(calls.notes, mode === 'active'
+            ? [{text: '已压缩上下文。', isError: false, ttlMs: 3000}] : [], mode);
+    }
+});
+
+test('后台压缩超时或取消只结算原会话，不向当前会话写提示', async () => {
+    for (const stage of ['timeout', 'generate']) {
+        resetModuleState();
+        const {flow, deps, calls} = makeFlow(makeSession('a'));
+        flow.startCompact({auto: true});
+        await tick();
+        compactRun().stage = stage;
+        deps.sessions.current = () => makeSession('b');
+        deps.notices.renderedSessionId = () => 'b';
+        flow.cancelOneShot();
+        assert.deepEqual(calls.released, ['a']);
+        assert.deepEqual(calls.notes, []);
+        assert.deepEqual(calls.flashes, []);
+    }
+});
+
+const afterDispatch = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test('首包超时才开始冷却：本会话自动请求等满一分钟，其他会话和手动操作不受影响', async t => {
+    resetModuleState();
+    t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 1000000});
+    const {flow, calls, deps, sessions, session} = makeFlow(makeSession('a'));
+    const other = makeSession('b');
+    sessions.set('b', other);
+    let retry: () => boolean;
+    deps.notices.note = (text, error, ttl, kind, action) => {
+        if (kind === 'compact-timeout') {
+            assert.match(text, /120 秒/);
+            retry = action;
+        }
+    };
+    deps.notices.retry = (id, focus) => {
+        assert.equal(id, 'a');
+        assert.equal(focus, '保留命令');
+        return flow.startCompact({session, instruction: focus});
+    };
+    assert.equal(flow.startCompact({auto: true, instruction: '保留命令'}), true);
+    await afterDispatch();
+    const first = compactRun();
+    t.mock.timers.tick(119999);
+    assert.equal(compactRun(), first);
+    t.mock.timers.tick(1);
+    assert.equal(first.result.timeoutReason, 'first');
+    assert.equal(calls.stopped, first.id);
+    assert.equal(compactRun(), null);
+    assert.equal(flow.startCompact({auto: true}), false);
+    assert.equal(flow.startCompact({auto: true, force: true}), false);
+    assert.equal(compactPreparationSessionId(), '');
+    assert.equal(flow.startCompact({auto: true, session: other}), true);
+    await afterDispatch();
+    assert.equal(compactRun().sessionId, 'b');
+    flow.cancelOneShot();
+    deps.sessions.current = () => other;
+    assert.equal(retry(), false);
+    deps.sessions.current = () => session;
+    assert.equal(retry(), true);
+    await afterDispatch();
+    const manual = compactRun();
+    await flow.finishCompact({id: first.id});
+    assert.equal(compactRun(), manual, '超时任务的迟到事件不能结算新任务');
+    flow.cancelOneShot();
+    t.mock.timers.tick(59999);
+    assert.equal(flow.startCompact({auto: true}), false);
+    t.mock.timers.tick(1);
+    assert.equal(flow.startCompact({auto: true}), true);
+    await afterDispatch();
+    assert.equal(calls.sent.length, 4);
+    flow.cancelOneShot();
+});
+
+test('早到首包缩短到 90 秒，后续进展可超过旧的两分钟总时限，停滞后只结算一次', async t => {
+    resetModuleState();
+    const clock = t.mock.timers;
+    clock.enable({apis: ['Date', 'setTimeout'], now: 1000000});
+    const {flow, calls} = makeFlow(makeSession());
+    for (const extend of [false, true]) {
+        assert.ok(flow.startCompact());
+        await afterDispatch();
+        const job = compactRun();
+        clock.tick(1000);
+        assert.ok(job.watchdog.progress());
+        if (extend) {
+            clock.tick(80000);
+            assert.ok(job.watchdog.progress());
+        }
+        clock.tick(89999);
+        assert.equal(compactRun(), job);
+        clock.tick(1);
+        assert.equal(job.result.timeoutReason, 'idle');
+        assert.equal(compactRun(), null);
+        assert.equal(job.watchdog.progress(), false);
+    }
+    clock.tick(600000);
+    assert.equal(calls.released.length, 2);
+});
+
+test('质量纠偏重置首包等待，持续进展也不能越过同一任务的 10 分钟上限', async t => {
+    resetModuleState();
+    const clock = t.mock.timers;
+    clock.enable({apis: ['Date', 'setTimeout'], now: 1000000});
+    const {flow, calls} = makeFlow(makeSession());
+    flow.startCompact();
+    await afterDispatch();
+    const job = compactRun();
+    clock.tick(100000);
+    job.watchdog.progress();
+    await flow.finishCompact({id: job.id, finishReason: 'length'});
+    assert.equal(calls.sent.length, 2);
+    clock.tick(110000);
+    assert.ok(job.watchdog.progress());
+    for (let i = 0; i < 6; i++) {
+        clock.tick(60000);
+        assert.ok(job.watchdog.progress());
+    }
+    clock.tick(29999);
+    assert.equal(compactRun(), job);
+    clock.tick(1);
+    assert.equal(job.result.timeoutReason, 'total');
+    assert.equal(calls.stopped, job.id);
+    assert.equal(calls.archives.length, 0);
+});
+
+test('手动压缩成功解除冷却，取消后不留下过期计时器', async t => {
+    resetModuleState();
+    const clock = t.mock.timers;
+    clock.enable({apis: ['Date', 'setTimeout'], now: 1000000});
+    const {flow, deps} = makeFlow(makeSession());
+    flow.startCompact({auto: true});
+    await afterDispatch();
+    clock.tick(120000);
+    assert.equal(flow.startCompact({auto: true}), false);
+    deps.store.ready = () => true;
+    assert.ok(flow.startCompact());
+    await afterDispatch();
+    const manual = compactRun();
+    manual.buffer = verifiedSummary;
+    await flow.finishCompact({});
+    assert.equal(manual.result.status, 'committed');
+    assert.ok(flow.startCompact({auto: true}));
+    flow.cancelOneShot();
+    await afterDispatch();
+    clock.tick(600000);
+    assert.equal(manual.result.status, 'committed');
+});
+
+test('提交开始后不能因定时器到期、旧错误或手动取消而重复结算', async t => {
+    resetModuleState();
+    const clock = t.mock.timers;
+    clock.enable({apis: ['Date', 'setTimeout'], now: 1000000});
+    const {flow, deps, calls} = makeFlow(makeSession());
+    deps.store.ready = () => true;
+    const commit = deps.store.commit;
+    let accept: () => void;
+    const pending = new Promise<void>(resolve => { accept = resolve; });
+    deps.store.commit = async (...args) => { await pending; await commit(...args); };
+    flow.startCompact();
+    await afterDispatch();
+    const job = compactRun();
+    job.buffer = verifiedSummary;
+    const finishing = flow.finishCompact({});
+    assert.equal(job.committing, true);
+    clock.tick(601000);
+    flow.failCompact(job.id, 'AI 响应超时（30 秒无数据）');
+    flow.cancelOneShot();
+    assert.equal(compactRun(), job);
+    accept();
+    await finishing;
+    assert.equal(job.result.status, 'committed');
+    assert.equal(calls.released.length, 1);
+});
+
+test('后端提前报告空闲超时也进入冷却，普通失败和旧 ID 不触发冷却', async () => {
+    resetModuleState();
+    const {flow} = makeFlow(makeSession());
+    flow.startCompact();
+    await afterDispatch();
+    const first = compactRun();
+    flow.failCompact('stale', 'AI 响应超时（30 秒无数据）');
+    assert.equal(compactRun(), first);
+    flow.failCompact(first.id, '服务出错');
+    assert.ok(flow.startCompact({auto: true}));
+    await afterDispatch();
+    const next = compactRun();
+    flow.failCompact(next.id, 'AI 流式响应停滞（30 秒无有效输出）');
+    assert.equal(next.result.timeoutReason, 'transport');
+    assert.equal(flow.startCompact({auto: true}), false);
+});
+
 test('同输入空闲与轮内，实际摘要包和切点一致，物理结果不含焦点或草稿',async()=>{
     const snapshots = [];
     for (const active of [false,true]) {
@@ -513,6 +747,6 @@ test('摘要被 length 截断：重试放大上限并区分文案，二次仍截
     job.buffer='又写了一半被截断的摘要';
     h.flow.finishCompact({id:job.id,finishReason:'length',naturalEnd:false});
     assert.equal(compactRun(),null);
-    assert.ok(h.calls.flashes.some(f=>f.text.includes('摘要被输出上限截断')),'错误提示点明输出上限截断');
+    assert.ok(h.calls.notes.some(f=>f.text.includes('摘要被输出上限截断')),'错误提示点明输出上限截断');
     assert.equal(JSON.stringify(session.messages),before,'原文未变更');
 });

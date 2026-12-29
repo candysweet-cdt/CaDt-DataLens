@@ -12,6 +12,7 @@
 //  3. **kind 必须原样保住**：worktree / action / orchestration 的载荷重开后仍要能渲染，
 //     否则审批卡退回「在工作目录执行文件操作」这种错误文案。
 
+import {checkedCompactEvidence} from './ai-compact-evidence.ts';
 import {
     aiNormalizeImage,
     aiNormalizeVideo,
@@ -289,6 +290,9 @@ export function normalizeAsk(raw: any) {
 
 // ===== 消息归一化主体（normalizeMessage：分类信息并入 + 询问卡片解析） =====
 export type SessionTranscriptMessage = {
+    compactEvidence?: unknown;
+    activityStatus?: string;
+    persistBudgeted?: boolean;
     role: 'user' | 'assistant' | 'tool';
     content: string;
     ts: number;
@@ -315,6 +319,7 @@ export type SessionTranscriptMessage = {
     status?: 'running' | 'pending' | 'streaming' | 'stopped' | 'done' | 'error';
     toolCallId?: string;
     name?: string;
+    advisorName?: string;
     arguments?: string;
     interrupted?: boolean;
     approval?: ReturnType<typeof normalizeApproval>;
@@ -433,7 +438,10 @@ export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null 
     }
     if (role === 'tool') {
         message.toolCallId = aiTextOf(raw.toolCallId);
+        if (raw.persistBudgeted === true) message.persistBudgeted = true;
+        if (typeof raw.activityStatus === 'string') message.activityStatus = raw.activityStatus;
         message.name = aiTextOf(raw.name);
+        if (message.name === 'consult_advisor' && aiTextOf(raw.advisorName)) message.advisorName = aiTextOf(raw.advisorName).slice(0, 200);
         message.arguments = safeToolArguments(raw.arguments == null ? '' : String(raw.arguments));
         message.status = raw.status === 'running' || raw.status === 'pending' || raw.status === 'error' ? raw.status : 'done';
         message.interrupted = raw.interrupted === true ||
@@ -531,6 +539,10 @@ export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null 
                 message.gen.status = 'failed';
                 message.gen.error = message.gen.error || '应用重启，生成任务已丢失';
             }
+        }
+        if (raw.compactEvidence) {
+            const evidence = checkedCompactEvidence(raw.compactEvidence, message);
+            if (evidence) message.compactEvidence = evidence;
         }
         if (raw.bgLog) message.bgLog = aiTextOf(raw.bgLog).slice(0, AI_BG_LIVE_MAX_CHARS);
         return message;

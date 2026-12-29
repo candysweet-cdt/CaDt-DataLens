@@ -71,6 +71,7 @@ export function messageFingerprint(message: any) {
         textOf(message.status),
         message.interrupted === true ? 1 : 0,
         textOf(message.content).length,
+        message.compactEvidence ? JSON.stringify(message.compactEvidence) : '',
         textOf(message.error).length,
         approval ? textOf(approval.state) + ':' + textOf(approval.source) + ':' + textOf(approval.remember) + (approval.desktopStatus ? ':' + textOf(approval.desktopStatus) : '') : '',
         ask ? textOf(ask.state) + ':' + textOf(ask.source) + ':' + textOf(ask.answer).length : '',

@@ -4,6 +4,7 @@
 // 目标写回」这条主链，以及 code_outline 维护模式的写闸四件套（计划模式 / 只读档 / 子代理隔离）。
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {sealCompactObservation} from '../../../src/ai/chat/ai-compact-evidence.ts';
 import {createReadToolHandlers} from '../../../src/ai/tools/bundles/read-bundle.ts';
 
 const TOOLS = ['list_dir', 'read_file', 'code_outline', 'read_image', 'read_video', 'search_text', 'glob'];
@@ -95,6 +96,22 @@ test('list_dir：条目带类型前缀与体积；截断有说明', async () => 
     assert.match(text, /\[F\] a\.ts/);
     assert.match(text, /\[D\] dir/);
     assert.match(text, /共 9 项，只列前 2 项/);
+});
+
+test('可见层采集目录和实际行区间，不改工具正文',async()=>{
+    const {handlers}=setup({listing:{entries:[{name:'a（B）.ts',size:9}],truncated:true,total:900}});
+    const dir:any={status:'done',name:'list_dir',toolCallId:'d'};
+    dir.content=await handlers.list_dir({path:'.'},{session:{},toolMessage:dir});
+    sealCompactObservation(dir);
+    assert.deepEqual(dir.compactEvidence.value.items,['a（B）.ts']);
+    assert.equal(dir.compactEvidence.value.partial,true);
+    const m:any={status:'done',name:'read_file',toolCallId:'r'};
+    m.content=await handlers.read_file({path:'a.ts',startLine:2,endLine:40},{session:{},toolMessage:m});
+    sealCompactObservation(m);
+    assert.equal(m.compactEvidence.value.first,2);
+    assert.equal(m.compactEvidence.value.last,2);
+    assert.equal(m.compactEvidence.value.total,2);
+    assert.doesNotMatch(m.content,/compactEvidence/);
 });
 
 test('glob：走作用域根解析（不带 allowFile，glob 只认目录）', async () => {

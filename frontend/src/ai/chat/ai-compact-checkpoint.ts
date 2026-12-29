@@ -1,5 +1,7 @@
 // Shared foreground and subagent protocol. Keep one immutable prefix through both physical requests.
 import { aiEstimateTokens, aiTextOf } from '../core/ai-constants.ts';
+import {checkedCompactEvidence} from './ai-compact-evidence.ts';
+import {archiveContinuity, compactSourceIdentity, projectCompactReference} from './ai-compact-continuity.ts';
 import {isRealUserTurn} from './ai-context-slim.ts';
 import {sideReferenceText} from '../session/side-work.ts';
 import { estimateMessageTokens } from './ai-token-estimate.ts';
@@ -224,8 +226,13 @@ function receiptsOf(p: Prepared) {
         const m = messages[i];
         if (m.role !== 'tool' || !m.name) continue;
         if (!m.artifactPath && !/write|edit|patch|delete|move|command|test|agent|file_save/.test(m.name)) continue;
-        const status = m.interrupted ? '结果未知' : m.status === 'done' ? '工具返回成功' :
-            m.status === 'error' ? '工具报错' : '结果未知';
+        const observation=checkedCompactEvidence(m.compactEvidence,m)?.value;
+        const unknown=m.interrupted || m.activityStatus==='outcome-unknown' || m.bg?.state==='running' ||
+            (observation?.kind==='exit' && observation.timedOut);
+        const denied=m.activityStatus==='denied' || m.approval?.state && m.approval.state!=='approved';
+        const status = unknown ? '结果未知' : denied ? '未获确认' :
+            observation?.kind==='exit' ? '退出码 '+observation.code :
+            m.status === 'done' ? '工具返回成功' : m.status === 'error' ? '工具报错' : '结果未知';
         const key = String(m.toolCallId || m.tool_call_id || '').slice(0, 60);
         let parent = i - 1;
         while (parent >= 0 && messages[parent].role === 'tool') parent--;
@@ -248,7 +255,8 @@ export function finishCheckpoint(p: Prepared, text: string, trigger: unknown, de
     const old = p.previous;
     const combined = degraded && old?.text ? old.text + '\n\n---\n\n' + text : text;
     const receipts = receiptsOf(p);
-    const summary = { turnOrigin: archivedTurnOrigin(p), ...(receipts.length ? {receipts} : {}), text: combined, upTo: p.plan.cutoff, createdAt: Date.now(), trigger, before: { messages: p.session.messages?.length || 0, archived: p.plan.cutoff },
+    const continuity = archiveContinuity(p.session,p.plan.cutoff);
+    const summary = { ...(continuity ? {continuity} : {}), turnOrigin: archivedTurnOrigin(p), ...(receipts.length ? {receipts} : {}), text: combined, upTo: p.plan.cutoff, createdAt: Date.now(), trigger, before: { messages: p.session.messages?.length || 0, archived: p.plan.cutoff },
         ...(old?.sideSourceCovered || (p.includesSource && !degraded) ? {sideSourceCovered:true} : {}),
         cutKind: p.plan.kind, coverage: { from: 0, to: p.plan.cutoff, chars: p.transcript.chars, truncated: p.transcript.truncated, degraded, replanned: false },
         ...(!degraded && old?.text ? { prev: { text: old.text, upTo: old.upTo, createdAt: old.createdAt, archiveKey: old.archiveKey } } : {}),
@@ -259,7 +267,7 @@ export function summaryBlock(summary: CompactRecord, window: number) {
     const old = summary.prev, quote = (v: string) => v.replace(/<\/?conversation_summary(?:_prev)?>/gi, m => m.replace('<', '＜')), raw = quote(aiTextOf(summary.text).trim());
     if (!summary.cutKind)
         return '<conversation_summary>\n' + aiTextOf(summary.text).trim() + '\n</conversation_summary>';
-    const note = summary.cutKind === 'tool-group' ? '\n以下原文可能从一轮工具工作中途接续。' : '';
+    const note = summary.cutKind === 'tool-group' ? '\n以下原文可能从一轮工具工作中途接续。以摘要后的工具结果为准。继续批量读文件时，若缺少确切文件名，先用 list_dir 或 glob 核对，不要猜测。' : '';
     const ref = summary.archiveKey ? '\n归档：session_history(query="' + summary.archiveKey + '", from=0) 可分页查原文。' : '\n原文请在本会话历史中核实；独立归档副本不可用。';
     const paths = summary.recentFiles?.length ? '\n最近读写的文件：' + quote(summary.recentFiles.join('、')) : '';
     const facts = Array.isArray(summary.receipts) && summary.receipts.length
@@ -301,8 +309,24 @@ export function summaryBlock(summary: CompactRecord, window: number) {
     const prev = quote(old.text.slice(0, lo)).replace(/[\uD800-\uDBFF]$/, '');
     return prev ? base + '\n<conversation_summary_prev>\n' + prev + (lo < old.text.length ? '…（前一份摘要已截断）' : '') + prevRef + '\n</conversation_summary_prev>' : (prevRef && aiEstimateTokens(base + prevRef) <= limit ? base + prevRef : base);
 }
+// 当前摘要及必要回执优先。只有可选的前代摘要可以让位，未用空间归还原路径。
+export function compactReferencePacket(s:CompactSource, limit:number, visible:Set<string>, window:number, room:number) {
+    const summary=s.summary!;
+    const original=summaryBlock(summary,window);
+    if (!summary.continuity) return {block:original,extra:''};
+    const required=summary.prev ? summaryBlock({...summary,prev:undefined},window) : original;
+    const cap=Math.min(Math.floor(window*.05),room);
+    const extra=projectCompactReference(s,limit,visible,window,cap-aiEstimateTokens(required));
+    return {block:extra && aiEstimateTokens(original)+aiEstimateTokens(extra)>cap ? required : original,extra};
+}
 export function releasesContext(p: Prepared, record: CompactRecord, consumerWindow = p.window) {
-    const added = aiEstimateTokens(summaryBlock(record, consumerWindow));
-    const replaced = p.plan.archivedTokens + (p.previous?.text ? aiEstimateTokens(summaryBlock(p.previous, consumerWindow)) : 0);
+    const cost = (summary: CompactRecord, cut: number) => {
+        const messages = p.session.messages?.slice(cut) || [];
+        const visible = new Set(messages.filter(m=>m.role==='tool').map(compactSourceIdentity));
+        const {block,extra} = compactReferencePacket({...p.session,summary,messages},messages.length,visible,consumerWindow,Infinity);
+        return aiEstimateTokens(block)+aiEstimateTokens(extra);
+    };
+    const added = cost(record,p.plan.cutoff);
+    const replaced = p.plan.archivedTokens + (p.previous?.text ? cost(p.previous,0) : 0);
     return added < replaced && aiEstimateTokens(record.text || '') < replaced;
 }

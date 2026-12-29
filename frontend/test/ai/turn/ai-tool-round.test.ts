@@ -10,6 +10,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIToolRound} from '../../../src/ai/turn/ai-tool-round.ts';
+import {archiveContinuity} from '../../../src/ai/chat/ai-compact-continuity.ts';
+
+test('压缩后同一未决写入阻断整批，宿主不执行、不自动续发', async () => {
+    const w=makeWorld();
+    const prior={...w.session,messages:[
+        {role:'user',_mid:'u',content:'edit'},
+        {role:'assistant',toolCalls:[call('old','write_file','{"path":"x"}')]},
+        {role:'tool',_mid:'m',name:'write_file',toolCallId:'old',status:'error',interrupted:true},
+    ]};
+    Object.assign(w.session,{summary:{text:'history',continuity:archiveContinuity(prior,3)}});
+    await w.round.handleToolRound(w.s,[call('a','read_file'),call('b','write_file','{"path":"x"}')],new Map());
+    assert.equal(w.calls.exec.length,0);
+    assert.equal(w.calls.started.length,0);
+    assert.equal(w.calls.finished.length,1);
+    assert.equal(w.session.messages.filter(m=>m.role==='tool').length,2);
+    assert.equal(w.s.stopped,true);
+});
 
 function makeWorld(overrides = {}) {
     // calls 会按用例追加计数键（wgBegin / wgEnd / commitThink / settled），桩表没有统一形状，故用 any

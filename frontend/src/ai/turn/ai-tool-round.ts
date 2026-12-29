@@ -10,6 +10,8 @@
 //   ② 被顶替 / 已停止的流不再继续批次（每批前后都查身份，停止时还要结算在跑的工具）；
 //   ③ 心跳只为喂 Go 侧的空闲看门狗（用户可配 30–3600s、默认 300s，见 internal/aitransport/types.go），
 //      工具结束必须停（saveToolTiming 里统一收）；周期必须比看门狗短，见 toolHeartbeatIntervalMs。
+import {pendingCompactEffect} from '../chat/ai-compact-continuity.ts';
+import {sealCompactObservation} from '../chat/ai-compact-evidence.ts';
 import {planToolBatches, resolveToolParallelLimits} from '../tools/ai-tool-schedule.ts'
 import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';;
 import {detectFenceToolMisuse, fenceToolMisuseMessage} from '../tools/ai-tool-args.ts';
@@ -95,6 +97,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
         deps.ui.notify({type: 'think-time-commit', stream: s});
         deps.persistSessions();
         const requestingAssistant = s.assistant;
+        const blocked = calls.some((call:any)=>pendingCompactEffect(session,call));
         const toolStartedAt = Date.now();
         let toolTimingSaved = false;
         const saveToolTiming = () => {
@@ -149,12 +152,13 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
             // 工具调用审计（S5）：start / end 各一条，与 turn 事件共用追加通道。
             deps.audit.toolEvent(session, call.id, call.name, 'start');
             // 参数彻底无法修复：不执行工具，把错误作为工具结果回给模型，让它重新发起调用。
-            const invalidArgs = argErrors && argErrors.get(call.id);
+            const invalidArgs = blocked ? '本批未执行。先前同一操作的结果未知，请核对后再继续。' : argErrors && argErrors.get(call.id);
             if (invalidArgs) {
                 toolMessage.status = 'error';
                 toolMessage.content = invalidArgs;
-                // 操作留痕：参数非法未执行。
-                deps.audit.activity('ai.tool', call.name + ' ' + (call.name.startsWith('browser_') || call.name==='hidden_browser_read' ? '' : toolArgsSummary(call.arguments)), {status: 'error', ms: 0, error: invalidArgs.slice(0, 120)});
+                // 操作留痕：参数非法未执行；顾问问题与背景不进入操作记录。
+                const advisorAudit = call.name === 'consult_advisor';
+                deps.audit.activity('ai.tool', call.name + ' ' + (call.name.startsWith('browser_') || call.name==='hidden_browser_read' || advisorAudit ? '' : toolArgsSummary(call.arguments)), {status: 'error', ms: 0, error: advisorAudit ? '顾问咨询参数无效' : invalidArgs.slice(0, 120)});
                 deps.audit.toolEvent(session, call.id, call.name, 'end', false);
                 deps.persistSessions();
                 deps.ui.notify({type: 'tool-wrap-refreshed', session, toolMessage});
@@ -175,7 +179,13 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
                 // wipe-guard AI 活跃度：在途工具计数（critical 判停用）
                 deps.wipeguard.begin();
                 try {
-                    result = await deps.executeTool(call.name, parsed, {session, toolMessage, stream: s});
+                    try {
+                        result = await deps.executeTool(call.name, parsed, {session, toolMessage, stream: s});
+                    } catch (error) {
+                        if (!toolMessage.activityStatus && ['write_file','edit_file','delete_path','apply_patch'].includes(call.name))
+                            toolMessage.activityStatus = 'outcome-unknown';
+                        throw error;
+                    }
                 } finally {
                     deps.wipeguard.end();
                 }
@@ -221,15 +231,17 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
                     toolMessage.persistBudgeted = true;
                 }
             }
+            sealCompactObservation(toolMessage);
             // 操作留痕：工具执行摘要（不记返回正文；命令沿用审批展示口径截 120 字）。
             // activityStatus 是工具自己给出的「留痕状态覆盖」：沙箱拒绝 / 沙箱不可用 /
             // 作业归属拒绝各自成一种 status，优先于 done / error（否则拒绝会被记成普通成功）。
             const logStatus = toolMessage.activityStatus
                 || (toolMessage.status === 'error' ? 'error' : 'done');
-            deps.audit.activity('ai.tool', call.name + ' ' + (call.name.startsWith('browser_') || call.name==='hidden_browser_read' ? '' : toolArgsSummary(call.arguments)), {
+            const advisorAudit = call.name === 'consult_advisor';
+            deps.audit.activity('ai.tool', call.name + ' ' + (call.name.startsWith('browser_') || call.name==='hidden_browser_read' || advisorAudit ? '' : toolArgsSummary(call.arguments)), {
                 status: logStatus,
                 ms: Math.max(0, Date.now() - toolExecStart),
-                error: toolMessage.status === 'error' ? String(toolMessage.content || '').slice(0, 120) : undefined,
+                error: toolMessage.status === 'error' ? (advisorAudit ? '顾问咨询未完成' : String(toolMessage.content || '').slice(0, 120)) : undefined,
                 ...(toolMessage.sandbox ? {sandbox: toolMessage.sandbox} : {}),
             });
             // 工具 end 事件 + 审批裁定事件：ok 以工具消息终态为准（sandbox 拒绝等覆盖态算失败）。
@@ -282,6 +294,19 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
         }
         if (deps.streams.get(s.sessionId) !== s || s.stopped) {
             saveToolTiming();
+            return;
+        }
+        if (blocked) {
+            saveToolTiming();
+            s.stopped = s.pauseOnce = true;
+            s.assistant.status = 'error';
+            s.assistant.error = '先前同一操作的结果未知，已暂停。请先核对执行结果。';
+            deps.finishStream(s);
+            return;
+        }
+        if (s.goalStop) {
+            if (s.assistant.status === 'streaming') s.assistant.status = 'done';
+            deps.finishStream(s);
             return;
         }
         // 工具批次全部结束才挂 read_image / 生图 review 的图片消息：批次中途 push 会插在
