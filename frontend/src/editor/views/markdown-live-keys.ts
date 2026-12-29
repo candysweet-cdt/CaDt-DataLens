@@ -4,6 +4,8 @@
 // 键位为 Windows 固定默认值（参考 Typora），不随三套键位风格变化。
 // 命令未命中（焦点不在即时编辑正文 / 命令不适用）时返回 none，全局键位照常生效。
 
+import {liveTableShortcut} from './markdown-live-table-tools.ts';
+
 type Result = 'consumed' | 'none';
 
 const plainCtrl = (e: any) => e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
@@ -39,13 +41,19 @@ const COMMANDS: Entry[] = [
 
 export function dispatchMarkdownLiveKey(e: any, docs: any[]): Result {
     const hasCtrl = e.ctrlKey && !e.altKey && !e.metaKey;
-    if ((!hasCtrl && !altShift(e)) || e.defaultPrevented) return 'none';
+    if ((!hasCtrl && !e.altKey) || e.defaultPrevented || e.isComposing) return 'none';
     // 作用域：焦点在某个已挂载即时编辑视图的预览容器内
     const active = typeof document !== 'undefined' ? document.activeElement : null;
     const host = active && typeof active.closest === 'function' ? active.closest('.md-live') : null;
     if (!host) return 'none';
     const doc = docs.find(d => d.markdownLive && d.previewBody === host);
     if (!doc || typeof doc.markdownLive.runCommand !== 'function') return 'none';
+    const action = liveTableShortcut(e);
+    if (action && doc.markdownLive.runCommand('table-action', action)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return 'consumed';
+    }
     for (const entry of COMMANDS) {
         if (!entry.match(e)) continue;
         if (doc.markdownLive.runCommand(entry.command, entry.args ? entry.args(e) : undefined)) {

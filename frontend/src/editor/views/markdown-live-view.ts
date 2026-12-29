@@ -4,7 +4,8 @@ import {markdownSourceChange, markdownSourceOffset, markdownSourcePosition, mark
 import {projectMarkdownLiveBlock, projectMarkdownLiveCell, type ParseLiveMarkdown} from './markdown-live-format.ts';
 import {buildMarkdownLiveDom, markdownLiveCaretPoint, markdownLiveDomOffset, normalizeLiveWhitespace, revealMarkdownLiveCaret, revealMarkdownLiveSyntax, type LiveCaretPoint} from './markdown-live-dom.ts';
 import {markdownVerticalOrigin, markdownVerticalTarget} from './markdown-live-vertical.ts';
-import {markdownTableCellChange} from './markdown-live-table-source.ts';
+import {editLiveTable, markdownTableCellChange} from './markdown-live-table-source.ts';
+import {liveTableActions, mountLiveTableToolbar} from './markdown-live-table-tools.ts';
 import {mapMarkdownLiveTable, updateMarkdownLiveTable, type MarkdownLiveCell} from './markdown-live-table.ts';
 import {applyLiveCommand, insertParagraphAround, liveCommandLineRange} from './markdown-live-commands.ts';
 import {parseMarkdownFence, parseMathBlock, type MarkdownFence, type MathBlock} from './markdown-live-fence.ts';
@@ -32,6 +33,7 @@ type ActiveFence = {
     info?: SourceSpan;
 };
 type LiveOptions = {
+    tableHost: {menu?: any; copy: (text: string, label: string) => unknown; flash: (text: string, error: boolean) => void};
     body: HTMLElement;
     ace: any;
     renderHtml: (text: string) => string;
@@ -48,7 +50,7 @@ const lf = (text: string) => text.replace(/\r\n?/g, '\n');
 const LINE_LEVEL_COMMANDS = new Set(['heading', 'heading-up', 'heading-down', 'blockquote', 'bullet-list', 'ordered-list', 'task-list', 'indent', 'outdent']);
 
 // ===== 视图挂载与整篇渲染 =====
-export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline, saveImage, afterRender}: LiveOptions) {
+export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline, saveImage, afterRender, tableHost}: LiveOptions) {
     const owner = body.ownerDocument;
     const scroller = body.parentElement;
     const session = ace.session;
@@ -57,6 +59,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     let source = '';
     let blocks: LiveBlock[] = [];
     let active: LiveBlock | undefined;
+    let tail: LiveBlock | undefined;
     let activeCell: {cell: MarkdownLiveCell; preview: Node[]; changed: boolean} | undefined;
     let activeFence: ActiveFence | undefined;
     // 右键菜单打开时会抢走编辑焦点（focusout → deactivate），上方/下方段落等
@@ -81,8 +84,11 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     body.setAttribute('aria-label', 'Markdown 即时编辑');
     body.setAttribute('aria-multiline', 'true');
     body.spellcheck = false;
+    const toolbar = mountLiveTableToolbar(body, events.signal, tableHost.menu, tableTarget);
 
     function render(caret?: number, blockStart?: number, goal?: number, snapshot?: string) {
+        toolbar.hide();
+        tail = undefined;
         const scrollTop = scroller?.scrollTop;
         active = undefined;
         activeCell = undefined;
@@ -371,6 +377,50 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         paintCell(cell);
         const offset = Math.max(cell.source.start, Math.min(cell.source.end, caret));
         placeActive(offset, scrollTop, goal);
+        if (!ace.getReadOnly()) toolbar.show(cell.element);
+    }
+
+    // 菜单获焦后活动格可能已恢复为预览。保存索引和源码快照，失效时拒绝写回。
+    function tableTarget(block = active, cell = activeCell?.cell) {
+        if (!block?.table || !cell) return;
+        const {row, column} = cell;
+        const {start, end} = block;
+        const snapshot = source;
+        const rows = block.table.length;
+        const columns = block.table[0].length;
+        return {rows, columns, row, column, readonly: !!ace.getReadOnly(),
+            run(command: string, size?: {rows: number; columns: number}) {
+                if (events.signal.aborted || composing || (externalPending && refresh()) || snapshot !== source) return;
+                const raw = source.slice(start, end);
+                if (command === 'copy') {
+                    void Promise.resolve(tableHost.copy(raw, '表格')).catch(e => tableHost.flash(String(e), true));
+                    return;
+                }
+                if (ace.getReadOnly()) return;
+                try {
+                    const patch = editLiveTable(raw, {row, column}, command, size);
+                    writeSource({start, end}, patch.text);
+                    render();
+                    const next = blocks.find(b => b.start === start);
+                    const target = next?.table?.[patch.row]?.[patch.column];
+                    if (patch.text && next && target) activateCell(next, target, target.source.start);
+                    else {
+                        body.focus({preventScroll: true});
+                        syncAceCaret(start);
+                    }
+                } catch (e) {
+                    tableHost.flash((e as Error).message, true);
+                }
+            }};
+    }
+
+    function tableMenuAt(x: number, y: number) {
+        const element = owner.elementFromPoint(x, y)?.closest('td,th');
+        if (!element || !body.contains(element)) return;
+        const block = blockOf(element);
+        const cell = block?.table?.flat().find(c => c.element === element);
+        const target = cell && tableTarget(block, cell);
+        return target && liveTableActions(target);
     }
 
     function restoreCell(block: LiveBlock, edit: NonNullable<typeof activeCell>) {
@@ -401,9 +451,16 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         active = undefined;
         activeFence = undefined;
         placedCaret = undefined;
+        if (block === tail) {
+            block.element.remove();
+            blocks.pop();
+            tail = undefined;
+            return true;
+        }
         block.element.contentEditable = 'false';
         block.element.classList.remove('md-live-active', 'md-live-source');
         if (activeCell) {
+            toolbar.hide();
             const edit = activeCell;
             activeCell = undefined;
             restoreCell(block, edit);
@@ -562,6 +619,13 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         // 当前 DOM 选区属于当前快照，不能用旧偏移修改更新后的文档。
         if (externalPending && refresh()) return;
         insert = lf(insert);
+        // 文末空段只在首次输入时补齐 Markdown 段间换行，与输入合并为一次可撤销编辑。
+        if (tail && insert && start === source.length && end === start) {
+            const prefix = !source || source.endsWith('\n\n') ? '' : source.endsWith('\n') ? '\n' : '\n\n';
+            insert = prefix + insert;
+            if (caretOverride !== undefined) caretOverride += prefix.length;
+            reparseBlocks = true;
+        }
         const cell = activeCell?.cell.source;
         if (active && cell && start >= cell.start && end <= cell.end) {
             replaceCell(active, {start, end}, insert, focus, caretOverride);
@@ -591,6 +655,14 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
 // ===== 输入与组字（删除 / beforeinput / 中文输入法） =====
     function handleDelete(event: InputEvent, span: SourceSpan) {
         if (span.start !== span.end) return replace(span, '');
+        if (tail && span.start === source.length) {
+            if (event.inputType.endsWith('Backward')) {
+                deactivate();
+                const last = [...blocks].reverse().find(b => !b.element.classList.contains('md-live-gap'));
+                if (last) activate(last, visibleEdge(last, true));
+            }
+            return;
+        }
         const backward = event.inputType.endsWith('Backward');
         // 正文、语言栏及公式都各自只编辑一个字段，边缘单字删除不能吃掉字段外的换行/定界符。
         const bounds = activeFence ? (activeFence.zone === 'lang' ? activeFence.info : activeFence.body) : activeCell?.cell.source;
@@ -654,11 +726,30 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     }
 
 // ===== 鼠标交互（点击定位 / 空项退出 / 段落切分 / 回车） =====
+    // 末块可能是表格、图片或 HTML，不能把文末位置交给块内的光标映射。
+    function focusTail() {
+        if (ace.getReadOnly() || composing) return;
+        if (externalPending) refresh();
+        if (tail) return selectCaret(source.length);
+        if (!deactivate()) render();
+        const element = owner.createElement('div');
+        element.className = 'md-live-block md-live-gap';
+        tail = {element, start: source.length, end: source.length};
+        blocks.push(tail);
+        body.append(element);
+        activate(tail, source.length);
+    }
+
+    function belowContent(y: number) {
+        return y >= body.getBoundingClientRect().bottom - parseFloat(getComputedStyle(body).paddingBottom);
+    }
+
     function click(event: MouseEvent) {
         event.preventDefault();
         event.stopPropagation();
         if (composing || ace.getReadOnly() || owner.getSelection()?.isCollapsed === false) return;
         if (!(event.target instanceof Node)) return;
+        if (event.target === body && belowContent(event.clientY)) return focusTail();
         const block = blockOf(event.target);
         if (!block) return;
         if (block.table) {
@@ -920,17 +1011,22 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
             body, first <= last ? last + 1 : last);
     }, options);
     body.addEventListener('click', click, {...options, capture: true});
+    scroller?.addEventListener('click', event => {
+        if (event.target === scroller && belowContent(event.clientY)) focusTail();
+    }, options);
     body.addEventListener('auxclick', event => event.preventDefault(), options);
     body.addEventListener('drop', event => event.preventDefault(), options);
     body.addEventListener('beforeinput', beforeInput, options);
     body.addEventListener('compositionstart', startComposition, options);
     body.addEventListener('compositionend', event => finishComposition(true, event.data), options);
-    body.addEventListener('focusout', event => {
-        if (event.relatedTarget instanceof Node && body.contains(event.relatedTarget)) return;
+    function leaveEditor(event: FocusEvent) {
+        if (event.relatedTarget instanceof Node && (body.contains(event.relatedTarget) || toolbar.bar.contains(event.relatedTarget))) return;
         verticalX = undefined;
         finishComposition(false);
         if (!events.signal.aborted && !deactivate()) render();
-    }, options);
+    }
+    body.addEventListener('focusout', leaveEditor, options);
+    toolbar.bar.addEventListener('focusout', leaveEditor, options);
     owner.addEventListener('selectionchange', () => {
         const region = editRegion();
         if (!region || composing || !body.contains(owner.activeElement)) return;
@@ -946,6 +1042,10 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
                 event.altKey || event.metaKey || ace.getReadOnly());
         if (!vertical) verticalX = undefined;
         if (event.isComposing || composing) return;
+        if (event.key === 'End' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !ace.getReadOnly()) {
+            event.preventDefault();
+            return focusTail();
+        }
         fenceZoneFor(event.target as Node | null);
         if (vertical ? verticalMove(event) : crossBlock(event)) return;
         if (/^(Arrow|Home|End)/.test(event.key)) placedCaret = undefined;
@@ -1006,6 +1106,12 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     /** 执行一条 Markdown 命令；spanOverride 供右键菜单传打开菜单时保存的范围。 */
     function runCommand(command: string, args?: any, spanOverride?: SourceSpan): boolean {
         if (ace.getReadOnly() || composing) return false;
+        if (command === 'table-action') {
+            const target = tableTarget();
+            if (!target) return false;
+            target.run(args);
+            return true;
+        }
         if (externalPending && refresh() && spanOverride) return false;
         // 上方 / 下方段落：按块边界插入空行（键盘用活动块，菜单用 focusAt 保存的边界），
         // 走整篇重绘让新空行成为可编辑的间隙块
@@ -1045,7 +1151,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     function focusAt(x: number, y: number): SourceSpan | undefined {
         if (composing) return currentSpan();
         const hit = owner.caretRangeFromPoint?.(x, y);
-        const node = hit?.startContainer ?? null;
+        const node = owner.elementFromPoint(x, y)?.closest('td,th') ?? hit?.startContainer ?? null;
         if (!node) return currentSpan();
         const block = blockOf(node);
         if (!block) return currentSpan();
@@ -1073,7 +1179,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         return currentSpan();
     }
 
-    return {refresh, runCommand, currentSpan, focusAt, readSpan, dispose() {
+    return {refresh, runCommand, currentSpan, focusAt, tableMenuAt, readSpan, dispose() {
         finishComposition(false);
         events.abort();
         session.off('change', changed);

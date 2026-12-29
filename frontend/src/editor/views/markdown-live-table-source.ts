@@ -29,6 +29,97 @@ function splitRow(line: string) {
     return {cells, end, hasSeparator, leadingPipe, trailingPipe};
 }
 
+// 结构编辑沿用单元格映射的切分规则。保留渲染器隐藏的超宽行尾字段，
+// 补齐短行后再移动列，避免隐藏内容意外进入可见列。
+export function editLiveTable(raw: string, at: {row: number; column: number}, action: string,
+    size?: {rows: number; columns: number}) {
+    const lines = raw.trimEnd().split('\n');
+    const rows = lines.map(line => splitRow(line).cells.map(c => line.slice(c.start, c.end).trim()));
+    const [align] = rows.splice(1, 1);
+    const width = align?.length;
+    let {row, column} = at;
+    if (!width || !rows[row] || column < 0 || column >= width) throw new Error('表格位置已变化');
+    if (action === 'delete-table') return {text: '', row: 0, column: 0};
+    for (const cells of rows) while (cells.length < width) cells.push('');
+    const move = (items: unknown[], from: number, to: number) => {
+        if (to < 0 || to >= items.length) throw new Error('已到表格边界');
+        [items[from], items[to]] = [items[to], items[from]];
+    };
+    switch (action) {
+        case 'above': case 'below':
+            if (action === 'below') row++;
+            rows.splice(row, 0, Array(width).fill(''));
+            break;
+        case 'before': case 'after':
+            if (action === 'after') column++;
+            align.splice(column, 0, '---');
+            for (const cells of rows) cells.splice(column, 0, '');
+            break;
+        case 'up': case 'down': {
+            const next = row + (action === 'up' ? -1 : 1);
+            move(rows, row, next);
+            row = next;
+            break;
+        }
+        case 'left': case 'right': {
+            const next = column + (action === 'left' ? -1 : 1);
+            move(align, column, next);
+            for (const cells of rows) move(cells, column, next);
+            column = next;
+            break;
+        }
+        case 'delete-row':
+            if (rows.length === 1) throw new Error('至少保留一行');
+            rows.splice(row, 1);
+            break;
+        case 'delete-column':
+            if (width === 1) throw new Error('至少保留一列');
+            align.splice(column, 1);
+            for (const cells of rows) cells.splice(column, 1);
+            break;
+        case 'align-left': align[column] = ':---'; break;
+        case 'align-center': align[column] = ':---:'; break;
+        case 'align-right': align[column] = '---:'; break;
+        case 'resize': {
+            if (!size || ![size.rows, size.columns].every(n => Number.isSafeInteger(n) && n > 0) ||
+                size.rows * size.columns > 10000) throw new Error('请输入正整数，表格最多 10000 格');
+            if (rows.some((cells, i) => i >= size.rows ? cells.some(Boolean) : cells.slice(size.columns, width).some(Boolean))) {
+                throw new Error('缩小会丢失内容，请先清空或手动删除相关行列');
+            }
+            rows.length = Math.min(size.rows, rows.length);
+            for (const cells of rows) cells.splice(Math.min(width, size.columns), Math.max(0, width - size.columns),
+                ...Array(Math.max(0, size.columns - width)).fill(''));
+            while (rows.length < size.rows) rows.push(Array(size.columns).fill(''));
+            align.length = Math.min(width, size.columns);
+            while (align.length < size.columns) align.push('---');
+            break;
+        }
+        case 'format': break;
+        default: throw new Error('未知表格操作');
+    }
+    if (rows[0].length !== align.length) throw new Error('该行包含隐藏列，不能移到表头，请先整理表格源码');
+    row = Math.min(row, rows.length - 1);
+    column = Math.min(column, align.length - 1);
+    rows.splice(1, 0, align);
+    if (action === 'format') padTable(rows);
+    const indent = lines[0].match(/^ */)![0];
+    const text = rows.map(cells => indent + '| ' + cells.join(' | ') + ' |').join('\n');
+    return {text, row, column};
+}
+
+// 源码视图中的中日韩宽字符通常占两个等宽字位。限制填充，避免长链接撑大每一行。
+function padTable(rows: string[][]) {
+    const width = (s: string) => Array.from(s).reduce((n, c) =>
+        n + (/[\u3000-\u9fff\uac00-\ud7af\uff01-\uff60]|\p{Extended_Pictographic}/u.test(c) ? 2 : 1), 0);
+    const widths: number[] = [];
+    for (const cells of rows) cells.forEach((s, i) => {
+        widths[i] = Math.max(widths[i] ?? 3, Math.min(80, width(s)));
+    });
+    for (const cells of rows) cells.forEach((s, i) => {
+        cells[i] = s + ' '.repeat(Math.max(0, widths[i] - width(s)));
+    });
+}
+
 export function markdownTableCellRows(source: string, columnCount: number) {
     const rows: MarkdownTableCellSource[][] = [];
     let offset = 0;

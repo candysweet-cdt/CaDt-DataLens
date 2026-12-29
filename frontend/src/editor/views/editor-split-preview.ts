@@ -20,6 +20,7 @@ interface SplitPreviewDeps {
     applyReadOnlyToDoc: any;
     backend: any;
     copyText: any;
+    ctxMenu?: any;
     currentMode: any;
     // AI 面板（经 deps 透传）：计划文档预览调它的 enhancePlanWidgets 挂载可视化卡片
     aiPanel?: any;
@@ -195,6 +196,7 @@ function showMarkdownPreview(doc: any) {
         doc.markdownLive = mountMarkdownLiveView({
             body: doc.previewBody,
             ace: doc.editor.aceEditor,
+            tableHost: {menu: deps.ctxMenu, copy: deps.copyText, flash: deps.flash},
             renderHtml: deps.renderMarkdownBlocksHtml,
             parse: text => deps.markdownRenderer.parse(text, {allowHtml: true}),
             parseInline: text => deps.markdownRenderer.parseInline(text, {allowHtml: true}),

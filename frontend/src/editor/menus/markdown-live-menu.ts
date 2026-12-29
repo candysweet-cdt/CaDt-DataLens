@@ -17,6 +17,7 @@ function open(doc: any, x: number, y: number) {
     const ctxMenu = deps.getCtxMenu();
     if (!view || !ctxMenu) return;
     // 打开前激活命中块并保存源码范围：无选区时以点击处为插入点
+    const table = view.tableMenuAt?.(x, y);
     const span = view.focusAt(x, y);
     const readonly = !!doc.editor?.aceEditor?.getReadOnly?.();
     const hasSel = !!span && span.start < span.end;
@@ -41,6 +42,7 @@ function open(doc: any, x: number, y: number) {
     const items: any[] = [
         ...quickRow,
         {sep: true},
+        ...(table ? [{label: '表格', icon: 'view-table', submenu: table}, {sep: true}] : []),
         {label: '剪切', shortcut: 'Ctrl+X', icon: 'cut', disabled: !hasSel || readonly, action: () => cut(view, span)},
         {label: '复制', shortcut: 'Ctrl+C', icon: 'copy', disabled: !hasSel, action: () => copy(view, span)},
         {label: '粘贴', shortcut: 'Ctrl+V', icon: 'paste', disabled: readonly, action: () => paste(view, span)},

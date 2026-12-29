@@ -165,8 +165,9 @@ select,
 .menu-item:hover .ctx-arrow { color: var(--text); }
 .menu-heading { padding: 4px 9px 2px; color: var(--muted); font-size: var(--fs-11); font-weight: 600; user-select: none; cursor: default; }
 /* 紧凑按钮行（contextmenu item.row）：一行并排的高频操作小按钮，键位提示收进 title */
-.menu-btn-row { display: flex; gap: 2px; padding: 3px 6px; }
-.menu-btn { width: auto; flex: 1 1 0; justify-content: center; padding: 3px 6px; white-space: nowrap; }
+.menu-btn-row { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px 6px; }
+.menu-btn-row .menu-btn { width: auto; flex: 1 0 auto; justify-content: center; padding: 3px 6px; white-space: nowrap; }
+.menu-btn .mi-icon:empty { display: none; }
 .menu-btn .mi-label { flex: none; }
 .menu-btn .mi-key { display: none; }
 
@@ -2199,20 +2200,56 @@ body.csv-col-resizing .csv-table * {
 .md-preview-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
 /* 顶层块包裹层（复制 md 源码用的行号映射）：布局透明，不参与渲染盒模型 */
 .md-preview .md-block { display: contents; }
-.md-live { cursor: text; outline: none; white-space: normal; }
-/* 即时编辑：窄分栏保留正文空间，末段下方保留输入余量。宽度仍服从用户预览档位。 */
-.md-preview.md-live {
-    box-sizing: border-box;
-    padding-inline: clamp(14px, 5%, 40px);
-    padding-bottom: clamp(80px, 26vh, 240px);
-    caret-color: var(--accent);
-}
+/* 即时编辑沿用 .md-preview 的版心、留白和块间距。 */
+.md-live { cursor: text; outline: none; white-space: normal; caret-color: var(--accent); }
 .md-preview.md-live .md-live-cell-active {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
     background: var(--bg);
 }
-.md-preview.md-live .md-live-block:first-child > :first-child { margin-top: 0; }
+.md-table-tools, .md-table-picker {
+    position: absolute;
+    z-index: 1;
+    padding: 3px;
+    background: var(--panel2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    box-shadow: var(--elev-2);
+    font-size: var(--fs-12);
+}
+.md-table-tools:not([hidden]) { display: flex; gap: 2px; }
+.md-table-tools > button {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 24px;
+    padding: 0;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    border-radius: var(--r-xs);
+    cursor: pointer;
+}
+.md-table-tools > button:hover { background: var(--hover); color: var(--accent); }
+.md-table-tools > button:last-of-type:hover { color: var(--red); }
+.md-table-tools > .align-right { margin-right: 6px; }
+.md-table-tools > [class^="align-"]::before {
+    content: '';
+    width: 14px;
+    height: 11px;
+    background: linear-gradient(currentColor 0 0) 0 0 / 100% 1.5px,
+                linear-gradient(currentColor 0 0) var(--align-pos, left) 50% / 65% 1.5px,
+                linear-gradient(currentColor 0 0) 0 100% / 100% 1.5px;
+    background-repeat: no-repeat;
+}
+.md-table-tools .align-center { --align-pos: center; }
+.md-table-tools .align-right { --align-pos: right; }
+.md-table-picker { left: 0; padding: 9px; white-space: nowrap; overflow: auto; }
+.md-table-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; margin-bottom: 8px; }
+.md-table-size { height: 16px; background: var(--bg); border: 1px solid var(--border); cursor: pointer; }
+.md-table-size.chosen { background: var(--accent-weak); border-color: var(--accent); }
+.md-table-picker input { width: 46px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); }
 /* plaintext-only 容器默认保留软换行，渲染块沿用预览的空白折叠。 */
 .md-live :is(.md-live-formatted, .md-live-table) { white-space: normal; }
 .md-live .md-live-formatted a { cursor: text; }

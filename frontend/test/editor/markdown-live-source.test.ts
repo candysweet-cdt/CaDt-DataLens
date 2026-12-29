@@ -7,7 +7,24 @@ import markdownItKatex from '@vscode/markdown-it-katex';
 import {revealMarkdownLiveSyntax, normalizeLiveWhitespace} from '../../src/editor/views/markdown-live-dom.ts';
 import {markdownSourceChange, markdownSourceOffset, markdownSourcePosition, markdownSourceSpans} from '../../src/editor/views/markdown-live-source.ts';
 import {projectMarkdownLiveBlock, projectMarkdownLiveCell, type LiveMarkdownNode} from '../../src/editor/views/markdown-live-format.ts';
-import {markdownTableCellChange, markdownTableCellRows} from '../../src/editor/views/markdown-live-table-source.ts';
+import {editLiveTable, markdownTableCellChange, markdownTableCellRows} from '../../src/editor/views/markdown-live-table-source.ts';
+
+test('表格结构编辑保留转义、对齐和隐藏列，拒绝缩掉有内容的格子', () => {
+    const raw = '甲 | 乙\n:--- | ---:\na\\|b | 二 | 隐藏\n三 | 四';
+    const at = {row: 1, column: 0};
+    const moved = editLiveTable(raw, at, 'right');
+    assert.equal(moved.text, '| 乙 | 甲 |\n| ---: | :--- |\n| 二 | a\\|b | 隐藏 |\n| 四 | 三 |');
+    assert.equal(moved.column, 1);
+    assert.throws(() => editLiveTable(raw, at, 'resize', {rows: 2, columns: 2}), /丢失/);
+    assert.throws(() => editLiveTable(raw, at, 'resize', {rows: 3, columns: 1}), /丢失/);
+    assert.throws(() => editLiveTable(raw, at, 'left'), /边界/);
+    assert.throws(() => editLiveTable(raw, at, 'up'), /隐藏列/);
+    for (const command of ['above', 'below', 'before', 'after', 'up', 'down', 'delete-row', 'delete-column', 'format']) {
+        const patch = editLiveTable(raw, ['up', 'delete-row'].includes(command) ? {row: 2, column: 0} : at, command);
+        assert.equal(parser.parse(patch.text, {})[0]?.type, 'table_open', command);
+        assert.match(patch.text, /隐藏/, command);
+    }
+});
 
 // 与共享渲染器同一套插件面（core/render/markdown.ts）：行内/块公式投影依赖 math_inline token
 const katexPlugin: any = (markdownItKatex as any).default || markdownItKatex;
@@ -305,10 +322,12 @@ test('表格族元素之间的空白删除', () => {
 
 // 从仓库内的 Ace、预览菜单渲染器和 md-live 入口贯通到 DOM；只使用内存会话与合成事件。
 test('即时编辑入口：光标换块、命令后源码位置、列表、表格和中文连续编辑', t => {
-    const css = readFileSync(new URL('../../src/styles/app.css', import.meta.url), 'utf8');
+    const css = ['base', 'components/overlays', 'app'].map(name =>
+        readFileSync(new URL(`../../src/styles/${name}.css`, import.meta.url), 'utf8')).join('\n');
     inBrowser(t, ['./public/vendor/jsoneditor.min.js', './src/core/render/markdown.ts',
         './src/editor/menus/editor-export-menus.ts', './src/editor/views/editor-split-preview.ts',
         './src/editor/views/markdown-live-keys.ts', './src/core/theme/theme-model.ts',
+        './src/core/ui/contextmenu.ts', './src/editor/menus/markdown-live-menu.ts',
         './src/shell/global-keydown.ts', './src/core/keymap.ts'], async (api, check) => {
         const engine = (window as any).ace;
         const editor = document.createElement('div');
@@ -319,7 +338,7 @@ test('即时编辑入口：光标换块、命令后源码位置、列表、表�
         const menus = api.createEditorExportMenus(md);
         const failures: string[] = [];
         let observeNotice: ((message: string, isError: boolean) => void) | null = null;
-        const scenario = async (name: string, text: string, run: (body: HTMLElement, live: any) => void | Promise<void>) => {
+        const scenario = async (name: string, text: string, run: (body: HTMLElement, live: any, preview: () => HTMLElement) => void | Promise<void>) => {
             const pane = document.createElement('section');
             pane.className = 'jsoneditor-pane active';
             pane.style.cssText = 'position:relative;display:block;width:650px;height:420px';
@@ -345,7 +364,11 @@ test('即时编辑入口：光标换块、命令后源码位置、列表、表�
                 check(doc.markdownLive && doc.previewBody.offsetWidth && doc.previewBody.contains(document.activeElement),
                     '挂载：' + notices.join() + ' ' + doc.previewBody.offsetWidth + ' ' + document.activeElement?.className);
                 window.addEventListener('keydown', onKey, true);
-                await run(doc.previewBody, doc.markdownLive);
+                await run(doc.previewBody, doc.markdownLive, () => {
+                    host.hideMarkdownPreview(doc);
+                    host.enterMarkdownPreview(doc, 'preview');
+                    return doc.previewBody;
+                });
             } catch (error) {
                 failures.push(name + '：' + (error as Error).message);
             } finally {
@@ -403,7 +426,8 @@ test('即时编辑入口：光标换块、命令后源码位置、列表、表�
             '云开🍎春天到来又逢好时光'.repeat(4) + '\n\n明天见  \n再见面\n新的行\n\n最终段';
         await scenario('窄栏视觉行与记列', narrow, (body, live) => {
             const pane = body.closest<HTMLElement>('.jsoneditor-pane')!;
-            pane.style.width = '215px';
+            // 扣除预览共用的左右留白后，八字首段应保持一行，长段仍需折行。
+            pane.style.width = '267px';
             pane.style.height = '120px';
             point(body.querySelector('h2')!, '标题抬头', 3);
             check(!key('ArrowUp'), '文首不截获上键');
@@ -563,6 +587,42 @@ test('即时编辑入口：光标换块、命令后源码位置、列表、表�
             });
         }
         const table = '| 甲 | 乙 |\n| --- | --- |\n| 一 | 二 |';
+        await scenario('表格工具栏、快捷键与右键命中', table, (body, live) => {
+            const host = body.closest('.md-preview-view')!;
+            body.querySelector('td')!.click();
+            const tool = (name: string) => host.querySelector<HTMLElement>('[aria-label="' + name + '"]')!;
+            tool('居中对齐').click();
+            check(getComputedStyle(body.querySelector('td')!).textAlign === 'center', '居中应反映在预览中');
+            check(key('Enter', {ctrlKey: true}), '下方插入行');
+            check(body.querySelectorAll('tr').length === 3, '新增行');
+            input('新');
+            check(key('ArrowUp', {altKey: true}), '上移行');
+            check(body.querySelector('td')!.textContent === '新', '移动行后保持列');
+            check(key('ArrowRight', {altKey: true}), '右移列');
+            check(body.querySelectorAll('td')[1].textContent === '新', '移动列后保持行');
+            check(key('Backspace', {ctrlKey: true, shiftKey: true}), '删除行');
+            same('| 乙 | 甲 |\n| --- | :---: |\n| 二 | 一 |');
+            tool('调整表格大小').click();
+            check(host.querySelector('.md-table-picker')!.clientHeight > 100, '尺寸面板完整可见');
+            tool('3 列 4 行').click();
+            check(body.querySelectorAll('tr').length === 4 && body.querySelectorAll('th').length === 3, '网格调整尺寸');
+            const box = body.querySelector('td')!.getBoundingClientRect();
+            const menu = api.createContextMenu();
+            api.createMarkdownLiveMenu({getCtxMenu: () => menu}).open({markdownLive: live}, box.left + 3, box.top + 3);
+            const clickItem = (panel: HTMLElement, label: string) => {
+                const item = Array.from(panel.querySelectorAll<HTMLElement>('.ctx-item'))
+                    .find(item => item.querySelector('.mi-label')?.textContent === label);
+                check(!!item, '找不到菜单项：' + label);
+                item!.focus();
+                item!.click();
+            };
+            clickItem(menu.rootEl(), '表格');
+            clickItem(document.querySelector<HTMLElement>('.ctx-sub')!, '右侧插入列');
+            check(body.querySelectorAll('th')[2].textContent === '甲', '右键指向第一列');
+            tool('删除表格').click();
+            same('');
+            check(!host.querySelector('.md-table-tools'), '删除表格时卸载工具栏');
+        });
         await scenario('表格导航与命令', table, body => {
             (body.querySelector('th') as HTMLElement).click();
             check(key('Tab') && document.activeElement === body.querySelectorAll('th')[1], 'Tab 只能移动一个单元格');
@@ -593,7 +653,43 @@ test('即时编辑入口：光标换块、命令后源码位置、列表、表�
             try { input('改'); key('Enter'); same('首段中文\n\n尾段'); }
             finally { ace.setReadOnly(false); }
         });
-        await scenario('图片保存失败与样式', '原文', async body => {
+        for (const text of ['正文', '![图](demo.png)\n', '| 标题 |\n| --- |\n| 单元格 |\n\n', '<div>页脚</div>']) {
+            await scenario('文末追加：' + text, text, (body, live) => {
+                const bottom = body.getBoundingClientRect().bottom;
+                body.dispatchEvent(new MouseEvent('click', {bubbles: true, clientY: bottom - 10}));
+                same(text);
+                check(live.currentSpan()?.start === text.length && body.lastElementChild!.classList.contains('md-live-active'), '点击底部定位');
+                input('追加');
+                same(text.trimEnd() + '\n\n追加');
+                input('内容');
+                same(text.trimEnd() + '\n\n追加内容');
+            });
+        }
+        await scenario('短文下方留白与文末快捷键', '短文', body => {
+            const scroll = body.parentElement!;
+            scroll.dispatchEvent(new MouseEvent('click', {bubbles: true, clientY: scroll.getBoundingClientRect().bottom - 5}));
+            check(!!body.querySelector('.md-live-gap.md-live-active'), '滚动容器空白应能定位');
+            input('', 'deleteContentBackward');
+            same('短文');
+            check(key('End', {ctrlKey: true}), 'Ctrl+End');
+            body.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true}));
+            body.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, data: '中文'}));
+            same('短文\n\n中文');
+        });
+        await scenario('右键快捷行', '内容', (_body, live) => {
+            const menu = api.createContextMenu();
+            api.createMarkdownLiveMenu({getCtxMenu: () => menu}).open({markdownLive: live}, 10, 10);
+            const panel: HTMLElement = menu.rootEl();
+            const buttons = panel.querySelectorAll<HTMLElement>('.menu-btn');
+            check(buttons.length === 5, '快捷按钮缺失');
+            for (const width of [360, 248]) {
+                panel.style.width = width + 'px';
+                check(panel.scrollWidth <= panel.clientWidth, '右键菜单横向溢出');
+                for (const btn of buttons) check(btn.scrollWidth <= btn.clientWidth, '按钮被裁切');
+            }
+            menu.close();
+        });
+        await scenario('图片保存失败', '原文', async body => {
             point(body.querySelector('p')!, '原文', 2);
             const images = new DataTransfer();
             images.items.add(new File(['fixture'], 'demo.png', {type: 'image/png'}));
@@ -617,15 +713,23 @@ test('即时编辑入口：光标换块、命令后源码位置、列表、表�
                 port2.postMessage(null);
             });
             same('原文');
-            const panel = body.closest<HTMLElement>('.jsoneditor-pane')!;
-            for (const theme of api.BUILTIN_UI_THEMES) {
+        });
+        const sample = '# 主标题\n\n## 小标题\n\n' + '这段正文用于检查自动换行。'.repeat(8) + '\n\n| 选项 | 说明 |\n| --- | --- |\n| 甲 | 内容 |';
+        await scenario('与预览排版一致', sample, (body, _live, preview) => {
+            const measure = (root: HTMLElement) => api.BUILTIN_UI_THEMES.map((theme: any) => {
                 for (const [k, v] of Object.entries(theme.vars)) document.documentElement.style.setProperty(k, String(v));
-                panel.style.width = '320px';
-                check(parseFloat(getComputedStyle(body).paddingLeft) <= 20 && body.scrollWidth <= body.clientWidth, '窄栏留白过大');
-                panel.style.width = '1000px';
                 document.documentElement.style.setProperty('--md-preview-max', '720px');
-                check(body.offsetWidth <= 720, '不覆盖用户列宽：' + body.offsetWidth + '/' + getComputedStyle(body).maxWidth);
-            }
+                return [320, 650, 1000].map(width => {
+                    root.closest<HTMLElement>('.jsoneditor-pane')!.style.width = width + 'px';
+                    check(root.offsetWidth > 0 && root.offsetWidth <= 720 && root.scrollWidth <= root.clientWidth, '正文宽度异常：' + width);
+                    const boxes = ['h1', 'h2', 'p', 'table'].map(tag => root.querySelector(tag)!.getBoundingClientRect());
+                    return [getComputedStyle(root).padding, ...boxes];
+                });
+            });
+            const liveLayout = measure(body);
+            const reference = preview();
+            check(!reference.classList.contains('md-live'), '未切回预览');
+            check(JSON.stringify(liveLayout) === JSON.stringify(measure(reference)), '标题、段落、表格或页面留白发生变化');
         });
         ace.destroy();
         check(!failures.length, failures.join('；'));
