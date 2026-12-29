@@ -5,8 +5,7 @@ import {isSnapshot} from '../tools/isolation-provider.ts';
 // 附加目录成员的限定名（api::src/x.json）：变更列表显示它，真实路径仍由 path 承载。
 import {workspaceMemberLabel} from '../core/ai-workspace-paths.ts';
 import {normalizeTurnReviewRef, parseTurnReviewResult, type TurnReviewBridge} from './ai-turn-review.ts';
-import {formatTurnReviewFile, groupConfirmedReview, type VisibleDiff} from './ai-turn-review-view.ts';
-import {computeLineDiff, diffStats} from './ai-diff-view.ts';
+import {formatTurnReviewFile, groupConfirmedReview} from './ai-turn-review-view.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {iconSvg} from '../../core/icons.ts';
@@ -28,6 +27,7 @@ export function normalizeGitDiffBlock(diff: any) {
 /** 文件改动汇总卡的「审阅」虚拟文档选项（只读快照，连解锁入口都不给）。 */
 type ChangesReviewOptions = {
     patchReview?: boolean;
+    viewKind?: 'diff';
     readOnly?: boolean;
     readOnlyFixed?: boolean;
     /** 顶部说明：未跟踪 / 与 HEAD 一致 / 被截断的文件。 */
@@ -324,7 +324,7 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         });
         reviewBtn.addEventListener('click', event => {
             if (session?.sideChatMode === 'work' && !event.isTrusted) return;
-            if (isTurnReview) void renderTrackedReview(card, session, reviewTurn);
+            if (isTurnReview) void openTrackedReview(card, session, reviewTurn);
             else void reviewChangesSummary(changes, session);
         });
         actions.appendChild(reviewBtn);
@@ -386,129 +386,46 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         return wrap;
     }
 
-    // 「审阅」：逐文件取 Git 差异拼成一份**只读的 .diff 虚拟文档**，复用 patch 视图的文件卡 / hunk 高亮。走 PatchParseText
-    // 纯解析：不预检、不生成计划、没有应用 / 撤销入口；撤销仍走汇总卡文件行的「撤销」按钮（gitRollbackPaths）。
-    // 没有 Git 差异的文件（未跟踪 / 与 HEAD 一致）单独列在视图顶部的说明里。
-    // Reading a historical card never asks Git for file content.
-    // 每张卡片独立失效，同时审阅主会话和侧聊时不能互相取消。
-    const reviewRequests = new WeakMap<HTMLElement,HTMLElement>();
-    async function renderTrackedReview(card: HTMLElement, session: SessionLike | null, turn: string, autoOpen = true) {
+    // 只在点击时读取本轮记录，卡片不保存正文，也不展开第二份文件列表。
+    const pendingReviews = new WeakSet<HTMLElement>();
+    async function openTrackedReview(card: HTMLElement, session: SessionLike | null, turn: string) {
+        if (pendingReviews.has(card)) return;
         const side = session?.sideChatMode === 'work';
-        card.querySelector('.ai-turn-review-list')?.remove();
-        const area = document.createElement('div');
-        area.className = 'ai-turn-review-list';
-        reviewRequests.set(card,area);
-        const status = document.createElement('div');
-        status.className = 'ai-turn-review-status';
-        status.setAttribute('role', 'status');
-        status.textContent = '正在读取本轮记录…';
-        area.append(status);
-        card.append(area);
         const root = scopeRootOf?.(session) || '';
-        const read = async () => {
-            if (!turn || !session?.id || !root || !(side ? backend.AISideReviewRead : backend.AITurnReviewRead)) return null;
-            try {
-                const loaded = parseTurnReviewResult(side ? await backend.AISideReviewRead?.(session.id, turn, root)
-                    : await backend.AITurnReviewRead?.(session.id, turn, root));
-                return loaded?.turn === turn ? loaded : null;
-            } catch { return null; }
-        };
-        const stillSelected = () => reviewRequests.get(card) === area && area.parentElement === card &&
-            area.isConnected !== false && currentSession()?.id === (side ? session?.sideOf : session?.id);
-        const review = await read();
-        if (!stillSelected()) return;
-        if (!review || !['ready', 'partial'].includes(review.status)) {
-            const labels: Record<string, string> = {
-                expired: '完整差异已过期，仅保留写入记录。', superseded: '完整差异已被较新轮次替换。',
-                quota: '配额不足，未保留完整差异。', metadata: '仅保留写入记录；受控覆盖写如无独占证明，只在可选历史模式给观测预览。',
-                cleared: '正文已清理，聊天及记录仍保留。',
-                uncertain: '写入可能已发生，但审阅证据未封存。请检查实际文件；未重试或撤销。',
-            };
-            status.textContent = (review && labels[review.status]) || '没有可读取的本轮差异正文。可能未完成、权限已失效或未保留；不会用 Git 基线替代。';
+        const active = () => card.isConnected !== false && currentSession()?.id === (side ? session?.sideOf : session?.id);
+        if (!turn || !session?.id || !root || !openVirtualDoc) {
+            flash('本轮差异暂不可用');
             return;
         }
-        const {diffs, unavailable, unmerged} = groupConfirmedReview(review);
-        const ops = diffs.reduce((sum, item) => sum + item.ops, 0);
-        status.textContent = diffs.length
-            ? '可查看 ' + diffs.length + ' 个文件的本轮差异' + (ops > diffs.length ? '（合并 ' + ops + ' 次连续写入）' : '') + '。' +
-                (review.status === 'partial' || unavailable ? '本轮可能还有其他未记录的改动。' : '') +
-                (unmerged ? '同路径有不连续版本，按操作分开显示。' : '')
-            : '没有可展开的正文；已记录的写入可能已改回原样或没有完整证据。';
-        // 「审阅本轮差异」一键打开合并后的只读对比（每个文件一段），下面的列表只做索引与反向预览。
-        if (diffs.length && autoOpen && openVirtualDoc) {
-            openVirtualDoc('本轮差异 · ' + diffs.length + ' 个文件.txt',
-                diffs.map(diff => formatTurnReviewFile(diff, false)).join('\n\n'),
-                {readOnly: true, readOnlyFixed: true});
-        }
-        // Keep only references in callbacks. Re-check the durable record (including
-        // expiry) at file-open time, rather than retaining source in DOM closures.
-        if (!side && review.history && backend.AITurnReviewPin && session?.id) {
-            const bar = document.createElement('div');
-            bar.className = 'ai-turn-review-bar';
-            const pin = createButton({label:review.pinned ? '取消固定' : '固定正文', size:'sm', onClick:() => {
-                pin.disabled = true;
-                void backend.AITurnReviewPin?.(session.id, turn, root, !review.pinned)
-                    .then(() => renderTrackedReview(card, session, turn, false))
-                    .catch(() => {status.textContent = '当前差异不可固定。'; pin.disabled = false;});
-            }});
-            pin.dataset.tip = '固定只影响淘汰顺序，仍受天数、轮数和容量限制';
-            bar.append(pin);
-            area.append(bar);
-        }
-        const list = document.createElement('div');
-        list.className = 'ai-turn-review-files';
-        const findFresh = async (diff: VisibleDiff) => {
-            const fresh = await read();
-            return fresh && ['ready', 'partial'].includes(fresh.status)
-                ? groupConfirmedReview(fresh).diffs.find(item => item.key === diff.key && item.path === diff.path)
-                : undefined;
-        };
-        for (const diff of diffs) {
-            const row = document.createElement('div');
-            row.className = 'ai-turn-review-row';
-            const open = createMarkerButton({className: 'ai-turn-review-open', accessibleName: '查看本轮差异：' + diff.path});
-            const name = document.createElement('span');
-            name.className = 'ai-changes-card-path';
-            name.textContent = diff.path;
-            name.dataset.tip = diff.path;
-            const {added, removed} = diffStats(computeLineDiff(diff.before, diff.after));
-            const nums = document.createElement('span');
-            nums.className = 'ai-changes-card-nums';
-            const add = document.createElement('span');
-            add.className = 'add';
-            add.textContent = '+' + added;
-            const del = document.createElement('span');
-            del.className = 'del';
-            del.textContent = '−' + removed;
-            nums.append(add, del);
-            const tag = document.createElement('span');
-            tag.className = 'ai-turn-review-tag';
-            const steps = !!diff.opTotal && diff.opTotal > 1;
-            tag.textContent = (diff.observed ? (steps ? '观测 · 第 ' + diff.opIndex + '/' + diff.opTotal + ' 次写入' : '观测')
-                : (steps ? '第 ' + diff.opIndex + '/' + diff.opTotal + ' 次写入' : '新建'));
-            tag.dataset.tip = diff.observed
-                ? '受控写入观测：前态不保证排除外部夹写，不计入已确认净差异'
-                : '本轮新建：前后状态已确认';
-            open.append(createFileIcon(diff.path, 'ai-tool-fileicon'), name, tag, nums);
-            const openDiff = async (reverse: boolean) => {
-                const found = await findFresh(diff);
-                if (!found) { status.textContent = '这份完整差异已不可用；未执行撤销。'; return; }
-                if (!stillSelected()) return;
-                openVirtualDoc?.((reverse ? '反向对比 · ' : '本轮差异 · ') + diff.path + '.txt',
-                    formatTurnReviewFile(found, reverse), {readOnly: true, readOnlyFixed: true});
-            };
-            open.addEventListener('click', event => { if (!side || event.isTrusted) void openDiff(false); });
-            row.append(open);
-            // 反向预览只给已确认（新建）的差异；观测写入的前态不可作准，不给反向入口。
-            if (!diff.observed) {
-                const reverse = createButton({label:'反向预览', size:'sm', className:'ai-turn-review-reverse'});
-                reverse.setAttribute('aria-label', '反向预览（只读）：' + diff.path);
-                reverse.addEventListener('click', event => { if (!side || event.isTrusted) void openDiff(true); });
-                row.append(reverse);
+        pendingReviews.add(card);
+        try {
+            const review = parseTurnReviewResult(side ? await backend.AISideReviewRead?.(session.id, turn, root)
+                : await backend.AITurnReviewRead?.(session.id, turn, root));
+            if (!active()) return;
+            if (!review || review.turn !== turn || !['ready', 'partial'].includes(review.status)) {
+                flash(review?.status === 'expired' ? '本轮差异已过期' : '本轮差异暂不可用');
+                return;
             }
-            list.append(row);
+            const {diffs, unavailable, unmerged} = groupConfirmedReview(review);
+            const partial = review.status === 'partial' || unavailable > 0;
+            if (!diffs.length) {
+                flash(partial ? '没有可读取的本轮差异' : '本轮没有可展示的改动');
+                return;
+            }
+            const notes: string[] = [];
+            if (partial) notes.push('仅展示本轮可读取的改动。');
+            if (unmerged) notes.push('同一文件的版本不连续，已按写入顺序分开展示。');
+            if (diffs.some(d => d.observed)) notes.push('写入前后对比可能包含同时发生的外部修改。');
+            const blocks = diffs.map(diff => formatTurnReviewFile(diff, notes)).filter(Boolean);
+            const count = new Set(diffs.map(diff => diff.path)).size;
+            openVirtualDoc('本轮差异 · ' + count + ' 个文件.diff', blocks.join('\n'), {
+                viewKind: 'diff', patchReview: true, readOnly: true, readOnlyFixed: true, reviewNotes: notes,
+            });
+        } catch {
+            if (active()) flash('无法打开本轮差异，请稍后重试', true);
+        } finally {
+            pendingReviews.delete(card);
         }
-        if (diffs.length) area.append(list);
     }
 
     async function reviewChangesSummary(changes: any, session: SessionLike | null = currentSession()) {

@@ -215,7 +215,7 @@ test('审阅文档内容为空时不调用后端解析，只显示说明', async
     await tick();
     assert.equal(calls, 0);
     const {texts} = collect(doc.patchState.el);
-    assert.match(texts.join('\n'), /没有可展示的 Git 差异/);
+    assert.match(texts.join('\n'), /a.txt：无 Git 差异/);
 });
 
 test('撤销走统一确认弹窗，不再「点两次按钮」就地确认', async () => {

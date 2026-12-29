@@ -25,7 +25,7 @@ export function groupConfirmedReview(review: TurnReviewResult): {diffs: VisibleD
             (!item.afterExists || typeof item.after === 'string');
         // 连续链判定：每条都能渲染，且后一条的前态与前一条的后态在版本和字节上严格衔接。
         // 观测写入不另设门槛——同一路径连续多次覆盖时，首尾仍是这条链在该轮的真实前后态；
-        // 只要链里有一环是观测，合并结果仍标 observed（不算已确认净差异，也不给反向预览）。
+        // 只要链里有一环是观测，合并结果仍标 observed（不算已确认净差异）。
         // 版本对不上（外部夹写/冲突重读）就断开，按操作分开显示，不合成净值。
         const chain = records.every((record, i) => renderable(record) && (i === 0 ||
             records[i-1].afterExists === record.beforeExists &&
@@ -49,18 +49,39 @@ export function groupConfirmedReview(review: TurnReviewResult): {diffs: VisibleD
     return {diffs, unavailable, unmerged};
 }
 
-// Read-only comparison. A separate file projection is deliberate: no string
-// containing user content here can be passed to the apply-patch pipeline.
-export function formatTurnReviewFile(diff: VisibleDiff, reverse: boolean): string {
-    const from = reverse ? diff.after : diff.before, to = reverse ? diff.before : diff.after;
-    const fromExists = reverse ? diff.afterExists : diff.beforeExists;
-    const toExists = reverse ? diff.beforeExists : diff.afterExists;
-    const lines = computeLineDiff(from, to).map(op => op.t + op.text);
-    const opsNote = diff.ops > 1 ? '（合并 ' + diff.ops + ' 次连续写入）' : '';
-    const header = [(diff.observed ? '受控写入观测 · 前态不保证排除外部夹写 · ' : reverse ? '反向对比（只读，不应用） · ' : '本轮已确认差异 · ') + diff.path + opsNote,
-        '--- ' + (fromExists ? '变更前' : '不存在'), '+++ ' + (toExists ? '变更后' : '不存在')];
-    if (lines.every(row => row.startsWith(' ')) && from !== to) header.push('（文本行相同，字节差异可能是换行或编码等。）');
-    const ends = (v: string) => /\r?\n$|\r$/.test(v);
-    if (ends(from) !== ends(to)) header.push('（文件末尾换行有变化。）');
-    return header.join('\n') + '\n\n' + lines.join('\n');
+// 只给 patchReview 纯解析视图使用。沿用有规模上限的行比较，保留每处改动前后各三行。
+export function formatTurnReviewFile(diff: VisibleDiff, notes: string[]): string {
+    const path = diff.path.replace(/[\r\n\t]/g, ' ');
+    const ops = computeLineDiff(diff.before, diff.after);
+    const ranges: {start: number; end: number}[] = [];
+    for (const [i, op] of ops.entries()) {
+        if (op.t === ' ') continue;
+        const start = Math.max(0, i - 3), end = Math.min(ops.length, i + 4);
+        const last = ranges.at(-1);
+        if (last && start <= last.end) last.end = end;
+        else ranges.push({start, end});
+    }
+    if (!ranges.length) {
+        notes.push(path + (diff.beforeExists === diff.afterExists ? '：仅换行变化' :
+            diff.afterExists ? '：新建空文件' : '：删除空文件'));
+        return '';
+    }
+    const lines = ['--- ' + (diff.beforeExists ? 'a/' + path : '/dev/null'),
+        '+++ ' + (diff.afterExists ? 'b/' + path : '/dev/null')];
+    let cursor = 0, oldLine = 1, newLine = 1;
+    for (const {start, end} of ranges) {
+        oldLine += start - cursor;
+        newLine += start - cursor;
+        const chunk = ops.slice(start, end);
+        const oldCount = chunk.filter(op => op.t !== '+').length;
+        const newCount = chunk.filter(op => op.t !== '-').length;
+        const oldStart = oldCount ? oldLine : oldLine - 1;
+        const newStart = newCount ? newLine : newLine - 1;
+        lines.push('@@ -' + oldStart + ',' + oldCount + ' +' + newStart + ',' + newCount + ' @@');
+        for (const op of chunk) lines.push(op.t + op.text);
+        oldLine += oldCount;
+        newLine += newCount;
+        cursor = end;
+    }
+    return lines.join('\n');
 }

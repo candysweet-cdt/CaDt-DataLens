@@ -392,12 +392,11 @@ function render(doc: any, ctx: any) {
     if (review) {
         if (st.reviewNotes.length) {
             const notes = el('div', 'patch-review-notes');
-            notes.appendChild(el('div', 'patch-note', '以下文件没有可展示的 Git 差异：'));
             for (const note of st.reviewNotes) notes.appendChild(el('div', 'patch-note', '· ' + note));
             host.appendChild(notes);
         }
         if (!(plan.files || []).length) {
-            host.appendChild(el('div', 'patch-note', '本轮改动没有可展示的 Git 差异（文件可能未被 Git 跟踪）。'));
+            host.appendChild(el('div', 'patch-note', '没有可展示的行差异。'));
         }
     } else if (!plain && !(plan.files || []).some((f: any) => f.status === 'ok')) {
         host.appendChild(el('div', 'patch-note warn', '没有可直接应用的文件：请按下方原因处理后重新预检。'));

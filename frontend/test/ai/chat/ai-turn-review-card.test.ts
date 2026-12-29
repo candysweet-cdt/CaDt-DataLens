@@ -28,20 +28,22 @@ test('legacy card labels current Git diff; tracked card never falls back to Git 
     const prior = globalThis.document;
     const session = {id:'fixture', worktree:null};
     const turn = 'tr-abcdefghijklmnop1';
-    const repoCalls: string[] = [], readCalls: string[] = [], docs: Array<{title:string; content:string; fixed:boolean}> = [];
+    const notices: string[] = [];
+    const repoCalls: string[] = [], readCalls: string[] = [], docs: Array<{title:string; content:string; fixed:boolean;patch:boolean}> = [];
     globalThis.document = {createElement:() => new TestNode()} as unknown as Document;
     try {
         let status = 'ready';
         const api = createAIChangesUI({
-            currentSession:()=>session, scopeRootOf:()=> 'C:/synthetic', getScopeRoot:()=> 'C:/wrong',
+            flash:(message:string)=>notices.push(message), currentSession:()=>session, scopeRootOf:()=> 'C:/synthetic', getScopeRoot:()=> 'C:/wrong',
             backend: {
+                AITurnReviewPin: async () => true,
                 GitDiffFor: async (_root:string, file:string) => {repoCalls.push(file);return {diff:'diff --git a/x b/x\n'};},
-                AITurnReviewRead: async (sid:string) => {readCalls.push(sid); return {status,turn,records:[{
+                AITurnReviewRead: async (sid:string) => {readCalls.push(sid); return {status,turn,history:true,records:[{
                     opId:'op-1',relPath:'a.txt',beforeExists:false,afterExists:true,before:'',after:'project content',
                     evidence:'created',
                 }]}},
             },
-            openVirtualDoc: (title:string,content:string,opts:{readOnlyFixed:boolean}) => docs.push({title,content,fixed:opts.readOnlyFixed}),
+            openVirtualDoc: (title:string,content:string,opts:{readOnlyFixed:boolean;patchReview:boolean}) => docs.push({title,content,fixed:opts.readOnlyFixed,patch:opts.patchReview}),
         } as unknown as AIChangesUIDeps);
         const files = [{relPath:'a.txt',path:'C:/synthetic/a.txt',added:1,removed:0}];
         const legacy = api.renderChangesSummaryCard({kind:'changes-summary', changes:{files}}, session) as unknown as TestNode;
@@ -51,31 +53,25 @@ test('legacy card labels current Git diff; tracked card never falls back to Git 
         assert.deepEqual(repoCalls,['a.txt']);
         assert.match(docs[0].title,/当前 Git 差异/);
         const modern = api.renderChangesSummaryCard({kind:'turn-review-summary', changes:{files,reviewTurn:turn}}, session) as unknown as TestNode;
-        modern.all.find(n=>n.textContent==='审阅本轮差异')?.click();
+        const review = modern.all.find(n=>n.textContent==='审阅本轮差异')!;
+        const nodes = modern.all.length;
+        review.click();
+        review.click();
         await wait();
-        // 一键打开的合并差异文档（每个文件一段，只读固定）
         assert.equal(docs.length,2);
-        assert.match(docs[1].title,/本轮差异/);
+        assert.match(docs[1].title,/本轮差异.*\.diff$/);
         assert.equal(docs[1].fixed,true);
-        assert.match(docs[1].content,/project content/);
-        modern.all.find(n=>n.textContent==='反向预览')?.click();
-        await wait();
-        assert.equal(docs.length,3);
-        assert.equal(docs[2].fixed,true);
-        assert.match(docs[2].content,/不应用/);
-        assert.deepEqual(readCalls,['fixture','fixture']);
-        const other = api.renderChangesSummaryCard({kind:'turn-review-summary', changes:{files,reviewTurn:turn}}, session) as unknown as TestNode;
-        other.all.find(n=>n.textContent==='审阅本轮差异')?.click();
-        await wait();
-        modern.all.find(n=>n.textContent==='反向预览')?.click();
-        await wait();
-        assert.equal(docs.length,5,'打开另一张卡片不会使第一张卡片失效');
+        assert.equal(docs[1].patch,true);
+        assert.match(docs[1].content,/--- \/dev\/null\n\+\+\+ b\/a.txt\n@@ -0,0 \+1,1 @@\n\+project content/);
+        assert.equal(modern.all.length,nodes);
+        assert.deepEqual(readCalls,['fixture']);
         status='expired';
-        modern.all.find(n=>n.textContent==='反向预览')?.click();
+        review.click();
         await wait();
-        assert.equal(docs.length,5);
+        assert.equal(docs.length,2);
         assert.deepEqual(repoCalls,['a.txt']);
-        assert(modern.all.some(n=>n.textContent.includes('不可用')));
+        assert.deepEqual(notices,['本轮差异已过期']);
+        assert.equal(modern.all.length,nodes);
     } finally {
         globalThis.document = prior;
     }

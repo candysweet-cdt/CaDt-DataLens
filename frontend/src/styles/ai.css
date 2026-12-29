@@ -7058,39 +7058,6 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     cursor: pointer;
 }
 .ai-changes-card-more:hover { color: var(--accent); }
-/* 本轮差异审阅（turn-review）：状态行 + 固定工具栏 + 每文件一行（行内打开该文件差异） */
-.ai-turn-review-list { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
-.ai-turn-review-status { padding: 7px 12px; color: var(--muted); font-size: var(--fs-11); line-height: 1.5; }
-.ai-turn-review-bar { display: flex; align-items: center; gap: var(--sp-2); padding: 0 10px 6px; }
-.ai-turn-review-files { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
-.ai-turn-review-row { display: flex; align-items: center; gap: 6px; padding-right: 10px; }
-.ai-turn-review-row:hover { background: var(--accent-weak); }
-.ai-turn-review-open {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 12px;
-    border: none;
-    background: none;
-    color: var(--text);
-    font: inherit;
-    font-size: var(--fs-12);
-    text-align: left;
-    cursor: pointer;
-}
-.ai-turn-review-open:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.ai-turn-review-tag {
-    flex: none;
-    padding: 0 5px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-xs);
-    color: var(--muted);
-    font-size: var(--fs-11);
-    white-space: nowrap;
-}
-.ai-turn-review-reverse { flex: none; }
 .ai-hint {
     flex: 1;
     min-width: 0;
