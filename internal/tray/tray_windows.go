@@ -40,7 +40,7 @@ const (
 
 	// Shell_NotifyIcon
 	nimAdd     = 0x00000000
-	nimDelete  = 0x00000001
+	nimDelete  = 0x00000002
 	nifMessage = 0x00000001
 	nifIcon    = 0x00000002
 	nifTip     = 0x00000004
@@ -127,7 +127,7 @@ func (t *Tray) Show() {
 // Visible reports confirmed shell registration, not merely a request to show.
 func (t *Tray) Visible() bool { return t != nil && t.visible.Load() }
 
-// Hide 撤掉图标（窗口回到前台时不该继续占着通知区）。
+// Hide 撤掉图标，保留托盘线程供下次 Show 复用。
 func (t *Tray) Hide() {
 	t.wanted.Store(false)
 	if hwnd := t.hwnd.Load(); hwnd != 0 {
@@ -144,6 +144,7 @@ func (t *Tray) Close() {
 }
 
 func (t *Tray) start() {
+	registerTaskbarCreated()
 	ready := make(chan uintptr, 1)
 	go func() {
 		runtime.LockOSThread()
@@ -166,7 +167,6 @@ func (t *Tray) start() {
 		}
 	}()
 	t.hwnd.Store(<-ready)
-	registerTaskbarCreated()
 }
 
 // registerTaskbarCreated 取 "TaskbarCreated" 的注册消息号（进程内一次即可）。

@@ -122,6 +122,7 @@ func (a *App) createRegisteredWindow(st *windowState) *application.WebviewWindow
 			setMainWindow(win)
 		}
 		a.startAppServices()
+		a.showTray()
 	}
 
 	// 关窗钩子必须挂在 Common.WindowClosing：两条关窗路径在这里汇合——

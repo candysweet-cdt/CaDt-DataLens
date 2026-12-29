@@ -12,12 +12,53 @@ import (
 	"time"
 
 	"datalens/internal/appconfig"
+	"datalens/internal/convertcli"
 	"datalens/internal/terminal"
 	"datalens/internal/watch"
 	"datalens/internal/windowreg"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+func TestMainTrayLifetime(t *testing.T) {
+	if !traySupported() {
+		t.Skip("本平台没有系统托盘")
+	}
+	t.Setenv("APPDATA", t.TempDir())
+	a := &App{ctx: context.Background(), winReg: windowreg.New[*application.WebviewWindow]()}
+	a.convert = &convertcli.Options{}
+	a.showTray()
+	if a.tray != nil {
+		t.Fatal("无头转换不应创建托盘")
+	}
+	a.convert = nil
+	a.showTray()
+	t.Cleanup(a.stopTray)
+	icon := a.tray
+	if icon == nil {
+		t.Fatal("普通主窗口启动时应创建托盘")
+	}
+	for _, action := range []string{appconfig.CloseActionTray, appconfig.CloseActionAsk, appconfig.CloseActionExit} {
+		if err := a.SetCloseAction(action); err != nil {
+			t.Fatal(err)
+		}
+		a.quitRequested.Store(true)
+		a.restoreFromTray()
+		if a.quitRequested.Load() || a.tray != icon {
+			t.Fatalf("关闭设置 %q 下恢复主窗口应复位退出标记并保留托盘", action)
+		}
+		a.showTray()
+		if a.tray != icon {
+			t.Fatal("多个主窗口应共用一个托盘图标")
+		}
+	}
+	a.teardownDone.Store(true)
+	a.stopTray()
+	a.showTray()
+	if a.tray != nil {
+		t.Fatal("退出后不应重新创建托盘")
+	}
+}
 
 func TestHiddenSettingsLifecycle(t *testing.T) {
 	a := &App{winReg: windowreg.New[*application.WebviewWindow]()}

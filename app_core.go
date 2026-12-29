@@ -308,6 +308,7 @@ type App struct {
 	installHandoffActive bool
 	installLaunched      bool
 	installQuitDelay     time.Duration
+	trayMu               sync.Mutex
 	tray                 *tray.Tray
 	trayHintShown        bool
 }
@@ -797,7 +798,7 @@ func (a *App) secondInstance(args []string, workingDir string) {
 		return
 	}
 	if plan.Kind == "lightEdit" {
-		a.clearTrayState()
+		a.quitRequested.Store(false)
 		target := plan.Targets[0]
 		if err := a.externalLightEditor(target); err != nil {
 			writeAppLog("warn", "轻量打开失败：%v", err)
@@ -824,7 +825,7 @@ func (a *App) secondInstance(args []string, workingDir string) {
 		return
 	case "capture":
 		// --screenshot 转发到运行实例：与菜单 / 托盘同一条链路。截图不依附任何窗口——
-		// 不清托盘态、不把窗口拉到前台（下面的分支都会）。
+		// 保持当前窗口的显隐与退出状态。
 		if err := a.ScreenCaptureStart(); err != nil {
 			writeAppLog("info", "转发截图没能开始：%v", err)
 		}
@@ -836,9 +837,8 @@ func (a *App) secondInstance(args []string, workingDir string) {
 		a.ensureDebugWindow()
 		return
 	}
-	// 下面这些分支都会把某个窗口拉到前台：顺手清托盘态（v2 每分支都走
-	// secondInstanceShow，审查 P2-2）。
-	a.clearTrayState()
+	// 下面这些分支都会把某个窗口拉到前台，复位退出标记。
+	a.quitRequested.Store(false)
 	switch plan.Kind {
 	case "settings":
 		if st := a.winReg.Primary(); st != nil && len(plan.Targets) > 0 {

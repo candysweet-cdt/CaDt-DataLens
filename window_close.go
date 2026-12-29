@@ -1,7 +1,7 @@
 package main
 
 // window_close.go：窗口关闭、托盘和应用退出流程。
-// 托盘模式下主窗口共用一个图标，附属窗口走各自的关闭流程。
+// 主窗口共用一个常驻托盘图标，附属窗口走各自的关闭流程。
 // 应用级服务在最后一个主窗口或最后一个窗口退出时收尾。
 
 import (
@@ -59,14 +59,7 @@ func (a *App) SetCloseAction(action string) error {
 		a.closeAction = normalized
 	}
 	a.settingsMu.Unlock()
-	if err != nil {
-		return err
-	}
-	// 改回「直接退出」时若托盘图标还挂着（理论上窗口可见时不会），顺手撤掉
-	if normalized != appconfig.CloseActionTray && a.tray != nil {
-		a.tray.Hide()
-	}
-	return nil
+	return err
 }
 
 // MinimizeToTray 前端三选一确认框「最小化到托盘」按钮的落点：把调用方窗口藏起来，
@@ -1339,8 +1332,17 @@ func (a *App) hideToTray(w *application.WebviewWindow) {
 	}
 }
 
-// showTray 懒创建托盘对象并挂图标。
+// showTray 在首个主窗口创建时挂图标，多窗口共用。隐藏窗口时可重试失败的挂载。
+// 转换与无头 agent 也会创建主窗口，但没有桌面入口。
 func (a *App) showTray() {
+	if a.convert != nil || agentcli.Active(a.agentService) || !traySupported() {
+		return
+	}
+	a.trayMu.Lock()
+	defer a.trayMu.Unlock()
+	if a.teardownDone.Load() {
+		return
+	}
 	if a.tray == nil {
 		options := tray.Options{
 			Logf:    writeAppLog,
@@ -1359,11 +1361,21 @@ func (a *App) showTray() {
 		}
 		a.tray = tray.New(options)
 	}
-	a.tray.Show()
+	if !a.tray.Visible() {
+		a.tray.Show()
+	}
+}
+
+func (a *App) trayVisible() bool {
+	a.trayMu.Lock()
+	defer a.trayMu.Unlock()
+	return a.tray != nil && a.tray.Visible()
 }
 
 // stopTray 撤图标并结束托盘线程（真正退出时调用）。
 func (a *App) stopTray() {
+	a.trayMu.Lock()
+	defer a.trayMu.Unlock()
 	if a.tray == nil {
 		return
 	}
@@ -1384,16 +1396,12 @@ func (a *App) applyTrayGeometry(w *application.WebviewWindow) {
 	}
 }
 
-// restoreFromTray 从托盘回到前台（托盘图标同时撤掉：窗口在时别继续占通知区）。
-// 托盘模式下可能藏了多个主窗口：全部找回（Show 对已可见窗口是幂等 no-op）。
+// restoreFromTray 找回全部主窗口，保留通知区图标。
 func (a *App) restoreFromTray() {
-	if a.ctx == nil {
+	if a.ctx == nil || a.teardownDone.Load() {
 		return
 	}
 	a.quitRequested.Store(false)
-	if a.tray != nil {
-		a.tray.Hide()
-	}
 	for _, st := range a.winReg.List() {
 		if st.Startup().Mode != windowModeMain {
 			continue
@@ -1411,36 +1419,20 @@ func (a *App) restoreFromTray() {
 // quitFromTray 托盘右键「退出」：先把窗口露出来（未保存 / 任务进行中的确认框得看得见），
 // 再走与菜单「退出」同一条退出请求流程（v3 不能直接 Application.Quit，会绕过关窗确认）。
 func (a *App) quitFromTray() {
-	if a.ctx == nil {
+	if a.ctx == nil || a.teardownDone.Load() {
 		return
-	}
-	if a.tray != nil {
-		a.tray.Hide()
 	}
 	a.applyTrayGeometry(currentWindow())
 	showMainWindow()
 	a.QuitApp()
 }
 
-// clearTrayState 第二实例/恢复路径的托盘态清理（v2 secondInstanceShow 每个分支都做）：
-// 复位退出标记并撤掉通知区图标——窗口已经被拉出来了，图标残留会让人误以为还在托盘。
-func (a *App) clearTrayState() {
-	a.quitRequested.Store(false)
-	if a.tray != nil {
-		a.tray.Hide()
-	}
-}
-
-// secondInstanceShow 是「又点了一次桌面图标 / 系统通知被点击」时把窗口找回来的路径：
-// 顺手把托盘态清掉，否则图标会留在通知区而窗口已经在前台。
+// secondInstanceShow 在再次启动或点击系统通知时找回窗口。
 func (a *App) secondInstanceShow() {
 	if a.ctx == nil {
 		return
 	}
 	a.quitRequested.Store(false)
-	if a.tray != nil {
-		a.tray.Hide()
-	}
 	a.applyTrayGeometry(currentWindow())
 	showMainWindow()
 }

@@ -338,12 +338,10 @@ func main() {
 			})
 		}
 		if primary.StartHidden {
-			app.showTray()
 			// Explorer can be unavailable at sign-in. Never leave a hidden,
 			// unreachable process if the notification icon could not be added.
-			icon := app.tray
 			time.AfterFunc(8*time.Second, func() {
-				if app.teardownDone.Load() || icon.Visible() {
+				if app.teardownDone.Load() || app.trayVisible() {
 					return
 				}
 				st := app.winReg.Get(primary.Name)
@@ -351,7 +349,6 @@ func main() {
 					return
 				}
 				writeAppLog("warn", "登录启动时托盘不可用，显示主窗口")
-				icon.Hide()
 				app.applyTrayGeometry(w)
 				w.Show()
 			})

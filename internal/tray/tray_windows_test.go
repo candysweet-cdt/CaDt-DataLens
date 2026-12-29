@@ -3,8 +3,7 @@
 package tray
 
 // 托盘消息窗口的生命周期冒烟：能建起来、能干净退出。
-// 图标本身是否真的出现在通知区取决于 Explorer 在不在，测不了（也不该在这里测），
-// 这里守的是「窗口类注册 / CreateWindowEx / 消息循环 / 销毁」这条链没写坏。
+// 有 Explorer 时还会检查同一图标的撤下与重挂。
 
 import (
 	"testing"
@@ -17,8 +16,14 @@ func TestTrayWindowLifecycle(t *testing.T) {
 	if !Supported() {
 		t.Fatal("Windows 上必须支持托盘")
 	}
-	tr := New(Options{Tooltip: "测试托盘"})
+	shown := make(chan struct{}, 1)
+	tr := New(Options{Tooltip: "测试托盘", OnShow: func() { shown <- struct{}{} }})
 	tr.Show()
+	defer func() {
+		if tr.wanted.Load() {
+			tr.Close()
+		}
+	}()
 	hwnd := tr.hwnd.Load()
 	if hwnd == 0 {
 		t.Fatal("托盘消息窗口没建起来（窗口类注册或 CreateWindowEx 失败）")
@@ -32,9 +37,21 @@ func TestTrayWindowLifecycle(t *testing.T) {
 		t.Logf("图标没能挂到通知区（多半是没有 Explorer 的会话），只验证窗口生命周期")
 	} else {
 		t.Logf("图标已挂到通知区")
+		// 同一窗口、同一 ID 立即重挂，能发现把 NIM_DELETE 误写成 NIM_MODIFY 的情况。
+		tr.Hide()
+		tr.Show()
+		// 菜单消息与 Hide / Show 在同一队列中，收到回调就能检查重挂结果。
+		procPostMessageW.Call(hwnd, wmCommand, menuShowID, 0)
+		select {
+		case <-shown:
+			if !tr.Visible() {
+				t.Fatal("撤下图标后无法使用原 ID 重新挂载")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("托盘消息队列没有响应")
+		}
 	}
 
-	tr.Hide()
 	tr.Close()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
