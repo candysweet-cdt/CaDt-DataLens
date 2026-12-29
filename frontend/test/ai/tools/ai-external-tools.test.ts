@@ -289,3 +289,26 @@ test('能力槽超时：归一夹取、0 省略、默认值回落', () => {
     );
     assert.equal('capabilities' in same, false);
 });
+
+test('内置 bing 的 systemProxy（走系统代理）：归一保留、缺省不写、非 true 不保留', () => {
+    const cfg = normalizeExternalToolsConfig({
+        config: {
+            version: 3,
+            capabilities: {search: {backends: [
+                {name: 'bing', builtin: 'bing', systemProxy: true},
+                {name: 'plain', builtin: 'bing'},
+                {name: 'weird', builtin: 'bing', systemProxy: 'yes'},
+            ]}},
+        },
+    });
+    const [bing, plain, weird] = cfg.capabilities.search.backends;
+    assert.equal(bing.systemProxy, true);
+    assert.equal('systemProxy' in plain, false, '缺省不保留字段');
+    assert.equal('systemProxy' in weird, false, '只认布尔 true');
+
+    // 线格式：只有 true 才写出 systemProxy；关时不产生 capabilities 补丁（旧配置不会被判成改过）。
+    const on = {capabilities: {search: {autoFallback: false, backends: [{name: 'bing', builtin: 'bing', systemProxy: true}]}}};
+    const off = {capabilities: {search: {autoFallback: false, backends: [{name: 'bing', builtin: 'bing'}]}}};
+    assert.deepEqual(buildExternalToolsPatch(off, on).capabilities.search.backends[0].systemProxy, true);
+    assert.equal('capabilities' in buildExternalToolsPatch(off, off), false);
+});

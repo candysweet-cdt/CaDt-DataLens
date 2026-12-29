@@ -196,7 +196,9 @@ function normalizeBackend(raw: any, capKey: string, sources: Record<string, any>
     if (builtin && (sourceId || tool)) return null;
     if (builtin) {
         if (!(EXTERNAL_BUILTIN_IMPLS[capKey] || []).includes(builtin)) return null;
-        return {name, builtin, ...(rename ? {rename} : {}), ...(extra ? {extra} : {})};
+        // systemProxy 只对内置搜索有意义（「服务高级 · bing」的「走系统代理」开关，缺省关）。
+        return {name, builtin, ...(rename ? {rename} : {}), ...(extra ? {extra} : {}),
+            ...(builtin === 'bing' && item.systemProxy === true ? {systemProxy: true} : {})};
     }
     if (!sourceId || !tool) return null;
     if (!/^[A-Za-z0-9_.:@/-]{1,128}$/.test(tool)) return null;
@@ -377,6 +379,7 @@ function toWireBackend(backend: any) {
     const out: any = {name: String(backend && backend.name || '')};
     if (backend && backend.builtin) {
         out.builtin = backend.builtin;
+        if (backend.builtin === 'bing' && backend.systemProxy === true) out.systemProxy = true;
     } else if (backend) {
         out.source = backend.source || '';
         out.tool = backend.tool || '';

@@ -134,7 +134,7 @@ func TestNormalizeSlotBackends(t *testing.T) {
 		Capabilities: map[string]CapabilitySlot{
 			"search": {AutoFallback: true, Backends: []Backend{
 				{Name: "ctx7", Source: "src", Tool: "search_web", Rename: map[string]string{"query": "q"}, Extra: map[string]any{"engine": "google"}},
-				{Name: "bing", Builtin: BuiltinBing},
+				{Name: "bing", Builtin: BuiltinBing, SystemProxy: true},
 				{Name: "bing", Builtin: BuiltinBing}, // 重名
 			}},
 			"ocr": {Backends: []Backend{
@@ -154,6 +154,9 @@ func TestNormalizeSlotBackends(t *testing.T) {
 	}
 	if search.Backends[0].Rename["query"] != "q" || search.Backends[0].Extra["engine"] != "google" {
 		t.Fatalf("rename / extra 应保留：%+v", search.Backends[0])
+	}
+	if !search.Backends[1].SystemProxy {
+		t.Fatalf("内置 bing 的 systemProxy 应保留：%+v", search.Backends[1])
 	}
 	if len(out.Capabilities["ocr"].Backends) != 0 {
 		t.Fatalf("非法后端应全部丢弃：%+v", out.Capabilities["ocr"])

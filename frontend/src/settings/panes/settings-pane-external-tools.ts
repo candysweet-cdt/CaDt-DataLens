@@ -658,7 +658,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         return row;
     }
 
-    // 服务高级模态：后端名 / 入参重命名 / 附加字段。
+    // 服务高级模态：后端名 / 入参重命名 / 附加字段 /（内置 Bing 搜索）走系统代理。
     // 原先在行下方内联展开（高级按钮切 hidden），改成模态后卡片高度恒定。
     function openBackendAdvancedModal(capKey: string, backend: any) {
         const body = document.createElement('div');
@@ -671,6 +671,15 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             advField('入参重命名（规范入参名 → 远端字段名，JSON）', renameInput.element),
             advField('附加字段（固定附加，JSON）', extraInput.element),
         );
+        // 内置 Bing 的出口偏好：关（默认）= 直连优先，开 = 系统代理优先。
+        // 经代理出口时 Bing 按代理节点地区给结果（日本节点全给日语结果），直连则跟查询语言走。
+        let proxySwitch: any = null;
+        if (backend.builtin === 'bing') {
+            const proxyRow = cfgRow('走系统代理', '关：直连优先，结果语言跟查询语言走；开：系统代理优先，语言随代理节点地区');
+            proxySwitch = createSwitch({checked: backend.systemProxy === true});
+            proxyRow.append(proxySwitch.element);
+            body.appendChild(proxyRow);
+        }
 
         let modal: any = null;
         const cancel = button('取消', 'dlg-btn', () => modal && modal.close());
@@ -681,9 +690,10 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             let extra: any = {};
             try { rename = JSON.parse(String(renameInput.control.value || '{}') || '{}'); } catch (e) { flash('rename 不是合法 JSON', true); return; }
             try { extra = JSON.parse(String(extraInput.control.value || '{}') || '{}'); } catch (e) { flash('extra 不是合法 JSON', true); return; }
+            const systemProxy = !!(proxySwitch && proxySwitch.control.checked) || undefined;
             void updateSlot(capKey, (slot: any) => {
                 slot.backends = slot.backends.map((item: any) => item.name === backend.name
-                    ? {...item, name, rename: Object.keys(rename || {}).length ? rename : undefined, extra: Object.keys(extra || {}).length ? extra : undefined}
+                    ? {...item, name, systemProxy, rename: Object.keys(rename || {}).length ? rename : undefined, extra: Object.keys(extra || {}).length ? extra : undefined}
                     : item);
                 return slot;
             });

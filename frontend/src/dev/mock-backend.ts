@@ -4075,8 +4075,8 @@ const mockBackend: any = {
     async WebMTTranslate(text: string, targetLang: string, sourceLang: string, engine: string) {
         return {text: '（mock 翻译）' + String(text || ''), engine: engine || 'webmt-google', targetLang, sourceLang};
     },
-    async WebSearch(query: any, maxResults: any, timeoutMs: any) {
-        window.__mockWebSearch = {query, maxResults, timeoutMs};
+    async WebSearch(query: any, maxResults: any, timeoutMs: any, useSystemProxy?: any) {
+        window.__mockWebSearch = {query, maxResults, timeoutMs, useSystemProxy: useSystemProxy === true};
         return {
             query,
             engine: 'bing',

@@ -633,24 +633,21 @@ func TestWebSearchRunFallsBackOnPollutedResults(t *testing.T) {
 	})
 }
 
-// TestWebSearchRoutesPreferRememberedRoute：记住直连成功后改直连优先，否则默认系统代理优先；
-// 未配置代理时两条路线等价，只走一条。
-func TestWebSearchRoutesPreferRememberedRoute(t *testing.T) {
-	webSearchRememberRoute(webRouteDirect)
-	defer webSearchRememberRoute(webRouteSystem)
-	routes := webSearchRoutes()
+// TestWebSearchRoutes：默认直连优先（避免经代理出口拿到代理地区语言的结果），
+// 后端打开「走系统代理」才代理优先；未配置代理时只走直连一条。
+func TestWebSearchRoutes(t *testing.T) {
+	routes := webSearchRoutes(false)
 	if aitransport.SystemProxy() == nil {
-		if len(routes) != 1 || routes[0] != webRouteSystem {
-			t.Fatalf("未配置代理时应只走一条路线：%v", routes)
+		if len(routes) != 1 || routes[0] != webRouteDirect {
+			t.Fatalf("未配置代理时应只走一条直连路线：%v", routes)
 		}
 		return
 	}
 	if len(routes) != 2 || routes[0] != webRouteDirect || routes[1] != webRouteSystem {
-		t.Fatalf("记住直连成功后应直连优先：%v", routes)
+		t.Fatalf("默认应直连优先：%v", routes)
 	}
-	webSearchRememberRoute(webRouteSystem)
-	routes = webSearchRoutes()
+	routes = webSearchRoutes(true)
 	if len(routes) != 2 || routes[0] != webRouteSystem || routes[1] != webRouteDirect {
-		t.Fatalf("默认应系统代理优先：%v", routes)
+		t.Fatalf("打开「走系统代理」应代理优先：%v", routes)
 	}
 }

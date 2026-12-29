@@ -164,6 +164,9 @@ type Backend struct {
 	Builtin string            `json:"builtin,omitempty"`
 	Rename  map[string]string `json:"rename,omitempty"`
 	Extra   map[string]any    `json:"extra,omitempty"`
+	// SystemProxy 仅内置搜索（bing）使用：true = 系统代理优先（直连兜底）；
+	// 缺省 / false = 直连优先（代理兜底）——代理出口会让结果语言跟着代理节点地区走。
+	SystemProxy bool `json:"systemProxy,omitempty"`
 }
 
 // CapabilitySlot 一个能力槽：有序后端列表 + 自动回退开关。
@@ -419,7 +422,8 @@ func normalizeBackend(key string, raw Backend, sources map[string]Source) (Backe
 		if !builtinAppliesTo(key, builtin) {
 			return Backend{}, fmt.Sprintf("内置实现 %q 不适用于「%s」", builtin, capabilityLabel(key))
 		}
-		return Backend{Name: name, Builtin: builtin, Rename: normalizeRename(raw.Rename), Extra: normalizeExtra(raw.Extra)}, ""
+		return Backend{Name: name, Builtin: builtin, Rename: normalizeRename(raw.Rename), Extra: normalizeExtra(raw.Extra),
+			SystemProxy: builtin == BuiltinBing && raw.SystemProxy}, ""
 	}
 	if source == "" || tool == "" {
 		return Backend{}, "缺少 source 或 tool"

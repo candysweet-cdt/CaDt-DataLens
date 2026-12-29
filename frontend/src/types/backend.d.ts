@@ -900,8 +900,8 @@ export interface Backend {
     WebFetchImage(rawURL: string, timeoutMs: number): Promise<Record<string, unknown>>;
     /** @go WebMTTranslate(text string, targetLang string, sourceLang string, engine string) → (webmt.Result, error) // 待补: Result */
     WebMTTranslate(text: string, targetLang: string, sourceLang: string, engine: string): Promise<unknown>;
-    /** @go WebSearch(query string, maxResults int, timeoutMs int) → (map[string]interface{}, error) */
-    WebSearch(query: string, maxResults: number, timeoutMs: number): Promise<Record<string, unknown>>;
+    /** @go WebSearch(query string, maxResults int, timeoutMs int, useSystemProxy bool) → (map[string]interface{}, error) */
+    WebSearch(query: string, maxResults: number, timeoutMs: number, useSystemProxy: boolean): Promise<Record<string, unknown>>;
     WindowActivate(): Promise<void>;
     WindowFocusByName(name: string): Promise<boolean>;
     WindowList(): Promise<Record<string, string>[]>;

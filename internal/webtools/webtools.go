@@ -18,7 +18,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -118,7 +117,18 @@ func Search(query string, maxResults int) (map[string]interface{}, error) {
 }
 
 // SearchCtx 同 Search，超时由 ctx 决定（无 deadline 时回落 webRequestTimeout）。
+// 出口默认直连优先（见 SearchCtxPreferProxy）。
 func SearchCtx(ctx context.Context, query string, maxResults int) (map[string]interface{}, error) {
+	return SearchCtxPreferProxy(ctx, query, maxResults, false)
+}
+
+// SearchCtxPreferProxy 同 SearchCtx，preferSystemProxy 指定出口偏好：
+//   - false（默认）：直连优先，系统代理只作直连失败 / 被缓存污染时的兜底；
+//   - true：系统代理优先，直连兜底（「服务高级 · bing」的「走系统代理」开关打开时）。
+//
+// Bing RSS 经代理出口时结果语言跟着代理节点地区走（日本节点全给日语结果），
+// 直连 302 到 cn.bing.com 后语言跟查询语言走，所以默认不走代理。
+func SearchCtxPreferProxy(ctx context.Context, query string, maxResults int, preferSystemProxy bool) (map[string]interface{}, error) {
 	started := time.Now()
 	q := strings.TrimSpace(query)
 	if q == "" {
@@ -135,12 +145,9 @@ func SearchCtx(ctx context.Context, query string, maxResults int) (map[string]in
 		n = webSearchMaxResults
 	}
 	endpoint := "https://www.bing.com/search?format=rss&count=" + strconv.Itoa(n) + "&q=" + url.QueryEscape(q)
-	result, used, err := webSearchRun(ctx, q, endpoint, webSearchTerms(q), webSearchRoutes(), func(route webRoute) (*webResponse, []map[string]string, error) {
+	result, _, err := webSearchRun(ctx, q, endpoint, webSearchTerms(q), webSearchRoutes(preferSystemProxy), func(route webRoute) (*webResponse, []map[string]string, error) {
 		return webSearchAttempt(ctx, route, endpoint, n)
 	}, started)
-	if err == nil {
-		webSearchRememberRoute(used)
-	}
 	return result, err
 }
 
@@ -150,31 +157,24 @@ type webRoute int
 const (
 	// webRouteSystem 走系统代理（若配置了；未配置即直连）。
 	webRouteSystem webRoute = iota
-	// webRouteDirect 绕过系统代理直连。Bing RSS 经代理出口时会被无关查询的缓存污染
-	// （channel 标题回显本查询，item 却是别的内容），直连 cn.bing.com 正常。
+	// webRouteDirect 绕过系统代理直连。Bing RSS 经代理出口时：结果语言跟着代理节点地区走
+	// （日本节点全给日语结果，setmkt / setlang / mkt / cc / qft 都压不住，还会撞上无关
+	// 查询的缓存污染），直连会 302 到 cn.bing.com，结果语言跟着查询语言走，正常。
 	webRouteDirect
 )
 
-// webSearchPreferredDirect 记住上一次成功搜索走的路线（true = 直连优先）：
-// 路线好坏取决于当前代理出口，探测到一次就沿用，避免每次搜索都先吃一次污染结果。
-var webSearchPreferredDirect atomic.Bool
-
-// webSearchRememberRoute 按成功路线调整下次的优先顺序。
-func webSearchRememberRoute(used webRoute) {
-	webSearchPreferredDirect.Store(used == webRouteDirect)
-}
-
-// webSearchRoutes 返回搜索依次尝试的出口路线：配置了系统代理时两条互为兜底，
-// 默认先系统代理（与既有行为一致），记住直连成功后改为直连优先；
-// 未配置代理时两条等价，只走一条。
-func webSearchRoutes() []webRoute {
+// webSearchRoutes 返回搜索依次尝试的出口路线：一条路线失败或被缓存污染时自动换另一条。
+// preferSystemProxy=true 时系统代理优先、直连兜底；false（默认）直连优先、代理兜底
+// （见 webRouteDirect 的注释）。未配置系统代理时只走直连一条。
+// 不做跨调用记忆：出口偏好由「服务高级 · bing」的「走系统代理」开关决定，行为可预期。
+func webSearchRoutes(preferSystemProxy bool) []webRoute {
 	if aitransport.SystemProxy() == nil {
-		return []webRoute{webRouteSystem}
+		return []webRoute{webRouteDirect}
 	}
-	if webSearchPreferredDirect.Load() {
-		return []webRoute{webRouteDirect, webRouteSystem}
+	if preferSystemProxy {
+		return []webRoute{webRouteSystem, webRouteDirect}
 	}
-	return []webRoute{webRouteSystem, webRouteDirect}
+	return []webRoute{webRouteDirect, webRouteSystem}
 }
 
 // webSearchRun 按路线依次执行搜索，返回第一条与查询词相关的结果及其路线；

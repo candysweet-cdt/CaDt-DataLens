@@ -208,3 +208,13 @@ test('能力槽超时：内置与 MCP 后端都拿到该能力的超时预算', 
     await mcp.handlers.web_search({query: 'q'}, {});
     assert.equal(mcp.calls.backends[0].input.timeoutMs, 30000);
 });
+
+test('web_search：后端「走系统代理」作为第 4 参数传给 WebSearch（缺省 false）', async () => {
+    const seen: any[] = [];
+    const backend = {WebSearch: async (...args: any[]) => { seen.push(args); return {results: []}; }};
+    await make({backend}).handlers.web_search({query: 'q'}, {});
+    assert.equal(seen[0][3], false, '缺省不走系统代理（直连优先）');
+    await make({backend, chain: {backends: [{name: 'bing', builtin: 'bing', systemProxy: true}], autoFallback: false}})
+        .handlers.web_search({query: 'q'}, {});
+    assert.equal(seen[1][3], true, '打开「走系统代理」时透传 true');
+});
