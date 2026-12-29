@@ -42,7 +42,13 @@ powershell -NoProfile -File tools/check.ps1      # 双击入口：tools/check.cm
 | 4 | `[4/5] 前端测试` | `npm run -s test:runtime`（完整前端测试的运行部分；第 2 步已执行分层断言） | `frontend/` | **无内建超时**（见 §7） | 退出码 0 |
 | 5 | `[5/5] 交叉编译` | `powershell -NoProfile -File tools/check-crossbuild.ps1`（子进程跑，避免脚本内 `exit` 影响门禁作用域） | 仓库根 | 交叉编译脚本自身逐目标无超时（实测 6s） | 退出码 0（linux/amd64、darwin/arm64、darwin/amd64 三目标全过） |
 
-**前端单独运行**：在 `frontend/` 执行 `npm test`，仍包含 `test:arch` 和 `test:runtime`，覆盖和两道类型门不减。两项在仓库五步门禁中各运行一次；前端两步没有任何缓存凭证、跳过旗标或跨次运行的缓存。`npm run arch:check` 仍可单独检查。只有本地反馈可以用 `npm run test:changed -- --plan` 看选项，去掉 `--plan` 才运行；默认相对 HEAD，`--base <ref>` 改为该引用与 HEAD 的共同祖先。范围不明确、测试入口新增/删除/改名、共享/敏感改动或在 CI 中都跑完整前端套件。已知域的快速结果不等于完整通过。`npm run test:ui:low-memory` 只运行真实 DOM 交互分组，并发上限为 2；每条仍用自己的 Chromium 进程和临时配置，完整测试默认不变。
+**前端单独运行**（在 `frontend/` 执行）
+
+- `npm test` 保留分层检查、两道类型检查和全部登记组。本地只允许复用 `scripts/test-result-cache.mjs` 名单内、能静态核对完整传递依赖且全部通过的同步纯单测。命中时按文件打印 `(cached)` 和用例数，Node 分组统计只包含本轮实跑。测试、依赖、运行脚本、包配置、锁文件、Node 版本或平台变化会使对应结果失效。动态加载、外部状态、未登记候选和上次未完整通过的输入均实跑。
+- `npm run test:full` 强制实跑所有登记组。正式门禁直接执行 `test:arch` 和不带参数的 `test:runtime`，不读测试结果缓存。CI、覆盖率采集、设置 `NODE_OPTIONS` 或 `CADT_TEST_NO_CACHE=1` 时也禁用结果复用。独立 smoke 仍按原入口运行。
+- TypeScript 分项目保存增量编译信息，运行组按最近一次成功运行的文件耗时优先启动慢文件。缓存都在 `frontend/node_modules/.cache/cadt-tests/`，删除后自动冷启动。耗时记录只影响执行顺序。
+- 本地快测用 `npm run test:changed -- --plan` 预览，去掉 `--plan` 才执行。默认相对 HEAD，`--base <ref>` 改为该引用与 HEAD 的共同祖先。支持部分阅读、编辑器、AI 聊天源码和若干领域的独立测试文件。范围不明确、测试入口新增/删除/改名、共享/敏感改动或在 CI 中都跑完整前端套件。局部结果不能代替完整门禁。
+- `npm run arch:check` 仍可单独检查。`npm run test:ui:low-memory` 只运行真实 DOM 交互分组，并发上限为 2，每条仍用自己的 Chromium 进程和临时配置。
 
 **为什么第 5 步必须在**：`crossplatform_guard_test.go` 只扫固定 Windows API 符号表，结构性看不见「平台无关文件引用了只在 `*_windows.go` 定义的**仓库自有标识符**」——2026-12 的 `app_core.go` 引用 `appIconID`/`parentForCall`/`findWailsWindow` 就是三目标全红却带着四步全绿合入的（Windows 上 `go build` 永远无感）。详见 `AGENTS.md`「Go 侧」平台成对那条。
 

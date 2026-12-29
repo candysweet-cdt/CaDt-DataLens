@@ -11,6 +11,7 @@
 {
     "extends": "./tsconfig.check.json",
     "compilerOptions": {
+        "tsBuildInfoFile": "./node_modules/.cache/cadt-tests/test.tsbuildinfo",
         // 测试要 import node:test / node:fs / node:path；基类 `types: []` 会把这些
         // 全部判成 TS2307，必须显式放开。@types/node 是 devDependency，不进 dist / exe。
         "types": ["node"],

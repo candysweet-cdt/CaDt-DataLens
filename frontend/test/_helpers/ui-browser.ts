@@ -47,10 +47,11 @@ export function inBrowser(t: TestContext, modules: string[],
         writeFileSync(doc, '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" ' +
             'content="default-src \'none\'; script-src \'self\'; style-src \'unsafe-inline\'"><style>' + css +
             '</style><body>' + fixtureHtml + '<script src="test.js"></script>');
+        // 独立配置的冷启动和进程退出也计入墙钟时间；不放宽页面虚拟时间或吞掉超时。
         const output = execFileSync(browser, ['--headless', '--disable-background-networking', '--no-first-run',
             '--no-default-browser-check', '--disable-extensions', '--user-data-dir=' + join(dir, 'profile'),
             '--virtual-time-budget=1500', '--dump-dom', pathToFileURL(doc).href],
-            {timeout: 30000, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 * 1024 * 1024});
+            {timeout: 60_000, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 * 1024 * 1024});
         assert.ok(output.includes('<pre>UI_OK</pre>'), output.match(/<pre>([\s\S]*?)<\/pre>/)?.[1] || output.slice(-1200));
     } finally {
         assert.equal(dirname(resolve(dir)), parent);

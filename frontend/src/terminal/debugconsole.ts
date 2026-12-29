@@ -66,6 +66,8 @@ export function createDebugConsole(opts: any = {}) {
     let bodyEl: any = null;
     let flushScheduled = false;
     let dirty = false;
+    let dropped = 0;
+    let visible = true;
     let stick = true;
     let relayQueue: any[] = [];
     let relayTimer = 0;
@@ -97,6 +99,16 @@ export function createDebugConsole(opts: any = {}) {
     if (detached || !mount) document.body.appendChild(panel);
     else mount.appendChild(panel);
     bodyEl = panel.querySelector('.dbg-body');
+    // 停靠区隐藏时仍采集、转发日志，只延后 DOM 更新。恢复时复用仍在缓冲中的行。
+    let observer: ResizeObserver | undefined;
+    if (!detached && mount && typeof ResizeObserver === 'function') {
+        visible = false;
+        observer = new ResizeObserver(([entry]) => {
+            visible = entry.contentRect.width > 0 && entry.contentRect.height > 0;
+            if (visible && dirty) scheduleFlush();
+        });
+        observer.observe(panel);
+    }
     // 用户停留在底部时跟随新日志；上滚查看历史时保持位置
     bodyEl.addEventListener('scroll', () => {
         stick = bodyEl.scrollTop + bodyEl.clientHeight >= bodyEl.scrollHeight - 24;
@@ -116,6 +128,8 @@ export function createDebugConsole(opts: any = {}) {
     }
 
     function clearAll() {
+        dropped = 0;
+        dirty = false;
         entries.length = 0;
         counts.debug = counts.info = counts.warn = counts.error = 0;
         bodyEl.textContent = '';
@@ -194,6 +208,8 @@ export function createDebugConsole(opts: any = {}) {
     }
 
     function renderAll() {
+        dropped = 0;
+        dirty = false;
         bodyEl.textContent = '';
         const frag = document.createDocumentFragment();
         for (const e of entries) makeRow(e, frag);
@@ -204,9 +220,14 @@ export function createDebugConsole(opts: any = {}) {
     }
 
     function flush() {
-        if (!opened || !dirty) return;
+        if (!opened || !visible || !dirty) return;
         dirty = false;
-        // 只增量追加：缓冲区截断时整表重绘
+        // 满 600 条后长度不再变化，先移除已淘汰的旧行，再补齐新行。
+        while (dropped > 0 && bodyEl.firstElementChild) {
+            bodyEl.removeChild(bodyEl.firstElementChild);
+            dropped--;
+        }
+        dropped = 0;
         const frag = document.createDocumentFragment();
         const rendered = bodyEl.childElementCount;
         if (entries.length < rendered) {
@@ -224,7 +245,7 @@ export function createDebugConsole(opts: any = {}) {
 
     function scheduleFlush() {
         dirty = true;
-        if (flushScheduled) return;
+        if (!visible || !opened || flushScheduled) return;
         flushScheduled = true;
         const run = () => {
             if (!flushScheduled) return;
@@ -255,11 +276,15 @@ export function createDebugConsole(opts: any = {}) {
     function addEntry(level?: any, text?: any, time?: any) {
         const lv = LEVEL_ALIAS[level] || 'info';
         let t = String(text == null ? '' : text);
-        if (t.length > MAX_TEXT) t = t.slice(0, MAX_TEXT) + '…';
+        // V8 的 slice 可持有整份源字符串。按 UTF-16 码元复制，保留原截断位置。
+        if (t.length > MAX_TEXT) t = t.slice(0, MAX_TEXT).split('').join('') + '…';
         const entry = {level: lv, text: t, time: time || fmtTime(new Date())};
         entries.push(entry);
         counts[lv] = (counts[lv] || 0) + 1;
-        if (entries.length > MAX_ENTRIES) entries.splice(0, entries.length - MAX_ENTRIES);
+        if (entries.length > MAX_ENTRIES) {
+            entries.shift();
+            dropped = Math.min(MAX_ENTRIES, dropped + 1);
+        }
         scheduleFlush();
         if (relay) {
             relayQueue.push({t: entry.time, lv: entry.level, msg: entry.text});
@@ -375,6 +400,7 @@ export function createDebugConsole(opts: any = {}) {
     // dispose 停掉中继轮询：之前只有 setInterval、没有任何清理入口，
     // 同一文档里重建控制台或在停靠模式复用时会叠加多个轮询。
     function dispose() {
+        observer?.disconnect();
         if (remoteTimer) {
             clearInterval(remoteTimer);
             remoteTimer = null;

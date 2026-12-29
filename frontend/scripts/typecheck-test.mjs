@@ -32,6 +32,12 @@ const result = spawnSync(
 
 const out = String(result.stdout || '') + String(result.stderr || '');
 const lines = out.split(/\r?\n/);
+// 增量缓存写入、配置或编译器异常不能被 src 诊断过滤逻辑吞掉。
+if (result.error || result.signal || result.status == null ||
+    lines.some(line => /error TS\d+:/.test(line) && !/^(?:test|src)\/\S+?\(\d+,\d+\): error TS\d+:/.test(line))) {
+    console.error(result.error || result.signal || out);
+    process.exit(1);
+}
 const testDiags = [];
 const srcDiags = [];
 let current = null;
@@ -58,6 +64,10 @@ if (testDiags.length) {
     process.exit(1);
 }
 
+if (result.status !== 0 && !srcDiags.length) {
+    console.error(out || '测试类型检查异常退出');
+    process.exit(1);
+}
 if (srcDiags.length) {
     // 不是失败，只是提示：测试门的松弛口径让这些 src 诊断出现，src 门才是权威。
     console.error(`ℹ test/ 零诊断。src/ 在测试门下另有 ${srcDiags.length} 条（测试门 types/strictNullChecks 口径所致，` +

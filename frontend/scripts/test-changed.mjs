@@ -1,19 +1,21 @@
 // Explicit local feedback only. Never substitute this for the full gate.
 import {execFileSync} from 'node:child_process';
-import {readFileSync, readdirSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {resolve, posix} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
-import {frontend, runtimeGroups, commandFor, runNode, runRuntime, archProject, typeSrc, typeTests} from './test-runtime.mjs';
+import {frontend, runtimeGroups, groupFiles, runNode, runRuntime, archProject, typeSrc, typeTests} from './test-runtime.mjs';
 
 const SOURCE_SCOPES = new Map([
     ['src/reading/reading-model.ts', 'reading'],
     ['src/editor/nav-history.ts', 'editor'],
     ['src/editor/engine/long-line.ts', 'editor'],
     ['src/editor/engine/editor-smooth-scroll.ts', 'editor'],
+    ...['ai-always-collapse', 'ai-auto-collapse', 'ai-ask-quote', 'ai-layout-motion',
+        'ai-truncation', 'ai-user-fold'].map(name => ['src/ai/chat/' + name + '.ts', 'ai/chat']),
 ]);
-const TEST_SCOPES = new Set(['reading', 'editor']);
-const RISKY = /(?:security|policy|guard|approval|credential|bind|storage|auth|session|external|clipboard|browser|process|executable|worker|load|drop|file|save|network)/i;
+const TEST_SCOPES = new Set(['reading', 'editor', 'ai/chat', 'ai/panel', 'devtools', 'maven', 'settings', 'explorer']);
+const RISKY = /(?:security|policy|guard|approval|credential|bind|storage|auth|session|external|clipboard|browser|process|executable|worker|load|drop|file|save|network|privacy|secret|permission|token|sandbox|password|proxy)/i;
 const DYNAMIC_NAMES = new Set(['require', 'eval', 'Function', 'Worker', 'SharedWorker', 'fetch']);
 const DYNAMIC = /\b(?:import|require|eval|Function|Worker|SharedWorker|fetch)\s*\(|\bimport\.meta\b/;
 const MAX_CHANGED = 12;
@@ -78,15 +80,16 @@ export function planChanges(changes, {ci = false, registered, current, previous}
             }
             continue;
         }
-        const sector = local.split('/')[1];
+        const sector = local.split('/').slice(1, -1).join('/');
         if (local.startsWith('test/') && TEST_SCOPES.has(sector) &&
             local.endsWith('.test.ts') && registered.includes(local) && !RISKY.test(local)) {
-            const live = current(local);
-            const ast = ts.createSourceFile(local, live, ts.ScriptTarget.ESNext, true);
-            if (DYNAMIC.test(live) || ast.parseDiagnostics.length || hasDynamicSyntax(ast) || ast.statements.some(s =>
-                ts.isExportDeclaration(s) || ts.isExportAssignment(s) ||
-                ts.getModifiers(s)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword))) {
-                return full('测试不是独立静态入口：' + path);
+            for (const text of [current(local), previous(path)]) {
+                const ast = ts.createSourceFile(local, text, ts.ScriptTarget.ESNext, true);
+                if (DYNAMIC.test(text) || ast.parseDiagnostics.length || hasDynamicSyntax(ast) || ast.statements.some(s =>
+                    ts.isExportDeclaration(s) || ts.isExportAssignment(s) ||
+                    ts.getModifiers(s)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword))) {
+                    return full('测试不是独立静态入口：' + path);
+                }
             }
             files.add(local);
             continue;
@@ -98,18 +101,7 @@ export function planChanges(changes, {ci = false, registered, current, previous}
 }
 
 function allRegistered() {
-    function walk(dir) {
-        return readdirSync(resolve(frontend, dir), {withFileTypes: true}).flatMap(ent => {
-            const path = dir + '/' + ent.name;
-            return ent.isDirectory() ? walk(path) : ent.isFile() && path.endsWith('.test.ts') ? [path] : [];
-        });
-    }
-    return [...new Set(runtimeGroups.flatMap(name => {
-        const [entry, ...args] = commandFor(name);
-        if (entry === 'scripts/test-dir.mjs') return args.flatMap(walk);
-        if (entry !== '--test' || args.some(arg => !arg.endsWith('.test.ts'))) throw Error('unknown registration');
-        return args;
-    }))].sort();
+    return [...new Set(runtimeGroups.flatMap(groupFiles))].sort();
 }
 
 function git(...args) {

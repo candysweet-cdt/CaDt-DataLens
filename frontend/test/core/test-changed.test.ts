@@ -11,7 +11,7 @@ const files = {[entry]: 'test("a", check);', [editor]: 'test("b", check);',
     [src]: "export function f(): number { return 7; }", [consumer]: "readSource('reading-model.ts');"};
 const registered = [entry, editor, consumer];
 const plan = (changes, extra = {}) => planChanges(changes, {
-    registered, current: p => files[p] || '', previous: () => baseline, ...extra,
+    registered, current: p => files[p] || '', previous: p => p.startsWith('frontend/test/') ? 'test("a", check);' : baseline, ...extra,
 });
 const modified = p => ({status:'M',path:'frontend/'+p});
 
@@ -28,6 +28,17 @@ test('仅修改已登记的独立领域用例：精确到文件；重复项只�
 });
 test('安全叶子实现调整纳入领域用例和跨域显式消费者', () => {
     assert.deepEqual(plan([modified(src)]), {kind:'partial',source:[src],files:[consumer,entry]});
+});
+test('聊天叶子覆盖整个子域和跨域引用，敏感测试与删除导出回退全量', () => {
+    const leaf = 'src/ai/chat/ai-truncation.ts';
+    const chat = 'test/ai/chat/ai-ask-quote.test.ts';
+    const sensitive = 'test/ai/chat/ai-privacy.test.ts';
+    const options = {registered: [chat, sensitive, consumer, editor],
+        current: p => p === leaf ? files[src] : p === consumer ? "read('ai-truncation.ts')" : 'test("b", check);'};
+    assert.deepEqual(plan([modified(leaf)], options), {kind:'partial',source:[leaf],files:[chat,sensitive,consumer]});
+    assert.deepEqual(plan([modified(chat)], options), {kind:'partial',source:[],files:[chat]});
+    assert.equal(plan([modified(sensitive)], options).kind,'full');
+    assert.equal(plan([modified(chat)], {...options, previous: () => 'export const helper = 1;'}).kind,'full');
 });
 test('快测不能替代 CI；空、过多、未知、共享、不可信路径、保密相关均全量', () => {
     assert.equal(plan([modified(entry)],{ci:true}).kind,'full');

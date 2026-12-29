@@ -13,10 +13,13 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync, statSync, mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {dirname, join, relative, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {runtimeGroups} from '../../scripts/test-runtime.mjs';
+import {runtimeGroups, groupFiles, mayReuseTestResults} from '../../scripts/test-runtime.mjs';
+import {createLocalTestCache} from '../../scripts/test-result-cache.mjs';
+import {orderedTestFiles, scheduledTestBatches} from '../../scripts/test-scheduled.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)); // frontend/test/core
 const testRoot = join(here, '..'); // frontend/test
@@ -74,6 +77,70 @@ function buildCoverage() {
 
 const coverage = buildCoverage();
 
+test('本地纯单测按传递输入失效，动态和外部依赖、未批准入口、CI 和覆盖率采集均实跑', () => {
+    const root = mkdtempSync(join(tmpdir(), 'cadt-test-cache-'));
+    const put = (name: string, body: string) => {
+        mkdirSync(dirname(join(root, name)), {recursive:true});
+        writeFileSync(join(root, name), body);
+    };
+    try {
+        for (const path of ['package.json','package-lock.json','scripts/test-runtime.mjs',
+            'scripts/test-scheduled.mjs','scripts/test-result-cache.mjs']) put(path, '{}');
+        const entry = 'test/core/escape.test.ts';
+        const key = () => createLocalTestCache(root)(entry);
+        put(entry, "import test from 'node:test'; import '../../src/a.ts';");
+        put('src/a.ts', "export * from './b.ts';");
+        put('src/b.ts', 'export const b = 1;');
+        const initial = key();
+        assert.ok(initial);
+        assert.equal(key(), initial);
+        put('src/b.ts', 'export const b = 2;');
+        assert.notEqual(key(), initial);
+        put('test/core/unknown.test.ts', 'export const b = 2;');
+        assert.equal(createLocalTestCache(root)('test/core/unknown.test.ts'), null);
+        for (const body of ["import 'node:fs';", "import 'third-party';", "import /* x */ ('./c.ts');",
+            'Math.random()', 'Date.now()', 'process.env.CI', 'globalThis.x', "import './a.ts';"]) {
+            put('src/b.ts', body);
+            assert.equal(key(), null, body);
+        }
+        assert.equal(mayReuseTestResults({}), true);
+        for (const flag of ['CI','GITHUB_ACTIONS','NODE_OPTIONS','NODE_V8_COVERAGE','CADT_TEST_NO_CACHE'])
+            assert.equal(mayReuseTestResults({[flag]:'1'}), false);
+    } finally {
+        rmSync(root, {recursive:true, force:true});
+    }
+});
+
+test('冷启动和历史耗时调度均逐组保留全部登记文件，拒绝空组和重复', () => {
+    for (const group of runtimeGroups) {
+        const expected = [...coverage].filter(([, owners]) => owners.includes(group)).map(([f]) => f).sort();
+        const actual = groupFiles(group);
+        for (const history of [undefined, {[actual[0]]: -1, bogus: 99999, [actual.at(-1)]: 30000}]) {
+            const sorted = orderedTestFiles(actual, history);
+            if (history) assert.equal(sorted[0], actual.at(-1));
+            assert.deepEqual(sorted.sort(), expected);
+        }
+    }
+    assert.throws(() => orderedTestFiles([], {}));
+    assert.throws(() => orderedTestFiles(['a','a'], {}));
+});
+
+test('真 DOM 文件单独限流，静态和动态导入均命中，组内顺序和覆盖集不变', () => {
+    const regular = ['test/core/escape.test.ts', 'test/core/humanize.test.ts'];
+    const browser = ['test/ai/ai-schedule-page.test.ts', 'test/settings/settings-search-deps.test.ts',
+        'test/ai/settings/ai-model-list-pop-dom.test.ts'];
+    const mixed = [browser[0], regular[0], browser[1], regular[1], browser[2]];
+    assert.deepEqual(scheduledTestBatches(mixed), [
+        {files: regular, concurrency: true}, {files: browser, concurrency: 3},
+    ]);
+    for (const group of runtimeGroups) {
+        const entries = groupFiles(group);
+        const batches = scheduledTestBatches(entries);
+        assert.ok(batches.every(batch => batch.files.length > 0));
+        assert.deepEqual(batches.flatMap(batch => batch.files).sort(), entries.sort());
+    }
+});
+
 test('每个测试文件都被某条 npm script 覆盖（文件登记或目录参数）', () => {
     const missing = files.filter((file) => !coverage.has(file));
     assert.deepEqual(missing, [],
@@ -104,5 +171,6 @@ test('完整 runner 执行所有拥有测试的分组；只有真实架构门前
     const ownerScripts = new Set([...coverage.values()].flat());
     assert.deepEqual([...ownerScripts].sort(), ['test:arch', 'test:smoke', ...runtimeGroups].sort());
     assert.equal(new Set(runtimeGroups).size, runtimeGroups.length);
-    assert.equal(pkg.scripts.test, 'npm run -s test:arch && npm run -s test:runtime');
+    assert.equal(pkg.scripts['test:full'], 'npm run -s test:arch && npm run -s test:runtime');
+    assert.equal(pkg.scripts.test, pkg.scripts['test:full'] + ' -- --local-cache');
 });

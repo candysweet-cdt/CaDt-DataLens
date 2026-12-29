@@ -1,1 +1,1 @@
-{"extends":"../../tsconfig.check.json","include":["./*.ts","../../src/**/*.d.ts"],"compilerOptions":{"noEmit":true,"allowImportingTsExtensions":true}}
+{"extends":"../../tsconfig.check.json","include":["./*.ts","../../src/**/*.d.ts"],"compilerOptions":{"noEmit":true,"allowImportingTsExtensions":true,"tsBuildInfoFile":"../../node_modules/.cache/cadt-tests/interior.tsbuildinfo"}}
