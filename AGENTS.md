@@ -1,9 +1,9 @@
 # AGENTS.md
 
 ## 项目概述
-CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑器（JSON/JSONL、YAML、XML/SVG、CSV/TSV、TOML、INI/Properties、Markdown、代码文本、图片、二进制）。
+CaDt-DataLens 是以 Agent Harness 为核心、本地优先的 Windows 桌面工作空间。Harness 组织上下文、编排模型与工具调用、衔接权限检查和结果审阅。多格式查看与编辑既供用户核对智能体的工作，也可在未配置模型时独立使用。职责边界见 [产品定位与架构设计](docs/agent-harness.md)。
 
-技术栈：Go 后端 + Wails v3（一进程原生多窗口 + Windows WebView2）+ 原生 JS 前端（Vite 构建，Ace / jsoneditor / markdown-it / highlight.js）。
+技术栈：Go 后端 + Wails v3（一进程原生多窗口 + Windows WebView2）+ 原生 TypeScript 前端（Vite 构建，Ace / jsoneditor / markdown-it / highlight.js）。
 
 设计目标：**单 exe、零依赖、系统提供引擎**——不自带 Chromium、不打包 Node、不做项目索引。许可证 Apache-2.0。
 

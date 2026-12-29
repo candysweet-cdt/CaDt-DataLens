@@ -1,7 +1,7 @@
 <div align="center">
   <h1>CaDt-DataLens</h1>
-  <p><b>A lightweight multi-format data viewer and editor · a full-featured AI agent host</b></p>
-  <p>Single file · Zero dependencies · Fully local</p>
+  <p><b>A Windows desktop workspace built around an agent harness</b></p>
+  <p>Local-first · Portable single EXE · Multi-format viewer and editor</p>
   <p><a href="https://gitee.com/candysweet-cdt/CaDt-DataLens"><img src="https://img.shields.io/badge/repo-Gitee-C71D23" alt="Gitee"></a> <a href="https://github.com/candysweet-cdt/CaDt-DataLens"><img src="https://img.shields.io/badge/mirror-GitHub-181717?logo=github" alt="GitHub"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a> <a href="https://gitee.com/candysweet-cdt/CaDt-DataLens/releases"><img src="https://img.shields.io/badge/download-Gitee_Releases-C71D23" alt="Download"></a> <a href="#system-requirements"><img src="https://img.shields.io/badge/platform-Windows-0078D6?logo=windows" alt="Platform"></a> <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go" alt="Go"></a> <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-22.18%2B-339933?logo=nodedotjs" alt="Node.js"></a></p>
   <p><a href="README.md">简体中文</a> | English · <a href="CHANGELOG.md">Changelog</a></p>
   <p><a href="#overview">Overview</a> · <a href="#repository">Repository</a> · <a href="#features">Features</a> · <a href="#quick-start">Quick start</a> · <a href="#usage">Usage</a> · <a href="#documentation">Documentation</a> · <a href="#building-from-source">Building from source</a> · <a href="#project-structure">Project structure</a> · <a href="#known-limitations">Known limitations</a> · <a href="#contributing">Contributing</a> · <a href="#license">License</a> · <a href="#third-party-components">Third-party components</a></p>
@@ -11,7 +11,13 @@
 
 ## Overview
 
-Developers routinely bounce between a data viewer, an IDE, a database client and an AI agent host. Tools pile up, footprints grow, configuration sprawls — and uploading data to a cloud service raises privacy questions. CaDt-DataLens answers all of that with a single local executable: **view data, edit data, run data, and let an AI agent pick up from there** from one lightweight entry point. Ready out of the box, fully local, privacy under your control.
+CaDt-DataLens lets you give an agent a task, inspect the source data, follow tool calls, review changes and keep editing in the same window.
+
+For example, if a JSON configuration fails to import, ask the agent to compare it with a working sample. Check the original values in the tree view, agree on which fields to change, then ask for a patch and review the diff.
+
+The **agent harness** gathers workspace context for the model, coordinates tool calls under your permission settings and brings results back into the conversation. See [Product and architecture](docs/agent-harness.md) (Chinese).
+
+You can view and edit files without configuring a model. When you use a remote model, its provider receives the prompts, file excerpts and tool results included in the request.
 
 - **Tech stack**: Go + Wails v3 + native TypeScript (built with Vite). The UI and the built-in browser reuse the system WebView2 — no bundled Chromium, no bundled Node, no project indexing.
 - **Size**: installer ~17 MB, portable build ~38 MB (measured on the current build artifacts in this repository; builds with devtools are larger).
@@ -108,6 +114,8 @@ Download the latest release from [Gitee Releases](https://gitee.com/candysweet-c
 - No administrator rights, and no separate Node / Chromium / database / interpreter install (the run-code feature uses interpreters already on the machine).
 
 ### First launch
+
+**Try a read-only comparison.** Once you have configured a model, press `Alt+9` and drag two non-sensitive JSON samples into the AI input area. Ask “Compare these files by field path. List missing fields and type mismatches. Leave both files unchanged.” Verify one result against the source before continuing.
 
 1. Double-click the exe for the welcome page, then drag a file in or press `Ctrl+O`; you can also pass a file path on the command line (see [CLI reference](docs/reference/cli.md)).
 2. `Ctrl+Shift+P` opens the command palette, `Alt+9` toggles the AI panel, `F5` runs the current file.
