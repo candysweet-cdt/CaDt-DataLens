@@ -346,7 +346,7 @@ async function checkLiveHtmlEdge() {
         await until(() => frameOf() && parseFloat(frameOf().style.height) >= 44, 'card did not remount after a sync move');
         await wait(1700);
         noFallback('sync move tripped the navigation guard');
-        // 5. 额度：一条消息最多 8 张（单条上限），两条消息合计 13 张时只挂 12 张，第 13 张是占位说明而不是空框。
+        // 5. 额度：活 HTML 卡同时挂载上限 12 张（VISUAL_BUDGET.liveHtmlCards），两条消息合计 13 张时只挂 12 张，第 13 张是占位说明而不是空框。
         // 测试期间压掉卡片外边距，保证 13 张在更矮的原生窗口里也都落在可见范围内（视口 + IntersectionObserver 的 200px 余量）。
         const compact = document.createElement('style');
         compact.textContent = '.ai-widget{margin:0 !important}';

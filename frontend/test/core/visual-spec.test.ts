@@ -61,7 +61,7 @@ test('内置明暗主题都提供九色 --viz-series-1…9', () => {
 
 test('VISUAL_BUDGET 数值与历史限额一致', () => {
     assert.equal(VISUAL_BUDGET.maxWidgetChars, 200 * 1024);
-    assert.equal(VISUAL_BUDGET.maxPerMessage, 8);
+    assert.equal(VISUAL_BUDGET.maxPerMessage, 32);
     assert.equal(VISUAL_BUDGET.maxPerMessageRecommended, 3);
     assert.equal(VISUAL_BUDGET.maxCssChars, 24 * 1024);
     assert.equal(VISUAL_BUDGET.svgMaxHeight, 'min(1080px,200vh)');
@@ -117,7 +117,7 @@ test('VISUAL_RULES.inlineVisual 保留规范正文锚点', () => {
     assert.ok(text.startsWith('# 内联可视化（inline-visual）'));
     assert.ok(text.includes('no-widget'));
     assert.ok(text.includes('var(--text,#1f2328)'));
-    assert.ok(text.includes('单条上限 8 张，单块上限 200 KB'));
+    assert.ok(text.includes('单条上限 ' + VISUAL_BUDGET.maxPerMessage + ' 张，单块上限 ' + (VISUAL_BUDGET.maxWidgetChars / 1024) + ' KB'));
     assert.ok(text.includes('prefers-color-scheme'));
 });
 

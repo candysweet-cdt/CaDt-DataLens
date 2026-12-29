@@ -16,7 +16,8 @@ export const VISUAL_BUDGET = {
     baseFontSize: 13,
     maxColumns: 2,
     maxPerMessageRecommended: 3,
-    maxPerMessage: 8,
+    // 2026-12-29 作者要求从 8 抬到 32：一条回答里角色卡 / 分镜卡较多的场景，第 9 张起会被降级成源码。
+    maxPerMessage: 32,
     maxWidgetChars: 200 * 1024,
     maxCssChars: 24 * 1024,
     liveSeries: 8, livePoints: 2000, liveLabel: 128,
@@ -407,7 +408,7 @@ const VISUAL_BODY = [
     '## 3. 围栏怎么写',
     '',
     '- 语言标记只认 svg / html（htm 也行）/ mermaid / echarts / graph / wordcloud / model / gallery；写成其它语言就是普通代码块。',
-    '- 一个围栏 = 一张卡片；一条回答最多 3 张，只留最关键的（单条上限 8 张，单块上限 200 KB）。',
+    '- 一个围栏 = 一张卡片；一条回答最多 ' + VISUAL_BUDGET.maxPerMessageRecommended + ' 张，只留最关键的（单条上限 ' + VISUAL_BUDGET.maxPerMessage + ' 张，单块上限 ' + Math.round(VISUAL_BUDGET.maxWidgetChars / 1024) + ' KB）。',
     '- HTML 和 SVG 会边写边预览，HTML 脚本在回答结束后运行。尽量先写可见结构，再写脚本；每张图用一个完整围栏。',
     '- 想让它保持代码形态：围栏信息里加 no-widget，如 ```html no-widget。',
     '- html 想要不可交互的静态卡：围栏信息写 ```html static。',

@@ -2888,6 +2888,9 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
     overflow-y: auto;
 }
 .ai-plan-preview > :last-child { margin-bottom: 0; }
+/* 预览里的 mermaid 静态图：限宽等比缩放（同 .md-preview 口径），窄卡片里横向撑不破 */
+.ai-plan-preview .md-mermaid { margin: 8px 0; text-align: center; }
+.ai-plan-preview .md-mermaid svg { max-width: 100%; height: auto; }
 /* 计划正文已落盘：卡里只放文件入口（正文去标签页看，不在对话里铺长文） */
 .ai-plan-preview.is-file {
     max-height: none;

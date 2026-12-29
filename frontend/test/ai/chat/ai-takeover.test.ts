@@ -178,3 +178,76 @@ test('异步提问接管卡（真实 DOM）：「×」只收起、次按钮是�
         check(labels().join(',') === '跳过,提交回答', '阻塞卡是「跳过」');
     });
 });
+
+// ---------- 计划审批卡预览：可视化围栏不挂卡、不卡「正在生成可视化…」 ----------
+
+test('计划审批卡预览：关掉可视化卡片，mermaid 交 renderMermaidBlocks 画静态图', t => {
+    inBrowser(t, ['./src/ai/chat/ai-takeover.ts'], async ({createAITakeover}, check) => {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const session = {id: 's-preview', planMode: true, activePlan: null};
+        const renderOpts = [];
+        const mermaidRoots = [];
+        let hasMermaid = false;
+        const ctx = {
+            el: {takeover: host, composer: null, input: null},
+            ui: {
+                renderMarkdown: (_text, opts) => {
+                    renderOpts.push(opts);
+                    return hasMermaid ? '<div class="md-mermaid" data-src=""></div>' : '<p>plan</p>';
+                },
+                renderMermaidBlocks: (root) => { mermaidRoots.push(root); return Promise.resolve(); },
+                renderMessageQueue: () => {},
+            },
+            AI_CHEVRON_SVG: '<svg></svg>',
+            flash: () => {},
+            getApprovalTakeoverKey: () => '',
+            setApprovalTakeoverKey: () => {},
+            getApprovalTakeoverCollapsed: () => false,
+            setApprovalTakeoverCollapsed: () => {},
+            getDismissedPlanApproval: () => '',
+            setDismissedPlanApproval: () => {},
+            getStickBottom: () => false,
+            currentScopeOf: () => 'edit',
+            currentSession: () => session,
+            compactOf: () => null,
+            streamOf: () => null,
+            pendingApprovals: {set: () => {}, get: () => null},
+            systemTakeoverHost: {remainingSec: () => 0, get: () => null, settle: () => true},
+            currentPendingApprovalEntry: () => null,
+            currentPendingAskEntry: () => null,
+            currentPendingEnvEntry: () => null,
+            currentSystemTakeoverEntry: () => null,
+            projectRulesPath: () => '',
+            hasProjectScope: () => true,
+            scrollToBottom: () => {},
+            positionOverlays: () => {},
+            setScope: () => {},
+            draftOf: () => [],
+            decideApproval: () => {},
+            toolMeta: () => ({verb: '执行', icon: 'shield'}),
+            openPlan: () => {},
+            acceptPlan: () => {},
+        };
+        const takeover = createAITakeover(ctx);
+        const render = (markdown) => {
+            const plan = {status: 'pending', ts: 100, markdown, declaredCommands: []};
+            session.activePlan = plan;
+            takeover.renderPlanTakeover(session, plan);
+        };
+
+        // 无围栏：正常渲染，不调 mermaid
+        render('## 目标\n\n正文');
+        check(renderOpts.length === 1 && renderOpts[0] && renderOpts[0].widgets === false,
+            '预览必须关掉可视化卡片（否则占位永远卡在「正在生成可视化…」）');
+        check(mermaidRoots.length === 0, '没有 mermaid 不调 renderMermaidBlocks');
+
+        // 有 mermaid：静态 SVG 走 renderMermaidBlocks，目标是预览容器本身
+        hasMermaid = true;
+        render('## 目标\n\n```mermaid\ngraph LR\nA-->B\n```');
+        check(renderOpts.length === 2 && renderOpts[1] && renderOpts[1].widgets === false, '有围栏时同样关掉卡片');
+        check(mermaidRoots.length === 1 && mermaidRoots[0].classList.contains('ai-plan-preview'),
+            'mermaid 占位交 renderMermaidBlocks 画成静态图');
+        check(!!host.querySelector('.ai-plan-preview .md-mermaid'), '占位留在预览区里');
+    });
+});

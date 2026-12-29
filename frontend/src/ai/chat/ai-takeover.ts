@@ -1165,7 +1165,14 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         // 计划格式不伤），走共享渲染链（markdown-it → DOMPurify → hljs），原始 HTML 不执行。
         // 「查看完整计划」放预览区**外面**（固定可见，不跟着内容滚走），点击打开虚拟只读预览（不写盘）。
         const slice = planPreviewSlice(text, PLAN_PREVIEW_CHARS);
-        preview.innerHTML = ctx.ui.renderMarkdown(slice.text + (slice.truncated ? '\n\n…' : ''));
+        // 关掉可视化卡片：审批卡预览没有挂载点（enhanceWidgets 只对消息正文与计划文档标签调用），
+        // 围栏留下的占位会一直卡在「正在生成可视化…」。mermaid 改走普通占位再交 renderMermaidBlocks
+        // 画静态 SVG，其余可视化围栏按普通高亮代码块显示。
+        preview.innerHTML = ctx.ui.renderMarkdown(slice.text + (slice.truncated ? '\n\n…' : ''), {widgets: false});
+        if (preview.querySelector('.md-mermaid') && typeof ctx.ui.renderMermaidBlocks === 'function') {
+            // 忽略原因：渲染失败静默（writing-ui 内部已按块兜底，把该块标成 md-mermaid-error）
+            Promise.resolve(ctx.ui.renderMermaidBlocks(preview)).catch(() => {});
+        }
         const openFull = document.createElement('button');
         openFull.type = 'button';
         openFull.className = 'dlg-btn ai-plan-file-open';
