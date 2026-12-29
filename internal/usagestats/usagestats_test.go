@@ -329,41 +329,60 @@ func TestLoadRequestsFilter(t *testing.T) {
 	}
 }
 
-func TestBuildSnapshotTodayAndAllModels(t *testing.T) {
+func TestBuildSnapshot24hRollingAndAllModels(t *testing.T) {
 	loc := time.Local
 	now := time.Date(2026, 12, 26, 4, 30, 0, 0, loc)
 	at := func(day, hour int) int64 {
 		return time.Date(2026, 12, day, hour, 0, 0, 0, loc).UnixMilli()
 	}
 	events := []Event{
-		{ID: "y1", SessionID: "s1", Ts: at(25, 23), Model: "old-only-model", TotalTokens: 500},
-		{ID: "t1", SessionID: "s2", Ts: at(26, 0), Model: "astra-model", PromptTokens: 0, CompletionTokens: 0, TotalTokens: 0},
+		{ID: "old", SessionID: "s1", Ts: at(25, 3), Model: "old-only-model", TotalTokens: 500}, // 窗口外（24h 窗口从昨日 5 点起）
+		{ID: "y1", SessionID: "s1", Ts: at(25, 20), Model: "ds-model", TotalTokens: 700},       // 跨午夜：昨天 20 点在窗口内
+		{ID: "t1", SessionID: "s2", Ts: at(26, 0), Model: "astra-model", TotalTokens: 0},       // 0 点 0 token 行仍计入小时桶
 		{ID: "t2", SessionID: "s2", Ts: at(26, 4), Model: "ds-model", PromptTokens: 800, CompletionTokens: 200, TotalTokens: 1000},
 	}
-	snap := buildSnapshot(events, "today", now)
-	if snap.Range != "today" || len(snap.DailyModelUsage) != 1 || snap.DailyModelUsage[0].Date != "2026-12-26" {
-		t.Fatalf("today 快照窗口：%+v", snap)
+	snap := buildSnapshot(events, "24h", now)
+	// 24h 窗口 = 含当前整点小时在内的 24 个整点小时：12-25 05:00 ~ 12-26 04:00（跨午夜滚动）。
+	if snap.Range != "24h" || len(snap.HourlyUsage) != 24 {
+		t.Fatalf("24h 快照窗口：%s / %d 桶", snap.Range, len(snap.HourlyUsage))
 	}
-	if len(snap.TodayHourly) != 24 {
-		t.Fatalf("今日逐小时应固定 24 桶：%d", len(snap.TodayHourly))
+	if first, last := snap.HourlyUsage[0], snap.HourlyUsage[23]; first.Date != "2026-12-25" || first.Hour != 5 || last.Date != "2026-12-26" || last.Hour != 4 {
+		t.Fatalf("24h 小时桶首尾：first=%+v last=%+v", first, last)
 	}
-	// 0 点那条 0 token 行计入桶（与 daily 一致），4 点那条 1000 tokens
-	if snap.TodayHourly[0].Hour != 0 || len(snap.TodayHourly[0].Models) != 1 || snap.TodayHourly[0].Models[0].Model != "astra-model" {
-		t.Fatalf("0 点小时桶不符：%+v", snap.TodayHourly[0])
+	// 昨日 20:00 的 700 tokens 落在桶 15（5 + 15 = 20）；桶带日期，跨午夜不与今天 0 点混桶。
+	if h := snap.HourlyUsage[15]; h.Date != "2026-12-25" || h.Hour != 20 || len(h.Models) != 1 || h.Models[0].Model != "ds-model" || h.Models[0].Tokens != 700 {
+		t.Fatalf("跨午夜小时桶不符：%+v", h)
 	}
-	if snap.TodayHourly[4].Hour != 4 || len(snap.TodayHourly[4].Models) != 1 || snap.TodayHourly[4].Models[0].Tokens != 1000 {
-		t.Fatalf("4 点小时桶不符：%+v", snap.TodayHourly[4])
+	if h := snap.HourlyUsage[19]; h.Date != "2026-12-26" || h.Hour != 0 || len(h.Models) != 1 || h.Models[0].Model != "astra-model" || h.Models[0].Tokens != 0 {
+		t.Fatalf("0 点小时桶不符：%+v", h)
 	}
-	for h := 5; h < 24; h++ {
-		if snap.TodayHourly[h].Hour != h || len(snap.TodayHourly[h].Models) != 0 {
-			t.Fatalf("未来小时应补空桶：%+v", snap.TodayHourly[h])
+	if h := snap.HourlyUsage[23]; len(h.Models) != 1 || h.Models[0].Model != "ds-model" || h.Models[0].Tokens != 1000 {
+		t.Fatalf("当前小时桶不符：%+v", h)
+	}
+	for i := 0; i < 24; i++ {
+		if i == 15 || i == 19 || i == 23 {
+			continue
+		}
+		if len(snap.HourlyUsage[i].Models) != 0 {
+			t.Fatalf("无数据小时应补空桶：%+v", snap.HourlyUsage[i])
 		}
 	}
-	if len(snap.Models) != 2 || snap.Summary.TodayTokens != 1000 || snap.Summary.TodayRequests != 2 || snap.Summary.TotalTokens != 1500 {
-		t.Fatalf("today 汇总或 0-token 模型保留不符：%+v / %+v", snap.Models, snap.Summary)
+	// 窗口聚合只含窗口内的模型（昨日 3 点的 old-only-model 在窗口外）；逐日行覆盖窗口跨到的两天、只计窗口内的量。
+	if len(snap.Models) != 2 || snap.Models[0].Model != "ds-model" || snap.Models[0].Tokens != 1700 {
+		t.Fatalf("24h 窗口模型聚合不符：%+v", snap.Models)
+	}
+	if len(snap.DailyModelUsage) != 2 || snap.DailyModelUsage[0].Date != "2026-12-25" || snap.DailyModelUsage[1].Date != "2026-12-26" {
+		t.Fatalf("24h 逐日窗口：%+v", snap.DailyModelUsage)
+	}
+	if row := snap.DailyModelUsage[0]; len(row.Models) != 1 || row.Models[0].Tokens != 700 {
+		t.Fatalf("昨日逐日行只应含窗口内的 700：%+v", row)
+	}
+	// 汇总卡恒为全历史（含窗口外 500）；Today* 仍是今天 0 点至今。
+	if snap.Summary.TodayTokens != 1000 || snap.Summary.TodayRequests != 2 || snap.Summary.TotalTokens != 2200 || snap.Summary.TotalRequests != 4 {
+		t.Fatalf("24h 汇总口径不符：%+v", snap.Summary)
 	}
 	if len(snap.AllModels) != 3 {
-		t.Fatalf("AllModels 应含全历史模型（含昨日独有）：%+v", snap.AllModels)
+		t.Fatalf("AllModels 应含全历史模型（含窗口外独有）：%+v", snap.AllModels)
 	}
 }
 
@@ -776,7 +795,7 @@ func TestLoadSnapshotDailyMatchesEventAggregation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, rk := range []string{"today", "7d", "30d"} {
+		for _, rk := range []string{"24h", "7d", "30d"} {
 			got, err := LoadSnapshot(rk)
 			if err != nil {
 				t.Fatalf("%s LoadSnapshot(%s): %v", stage, rk, err)
@@ -891,10 +910,26 @@ func TestSuggestionDailyCounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for k, want := range map[string]int64{"today": 1, "7d": 2} {
+	// 24h 是滚动窗口、预测事件只有日粒度：按窗口覆盖到的自然日计（23 点后只剩今天，其余时候跨昨天+今天）。
+	want24h := int64(1)
+	hour0 := time.Date(now.Year(), now.Month(), now.Day(), now.Hour()-(rangeHours24-1), 0, 0, 0, now.Location())
+	if hour0.Format(dayLayout) != now.Format(dayLayout) {
+		want24h = 2
+	}
+	for k, want := range map[string]int64{"24h": want24h, "7d": 2} {
 		s, err := LoadSnapshot(k)
 		if err != nil || s.Suggestions["requested"] != want || s.Suggestions["elapsed"] != 123 || s.Suggestions["chars"] != 4 || s.Summary.TotalRequests != 0 {
 			t.Fatalf("%v %+v", err, s)
 		}
+	}
+}
+
+func TestAdvisorPurposeIsSeparate(t *testing.T) {
+	key, label := callKindPurpose(kindAdvisor)
+	if key != "purpose:advisor" || label != "顾问咨询" {
+		t.Fatalf("advisor purpose = %q %q", key, label)
+	}
+	if other, _ := callKindPurpose(""); other != "purpose:other" {
+		t.Fatalf("empty kind folded into %q", other)
 	}
 }

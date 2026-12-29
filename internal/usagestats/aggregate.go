@@ -12,20 +12,55 @@ const (
 	dayLayout = "2006-01-02"
 	// 热力图最多回看 371 天（53 周）；更早的数据仍计入汇总指标，只是不画格子。
 	heatmapMaxDays = 371
+	// rangeKey24h 是滚动 24 小时范围键：小时桶 + 按事件 ts 过滤的窗口聚合（跨自然日）。
+	rangeKey24h = "24h"
+	// rangeHours24 是滚动 24 小时窗口的小时桶数（含当前整点小时，往前共 24 个整点）。
+	rangeHours24 = 24
+	// hourSlotLayout 本地整点键（"YYYY-MM-DD HH"）：窗口跨午夜时单靠 0–23 小时数分不开昨天与今天。
+	hourSlotLayout = "2006-01-02 15"
 )
 
-// rangeDays 返回趋势图/环形图的窗口天数；未知值按 30 天兜底。
-func rangeDays(rangeKey string) (int, string) {
-	switch rangeKey {
-	case "today":
-		return 1, "today"
-	case "7d":
-		return 7, "7d"
-	case "30d":
-		return 30, "30d"
-	default:
-		return 30, "30d"
+// rangeWindow 一次快照查询的统计窗口：24h 为滚动小时窗口（跨自然日、按事件 ts 过滤），
+// 7d/30d 按本地日界（含今天共 N 天）。
+type rangeWindow struct {
+	key      string    // 归一后的范围键：24h / 7d / 30d
+	rolling  bool      // 滚动 24h：日汇总表给不出跨日的小时窗口，须回事实表按 ts 取窗内行
+	days     int       // 日粒度窗口天数；rolling 时 = 窗口覆盖的自然日数（1–2）
+	startDay time.Time // 日粒度窗口起始自然日 0 点；rolling 时 = 小时桶 0 所在自然日 0 点
+	startMs  int64     // rolling 窗口起点 = 小时桶 0 的本地整点毫秒
+	hour0    time.Time // rolling 小时桶 0 的本地整点（含）
+}
+
+// snapshotWindow 归一范围键并算出窗口：24h 取「含当前整点小时在内的最近 24 个整点小时」，
+// 7d 取含今天的 7 个自然日，其余（含未知值）按 30 天兜底。
+func snapshotWindow(rangeKey string, now time.Time) rangeWindow {
+	loc := now.Location()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	if rangeKey == rangeKey24h {
+		hour0 := time.Date(now.Year(), now.Month(), now.Day(), now.Hour()-(rangeHours24-1), 0, 0, 0, loc)
+		startDay := time.Date(hour0.Year(), hour0.Month(), hour0.Day(), 0, 0, 0, 0, loc)
+		return rangeWindow{
+			key:      rangeKey24h,
+			rolling:  true,
+			days:     int(dayNumber(today)-dayNumber(startDay)) + 1,
+			startDay: startDay,
+			startMs:  hour0.UnixMilli(),
+			hour0:    hour0,
+		}
 	}
+	days, key := 30, "30d"
+	if rangeKey == "7d" {
+		days, key = 7, "7d"
+	}
+	return rangeWindow{key: key, days: days, startDay: today.AddDate(0, 0, -(days - 1))}
+}
+
+// contains 判断一条事实（ts 已按 now 收敛）是否落在窗口内。
+func (w rangeWindow) contains(ts int64, day string) bool {
+	if w.rolling {
+		return ts >= w.startMs
+	}
+	return day >= w.startDay.Format(dayLayout)
 }
 
 // requestRangeStartMs 请求日志时间筛选的下界（本地日界，含当天；0 = 不限时间）。
@@ -46,12 +81,13 @@ func requestRangeStartMs(rangeKey string, now time.Time) int64 {
 	return today.AddDate(0, 0, -(days - 1)).UnixMilli()
 }
 
-// 辅助/常规用途的 call_kind 值（请求日志 Kind=other 表示这四个以外的全部行）。
+// 辅助/常规用途的 call_kind 值（请求日志 Kind=other 表示这五类以外的全部行）。
 const (
 	kindPredict    = "predict"
 	kindTitle      = "title"
 	kindClassifier = "classifier"
 	kindCompact    = "compact"
+	kindAdvisor    = "advisor"
 )
 
 // callKindPurpose 把库里的 call_kind 映射为「按用途」聚合的键与展示名。
@@ -66,17 +102,21 @@ func callKindPurpose(callKind string) (string, string) {
 		return "purpose:classifier", "自动分类器"
 	case kindCompact:
 		return "purpose:compact", "上下文压缩"
+	case kindAdvisor:
+		return "purpose:advisor", "顾问咨询"
 	default:
 		return "purpose:other", "对话与其他"
 	}
 }
 
-// snapshotAccum 汇总中间态：纯事件路径（buildSnapshot）与日汇总表路径（buildSnapshotFromDaily）共用。
+// snapshotAccum 汇总中间态：纯事件路径（buildSnapshot）与日汇总表路径（loadSnapshotDaily）共用。
+// 全历史口径（addHistory）与窗口口径（addRange / addHourBucket）分开累加：
+// 24h 滚动窗口跨自然日，日汇总表当不了窗口数据源，窗口部分要另从事实表灌进来。
 type snapshotAccum struct {
 	dayTokens      map[string]int64
 	dayRequests    map[string]int
-	dayModels      map[string]map[string]int64
-	hourModels     map[int]map[string]int64
+	dayModels      map[string]map[string]int64 // 仅窗口内的日 × 模型（DailyModelUsage 数据源）
+	hourModels     map[string]map[string]int64 // 本地整点键（24h 滚动窗口小时桶）
 	modelAgg       map[string]*ModelUsage
 	accountAgg     map[string]*DimensionUsage
 	purposeAgg     map[string]*DimensionUsage
@@ -92,7 +132,7 @@ func newSnapshotAccum() *snapshotAccum {
 		dayTokens:      make(map[string]int64),
 		dayRequests:    make(map[string]int),
 		dayModels:      make(map[string]map[string]int64),
-		hourModels:     make(map[int]map[string]int64),
+		hourModels:     make(map[string]map[string]int64),
 		modelAgg:       make(map[string]*ModelUsage),
 		accountAgg:     make(map[string]*DimensionUsage),
 		purposeAgg:     make(map[string]*DimensionUsage),
@@ -108,21 +148,24 @@ func normModel(model string) string {
 	return model
 }
 
-// addBucket 累加一个「日 × 模型 × 账号 × 用途」桶（单事件时 requests=1，日汇总行时 requests=桶内条数）。
-func (a *snapshotAccum) addBucket(day, model, accountID, accountName, callKind string, tokens, input, output int64, requests int, rangeStartKey string) {
+// addHistory 累加全历史口径（与所选范围无关）：总量 / 每日 / 模型全集。
+// requests 单事件时传 1，日汇总行时传桶内条数。
+func (a *snapshotAccum) addHistory(day, model string, tokens int64, requests int) {
 	model = normModel(model)
 	a.total += tokens
 	a.requests += requests
 	a.dayTokens[day] += tokens
 	a.dayRequests[day] += requests
+	a.allModelTotals[model] += tokens
+}
+
+// addRange 累加窗口内口径：模型 / 账号 / 用途排行 + 逐日模型明细（DailyModelUsage）。
+func (a *snapshotAccum) addRange(day, model, accountID, accountName, callKind string, tokens, input, output int64, requests int) {
+	model = normModel(model)
 	if a.dayModels[day] == nil {
 		a.dayModels[day] = make(map[string]int64, 2)
 	}
 	a.dayModels[day][model] += tokens
-	a.allModelTotals[model] += tokens
-	if day < rangeStartKey {
-		return
-	}
 	mAgg := a.modelAgg[model]
 	if mAgg == nil {
 		mAgg = &ModelUsage{Model: model}
@@ -143,23 +186,22 @@ func (a *snapshotAccum) addBucket(day, model, accountID, accountName, callKind s
 // buildSnapshot 把全部事实聚合成一次面板查询的结果（纯函数，供测试与口径对拍）。
 func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 	loc := now.Location()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-	days, normalizedRange := rangeDays(rangeKey)
-	rangeStart := today.AddDate(0, 0, -(days - 1))
-	rangeStartKey := rangeStart.Format(dayLayout)
-
+	win := snapshotWindow(rangeKey, now)
 	acc := newSnapshotAccum()
 	nowMs := now.UnixMilli()
-	todayStartMs := today.UnixMilli()
 	for _, e := range events {
 		ts := e.Ts
 		if ts > nowMs {
 			ts = nowMs // 时钟回拨/异常时间戳：归到当前时刻，保证汇总与热力图口径一致
 		}
 		tokens := effectiveTotal(e)
-		acc.addBucket(dayKey(ts, loc), e.Model, e.AccountID, e.ModelAccount, e.CallKind, tokens, e.PromptTokens, e.CompletionTokens, 1, rangeStartKey)
-		if ts >= todayStartMs {
-			acc.addHourBucket(time.UnixMilli(ts).In(loc).Hour(), e.Model, tokens)
+		day := dayKey(ts, loc)
+		acc.addHistory(day, e.Model, tokens, 1)
+		if win.contains(ts, day) {
+			acc.addRange(day, e.Model, e.AccountID, e.ModelAccount, e.CallKind, tokens, e.PromptTokens, e.CompletionTokens, 1)
+		}
+		if win.rolling && ts >= win.startMs {
+			acc.addHourBucket(ts, e.Model, tokens, loc)
 		}
 		if e.TurnMs > acc.longestTurn {
 			acc.longestTurn = e.TurnMs
@@ -175,19 +217,24 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 			acc.sessionSpan[e.SessionID] = span
 		}
 	}
-	return assembleSnapshot(acc, rangeKey, now, today, days, normalizedRange, rangeStart)
+	return assembleSnapshot(acc, win, now)
 }
 
-func assembleSnapshot(acc *snapshotAccum, rangeKey string, now, today time.Time, days int, normalizedRange string, rangeStart time.Time) Snapshot {
+func assembleSnapshot(acc *snapshotAccum, win rangeWindow, now time.Time) Snapshot {
 	loc := now.Location()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 	summary := buildSummary(acc.dayTokens, acc.dayRequests, acc.sessionSpan, acc.total, acc.requests, acc.longestTurn, today, loc)
+	hourly := make([]HourlyModel, 0)
+	if win.rolling {
+		hourly = buildHourlyUsage(acc.hourModels, win.hour0)
+	}
 	return Snapshot{
 		GeneratedAt:     now.UnixMilli(),
-		Range:           normalizedRange,
+		Range:           win.key,
 		Summary:         summary,
 		Heatmap:         buildHeatmap(acc.dayTokens, acc.dayRequests, summary.FirstDay, today, loc),
-		DailyModelUsage: buildDailyModelUsage(acc.dayModels, rangeStart, days),
-		TodayHourly:     buildTodayHourlyUsage(acc.hourModels),
+		DailyModelUsage: buildDailyModelUsage(acc.dayModels, win.startDay, win.days),
+		HourlyUsage:     hourly,
 		Models:          buildModelList(acc.modelAgg),
 		Accounts:        buildDimensionList(acc.accountAgg),
 		Purposes:        buildDimensionList(acc.purposeAgg),
@@ -422,34 +469,37 @@ func buildDailyModelUsage(dayModels map[string]map[string]int64, start time.Time
 	return out
 }
 
-func (a *snapshotAccum) addHourBucket(hour int, model string, tokens int64) {
-	if hour < 0 || hour > 23 {
-		return
+func (a *snapshotAccum) addHourBucket(ts int64, model string, tokens int64, loc *time.Location) {
+	if loc == nil {
+		loc = time.Local
 	}
 	model = normModel(model)
-	if a.hourModels[hour] == nil {
-		a.hourModels[hour] = make(map[string]int64, 2)
+	key := time.UnixMilli(ts).In(loc).Format(hourSlotLayout)
+	if a.hourModels[key] == nil {
+		a.hourModels[key] = make(map[string]int64, 2)
 	}
-	a.hourModels[hour][model] += tokens
+	a.hourModels[key][model] += tokens
 }
 
-// buildTodayHourlyUsage 固定输出今日 0–23 共 24 个小时桶（无数据小时补空 models，与
-// buildDailyModelUsage 同风格，前端 x 轴直接对齐）；未来小时由前端画成 null 断点。
-func buildTodayHourlyUsage(hourModels map[int]map[string]int64) []HourlyModel {
-	out := make([]HourlyModel, 0, 24)
-	for h := 0; h < 24; h++ {
-		byModel := hourModels[h]
+// buildHourlyUsage 滚动 24 小时逐小时分模型桶：从 hour0 起连续 24 个本地整点小时（跨午夜滚动），
+// 无数据小时补空 models（与 buildDailyModelUsage 同风格，前端按桶序直接当 x 轴用）。
+func buildHourlyUsage(hourModels map[string]map[string]int64, hour0 time.Time) []HourlyModel {
+	loc := hour0.Location()
+	out := make([]HourlyModel, 0, rangeHours24)
+	for i := 0; i < rangeHours24; i++ {
+		slot := time.Date(hour0.Year(), hour0.Month(), hour0.Day(), hour0.Hour()+i, 0, 0, 0, loc)
+		byModel := hourModels[slot.Format(hourSlotLayout)]
 		models := make([]ModelTokens, 0, len(byModel))
 		for model, tokens := range byModel {
 			models = append(models, ModelTokens{Model: model, Tokens: tokens})
 		}
-		sort.Slice(models, func(i, j int) bool {
-			if models[i].Tokens != models[j].Tokens {
-				return models[i].Tokens > models[j].Tokens
+		sort.Slice(models, func(a, b int) bool {
+			if models[a].Tokens != models[b].Tokens {
+				return models[a].Tokens > models[b].Tokens
 			}
-			return models[i].Model < models[j].Model
+			return models[a].Model < models[b].Model
 		})
-		out = append(out, HourlyModel{Hour: h, Models: models})
+		out = append(out, HourlyModel{Hour: slot.Hour(), Date: slot.Format(dayLayout), Models: models})
 	}
 	return out
 }

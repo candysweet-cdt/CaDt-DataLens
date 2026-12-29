@@ -137,26 +137,26 @@ test('disposeCharts 释放三个 ECharts 实例', () => {
 test('单模型趋势图随所选模型与范围重绘', () => {
     const body = sliceFunction(paneSrc, 'function buildSingleModelTrendOption(snap?: any, colors?: any)');
     assert.ok(/buildSingleModelTrend\(/.test(body), '选项必须用 buildSingleModelTrend 取逐日序列');
-    assert.ok(/snapshotRangeDays\(state\.range\)/.test(body), '窗口天数必须跟随范围切换（含今日 1 天）');
+    assert.ok(/snapshotRangeDays\(state\.range\)/.test(body), '窗口天数必须跟随范围切换（含 24 小时按 1 天）');
     assert.ok(/areaStyle/.test(body), '单模型趋势须是面积折线');
 });
 
-test('范围分段含「今日」，且快照按今日取窗口', () => {
-    assert.ok(/key: 'today', label: '今日'/.test(paneSrc), 'RANGE_MODES 必须包含「今日」');
+test('范围分段含「24 小时」，且快照按 24h 滚动窗口取数', () => {
+    assert.ok(/key: '24h', label: '24 小时'/.test(paneSrc), 'RANGE_MODES 必须包含「24 小时」');
     const modelSrc = readFileSync(join(srcRoot, 'settings/panes/usage-stats-model.ts'), 'utf8');
-    assert.ok(/range === 'today'\) return 1/.test(modelSrc), 'today 范围对应 1 天窗口');
+    assert.ok(/range === '24h'\) return 1/.test(modelSrc), '24h 范围按 1 天窗口计');
 });
 
-test('「今日」趋势画逐小时折线而非单日孤点（标题与 tooltip 同步）', () => {
-    assert.ok(paneSrc.includes('id="us-trend-title"'), '每日趋势标题须带 id 以便「今日」切换文案');
+test('「24 小时」趋势画逐小时折线而非单日孤点（标题与 tooltip 同步）', () => {
+    assert.ok(paneSrc.includes('id="us-trend-title"'), '每日趋势标题须带 id 以便「24 小时」切换文案');
     assert.ok(/renderTrendTitle\(\)/.test(sliceFunction(paneSrc, 'function renderAll()')),
-        'renderAll 须刷新趋势卡标题（今日 → 按小时）');
+        'renderAll 须刷新趋势卡标题（24 小时 → 按小时）');
     const trendBody = sliceFunction(paneSrc, 'function buildTrendOption(snap?: any, colors?: any)');
-    assert.ok(/buildHourlyTrendModel\(snap\.todayHourly/.test(trendBody),
-        '今日范围趋势图必须用 buildHourlyTrendModel 画逐小时数据');
+    assert.ok(/buildHourlyTrendModel\(snap\.hourlyUsage/.test(trendBody),
+        '24 小时范围趋势图必须用 buildHourlyTrendModel 画逐小时数据');
     const singleBody = sliceFunction(paneSrc, 'function buildSingleModelTrendOption(snap?: any, colors?: any)');
-    assert.ok(/buildSingleModelHourlyTrend\(snap\.todayHourly/.test(singleBody),
-        '今日范围单模型趋势也必须按小时取数');
+    assert.ok(/buildSingleModelHourlyTrend\(snap\.hourlyUsage/.test(singleBody),
+        '24 小时范围单模型趋势也必须按小时取数');
 });
 
 test('单模型趋势下拉开启搜索并展示范围内全部模型', () => {

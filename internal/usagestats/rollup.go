@@ -111,15 +111,16 @@ type dailyRollupRow struct {
 }
 
 // loadSnapshotDaily 从 usage_daily（数百行）装配快照；不再从 usage_events 全表拉 25 列逐行 Scan。
+// 例外：24h 滚动窗口跨自然日，日汇总表给不出按 ts 过滤的窗口，改从 usage_events 取窗口内的行
+// （走 idx_usage_events_ts）。
 func loadSnapshotDaily(rangeKey string) (Snapshot, error) {
 	now := time.Now()
+	loc := now.Location()
+	nowMs := now.UnixMilli()
+	win := snapshotWindow(rangeKey, now)
 	var rows []dailyRollupRow
+	var windowEvents []Event
 	var suggestions map[string]int64
-	var hourRows []struct {
-		hour   int
-		model  string
-		tokens int64
-	}
 	var longestTurn int64
 	var totalSessions int
 	var spanRows map[string][2]int64
@@ -149,29 +150,32 @@ func loadSnapshotDaily(rangeKey string) (Snapshot, error) {
 		if err := r.Err(); err != nil {
 			return err
 		}
-		// 今日逐小时趋势：usage_daily 只有日粒度，「今日」按小时聚合事实表（走 idx_usage_events_ts，只扫今日行）。
-		// 日界与 token 公式与 addBucket/rollupEffectiveTokens 同源，保证两条快照路径口径一致。
-		nowMs := now.UnixMilli()
-		todayStartMs := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
-		hr, err := tx.Query(`SELECT CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER), model, SUM(`+rollupEffectiveTokens("usage_events")+`)
-			FROM usage_events WHERE ts >= ? AND ts <= ? GROUP BY 1, 2`, todayStartMs, nowMs)
-		if err != nil {
-			return err
-		}
-		for hr.Next() {
-			var h struct {
-				hour   int
-				model  string
-				tokens int64
-			}
-			if err := hr.Scan(&h.hour, &h.model, &h.tokens); err != nil {
-				_ = hr.Close()
+		// 24h 滚动窗口：usage_daily 只有日粒度，窗口跨自然日（含昨天若干小时），只能从事实表取
+		// 窗口内的行（走 idx_usage_events_ts）——小时桶与模型 / 账号 / 用途聚合都由这批行算，
+		// 口径与纯事件路径 buildSnapshot 同源。异常时间戳（> now）与 buildSnapshot 一样收敛到当前时刻。
+		if win.rolling {
+			wr, err := tx.Query(`SELECT ts, model, account_id, model_account, call_kind, prompt_tokens, completion_tokens, total_tokens
+				FROM usage_events WHERE ts >= ?`, win.startMs)
+			if err != nil {
 				return err
 			}
-			hourRows = append(hourRows, h)
-		}
-		if err := hr.Close(); err != nil {
-			return err
+			for wr.Next() {
+				var ev Event
+				if err := wr.Scan(&ev.Ts, &ev.Model, &ev.AccountID, &ev.ModelAccount, &ev.CallKind, &ev.PromptTokens, &ev.CompletionTokens, &ev.TotalTokens); err != nil {
+					_ = wr.Close()
+					return err
+				}
+				if ev.Ts > nowMs {
+					ev.Ts = nowMs
+				}
+				windowEvents = append(windowEvents, ev)
+			}
+			if err := wr.Close(); err != nil {
+				return err
+			}
+			if err := wr.Err(); err != nil {
+				return err
+			}
 		}
 		if err := tx.QueryRow(`SELECT COALESCE(MAX(turn_ms), 0) FROM usage_events`).Scan(&longestTurn); err != nil {
 			return err
@@ -202,8 +206,8 @@ func loadSnapshotDaily(rangeKey string) (Snapshot, error) {
 				return err
 			}
 		}
-		window, _ := rangeDays(rangeKey)
-		stats, err := tx.Query("SELECT kind,sum(n),sum(elapsed),sum(chars) FROM suggestion_daily WHERE day_key BETWEEN ? AND ? GROUP BY kind", now.AddDate(0, 0, 1-window).Format(dayLayout), now.Format(dayLayout))
+		// 预测事件只有日粒度（suggestion_daily 没有 ts）：24h 窗口只能按它覆盖到的自然日取（1–2 天，近似）。
+		stats, err := tx.Query("SELECT kind,sum(n),sum(elapsed),sum(chars) FROM suggestion_daily WHERE day_key BETWEEN ? AND ? GROUP BY kind", win.startDay.Format(dayLayout), now.Format(dayLayout))
 		if err != nil {
 			return err
 		}
@@ -230,22 +234,22 @@ func loadSnapshotDaily(rangeKey string) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 
-	loc := now.Location()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-	days, normalizedRange := rangeDays(rangeKey)
-	rangeStart := today.AddDate(0, 0, -(days - 1))
-	rangeStartKey := rangeStart.Format(dayLayout)
-
 	acc := newSnapshotAccum()
 	acc.longestTurn = longestTurn
-	for _, h := range hourRows {
-		acc.addHourBucket(h.hour, h.model, h.tokens)
-	}
+	startDayKey := win.startDay.Format(dayLayout)
 	for _, item := range rows {
-		acc.addBucket(item.day, item.model, item.accountID, item.accountName, item.callKind, item.tokens, item.input, item.output, item.requests, rangeStartKey)
+		acc.addHistory(item.day, item.model, item.tokens, item.requests)
+		if !win.rolling && item.day >= startDayKey {
+			acc.addRange(item.day, item.model, item.accountID, item.accountName, item.callKind, item.tokens, item.input, item.output, item.requests)
+		}
+	}
+	for _, ev := range windowEvents {
+		tokens := effectiveTotal(ev)
+		day := dayKey(ev.Ts, loc)
+		acc.addRange(day, ev.Model, ev.AccountID, ev.ModelAccount, ev.CallKind, tokens, ev.PromptTokens, ev.CompletionTokens, 1)
+		acc.addHourBucket(ev.Ts, ev.Model, tokens, loc)
 	}
 	if spanRows != nil {
-		nowMs := now.UnixMilli()
 		for sid, span := range spanRows {
 			lo, hi := span[0], span[1]
 			if lo > nowMs {
@@ -257,7 +261,7 @@ func loadSnapshotDaily(rangeKey string) (Snapshot, error) {
 			acc.sessionSpan[sid] = [2]int64{lo, hi}
 		}
 	}
-	snap := assembleSnapshot(acc, rangeKey, now, today, days, normalizedRange, rangeStart)
+	snap := assembleSnapshot(acc, win, now)
 	// 会话数始终取 SQL 的 COUNT(DISTINCT session_id)（spanRows 为空时 sessionSpan 也是按此口径构建的）。
 	snap.Summary.TotalSessions = totalSessions
 	snap.Suggestions = suggestions

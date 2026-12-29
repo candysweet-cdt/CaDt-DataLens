@@ -269,6 +269,8 @@ test('buildSingleModelTotals 聚合字段与日均峰值', () => {
     assert.equal(totals.avgPerDay, 70);
     assert.equal(totals.peakDayTokens, 100);
     assert.equal(totals.peakDay, '2026-11-18');
+    // 24h 滚动窗口：逐日行跨两天但日均仍按 1 天计
+    assert.equal(buildSingleModelTotals(models, daily, 'a', 2, 1).avgPerDay, 140);
 });
 
 test('buildSingleModelTotals 查无此模型返回兜底', () => {
@@ -320,35 +322,37 @@ test('请求日志：首字/时间/状态码格式化', () => {
     assert.equal(formatStatusCode(42), '—');
 });
 
-test('snapshotRangeDays / snapshotRangeLabel 覆盖今日、7 日与 30 日', () => {
-    assert.equal(snapshotRangeDays('today'), 1);
+test('snapshotRangeDays / snapshotRangeLabel 覆盖 24 小时、7 日与 30 日', () => {
+    assert.equal(snapshotRangeDays('24h'), 1);
     assert.equal(snapshotRangeDays('7d'), 7);
     assert.equal(snapshotRangeDays('30d'), 30);
     assert.equal(snapshotRangeDays('unknown'), 30);
-    assert.equal(snapshotRangeLabel('today'), '今日');
+    assert.equal(snapshotRangeLabel('24h'), '24 小时');
     assert.equal(snapshotRangeLabel('7d'), '近 7 日');
     assert.equal(snapshotRangeLabel('30d'), '近 30 日');
 });
 
-test('今日逐小时趋势：24 桶、未来小时 null、标题含时段', () => {
+test('24h 逐小时趋势：按后端桶序取 x 轴、标签带日期时段、缺模型补 0', () => {
     const hourly = [
-        {hour: 0, models: [{model: 'a', tokens: 30}]},
-        {hour: 1, models: [{model: 'b', tokens: 50}, {model: 'a', tokens: 20}]},
-        {hour: 23, models: [{model: 'a', tokens: 999}]}, // 未来小时，即便后端给了值也不画
+        {hour: 22, date: '2026-12-28', models: [{model: 'a', tokens: 30}]},
+        {hour: 23, date: '2026-12-28', models: [{model: 'b', tokens: 50}, {model: 'a', tokens: 20}]},
+        {hour: 0, date: '2026-12-29', models: []},
     ];
-    const trend = buildHourlyTrendModel(hourly, ['a', 'b'], 2);
-    assert.equal(trend.labels.length, 24);
-    assert.equal(trend.labels[0], '00:00');
-    assert.equal(trend.labels[23], '23:00');
-    assert.deepEqual(trend.series[0].data.slice(0, 4), [30, 20, 0, null]);
-    assert.equal(trend.series[0].data[23], null);
-    assert.deepEqual(trend.series[1].data.slice(0, 4), [0, 50, 0, null]);
+    const trend = buildHourlyTrendModel(hourly, ['a', 'b']);
+    assert.deepEqual(trend.labels, ['22:00', '23:00', '00:00']);
+    assert.deepEqual(trend.fullLabels, ['2026-12-28 22:00–23:00', '2026-12-28 23:00–24:00', '2026-12-29 00:00–01:00']);
+    assert.deepEqual(trend.series[0].data, [30, 20, 0]);
+    assert.deepEqual(trend.series[1].data, [0, 50, 0]);
     assert.equal(hourRangeLabel(2, '2026-12-28'), '2026-12-28 02:00–03:00');
     assert.equal(hourRangeLabel(23, '2026-12-28'), '2026-12-28 23:00–24:00');
 
-    const single = buildSingleModelHourlyTrend(hourly, 'a', 0);
-    assert.equal(single.labels.length, 24);
-    assert.deepEqual(single.data.slice(0, 3), [30, null, null]);
+    const single = buildSingleModelHourlyTrend(hourly, 'a');
+    assert.deepEqual(single.labels, ['22:00', '23:00', '00:00']);
+    assert.deepEqual(single.data, [30, 20, 0]);
+    // 后端没给桶时返回空模型（不伪造 24 个 0 点）
+    const none = buildHourlyTrendModel([], ['a']);
+    assert.equal(none.labels.length, 0);
+    assert.deepEqual(none.series[0].data, []);
 });
 
 test('buildDonutSlices 图例开关：过滤绘制项、保留全量列表与颜色下标', () => {

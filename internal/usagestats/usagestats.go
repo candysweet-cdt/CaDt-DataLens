@@ -147,9 +147,11 @@ type DailyModel struct {
 	Models []ModelTokens `json:"models"`
 }
 
-// HourlyModel 今日某个小时按模型拆分（hour 为本地时区 0–23；「今日」趋势图数据源）。
+// HourlyModel 24 小时滚动窗口里的一个整点小时按模型拆分（hour 为本地时区 0–23，date 为本地日期
+// YYYY-MM-DD——窗口跨午夜时仅靠 hour 分不开昨天与今天；「24 小时」范围趋势图数据源）。
 type HourlyModel struct {
 	Hour   int           `json:"hour"`
+	Date   string        `json:"date"`
 	Models []ModelTokens `json:"models"`
 }
 
@@ -185,7 +187,7 @@ type Snapshot struct {
 	Summary         Summary          `json:"summary"`
 	Heatmap         Heatmap          `json:"heatmap"`
 	DailyModelUsage []DailyModel     `json:"dailyModelUsage"`
-	TodayHourly     []HourlyModel    `json:"todayHourly"` // 今日 0–23 时逐小时分模型 token（「今日」范围趋势图用）
+	HourlyUsage     []HourlyModel    `json:"hourlyUsage"` // 24h 滚动窗口逐小时分模型 token（仅 24h 范围填充）
 	Models          []ModelUsage     `json:"models"`
 	Accounts        []DimensionUsage `json:"accounts"`
 	Purposes        []DimensionUsage `json:"purposes"`  // 按用途（常规对话 / 预测下一句 / 标题 / 分类器 / 压缩）聚合
@@ -222,7 +224,7 @@ type RequestPage struct {
 }
 
 // RequestFilter 请求日志筛选条件：Model 精确匹配模型名，Query 模糊匹配模型/账号/供应商，
-// Kind 精确匹配 call_kind（predict/title/classifier/compact），Range 取 "" / "all" 或 today/7d/30d。
+// Kind 精确匹配 call_kind（predict/title/classifier/compact/advisor），Range 取 "" / "all" 或 24h/7d/30d。
 type RequestFilter struct {
 	Model string `json:"model"`
 	Query string `json:"query"`

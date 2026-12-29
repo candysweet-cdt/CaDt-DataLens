@@ -244,7 +244,7 @@ func loadRequestRows(offset, limit int, filter RequestFilter) ([]RequestRow, int
 		args = append(args, filter.Query, filter.Query, filter.Query)
 	}
 	if filter.Kind == "other" {
-		where = append(where, `(call_kind = '' OR call_kind NOT IN ('predict', 'title', 'classifier', 'compact'))`)
+		where = append(where, `(call_kind = '' OR call_kind NOT IN ('predict', 'title', 'classifier', 'compact', 'advisor'))`)
 	} else if filter.Kind != "" {
 		where = append(where, `call_kind = ?`)
 		args = append(args, filter.Kind)

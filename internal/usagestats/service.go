@@ -42,7 +42,7 @@ func (s *Service) AIUsageStatsRecord(payloadJSON string) string {
 	return ""
 }
 
-// AIUsageStatsSnapshot 读取统计快照（rangeKey: today/7d/30d；summary 除 Today* 外与热力图始终全历史）。
+// AIUsageStatsSnapshot 读取统计快照（rangeKey: 24h/7d/30d；summary 除 Today* 外与热力图始终全历史）。
 func (s *Service) AIUsageStatsSnapshot(rangeKey string) Snapshot {
 	snap, err := LoadSnapshot(rangeKey)
 	if err != nil {

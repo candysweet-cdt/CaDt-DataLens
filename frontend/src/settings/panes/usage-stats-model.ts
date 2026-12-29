@@ -288,16 +288,16 @@ export function monthLabels(weeks: unknown) {
 
 // ---------- 趋势图与环形图 ----------
 
-// snapshotRangeDays 统计范围 → 窗口天数（today = 今日 1 天，7d = 7 天，其余按 30 天）。
+// snapshotRangeDays 统计范围 → 窗口天数（24h 滚动窗口按 1 天计，7d = 7 天，其余按 30 天）。
 export function snapshotRangeDays(range: unknown): number {
-    if (range === 'today') return 1;
+    if (range === '24h') return 1;
     if (range === '7d') return 7;
     return 30;
 }
 
 // snapshotRangeLabel 统计范围的展示文案（趋势标题、模型分布副标题共用）。
 export function snapshotRangeLabel(range: unknown): string {
-    if (range === 'today') return '今日';
+    if (range === '24h') return '24 小时';
     if (range === '7d') return '近 7 日';
     return '近 30 日';
 }
@@ -309,6 +309,7 @@ export function callKindLabel(callKind: unknown): string {
         case 'title': return '标题生成';
         case 'classifier': return '自动分类器';
         case 'compact': return '上下文压缩';
+        case 'advisor': return '顾问咨询';
         default: return '';
     }
 }
@@ -360,30 +361,17 @@ export interface HourlyTrendModel {
     series: Array<{name: string; data: Array<number | null>}>;
 }
 
-// buildHourlyTrendModel 「今日」逐小时趋势：固定 24 桶，未来小时（> currentHour）填 null，
-// 让折线在当前时刻收尾，而不是向基线 0 假跌（0 点和刚过 0 点也不会只剩孤零零一个点）。
+// buildHourlyTrendModel 24 小时滚动窗口逐小时趋势：桶由后端按时间正序给出（含 date，跨午夜），
+// x 轴标签 HH:00、tooltip 用带日期的时段文案；空小时补 0。后端无桶时返回空模型（不伪造 24 个空点）。
 export function buildHourlyTrendModel(
     hourly: unknown,
     modelNames: unknown,
-    currentHour: unknown,
     limit: number = MODEL_SLICE_LIMIT,
 ): HourlyTrendModel {
-    const rows = Array.isArray(hourly) ? hourly as Array<{hour?: unknown, models?: unknown}> : [];
-    const byHour = new Map<number, Array<{model?: unknown, tokens?: unknown}>>();
-    for (const row of rows) {
-        if (!row) continue;
-        const h = Number(row.hour);
-        if (Number.isInteger(h) && h >= 0 && h < 24) {
-            byHour.set(h, Array.isArray(row.models) ? row.models : []);
-        }
-    }
-    const cur = Math.max(0, Math.min(23, Math.trunc(Number(currentHour) || 0)));
-    const labels: string[] = [];
-    const fullLabels: string[] = [];
-    for (let h = 0; h < 24; h++) {
-        labels.push(String(h).padStart(2, '0') + ':00');
-        fullLabels.push(hourRangeLabel(h));
-    }
+    const rows = Array.isArray(hourly) ? hourly as Array<{hour?: unknown, date?: unknown, models?: unknown}> : [];
+    const buckets = rows.filter((row) => row && Number.isInteger(Number(row.hour)));
+    const labels = buckets.map((row) => String(Number(row.hour)).padStart(2, '0') + ':00');
+    const fullLabels = buckets.map((row) => hourRangeLabel(row.hour, String(row.date || '')));
     const names = (Array.isArray(modelNames) ? modelNames : [])
         .slice(0, Math.max(1, limit))
         .map(String);
@@ -392,22 +380,21 @@ export function buildHourlyTrendModel(
         fullLabels,
         series: names.map((name) => ({
             name,
-            data: labels.map((_, h) => {
-                if (h > cur) return null;
-                const hit = (byHour.get(h) || []).find((item) => item && item.model === name);
+            data: buckets.map((row) => {
+                const models = (Array.isArray(row.models) ? row.models : []) as Array<{model?: unknown, tokens?: unknown}>;
+                const hit = models.find((item) => item && item.model === name);
                 return hit ? Number(hit.tokens) || 0 : 0;
             }),
         })),
     };
 }
 
-// buildSingleModelHourlyTrend 单模型的今日逐小时序列（复用多模型桶口径）。
+// buildSingleModelHourlyTrend 单模型的 24 小时逐小时序列（复用多模型桶口径）。
 export function buildSingleModelHourlyTrend(
     hourly: unknown,
     model: string,
-    currentHour: unknown,
 ): {labels: string[]; fullLabels: string[]; data: Array<number | null>} {
-    const trend = buildHourlyTrendModel(hourly, [model], currentHour, 1);
+    const trend = buildHourlyTrendModel(hourly, [model], 1);
     return {labels: trend.labels, fullLabels: trend.fullLabels, data: trend.series[0].data};
 }
 
@@ -518,12 +505,13 @@ export function emptySingleModelTotals(model: string = ''): SingleModelTotals {
 
 // buildSingleModelTotals 从 models[] + dailyModelUsage 组合出总量信息。
 // models 提供聚合字段（tokens / input / output / requests / share），
-// daily 提供日均与峰值日（models[] 里没有逐日数据）。
+// daily 提供峰值日（按传入的日行算）；avgDays 是日均分母（24h 滚动窗口的逐日行跨两天，日均仍按 1 天计）。
 export function buildSingleModelTotals(
     models: unknown,
     daily: unknown,
     model: string,
     days: number,
+    avgDays: number = days,
 ): SingleModelTotals {
     const list = (Array.isArray(models) ? models : []) as Array<{
         model?: unknown, tokens?: unknown, inputTokens?: unknown,
@@ -551,7 +539,7 @@ export function buildSingleModelTotals(
         outputTokens: Number(agg.outputTokens) || 0,
         requests: Number(agg.requests) || 0,
         share: Number(agg.share) || 0,
-        avgPerDay: days > 0 ? Math.round(tokens / days) : 0,
+        avgPerDay: avgDays > 0 ? Math.round(tokens / avgDays) : 0,
         peakDayTokens: peakTokens,
         peakDay,
     };
@@ -570,7 +558,7 @@ export function emptySnapshot(range: string = '30d') {
         },
         heatmap: {startDate: '', endDate: '', maxTokens: 0, days: []},
         dailyModelUsage: [],
-        todayHourly: [],
+        hourlyUsage: [],
         models: [],
         accounts: [],
         purposes: [],

@@ -828,17 +828,22 @@ function mockUsageStats() {
     const todayRow = dailyModelUsage[dailyModelUsage.length - 1];
     const todayModels = (todayRow && todayRow.models) || [];
     const curHour = now.getHours();
-    const todayHourly = Array.from({length: 24}, (_, h) => ({
-        hour: h,
-        models: h > curHour ? [] : todayModels.map((m: any) => ({
-            model: m.model,
-            tokens: Math.round((m.tokens / 10) * (0.4 + 0.6 * Math.sin(((h + 1) / 24) * Math.PI))),
-        })),
-    }));
+    // 24h 滚动窗口逐小时桶：与 Go 侧同口径取「含当前整点小时在内的最近 24 个整点小时」（跨午夜，带 date）。
+    const hourlyUsage = Array.from({length: 24}, (_, i) => {
+        const slot = new Date(now.getFullYear(), now.getMonth(), now.getDate(), curHour - 23 + i);
+        return {
+            hour: slot.getHours(),
+            date: slot.getFullYear() + '-' + pad(slot.getMonth() + 1) + '-' + pad(slot.getDate()),
+            models: todayModels.map((m: any) => ({
+                model: m.model,
+                tokens: Math.round((m.tokens / 10) * (0.4 + 0.6 * Math.sin(((i + 1) / 24) * Math.PI))),
+            })),
+        };
+    });
     const snapshot = {
         generatedAt: Date.now(),
         range: '30d',
-        todayHourly,
+        hourlyUsage,
         summary: {
             totalTokens,
             peakDayTokens: peak.tokens,
@@ -937,7 +942,8 @@ const mockBackend: any = {
     },
     async AIUsageStatsSnapshot(rangeKey: any) {
         const {snapshot} = mockUsageStats();
-        const days = rangeKey === 'today' ? 1 : rangeKey === '7d' ? 7 : 30;
+        const is24h = rangeKey === '24h';
+        const days = is24h ? 2 : rangeKey === '7d' ? 7 : 30;
         const dailyModelUsage = snapshot.dailyModelUsage.slice(-days);
         // 与 Go 侧一致：summary/heatmap 恒为全量，models 按窗口重算
         const totals = new Map();
@@ -958,9 +964,10 @@ const mockBackend: any = {
             .sort((a, b) => b.tokens - a.tokens);
         return {
             ...snapshot,
-            range: days === 1 ? 'today' : days === 7 ? '7d' : '30d',
+            range: is24h ? '24h' : days === 7 ? '7d' : '30d',
             generatedAt: Date.now(),
             dailyModelUsage,
+            hourlyUsage: is24h ? snapshot.hourlyUsage : [],
             models,
         };
     },

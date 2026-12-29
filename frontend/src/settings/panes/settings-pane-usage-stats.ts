@@ -25,7 +25,6 @@ import {
     formatTokenCount,
     formatTokenExact,
     formatTtft,
-    hourRangeLabel,
     isUsageMissing,
     monthLabels,
     requestNewInputTokens,
@@ -41,7 +40,7 @@ const HEATMAP_MODES = [
 ];
 
 const RANGE_MODES = [
-    {key: 'today', label: '今日'},
+    {key: '24h', label: '24 小时'},
     {key: '7d', label: '近 7 日'},
     {key: '30d', label: '近 30 日'},
 ];
@@ -530,8 +529,11 @@ export function createSettingsPaneUsageStats(deps?: any) {
                 ? '范围内 ' + count + ' 个模型 · 下拉可搜索'
                 : '';
         }
+        // 24h 滚动窗口的逐日行只覆盖窗口跨到的 1–2 天（部分日）：峰值按全部窗口日行算，日均仍按 1 天计。
+        const dailyRows = Array.isArray(snap.dailyModelUsage) ? snap.dailyModelUsage : [];
+        const sliceDays = state.range === '24h' ? Math.max(1, dailyRows.length) : days;
         const totals = state.selectedModel
-            ? buildSingleModelTotals(snap.models || [], snap.dailyModelUsage || [], state.selectedModel, days)
+            ? buildSingleModelTotals(snap.models || [], dailyRows, state.selectedModel, sliceDays, days)
             : emptySingleModelTotals();
         host.replaceChildren();
         if (!totals.found) {
@@ -579,10 +581,10 @@ export function createSettingsPaneUsageStats(deps?: any) {
         }
     }
 
-    // 「今日」按小时展示逐小时消耗（单日点画折线没有趋势可读）；其余范围保持每日粒度。
+    // 「24 小时」按小时展示逐小时消耗（跨午夜滚动窗口，单日点画折线没有趋势可读）；其余范围保持每日粒度。
     function renderTrendTitle() {
         const titleEl = node('us-trend-title');
-        if (titleEl) titleEl.textContent = state.range === 'today' ? '今日 Token 趋势（按小时）' : '每日 Token 趋势';
+        if (titleEl) titleEl.textContent = state.range === '24h' ? '24 小时 Token 趋势（按小时）' : '每日 Token 趋势';
     }
 
     function renderMetrics(snap?: any) {
@@ -1197,17 +1199,16 @@ export function createSettingsPaneUsageStats(deps?: any) {
 
     function buildTrendOption(snap?: any, colors?: any) {
         const range = snap.range || state.range;
-        const isToday = range === 'today';
+        const isHourly = range === '24h';
         const days = snapshotRangeDays(range);
         const models = (snap.models || []).map((item?: any) => item.model).filter(Boolean);
         let xLabels: string[] = [];
         let tooltipTitles: string[] = [];
         let seriesData: Array<{name: string, data: Array<number | null>}> = [];
-        if (isToday) {
-            const hourlyTrend = buildHourlyTrendModel(snap.todayHourly, models, new Date().getHours());
-            const dateKey = dayKeyOf(new Date());
+        if (isHourly) {
+            const hourlyTrend = buildHourlyTrendModel(snap.hourlyUsage, models);
             xLabels = hourlyTrend.labels;
-            tooltipTitles = hourlyTrend.labels.map((_, h) => hourRangeLabel(h, dateKey));
+            tooltipTitles = hourlyTrend.fullLabels;
             seriesData = hourlyTrend.series;
         } else {
             const rows = sliceDailyModels(snap.dailyModelUsage || [], days);
@@ -1270,8 +1271,8 @@ export function createSettingsPaneUsageStats(deps?: any) {
                 type: 'line',
                 smooth: true,
                 connectNulls: false,
-                showSymbol: isToday || days <= 1,
-                symbolSize: isToday ? 4 : 5,
+                showSymbol: isHourly || days <= 1,
+                symbolSize: isHourly ? 4 : 5,
                 lineStyle: {width: 2},
                 areaStyle: {opacity: 0.06},
                 emphasis: {focus: 'series'},
@@ -1335,16 +1336,15 @@ export function createSettingsPaneUsageStats(deps?: any) {
     function buildSingleModelTrendOption(snap?: any, colors?: any) {
         const days = snapshotRangeDays(state.range);
         ensureSelectedModel(snap);
-        const isToday = state.range === 'today';
+        const isHourly = state.range === '24h';
         const name = state.selectedModel || '未知模型';
         let xLabels: string[] = [];
         let tooltipTitles: string[] = [];
         let seriesPoints: Array<number | null> = [];
-        if (isToday) {
-            const hourly = buildSingleModelHourlyTrend(snap.todayHourly, state.selectedModel, new Date().getHours());
-            const dateKey = dayKeyOf(new Date());
+        if (isHourly) {
+            const hourly = buildSingleModelHourlyTrend(snap.hourlyUsage, state.selectedModel);
             xLabels = hourly.labels;
-            tooltipTitles = hourly.labels.map((_, h) => hourRangeLabel(h, dateKey));
+            tooltipTitles = hourly.fullLabels;
             seriesPoints = hourly.data;
         } else {
             const trend = buildSingleModelTrend(snap.dailyModelUsage || [], state.selectedModel, days);
@@ -1390,8 +1390,8 @@ export function createSettingsPaneUsageStats(deps?: any) {
                 type: 'line',
                 smooth: true,
                 connectNulls: false,
-                showSymbol: isToday || days <= 1,
-                symbolSize: isToday ? 4 : 6,
+                showSymbol: isHourly || days <= 1,
+                symbolSize: isHourly ? 4 : 6,
                 lineStyle: {width: 2},
                 areaStyle: {opacity: 0.18},
                 emphasis: {focus: 'series'},
@@ -1477,7 +1477,7 @@ function normalizeSnapshot(raw?: any, range?: any) {
             days: Array.isArray(heatmap.days) ? heatmap.days : [],
         },
         dailyModelUsage: Array.isArray(snap.dailyModelUsage) ? snap.dailyModelUsage : [],
-        todayHourly: Array.isArray(snap.todayHourly) ? snap.todayHourly : [],
+        hourlyUsage: Array.isArray(snap.hourlyUsage) ? snap.hourlyUsage : [],
         models: Array.isArray(snap.models) ? snap.models : [],
         accounts: Array.isArray(snap.accounts) ? snap.accounts : [],
         purposes: Array.isArray(snap.purposes) ? snap.purposes : [],
