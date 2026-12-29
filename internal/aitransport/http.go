@@ -58,7 +58,7 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 	for attempt := 0; ; attempt++ {
 		proxy, err := aiProxyFunc(cfg.Proxy)
 		if err != nil {
-			return err
+			return configFailure(err)
 		}
 		req, err := t.buildChatRequest(context.WithValue(wireCtx, chatProxyKey{}, proxy), cfg, messages, tools)
 		if err != nil {
@@ -87,7 +87,10 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 			// 确定性故障（证书校验失败、TLS 握手失败）重试只会原样失败：不重试，直接交回原文。
 			reason, retryable := aiRequestErrorReason(err)
 			max := aiRetryAttempts(retryMax, 0)
-			if !retryable || attempt >= max {
+			if !retryable {
+				return configFailure(fmt.Errorf("请求 AI 接口失败：%w", err))
+			}
+			if attempt >= max {
 				return fmt.Errorf("请求 AI 接口失败：%w", err)
 			}
 			delay := aiRetryDelay(attempt, "", 0)
@@ -106,7 +109,7 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 			_ = resp.Body.Close()
 			max := aiRetryAttempts(retryMax, resp.StatusCode)
 			if attempt >= max {
-				return errors.New(aiStatusErrorBodyText(resp.StatusCode, body))
+				return statusFailure(resp, body, aiStatusErrorBodyText(resp.StatusCode, body))
 			}
 			delay := aiRetryDelay(attempt, resp.Header.Get("Retry-After"), resp.StatusCode)
 			// 429 是配额类限流：把服务端要求的等待时间回灌给限流器，冻结期内同 key 的其他请求（子代理、分类器、别的会话）一起排队，
@@ -117,7 +120,7 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 			emit(EventRetry, RetryPayload{Id: id, Attempt: attempt + 1, Max: max, DelayMs: int(delay.Milliseconds()), Reason: reason})
 			t.logf("warn", "AI 接口返回 %d，%s 后第 %d/%d 次重试", resp.StatusCode, delay.Round(time.Millisecond), attempt+1, max)
 			if !aiRetryWait(ctx, delay, touch) {
-				return errors.New(aiStatusErrorBodyText(resp.StatusCode, body))
+				return statusFailure(resp, body, aiStatusErrorBodyText(resp.StatusCode, body))
 			}
 			continue
 		}
@@ -129,7 +132,7 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 			_ = resp.Body.Close()
 			if cfg.BoundRoute {
 				// Strict route: never log endpoint error bodies or silently adjust the user's settings.
-				return fmt.Errorf("指定账号请求失败：HTTP %d", resp.StatusCode)
+				return statusFailure(resp, errBody, fmt.Sprintf("指定账号请求失败：HTTP %d", resp.StatusCode))
 			}
 			t.dumpRequestDiagnostics(cfg, messages, tools, resp.StatusCode, errBody)
 			// 参数型 400/422：服务端把允许范围写回错误体时，按上界收敛 max_tokens 再试一次。
@@ -202,7 +205,7 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 				touch()
 				continue
 			}
-			return errors.New(aiStatusErrorBodyText(resp.StatusCode, errBody))
+			return statusFailure(resp, errBody, aiStatusErrorBodyText(resp.StatusCode, errBody))
 		}
 		contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 		if contentType != "" && !strings.Contains(contentType, "text/event-stream") && !strings.Contains(contentType, "text/plain") {
@@ -531,10 +534,10 @@ func (t *Transport) buildChatRequest(ctx context.Context, cfg Config, messages [
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("请求地址无效：%w", err)
+		return nil, configFailure(fmt.Errorf("请求地址无效：%w", err))
 	}
 	if err := t.ApplyHeaders(req, cfg, provider, true); err != nil {
-		return nil, err
+		return nil, configFailure(err)
 	}
 	return req, nil
 }

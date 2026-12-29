@@ -61,6 +61,9 @@ const (
 	// 91 个工具定义），第三方网关的首 token 就要 5–8 秒：当日唯一成功的一次 7.759s，
 	// 另外三次恰好卡在旧的 8 秒上被掐断。20 秒留出余量，晚到的建议仍可采纳（TTL 180 秒）。
 	PredictTimeout = 20 * time.Second
+	// AdvisorIDPrefix 是独立顾问请求的标识。前缀不含会话 id，避免主会话的停止前缀误杀顾问。
+	AdvisorIDPrefix = "ai-advisor-"
+	AdvisorTimeout  = 30 * time.Second
 )
 
 // ErrPredictTimeout 是预测请求超过总期限的哨兵（绑定层据此静默收尾，不向主会话报错）。
@@ -156,7 +159,7 @@ type Config struct {
 	// 入口而不是补丁——载体键（messages/system/instructions）仍不允许由补丁覆盖。
 	SystemPromptInject string `json:"systemPromptInject,omitempty"`
 	Thinking           bool   `json:"thinking,omitempty"`
-	ThinkingBudget int            `json:"thinkingBudget,omitempty"`
+	ThinkingBudget     int    `json:"thinkingBudget,omitempty"`
 	// ReasoningEffort 仅用于 OpenAI 兼容协议，按 reasoning_effort 原样发送。
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	// ReasoningBody 是自定义推理模式的请求体补丁（选中档位的 body）；在请求体构造后合并，
@@ -320,6 +323,10 @@ type ErrorPayload struct {
 	Message         string `json:"message"`
 	// Retryable 表示整轮重发即可恢复（目前只有流中途被掐断）：前端据此自动重试。
 	Retryable bool `json:"retryable,omitempty"`
+	// 持续模式的终态提示，与本轮 Retryable 独立；未知时省略。
+	FailureKind  string `json:"failureKind,omitempty"`
+	FailureCode  string `json:"failureCode,omitempty"`
+	RetryAfterMs *int64 `json:"retryAfterMs,omitempty"`
 }
 
 type RetryPayload struct {

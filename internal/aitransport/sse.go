@@ -910,6 +910,14 @@ type streamAPIError struct {
 type permanentStreamError struct{ error }
 
 func (e streamAPIError) failure(fallback string) error {
+	err := e.streamError(fallback)
+	if code := e.failureCode(); code != "" {
+		return &terminalFailure{error: err, code: code}
+	}
+	return err
+}
+
+func (e streamAPIError) streamError(fallback string) error {
 	message := cmp.Or(strings.TrimSpace(e.Message), fallback)
 	code := strings.Trim(strings.ToLower(string(e.Code)), `"`)
 	transient := false
@@ -965,6 +973,9 @@ func aiStreamErrorText(err error) error {
 	}
 	if tool, ok := err.(*InterruptedToolError); ok {
 		return &InterruptedToolError{aiStreamErrorText(tool.Unwrap())}
+	}
+	if failure, ok := err.(*terminalFailure); ok {
+		return &terminalFailure{error: aiStreamErrorText(failure.error), code: failure.code, after: failure.after}
 	}
 	if _, permanent := err.(permanentStreamError); permanent || errors.Is(err, ErrStreamUpstreamError) || errors.Is(err, ErrStreamTruncated) {
 		return err
