@@ -6,8 +6,10 @@ export function appendModelSwitchNote(session: any, note: any) {
         role: 'user',
         kind: 'model-switch',
         systemNote: true,
-        content: '模型已从 ' + note.from + ' 更改为 ' + note.to,
+        content: note.effortOnly ? '思考强度已从 ' + note.from + ' 调整为 ' + note.to
+            : '模型已从 ' + note.from + ' 更改为 ' + note.to,
         modelNote: {
+            ...(note.effortOnly ? {effortOnly: true} : {}),
             from: note.from,
             to: note.to,
             account: note.account || '',

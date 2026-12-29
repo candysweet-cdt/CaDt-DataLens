@@ -761,7 +761,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 const pct = (effortPositionRatio(pos, len) * 100).toFixed(3) + '%';
                 sliderWrap.classList.remove('is-snapping');
                 body.classList.remove('is-auto');
-                fillEl.style.width = 'calc(' + pct + ' + 14px)';
+                fillEl.style.width = 'calc(' + pct + ' + 28px)';
                 thumbEl.style.left = pct;
                 valueLabel.textContent = model.stops[idx].label;
                 valueLabel.classList.remove('is-auto');
@@ -843,7 +843,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 slider.setValue(idx);
                 body.classList.toggle('is-auto', autoMode);
                 const pct = (effortPositionRatio(idx, len) * 100).toFixed(3) + '%';
-                fillEl.style.width = 'calc(' + pct + ' + 14px)';
+                fillEl.style.width = 'calc(' + pct + ' + 28px)';
                 thumbEl.style.left = pct;
                 valueLabel.textContent = autoMode ? model.autoLabel : model.stops[idx].label;
                 valueLabel.classList.toggle('is-auto', autoMode);

@@ -5,6 +5,7 @@
 // 因为那一段改错的后果不是报错，是模型拿着"还在等审批"的占位当结果继续干活。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {appendModelSwitchNote} from '../../../src/ai/panel/pure-misc.ts';
 import {
     normalizeMessage,
     normalizeApproval,
@@ -72,6 +73,14 @@ test('切换模型的留痕行：kind 与四字段都要保住', () => {
     });
     assert.equal(m.kind, 'model-switch');
     assert.deepEqual(m.modelNote, {from: 'a', to: 'b', account: 'x', effort: 'high'});
+});
+
+test('重载后保留思考强度文案和图标标记', () => {
+    const session = {messages: [] as any[]};
+    appendModelSwitchNote(session, {from: '中', to: '低', effortOnly: true});
+    const message = normalizeMessage(session.messages[0]);
+    assert.equal(message.content, '思考强度已从 中 调整为 低');
+    assert.equal(message.modelNote?.effortOnly, true);
 });
 
 test('没有 app 元数据的旧消息：按固定前缀认回应用消息，不显示成用户胶囊', () => {

@@ -33,6 +33,7 @@ type ChatMessage = {
     videos?: unknown[] | null;
     attachments?: unknown;
     ts?: number | string | null;
+    modelNote?: {effortOnly?: boolean};
     slimNote?: Record<string, unknown> | null;
     /** 跨会话来源（ai_new_session 从别的会话发来的用户消息）：有它就画来源标签。 */
     crossSession?: {fromSessionId?: string; fromSessionTitle?: string} | null;
@@ -81,6 +82,14 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
         const text = document.createElement('span');
         text.className = 'ai-model-switch-text';
         text.textContent = (message.content as string) || '模型已切换';
+        if (message.modelNote?.effortOnly) {
+            const brain = document.createElement('span');
+            brain.style.display = 'flex';
+            brain.innerHTML = iconSvg('brain', 14);
+            row.append(brain, text);
+            wrap.appendChild(row);
+            return;
+        }
         const info = document.createElement('span');
         info.className = 'ai-model-switch-info';
         info.innerHTML = iconSvg('info', 12);

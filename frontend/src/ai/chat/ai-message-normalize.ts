@@ -305,7 +305,7 @@ export type SessionTranscriptMessage = {
     dedupeKey?: string;
     crossSession?: {fromSessionId: string; fromSessionTitle: string; privacyOrigin?: boolean};
     privacyInfo?: MessagePrivacyInfo;
-    modelNote?: {from: string; to: string; account: string; effort: string};
+    modelNote?: {from: string; to: string; account: string; effort: string; effortOnly?: boolean};
     slimNote?: {percent: number; keptToolResults: number};
     app?: ReturnType<typeof normalizeAppMessage>;
     images?: NonNullable<ReturnType<typeof aiNormalizeImage>>[];
@@ -391,6 +391,7 @@ export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null 
             message.kind = 'model-switch';
             if (isConfigObject(raw.modelNote)) {
                 message.modelNote = {
+                    ...(raw.modelNote.effortOnly === true ? {effortOnly: true} : {}),
                     from: aiTextOf(raw.modelNote.from),
                     to: aiTextOf(raw.modelNote.to),
                     account: aiTextOf(raw.modelNote.account),

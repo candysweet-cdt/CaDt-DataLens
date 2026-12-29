@@ -109,8 +109,11 @@ test('底部思考强度：自动/手动分段 + 连续滑杆松手吸附，不�
     assert.match(js, /valueLabel\.textContent = autoMode \? model\.autoLabel : model\.stops\[idx\]\.label/, '首行读数在自动态显示自动/不设文案，手动显示档位文案');
     assert.doesNotMatch(js, /ai-model-picker-effort-cap/, '不再用 cap 方块补左端，避免与 fill 圆角拼接出凹口');
     assert.doesNotMatch(css, /\.ai-model-picker-effort-cap\b/, '旧 cap 方块样式已清理');
-    assert.match(css, /\.ai-model-picker-effort-fill \{[^}]*left:\s*-14px/s, 'fill 左端回伸 14px 与轨道左圆头齐平');
-    assert.match(js, /fillEl\.style\.width = 'calc\(' \+ pct \+ ' \+ 14px\)'/, 'fill 右端精确停在拇指中心');
+    assert.match(css, /\.ai-model-picker-effort-rail \{[^}]*left:\s*28px;\s*right:\s*28px/s, '行程内缩 28px 让两端各留 14px 轨道圆头');
+    assert.match(css, /\.ai-model-picker-effort-fill \{[^}]*left:\s*-28px/s, 'fill 左端回伸 28px 与轨道左圆头齐平');
+    assert.match(js, /fillEl\.style\.width = 'calc\(' \+ pct \+ ' \+ 28px\)'/, 'fill 右端精确停在拇指中心，最左档仍露 14px 蓝色填充');
+    assert.match(css, /\.ai-model-picker-effort-ticks \{[^}]*margin:\s*0 28px/s, '刻度行程与圆钮行程对齐');
+    assert.match(css, /\.ai-model-picker-slider \.ai-model-picker-range \{[^}]*padding:\s*0 14px/s, '原生 range 左右 padding 14px 与内缩行程对齐');
     assert.match(css, /\.ai-model-picker-effort-thumb \{[^}]*width:\s*28px/s, 'Codex 风格大圆钮');
     assert.match(css, /\.ai-model-picker-slider-wrap\.is-snapping \.ai-model-picker-effort-thumb \{[^}]*transition:\s*left var\(--dur-3\)/s, '松手吸附有过渡动画');
     assert.doesNotMatch(css, /\.ai-model-picker-auto\b/, '旧自动开关胶囊样式已清理');

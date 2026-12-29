@@ -37,7 +37,7 @@ function switchLabel(profile: AISettingsProfile | null, entry: AISettingsModelEn
     return (entry && entry.model) || (profile && profile.name) || '';
 }
 
-type ModelSwitchNote = {from: string; to: string; account: string; effort: string};
+type ModelSwitchNote = {from: string; to: string; account: string; effort: string; effortOnly?: boolean};
 
 export type AIModelSwitchNotesDeps = {
     /** 当前会话（无会话时 null；归档 / 读取失败 / 还没消息的会话不记留痕）。 */
@@ -56,12 +56,22 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
     const pendingModelSwitches = new Map<string, ModelSwitchNote>();
     /** 唤醒对账已经补过的「会话 + 起点 → 终点」：同一次换模型不重复写（起轮失败重试也不写两遍）。 */
     const reconciledWakes = new Set<string>();
+    const pendingEfforts = new Map<string, {profileId: string; modelId: string; model: string; from: string; to: string}>();
+
+    function recordEffort(session: SessionLike & {_loadError?: string}, profile: AISettingsProfile, entry: AISettingsModelEntry, before: string, to: string) {
+        const key = String(session.id);
+        if (!session.messages.length || session.archivedAt || session._loadError || pendingModelSwitches.has(key)) return;
+        const from = pendingEfforts.get(key)?.from ?? before;
+        if (from === to) pendingEfforts.delete(key);
+        else pendingEfforts.set(key, {profileId: profile.id, modelId: entry.id, model: entry.model || '', from, to});
+    }
 
     function record(fromProfile: AISettingsProfile | null, fromEntry: AISettingsModelEntry | null, toProfile: AISettingsProfile | null, toEntry: AISettingsModelEntry | null, session = deps.current()): void {
         // 归档 / 读取失败 / 还没消息的会话不记：那里没有「对话中途换模型」这回事。
         // _loadError 是宿主读盘失败时的临时标记，normalizeSession 不产出它（故按可选读）
         const loadError = session?._loadError;
         if (!session || session.archivedAt || loadError || !session.messages.length) return;
+        if (fromProfile?.id !== toProfile?.id || fromEntry?.id !== toEntry?.id) pendingEfforts.delete(String(session.id));
         const from = switchLabel(fromProfile, fromEntry);
         const to = switchLabel(toProfile, toEntry);
         if (!from || !to || from === to) return;
@@ -103,9 +113,16 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
         if (!session) return false;
         const key = String(session.id);
         const note = pendingModelSwitches.get(key);
+        const effort = pendingEfforts.get(key);
+        pendingEfforts.delete(key);
         if (note) {
             pendingModelSwitches.delete(key);
             deps.appendNote(session, note);
+            return true;
+        }
+        if (effort && wake?.profile && wake.entry && wake.profile.id === effort.profileId
+            && wake.entry.id === effort.modelId && wake.entry.model === effort.model) {
+            deps.appendNote(session, {from: effort.from, to: effort.to, account: wake.profile.name || '', effort: effort.to, effortOnly: true});
             return true;
         }
         if (wake && wake.autonomous) {
@@ -130,13 +147,14 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
     /** 丢空会话 / 删除 / 清空：挂起的留痕随会话一起丢，避免同 id 复用时弹旧记录。 */
     function discard(sessionId: string): void {
         const key = String(sessionId || '');
+        pendingEfforts.delete(key);
         if (key) pendingModelSwitches.delete(key);
         for (const item of Array.from(reconciledWakes)) {
             if (item.startsWith(key + '|')) reconciledWakes.delete(item);
         }
     }
 
-    return {record, flush, discard, label: switchLabel, pendingOf: (sessionId: string) => pendingModelSwitches.get(String(sessionId || '')) || null};
+    return {record, recordEffort, flush, discard, label: switchLabel, pendingOf: (sessionId: string) => pendingModelSwitches.get(String(sessionId || '')) || null};
 }
 
 export type AIModelActionsDeps = {
@@ -156,7 +174,7 @@ export type AIModelActionsDeps = {
     rememberModel: (accountId: string, entryId: string) => void;
     saveConfig: () => void;
     /** 切换留痕（模型 / 账号切换时记「起点 → 最终选择」）。 */
-    notes: {record: (fromProfile: AISettingsProfile | null, fromEntry: AISettingsModelEntry | null, toProfile: AISettingsProfile | null, toEntry: AISettingsModelEntry | null, session?:SessionLike|null) => void};
+    notes: Pick<ReturnType<typeof createAIModelSwitchNotes>, 'record' | 'recordEffort'>;
     /** 换模型后按阈值决定是否自动压缩上下文。 */
     maybeAutoCompact: (session: SessionLike) => void;
     /** 模型配置表命中：决定 chip 上的档位标签（模型 ID 后带账号与条目上下文，同菜单/留痕）。 */
@@ -171,12 +189,15 @@ export type AIModelActionsDeps = {
         ctxBanner: () => void;
         closePicker: () => void;
         flash: (message: string, isError?: boolean) => void;
+        /** 主模型 chip 重绘后的伴随刷新（会话顾问入口跟随模型 / 会话变化）。 */
+        afterRender?: () => void;
     };
 };
 
 export function createAIModelActions(deps: AIModelActionsDeps) {
     /** 单行模型 chip：图标 + 模型名 + 推理等级 + 展开箭头（不显示文字标签）。 */
     function renderModelChip(): void {
+        deps.ui.afterRender?.();
         const chip = deps.el && deps.el.modelChip;
         if (!chip) return;
         // chip 是「这个会话」的模型，不是窗口默认。
@@ -342,6 +363,8 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         const hit = deps.catalogMatch(entry.model || '', profile, entry);
         const menuKeys = reasoningLevelInfo(profile, entry, hit).options
             .map(([key]) => (String(key) === 'off' ? 'none' : String(key)));
+        const currentLabel = () => effortLabel(profile, scopedReasoning(session, profile, entry, hit), hit);
+        const before = currentLabel();
         const raw = String(level == null ? '' : level);
         const canonical = raw === 'off' ? 'none' : raw;
         if (!canonical) {
@@ -350,6 +373,7 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
                 delete session.reasoningOverride;
                 deps.session.persist();
                 renderModelChip();
+                deps.notes.recordEffort(session, profile, entry, before, currentLabel());
             }
             return;
         }
@@ -359,9 +383,12 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
                 + (menuKeys.join(' / ') || '无'), true);
             return;
         }
+        const previous = session.reasoningOverride;
+        if (previous?.profileId === profile.id && previous.modelId === entry.id && previous.level === canonical) return;
         session.reasoningOverride = {profileId: profile.id, modelId: entry.id, level: canonical};
         deps.session.persist();
         renderModelChip();
+        deps.notes.recordEffort(session, profile, entry, before, currentLabel());
     }
 
     /**
@@ -395,7 +422,7 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         return createAIModelActions({...deps, session, el:{...deps.el,modelChip:chip},
             applyWindowGroup:unchanged, applyWindowModel:unchanged, setGroupMember:unchanged,
             rememberModel:unchanged,saveConfig:unchanged,
-            notes:{record:(a,b,c,d)=>deps.notes.record(a,b,c,d,session.current())},
+            notes:{...deps.notes, record:(a,b,c,d)=>deps.notes.record(a,b,c,d,session.current())},
             ui:{...deps.ui,composer:refresh,stats:refresh,ctxBanner:refresh,
                 settingsPane:unchanged,modelList:unchanged,closePicker:unchanged},
         });

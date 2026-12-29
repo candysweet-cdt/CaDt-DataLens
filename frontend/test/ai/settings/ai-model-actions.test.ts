@@ -106,7 +106,7 @@ function makeActions(over: any = {}) {
             else account.lastModelId = entryId;
         },
         saveConfig: () => { calls.save += 1; },
-        notes: {record: (...args) => calls.record.push(args)},
+        notes: over.notes || {record: (...args) => calls.record.push(args), recordEffort: () => {}},
         maybeAutoCompact: (s) => calls.compact.push(s),
         ui: {
             profileSelect: () => { calls.profileSelect += 1; },
@@ -437,6 +437,9 @@ test('推理档：写会话级覆盖，不变更共享模型条目', () => {
     assert.equal(entry.reasoningEffort, undefined, '共享模型条目不动（其他会话不受影响）');
     assert.equal(calls.save, 0, '不写 ai-config.json（不会跨窗口广播）');
     assert.equal(calls.persist, 1, '只随当前会话持久化');
+    assert.equal(calls.flash.length, 0);
+    mod.setReasoningLevelFor(profile, entry, 'high');
+    assert.equal(calls.flash.length, 0, '重复选择不提示');
     mod.setReasoningLevelFor(profile, entry, 'medium');
     assert.equal(session.reasoningOverride.level, 'medium');
     mod.setReasoningLevelFor(profile, entry, 'bogus');
@@ -450,9 +453,29 @@ test('推理档：写会话级覆盖，不变更共享模型条目', () => {
     assert.equal(calls.persist, 3);
     mod.setReasoningLevelFor(profile, entry, '');
     assert.equal(session.reasoningOverride, undefined, '空串 = 跟随模型设置');
+    assert.equal(calls.flash.length, 1);
     assert.equal(calls.persist, 4);
     mod.setReasoningLevelFor(profile, entry, '');
     assert.equal(calls.persist, 4, '本来就没有覆盖时不再多写一次');
+    assert.equal(calls.flash.length, 1);
+});
+
+test('同模型调整思考强度合并留痕，切回原档或换模型则取消', () => {
+    globalThis.document = makeDoc();
+    const {notes, flushed} = makeNotes();
+    const {mod, session, config} = makeActions({notes});
+    const profile = config.profiles[0];
+    const entry = profile.models[0];
+    const set = level => mod.setReasoningLevelFor(profile, entry, level);
+    set('medium');
+    set('high');
+    assert.equal(notes.flush(session, {profile, entry}), true);
+    assert.deepEqual([flushed[0].note.from, flushed[0].note.to, flushed[0].note.effortOnly], ['自动', '高', true]);
+    set('medium');
+    set('high');
+    assert.equal(notes.flush(session, {profile, entry}), false);
+    set('');
+    assert.equal(notes.flush(session, {profile, entry: profile.models[1]}), false);
 });
 
 test('推理档：没有当前会话时什么都不写', () => {
