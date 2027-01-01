@@ -56,6 +56,7 @@ export const FACTORY_STYLES = {
     createModal: ['styles/components/dialogs.css'],
     openModal: ['styles/components/dialogs.css'],
     openActionMenu: ['styles/components/overlays.css'],
+    createContextMenu: ['styles/components/overlays.css'],
     installTooltip: ['styles/components/overlays.css'],
     createProgressBar: ['styles/components/feedback.css'],
     renderEmptyState: ['styles/components/feedback.css'],
@@ -441,7 +442,7 @@ export const WINDOW_STYLE_REQUIREMENTS = [
             {file: 'bridge/memo/memo-window.ts', factory: 'createButton'},
             {file: 'bridge/memo/bridge-memo-view.ts', factory: 'createInput'},
             {file: 'bridge/memo/memo-window.ts', factory: 'createModal'},
-            {file: 'bridge/memo/memo-window.ts', factory: 'openActionMenu'},
+            {file: 'core/ui/window-context-menu.ts', factory: 'createContextMenu'},
         ],
     },
     {

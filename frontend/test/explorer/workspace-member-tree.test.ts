@@ -267,14 +267,16 @@ test('member tree wires file management: multi-select, context menu, shortcuts, 
         // 右键菜单：文件节点有全套动作。
         one.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 5, clientY: 6}));
         const fileMenu = menus[0];
-        const labels = fileMenu.map((item: any) => item.label || '');
+        const labels = fileMenu.flatMap((item: any) => item.row || [item]).map((item: any) => item.label || '');
+        check(fileMenu[0].row.find((item: any) => item.label === '重命名…').disabled, '多选时禁用重命名');
         check(labels.includes('打开') && labels.includes('复制') && labels.includes('剪切') && labels.includes('粘贴') &&
             labels.includes('重命名…') && labels.includes('删除') && labels.includes('复制工作区路径') &&
             labels.includes('在文件管理器中显示'), 'file menu is fully wired: ' + labels.join('/'));
 
         // 右键菜单：成员根只有安全动作（可新建，不可重命名 / 删除）。
         find('summary', branch).dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true}));
-        const rootLabels = menus[1].map((item: any) => item.label || '');
+        const rootLabels = menus[1].flatMap((item: any) => item.row || [item]).map((item: any) => item.label || '');
+        check(menus[1][0].row.find((item: any) => item.label === '剪切').disabled, '成员根不可剪切');
         check(rootLabels.includes('新建'), 'member root can create inside: ' + rootLabels.join('/'));
         check(!rootLabels.includes('删除') && !rootLabels.includes('重命名…'), 'member root cannot be deleted or renamed');
 

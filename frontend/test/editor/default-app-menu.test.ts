@@ -29,7 +29,7 @@ function tabMenuFor(doc, calls) {
     };
     const mod = createEditorExportMenus(deps);
     mod.showTabMenu(doc, 10, 10);
-    return items;
+    return items[0].row;
 }
 
 function explorerMenuFor(info, calls) {

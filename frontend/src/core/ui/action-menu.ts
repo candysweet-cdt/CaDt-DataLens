@@ -1,7 +1,48 @@
-import {createButton} from './button.ts';
+import {createButton, type ButtonOptions} from './button.ts';
 import {overlayStack} from './overlay-stack.ts';
 
 export type ActionMenuItem = {icon?: string; shortcut?: string; sep?: boolean; danger?: boolean; title?: string; label?: string; disabled?: boolean; action?: () => void};
+
+/** 自定义分组布局的菜单。调用方按显示顺序创建菜单项，并负责挂载、定位和关闭。 */
+export function createMenuSurface(className: string, label: string) {
+    const element = document.createElement('div');
+    element.className = className;
+    element.setAttribute('role', 'menu');
+    element.setAttribute('aria-label', label);
+    const items: HTMLButtonElement[] = [];
+    function item(options: ButtonOptions, checked?: boolean) {
+        const button = createButton(options);
+        button.tabIndex = -1;
+        button.setAttribute('role', checked === undefined ? 'menuitem' : 'menuitemradio');
+        if (checked !== undefined) button.setAttribute('aria-checked', String(checked));
+        items.push(button);
+        return button;
+    }
+    function focusInitial() {
+        const enabled = items.filter(row => !row.disabled);
+        const first = enabled.find(row => row.getAttribute('aria-checked') === 'true') || enabled[0];
+        first?.focus({preventScroll: true});
+        if (element.scrollHeight > element.clientHeight) first?.scrollIntoView({block: 'nearest'});
+    }
+    element.addEventListener('keydown', event => {
+        if (event.isComposing || event.defaultPrevented) return;
+        const rows = items.filter(row => !row.disabled);
+        const index = rows.findIndex(row => row === document.activeElement);
+        if (index < 0) return;
+        let next: number;
+        switch (event.key) {
+            case 'Home': next = 0; break;
+            case 'End': next = rows.length - 1; break;
+            case 'ArrowDown': next = (index + 1) % rows.length; break;
+            case 'ArrowUp': next = (index + rows.length - 1) % rows.length; break;
+            default: return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        rows[next].focus();
+    });
+    return {element, item, focusInitial};
+}
 
 /** Simple non-modal action list inside a positioned host; no feature services or global listeners. */
 export function openActionMenu(host: HTMLElement, anchor: HTMLElement | {x: number; y: number}, items: ActionMenuItem[], options: {

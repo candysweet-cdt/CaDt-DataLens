@@ -203,9 +203,12 @@ function createOverlayStack() {
                 pendingActivate: !!desc.closeOnOutsideClick,
             };
             entries.push(entry);
-            // underEl（遮罩）钉在档位地板；el 压在地板之上、按栈位排序
-            applyZ(entry.underEl, OVERLAY_TIERS[kind]);
-            applyZ(entry.el, OVERLAY_TIERS[kind] + 1 + Math.min(entries.length - 1, TIER_STEP_CAP));
+            // 独立模态遮罩包住卡片时，遮罩本身形成层叠上下文，必须随卡片一起升层。
+            // 共享遮罩和卡片的兄弟遮罩仍留在档位地板。
+            const z = OVERLAY_TIERS[kind] + 1 + Math.min(entries.length - 1, TIER_STEP_CAP);
+            const wrapsCard = kind === 'modal' && entry.underEl && entry.el?.parentElement === entry.underEl;
+            applyZ(entry.underEl, wrapsCard ? z : OVERLAY_TIERS[kind]);
+            applyZ(entry.el, z);
             const handle = {
                 entry,
                 dispose() {

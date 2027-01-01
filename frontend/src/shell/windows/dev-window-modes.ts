@@ -31,7 +31,7 @@ function startConsoleWindowMode() {
     const consoleMenu = deps.createContextMenu();
     const dc = deps.createDebugConsole({
         detached: true,
-        showContextMenu: (items: any, x: number, y: number) => consoleMenu.open(items, x, y),
+        showContextMenu: (...args: Parameters<typeof consoleMenu.open>) => consoleMenu.open(...args),
         remote: (offset: any) => deps.backend.DebugConsoleRead(offset),
         onExport: async (name: string, text: string) => {
             try {

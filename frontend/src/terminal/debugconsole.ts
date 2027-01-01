@@ -168,8 +168,8 @@ export function createDebugConsole(opts: any = {}) {
                 {label: '全选', shortcut: 'Ctrl+A', icon: 'select-all', action: selectAllBody},
                 {label: '复制全部日志', icon: 'copy', action: copyLogsToClipboard},
                 {sep: true},
-                {label: '清空', icon: 'eraser', action: clearAll},
-            ], e.clientX, e.clientY);
+                {label: '清空', icon: 'eraser', danger: true, action: clearAll},
+            ], e.clientX, e.clientY, {variant: 'compact'});
         });
     }
 

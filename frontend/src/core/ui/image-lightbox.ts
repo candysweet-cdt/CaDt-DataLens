@@ -188,23 +188,19 @@ export function createImageLightbox(host: any, options: any = {}) {
         // 更晚打开的层自然排在栈顶，不再需要 defaultPrevented / DOM 反查让路特判。
     }
 
-    // 全局 window.resize 只装一次：ensureBuilt 会因宿主重建而多次执行。
+    // 只在灯箱打开时观察窗口与主题，关闭标签页后不保留宿主。
     // 宿主自身的尺寸变化另由 ResizeObserver 在 open 时绑定 stage，关闭即断开。
     function resizeToFit() {
         if (!opened || !naturalW || !naturalH || !root || !root.isConnected) return;
         if (Math.abs(scale - fitScale) < 0.01) computeFit();
     }
-    window.addEventListener('resize', resizeToFit);
+
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') resizeObserver = new ResizeObserver(resizeToFit);
     // 主题切换：查看层里的图是打开那一刻的快照（可视化卡片是静态 SVG data URL），
     // 不会随主题重渲染——继续开着就是「浅色遮罩上的深色图」。关掉让用户重开一次，
     // 比在查看层里复制一套 SSR 重渲染管线简单且不会与 widget 的主题逻辑漂移。
-    if (typeof MutationObserver !== 'undefined') {
-        new MutationObserver(() => {
-            if (opened) close();
-        }).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
-    }
+    const themeObserver=typeof MutationObserver==='undefined'?null:new MutationObserver(()=>{if(opened) close();});
 
     function applyScale() {
         if (!naturalW || !naturalH) return;
@@ -257,6 +253,8 @@ export function createImageLightbox(host: any, options: any = {}) {
             ? Math.min(openOptions.fitMaxScale, MAX_SCALE) : 1;
         image = targetImage || null;
         opened = true;
+        window.addEventListener('resize',resizeToFit);
+        themeObserver?.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
         const seq = ++openSeq;
         naturalW = 0;
         naturalH = 0;
@@ -330,6 +328,9 @@ export function createImageLightbox(host: any, options: any = {}) {
     function finalizeClose() {
         if (!opened) return;
         opened = false;
+        window.removeEventListener('resize',resizeToFit);
+        themeObserver?.disconnect();
+        options.onClosed?.();
         openSeq++;
         image = null;
         drag = null;
@@ -367,5 +368,5 @@ export function createImageLightbox(host: any, options: any = {}) {
         finalizeClose();
     }
 
-    return {open, close, isOpen: () => opened};
+    return {open, close, dismiss:()=>{flight?.stop();closing=false;finalizeClose();}, isOpen: () => opened};
 }

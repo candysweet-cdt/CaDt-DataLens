@@ -9,8 +9,6 @@ import {openEditMenu, editableHasSelection, execEditable, pasteTextIntoEditable,
 // lib.dom 的 window / document 是完整接口，桩只是 duck-typed 子集，故整块替换。
 (globalThis as any).window = {getSelection: () => null};
 
-const labelsOf = (items) => items.filter((item) => item.label).map((item) => item.label);
-
 // 编辑目标 / 后端 / 事件的桩都是 duck-typed 子集（只实现被测函数摸到的成员），
 // 而 src 的 EditableTarget 要求 focus/selection/value/setRangeText/dispatchEvent 齐全、
 // backend 是完整 Backend，故统一经 tgt() 转 any 传入。
@@ -20,29 +18,30 @@ function makeEvent(x = 10, y = 20): any {
     return {clientX: x, clientY: y, preventDefault() { this.defaultPrevented = true; }, defaultPrevented: false};
 }
 
-test('openEditMenu：四项结构齐全，有选区时剪切/复制可用', () => {
+test('openEditMenu：四键同行，保留图标、快捷键和选区操作', () => {
+    const commands: string[] = [];
+    globalThis.document = {execCommand(cmd) { commands.push(cmd); return true; }} as any;
     let captured = null;
-    openEditMenu((items, x, y) => { captured = {items, x, y}; }, makeEvent(11, 22),
-        tgt({selectionStart: 2, selectionEnd: 5}));
+    openEditMenu((items, x, y, options) => { captured = {items, x, y, options}; }, makeEvent(11, 22),
+        tgt({selectionStart: 2, selectionEnd: 5, focus() {}}));
     assert.equal(captured.x, 11);
     assert.equal(captured.y, 22);
-    // 撤销/重做不放右键菜单（定，推广到编辑区与输入框）
-    assert.deepEqual(labelsOf(captured.items), ['剪切', '复制', '粘贴', '全选']);
-    const cut = captured.items.find((item) => item.label === '剪切');
-    const copy = captured.items.find((item) => item.label === '复制');
-    assert.equal(cut.disabled, false, '有选区可剪切');
-    assert.equal(copy.disabled, false, '有选区可复制');
-    for (const item of captured.items) {
-        if (!item.sep) {
-            assert.ok(item.icon, '菜单项缺 icon: ' + item.label);
-            assert.equal(typeof item.action, 'function', '菜单项缺 action: ' + item.label);
-        }
-    }
+    assert.deepEqual(captured.options, {variant: 'command'});
+    assert.equal(captured.items.length, 1);
+    const {row} = captured.items[0];
+    assert.deepEqual(row.map(({label, shortLabel, icon, shortcut}) => [label, shortLabel, icon, shortcut]), [
+        ['剪切', '剪切', 'cut', 'Ctrl+X'], ['复制', '复制', 'copy', 'Ctrl+C'],
+        ['粘贴', '粘贴', 'paste', 'Ctrl+V'], ['全选', '全选', 'select-all', 'Ctrl+A'],
+    ]);
+    assert.equal(row[0].disabled, false, '有选区可剪切');
+    assert.equal(row[1].disabled, false, '有选区可复制');
+    for (const index of [0, 1, 3]) row[index].action();
+    assert.deepEqual(commands, ['cut', 'copy', 'selectAll']);
 });
 
 test('openEditMenu：无选区时剪切/复制灰置', () => {
     let captured = null;
-    openEditMenu((items) => { captured = items; }, makeEvent(), tgt({}));
+    openEditMenu((items) => { captured = items[0].row; }, makeEvent(), tgt({}));
     const cut = captured.find((item) => item.label === '剪切');
     const copy = captured.find((item) => item.label === '复制');
     assert.equal(cut.disabled, true);
@@ -52,7 +51,7 @@ test('openEditMenu：无选区时剪切/复制灰置', () => {
 test('openEditMenu：options.paste 覆盖默认粘贴（composer 的图片/折叠分支）', () => {
     let captured = null;
     const customPaste = () => {};
-    openEditMenu((items) => { captured = items; }, makeEvent(), tgt({}), {paste: customPaste});
+    openEditMenu((items) => { captured = items[0].row; }, makeEvent(), tgt({}), {paste: customPaste});
     const paste = captured.find((item) => item.label === '粘贴');
     assert.equal(paste.action, customPaste);
 });
@@ -128,7 +127,7 @@ test('兜底：目标不是输入面不出手；是输入面则 preventDefault +
     globalThis.document = {addEventListener(_type, fn) { handlers.push(fn); }} as any;
     let opened = 0;
     let openedFirstItem = '';
-    bindEditableContextMenuFallback((items) => { opened++; openedFirstItem = items[0].label; });
+    bindEditableContextMenuFallback((items) => { opened++; openedFirstItem = items[0].row[0].label; });
     const ctxHandler = handlers[handlers.length - 1];
     const miss = makeEvent();
     miss.target = {closest: () => null};

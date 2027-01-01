@@ -98,6 +98,8 @@ type CtxOpenOptions = {
     focusFirst?: boolean;
     anchor?: Element | null;
     anchorAbove?: boolean;
+    /** 仅选择外观，子菜单沿用公共悬停与默认子项逻辑。 */
+    variant?: 'command' | 'compact';
     ignoreScrollWithin?: string;
     _origin?: Element | null;
 };
@@ -137,7 +139,10 @@ export function createContextMenu() {
             if (key >= depth) cancelPendingClose(key);
         }
         while (panels.length > depth + 1) {
-            delete (subOpen as Record<number, any>)[panels.length - 2];
+            const level = panels.length - 2;
+            const entry = (subOpen as Record<number, any>)[level];
+            entry?.anchor.setAttribute('aria-expanded', 'false');
+            delete (subOpen as Record<number, any>)[level];
             const panel = panels.pop();
             panel!.remove();
         }
@@ -152,6 +157,7 @@ export function createContextMenu() {
             stackHandle = null;
         }
         root.classList.add('hidden');
+        root.classList.remove('ctx-command', 'ctx-compact');
         root.textContent = '';
         isOpen = false;
         openOptions = {};
@@ -233,6 +239,7 @@ export function createContextMenu() {
         // 子菜单压在本实例菜单之上逐层 +1（基准由弹层栈在 open 时分配）
         panel.style.zIndex = String(menuBaseZ + depth + 1);
         panels.push(panel);
+        anchor.setAttribute('aria-expanded', 'true');
         (subOpen as Record<number, any>)[depth] = {anchor, panel};
         document.body.appendChild(panel);
         render(panel, items, depth + 1, parentItem);
@@ -282,6 +289,9 @@ export function createContextMenu() {
 
 // ===== 菜单行渲染与键盘导航 =====
     function render(panel: HTMLElement, items: any, depth: number, parentItem?: any) {
+        const command = openOptions.variant === 'command' || openOptions.variant === 'compact';
+        if (command) panel.classList.add('ctx-command');
+        if (openOptions.variant === 'compact') panel.classList.add('ctx-compact');
         panel.onkeydown = openOptions.focusFirst ? e => {
             if (e.isComposing || e.defaultPrevented) return;
             const rows = focusableRows(panel);
@@ -290,6 +300,9 @@ export function createContextMenu() {
                 const anchor = (subOpen as Record<number, any>)[depth - 1]?.anchor as HTMLElement | undefined;
                 closeDeeper(depth - 1);
                 anchor?.focus({preventScroll: true});
+            } else if (command && rows[index]?.classList.contains('menu-btn') && ['ArrowRight', 'ArrowLeft'].includes(e.key)) {
+                const buttons = rows.filter(b => b.parentElement === rows[index].parentElement);
+                buttons[(buttons.indexOf(rows[index]) + (e.key === 'ArrowRight' ? 1 : buttons.length - 1)) % buttons.length]?.focus();
             } else if (rows.length && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
                 const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1
                     : (index + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length;
@@ -312,6 +325,7 @@ export function createContextMenu() {
                 // 紧凑按钮行（markdown-live-edit-handoff.md §3）：一行并排的高频操作小按钮。
                 // 按钮是原生 button，可读标签 + 原生 Tab 焦点；键位提示进 title 悬停提示。
                 const line = el('div', 'menu-btn-row');
+                if (command) line.addEventListener('mouseenter', e => maybeCloseDeeper(depth, e));
                 for (const btn of item.row) {
                     if (!btn || btn.sep) continue;
                     const b = createButton({label: String(btn.label || '').trim() || '操作', appearance: 'plain',
@@ -319,7 +333,8 @@ export function createContextMenu() {
                     b.textContent = '';
                     const icon = el('span', 'mi-icon');
                     renderMenuIcon(icon, btn);
-                    b.append(icon, el('span', 'mi-label', btn.label));
+                    b.append(icon, el('span', 'mi-label', btn.shortLabel || btn.label));
+                    if (btn.shortLabel) b.setAttribute('aria-label', btn.label);
                     if (btn.shortcut) b.appendChild(el('span', 'mi-key', displayAccel(btn.shortcut)));
                     b.title = btn.shortcut ? btn.label + '（' + displayAccel(btn.shortcut) + '）' : btn.label;
                     b.addEventListener('click', (e) => {
@@ -338,9 +353,11 @@ export function createContextMenu() {
             const row = createButton({label: String(item.label || '').trim() || '操作', appearance: 'plain',
                 className: 'menu-item ctx-item' + (rich ? ' ctx-rich' : '') +
                     (item.disabled ? ' disabled' : '') + (item.danger ? ' danger' : ''), disabled: !!item.disabled});
+            if (command && typeof item.title === 'string') row.title = item.title;
             row.textContent = '';
             const icon = el('span', 'mi-icon');
             renderMenuIcon(icon, rich ? {...item, checked: false} : item);
+            if (command && item.icon) icon.dataset.menuIcon = item.icon;
             const label = el('span', 'mi-label', item.label);
             const key = el('span', 'mi-key', displayAccel(item.shortcut || ''));
             if (rich) {
@@ -375,6 +392,7 @@ export function createContextMenu() {
                     row.insertBefore(hint, key);
                 }
                 row.setAttribute('aria-haspopup', 'true');
+                row.setAttribute('aria-expanded', 'false');
                 row.addEventListener('mouseenter', () => {
                     if (!item.disabled) openSubmenu(row, item.submenu, depth, item);
                 });
@@ -395,6 +413,17 @@ export function createContextMenu() {
                         return;
                     }
                     openSubmenu(row, item.submenu, depth, item, openOptions.focusFirst && e.detail === 0);
+                });
+            } else if (item.toggleInPlace) {
+                // 同步开关从 checked getter 回读，切换后可直接继续选操作。
+                row.addEventListener('mouseenter', e => maybeCloseDeeper(depth, e));
+                row.setAttribute('aria-pressed', String(!!item.checked));
+                row.addEventListener('click', e => {
+                    e.stopPropagation();
+                    if (item.disabled) return;
+                    item.action();
+                    renderMenuIcon(icon, item);
+                    row.setAttribute('aria-pressed', String(!!item.checked));
                 });
             } else {
                 row.addEventListener('mouseenter', (e) => maybeCloseDeeper(depth, e));

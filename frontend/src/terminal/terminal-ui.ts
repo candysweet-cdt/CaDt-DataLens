@@ -148,16 +148,14 @@ function openGitFileMenu(path: any, state: any, x: any, y: any) {
         {label: '显示差异', icon: 'diff', action: () => deps.showGitDiff(path)},
         {label: '跳转到源', icon: 'file', action: () => deps.openPathsHere([path])},
         {label: '文件历史', icon: 'history', action: () => deps.showGitFileHistory(path)},
-        {sep: true},
-        {label: '作为补丁复制到剪贴板', icon: 'copy', action: () => copyGitPatch(path)},
+        {label: '复制补丁', icon: 'copy', action: () => copyGitPatch(path)},
+        {label: '刷新', icon: 'refresh', action: () => deps.refreshGitStatus()},
         {sep: true},
         {label: '回滚更改', icon: 'undo', danger: true, action: () => {
             const what = isUntracked ? '该文件未被版本管理，回滚将删除文件：' : '将丢弃该文件的全部未提交修改：';
             deps.openConfirmDialog(what + '\n' + path, () => deps.gitRollbackPaths([path], isUntracked ? [path] : []), '回滚', '回滚更改', 'danger');
         }},
-        {sep: true},
-        {label: '刷新', icon: 'refresh', action: () => deps.refreshGitStatus()},
-    ], x, y);
+    ], x, y, {variant: 'command'});
 }
 
 // 回滚全部未提交更改：tracked 丢弃修改，untracked 删除文件。危险二次确认走统一弹窗。

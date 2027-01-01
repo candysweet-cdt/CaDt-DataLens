@@ -3,6 +3,7 @@ import {basename} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {defineConfig} from 'vite';
 import {guardWindowEntries} from './scripts/window-entries.mjs';
+import {expandStaticIcons} from './scripts/static-icons.ts';
 
 import {compileBuiltInThemeCss, legacyThemeMap, UI_THEME_VARS} from './src/core/theme/theme-model.js';
 
@@ -149,7 +150,12 @@ function dropLegacyKatexFonts() {
 }
 
 export default defineConfig({
-    plugins: [guardWindowEntries(windowEntries), settingsEntry(), settingsStandaloneEntry(), preloadSettingsEntry(), injectBuiltInThemes(), dropLegacyKatexFonts()],
+    plugins: [
+        guardWindowEntries(windowEntries), settingsEntry(), settingsStandaloneEntry(),
+        // 两个设置入口均从原始 index.html 抽取片段，必须在它们之后展开图标。
+        {name: 'cadt-static-icons', transformIndexHtml: {order: 'pre', handler: expandStaticIcons}},
+        preloadSettingsEntry(), injectBuiltInThemes(), dropLegacyKatexFonts(),
+    ],
     build: {
         rollupOptions: {
             input: {

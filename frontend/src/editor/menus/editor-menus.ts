@@ -4,7 +4,7 @@
 //
 // deps 由 main.js 显式传入（getter 延迟求值）；原裸标识符引用已重写为 deps.X，
 // 对象简写位展开为 key: deps.X。
-import {isDocReadOnly} from '../../core/readonly.ts';
+import {isDocHeavy, isDocReadOnly} from '../../core/readonly.ts';
 import {scratchExtFromName} from '../../core/scratch.ts';
 import {renderCodeShot, planCodeShot} from '../../core/code-shot.ts';
 import {copyImageBlobToClipboard} from '../../core/image-clipboard.ts';
@@ -159,41 +159,32 @@ function ctxFold(command: any) {
 }
 
 // —— 行级操作（调研 #23）：排序 / 去重 / 反序 / 拼接 ——
-// 作用范围：有选区取选区覆盖的整行（结束落在行首时不含该行），无选区取光标行。
+// 只看选区端点，不在每次右键时遍历整段文本。结束落在行首时不含该行。
+function lineOpRange() {
+    const ace = deps.editor?.aceEditor;
+    if (deps.currentMode !== 'code' || !ace?.session || !deps.file || isDocReadOnly(deps.file, deps.settings)) return null;
+    const {start, end} = ace.getSelectionRange();
+    const endRow = end.row - (end.column === 0 ? 1 : 0);
+    return endRow > start.row ? {ace, startRow: start.row, endRow} : null;
+}
+
 // 回写走 session.replace（一次 replace = 一个 undo 单元），Ctrl+Z 可整步撤回。
-function lineOpTarget() {
-    const ace = deps.editor && deps.editor.aceEditor;
-    if (!ace || !ace.session) return null;
-    const sel = ace.getSelectionRange();
-    let startRow = sel.start.row;
-    let endRow = sel.end.row;
-    const multi = startRow !== endRow || sel.start.column !== sel.end.column;
-    if (multi && sel.end.column === 0 && endRow > startRow) endRow -= 1;
-    const lines: string[] = [];
-    for (let row = startRow; row <= endRow; row += 1) lines.push(ace.session.getLine(row));
-    return {ace, session: ace.session, startRow, endRow, lines};
-}
-
-function lineOpReady() {
-    if (!deps.file || deps.file.binary) return false;
-    if (isDocReadOnly(deps.file, deps.settings)) return false;
-    if (deps.currentMode !== 'code' || !deps.editor || !deps.editor.aceEditor) return false;
-    return true;
-}
-
 function applyLineOp(transform: (lines: string[]) => string[] | string | null) {
-    const target = lineOpTarget();
+    const target = lineOpRange();
     if (!target) return;
+    const lines: string[] = [];
+    for (let row = target.startRow; row <= target.endRow; row += 1) lines.push(target.ace.session.getLine(row));
+    if (!canOperateOnLines(lines)) return;
     let next: string[] | string | null = null;
     try {
-        next = transform(target.lines.map((line) => line));
+        next = transform(lines);
     } catch (e) {
         deps.flash('行操作失败：' + ((e as Error)?.message || e), true);
         return;
     }
     if (next == null) return;
     const text = Array.isArray(next) ? next.join('\n') : String(next);
-    if (text === target.lines.join('\n')) {
+    if (text === lines.join('\n')) {
         deps.flash('内容没有变化');
         return;
     }
@@ -202,8 +193,8 @@ function applyLineOp(transform: (lines: string[]) => string[] | string | null) {
         deps.flash('行操作失败：找不到 Range 构造器', true);
         return;
     }
-    const lastCol = target.session.getLine(target.endRow).length;
-    target.session.replace(new Range(target.startRow, 0, target.endRow, lastCol), text);
+    const lastCol = lines[lines.length - 1].length;
+    target.ace.session.replace(new Range(target.startRow, 0, target.endRow, lastCol), text);
     target.ace.focus();
 }
 
@@ -284,6 +275,17 @@ async function exportCodeShot() {
     }
 }
 
+// 空组不占分隔线；插件由宿主自带分隔线，仍追加在一级菜单末尾。
+function menuGroups(...groups: any[][]) {
+    const items: any[] = [];
+    for (const group of groups) {
+        if (!group.length) continue;
+        if (items.length) items.push({sep: true});
+        items.push(...group);
+    }
+    return items;
+}
+
 function showEditorMenu(x: any, y: any) {
     if (!deps.ctxMenu || !deps.file) return;
     const code = deps.currentMode === 'code' && !!deps.editor && !!deps.editor.aceEditor;
@@ -303,34 +305,23 @@ function showEditorMenu(x: any, y: any) {
     // 代码视图下提供运行入口，可用状态与标题栏 ▶ / 工具菜单一致
     const runSupported = !!deps.runController && !readonly &&
         deps.runController.isSupported({name: deps.file.name, path: deps.file.path});
-    deps.ctxMenu.open([
-        // 撤销/重做不放右键菜单（既定原则：菜单只留操作，撤销走 Ctrl+Z/Y）。
-        {label: '剪切', shortcut: 'Ctrl+X', icon: 'cut', disabled: !editable || readonly, action: ctxCut},
-        {label: '复制', shortcut: 'Ctrl+C', icon: 'copy', disabled: !editable, action: ctxCopy},
-        {label: '粘贴', shortcut: 'Ctrl+V', icon: 'paste', disabled: !editable || readonly, action: ctxPaste},
-        {label: '全选', shortcut: 'Ctrl+A', icon: 'select-all', disabled: !editable, action: ctxSelectAll},
-        // 列选择模式（调研 #24）：开模式后左键直接拖矩形、Shift+方向键扩展；
-        // 不按模式时仍可用中键拖动或 Alt+单击补光标（原有行为不变）。
-        {
-            label: '列选择模式',
-            icon: 'group',
-            checked: !!(deps.editor && deps.editor.aceEditor && deps.editor.aceEditor.$cadtColumnMode),
-            disabled: !code,
-            action: () => {
-                const ace = deps.editor && deps.editor.aceEditor;
-                if (!ace) return;
-                const on = toggleAceColumnSelect(ace);
-                deps.flash(on ? '列选择模式：开（左键拖动选中矩形，Shift+方向键扩展）' : '列选择模式：关');
-            },
-        },
+    const quick = editable ? [{row: [
+        {label: '剪切', shortcut: 'Ctrl+X', icon: 'cut', disabled: readonly || !selection, action: ctxCut},
+        {label: '复制', shortcut: 'Ctrl+C', icon: 'copy', disabled: !selection, action: ctxCopy},
+        {label: '粘贴', shortcut: 'Ctrl+V', icon: 'paste', disabled: readonly, action: ctxPaste},
+        {label: '全选', shortcut: 'Ctrl+A', icon: 'select-all', action: ctxSelectAll},
+    ]}] : [];
+    const selectionItems = [
+        ...referenceItems,
         ...(canShot ? [{
             label: '代码截图',
-            icon: 'save',
+            icon: 'camera',
+            defaultSubKey: 'editor-code-shot', defaultSub: 'copy',
             submenu: [
-                {label: '带标题', checked: !!deps.settings.codeShotTitle, action: toggleCodeShotTitle},
+                {label: '带标题', get checked() { return !!deps.settings.codeShotTitle; }, toggleInPlace: true, action: toggleCodeShotTitle},
                 {sep: true},
-                {label: '复制为图片', icon: 'copy', action: copyCodeShot},
-                {label: '导出为 PNG…', icon: 'save', action: exportCodeShot},
+                {label: '复制为图片', icon: 'copy', subId: 'copy', action: copyCodeShot},
+                {label: '导出为 PNG…', icon: 'save', subId: 'png', action: exportCodeShot},
             ],
         }] : []),
         // 从选区建临时文件（对齐 JetBrains Alt+Enter → Create new scratch file from selection）：
@@ -341,80 +332,82 @@ function showEditorMenu(x: any, y: any) {
             action: () => deps.createScratchFile(
                 deps.workspaceFolder, scratchExtFromName(deps.file && deps.file.name), {content: selection}),
         }] : []),
-        {sep: true},
-        {label: '查找…', shortcut: 'Ctrl+F', icon: 'search', disabled: !editable, action: ctxFind},
-        // 光标 → JSONPath（docs/unfinished-plans/json-cursor-path-copy.md）：编排全在 editor/json-path-copy.js，
-        // 只有 JSON / JSONL 文档才出现；路径取不到（越界等）时置灰
-        ...(deps.canCopyJsonPath ? [{
-            label: '复制 JSON 路径',
-            shortcut: 'Alt+Shift+P',
-            icon: 'copy',
-            disabled: !deps.canCopyJsonPath(),
-            action: deps.copyJsonPath,
+    ];
+    const commands = [
+        ...(editable ? [{label: '查找…', shortcut: 'Ctrl+F', icon: 'search', action: ctxFind}] : []),
+        ...(deps.canCopyJsonPath?.() ? [{
+            label: '复制 JSON 路径', shortcut: 'Alt+Shift+P', icon: 'copy', action: deps.copyJsonPath,
         }] : []),
-        {label: '格式化', shortcut: 'Ctrl+Alt+L', disabled: !deps.file || readonly || !!deps.file.format.rawOnly, action: deps.formatDocument},
-        {label: '重新加载', icon: 'refresh', disabled: !hasPath, action: deps.requestReload},
-        ...(code ? [{sep: true}, {label: '运行', shortcut: 'F5', icon: 'play', disabled: !runSupported, action: () => deps.runController.run()}] : []),
-        {sep: true},
-        {
+        ...(!readonly && deps.file.format && !deps.file.format.rawOnly ? [{
+            label: '格式化', icon: 'braces', shortcut: 'Ctrl+Alt+L', action: deps.formatDocument,
+        }] : []),
+        ...(lineOpRange() ? [{label: '行操作', icon: 'sort', submenu: lineMenuItems()}] : []),
+        ...(code && runSupported ? [{label: '运行', shortcut: 'F5', icon: 'play', action: () => deps.runController.run()}] : []),
+    ];
+    const more = menuGroups([
+        ...(code ? [{
+            label: '列选择模式', icon: 'group', toggleInPlace: true,
+            get checked() { return !!deps.editor?.aceEditor?.$cadtColumnMode; },
+            action: () => {
+                const ace = deps.editor?.aceEditor;
+                if (!ace) return;
+                const on = toggleAceColumnSelect(ace);
+                deps.flash(on ? '列选择模式：开（左键拖动选中矩形，Shift+方向键扩展）' : '列选择模式：关');
+            },
+        }] : []),
+        ...(code && !isDocHeavy(deps.file) ? [{
             label: '折叠',
             icon: 'chevron-down',
-            disabled: !code,
+            // 折叠和书签只给当前项 subId，批量操作不会被记为默认项。
+            defaultSubKey: 'editor-fold', defaultSub: 'current',
             submenu: [
-                {label: '折叠当前', action: () => ctxFold('fold')},
+                {label: '折叠当前', subId: 'current', action: () => ctxFold('fold')},
                 {label: '展开当前', action: () => ctxFold('unfold')},
                 {sep: true},
                 {label: '全部折叠', action: () => ctxFold('foldall')},
                 {label: '全部展开', action: () => ctxFold('unfoldall')},
             ],
-        },
-        {sep: true},
-        {
-            // 行级操作（调研 #23）：CSV/JSONL/清单类文本的高频手改动作，不必绕去批量转换工具。
-            // 没有选区时作用于光标行；只有一行时排序/去重/反序/拼接都无意义，整组置灰。
-            label: '行操作',
-            icon: 'sort',
-            disabled: !lineOpReady(),
-            submenu: [
-                {label: '升序排序', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? sortLines(lines) : null)},
-                {label: '降序排序', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? sortLines(lines, {desc: true}) : null)},
-                {label: '排序（忽略大小写）', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? sortLines(lines, {ignoreCase: true}) : null)},
-                {label: '按行长度排序', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? sortLines(lines, {byLength: true}) : null)},
-                {sep: true},
-                {label: '去重（保留首次出现）', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? dedupeLines(lines) : null)},
-                {label: '去重（忽略大小写）', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? dedupeLines(lines, {ignoreCase: true}) : null)},
-                {label: '反序', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? reverseLines(lines) : null)},
-                {sep: true},
-                {label: '拼接为一行（空格）', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? joinLines(lines, ' ') : null)},
-                {label: '拼接为一行（逗号）', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? joinLines(lines, ', ') : null)},
-                {label: '拼接为一行（直接相连）', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? joinLines(lines, '') : null)},
-            ],
-        },
-        {sep: true},
-        {
+        }] : []),
+        ...(editable ? [{
             label: '书签',
             icon: 'bookmark',
-            disabled: !editable,
+            defaultSubKey: 'editor-bookmark', defaultSub: 'toggle',
             submenu: [
-                {label: '切换当前行书签', shortcut: 'F11', action: deps.toggleBookmark},
+                {label: '切换当前行书签', shortcut: 'F11', subId: 'toggle', action: deps.toggleBookmark},
                 {label: '书签总览…', shortcut: 'Shift+F11', action: deps.openBookmarkList},
                 {label: '清除本文档书签', action: deps.clearCurrentDocBookmarks},
             ],
-        },
-        {sep: true},
-        ...referenceItems,
-        ...(referenceItems.length ? [{sep: true}] : []),
-        {label: '复制文件路径', icon: 'copy', disabled: !hasPath, action: () => deps.copyText(deps.file.path, '路径')},
-        {label: '打开文件位置', icon: 'folder', disabled: !hasPath, action: deps.showInFolder},
-        // 实时预览外置窗（辅助窗第二批）：md/html/svg/图片可开，保存落盘后自动跟随
-        ...(deps.pickPreviewKind && deps.file && deps.file.path && deps.pickPreviewKind(deps.file.path) ? [{
-            label: '在独立窗口实时预览',
-            icon: 'new-window',
-            action: () => deps.openLivePreview && deps.openLivePreview(),
         }] : []),
-        // 插件命令（contexts 含 editorContext）：菜单项由宿主组装后注入，本域不碰插件逻辑
-        ...(deps.pluginEditorMenuItems ? deps.pluginEditorMenuItems() : []),
-    ], x, y);
+    ], hasPath ? [
+        {label: '重新加载', icon: 'refresh', action: deps.requestReload},
+        {label: '复制文件路径', icon: 'copy', action: () => deps.copyText(deps.file.path, '路径')},
+        {label: '打开文件位置', icon: 'folder', action: deps.showInFolder},
+        ...(deps.pickPreviewKind?.(deps.file.path) ? [{
+            label: '在独立窗口实时预览', icon: 'new-window', action: () => deps.openLivePreview?.(),
+        }] : []),
+    ] : []);
+    const items = menuGroups(quick, selectionItems, commands,
+        more.length ? [{label: '更多操作', icon: 'more', submenu: more}] : []);
+    const plugins = deps.pluginEditorMenuItems?.() || [];
+    items.push(...(!items.length && plugins[0]?.sep ? plugins.slice(1) : plugins));
+    if (items.length) deps.ctxMenu.open(items, x, y, {variant: 'command'});
+}
+
+function lineMenuItems() {
+    return [
+        {label: '升序排序', action: () => applyLineOp(sortLines)},
+        {label: '降序排序', action: () => applyLineOp(lines => sortLines(lines, {desc: true}))},
+        {label: '排序（忽略大小写）', action: () => applyLineOp(lines => sortLines(lines, {ignoreCase: true}))},
+        {label: '按行长度排序', action: () => applyLineOp(lines => sortLines(lines, {byLength: true}))},
+        {sep: true},
+        {label: '去重（保留首次出现）', action: () => applyLineOp(dedupeLines)},
+        {label: '去重（忽略大小写）', action: () => applyLineOp(lines => dedupeLines(lines, {ignoreCase: true}))},
+        {label: '反序', action: () => applyLineOp(reverseLines)},
+        {sep: true},
+        {label: '拼接为一行（空格）', action: () => applyLineOp(lines => joinLines(lines, ' '))},
+        {label: '拼接为一行（逗号）', action: () => applyLineOp(lines => joinLines(lines, ', '))},
+        {label: '拼接为一行（直接相连）', action: () => applyLineOp(lines => joinLines(lines, ''))},
+    ];
 }
 
 function showBlankMenu(x: any, y: any) {
@@ -432,7 +425,7 @@ function showBlankMenu(x: any, y: any) {
         : deps.workspaceFolder;
     if (boundFolder) items.push({label: '关闭文件夹', icon: 'close', action: deps.closeFolder});
     items.push({sep: true}, {label: '设置…', shortcut: 'Ctrl+,', icon: 'gear', action: () => deps.openSettings('general')});
-    deps.ctxMenu.open(items, x, y);
+    deps.ctxMenu.open(items, x, y, {variant: 'compact'});
 }
 
 function initContextMenus() {

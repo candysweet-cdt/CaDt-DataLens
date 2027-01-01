@@ -171,6 +171,8 @@ select,
 .menu-btn .mi-label { flex: none; }
 .menu-btn .mi-key { display: none; }
 
+/* 命令菜单与独立窗口共用的视觉规则见 components/overlays.css。 */
+
 .ctx-item .ctx-arrow {
     flex: none;
     margin-left: 4px;

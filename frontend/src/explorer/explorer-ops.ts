@@ -1002,8 +1002,8 @@ function showExplorerMenu(info: any, x: any, y: any) {
     if (!deps.ctxMenu || !info) return;
     // 「临时草稿」固定节点是界面给的入口，不是一个用户可以搬/删的普通目录：
     // 只给「新建草稿 / 刷新 / 定位 / 去清理」四件事，避免误删整个 scratch 目录。
+    const readOnly = !!(deps.settings && deps.settings.readOnlyMode);
     if (info.scratch) {
-        const readOnly = !!(deps.settings && deps.settings.readOnlyMode);
         deps.ctxMenu.open([
             {label: '新建临时文件', icon: 'plus', disabled: readOnly, submenu: scratchMenuItems(info.path)},
             {sep: true},
@@ -1011,7 +1011,7 @@ function showExplorerMenu(info: any, x: any, y: any) {
             {label: '在文件管理器中显示', icon: 'folder', action: () => deps.showPathInFolder(info.path)},
             {sep: true},
             {label: '存储与清理…', icon: 'gear', action: () => deps.openSettings && deps.openSettings('storage')},
-        ], x, y);
+        ], x, y, {variant: 'command'});
         return;
     }
     const isDir = !!info.isDir;
@@ -1019,14 +1019,23 @@ function showExplorerMenu(info: any, x: any, y: any) {
     const targets = selected.length ? selected : [{path: info.path, name: info.name, isDir}];
     const rootPath = deps.explorer && deps.explorer.getRoot ? deps.explorer.getRoot() : '';
     const deletable = targets.filter((item: any) => !(rootPath && samePathValue(rootPath, item.path)));
-    const items: any[] = [];
+    const items: any[] = [
+        {row: [
+            {label: '剪切', shortLabel: '剪切', icon: 'cut', shortcut: 'Ctrl+X', disabled: readOnly, action: () => setFileClipboard(targets, true)},
+            {label: '复制', shortLabel: '复制', icon: 'copy', shortcut: 'Ctrl+C', action: () => setFileClipboard(targets, false)},
+            // 系统剪贴板要异步读取，不能按内存态禁用粘贴。
+            {label: '粘贴', shortLabel: '粘贴', icon: 'paste', shortcut: 'Ctrl+V', disabled: readOnly, action: () => pasteFileClipboard(info)},
+            {label: '重命名…', shortLabel: '重命名', icon: 'rename', disabled: readOnly || targets.length !== 1, action: () => openRenameEntryDialog(info)},
+        ]},
+        {sep: true},
+    ];
     // 低频项收进菜单最底部的「更多…」二级菜单（文件菜单瘦身）：在新窗口打开 / 独立窗口查看 / 阅读此文件 / 计算哈希。
     const moreItems: any[] = [];
     if (isDir) {
         items.push({
             label: '新建',
             icon: 'plus',
-            disabled: !!deps.settings.readOnlyMode,
+            disabled: readOnly,
             submenu: newFileMenuItems(info.path),
         });
         // 目录的低频项一律下沉到菜单底部的「更多…」（作者口径：
@@ -1082,24 +1091,6 @@ function showExplorerMenu(info: any, x: any, y: any) {
             if (pluginActions.length) items.push({sep: true});
         } catch (e) {}
     }
-    items.push({label: '复制', shortcut: 'Ctrl+C', icon: 'copy', action: () => setFileClipboard(targets, false)});
-    items.push({
-        label: '剪切',
-        shortcut: 'Ctrl+X',
-        icon: 'cut',
-        disabled: !!deps.settings.readOnlyMode,
-        action: () => setFileClipboard(targets, true),
-    });
-    items.push({
-        label: '粘贴',
-        shortcut: 'Ctrl+V',
-        icon: 'paste',
-        // 系统剪贴板里的文件只有异步读得到，菜单是同步渲染的，所以不再按内存态禁用：
-        // 只拦只读模式（写盘），点下去再异步判定「剪贴板里没有文件」并提示。
-        disabled: !!deps.settings.readOnlyMode,
-        action: () => pasteFileClipboard(info),
-    });
-    items.push({sep: true});
     if (isDir) {
         // 「设为文件树根目录」与「结构化目录」是低频的路径/域操作，随「更多…」下沉；
         // 结构化目录自带「复制 / 导出」两个动作，保持为「更多…」下的子菜单（点主项只展开）。
@@ -1114,17 +1105,11 @@ function showExplorerMenu(info: any, x: any, y: any) {
         });
     }
     items.push({
-        label: '重命名…',
-        icon: 'rename',
-        disabled: !!deps.settings.readOnlyMode || targets.length !== 1,
-        action: () => openRenameEntryDialog(info),
-    });
-    items.push({
         label: '删除',
         shortcut: 'Delete',
         icon: 'trash',
         danger: true,
-        disabled: !!deps.settings.readOnlyMode || !deletable.length,
+        disabled: readOnly || !deletable.length,
         action: () => deleteExplorerEntries(targets),
     });
     // 主从菜单默认子项：点「复制路径」直达上次选过的形式（首次默认绝对路径），悬停展开可换。
@@ -1144,7 +1129,7 @@ function showExplorerMenu(info: any, x: any, y: any) {
         items.push({sep: true});
         items.push({label: '更多…', icon: 'more', submenu: moreItems});
     }
-    deps.ctxMenu.open(items, x, y);
+    deps.ctxMenu.open(items, x, y, {variant: 'command'});
 }
 
 // —— 文件哈希（候选功能路线图 §4.5）：弹层立即出现并显示「计算中…」，

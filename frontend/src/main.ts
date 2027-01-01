@@ -2450,7 +2450,7 @@ function initExplorer() {
             preview: previewWorkspaceFile,
             // 文件管理：新建 / 重命名 / 删除 / 复制剪切粘贴 / 拖放都走成员操作口。
             ops: workspaceMemberOps,
-            openMenu: (items: any, x: number, y: number) => { openCtxMenu(items, x, y, undefined); },
+            openMenu: (items: any, x: number, y: number) => { openCtxMenu(items, x, y, {variant: 'command'}); },
             readOnly: () => !!settings.readOnlyMode,
             // 正常打开：按宿主发布的工作区配置把成员引用解析成真实绝对路径，再走常规编辑器。
             open: (ref: any, revision: number, path: string) => {

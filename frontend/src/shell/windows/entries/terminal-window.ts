@@ -71,10 +71,13 @@ launchReadOnlyWindow('终端', async ({backend, rt, lifetime}, closeWindow) => {
             void copyTextToClipboard(text, {goCopy: value => backend.CopyText(value)})
                 .then(ok => { if (!ok) notice('复制失败，请重试。'); });
         },
-        ctxMenu: {open(items, x, y) {
+        ctxMenu: {open(items, x, y, opts) {
             menu?.close();
+            const variant = (opts as {variant?: string} | undefined)?.variant;
+            const className = variant === 'compact' ? 'ctx-menu ctx-command ctx-compact'
+                : variant === 'command' ? 'ctx-menu ctx-command' : 'ctx-menu';
             menu = openActionMenu(document.body, {x, y}, items as ActionMenuItem[], {
-                className:'ctx-menu', itemClass:'menu-item', separatorClass:'menu-sep', onClose: () => {menu = undefined;},
+                className, itemClass:'menu-item', separatorClass:'menu-sep', onClose: () => {menu = undefined;},
             });
         }},
     });

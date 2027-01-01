@@ -2,8 +2,9 @@
 // 才装配 /memo.html。本入口持有自己的真实便签 store、租约与关闭预检协议。
 import '../../styles/tokens.css';
 import '../../styles/base.css';
+import 'katex/dist/katex.min.css';
 // 公共组件：便签窗用 createButton / createInput / createTextarea / createModal /
-// openActionMenu，与主窗口共用同一份底子。此前只引 overlay.css，组件底子留在
+// createContextMenu，与主窗口共用同一份底子。此前只引 overlay.css，组件底子留在
 // app.css / settings.css 里没进来，按钮与输入框退回了浏览器原生外观。
 import '../../styles/components/buttons.css';
 import '../../styles/components/inputs.css';
@@ -17,7 +18,7 @@ import {memoWorkspaceChange} from './memo-workspace-watch-event.ts';
 import {buildAuxWindowHead} from '../../core/window/aux-window-head.ts';
 import {startWindowHost} from '../../settings/runtime/window-kit.ts';
 import {installWindowShutdown} from '../../core/window/window-shutdown.ts';
-import {createButton, createModal, openActionMenu, type ActionMenuItem} from '../../core/ui/public.ts';
+import {createButton, createWindowContextMenu, createModal} from '../../core/ui/public.ts';
 import {copyTextToClipboard} from '../../core/clipboard.ts';
 import {createMarkdownRenderer} from '../../core/render/markdown.ts';
 import {normalizeTermText} from '../../core/text/terminal-text.ts';
@@ -87,14 +88,8 @@ async function boot() {
     host.dataset.memoWatch = workspace ? 'pending' : 'not-needed';
     document.body.insertBefore(head, notice);
     document.body.insertBefore(host, notice);
-    let menu: ReturnType<typeof openActionMenu> | undefined;
-    lifetime.add(() => menu?.close());
-    const ctxMenu = {open(items: ActionMenuItem[], x: number, y: number) {
-        menu?.close();
-        menu = openActionMenu(document.body, {x, y}, items, {
-            className: 'ctx-menu', itemClass: 'menu-item', separatorClass: 'menu-sep', onClose: () => { menu = undefined; },
-        });
-    }};
+    // 条目快捷栏和「转为」「移到其他块」需要完整的多级菜单，不能交给单层操作列表。
+    const ctxMenu = createWindowContextMenu(lifetime);
     const view = createBridgeMemoView({
         standaloneMemo: true, backend, rt, settings, flash, docs: [],
         els: {editor: host, tabsHost: host}, ctxMenu,

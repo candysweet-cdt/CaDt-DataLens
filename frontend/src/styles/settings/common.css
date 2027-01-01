@@ -379,12 +379,14 @@
    z-index 由 overlayStack 的 popover 档分配——这里不要写死 z-index） */
 .ai-new-session-pop {
     position: fixed;
-    min-width: 168px;
-    max-width: 340px;
-    padding: 4px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
-    background: var(--panel);
+    min-width: min(210px, 100vw - 16px);
+    max-width: min(340px, 100vw - 16px);
+    max-height: calc(100vh - 16px);
+    overflow: auto;
+    padding: 5px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    background: var(--panel2);
     box-shadow: var(--elev-2);
 }
 .ai-new-session-pop-title {
@@ -395,7 +397,8 @@
 .ai-new-session-pop-item {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
+    min-height: 33px;
     width: 100%;
     padding: 7px 9px;
     border: none;
@@ -409,7 +412,7 @@
 }
 .ai-new-session-pop-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-new-session-pop-item svg { width: 13px; height: 13px; flex: none; color: var(--muted); }
-.ai-new-session-pop-item:hover { background: var(--hover); }
+.ai-new-session-pop-item:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .ai-new-session-pop-sep { height: 1px; margin: 4px 2px; background: var(--border); }
 /* 账号手动排序：手柄 + 上移/下移 + 拖拽让位插槽（JetBrains 式） */
 .ai-model-grip {

@@ -2,6 +2,7 @@
 // own application services. Leaf modules import each other directly, never this file.
 export {createButton, createButton as Button, createIconButton, createIconButton as IconButton, createMarkerButton} from './button.ts';
 export type {ButtonOptions, IconButtonOptions} from './button.ts';
+export {createPreviewLayer} from './preview-layer.ts';
 export {installTooltip} from './tooltip.ts';
 export {createBlockToolbar, type BlockToolbarAction} from './block-toolbar.ts';
 export {bindBlockToolbarSafeHover} from './block-toolbar.ts';
@@ -24,7 +25,8 @@ export {createBadge} from './badge.ts';
 export {createModal, openModal, installModalStack} from './modal-shell.ts';
 export {installDialogDrag} from './dialog-drag.ts';
 export type {ModalEls, ModalInstance, ModalOpenArgs, ModalOptions, ModalShell} from './modal-shell.ts';
-export {openActionMenu} from './action-menu.ts';
+export {createWindowContextMenu} from './window-context-menu.ts';
+export {createMenuSurface, openActionMenu} from './action-menu.ts';
 export type {ActionMenuItem} from './action-menu.ts';
 
 export {attachDismissibleLayer} from './dismissible-layer.ts';

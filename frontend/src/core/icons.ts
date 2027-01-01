@@ -1,4 +1,5 @@
-// 图标注册表：全项目唯一图标体系（规范见 docs/icon-guidelines.md）。
+// @ts-check
+// 图标注册表：静态模板与运行时共享（规范见 docs/icon-guidelines.md）。
 // 规则：UI 图标一律内联 SVG；禁止用文字字符（＋ ▾ ✕ ▸ ★ ✓ ○ 等）、emoji 或
 // 图标字体（Segoe MDL2 等）充当图标。新图标先查这里，没有就登记后再用。
 //
@@ -7,6 +8,9 @@
 // 尺寸常用 12 / 14 / 16px，由调用方决定，路径一律按 16 网格绘制。
 
 const STROKE_ATTRS = 'fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"';
+const EYE = '<path d="M2.1 8c1.5-2.6 3.5-3.9 5.9-3.9s4.4 1.3 5.9 3.9c-1.5 2.6-3.5 3.9-5.9 3.9S3.6 10.6 2.1 8z"/><circle cx="8" cy="8" r="2.1"/>';
+const SIDEBAR = '<rect x="2.4" y="3" width="11.2" height="10" rx="1"/><path d="M6.2 3v10"/>';
+const PIN = '<path fill="currentColor" stroke="none" d="M10.6 1.7l3.7 3.7-2.4.7-1.8 1.8.3 2.8-1.3 1.3-2.5-2.5-3.9 3.9-.8-.8 3.9-3.9-2.5-2.5 1.3-1.3 2.8.3 1.8-1.8.4-2.6z"/>';
 
 // 注册表整体导出（冻结）：供图标表页/测试枚举展示，业务代码请用 iconSvg()。
 // name -> 内部图形（不含 <svg> 壳）。实心图标在这里自带 fill/stroke 覆盖。
@@ -19,10 +23,17 @@ const rawIcons: Record<string, string> = {
         + '<path d="M3.1 9.9a5.3 5.3 0 0 0 9.5 1.2"/>'
         + '<path d="M12.6 12.8v-2.4h-2.4"/>',
     'plus': '<path d="M8 3.5v9M3.5 8h9"/>',
+    'menu': '<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>',
     'minus': '<path d="M3.5 8h9"/>',
     // 空状态托盘（inbox 造型：箱体 + 前沿凹槽），core/empty-state.js 等占位场景用
     'tray': '<path d="M2.5 9V4.2c0-.6.5-1.1 1.1-1.1h8.8c.6 0 1.1.5 1.1 1.1V9"/><path d="M2.5 9h3.2l1.1 2h2.4l1.1-2h3.2v3.8c0 .6-.5 1.1-1.1 1.1H3.6c-.6 0-1.1-.5-1.1-1.1V9z"/>',
     'close': '<path d="M4 4l8 8M12 4l-8 8"/>',
+    'thumb-up': '<path d="M5 6.6C7.1 5 8 3.3 8 1.6c2.1 0 2.6 1.6 2 3.4l-.4 1.1h3.2a1.6 1.6 0 0 1 1.6 1.9l-1.1 4.6a2 2 0 0 1-2 1.5H5zM5 6.6H2.6a1 1 0 0 0-1 1v5.5a1 1 0 0 0 1 1H5"/>',
+    'edit-square': '<path d="M8 3H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V8M11.4 2.2a1.7 1.7 0 0 1 2.4 2.4l-6.1 6.1-3 .6.6-3zM10.4 3.2l2.4 2.4"/>',
+    'message-voice': '<path d="M14 10a2 2 0 0 1-2 2H6l-4 2V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2zM5.2 6.5v1M8 5v4M10.8 6v2"/>',
+    'agent-ask-face': '<path d="M8 4V2m-6 5v3m12-3v3"/><circle cx="8" cy="2" r=".6"/><rect x="2" y="4" width="12" height="9.4" rx="3" fill="currentColor" stroke="none"/><path d="m5.7 7-1.6 1.7 1.6 1.7m4.6-3.4 1.6 1.7-1.6 1.7M8.6 7l-1.2 3.4" stroke="var(--bg)" stroke-width="1"/>',
+    'agent-reply-face': '<path fill="currentColor" stroke="none" d="M10.9 5.5Q9.4 5 8.7 3.8H7C3.4 3.8 1.7 5.7 1.7 9s2.5 4.5 6.1 4.5c3.9 0 6.1-1.7 6.1-4.8q0-1.5-.7-2.5c-.7.9-1.8.8-2.3-.7ZM12.1.6l.8 1.9 2 .8-2 .8-.8 1.9-.8-1.9-2-.8 2-.8Z"/><path d="M5.7 7.9v1.6m4-1.6v1.6" stroke="var(--bg)"/>',
+    'text-lines': '<path d="M2.5 3h11M2.5 6.4h11M2.5 9.8h8M2.5 13h5"/>',
     'check': '<path d="M3.4 8.7l3.1 3.1 6.1-6.6"/>',
     // 圆圈勾 / 圆圈叉：状态徽标造型（消息中心成功/失败、分支弹层当前分支），与裸勾/叉区分
     'circle-check': '<circle cx="8" cy="8" r="5.6"/><path d="M5.5 8.2l1.7 1.7 3.3-3.5"/>',
@@ -32,6 +43,8 @@ const rawIcons: Record<string, string> = {
     'chevron-left': '<path d="M10 3.6L5.6 8l4.4 4.4"/>',
     'chevron-up': '<path d="M3.6 10L8 5.6l4.4 4.4"/>',
     'chevron-down': '<path d="M3.6 6L8 10.4l4.4-4.4"/>',
+    'arrow-up': '<path d="M8 13V3M4 7l4-4 4 4"/>',
+    'arrow-down': '<path d="M8 3v10M4 9l4 4 4-4"/>',
     'back': '<path d="M13 8H3.4"/><path d="M7.4 3.6L3.4 8l4 4.4"/>',
     'forward': '<path d="M3 8h9.6"/><path d="M8.6 3.6L12.6 8l-4 4.4"/>',
     'globe': '<circle cx="8" cy="8" r="5.6"/><path d="M2.4 8h11.2"/><path d="M8 2.4c1.8 1.6 2.7 3.4 2.7 5.6S9.8 12 8 13.6C6.2 12 5.3 10.2 5.3 8S6.2 4 8 2.4z"/>',
@@ -44,24 +57,33 @@ const rawIcons: Record<string, string> = {
     'maximize': '<rect x="2.9" y="2.9" width="10.2" height="10.2" rx="0.8"/>',
     'restore': '<rect x="2.8" y="5.4" width="7.8" height="7.8" rx="0.8"/><path d="M5.4 5.4V3.6c0-.4.3-.8.8-.8h6.4c.4 0 .8.3.8.8V10c0 .4-.3.8-.8.8h-2"/>',
     'layout-dock': '<rect x="2.4" y="3" width="11.2" height="10" rx="1"/><path d="M9.8 3v10"/>',
+    'sidebar': SIDEBAR,
+    // 原生窗口全屏与退出全屏。面板布局选择器保留带外框的 layout-fullscreen。
+    'fullscreen-enter': '<path d="M6 2.5H2.5V6M10 2.5h3.5V6M2.5 10v3.5H6M13.5 10v3.5H10"/>',
+    'fullscreen-exit': '<path d="M2.5 6H6V2.5M10 2.5V6h3.5M2.5 10H6v3.5M10 13.5V10h3.5"/>',
+    'summary-collapse': '<rect x="1.8" y="2.3" width="12.4" height="11.4" rx="1.6"/><path d="M9.8 2.3v11.4M5 6l2 2-2 2"/>',
+    'message-question': '<path d="M14 7.6a6 6 0 0 1-8.6 5.5L2 14l.9-3.4A6 6 0 1 1 14 7.6Z"/><path d="M6.5 6a1.6 1.6 0 1 1 2.4 1.4c-.6.3-.9.6-.9 1.2M8 10.8v.1"/>',
+    'agent-bot': '<rect x="2.1" y="4.6" width="11.8" height="8.3" rx="2.8"/><path d="M8 2.4v2.2M5.8 8.1v1.2M10.2 8.1v1.2"/>',
+    'file-changes': '<circle cx="3.5" cy="3.5" r="1.7"/><circle cx="12.5" cy="12.5" r="1.7"/><path d="M3.5 5.2v5.3a2 2 0 0 0 2 2H7M12.5 10.8V5.5a2 2 0 0 0-2-2H9"/>',
     'summary-list': '<g stroke-width="1.15"><circle cx="3.6" cy="4.5" r="2"/><circle cx="3.6" cy="11.5" r="2"/><path d="M8.8 4.5h5.6M8.8 11.5h5.6"/></g>',
-    // 编排看板左目录折叠：分栏 + 指向左/右的箭头（展开/收起各一枚，不用通用 chevron）
-    'panel-collapse': '<rect x="2.4" y="3" width="11.2" height="10" rx="1"/><path d="M6.2 3v10"/><path d="M11.2 5.8L9.4 8l1.8 2.2"/>',
-    'panel-expand': '<rect x="2.4" y="3" width="11.2" height="10" rx="1"/><path d="M6.2 3v10"/><path d="M9.4 5.8L11.2 8l-1.8 2.2"/>',
+    // 面板收展：分栏 + 指向左/右的箭头（展开/收起各一枚，不用通用 chevron）
+    'panel-collapse': SIDEBAR + '<path d="M11.2 5.8L9.4 8l1.8 2.2"/>',
+    'panel-expand': SIDEBAR + '<path d="M9.4 5.8L11.2 8l-1.8 2.2"/>',
     'layout-fullscreen': '<rect x="2.4" y="3" width="11.2" height="10" rx="1"/><path d="M6 6.2h1.4V4.8M10 6.2H8.6V4.8M6 9.8h1.4v1.4M10 9.8H8.6v1.4"/>',
     // 输入区展开编辑（composer 超 4 行时右上角 ↙↗）：双向对角箭头，表「放大到标签页编辑」
     'expand-diagonal': '<path d="M9.5 2.8h3.7v3.7"/><path d="M13.2 2.8L8.6 7.4"/><path d="M6.5 13.2H2.8V9.5"/><path d="M2.8 13.2l4.6-4.6"/>',
     'layout-float': '<rect x="2.4" y="3" width="8.4" height="7.4" rx="1"/><rect x="6.4" y="6.4" width="7.2" height="6.4" rx="1"/>',
-    'swap-side': '<rect x="2.4" y="3" width="11.2" height="10" rx="1"/><path d="M6.2 3v10"/><path d="M9.6 6.6L11.4 8.4 9.6 10.2"/>',
+    'swap-side': SIDEBAR + '<path d="M9.6 6.6 11.4 8.4 9.6 10.2"/>',
     'search': '<circle cx="6.8" cy="6.8" r="3.9"/><path d="M9.7 9.7l3.4 3.4"/>',
     'web-search': '<rect x="2.1" y="2.9" width="11.8" height="10.2" rx="1.2"/><path d="M2.1 5.3h11.8"/><circle cx="7.2" cy="8.5" r="2"/><path d="M8.7 10l1.5 1.5"/>',
-    'eye': '<path d="M2.1 8c1.5-2.6 3.5-3.9 5.9-3.9s4.4 1.3 5.9 3.9c-1.5 2.6-3.5 3.9-5.9 3.9S3.6 10.6 2.1 8z"/><circle cx="8" cy="8" r="2.1"/>',
+    'eye': EYE,
+    'eye-off': EYE + '<path d="M2.7 2.7l10.6 10.6"/>',
     'compass': '<circle cx="8" cy="8" r="5.6"/><path d="M10.6 5.4l-1.6 3.7-3.7 1.6 1.6-3.7 3.7-1.6z"/>',
     'infinity': '<path d="M8 8C6.6 6 5.5 4.9 4 4.9a3.1 3.1 0 0 0 0 6.2C7 11.1 9 4.9 12 4.9a3.1 3.1 0 0 1 0 6.2C10.5 11.1 9.4 10 8 8Z"/>',
     'clock': '<circle cx="8" cy="8" r="5.9"/><path d="M8 4.6V8l2.4 1.6"/>',
     'bell': '<path d="M8 2.2a3.7 3.7 0 0 0-3.7 3.7v2.5L3 11.3h10l-1.3-2.9V5.9A3.7 3.7 0 0 0 8 2.2z"/><path d="M6.6 13.2a1.4 1.4 0 0 0 2.8 0"/>',
     'agents': '<circle cx="4" cy="4.6" r="2.1"/><circle cx="12" cy="4.6" r="2.1"/><circle cx="8" cy="11.8" r="2.1"/><path d="M5.7 6.1l1.5 3.6M10.3 6.1l-1.5 3.6M6.1 4.6h3.8"/>',
-    // 编排：上游节点分叉到两个执行节点（确定性 Router + 多 Worker 流水线）
+    // 分支与隔离区
     'branch': '<circle cx="8" cy="3" r="1.8"/><circle cx="4" cy="12.6" r="1.7"/><circle cx="12" cy="12.6" r="1.7"/><path d="M8 4.8v3.1M4 10.9V7.9h8v3"/>',
     // 接口调试（应用页面 http-client）：纸飞机 —— 发送请求
     'http': '<path d="M13.7 2.3L2.6 6.9l4.2 1.9 1.9 4.2z"/><path d="M6.8 8.8l6.9-6.5"/>',
@@ -71,6 +93,8 @@ const rawIcons: Record<string, string> = {
     'maven': '<path d="M3.2 12.6V3.8L8 9.2l4.8-5.4v8.8"/>',
     'gear': '<path d="M6.9 1.8h2.2l.4 1.8c.5.2 1 .4 1.4.7l1.7-.6 1.1 1.9-1.3 1.2c.1.5.1 1 0 1.5l1.3 1.2-1.1 1.9-1.7-.6c-.4.3-.9.5-1.4.7l-.4 1.8H6.9l-.4-1.8c-.5-.2-1-.4-1.4-.7l-1.7.6-1.1-1.9 1.3-1.2c-.1-.5-.1-1 0-1.5l-1.3-1.2 1.1-1.9 1.7.6c.4-.3.9-.5 1.4-.7l.4-1.8z"/><circle cx="8" cy="8" r="2"/>',
     'refresh': '<path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"/><path d="M13.3 1.7v3h-3"/>',
+    'update': '<circle cx="8" cy="8" r="5.8"/><path d="M8 10.8V5.3M5.7 7.6 8 5.3l2.3 2.3"/>',
+    'debug': '<rect x="5" y="5.2" width="6" height="8" rx="3"/><path d="m6 2.6 1.4 2.6m2.6-2.6L8.6 5.2M2.6 6l2.5 1.2M11 7.2 13.4 6M2.4 9.4H5m6 0h2.6M3 13l2.4-1.6m5.2 0L13 13"/>',
     'loader': '<g stroke-width="1.5"><circle cx="8" cy="8" r="5" opacity=".24"/><path d="M8 3a5 5 0 0 1 5 5"/></g>',
     'play': '<path fill="currentColor" stroke="none" d="M5.3 3.5l7 4.5-7 4.5V3.5z"/>',
     'pause': '<rect x="4.6" y="3.5" width="2.3" height="9" rx="0.6" fill="currentColor" stroke="none"/><rect x="9.1" y="3.5" width="2.3" height="9" rx="0.6" fill="currentColor" stroke="none"/>',
@@ -125,12 +149,16 @@ const rawIcons: Record<string, string> = {
     'cursor': '<path fill="currentColor" stroke="none" d="M4.6 2.6l6.6 6.6-3 .3 1.7 3.7-1.5.5-1.8-3.9-2 1.4V2.6z"/>',
     'keyboard': '<rect x="1.9" y="4.2" width="12.2" height="7.6" rx="1.2"/><path d="M4.1 6.3h.1M6.1 6.3h.1M8 6.3h.1M9.9 6.3h.1M11.8 6.3h.1"/><path d="M5 9.9h6"/>',
     'keycap': '<rect x="3.4" y="5" width="9.2" height="6" rx="1.4"/><path d="M5.6 8h4.8"/>',
+    'bold': '<path d="M4.5 2.8h4.3a2.6 2.6 0 0 1 0 5.2H4.5zm0 5.2h5a2.6 2.6 0 0 1 0 5.2h-5z" stroke-width="2"/>',
+    'italic': '<path d="M7 2.8h6M3 13.2h6M10 2.8l-4 10.4"/>',
+    'link': '<path d="M6 5.3l1.6-1.6a3.3 3.3 0 0 1 4.7 4.7L10.7 10M5.3 6 3.7 7.6a3.3 3.3 0 0 0 4.7 4.7l1.6-1.6M6 10l4-4"/>',
     'code': '<path d="M5.4 4.4L2.6 8l2.8 3.6"/><path d="M10.6 4.4L13.4 8l-2.8 3.6"/><path d="M9.1 3.2l-2.2 9.6"/>',
     // 花括号对（补全候选的「键」类型：JSON/YAML/TOML 的字段名）
     'braces': '<path d="M6.2 3c-1.6.2-2.1 1-2 2.2v1.5c0 .9-.6 1.5-1.6 1.8 1 .3 1.6.9 1.6 1.8v1.5c-.1 1.2.4 2 2 2.2"/><path d="M9.8 3c1.6.2 2.1 1 2 2.2v1.5c0 .9.6 1.5 1.6 1.8-1 .3-1.6.9-1.6 1.8v1.5c.1 1.2-.4 2-2 2.2"/>',
     'git': '<circle cx="4.6" cy="3.4" r="1.5"/><circle cx="4.6" cy="12.6" r="1.5"/><circle cx="11.4" cy="5.6" r="1.5"/><path d="M4.6 4.9v6.2"/><path d="M11.4 7.1v1.2c0 1.4-1.1 2.6-2.5 2.6H6.1"/>',
     // Git 提交节点：横线贯穿的圆环（git-commit 造型）
     'git-commit': '<circle cx="8" cy="8" r="2"/><path d="M2.8 8h3.2M10 8h3.2"/>',
+    'git-graph': '<circle cx="4" cy="3.6" r="1.5"/><circle cx="4" cy="12.4" r="1.5"/><circle cx="11.7" cy="8" r="1.5"/><path d="M4 5.1v5.8M4 5.5C4 8 7.4 8 10.2 8"/>',
     // 提交并推送：提交节点 + 上行箭头
     'git-commit-push': '<circle cx="8" cy="11.8" r="1.8"/><path d="M2.7 11.8h3.5M9.8 11.8h3.5"/><path d="M8 10V3.8"/><path d="M5.9 5.9L8 3.8l2.1 2.1"/>',
     'save': '<path d="M2.8 3.4c0-.4.4-.8.8-.8h7.6l2 2v8.8c0 .4-.4.8-.8.8H3.6c-.4 0-.8-.4-.8-.8V3.4z"/><path d="M5 2.6v3.2h6V2.6"/><path d="M4.8 13.4V8.6h6.4v4.8"/>',
@@ -151,6 +179,8 @@ const rawIcons: Record<string, string> = {
     'book-open': '<path d="M8 3.6C6.7 2.7 5.1 2.2 3.4 2.2v9.2c1.7 0 3.3.5 4.6 1.4 1.3-.9 2.9-1.4 4.6-1.4V2.2c-1.7 0-3.3.5-4.6 1.4z"/><path d="M8 3.6v9.2"/>',
     'book-plus': '<rect x="3.2" y="2.6" width="9.6" height="10.8" rx="0.8"/><path d="M5.6 2.6v10.8"/><path d="M9 6.2v3.6M7.2 8h3.6"/>',
     'bookmark': '<path d="M4.1 3c0-.5.4-.9.9-.9h6c.5 0 .9.4.9.9v10.1L8 10.4l-3.9 2.6V3z"/>',
+    'chats': '<path d="M3.5 2.6h6a1.2 1.2 0 0 1 1.2 1.2v4A1.2 1.2 0 0 1 9.5 9H6l-2.5 2V9a1.2 1.2 0 0 1-1.2-1.2v-4a1.2 1.2 0 0 1 1.2-1.2z"/><path d="M7.2 11.6h3l2.3 1.9v-1.9a1.2 1.2 0 0 0 1.2-1.2V6.7"/>',
+    'message-plus': '<path d="M4 2.5h8a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H6l-3.5 2.2V4A1.5 1.5 0 0 1 4 2.5z"/><path d="M8 4.9v4.2M5.9 7h4.2"/>',
     // 支线对话：主气泡 + 旁挂的小气泡（与「分支」的节点图区分开）
     'sidechat': '<path d="M12.6 9.2a2 2 0 0 1-2 2H6.6L3.4 13.8v-3.2"/><path d="M3 6.2A2 2 0 0 1 5 4.2h6a2 2 0 0 1 2 2v.6a2 2 0 0 1-2 2H7l-2.6 2V8.2H5a2 2 0 0 1-2-2z"/>',
     // 群聊（圆桌）：两个交叠人像
@@ -187,7 +217,9 @@ const rawIcons: Record<string, string> = {
     'info': '<circle cx="8" cy="8" r="5.6"/><path d="M8 7.4v3.4"/><path d="M8 5.2v.1"/>',
     'star': '<path fill="currentColor" stroke="none" d="M8 1.9l1.9 3.9 4.2.6-3.1 2.9.9 4.2L8 11.4l-3.9 2.1.9-4.2L1.9 6.4l4.2-.6L8 1.9z"/>',
     'star-o': '<path d="M8 1.9l1.9 3.9 4.2.6-3.1 2.9.9 4.2L8 11.4l-3.9 2.1.9-4.2L1.9 6.4l4.2-.6L8 1.9z"/>',
-    'pin': '<path fill="currentColor" stroke="none" d="M10.6 1.7l3.7 3.7-2.4.7-1.8 1.8.3 2.8-1.3 1.3-2.5-2.5-3.9 3.9-.8-.8 3.9-3.9-2.5-2.5 1.3-1.3 2.8.3 1.8-1.8.4-2.6z"/>',
+    'pin': PIN,
+    // 会话置顶沿用斜图钉轮廓，旋正后居中并留出针尖空间。
+    'pin-vertical': '<g transform="translate(8 8) scale(.91) rotate(-45) translate(-7.8 -7.2)">' + PIN + '</g>',
     // 竖直图钉（固定态）：与斜的 pin 配对，表示「已固定」。Git 弹层固定按钮用
     'pin-upright': '<path fill="currentColor" stroke="none" d="M5.5 2h5v1.5h-5z"/><path fill="currentColor" stroke="none" d="M6.2 3.5h3.6l-.7 5.8L8 13.8l-1.1-4.5z"/>',
     'lock': '<rect x="3.4" y="7" width="9.2" height="6.8" rx="1.4"/><path d="M6 7V5.6a2 2 0 0 1 4 0V7"/><circle cx="8" cy="10.4" r=".9" fill="currentColor" stroke="none"/>',
@@ -210,7 +242,7 @@ const rawIcons: Record<string, string> = {
     // 带回主对话（支线对话动作）：右箭头 + 右壁
     'bringback': '<path d="M3 8h8.6"/><path d="M8.4 4.6L11.8 8l-3.4 3.4"/><path d="M13 3.2v9.6"/>',
     // 投递（AI 消息投递到其他会话/子代理）：纸飞机
-    'deliver': '<path d="M3.2 8l9.2-4.6v9.2z"/><path d="M12.4 8h1.9"/><path d="M3.2 8h1.2"/>',
+    'deliver': '<path d="M2.1 7.6 13.8 2.2 9.5 13.7 7 9.4z"/><path d="m7 9.4 4-4.2"/>',
     // 标签（Git tag）：吊牌 + 圆点
     'tag': '<path d="M2.6 3.2h5.1l5 5-4.5 4.5-5-5z"/><circle cx="5.3" cy="5.9" r="1" fill="currentColor" stroke="none"/>',
     // 全部折叠 / 全部展开（结构面板工具栏）：上下箭头指向 / 背离中线
@@ -328,6 +360,18 @@ export function iconSvg(name: string, size: number = 14): string {
     const body = ICONS[name];
     if (!body) return '';
     return `<svg viewBox="0 0 16 16" width="${size}" height="${size}" aria-hidden="true" ${STROKE_ATTRS}>${body}</svg>`;
+}
+
+// 系统笔尖按实际笔宽绘制，双层描边和中心点保持固定像素。奇数边长让热点对准中心像素。
+export function penCursorIcon(diameter: number) {
+    const radius = Math.max(4, Math.round(diameter / 2));
+    const hot = radius + 2, side = hot * 2 + 1, center = hot + 0.5;
+    const ring = `cx="${center}" cy="${center}" r="${radius}" fill="none"`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}">` +
+        `<circle ${ring} stroke="#111" stroke-opacity=".75" stroke-width="3"/>` +
+        `<circle ${ring} stroke="white"/>` +
+        `<circle cx="${center}" cy="${center}" r="1" stroke="white" fill="#111"/></svg>`;
+    return {svg, hot};
 }
 
 // 渲染菜单项图标槽（contextmenu.js 菜单与各弹出菜单共用）：

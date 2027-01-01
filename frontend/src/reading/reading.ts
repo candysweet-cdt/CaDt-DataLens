@@ -1552,8 +1552,8 @@ export function createReadingMode(deps: ReadingModeDeps) {
         const editable = chapter && /\.(md|markdown|mdx|txt)$/i.test(chapter.rel || '');
         const sel = String(window.getSelection ? window.getSelection()?.toString() || '' : '');
         rdCtx.open([
-            {label: '复制', disabled: !sel, action: () => app().CopyText(sel).catch(() => {})},
-            {label: '全选', action: () => {
+            {label: '复制', icon: 'copy', shortcut: 'Ctrl+C', disabled: !sel, action: () => app().CopyText(sel).catch(() => {})},
+            {label: '全选', icon: 'select-all', action: () => {
                 const r = document.createRange();
                 r.selectNodeContents(els.reader);
                 const s = window.getSelection()!;
@@ -1561,11 +1561,11 @@ export function createReadingMode(deps: ReadingModeDeps) {
                 s.addRange(r);
             }},
             {sep: true},
-            {label: '添加书签', shortcut: 'Ctrl+D', action: addBookmark},
-            {label: '在编辑器中打开', disabled: !editable, action: () => {
+            {label: '添加书签', icon: 'bookmark', shortcut: 'Ctrl+D', action: addBookmark},
+            {label: '在编辑器中打开', icon: 'edit-square', disabled: !editable, action: () => {
                 deps.openInEditor(els.reader && currentUnit ? currentUnit.rel : '', currentUnit ? currentUnit.offset : 0);
             }},
-        ], e.clientX, e.clientY, undefined);
+        ], e.clientX, e.clientY, {variant: 'compact'});
     });
 
     // 全书搜索面板：输入框 + 结果容器（结果渲染不清掉输入框）

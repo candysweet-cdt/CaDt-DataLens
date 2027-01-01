@@ -191,9 +191,9 @@ function createMemoView(doc: any) {
                     else deps.flash(res.error, true);
                 }).catch(() => {});
             }},
-            {label: '新建文本条目', icon: 'plus', action: () => quickAdd(view, 'text')},
-            {label: '新建 Markdown 条目', icon: 'plus', action: () => quickAdd(view, 'md')},
-        ], e.clientX, e.clientY);
+            {label: '新建文本条目', icon: 'text', action: () => quickAdd(view, 'text')},
+            {label: '新建 Markdown 条目', icon: 'doc', action: () => quickAdd(view, 'md')},
+        ], e.clientX, e.clientY, {variant: 'compact'});
     };
     root.addEventListener('contextmenu', onContextMenu);
 
@@ -1360,7 +1360,7 @@ function openThumbMenu(view: any, item: any, rel: any, x: any, y: any) {
     const known = normalizeMemoRel(rel);
     const name = (known || rel || '').split('/').pop() || '贴图.png';
     const getSrc = () => (known ? resolveImage(view, known) : Promise.resolve(''));
-    deps.ctxMenu.open(imageMenuItems(getSrc, name), x, y);
+    deps.ctxMenu.open(imageMenuItems(getSrc, name), x, y, {variant: 'compact'});
 }
 
 // openLightboxMenu 放大层里的右键：图已在 DOM 里（data URL），直接按 src 处理。
@@ -1370,7 +1370,7 @@ function openLightboxMenu(target: any, x: any, y: any) {
     const ext = imageExtFromSrc(src);
     const name = (lightboxCtx && lightboxCtx.rel ? lightboxCtx.rel.split('/').pop() : '') ||
         '图片' + (ext ? '.' + ext : '.png');
-    deps.ctxMenu.open(imageMenuItems(() => src, name), x, y);
+    deps.ctxMenu.open(imageMenuItems(() => src, name), x, y, {variant: 'compact'});
 }
 
 // ===== 菜单 =====
@@ -1396,7 +1396,7 @@ function openBlockMenu(view: any, blockId: any, x: any, y: any) {
             run(view, (doc2: any) => updateById(doc2, blockId, {index: idx + 1}));
         }},
         {sep: true},
-        {label: '删除块', icon: 'trash', action: () => {
+        {label: '删除块', icon: 'trash', danger: true, action: () => {
             // 块删除连带全部条目：居中确认框（danger 红色按钮）
             deps.openConfirmDialog(
                 '删除块「' + block.title + '」？将连带删除其中 ' + block.items.length + ' 条条目，不可恢复。',
@@ -1405,7 +1405,7 @@ function openBlockMenu(view: any, blockId: any, x: any, y: any) {
                 }),
                 '删除', '删除块', 'danger');
         }},
-    ], x, y);
+    ], x, y, {variant: 'command'});
 }
 
 function openItemMenu(view: any, itemId: any, x: any, y: any) {
@@ -1419,14 +1419,17 @@ function openItemMenu(view: any, itemId: any, x: any, y: any) {
     if (!hostBlock) return;
     const otherBlocks = doc.blocks.filter((b) => b.id !== hostBlock.id);
     deps.ctxMenu.open([
-        {label: '编辑', icon: 'rename', action: () => startItemTextEdit(view, itemId)},
-        {label: item!.title ? '编辑标题' : '添加标题', icon: 'rename', action: () => {
-            commitActive(view); // 先提交正在进行的正文编辑，避免 activeCommit 被新编辑器覆盖
-            startItemTitleEdit(view, itemId);
-        }},
-        {label: '粘贴图片', icon: 'paste', action: () => pasteImageInto(view, itemId)},
-        {label: '复制定位点', icon: 'copy', title: '复制给 AI / CLI 的定位串', action: () =>
-            deps.copyText(memoLocator(view.scope, 'item', itemId), '定位点')},
+        {row: [
+            {label: '编辑', icon: 'edit-square', action: () => startItemTextEdit(view, itemId)},
+            {label: item!.title ? '编辑标题' : '添加标题', shortLabel: '标题', icon: 'text', action: () => {
+                commitActive(view); // 先提交正在进行的正文编辑，避免 activeCommit 被新编辑器覆盖
+                startItemTitleEdit(view, itemId);
+            }},
+            {label: '粘贴图片', shortLabel: '贴图', icon: 'paste', action: () => pasteImageInto(view, itemId)},
+            {label: '复制定位点', shortLabel: '定位点', icon: 'copy', action: () =>
+                deps.copyText(memoLocator(view.scope, 'item', itemId), '定位点')},
+        ]},
+        {sep: true},
         {label: '转为…', icon: 'refresh',
             title: '文本=原样 + 内联贴图；Markdown=完整渲染；终端=命令可运行',
             submenu: [
@@ -1447,8 +1450,7 @@ function openItemMenu(view: any, itemId: any, x: any, y: any) {
                         if (!res?.ok) deps.flash(res.error, true);
                     })},
             ]},
-        ...(term.entryOf(itemId) ? [{label: '清除运行输出', icon: 'trash', action: () => term.clear(itemId)}] : []),
-        {label: '标签…', icon: 'search', action: () => openTagMenu(view, itemId, x, y)},
+        {label: '标签…', icon: 'tag', action: () => openTagMenu(view, itemId, x, y)},
         {sep: true},
         {label: '上移', icon: 'chevron-up', disabled: idx <= 0, action: () => {
             run(view, (doc2: any) => updateById(doc2, itemId, {index: idx - 1}));
@@ -1457,16 +1459,16 @@ function openItemMenu(view: any, itemId: any, x: any, y: any) {
             // 同块下移：moveInArray 语义是「移除后再插到该位置」，目标即 idx+1
             run(view, (doc2: any) => updateById(doc2, itemId, {index: idx + 1}));
         }},
-        {label: '移到其他块…', icon: 'folder', disabled: !otherBlocks.length, action: () => {
-            deps.ctxMenu.open(otherBlocks.map((b) => ({
-                label: b.title,
+        {label: '移到其他块', icon: 'folder', disabled: !otherBlocks.length,
+            submenu: otherBlocks.map((b) => ({
+                label: b.title || '未命名块',
                 action: () => run(view, (doc2: any) => moveItemToBlock(doc2, itemId, b.id)).then((res: any) => {
                     if (!res?.ok) deps.flash(res.error, true);
                 }),
-            })), x, y);
-        }},
+            }))},
         {sep: true},
-        {label: '删除条目', icon: 'trash', action: () => {
+        ...(term.entryOf(itemId) ? [{label: '清除运行输出', icon: 'eraser', danger: true, action: () => term.clear(itemId)}] : []),
+        {label: '删除条目', icon: 'trash', danger: true, action: () => {
             // 居中确认框：文案带条目内容摘要（长文本截断）
             const snippet = item!.text
                 ? (item!.text.length > 30 ? item!.text.slice(0, 30) + '…' : item!.text)
@@ -1482,7 +1484,7 @@ function openItemMenu(view: any, itemId: any, x: any, y: any) {
                 });
             }, '删除', '删除条目', 'danger');
         }},
-    ], x, y);
+    ], x, y, {variant: 'command'});
 }
 
 // ===== 粘贴图 =====

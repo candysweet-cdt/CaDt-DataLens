@@ -295,7 +295,7 @@ test('右键菜单的粘贴项只按只读模式禁用（异步判定留给点�
     // deps 是逐键覆盖的桩，凑不齐完整 ExplorerOpsDeps → 放宽调用点
     const mod = (createExplorerOps as any)(deps);
     mod.showExplorerMenu({path: 'D:/ws/dest', name: 'dest', isDir: true}, 10, 10, null);
-    const paste = items.find((item) => item.label === '粘贴');
+    const paste = items[0].row.find((item) => item.label === '粘贴');
     assert.ok(paste, '文件树右键菜单应有「粘贴」');
     assert.equal(!!paste.disabled, false, '内存态为空也不能禁用——系统剪贴板里可能有文件');
 });

@@ -32,11 +32,11 @@ function open(doc: any, x: number, y: number) {
     // 高频格式走紧凑按钮行（交接文档 §3：动作全部可用后给高频项加紧凑按钮行）
     const quickRow: any[] = [{
         row: [
-            {label: '加粗', shortcut: 'Ctrl+B', action: cmd('bold')},
-            {label: '斜体', shortcut: 'Ctrl+I', action: cmd('italic')},
-            {label: '行内代码', shortcut: 'Ctrl+Shift+`', action: cmd('inline-code')},
-            {label: '链接', shortcut: 'Ctrl+K', action: cmd('link')},
-            {label: '引用', shortcut: 'Ctrl+Shift+Q', action: cmd('blockquote')},
+            {label: '加粗', icon: 'bold', shortcut: 'Ctrl+B', action: cmd('bold')},
+            {label: '斜体', icon: 'italic', shortcut: 'Ctrl+I', action: cmd('italic')},
+            {label: '行内代码', shortLabel: '代码', icon: 'code', shortcut: 'Ctrl+Shift+`', action: cmd('inline-code')},
+            {label: '链接', icon: 'link', shortcut: 'Ctrl+K', action: cmd('link')},
+            {label: '引用', icon: 'quote', shortcut: 'Ctrl+Shift+Q', action: cmd('blockquote')},
         ].map((btn) => readonly ? {...btn, disabled: true} : btn),
     }];
     const items: any[] = [
@@ -49,17 +49,12 @@ function open(doc: any, x: number, y: number) {
         {label: '删除选区', icon: 'eraser', disabled: !hasSel || readonly, action: cmd('insert', '')},
         {sep: true},
         {
-            label: '常用格式',
-            icon: 'memo',
+            label: '更多格式',
+            icon: 'text-lines',
             submenu: [
-                {label: '加粗', shortcut: 'Ctrl+B', action: cmd('bold')},
-                {label: '斜体', shortcut: 'Ctrl+I', action: cmd('italic')},
                 {label: '下划线', shortcut: 'Ctrl+U', action: cmd('underline')},
                 {label: '删除线', shortcut: 'Alt+Shift+5', action: cmd('strike')},
-                {label: '行内代码', shortcut: 'Ctrl+Shift+`', action: cmd('inline-code')},
-                {label: '链接…', action: cmd('link')},
                 {sep: true},
-                {label: '引用', shortcut: 'Ctrl+Shift+Q', action: cmd('blockquote')},
                 // Typora / 交接文档口径：[ = 有序，] = 无序
                 {label: '有序列表', shortcut: 'Ctrl+Shift+[', action: cmd('ordered-list')},
                 {label: '无序列表', shortcut: 'Ctrl+Shift+]', action: cmd('bullet-list')},
@@ -92,7 +87,7 @@ function open(doc: any, x: number, y: number) {
             ],
         },
     ];
-    ctxMenu.open(items, x, y);
+    ctxMenu.open(items, x, y, {variant: 'command'});
 }
 
 async function copy(view: any, span: any) {

@@ -493,6 +493,16 @@ test('bridge-memo-view：root 的 contextmenu 阻止冒泡到编辑器', () => {
     assert.ok(/removeEventListener\('contextmenu',\s*onContextMenu\)/.test(src), '卸载时要解绑');
 });
 
+test('便签条目：快捷行只含编辑、标题、贴图和定位点；移动只展开，删除仍需确认', () => {
+    const src = readFileSync(new URL('../../src/bridge/memo/bridge-memo-view.ts', import.meta.url), 'utf8');
+    const menu = src.slice(src.indexOf('function openItemMenu('), src.indexOf('// ===== 粘贴图 ====='));
+    const quick = menu.slice(menu.indexOf('{row: ['), menu.indexOf('{sep: true}'));
+    assert.deepEqual([...quick.matchAll(/icon: '([^']+)'/g)].map(m => m[1]), ['edit-square', 'text', 'paste', 'copy']);
+    assert.match(menu, /移到其他块[\s\S]*submenu: otherBlocks\.map/);
+    assert.doesNotMatch(menu, /defaultSub|subId/);
+    assert.match(menu, /删除条目[^\n]*danger: true[\s\S]*deps\.openConfirmDialog[\s\S]*term\.stop\(itemId\)/);
+});
+
 test('memoItemFoldHeight：按换行与每行字数估算渲染高度', () => {
     assert.equal(memoItemFoldHeight(''), 20, '空文本按一行算');
     assert.equal(memoItemFoldHeight('短文本'), 20, '一行内 20px');

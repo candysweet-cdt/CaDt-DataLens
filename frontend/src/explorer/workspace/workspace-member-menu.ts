@@ -7,6 +7,8 @@ import type {MemberTreeOps} from './workspace-member-ops.ts';
 
 export type MemberMenuItem = {
     label?: string;
+    shortLabel?: string;
+    row?: MemberMenuItem[];
     icon?: string;
     shortcut?: string;
     disabled?: boolean;
@@ -45,7 +47,20 @@ export function memberMenuItems(context: MemberMenuContext): MemberMenuItem[] {
     const targets = memberMenuTargets(context);
     const readOnly = !!context.readOnly;
     const isRoot = !!memberRootGuard(target.relativePath);
-    const items: MemberMenuItem[] = [];
+    const containsRoot = targets.some(item => memberRootGuard(item.relativePath));
+    const quick: MemberMenuItem[] = [
+        {label: '剪切', shortLabel: '剪切', icon: 'cut', shortcut: 'Ctrl+X', disabled: readOnly || containsRoot, action: () => ops.cut(targets)},
+        {label: '复制', shortLabel: '复制', icon: 'copy', shortcut: 'Ctrl+C', action: () => ops.copy(targets)},
+        {label: '粘贴', shortLabel: '粘贴', icon: 'paste', shortcut: 'Ctrl+V', disabled: readOnly, action: () => ops.paste(target.ref)},
+    ];
+    if (!isRoot) {
+        quick.push({
+            label: '重命名…', shortLabel: '重命名', icon: 'rename', shortcut: 'F2',
+            disabled: readOnly || targets.length !== 1,
+            action: () => ops.promptRename(target),
+        });
+    }
+    const items: MemberMenuItem[] = [{row: quick}, {sep: true}];
 
     if (target.isDir) {
         items.push({
@@ -61,25 +76,13 @@ export function memberMenuItems(context: MemberMenuContext): MemberMenuItem[] {
         items.push({label: '打开', icon: 'open-folder', action: () => ops.openTarget(target)});
     }
 
-    items.push({sep: true});
-    items.push({label: '复制', shortcut: 'Ctrl+C', icon: 'copy', action: () => ops.copy(targets)});
-    items.push({label: '剪切', shortcut: 'Ctrl+X', icon: 'cut', disabled: readOnly, action: () => ops.cut(targets)});
-    items.push({label: '粘贴', shortcut: 'Ctrl+V', icon: 'paste', disabled: readOnly, action: () => ops.paste(target.ref)});
-
     if (!isRoot) {
-        items.push({sep: true});
-        items.push({
-            label: '重命名…',
-            icon: 'rename',
-            disabled: readOnly || targets.length !== 1,
-            action: () => ops.promptRename(target),
-        });
         items.push({
             label: '删除',
             shortcut: 'Delete',
             icon: 'trash',
             danger: true,
-            disabled: readOnly,
+            disabled: readOnly || containsRoot,
             action: () => ops.remove(targets),
         });
     }

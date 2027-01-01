@@ -11,10 +11,12 @@ import {createDetachedConsoleMode} from '../dev-window-modes.ts';
 launchReadOnlyWindow('调试控制台', ({backend, lifetime}) => {
     let menu: ReturnType<typeof openActionMenu> | undefined;
     function createContextMenu() {
-        return {open(items: ActionMenuItem[], x: number, y: number) {
+        return {open(items: ActionMenuItem[], x: number, y: number, opts?: {variant?: 'compact' | 'command'}) {
             menu?.close();
+            const className = opts?.variant === 'compact' ? 'ctx-menu ctx-command ctx-compact'
+                : opts?.variant === 'command' ? 'ctx-menu ctx-command' : 'ctx-menu';
             menu = openActionMenu(document.body, {x, y}, items, {
-                className: 'ctx-menu', itemClass: 'menu-item', separatorClass: 'menu-sep',
+                className, itemClass: 'menu-item', separatorClass: 'menu-sep',
                 onClose: () => { menu = undefined; },
             });
         }};

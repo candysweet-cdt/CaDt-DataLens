@@ -547,11 +547,11 @@ function openTreeContextMenu(e: MouseEvent, doc: Dict): void {
         {label: '展开该节点', icon: 'chevron-down', disabled: !node || node.expanded, action: () => node!.btn.click()},
         {label: '折叠该节点', icon: 'chevron-up', disabled: !node || !node.expanded, action: () => node!.btn.click()},
         {sep: true},
-        {label: '全部展开', shortcut: 'Ctrl+Shift+=', action: () => expandAllWithGuard(doc)},
-        {label: '全部收起', shortcut: 'Ctrl+Shift+-', action: () => { try { ed.collapseAll(); } catch {} }},
+        {label: '全部展开', icon: 'expand-all', shortcut: 'Ctrl+Shift+=', action: () => expandAllWithGuard(doc)},
+        {label: '全部收起', icon: 'collapse-all', shortcut: 'Ctrl+Shift+-', action: () => { try { ed.collapseAll(); } catch {} }},
         {sep: true},
-        {label: '复制树', action: () => { try { deps.copyText(ed.getText(), '树内容'); } catch {} }},
-    ], e.clientX, e.clientY);
+        {label: '复制树', icon: 'copy', action: () => { try { deps.copyText(ed.getText(), '树内容'); } catch {} }},
+    ], e.clientX, e.clientY, {variant: 'compact'});
 }
 
 function setupTreeContextMenu(doc: Dict): void {

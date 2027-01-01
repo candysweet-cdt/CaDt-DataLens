@@ -80,6 +80,54 @@
     user-select: none;
 }
 .ctx-menu.hidden { display: none; }
+
+/* 显式命令菜单：不改变菜单栏、选择器、权限下拉等共用的普通 .ctx-menu。
+   宽度按最长命令增长；轻量菜单不为不存在的快捷键或按钮行预留空间。 */
+.ctx-menu.ctx-command {
+    box-sizing: border-box;
+    width: max-content;
+    min-width: min(max(236px, 18em), 100vw - 16px);
+    max-width: min(360px, 100vw - 16px);
+    padding: 5px;
+    border-radius: var(--r-lg);
+    overscroll-behavior: contain;
+}
+.ctx-menu.ctx-compact:not(:has(.menu-btn-row)) { min-width: min(148px, 100vw - 16px); }
+.ctx-command .menu-item { border-radius: var(--r-sm); }
+.ctx-command .menu-item:not(.menu-btn) { min-height: 33px; padding-inline: 10px; gap: 10px; }
+.ctx-command .menu-item:not(:disabled):is(:hover, [aria-expanded=true], :focus-visible) {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.ctx-command .menu-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ctx-command .menu-item.danger:not(:disabled):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--red) 10%, transparent); }
+.ctx-command .menu-item.danger, .ctx-command .menu-item.danger .mi-icon:not([data-fi]) { color: var(--red); }
+/* 独立终端、调试台的轻量按钮直接持有 SVG，不经过 .mi-icon。 */
+.ctx-command .menu-item > svg { width: 16px; flex: none; color: var(--muted); }
+.ctx-command .menu-item.danger > svg { color: inherit; }
+.ctx-command .menu-item:disabled { cursor: not-allowed; opacity: .4; }
+.ctx-command .menu-sep { margin: 5px 7px; }
+.ctx-command .mi-key { margin-left: auto; white-space: nowrap; }
+.ctx-command .mi-key:empty, .ctx-command .menu-btn .mi-key { display: none; }
+.ctx-command .mi-default-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-12); }
+.ctx-command .ctx-item:has(.mi-default-hint) .mi-label { flex: 1 0 auto; }
+.ctx-command .menu-btn-row { display: flex; flex-wrap: nowrap; gap: 2px; padding: 2px; }
+.ctx-command .menu-btn-row .menu-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    padding: 6px 2px;
+    min-height: 51px;
+    font-size: var(--fs-12);
+    line-height: 1.3;
+}
+.ctx-command .menu-btn .mi-label { flex: none; max-width: 100%; }
+.ctx-command .menu-btn .mi-icon { width: 18px; color: var(--text); }
+.ctx-command .menu-btn .mi-icon svg { width: 18px; height: 18px; }
+.ctx-command .menu-btn:hover .mi-icon:not([data-fi]),
+.ctx-command .mi-icon[data-menu-icon="sparkles"] { color: var(--accent); }
+.ctx-command .mi-icon[data-menu-icon="play"] { color: var(--green); }
 .ctx-menu .mi-label { overflow: hidden; text-overflow: ellipsis; }
 .ctx-menu:not(.hidden) { animation: ui-pop-in var(--dur-1) var(--ease-out); }
 

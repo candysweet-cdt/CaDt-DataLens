@@ -127,4 +127,4 @@ npm test
 
 1. **U1**：`core/ui/button.ts`、`core/ui/public.ts` 和定时任务宽表四项操作。通过 `createAISchedule().mountSchedules` 验名称、焦点、启停、停用试跑、上下文与确认删除。窄列表和旧 `ui-kit` 未改。回退界面时只回退该页替换及配套断言；群聊等已使用公共入口，不可直接删入口。
 2. **U2**：扫描器、增量脚本、`arch-check` 调用、`test:ui-core` 清单和边界测试。若误报优先补正反例并改规则，不挪预算；不要覆盖同一清单里其他人新增的测试。
-3. **U3**：依次为 `orchestration/orchestration-ui.ts`，`db/views/db-redis-view.ts` 与 `db-modal.ts`，`devtools/http/http-page.ts`。可逐页回退，并保留公共 API。编排验证四种退出路径与真实主题对比度；Redis 验只读、重读后编辑最新值、TTL 和预览二次确认；HTTP 验菜单、字段与 URL 联动、环境回填、异步失败重试、卸载清理。存量看板专用布局、定时任务窄列表等继续分批处理。
+3. **U3**：依次为 `db/views/db-redis-view.ts` 与 `db-modal.ts`，`devtools/http/http-page.ts`。可逐页回退，并保留公共 API。Redis 验只读、重读后编辑最新值、TTL 和预览二次确认；HTTP 验菜单、字段与 URL 联动、环境回填、异步失败重试、卸载清理。定时任务窄列表等继续分批处理。

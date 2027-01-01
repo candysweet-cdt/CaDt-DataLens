@@ -836,7 +836,7 @@ function renderCsvTableView(doc: any, opts: any = {}) {
                     },
                 },
                 {
-                    label: '清除排序',
+                    label: '清除排序', icon: 'eraser',
                     disabled: csvView.sortDir === 0,
                     action: () => {
                         csvView.sortCol = -1;
@@ -848,7 +848,7 @@ function renderCsvTableView(doc: any, opts: any = {}) {
                 {label: '列统计…', icon: 'chart', action: () => openCsvColumnStats(doc, col)},
                 // 脱敏导出（data-mask-export.md）：规则分配 → 抽样预览 → 导出副本，绝不回写原文件
                 {label: '脱敏导出…', icon: 'shield', action: () => openCsvMaskDialog(doc)},
-            ], e.clientX, e.clientY);
+            ], e.clientX, e.clientY, {variant: 'compact'});
         });
         th.append(label, handle);
         headRow.appendChild(th);

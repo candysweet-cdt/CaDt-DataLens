@@ -97,7 +97,7 @@ function showSvgMenu(doc: Dict, x: number, y: number): void {
         {label: '复制文件路径', icon: 'copy', disabled: !doc.path, action: () => deps.copyText(doc.path, '路径')},
         {label: '打开文件位置', icon: 'folder', disabled: !doc.path, action: () => deps.showPathInFolder(doc.path)},
     ];
-    deps.ctxMenu.open(items, x, y);
+    deps.ctxMenu.open(items, x, y, {variant: 'compact'});
 }
 
 // ===== 图片导出菜单 =====
@@ -137,7 +137,7 @@ function showImageMenu(doc: Dict, x: number, y: number): void {
         {label: '复制文件路径', icon: 'copy', disabled: !doc.path, action: () => deps.copyText(doc.path, '路径')},
         {label: '打开文件位置', icon: 'folder', disabled: !doc.path, action: () => deps.showPathInFolder(doc.path)},
     ];
-    deps.ctxMenu.open(items, x, y);
+    deps.ctxMenu.open(items, x, y, {variant: 'compact'});
 }
 
 // ===== Markdown 预览菜单 =====
@@ -160,18 +160,18 @@ function showMdPreviewMenu(doc: Dict, x: number, y: number): void {
                 if (!ok) deps.flash('无法定位所选内容对应的源码', true);
             }},
         ]},
-        {label: '全选', shortcut: 'Ctrl+A', action: () => {
+        {label: '全选', icon: 'select-all', shortcut: 'Ctrl+A', action: () => {
             const sel = window.getSelection();
             if (sel && doc.previewBody) sel.selectAllChildren(doc.previewBody);
         }},
         {sep: true},
-        {label: '切换到代码视图', action: () => deps.switchMode('code')},
-        {label: '分屏预览（左源码右预览）', disabled: doc.splitActive || !deps.canSplitDoc(doc), action: () => deps.switchMode('split')},
+        {label: '切换到代码视图', icon: 'code', action: () => deps.switchMode('code')},
+        {label: '分屏预览', icon: 'view-split', title: '左侧源码，右侧预览', disabled: doc.splitActive || !deps.canSplitDoc(doc), action: () => deps.switchMode('split')},
     ];
     if (!doc.splitActive) {
         items.push({sep: true});
         items.push({
-            label: '预览宽度',
+            label: '预览宽度', icon: 'layout-dock',
             submenu: widthOptions.map(([value, label]) => ({
                 label,
                 checked: String(deps.settings.mdPreviewWidth) === value,
@@ -188,7 +188,7 @@ function showMdPreviewMenu(doc: Dict, x: number, y: number): void {
     items.push(...deps.aiReferenceFileMenuItems(doc));
     items.push({label: '复制文件路径', icon: 'copy', disabled: !doc.path, action: () => deps.copyText(doc.path, '路径')});
     items.push({label: '打开文件位置', icon: 'folder', disabled: !doc.path, action: () => deps.showPathInFolder(doc.path)});
-    deps.ctxMenu.open(items, x, y);
+    deps.ctxMenu.open(items, x, y, {variant: 'command'});
 }
 
 // ===== 标签页右键菜单 =====
@@ -208,7 +208,7 @@ function showTabMenu(doc: Dict, x: number, y: number): void {
     const hasPath = !!doc.path;
     // 低频项收进菜单最底部的「更多…」二级菜单（标签页菜单瘦身，口径同文件树菜单）：
     // 只读锁定 / 与另一标签页比较 / 引用该文件 / 移动·合并分组 /
-    // 在新窗口打开 / 重新打开关闭的标签页；顶层留关闭组与复制路径·文件名·默认应用打开·打开文件位置。
+    // 在新窗口打开 / 重新打开关闭的标签页；顶层只留文件快捷栏与关闭组。
     const moreItems: Dict[] = [
         // 固定只读（审阅快照）：不提供解锁入口，只留一条禁用说明。
         ...(isTabReadOnlyFixed(doc) ? [{
@@ -242,19 +242,28 @@ function showTabMenu(doc: Dict, x: number, y: number): void {
         {label: '重新打开关闭的标签页', shortcut: 'Ctrl+Shift+T', icon: 'undo', disabled: !deps.closedTabs.length, action: deps.reopenClosedTab},
     ];
     deps.ctxMenu.open([
-        {label: '关闭', shortcut: 'Ctrl+W / Shift+点击', icon: 'close', action: () => deps.requestCloseDoc(doc)},
-        {label: '关闭其他标签页', disabled: !others.length, action: () => deps.closeDocsWithConfirm(others)},
-        {label: '关闭所有标签页', action: () => deps.closeDocsWithConfirm(gdocs.slice(), '关闭所有标签页将丢弃未保存的修改。')},
-        {label: '关闭左侧标签页', disabled: !left.length, action: () => deps.closeDocsWithConfirm(left)},
-        {label: '关闭未修改标签页', disabled: !clean.length, action: () => deps.closeDocsWithConfirm(clean)},
+        {row: [
+            {label: '复制文件路径', shortLabel: '复制路径', icon: 'copy', disabled: !hasPath, action: () => deps.copyText(doc.path, '路径')},
+            {label: '复制文件名', shortLabel: '复制名称', icon: 'doc', action: () => deps.copyText(doc.name, '文件名')},
+            {label: '用默认应用打开', shortLabel: '默认应用', icon: 'open-folder', disabled: !hasPath, action: () => deps.openWithDefaultApp(doc.path)},
+            {label: '打开文件位置', shortLabel: '打开位置', icon: 'folder', disabled: !hasPath, action: () => deps.showPathInFolder(doc.path)},
+        ]},
         {sep: true},
-        {label: '复制文件路径', icon: 'copy', disabled: !hasPath, action: () => deps.copyText(doc.path, '路径')},
-        {label: '复制文件名', icon: 'copy', action: () => deps.copyText(doc.name, '文件名')},
-        {label: '用默认应用打开', icon: 'open-folder', disabled: !hasPath, action: () => deps.openWithDefaultApp(doc.path)},
-        {label: '打开文件位置', icon: 'folder', disabled: !hasPath, action: () => deps.showPathInFolder(doc.path)},
-        {sep: true},
+        {
+            label: '关闭', shortcut: 'Ctrl+W / Shift+点击', icon: 'close',
+            // 只有当前标签带 subId；悬停选过批量关闭也不能改变主项的单击行为。
+            defaultSubKey: 'tab-close', defaultSub: 'current',
+            submenu: [
+                {label: '当前标签页', subId: 'current', action: () => deps.requestCloseDoc(doc)},
+                {sep: true},
+                {label: '关闭其他标签页', disabled: !others.length, action: () => deps.closeDocsWithConfirm(others)},
+                {label: '关闭所有标签页', action: () => deps.closeDocsWithConfirm(gdocs.slice(), '关闭所有标签页将丢弃未保存的修改。')},
+                {label: '关闭左侧标签页', disabled: !left.length, action: () => deps.closeDocsWithConfirm(left)},
+                {label: '关闭未修改标签页', disabled: !clean.length, action: () => deps.closeDocsWithConfirm(clean)},
+            ],
+        },
         {label: '更多…', icon: 'more', submenu: moreItems},
-    ], x, y);
+    ], x, y, {variant: 'command'});
 }
 
 // ===== Markdown 分块渲染与增量补丁 =====

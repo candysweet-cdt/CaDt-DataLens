@@ -6,8 +6,6 @@
 // options.paste 覆盖。bindEditableContextMenuFallback 是全局兜底：右键落在没有任何
 // 自定义菜单接管的输入面上时给应用编辑菜单——冒泡阶段监听，域处理器先跑，
 // preventDefault 过（已开自定义菜单）就不再兜底。
-import {iconSvg} from '../icons.ts';
-
 // 接管口径（与 composer 一致）：input / textarea / contenteditable。本模块的兜底按
 // closest('input, textarea, [contenteditable="true"]') 判定（target 可能是可编辑元素的子节点）。
 
@@ -21,15 +19,16 @@ type EditableTarget = {
     setRangeText: (text: string, start: number, end: number, selectionMode?: string) => void;
     dispatchEvent: (event: Event) => boolean;
 };
-// 右键菜单项（shell 上下文菜单的条目子集：编辑菜单只用这些字段）。
-type EditMenuItem = {
-    label?: string;
-    shortcut?: string;
-    icon?: string;
+// 共享菜单只出一行四键；composer 可在其后追加图片子菜单。
+type EditButton = {
+    label: string;
+    shortLabel: string;
+    shortcut: string;
+    icon: string;
     disabled?: boolean;
-    sep?: boolean;
-    action?: () => unknown;
+    action: () => unknown;
 };
+type ShowEditMenu = (items: {row: EditButton[]}[], x: number, y: number, options: {variant: 'command'}) => void;
 type EditMenuOptions = {
     paste?: () => unknown; // 覆盖默认粘贴（composer 的图片 / 折叠分支）
     backend?: import('../../types/backend').Backend; // 供默认粘贴回读系统剪贴板
@@ -88,26 +87,22 @@ export async function pasteTextIntoEditable(target: EditableTarget, backend: imp
 
 // 输入面的应用编辑菜单。options.paste 覆盖默认粘贴（composer 的图片 / 折叠分支）；
 // options.backend 供默认粘贴回读系统剪贴板。
-/** @param {(items: EditMenuItem[], x: number, y: number) => void} showContextMenu @param {MouseEvent} event @param {EditableTarget} target @param {EditMenuOptions} [options] */
-export function openEditMenu(showContextMenu: (items: EditMenuItem[], x: number, y: number) => void, event: MouseEvent, target: EditableTarget, options: EditMenuOptions = {}) {
+export function openEditMenu(showContextMenu: ShowEditMenu, event: MouseEvent, target: EditableTarget, options: EditMenuOptions = {}) {
     if (typeof showContextMenu !== 'function') return;
     const hasSel = editableHasSelection(target);
     const paste = options.paste || (() => pasteTextIntoEditable(target, options.backend));
-    showContextMenu([
-        // 撤销/重做不放右键菜单（同上原则）；输入控件原生 Ctrl+Z/Y 照常可用。
-        {label: '剪切', shortcut: 'Ctrl+X', icon: 'cut', disabled: !hasSel, action: () => execEditable(target, 'cut')},
-        {label: '复制', shortcut: 'Ctrl+C', icon: 'copy', disabled: !hasSel, action: () => execEditable(target, 'copy')},
-        {label: '粘贴', shortcut: 'Ctrl+V', icon: 'paste', action: paste},
-        {sep: true},
-        {label: '全选', shortcut: 'Ctrl+A', icon: 'select-all', action: () => execEditable(target, 'selectAll')},
-    ], event.clientX, event.clientY);
+    showContextMenu([{row: [
+        {label: '剪切', shortLabel: '剪切', shortcut: 'Ctrl+X', icon: 'cut', disabled: !hasSel, action: () => execEditable(target, 'cut')},
+        {label: '复制', shortLabel: '复制', shortcut: 'Ctrl+C', icon: 'copy', disabled: !hasSel, action: () => execEditable(target, 'copy')},
+        {label: '粘贴', shortLabel: '粘贴', shortcut: 'Ctrl+V', icon: 'paste', action: paste},
+        {label: '全选', shortLabel: '全选', shortcut: 'Ctrl+A', icon: 'select-all', action: () => execEditable(target, 'selectAll')},
+    ]}], event.clientX, event.clientY, {variant: 'command'});
 }
 
 // 全局兜底（注册一次，main.js 组合根调用）：右键落在没人接管的输入面上时给应用编辑菜单。
 // 冒泡阶段监听，让域处理器先跑；它们 preventDefault（已开自定义菜单）或 stopPropagation
 // （接管判定中）时这里都不再出手。showContextMenu 惰性求值（ctxMenu 迟于本注册被创建）。
-/** @param {(items: EditMenuItem[], x: number, y: number) => void} showContextMenu @param {EditMenuOptions} [options] */
-export function bindEditableContextMenuFallback(showContextMenu: (items: EditMenuItem[], x: number, y: number) => void, options: EditMenuOptions = {}) {
+export function bindEditableContextMenuFallback(showContextMenu: ShowEditMenu, options: EditMenuOptions = {}) {
     document.addEventListener('contextmenu', (e) => {
         if (e.defaultPrevented) return;
         const el = e.target as Element | null;
