@@ -37,7 +37,7 @@ const (
 	// maxPixels 单帧像素面积上限（与 internal/screenshot 同口径）：显示器热插拔、DPI 切换
 	// 瞬间可能报出离谱尺寸，照单分配就是 runtime fatal error。
 	maxPixels = 8192 * 8192
-	// DefaultIdle 是保活遮罩窗的空闲销毁时长（根壳据此起计时）。
+	// DefaultIdle 到期释放抓屏缓冲。热键已注册时保留空白遮罩页，否则连窗口一起释放。
 	DefaultIdle = 5 * time.Minute
 	// finishGrace 是 Finish 成功后等页面来收起的宽限：页面会先让提示停留片刻，但这期间它崩溃 /
 	// 重载就来不了了，到点由引擎兜底收起。
@@ -97,8 +97,8 @@ type CursorGrabber interface {
 }
 
 // grab 抓一帧：开了「指针入图」且平台支持时连鼠标指针一起画进去（做教程、演示悬停提示用）。
-func (e *Engine) grab(m Monitor, buf []byte) (Frame, error) {
-	if e.deps.LoadSettings().IncludeCursor {
+func (e *Engine) grab(m Monitor, buf []byte, includeCursor bool) (Frame, error) {
+	if includeCursor {
 		if cg, ok := e.platform.(CursorGrabber); ok {
 			return cg.GrabWithCursor(m, buf)
 		}
@@ -193,6 +193,7 @@ type CaptureRestore struct {
 type CaptureOwnerInfo struct {
 	SessionID string `json:"sessionId"`
 	Owner     string `json:"owner"`
+	Ended     bool   `json:"ended,omitempty"` // 会话已结束，所有屏释放图像，包括未操作的屏
 }
 
 // CaptureBegin 是 Begin 的结果：根壳据此增删遮罩窗，再调 Pump 投帧。
@@ -312,6 +313,33 @@ func (e *Engine) Idle() bool {
 	return e.session == nil
 }
 
+// StandbyPlan 仅对账空闲窗口，绝不抓屏、分配帧或启动会话。宿主把计划执行与 Begin 串行。
+// 热键不可用时目标清单为空。空闲回收时即使保留 WebView 也要放掉各屏的原始像素缓冲。
+func (e *Engine) StandbyPlan(warm bool) (CaptureBegin, error) {
+	if !e.Idle() {
+		return CaptureBegin{}, ErrBusy
+	}
+	var monitors []Monitor
+	if warm && e.platform != nil {
+		var err error
+		monitors, err = e.platform.Monitors()
+		if err != nil {
+			return CaptureBegin{}, err
+		}
+		SortMonitors(monitors)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.session != nil {
+		return CaptureBegin{}, ErrBusy
+	}
+	e.bufMu.Lock()
+	clear(e.buffers)
+	e.bufMu.Unlock()
+	create, destroy := reconcile(e.roster, monitors)
+	return CaptureBegin{Create: create, Destroy: destroy}, nil
+}
+
 // Begin 开始一轮截图：枚举显示器 → 各屏并行抓帧 → 帧入仓 → 与花名册对账。
 // 抓帧发生在任何遮罩出现之前，拿到的是「按键那一刻」的屏幕。
 func (e *Engine) Begin() (CaptureBegin, error) {
@@ -342,6 +370,7 @@ func (e *Engine) Begin() (CaptureBegin, error) {
 		return CaptureBegin{}, errors.New("没有可用的显示器")
 	}
 	started := time.Now()
+	settings := e.deps.LoadSettings()
 	pngs := make([][]byte, len(monitors))
 	errs := make([]error, len(monitors))
 	var wg sync.WaitGroup
@@ -355,7 +384,7 @@ func (e *Engine) Begin() (CaptureBegin, error) {
 				errs[i] = err
 				return
 			}
-			f, err := e.grab(m, buf)
+			f, err := e.grab(m, buf, settings.IncludeCursor)
 			if err != nil {
 				errs[i] = err
 				return
@@ -381,7 +410,6 @@ func (e *Engine) Begin() (CaptureBegin, error) {
 	}
 
 	e.mu.Lock()
-	settings := e.deps.LoadSettings()
 	for i, m := range monitors {
 		info := CaptureFrameInfo{
 			SessionID: s.id, X: m.X, Y: m.Y, Width: m.Width, Height: m.Height, Scale: m.Scale,
@@ -560,6 +588,7 @@ func (e *Engine) Progress(ctx context.Context, stage string) (name string, show 
 		// 与 Dismiss 同口径先清会话、调 SessionEnded（根壳据此清 awaiting、隐藏遮罩、起空闲计时），
 		// 再弹通知——用户不用等 12 秒看护超时，也不会因会话残留按热键没反应。
 		e.deps.SessionEnded()
+		e.deps.EmitOwner(CaptureOwnerInfo{SessionID: s.id, Ended: true})
 		if e.deps.FrameFailed != nil {
 			e.deps.FrameFailed(reason)
 		}
@@ -733,9 +762,13 @@ func (e *Engine) Release(ctx context.Context) error {
 // （看护计时与统一显示前后脚、系统还原了它最小化的窗口），页面的 Esc 靠它把窗口藏回去。
 func (e *Engine) Dismiss() error {
 	e.mu.Lock()
+	s := e.session
 	e.session = nil
 	e.mu.Unlock()
 	e.deps.SessionEnded()
+	if s != nil {
+		e.deps.EmitOwner(CaptureOwnerInfo{SessionID: s.id, Ended: true})
+	}
 	return nil
 }
 

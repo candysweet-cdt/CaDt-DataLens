@@ -132,6 +132,8 @@ test('sizeLabelAnchor：宽高标签贴在选区右上角的外侧；选区顶�
     // 选区 (100,50)–(400,250)（缩放比 1），标签 70×18：右缘对齐选区右缘、压在上边缘之上。
     const label = {w: 70, h: 18};
     assert.deepEqual(sizeLabelAnchor({x: 100, y: 50, w: 300, h: 200}, 1, label, 1280, 720), {x: 330, y: 28});
+    assert.deepEqual(sizeLabelAnchor({x: 100, y: 500, w: 300, h: 200}, 1, {...label, toolbarAbove: true}, 1280, 720),
+        {x: 326, y: 504}, '工具条翻到上方时尺寸标签避开工具按钮');
     // 缩放比 2：物理坐标换算成 CSS 再算。
     assert.deepEqual(sizeLabelAnchor({x: 200, y: 100, w: 600, h: 400}, 2, label, 1280, 720), {x: 330, y: 28});
     // 选区顶到屏幕：标签落到选区内部右上（离右边与上边各留 4）。

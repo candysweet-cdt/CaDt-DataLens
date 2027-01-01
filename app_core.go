@@ -719,6 +719,7 @@ func NewApp() *App {
 		ActionAvailable: actionAvailable,
 		OnChange: func(view *hotkeys.HotkeyView) {
 			emitAppEvent("global-hotkeys-changed", view)
+			go a.refreshCaptureStandby()
 		},
 	})
 	return a

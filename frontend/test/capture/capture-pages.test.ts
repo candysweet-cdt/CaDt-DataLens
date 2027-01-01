@@ -114,6 +114,8 @@ test('贴图页的 Esc：右键菜单开着先关菜单，再按才关窗；disp
 	await pin.ready;
 	mouse(pin.root(), 'contextmenu', 120, 80);
 	assert.ok(pin.q('.capture-pin-menu'), '右键菜单开着');
+	const actions = pin.q('.capture-pin-menu')!.querySelectorAll('button');
+	assert.deepEqual(Array.from(actions, (button: any) => button.querySelector('span')?.textContent), ['复制', '保存…', '关闭']);
 	esc(pin.doc.body);
 	assert.equal(pin.q('.capture-pin-menu'), null, '第一下 Esc：关菜单');
 	assert.equal(pin.closed, 0);

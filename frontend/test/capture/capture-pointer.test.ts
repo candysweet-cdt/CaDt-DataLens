@@ -143,6 +143,25 @@ test('橡皮擦：按在标注上就删、拖过去接着删，松手合成一�
     assert.equal(outside.state.phase, 'dragging');
 });
 
+test('画笔和荧光笔在上一笔的端点、线身和选框处均能接笔，换到选择工具仍可拖动', () => {
+    for (const kind of ['pen', 'highlighter'] as const) {
+        const base = setPenKind(setTool(selected(), 'pen'), kind);
+        const first = stroke(base, {x: 150, y: 150}, {x: 250, y: 150});
+        for (const x of [150, 200, 250]) {
+            const down = pressAt(first, {x, y: 150}, CTX).state;
+            assert.equal(down.phase, 'drawing');
+            const end = {x: 290, y: 260};
+            const next = releaseAt(dragTo(down, end, 1, false, [{x: 290, y: 150}]), end);
+            assert.equal(next.shapes[0], first.shapes[0]);
+            assert.equal(next.shapes.length, 2);
+            assert.deepEqual(undo(next).shapes, first.shapes);
+            assert.deepEqual(cancelOperation(down).shapes, first.shapes);
+        }
+        assert.equal(pressAt(setTool(first, 'move'), {x: 200, y: 150}, CTX).state.phase, 'shapemove');
+        assert.equal(pressAt(first, {x: 100, y: 100}, CTX).state.phase, 'resizing', '选区手柄保留');
+    }
+});
+
 test('点中标注：选择工具下拖动它、按住选框手柄缩放它；画图工具下只有已选中的那个能拖', () => {
     const drawn = stroke(setTool(selected(), 'arrow'), {x: 150, y: 150}, {x: 250, y: 150});
     assert.equal(drawn.selected, 0);
@@ -190,6 +209,9 @@ test('选区手柄优先于标注：标注的线正好经过选区角，按下�
     const corner = pressAt(through, {x: 398, y: 298}, CTX);
     assert.equal(corner.state.phase, 'resizing');
     assert.equal(corner.state.handle, 'se');
+    for (const p of [{x: 400, y: 300}, {x: 404, y: 301}]) {
+        assert.equal(pressAt(through, p, CTX).state.handle, 'se', '手柄在右下边界和框外的部分也可拖');
+    }
     // 离手柄远一点：压在箭杆上，是拖它。
     const shaft = pressAt(through, {x: 250, y: 210}, CTX);
     assert.equal(shaft.state.phase, 'shapemove');
@@ -216,8 +238,27 @@ test('双击复制：第二下按下时第一下要是提交了东西就先撤�
     assert.equal(canUndo(dotted), true);
 });
 
-test('键盘微调选区：方向键挪动（标注跟着走），Alt + 方向键改尺寸（左上角不动，标注清空可撤销）', () => {
-    const st = stroke(setTool(selected(), 'arrow'), {x: 150, y: 150}, {x: 250, y: 250});
+test('Shift 约束方框和箭头，松开 Shift 恢复自由拖动', () => {
+    const a = {x: 150, y: 150}, b = {x: 240, y: 164};
+    const arrow = pressAt(setTool(selected(), 'arrow'), a, CTX).state;
+    const horizontal = dragTo(arrow, b, 1, true);
+    assert.equal((horizontal.draft as any).y2, 50);
+    assert.equal((dragTo(horizontal, b, 1).draft as any).y2, 64);
+    const diagonal = dragTo(arrow, {x: 200, y: 230}, 1, true).draft as any;
+    assert.equal(diagonal.x2, diagonal.y2);
+    const rect = pressAt(setTool(selected(), 'shape'), a, CTX).state;
+    const square = dragTo(rect, {x: 395, y: 230}, 1, true).draft as any;
+    assert.equal(square.w, 150);
+    assert.equal(square.h, 150, '正方形不能越过选区下沿');
+});
+
+test('方向键优先微移选中标注，取消选中后挪整块，Alt 调尺寸保留标注', () => {
+    const picked = stroke(setTool(selected(), 'arrow'), {x: 150, y: 150}, {x: 250, y: 250});
+    const shifted = nudgeSelectionBy(picked, 'arrowleft', 10, false, 1.5);
+    assert.deepEqual(shifted.selection, picked.selection);
+    assert.equal((selectedShape(shifted) as any).x1, 40);
+    assert.deepEqual(undo(shifted).shapes, picked.shapes);
+    const st = setTool(picked, 'move');
     const left = nudgeSelectionBy(st, 'arrowleft', 1, false);
     assert.deepEqual(left.selection, {x: 99, y: 100, w: 300, h: 200});
     assert.equal(nudgeSelectionBy(st, 'arrowdown', 10, false).selection?.y, 110);
@@ -225,8 +266,8 @@ test('键盘微调选区：方向键挪动（标注跟着走），Alt + 方向�
     assert.deepEqual(wider.selection, {x: 100, y: 100, w: 310, h: 200});
     const shorter = nudgeSelectionBy(st, 'arrowup', 5, true);
     assert.deepEqual(shorter.selection, {x: 100, y: 100, w: 300, h: 195});
-    assert.equal(shorter.shapes.length, 0, '改尺寸清空标注');
+    assert.deepEqual(shorter.shapes, st.shapes);
     assert.deepEqual(undo(shorter).shapes, st.shapes);
     assert.equal(nudgeSelectionBy(st, 'c', 1, false), st, '不是方向键：原样');
-    assert.equal(selectedShape(left), selectedShape(st), '挪选区不动标注');
+    assert.deepEqual(left.shapes, st.shapes, '挪选区不动标注');
 });

@@ -210,7 +210,7 @@ test('移动工具下在选区内按下是移动选区，不是画', () => {
     assert.equal(still.past.length, 1);
 });
 
-test('调整选区尺寸：尺寸变了才提交并清空标注（连同选中态），可撤销；没变则什么都不发生', () => {
+test('调整选区尺寸：尺寸变了才提交，保留标注并取消选中，可撤销', () => {
     const base = draw(setTool(selected(), 'arrow'), {x: 150, y: 150}, {x: 250, y: 250});
     assert.equal(base.selected, 0);
     const begun = beginResize(base, 'se', {x: 400, y: 300});
@@ -220,7 +220,7 @@ test('调整选区尺寸：尺寸变了才提交并清空标注（连同选中�
     assert.equal(same.shapes.length, 1);
     const grown = endResize(updateResize(begun, {x: 500, y: 400}));
     assert.deepEqual(grown.selection, {x: 100, y: 100, w: 400, h: 300});
-    assert.equal(grown.shapes.length, 0);
+    assert.deepEqual(grown.shapes, base.shapes);
     assert.equal(grown.selected, null);
     assert.equal(grown.past.length, 3);
     const back = undo(grown);
@@ -229,6 +229,25 @@ test('调整选区尺寸：尺寸变了才提交并清空标注（连同选中�
     // 缩得看不见：还原。
     const tiny = endResize(updateResize(beginResize(base, 'se', {x: 400, y: 300}), {x: 101, y: 101}));
     assert.deepEqual(tiny.selection, base.selection);
+});
+
+test('拖左上角时文字、箭头、笔迹和马赛克锚在原图上，反复裁切再拉开不漂移', () => {
+    let st = draw(setTool(selected(), 'arrow'), {x: 150, y: 150}, {x: 250, y: 250});
+    st = draw(setTool(st, 'pen'), {x: 130, y: 160}, {x: 150, y: 180});
+    st = endText(updateText(beginText(setTool(st, 'text'), {x: 160, y: 170}), 'ABC'));
+    st = draw(setTool(st, 'mosaic'), {x: 120, y: 110}, {x: 220, y: 210});
+    const start = beginResize(st, 'nw', ORIGIN);
+    const cropped = updateResize(updateResize(start, {x: 90, y: 80}), {x: 140, y: 130});
+    assert.equal(shapeAt(cropped).x1, 10);
+    assert.deepEqual(shapeAt(cropped, 1).points, [-10, 30, 10, 50]);
+    assert.equal(shapeAt(cropped, 2).y, 40);
+    assert.equal(shapeAt(cropped, 3).x, -20);
+    assert.deepEqual(cancelOperation(cropped), st);
+    const committed = endResize(cropped);
+    assert.deepEqual(undo(committed).shapes, st.shapes);
+    assert.deepEqual(redo(undo(committed)).shapes, cropped.shapes);
+    const expanded = endResize(updateResize(beginResize(committed, 'nw', {x: 140, y: 130}), ORIGIN));
+    assert.deepEqual(exportSelection(expanded), exportSelection(st));
 });
 
 test('半途取消：拖选 / 画 / 缩放 / 移动 / 拖动标注 / 缩放标注都还原到这次操作之前，不入历史', () => {
@@ -653,7 +672,7 @@ test('复制标注：副本错开 10 像素落在旁边；右侧出界就往左�
     assert.equal(duplicateSelectedShape(none), none, '没有选中的标注：原对象');
 });
 
-test('键盘微调选区：方向键整体挪动（标注跟着走）；Shift + 方向键改尺寸并清空标注（可撤销）', () => {
+test('键盘微调选区：方向键整体挪动（标注跟着走），Alt + 方向键改尺寸保留标注', () => {
     const st = draw(setTool(selected(), 'arrow'), {x: 150, y: 150}, {x: 250, y: 250});
     const moved = nudgeSelection(st, 10, -5);
     assert.deepEqual(moved.selection, {x: 110, y: 95, w: 300, h: 200});
@@ -663,7 +682,7 @@ test('键盘微调选区：方向键整体挪动（标注跟着走）；Shift + 
     assert.deepEqual(nudgeSelection(st, -9999, 0).selection, {x: 0, y: 100, w: 300, h: 200}, '钳在屏内');
     const grown = resizeSelectionBy(st, 20, -10);
     assert.deepEqual(grown.selection, {x: 100, y: 100, w: 320, h: 190}, '左上角不动');
-    assert.equal(grown.shapes.length, 0, '尺寸变了：标注清空');
+    assert.deepEqual(grown.shapes, st.shapes, '尺寸变化不会丢失标注');
     assert.deepEqual(undo(grown).shapes, st.shapes, '可撤销');
     assert.equal(resizeSelectionBy(st, 0, 0).past.length, st.past.length);
 });

@@ -126,6 +126,68 @@ func TestReconcileAgainstMonitorChanges(t *testing.T) {
 
 // ---- PNG ----
 
+// 固定的界面与连续色样本，不依赖桌面内容，同时报告跨 WebView 传输的字节量。
+func BenchmarkEncodeCaptureFrame(b *testing.B) {
+	for _, kind := range []string{"ui", "gradient"} {
+		b.Run(kind, func(b *testing.B) {
+			f := captureBenchmarkFrame(2560, 1440, kind)
+			b.ReportAllocs()
+			var size int
+			for b.Loop() {
+				data, err := encodeFramePNG(f)
+				if err != nil {
+					b.Fatal(err)
+				}
+				size = len(data)
+			}
+			b.ReportMetric(float64(size), "bytes/frame")
+		})
+	}
+}
+
+func captureBenchmarkFrame(w, h int, kind string) Frame {
+	f := Frame{Width: w, Height: h, Pix: make([]byte, w*h*4)}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := (y*w + x) * 4
+			v := byte(32 + (x/300+y/42)%3*9)
+			if y%24 < 14 && x%300 < 210 && (x*7+y*13)%19 < 7 {
+				v = byte(100 + (x^y)%128)
+			}
+			f.Pix[i], f.Pix[i+1], f.Pix[i+2] = v+8, v+4, v
+			if kind == "gradient" {
+				f.Pix[i], f.Pix[i+1], f.Pix[i+2] = byte(x*y/8192), byte(x/13+y/9), byte((x*x+y*y)/16384)
+			}
+			f.Pix[i+3] = byte(i)
+		}
+	}
+	return f
+}
+
+func TestCapturePNGScanlines(t *testing.T) {
+	for _, size := range [][2]int{{1, 1}, {1, 131}, {257, 145}, {3840, 5}} {
+		f := captureBenchmarkFrame(size[0], size[1], "gradient")
+		original := bytes.Clone(f.Pix)
+		data, err := encodeFramePNG(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil || img.Bounds() != image.Rect(0, 0, f.Width, f.Height) || !bytes.Equal(original, f.Pix) {
+			t.Fatalf("%v 编码改变了原图、尺寸或无法解码: %v", size, err)
+		}
+		for y := 0; y < f.Height; y++ {
+			for x := 0; x < f.Width; x++ {
+				i := ((f.Height-1-y)*f.Width + x) * 4
+				r, g, b, a := img.At(x, y).RGBA()
+				if byte(r>>8) != original[i+2] || byte(g>>8) != original[i+1] || byte(b>>8) != original[i] || a != 0xffff {
+					t.Fatalf("%v 像素 (%d, %d) 不符", size, x, y)
+				}
+			}
+		}
+	}
+}
+
 func TestEncodeFramePNGFlipsRowsSwapsBGRAndForcesOpaque(t *testing.T) {
 	// 2×2，自下而上（内存第一行是图片最下面一行）。BGRA；第 4 字节是 DIB 里未定义的值，
 	// 编码时必须强制 alpha=255，不能被 WebView 当成半透明像素。

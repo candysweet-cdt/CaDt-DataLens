@@ -1587,6 +1587,7 @@ func (a *App) verifyGlobalHotkeys() {
 		return
 	}
 	failed := a.globalHotkeys.Verify()
+	go a.refreshCaptureStandby()
 	if len(failed) == 0 {
 		return
 	}
@@ -1745,9 +1746,11 @@ type captureKeeper struct {
 	// 闸（startScreenCapture）、看护收起与统一显示之间的互斥（谁先把 awaiting 清掉谁先手）。
 	awaiting  atomic.Bool
 	seq       atomic.Int64 // 轮次：上一轮的看护计时器不能误伤下一轮
+	started   atomic.Int64 // 从触发到全部遮罩显示的耗时起点（毫秒）
+	stalled   atomic.Bool  // 上一轮超时，待命或下次触发前丢弃失去响应的页面
 	cursorMon atomic.Int32 // 鼠标所在显示器的序号：那一扇遮罩取焦点
 	idleMu    sync.Mutex
-	idle      *time.Timer // 空闲销毁计时
+	idle      *time.Timer // 空闲回收计时
 	// pins 是贴图窗的看护计时（窗口名 → 计时器）：页面迟迟不报就绪就关掉那扇窗。建窗时懒初始化。
 	pinMu sync.Mutex
 	pins  map[string]*time.Timer
@@ -2029,12 +2032,20 @@ func (a *App) startScreenCapture() {
 		writeAppLog("info", "截图触发被忽略：上一轮仍在进行或遮罩尚未显示")
 		return
 	}
-	a.stopCaptureIdle()
 	seq := a.capture.seq.Add(1)
+	a.capture.started.Store(time.Now().UnixMilli())
 	// 与后面的「抓帧完成 / 截图遮罩已显示」两条日志配合，可以从应用日志读出端到端时延。
 	writeAppLog("info", "截图：开始抓帧")
 	go func() {
+		// 预热可能正在 UI 线程建隐藏窗。只让后台等它完成，不能在热键回调里等 UI。
+		a.stopCaptureIdle()
+		if !a.capture.awaiting.Load() || a.capture.seq.Load() != seq || a.quitRequested.Load() || a.teardownDone.Load() {
+			return
+		}
 		res, err := a.screenCap.Begin()
+		if a.capture.seq.Load() != seq || !a.capture.awaiting.Load() {
+			return // 抓帧期间看护已收起本轮，不能再动窗口或下一轮的计时器
+		}
 		if err != nil {
 			a.capture.awaiting.Store(false)
 			a.armCaptureIdle() // 这轮开头停掉的空闲计时要重新武装，保活窗不能就此无限期留着
@@ -2048,32 +2059,42 @@ func (a *App) startScreenCapture() {
 		a.syncCaptureWindows(res)
 	}()
 	time.AfterFunc(captureShowWait, func() {
-		if !a.capture.awaiting.Load() || a.capture.seq.Load() != seq {
+		if a.capture.seq.Load() != seq || !a.capture.awaiting.CompareAndSwap(true, false) {
 			return
 		}
 		writeAppLog("warn", "截图遮罩未在 %v 内就绪，本轮收起", captureShowWait)
+		a.capture.stalled.Store(true)
 		_ = a.screenCap.Dismiss()
+		go a.refreshCaptureStandby()
 		a.notifyCapture("截图失败", "截图遮罩没能及时显示，请重试。")
 	})
 }
 
-// syncCaptureWindows 让遮罩窗与显示器清单对齐（该建的建、该销的销），再把帧投给已启动的
-// 页面。页面还没启动的窗口，会在它回报 booted 时由引擎投帧（ScreenCaptureProgress）。
+// syncCaptureWindows 让遮罩窗与显示器对齐。预热只建隐藏窗，正式截图才恢复绘制、投帧。
+// 页面还没启动的窗口，会在它回报 booted 时由引擎投帧（ScreenCaptureProgress）。
 func (a *App) syncCaptureWindows(res screencap.CaptureBegin) {
 	for _, name := range res.Destroy {
 		a.destroyCaptureWindow(name)
 	}
 	// 此时名册中只剩沿用的遮罩。先恢复控制器，让新帧加载与绘制并行；
 	// 不提前显示 HWND，也不等待动画帧，仍由各屏 painted 回报统一放行。
-	for _, ov := range a.screenCap.Overlays() {
-		if st := a.winReg.Get(ov.Name); ov.Booted && st != nil && st.Startup().Mode == windowreg.ModeCapture {
-			resumeCachedWindowPaint(st.Window())
+	if res.SessionID != "" {
+		for _, ov := range a.screenCap.Overlays() {
+			if st := a.winReg.Get(ov.Name); ov.Booted && st != nil && st.Startup().Mode == windowreg.ModeCapture {
+				resumeCachedWindowPaint(st.Window())
+			}
 		}
 	}
 	for _, m := range res.Create {
+		if a.quitRequested.Load() || a.teardownDone.Load() || systemShuttingDown() {
+			return
+		}
 		name := a.winReg.NextName(windowreg.ModeCapture)
 		a.screenCap.Attach(name, m.Device, m)
 		a.createWindow(windowSpec{Name: name, Mode: windowreg.ModeCapture})
+	}
+	if res.SessionID == "" {
+		return
 	}
 	cursor := res.CursorMonitor
 	if cursor < 0 {
@@ -2102,16 +2123,22 @@ func (a *App) captureOverlaysReady() {
 		// 先在隐藏状态下按物理像素贴屏（窗口不会以建窗时的占位尺寸闪一帧），再显示；
 		// 为什么必须走 Wails 的 SetPhysicalBounds 见 showCaptureOverlay。
 		showCaptureOverlay(st.Window(), ov.Monitor.X, ov.Monitor.Y, ov.Monitor.Width, ov.Monitor.Height)
+		// 以隐藏方式启动到托盘时，系统可能把首次 Show 仍当作隐藏处理。
+		// 确认本轮还在才补一次，否则按 Esc 取消的窗口会被重新拉起。
+		if !st.Window().IsVisible() && a.screenCap.Active() && !a.quitRequested.Load() && !a.teardownDone.Load() {
+			st.Window().Show()
+		}
 		if int32(ov.Monitor.Index) == cursor {
 			focus = st
 		}
 	}
 	// 全部显示完再聚焦光标所在屏的那一扇。Show 本身会激活窗口——循环里边显示边聚焦的话，
 	// 后显示的遮罩会把前台抢走，键盘（Enter / Ctrl+C、工具键）落到没有选区的另一屏页面上。
+	shown := time.Now().UnixMilli() - a.capture.started.Load()
 	if focus != nil {
 		focus.Window().Focus()
 	}
-	writeAppLog("info", "截图遮罩已显示：%d 扇", len(overlays))
+	writeAppLog("info", "截图遮罩已显示：%d 扇，触发至显示 %dms，含聚焦 %dms", len(overlays), shown, time.Now().UnixMilli()-a.capture.started.Load())
 }
 
 // captureSessionEnded 一轮截图收起：遮罩全部隐藏（保活，下一次截图免冷启动）并起空闲计时。
@@ -2192,39 +2219,55 @@ func (a *App) revealSharedTarget() {
 	}()
 }
 
-// stopCaptureIdle 取消空闲销毁计时（新一轮截图开始时）。
+// stopCaptureIdle 取消空闲回收计时（新一轮截图开始时），并等在途的预热完成。
 func (a *App) stopCaptureIdle() {
 	a.capture.idleMu.Lock()
 	defer a.capture.idleMu.Unlock()
+	a.discardStalledOverlays()
 	if a.capture.idle != nil {
 		a.capture.idle.Stop()
 		a.capture.idle = nil
 	}
 }
 
-// armCaptureIdle 起空闲计时：到点还闲着就把遮罩窗全部销毁，把渲染进程和帧缓冲还回去。
+// 超时后重建整组遮罩，避免坏掉的 WebView 一直被复用。只在持有 idleMu 且没有会话时调用。
+func (a *App) discardStalledOverlays() {
+	if a.capture.stalled.Swap(false) {
+		for _, ov := range a.screenCap.Overlays() {
+			a.destroyCaptureWindow(ov.Name)
+		}
+	}
+}
+
+// armCaptureIdle 起空闲计时。已注册热键的用户保留空白窗口，避免隔几分钟又遇到冷启动。
 func (a *App) armCaptureIdle() {
 	a.capture.idleMu.Lock()
 	defer a.capture.idleMu.Unlock()
 	if a.capture.idle != nil {
 		a.capture.idle.Stop()
 	}
-	a.capture.idle = time.AfterFunc(screencap.DefaultIdle, a.destroyIdleCaptureWindows)
+	a.capture.idle = time.AfterFunc(screencap.DefaultIdle, a.refreshCaptureStandby)
 }
 
-// destroyIdleCaptureWindows 空闲到点：关掉全部遮罩窗。持锁执行——刚好撞上一轮新截图时
-// （它会先来抢这把锁停计时），等这里关完再对账，不会往一扇正在关的窗里投帧。
-func (a *App) destroyIdleCaptureWindows() {
+// refreshCaptureStandby 在核对热键、改绑和空闲回收时执行。只预建空白页，不触发截图。
+// 与 stopCaptureIdle 串行：热键触发时先占 awaiting，后台等这批窗口登记完才 Begin。
+func (a *App) refreshCaptureStandby() {
 	a.capture.idleMu.Lock()
 	defer a.capture.idleMu.Unlock()
-	a.capture.idle = nil
-	if a.screenCap == nil || !a.screenCap.Idle() || a.quitRequested.Load() || a.teardownDone.Load() || systemShuttingDown() {
+	if a.screenCap == nil || a.capture.awaiting.Load() || !a.screenCap.Idle() ||
+		a.quitRequested.Load() || a.teardownDone.Load() || systemShuttingDown() {
 		return
 	}
-	for _, ov := range a.screenCap.Overlays() {
-		a.destroyCaptureWindow(ov.Name)
+	a.discardStalledOverlays()
+	plan, err := a.screenCap.StandbyPlan(a.captureHotkeyRegistered())
+	if err != nil {
+		writeAppLog("warn", "截图窗口预备失败，触发时重试：%v", err)
+		return
 	}
-	writeAppLog("info", "截图遮罩空闲 %v，已销毁", screencap.DefaultIdle)
+	if len(plan.Create)+len(plan.Destroy) > 0 {
+		a.syncCaptureWindows(plan)
+		writeAppLog("info", "截图待命：预建 %d 扇，释放 %d 扇", len(plan.Create), len(plan.Destroy))
+	}
 }
 
 // destroyCaptureWindow 关掉一扇遮罩窗（显示器已消失，或空闲到点）；窗口已经不在就只摘花名册。

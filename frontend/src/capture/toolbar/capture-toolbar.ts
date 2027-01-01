@@ -1,6 +1,6 @@
 // capture-toolbar.ts：截图工具条与它的二级菜单（建 DOM、摆位、拖动）。
 //
-//   [抓手] 选择 │ 形状▾ 箭头▾ 画笔▾ 序号标▾ 文字▾ 马赛克▾ 橡皮擦 │ 文字识别 │ 钉在桌面 │ 撤销 重做 │ 保存 复制 取消
+//   抓手、选择与标注工具、撤销重做、识别与分享、保存 / 取消 / 复制。
 //                  └ 二级菜单：形状 / 画笔档位、线型、箭头头数、粗细 / 大小 / 笔宽滑杆、颜色、文字底色；
 //                              马赛克的落法 / 效果 / 笔刷 / 强度 / 清除；选中了标注时末尾另有删除 / 复制
 //
@@ -70,8 +70,8 @@ export interface CaptureToolbarActions {
 }
 
 export interface CaptureToolbar {
-	/** 摆到相对选区的位置（都是 CSS px）；anchor 为 null 时整个工具条收起。 */
-	layout: (anchor: Rect | null, viewport: Bounds) => void;
+	/** 摆到相对选区的位置（都是 CSS px）。返回工具条是否占用选区上方，供尺寸标签避让。 */
+	layout: (anchor: Rect | null, viewport: Bounds) => boolean;
 	/** 状态变了之后同步按钮态与二级菜单的取值。 */
 	render: (model: CaptureToolbarModel) => void;
 	/** 键盘切工具：与点工具按钮同一条路（带选项的工具会展开它的二级菜单）。 */
@@ -100,6 +100,7 @@ interface FlyoutUi {
 	brush: SliderUi | null;
 	colorTrigger: HTMLButtonElement | null;
 	colorDot: HTMLElement | null;
+	colors: Map<string, HTMLButtonElement>;
 	textBg: HTMLButtonElement | null;
 	clear: HTMLButtonElement | null;
 	del: HTMLButtonElement | null;
@@ -138,6 +139,7 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 	let offset: Point | null = null;
 	let viewport: Bounds = {w: 0, h: 0};
 	let flyoutBuilt = '';
+	let preferAbove = false;
 
 	const toolButtons = new Map<Tool, {button: HTMLButtonElement; chevron: HTMLElement; icon: string}>();
 	for (const meta of TOOL_META) {
@@ -164,6 +166,9 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 	}
 
 	separator();
+	const undoButton = actionButton('undo', '撤销 (Ctrl+Z)', () => actions.undo());
+	const redoButton = actionButton('redo', '重做 (Ctrl+Y)', () => actions.redo());
+	separator();
 	// 文字识别：配置了 OCR 外部工具才出现（去向写在提示里——点一下图就发给那家服务）。
 	const ocrButton = actionButton('scan-text', '文字识别', () => actions.ocr());
 	ocrButton.hidden = true;
@@ -174,14 +179,12 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 	// 在应用内打开：主窗口开一个图片标签页（缩放 / 取色），图不落盘。
 	const openButton = actionButton('image', '在应用内打开', () => actions.openInApp());
 	separator();
-	const undoButton = actionButton('undo', '撤销 (Ctrl+Z)', () => actions.undo());
-	const redoButton = actionButton('redo', '重做 (Ctrl+Y)', () => actions.redo());
-	separator();
 	const saveButton = actionButton('download', '保存 (Ctrl+S)', () => actions.save());
-	saveButton.classList.add('capture-tool-primary');
-	const copyButton = actionButton('copy', '复制 (Enter / 选区内双击)', () => actions.copy());
 	const cancelButton = actionButton('close', '取消 (Esc)', () => actions.cancel());
 	cancelButton.classList.add('capture-tool-close');
+	const copyButton = actionButton('check', '复制 (Enter / 选区内双击)', () => actions.copy());
+	copyButton.classList.add('capture-tool-primary');
+	copyButton.appendChild(el('span', 'capture-copy-label', '复制'));
 	deps.root.appendChild(toolbar);
 
 	/** 工具按钮的无障碍名称：形状工具带上当前档位。 */
@@ -222,7 +225,7 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 		return {
 			variants: new Map(), penKinds: new Map(), pick: null, lineStyles: new Map(), heads: new Map(),
 			maskKinds: new Map(), maskStyles: new Map(), slider: null, brush: null, colorTrigger: null, colorDot: null,
-			textBg: null, clear: null, del: null, dup: null,
+			colors: new Map(), textBg: null, clear: null, del: null, dup: null,
 		};
 	}
 
@@ -266,9 +269,10 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 		ui = emptyUi();
 		const st = model!.state;
 		const picked = fm.picked ? selectedShape(st) : null;
-		// 首行：形状 / 画笔的档位；选中的标注与当前工具不是一类时，最前面是它的类型图标（点一下切过去）
+		const options = el('div', 'capture-flyout-row');
+		// 第一行只放画法和尺寸，颜色可直接在下排点选。
 		if (fm.kinds || fm.penKinds || picked) {
-			const row = el('div', 'capture-flyout-row');
+			const row = options;
 			if (picked) {
 				const meta = TOOL_META.find((m) => m.tool === fm.tool);
 				const label = meta ? meta.label : '';
@@ -292,16 +296,17 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 				if (!fm.penKinds) continue;
 				ui.penKinds.set(meta.kind, flyoutIcon(row, meta.icon, meta.label, () => actions.setPenKind(meta.kind), 'capture-tool capture-variant'));
 			}
-			node.appendChild(row);
+			if (fm.kinds || fm.penKinds) row.appendChild(el('span', 'capture-flyout-sep'));
 		}
-		const options = el('div', 'capture-flyout-row');
+		node.appendChild(options);
+		const details = el('div', 'capture-flyout-row');
 		if (fm.mask) {
 			const kinds = el('div', 'capture-seg');
 			for (const meta of MASK_KIND_META) ui.maskKinds.set(meta.kind, segment(kinds, 'capture-seg-btn', meta.label, false, () => actions.setMaskKind(meta.kind)));
 			const styles = el('div', 'capture-seg');
 			for (const meta of MASK_STYLE_META) ui.maskStyles.set(meta.style, segment(styles, 'capture-seg-btn', meta.label, false, () => actions.setMaskStyle(meta.style)));
 			options.append(kinds, styles);
-			if (fm.brush) ui.brush = makeSlider(options, fm.brush, (value) => actions.setBrushCss(value));
+			if (fm.brush) ui.brush = makeSlider(details, fm.brush, (value) => actions.setBrushCss(value));
 		}
 		if (fm.lineStyle) {
 			const seg = el('div', 'capture-seg');
@@ -321,35 +326,44 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 			ui.slider = makeSlider(options, fm.slider, onInput);
 		}
 		if (fm.color) {
+			for (const color of CAPTURE_COLORS) {
+				const swatch = createMarkerButton({
+					className: 'capture-quick-color', accessibleName: '颜色 ' + color,
+					onClick: () => actions.setColor(color),
+				});
+				swatch.style.background = color;
+				ui.colors.set(color, swatch);
+				details.appendChild(swatch);
+			}
 			const dot = el('span', 'capture-color-dot');
-			const trigger = createMarkerButton({className: 'capture-tool capture-picker capture-color-trigger', accessibleName: '颜色', tip: '颜色'});
+			const trigger = createMarkerButton({className: 'capture-tool capture-picker capture-color-trigger', accessibleName: '更多颜色', tip: '更多颜色'});
 			trigger.setAttribute('aria-haspopup', 'menu');
 			trigger.setAttribute('aria-expanded', 'false');
 			trigger.append(dot, chevronNode());
 			listen(trigger, 'click', () => openPalette(trigger));
-			options.appendChild(trigger);
+			details.appendChild(trigger);
 			ui.colorTrigger = trigger;
 			ui.colorDot = dot;
 		}
 		if (fm.textBg) {
 			// 取值点击时才读：菜单按结构键复用，这里捕获的 state 会停在建菜单那一刻（以前只能开不能关）。
 			// 显示的是「动了它会改到谁」——选中了文字就是它的底色，否则是工具档位（与 syncFlyout 同一口径）。
-			ui.textBg = segment(options, 'capture-seg-btn capture-text-bg', '底色', textBgShown(st), () => {
+			ui.textBg = segment(details, 'capture-seg-btn capture-text-bg', '底色', textBgShown(st), () => {
 				if (model) actions.setTextBg(!textBgShown(model.state));
 			});
 		}
 		if (fm.mask) {
 			const clear = createButton({label: '清除', size: 'sm', onClick: () => actions.clearMasks()});
-			options.appendChild(clear);
+			details.appendChild(clear);
 			ui.clear = clear;
 		}
 		// 末尾：选中标注的动作。
 		if (fm.actions) {
-			options.appendChild(el('span', 'capture-flyout-sep'));
-			ui.del = flyoutIcon(options, 'trash', '删除标注 (Delete)', () => actions.deleteSelected());
-			ui.dup = flyoutIcon(options, 'copy', '复制标注 (Ctrl+D)', () => actions.duplicateSelected());
+			details.appendChild(el('span', 'capture-flyout-sep'));
+			ui.del = flyoutIcon(details, 'trash', '删除标注 (Delete)', () => actions.deleteSelected());
+			ui.dup = flyoutIcon(details, 'copy', '复制标注 (Ctrl+D)', () => actions.duplicateSelected());
 		}
-		if (options.childNodes.length > 0) node.appendChild(options);
+		if (details.childNodes.length > 0) node.appendChild(details);
 		flyoutBuilt = flyoutStructureKey(fm);
 	}
 
@@ -380,7 +394,9 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 		for (const [style, button] of ui.maskStyles) setPressed(button, st.maskStyle === style);
 		if (ui.slider && fm.slider && ui.slider.control.value !== fm.slider.value) ui.slider.control.setValue(fm.slider.value);
 		if (ui.brush && fm.brush && ui.brush.control.value !== fm.brush.value) ui.brush.control.setValue(fm.brush.value);
-		if (ui.colorDot) ui.colorDot.style.background = picked && picked.type !== 'mask' && picked.color ? picked.color : st.color;
+		const color = currentColor(st);
+		if (ui.colorDot) ui.colorDot.style.background = color;
+		for (const [value, button] of ui.colors) setPressed(button, value.toLowerCase() === color);
 		if (ui.clear) ui.clear.disabled = !fm.canClear;
 	}
 
@@ -403,14 +419,20 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 		placeFlyout();
 	}
 
+	function currentColor(st: CaptureState): string {
+		const picked = selectedShape(st);
+		return (picked && picked.type !== 'mask' ? picked.color : st.color).toLowerCase();
+	}
+
 	function openPalette(trigger: HTMLElement): void {
 		const st = model?.state;
 		if (!st) return;
+		const current = currentColor(st);
 		host.openMenu('capture-color', trigger, 'capture-color-pop', viewport, (node) => {
 			const grid = el('div', 'capture-swatch-grid');
 			for (const color of CAPTURE_COLORS) {
 				const swatch = createMarkerButton({
-					className: 'capture-swatch-btn' + (st.color.toLowerCase() === color.toLowerCase() ? ' is-active' : ''),
+					className: 'capture-swatch-btn' + (current === color.toLowerCase() ? ' is-active' : ''),
 					accessibleName: '颜色 ' + color, tip: color,
 					onClick: () => {
 						actions.setColor(color);
@@ -422,7 +444,7 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 			}
 			node.appendChild(grid);
 			const custom = createInput({
-				type: 'color', value: st.color.toLowerCase(), className: 'capture-color-input',
+				type: 'color', value: current, className: 'capture-color-input',
 				attrs: {'aria-label': '自定义颜色'},
 			});
 			listen(custom.control, 'input', () => actions.setColor((custom.control as HTMLInputElement).value));
@@ -448,8 +470,9 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 		const bottom = box ? box.y + box.h : position.y + toolbar.offsetHeight;
 		// 对着锚点居中；贴屏边时整条挪进来（与 host.place 的钳制同一口径，小三角才对得上）。
 		const x = Math.max(0, Math.min(Math.max(0, viewport.w - fw), arrow - fw / 2));
-		// 默认在锚点下方；贴屏底放不下就翻到上方。
-		const below = bottom + FLYOUT_GAP + fh <= viewport.h - FLYOUT_GAP;
+		// 工具条翻到选区上方时，展开方向也翻过去，避免菜单压进选区。
+		const aboveFits = top >= fh + 2 * FLYOUT_GAP;
+		const below = !aboveFits || ((!!box || !preferAbove) && bottom + FLYOUT_GAP + fh <= viewport.h - FLYOUT_GAP);
 		const y = below ? bottom + FLYOUT_GAP : top - FLYOUT_GAP - fh;
 		host.place(flyout.el, {x, y}, viewport);
 		// 小三角：落在锚点那一侧，横向对准锚点中心。
@@ -463,13 +486,13 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 		toolbar.style.transform = 'translate(' + Math.round(position.x) + 'px, ' + Math.round(position.y) + 'px)';
 	}
 
-	function layout(anchor: Rect | null, box: Bounds): void {
+	function layout(anchor: Rect | null, box: Bounds): boolean {
 		viewport = box;
 		anchored = !!anchor;
 		toolbar.hidden = !anchor;
 		if (!anchor) {
 			renderFlyout();
-			return;
+			return false;
 		}
 		// 只量自然尺寸、只写 transform 定位：不把四舍五入成整数的 offsetWidth 写回内联 width。
 		// 实测自然宽 588.x 被写成 588 时，内容盒会差零点几个像素把最后的关闭按钮挤折行。
@@ -478,13 +501,15 @@ export function createCaptureToolbar(deps: {doc: Document; root: HTMLElement; ho
 		const tw = toolbar.offsetWidth, th = toolbar.offsetHeight;
 		// 三态落位（下方 / 上方 / 选区内侧）：toolbarPlacement 吃的是「物理像素 ÷ 缩放比」，这里全是 CSS px，按 1 传即可。
 		const placement = toolbarPlacement(anchor, 1, box.h, th);
+		preferAbove = placement === 'above';
 		const y = placement === 'below' ? anchor.y + anchor.h + TOOLBAR_GAP_CSS
 			: placement === 'above' ? anchor.y - TOOLBAR_GAP_CSS - th
 				// 选区内侧：贴着底边、不出屏
 				: Math.max(TOOLBAR_GAP_CSS, Math.min(anchor.y + anchor.h - TOOLBAR_GAP_CSS - th, box.h - th));
-		origin = {x: anchor.x + anchor.w / 2 - tw / 2, y};
+		origin = {x: anchor.x + anchor.w - tw, y};
 		applyPosition(offset ? {x: origin.x + offset.x, y: origin.y + offset.y} : origin);
 		renderFlyout();
+		return preferAbove;
 	}
 
 	function render(next: CaptureToolbarModel): void {

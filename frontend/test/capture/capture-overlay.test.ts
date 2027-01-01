@@ -65,6 +65,64 @@ test('冒烟：遮罩页起得来——booted 换回窗口名、上帧后报 pai
 	assert.equal(page.hasSelection(), false, '收起后选区隐藏');
 });
 
+test('拖框和画普通标注时不复印整块底图，最后一次松手也更新草稿，色块和方向键作用于选中的标注', async () => {
+	const engine = createEngine();
+	const page = await selectedPage(engine);
+	const sel = page.selBox();
+	const canvas = page.q('.capture-shapes');
+	const ink = page.q('.capture-ink');
+	const ctx = canvas.getContext('2d');
+	assert.equal(canvas.hidden, true);
+	assert.ok(page.tool('复制'));
+	key(page.doc.body, {key: 's'});
+	down(page.surface(), 140, 150);
+	move(page.surface(), 150, 160);
+	assert.equal(ink.hidden, false);
+	assert.equal(canvas.hidden, true);
+	up(page.surface(), 340, 200, {shiftKey: true});
+	assert.equal(ink.hidden, true);
+	assert.equal(canvas.hidden, false);
+	const box = page.q('.capture-shape-box');
+	assert.equal(box.hidden, false);
+	assert.equal(box.style.width, box.style.height);
+	assert.ok(parseFloat(box.style.width) >= 200, '使用松手位置和 Shift 画正方形');
+	const colors = page.doc.body.querySelectorAll('.capture-quick-color');
+	assert.equal(colors.length, 8);
+	const swatch = colors.find((b: any) => b.getAttribute('aria-pressed') === 'false');
+	clickButton(swatch);
+	assert.equal(swatch.getAttribute('aria-pressed'), 'true');
+	assert.equal(ctx.strokeStyle, swatch.style.background);
+	const before = box.style.transform;
+	key(page.doc.body, {key: 'ArrowRight'});
+	assert.notEqual(box.style.transform, before);
+	assert.deepEqual(page.selBox(), sel);
+	assert.equal(ctx.calls.some(([action]: string[]) => action === 'drawImage'), false);
+});
+
+test('隐藏的多屏遮罩在结束时都清空图片，上一轮迟到的结束事件不影响新一轮', async () => {
+	const engine = createEngine();
+	const a = await selectedPage(engine);
+	const b = await readyOverlay(engine, 'cap-B');
+	key(a.doc.body, {key: 's'});
+	down(a.surface(), 200, 200);
+	up(a.surface(), 300, 240);
+	assert.equal(a.q('.capture-shapes').width, 500, '按下后没有收到移动事件也能成形');
+	engine.emitOwner({sessionId: 'S1', owner: '', ended: true});
+	for (const page of [a, b]) {
+		assert.equal(page.q('.capture-frame').getAttribute('src'), null);
+		assert.equal(page.q('.capture-root').style.visibility, 'hidden');
+		assert.equal(page.q('.capture-shapes').width, 0);
+		assert.equal(page.q('.capture-ink').width, 0);
+	}
+	engine.setSession({id: 'S2', owner: ''});
+	engine.emitFrame(framePayload(b.name, {sessionId: 'S2'}));
+	engine.emitOwner({sessionId: 'S1', owner: '', ended: true});
+	await settle();
+	assert.equal(b.q('.capture-root').style.visibility, 'visible');
+	assert.ok(b.q('.capture-frame').getAttribute('src'));
+	assert.equal(b.hasSelection(), false);
+});
+
 test('多屏单选区：恢复选区的页先认领；另一屏加载完就是被动态，起手时拿回持有者、不替持有者释放', async () => {
 	const engine = createEngine();
 	const a = await makeOverlay(engine, 'cap-A');
@@ -530,6 +588,93 @@ test('Esc 的分层：输入文字时归输入框；调色板开着先关调色�
 	esc(page.doc.body);
 	await settle();
 	assert.deepEqual(engineLog(engine, /Dismiss/), ['cap-A:Dismiss'], '第二下 Esc：收起');
+});
+
+test('画笔在 150% 缩放下保持系统笔尖，合并事件里的转角和松手位置都保留，连续移动只补画新增段', async () => {
+	const engine = createEngine();
+	const page = await makeOverlay(engine, 'cap-A', {dpr: 1.5});
+	await page.started;
+	engine.emitFrame(framePayload(page.name, {scale: 1.5}));
+	await settle();
+	select(page, 100, 100, 600, 400);
+	await settle();
+	key(page.doc.body, {key: 'p'});
+	const surface = page.surface();
+	const root = page.q('.capture-root');
+	const ink = page.q('.capture-ink').getContext('2d');
+	const lines = (ctx: any) => ctx.calls.filter(([name]: string[]) => name === 'lineTo');
+	move(surface, 150, 150);
+	const tip = root.style.cursor;
+	assert.match(tip, /^url\(.*\) 6 6, crosshair$/);
+	const cursor = decodeURIComponent(tip);
+	assert.match(cursor, /width="13" height="13"/);
+	assert.equal(cursor.match(/cx="6.5" cy="6.5" r="4"/g)?.length, 2, '双层描边对准实际热点');
+	assert.match(cursor, /cx="6.5" cy="6.5" r="1"/, '笔尖中心点与热点同心');
+	assert.equal(page.q('.capture-brush-cursor').hidden, true);
+	down(surface, 150, 150);
+	assert.equal(root.style.cursor, tip);
+	move(surface, 250, 250, {samples: [{clientX: 250, clientY: 150}, {clientX: 250, clientY: 250}]});
+	move(surface, 350, 250);
+	move(surface, 350, 250, {samples: []});
+	assert.deepEqual(lines(ink), [['lineTo', 225, 75], ['lineTo', 225, 225], ['lineTo', 375, 225]]);
+	assert.equal(ink.calls.filter(([name]: string[]) => name === 'clearRect').length, 1);
+	up(surface, 370, 250);
+	assert.equal(root.style.cursor, tip);
+	assert.equal(page.q('.capture-shape-box').hidden, true);
+	const committed = page.q('.capture-shapes').getContext('2d');
+	assert.deepEqual(lines(committed), [...lines(ink), ['lineTo', 405, 225]]);
+	down(surface, 370, 250);
+	assert.equal(root.style.cursor, tip, '在末端接笔，指针不能变成移动或缩放');
+	up(surface, 390, 230);
+	assert.equal(lines(committed).at(-1)[1], 435);
+});
+
+test('画圈回到起点马上接笔不算双击，真正的原地双击仍然复制', async () => {
+	const engine = createEngine();
+	const page = await selectedPage(engine);
+	key(page.doc.body, {key: 'p'});
+	const surface = page.surface();
+	down(surface, 200, 200);
+	move(surface, 200, 200, {samples: [{clientX: 250, clientY: 180}, {clientX: 260, clientY: 245}]});
+	up(surface, 200, 200);
+	down(surface, 200, 200);
+	assert.equal(page.q('.capture-ink').hidden, false);
+	up(surface, 320, 230);
+	await settle();
+	assert.deepEqual(engineLog(engine, /Finish|Dismiss/), []);
+	for (let n = 0; n < 2; n++) {
+		down(surface, 400, 300);
+		up(surface, 400, 300);
+	}
+	await settle();
+	assert.deepEqual(engineLog(engine, /Finish|Dismiss/), ['cap-A:Finish:copy', 'cap-A:Dismiss']);
+});
+
+test('荧光笔只在起笔时准备底图，松手按一笔叠底，换回普通画笔不会继承透明度', async () => {
+	const page = await selectedPage(createEngine());
+	key(page.doc.body, {key: 'p'});
+	const choose = (name: string) => clickButton(page.doc.body.querySelectorAll('.capture-variant')
+		.find((b: any) => b.getAttribute('aria-label') === name));
+	choose('荧光笔');
+	const surface = page.surface(), ink = page.q('.capture-ink');
+	const base = page.q('.capture-shapes').getContext('2d');
+	const copies = () => base.calls.filter(([name]: string[]) => name === 'drawImage').length;
+	down(surface, 200, 200);
+	assert.equal(ink.style.mixBlendMode, 'multiply');
+	assert.equal(ink.style.opacity, '0.45');
+	assert.equal(copies(), 1);
+	move(surface, 280, 200);
+	move(surface, 200, 200);
+	move(surface, 340, 200);
+	assert.equal(copies(), 1);
+	up(surface, 340, 200);
+	assert.equal(ink.hidden, true);
+	assert.equal(copies(), 2);
+	choose('画笔');
+	down(surface, 200, 300);
+	assert.equal(ink.style.mixBlendMode, 'normal');
+	assert.equal(ink.style.opacity, '1');
+	up(surface, 250, 300);
 });
 
 test('手势进行中按别的工具键：这一笔按落笔工具画完，二级菜单的展开态不翻', async () => {

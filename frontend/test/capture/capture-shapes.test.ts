@@ -50,6 +50,9 @@ test('extendPen / extendMaskStroke：与上一点不足 1 像素不记（返回�
     assert.equal(extendPen(pen, {x: 5.5, y: 6.5}), pen);
     const next = extendPen(pen, {x: 6.2, y: 6});
     assert.deepEqual(next, {...pen, points: [5, 6, 6.2, 6]});
+    const batch = extendPen(pen, {x: 30, y: 16}, [{x: 5, y: 6}, {x: 30, y: 6}, {x: 30, y: 16}]);
+    assert.deepEqual(batch, {...pen, points: [5, 6, 30, 6, 30, 16]}, '一批内保留拐点，重复的首尾不画两次');
+    assert.equal(extendPen(batch, {x: 30, y: 16}, [{x: 30, y: 16}]), batch);
     assert.deepEqual(pen.points, [5, 6], '原对象不被改写');
     assert.equal(extendPen(rect(), {x: 9, y: 9}).type, 'rect', '非画笔图形原样返回');
 
@@ -292,8 +295,8 @@ test('drawShape：矩形 / 画笔 / 直线走路径描边，颜色与线宽来�
 
     const pen = fakeCtx();
     drawShape(pen.ctx, {type: 'pen', points: [1, 1, 5, 6, 9, 2], color: '#000', width: 2}, 1);
-    // 笔迹走中点二次贝塞尔：中间点当控制点，相邻两点的中点 (7, 4) 当端点，最后补到末点。
-    assert.deepEqual(pen.calls, ['beginPath', 'moveTo 1 1', 'quadraticCurveTo 5 6 7 4', 'lineTo 9 2', 'stroke']);
+    // 经过实际采样点，移动或松手后都不再把已画的拐点拉回到中点。
+    assert.deepEqual(pen.calls, ['beginPath', 'moveTo 1 1', 'lineTo 5 6', 'lineTo 9 2', 'stroke']);
 
     // 只有一个点的画笔画成圆点
     const dot = fakeCtx();

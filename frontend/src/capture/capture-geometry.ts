@@ -144,14 +144,14 @@ export function toolbarPlacement(sel: Rect, dpr: number, viewportCssH: number, t
 
 /**
  * 宽高标签贴在选区右上角的外侧（全部 CSS px；label 是标签的实测尺寸）：贴着选区右缘、压在
- * 上边缘之上。选区顶到屏幕时翻到选区内侧右上——工具条在选区下方，标签放右下会被它压住。
+ * 上边缘之上。选区贴顶或工具条已翻到上方时，标签改放选区内侧右上。
  */
-export function sizeLabelAnchor(sel: Rect, dpr: number, label: Bounds, viewportCssW: number, viewportCssH: number): Point {
+export function sizeLabelAnchor(sel: Rect, dpr: number, label: Bounds & {toolbarAbove?: boolean}, viewportCssW: number, viewportCssH: number): Point {
 	const scale = scaleOf(dpr);
 	const right = (sel.x + sel.w) / scale;
 	const top = sel.y / scale;
 	const gap = 4;
-	const outside = top >= label.h + gap;
+	const outside = !label.toolbarAbove && top >= label.h + gap;
 	return {
 		x: Math.max(0, Math.min(viewportCssW - label.w, right - label.w - (outside ? 0 : gap))),
 		y: outside ? top - label.h - gap : Math.min(viewportCssH - label.h, top + gap),

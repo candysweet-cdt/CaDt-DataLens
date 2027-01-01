@@ -4,6 +4,7 @@
 // 工具条二级菜单与标注选框的接线、钉在桌面的贴图窗。
 // 方案见 docs/unfinished-plans/screen-capture.md（实施完成后在 docs/finished-plans/）。
 import test from 'node:test';
+import {ICONS} from '../../src/core/icons.ts';
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync, existsSync, statSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
@@ -209,10 +210,10 @@ test('绑定税三处一致：绑定基线 ↔ dev mock ↔ 生成的类型声�
 });
 
 test('图标注册：工具条用到的图标都已在注册表，截图各模块不内联 SVG、不用字符当图标', () => {
-    const icons = read('frontend/src/core/icons.ts');
+    // 检查最终注册值，兼容多个图标共用 SVG 常量。
     for (const name of ['cursor', 'square', 'circle', 'line', 'square-fill', 'circle-fill', 'arrow-up-right', 'pen', 'highlight', 'number', 'text', 'mosaic',
         'eraser', 'scan-text', 'trash', 'chevron-down', 'undo', 'redo', 'download', 'copy', 'close', 'pin', 'grip']) {
-        assert.match(icons, new RegExp(`'${name}': '<`), `图标未注册：${name}`);
+        assert.match(ICONS[name] || '', /^</, '图标未注册：' + name);
     }
     for (const name of [OVERLAY, TOOLBAR, FLYOUT, POINTER]) {
         assert.doesNotMatch(read(name), /<svg|textContent = ['"][>+v▸•▲▼]/, name + '：图标一律走 createIconButton / iconSvg');
@@ -222,7 +223,7 @@ test('图标注册：工具条用到的图标都已在注册表，截图各模�
     assert.match(read(FLYOUT), /export function toolIcon\(tool: Tool, shapeKind: ShapeKind, penKind: PenKind = 'pen'\): string \{/);
     // 数据模型里登记的每个图标名都要在注册表里（拼错的图标名会渲染成空，不报错）。
     const flyout = read(FLYOUT);
-    for (const [, icon] of flyout.matchAll(/icon: '([a-z-]+)'/g)) assert.match(icons, new RegExp(`'${icon}': '<`), 'FLYOUT 用到的图标未注册：' + icon);
+    for (const [, icon] of flyout.matchAll(/icon: '([a-z-]+)'/g)) assert.match(ICONS[icon] || '', /^</, 'FLYOUT 用到的图标未注册：' + icon);
 });
 
 test('Esc 走弹层栈：遮罩面与贴图都经 public.ts 的 attachDismissibleLayer 登记，core/ui 只从门面导入', () => {
@@ -308,6 +309,17 @@ test('Go 侧窗口形态：截图遮罩与贴图登记为 capture / pin，不自
     assert.match(read('window_geometry.go'), /if isDesktopOverlay\(st\) \{\n\t\t\tcontinue/);
 });
 
+test('截图预热由热键实注册状态决定，待命不投帧，超时不复用坏页', () => {
+    const aux = read('window_aux.go');
+    assert.match(aux, /failed := a\.globalHotkeys\.Verify\(\)\s+go a\.refreshCaptureStandby\(\)/);
+    assert.match(read('app_core.go'), /OnChange: func\(view \*hotkeys\.HotkeyView\)[\s\S]{0,160}go a\.refreshCaptureStandby\(\)/);
+    assert.match(aux, /time\.AfterFunc\(screencap\.DefaultIdle, a\.refreshCaptureStandby\)/);
+    assert.match(aux, /a\.screenCap\.StandbyPlan\(a\.captureHotkeyRegistered\(\)\)/);
+    assert.match(aux, /a\.capture\.stalled\.Store\(true\)\s+_ = a\.screenCap\.Dismiss\(\)\s+go a\.refreshCaptureStandby\(\)/);
+    assert.match(aux, /a\.discardStalledOverlays\(\)\s+plan, err := a\.screenCap\.StandbyPlan/);
+    assert.match(aux, /if res\.SessionID == "" \{\s+return\s+\}\s+cursor := res\.CursorMonitor/);
+});
+
 test('保活遮罩投帧前恢复控制器，不提前显示外窗', () => {
     const aux = read('window_aux.go');
     const sync = aux.slice(aux.indexOf('func (a *App) syncCaptureWindows('), aux.indexOf('func (a *App) captureOverlaysReady('));
@@ -344,6 +356,8 @@ test('Go 侧帧路由与贴屏：帧路由裹在静态资源服务器上；贴�
     assert.match(factory, /w\.SetPhysicalBounds\(application\.Rect\{/);
     const aux = read('window_aux.go');
     assert.match(aux, /showCaptureOverlay\(st\.Window\(\), ov\.Monitor\.X, ov\.Monitor\.Y, ov\.Monitor\.Width, ov\.Monitor\.Height\)/);
+    assert.match(aux, /if !st\.Window\(\)\.IsVisible\(\) && a\.screenCap\.Active\(\) && !a\.quitRequested\.Load\(\) && !a\.teardownDone\.Load\(\) \{\s+st\.Window\(\)\.Show\(\)/,
+        '隐藏启动时系统可能吞掉第一次显示，仅在本轮还活着的情况下补一次');
     // 多屏：先全部贴屏显示，最后才聚焦光标所在屏的那一扇。Show 本身会激活窗口——循环里边显示
     // 边聚焦的话，后显示的遮罩会把前台抢走，键盘落到没有选区的另一屏页面上。
     assert.match(aux, /if focus != nil \{\n\t\tfocus\.Window\(\)\.Focus\(\)/);
@@ -445,7 +459,7 @@ test('指针事件挂在独立的面层上：工具条自己处理点击；手�
     // 遮罩页只做坐标换算：起哪种手势、拖动、松手的判定全在纯函数模块里（行为见 capture-pointer.test.ts）。
     assert.match(overlay, /import \{dragTo, nudgeSelectionBy, pressAt, releaseAt, undoFirstPress\} from '\.\/gesture\/capture-pointer\.ts';/);
     assert.match(overlay, /const pressed = pressAt\(state, p, \{scale, hovered\}\);\n\t\tif \(pressed\.claims\) claimSelection\(\);\n\t\tstate = pressed\.state;/, '按下时的识别区域要在清掉之后交给手势判定');
-    assert.match(overlay, /if \(probeable\(\)\) probe\(\);\n\s+else \{\n\s+\/\/[^\n]*\n\s+if \(hover && state\.phase !== 'dragging'\) \{\n\s+hover = null;\n\s+hoverAt = null;\n\s+\}\n\s+state = dragTo\(state, p, dpr\(\)\);/);
+    assert.match(overlay, /if \(probeable\(\)\) probe\(\);\n\s+else \{\n\s+\/\/[^\n]*\n\s+if \(hover && state\.phase !== 'dragging'\) \{\n\s+hover = null;\n\s+hoverAt = null;\n\s+\}\n\s+state = dragTo\(state, p, dpr\(\), e\.shiftKey\);/);
     assert.match(overlay, /state = releaseAt\(state, p\);/, '松手位置交给状态机判定「只是点击」');
     const pointer = read(POINTER);
     assert.match(pointer, /case 'dragging': return endSelection\(st, p\);/, '松手位置交给状态机判定「只是点击」');
@@ -470,14 +484,16 @@ test('选区与放大镜的像素对齐：框线用 outline 画（不占布局�
     assert.match(overlay, /magnifierAnchor\(toCss\(pointer, scale\), \{w: magEl\.offsetWidth, h: magEl\.offsetHeight\}, vw, vh\)/);
     // 标注画的是底图 + 标注：遮罩的暂存画布复用同一张（每次重绘都要用）；改已有文字时原文不画（由输入框显示）。
     // 画布上的内容没变（指针在选区上滑过）就整块跳过：按对象身份比，状态机是不可变的。
-    assert.match(overlay, /const editing = state\.phase === 'typing' \? state\.editText : null;\n\s+const draft = state\.draft && state\.draft\.type !== 'text' \? state\.draft : null;\n\s+const unchanged = !!painted &&[\s\S]{0,260}&& painted\.editing === editing;\n\s+if \(!unchanged\) \{\n\s+canvas\.width = sel\.w;[\s\S]{0,700}state\.shapes\.forEach\(\(s, index\) => \{\n\s+if \(index !== editing\) drawShape\(ctx, s, scale, scratch\);/);
+    assert.match(overlay, /const editing = state\.phase === 'typing' \? state\.editText : null;/);
+    assert.match(overlay, /if \(ink\.width !== sel\.w\) ink\.width = sel\.w;/);
+    assert.match(overlay, /const unchanged = !!painted &&[\s\S]{0,260}&& painted\.editing === editing;\n\s+if \(!unchanged\) \{\n\s+if \(canvas\.width !== sel\.w\) canvas\.width = sel\.w;[\s\S]{0,700}state\.shapes\.forEach\(\(s, index\) => \{\n\s+if \(index !== editing\) drawShape\(ctx, s, scale, scratch\);/);
 });
 
 test('宽高标签贴在选区右上角：不再放右下（那里被工具条压住）', () => {
     const overlay = read(OVERLAY);
-    const at = overlay.indexOf('sizeEl.textContent = sel.w + \' × \' + sel.h;');
+    const at = overlay.indexOf('const size = sel.w + \' × \' + sel.h;');
     assert.ok(at >= 0, '找不到宽高标签的文案');
-    assert.match(overlay.slice(at, at + 400), /const at = sizeLabelAnchor\(sel, scale, \{w: sizeW, h: sizeH\}, vw, vh\);\n\s+place\(sizeEl, at\.x, at\.y, sizeW, sizeH\);/,
+    assert.match(overlay.slice(at, at + 400), /sizeEl\.textContent = size;[\s\S]*const at = sizeLabelAnchor\(sel, scale, \{w: sizeW, h: sizeH, toolbarAbove\}, vw, vh\);\n\s+sizeEl\.style\.transform = 'translate\(' \+ at\.x \+ 'px, ' \+ at\.y/,
         '宽高标签的位置由 sizeLabelAnchor 给出（右上角外侧，贴顶翻内侧）');
 });
 
@@ -504,7 +520,7 @@ test('标注可点选：选框 + 八个手柄叠在画布上；点选 / 拖动 /
     // 选框只在选区落定与拖动 / 缩放中显示；文字编辑时不叠。
     assert.match(overlay, /const boxShown = !!box && \(state\.phase === 'selected' \|\| state\.phase === 'shapemove' \|\| state\.phase === 'shaperesize'\);/);
     assert.match(overlay, /step\(deleteSelectedShape\(state\)\)/, 'Delete 删掉选中的标注');
-    assert.match(overlay, /step\(nudgeSelectionBy\(state, key, e\.shiftKey \? 10 : 1, false\)\)/, '方向键微移选中的标注');
+    assert.match(overlay, /step\(nudgeSelectionBy\(state, key, e\.shiftKey \? 10 : 1, false, dpr\(\)\)\)/, '方向键微移选中的标注');
     assert.match(overlay, /step\(nudgeSelectionBy\(state, key, e\.shiftKey \? 10 : 1, e\.altKey\)\);/, '没有选中标注时：方向键挪选区、Alt + 方向键改尺寸');
     assert.match(overlay, /step\(duplicateSelectedShape\(state, dpr\(\)\)\)/, 'Ctrl+D 复制选中的标注');
     assert.match(overlay, /if \(state\.phase === 'selected' && state\.selected !== null\) \{\n\t\t\tstep\(selectShape\(state, null\)\);\n\t\t\treturn;/, '右键逐级回退：先取消选中');
@@ -589,8 +605,8 @@ test('工具条：粗细 / 大小 / 颜色只在二级菜单里；工具条可�
     assert.match(flyout, /const tool = pickedShape \? toolOfShape\(pickedShape\) : st\.tool;/);
     assert.match(flyout, /picked: !!pickedShape && tool !== st\.tool,\n\s+actions: !!pickedShape,/);
     assert.match(toolbar, /ui\.pick = flyoutIcon\(row, shapeTypeIcon\(picked\), '切到' \+ label,/);
-    assert.match(toolbar, /ui\.del = flyoutIcon\(options, 'trash', '删除标注 \(Delete\)', \(\) => actions\.deleteSelected\(\)\);/);
-    assert.match(toolbar, /ui\.dup = flyoutIcon\(options, 'copy', '复制标注 \(Ctrl\+D\)', \(\) => actions\.duplicateSelected\(\)\);/);
+    assert.match(toolbar, /ui\.del = flyoutIcon\(details, 'trash', '删除标注 \(Delete\)', \(\) => actions\.deleteSelected\(\)\);/);
+    assert.match(toolbar, /ui\.dup = flyoutIcon\(details, 'copy', '复制标注 \(Ctrl\+D\)', \(\) => actions\.duplicateSelected\(\)\);/);
     assert.match(overlay, /pickBox/, '选中标注的选框交给工具条当选项条的锚点');
     assert.doesNotMatch(toolbar, /capture-size-trigger|openSizePopover/, '粗细不再占工具条的一个按钮');
     // 滑杆走 core 的 createSlider（表单控件硬规范：不写裸 input）。
@@ -805,8 +821,8 @@ test('鼠标指针入图：设置开着才画，画在抓屏的同一次 GDI 会
     const engine = read('internal/screencap/screencap.go');
     // 引擎只认一个可选能力：平台实现了 GrabWithCursor 且设置开着才走它，别的平台照常抓帧。
     assert.match(engine, /type CursorGrabber interface \{\n\s+GrabWithCursor\(m Monitor, buf \[\]byte\) \(Frame, error\)\n\}/);
-    assert.match(engine, /if e\.deps\.LoadSettings\(\)\.IncludeCursor \{\n\s+if cg, ok := e\.platform\.\(CursorGrabber\); ok \{\n\s+return cg\.GrabWithCursor\(m, buf\)/);
-    assert.match(engine, /f, err := e\.grab\(m, buf\)/, 'Begin 抓帧一律经引擎的 grab');
+    assert.match(engine, /if includeCursor \{\n\s+if cg, ok := e\.platform\.\(CursorGrabber\); ok \{\n\s+return cg\.GrabWithCursor\(m, buf\)/);
+    assert.match(engine, /settings := e\.deps\.LoadSettings\(\)[\s\S]{0,500}f, err := e\.grab\(m, buf, settings\.IncludeCursor\)/, 'Begin 的各屏共用同一份设置');
     // Win32：BitBlt 之后、GetDIBits 之前，画在还选着位图的内存 DC 上；任何一步取不到就直接返回。
     const grab = win.slice(win.indexOf('func grab(m Monitor, buf []byte, withCursor bool)'));
     assert.ok(grab.indexOf('procScBitBlt.Call(') < grab.indexOf('if withCursor {\n\t\tscDrawCursor(mem, m)'), '指针要画在抓屏之后');
@@ -828,8 +844,9 @@ test('鼠标指针入图：设置开着才画，画在抓屏的同一次 GDI 会
     }
     assert.match(win, /if err := procScSetThreadDpiContext\.Find\(\); err != nil \{[\s\S]{0,200}return runtime\.UnlockOSThread/, '没有这个 API 的系统上保持线程原样');
     assert.match(read('internal/screencap/capture_windows_test.go'), /func TestDrawCursorIconPaintsPixels\(t \*testing\.T\)/, '指针画没画上、画在热点上，有不依赖指针方案的像素级测试');
-    // 编码时第 4 字节强制不透明：画进来的光标带着 alpha，不能让它把底下的画面抠成透明。
-    assert.match(read('internal/screencap/png.go'), /dst\[s\], dst\[s\+1\], dst\[s\+2\], dst\[s\+3\] = src\[s\+2\], src\[s\+1\], src\[s\], 255/);
+    // PNG 用不透明 RGB，光标的 alpha 不能把底图抠成透明。解码后的像素由 Go 行级测试验证。
+    assert.match(read('internal/screencap/png.go'), /header\[8\], header\[9\] = 8, 2/);
+    assert.match(read('internal/screencap/screencap_pure_test.go'), /func TestCapturePNGScanlines/);
     // 设置页的开关落盘到同一个键（SaveScreenCaptureSettings 的 includeCursor）。
     assert.match(read('window_aux.go'), /raw\.IncludeCursor = c\.IncludeCursor/);
 });

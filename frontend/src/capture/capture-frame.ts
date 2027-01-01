@@ -115,6 +115,8 @@ function parseRestore(raw: unknown, width: number, height: number): CaptureResto
 /** Go 广播的选区持有者快照（screencap.CaptureOwnerInfo 的 json 形状）：全局只允许一个选区。 */
 export interface CaptureOwnerPayload {
 	sessionId: string;
+	/** 本轮结束，未操作的屏也要清空画面。 */
+	ended?: boolean;
 	/** 持有选区的遮罩窗名；空串 = 本轮还没有选区，各屏都可起手。 */
 	owner: string;
 }
@@ -125,5 +127,5 @@ export function parseCaptureOwner(payload: unknown): CaptureOwnerPayload | null 
 	const p = payload as Record<string, unknown>;
 	if (typeof p.sessionId !== 'string' || !p.sessionId) return null;
 	if (typeof p.owner !== 'string') return null;
-	return {sessionId: p.sessionId, owner: p.owner};
+	return {sessionId: p.sessionId, owner: p.owner, ...(p.ended === true ? {ended: true} : {})};
 }

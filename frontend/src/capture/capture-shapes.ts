@@ -144,12 +144,19 @@ export function beginMarker(p: Point, n: number, color: string, size: number): M
 	return {type: 'marker', x: p.x, y: p.y, n: Math.max(1, Math.round(n)), color, size: Math.max(8, Math.round(size))};
 }
 
-/** 画笔续点；与上一点太近时原样返回（不产生新对象）。 */
-export function extendPen(shape: Shape, p: Point): Shape {
+/** 一次移动里的中间采样按时间顺序追加，最后补事件落点。整批最多复制一次，历史中的数组不变。 */
+export function extendPen(shape: Shape, p: Point, samples?: readonly Point[]): Shape {
 	if (shape.type !== 'pen') return shape;
-	const n = shape.points.length;
-	if (Math.abs(shape.points[n - 2] - p.x) < PEN_MIN_STEP && Math.abs(shape.points[n - 1] - p.y) < PEN_MIN_STEP) return shape;
-	return {...shape, points: [...shape.points, p.x, p.y]};
+	let points = shape.points;
+	const count = samples?.length ?? 0;
+	for (let i = 0; i <= count; i++) {
+		const point = samples?.[i] ?? p;
+		const n = points.length;
+		if (Math.abs(points[n - 2] - point.x) < PEN_MIN_STEP && Math.abs(points[n - 1] - point.y) < PEN_MIN_STEP) continue;
+		if (points === shape.points) points = points.slice();
+		points.push(point.x, point.y);
+	}
+	return points === shape.points ? shape : {...shape, points};
 }
 
 /** 文字标注的初始草稿：点击落点作为文字左上角，size 是物理像素字号。bg 为真时带上底色块（二级菜单的「底色」开着时新落的文字带底色）。 */
@@ -427,7 +434,8 @@ export function traceShape(ctx: CanvasRenderingContext2D, s: Shape): void {
 		ctx.moveTo(s.x1, s.y1);
 		ctx.lineTo(s.x2, s.y2);
 	} else if (s.type === 'pen' && s.points.length >= 2) {
-		tracePen(ctx, s.points);
+		// 直接连实际采样点，圆头圆角由画布负责。预览、命中和导出都经过同一个拐点。
+		tracePolyline(ctx, s.points, 0, 0);
 	} else if (s.type === 'mask' && s.kind === 'stroke') {
 		tracePolyline(ctx, s.points, 0, 0);
 	}
@@ -436,21 +444,6 @@ export function traceShape(ctx: CanvasRenderingContext2D, s: Shape): void {
 function tracePolyline(ctx: CanvasRenderingContext2D, points: readonly number[], dx: number, dy: number): void {
 	ctx.moveTo(points[0] + dx, points[1] + dy);
 	for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i] + dx, points[i + 1] + dy);
-}
-
-/** 画笔的笔迹走「中点二次贝塞尔」：各点当控制点、相邻两点的中点当端点，折线就成了顺滑的曲线。 */
-function tracePen(ctx: CanvasRenderingContext2D, points: readonly number[]): void {
-	const n = points.length >> 1;
-	ctx.moveTo(points[0], points[1]);
-	if (n === 2) {
-		ctx.lineTo(points[2], points[3]);
-		return;
-	}
-	for (let i = 1; i < n - 1; i++) {
-		const x = points[2 * i], y = points[2 * i + 1];
-		ctx.quadraticCurveTo(x, y, (x + points[2 * i + 2]) / 2, (y + points[2 * i + 3]) / 2);
-	}
-	ctx.lineTo(points[2 * n - 2], points[2 * n - 1]);
 }
 
 /** 虚线的节与隙（物理像素）：随线宽放大，细线也有 3 像素的下限，不然密得看不出是虚线。 */

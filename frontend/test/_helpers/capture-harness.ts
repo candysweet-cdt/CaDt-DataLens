@@ -391,7 +391,8 @@ export function ownerPayload(owner: string, sessionId = 'S1'): any {
 export function pointer(rawTarget: any, type: string, x: number, y: number, extra: any = {}): FakeEvent {
 	const ev = new FakeEvent(type, {bubbles: true, cancelable: true});
 	const pointerId = extra.pointerId ?? 1;
-	Object.assign(ev, {clientX: x, clientY: y, pointerId, pointerType: 'mouse', isPrimary: true, detail: 0});
+	Object.assign(ev, {clientX: x, clientY: y, pointerId, pointerType: 'mouse', isPrimary: true, detail: 0, shiftKey: !!extra.shiftKey});
+	if (extra.samples) Object.assign(ev, {getCoalescedEvents: () => extra.samples});
 	ev.button = extra.button ?? 0;
 	// 真实事件：拖动中（指针仍被捕获）的 pointermove 带着 buttons = 1；其余移动为 0。
 	ev.buttons = extra.buttons ?? (type === 'pointerdown' ? 1 : type === 'pointermove' && captureMap.has(pointerId) ? 1 : 0);

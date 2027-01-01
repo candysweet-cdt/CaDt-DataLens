@@ -10,7 +10,7 @@ import {
 	type CaptureState,
 	beginDraw, beginErase, beginMove, beginResize, beginSelection, beginShapeMove, beginShapeResize, beginText, canUndo,
 	endDraw, endErase, endMove, endResize, endSelection, endShapeMove, endShapeResize,
-	nudgeSelection, resizeSelectionBy, selectShape, selectedBox, shapeAtPoint, undo,
+	nudgeSelectedShape, nudgeSelection, resizeSelectionBy, selectShape, selectedBox, shapeAtPoint, undo,
 	updateDraw, updateErase, updateMove, updateResize, updateSelection, updateShapeMove, updateShapeResize,
 } from '../capture-state.ts';
 
@@ -45,9 +45,14 @@ const same = (st: CaptureState, extra: Partial<PressResult> = {}): PressResult =
 export function pressAt(st: CaptureState, p: Point, ctx: PressContext): PressResult {
 	const scale = ctx.scale;
 	const sel = st.selection;
-	if (st.phase === 'selected' && sel && pointInRect(p, sel)) {
+	if (st.phase === 'selected' && sel) {
+		// 手柄中心就在边线上，落在选区外的半个手柄也要能拖。
 		const selHandle = handleAt(p, sel, scale);
 		if (selHandle) return same(beginResize(st, selHandle, p));
+	}
+	if (st.phase === 'selected' && sel && pointInRect(p, sel)) {
+		// 画笔与荧光笔允许在上一个落点接笔、交叉、描粗。切到选择工具才拖动旧笔迹。
+		if (st.tool === 'pen') return same(beginDraw(st, p, scale));
 		const box = selectedBox(st, scale);
 		// 选框手柄的命中半径比选区手柄小：不然标注自己的线会落进边手柄的命中带，点着线去拖就成了缩放。
 		const shapeHandle = box ? handleAt(localOf(sel, p), box, scale, SHAPE_HANDLE_RADIUS_CSS) : null;
@@ -76,10 +81,10 @@ export function pressAt(st: CaptureState, p: Point, ctx: PressContext): PressRes
 }
 
 /** 拖动中：按进行中的手势更新。没有手势时原样返回。 */
-export function dragTo(st: CaptureState, p: Point, scale = 1): CaptureState {
+export function dragTo(st: CaptureState, p: Point, scale = 1, shift = false, samples?: readonly Point[]): CaptureState {
 	switch (st.phase) {
 		case 'dragging': return updateSelection(st, p);
-		case 'drawing': return updateDraw(st, p);
+		case 'drawing': return updateDraw(st, p, shift, samples);
 		case 'resizing': return updateResize(st, p);
 		case 'moving': return updateMove(st, p);
 		case 'shapemove': return updateShapeMove(st, p, scale);
@@ -113,9 +118,10 @@ export function undoFirstPress(st: CaptureState, pastBefore: number): CaptureSta
 }
 
 /** 键盘微调选区：方向键整体挪动，Alt + 方向键改尺寸（以左上角为锚）；times 是倍率（Shift 十倍）。 */
-export function nudgeSelectionBy(st: CaptureState, key: string, times: number, resize: boolean): CaptureState {
+export function nudgeSelectionBy(st: CaptureState, key: string, times: number, resize: boolean, scale = 1): CaptureState {
 	const d = NUDGE[key];
 	if (!d) return st;
+	if (!resize && st.selected !== null) return nudgeSelectedShape(st, d.x * times, d.y * times, scale);
 	return resize ? resizeSelectionBy(st, d.x * times, d.y * times) : nudgeSelection(st, d.x * times, d.y * times);
 }
 

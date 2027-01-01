@@ -6,8 +6,8 @@
 // 入栈：拖选成立、画完一笔、提交文字、调整尺寸、移动选区、移动 / 缩放 / 删除标注、改一轮
 // 样式；半途松手没产生变化的不入栈。
 //
-// 画完的标注自动成为「选中标注」（选框贴着它）：之后可以点它拖动、拖选框手柄缩放、Delete 删除，
-// 工具条二级菜单里的颜色 / 粗细也直接改在它身上。
+// 画完的标注自动成为「选中标注」，颜色和粗细直接改在它身上。
+// 画笔工具下不显示标注选框，留给下一笔落笔。切到选择工具可再选中、移动、缩放。
 
 import {
 	type Bounds, type Handle, type Point, type Rect,
@@ -87,7 +87,7 @@ export interface CaptureState {
 	handle: Handle | null;
 	/** 缩放 / 移动开始时的选区。 */
 	moveFrom: Rect | null;
-	/** 拖选开始前的快照：选区成立才入历史，不成立就还原。 */
+	/** 拖选或调整边界开始前的快照：选区成立才入历史，不成立就还原。 */
 	prev: Snapshot | null;
 	/** 按下时光标所在的自动识别区域（屏幕本地物理像素）：松手时若只是点击，就选中它。 */
 	pressHover: Rect | null;
@@ -273,21 +273,36 @@ export function beginDraw(st: CaptureState, p: Point, scale = 1): CaptureState {
 	return {...commitStyleEdit(st), phase: 'drawing', draft, anchorLocal: local, shapeFrom: null, boxFrom: null};
 }
 
-export function updateDraw(st: CaptureState, p: Point): CaptureState {
+/** Shift 拖动：方框 / 正圆保持等边，直线和箭头吸到最近的 45°，两种都不越出选区。 */
+function constrainedPoint(a: Point, p: Point, bounds: Bounds, line: boolean): Point {
+	const dx = p.x - a.x, dy = p.y - a.y;
+	const x = Math.abs(dx), y = Math.abs(dy);
+	if (line) {
+		const threshold = Math.tan(Math.PI / 8);
+		if (y <= x * threshold) return {x: p.x, y: a.y};
+		if (x <= y * threshold) return {x: a.x, y: p.y};
+	}
+	const size = Math.min(line ? Math.round((x + y) / 2) : Math.max(x, y),
+		dx < 0 ? a.x : bounds.w - a.x, dy < 0 ? a.y : bounds.h - a.y);
+	return {x: a.x + (dx < 0 ? -size : size), y: a.y + (dy < 0 ? -size : size)};
+}
+
+export function updateDraw(st: CaptureState, p: Point, shift = false, samples?: readonly Point[]): CaptureState {
 	if (st.phase !== 'drawing' || !st.selection || !st.draft || !st.anchorLocal) return st;
 	const local = localOf(st, p);
 	const d = st.draft;
 	let draft: Shape;
-	if (d.type === 'pen') draft = extendPen(d, local);
+	if (d.type === 'pen') draft = extendPen(d, local, samples?.map((sample) => localOf(st, sample)));
 	else if (d.type === 'mask') {
 		draft = d.kind === 'stroke' ? extendMaskStroke(d, local) : maskRegionFromDrag(st.anchorLocal, local, d.style, d.level);
 	} else if (d.type === 'text' || d.type === 'marker') return st;
 	else {
 		// 拖拽中按草稿自己带的线型 / 头数重画，不回头读工具档位：中途档位变了也不改这一笔。
-		draft = shapeFromDrag(d.type, st.anchorLocal, local, d.color, d.width, 'fill' in d ? d.fill === true : false,
+		const tip = shift ? constrainedPoint(st.anchorLocal, local, st.selection, d.type === 'arrow' || d.type === 'line') : local;
+		draft = shapeFromDrag(d.type, st.anchorLocal, tip, d.color, d.width, 'fill' in d ? d.fill === true : false,
 			'dash' in d ? d.dash === true : false, d.type === 'arrow' ? (d.heads ?? 'single') : 'single');
 	}
-	return {...st, draft};
+	return draft === d ? st : {...st, draft};
 }
 
 /** 松开：成形的一笔提交进历史并成为选中标注；什么都没画出来的丢弃。 */
@@ -385,26 +400,27 @@ export function endText(st: CaptureState): CaptureState {
 
 export function beginResize(st: CaptureState, handle: Handle, p: Point): CaptureState {
 	if (st.phase !== 'selected' || !st.selection) return st;
-	return {...st, phase: 'resizing', handle, anchor: p, moveFrom: st.selection};
+	const ready = commitStyleEdit(st);
+	return {...ready, phase: 'resizing', handle, anchor: p, moveFrom: st.selection, prev: snapshot(ready)};
 }
 
 export function updateResize(st: CaptureState, p: Point): CaptureState {
-	if (st.phase !== 'resizing' || !st.anchor || !st.moveFrom || !st.handle) return st;
+	if (st.phase !== 'resizing' || !st.anchor || !st.moveFrom || !st.handle || !st.prev) return st;
 	const next = clampRect(resizeRect(st.moveFrom, st.handle, p.x - st.anchor.x, p.y - st.anchor.y), st.bounds);
-	return next ? {...st, selection: next} : st;
+	if (!next) return st;
+	// 每次从手势起点重新换算，标注对齐冻结帧。缩进时由画布裁剪，重新拉开还能看见完整标注。
+	const dx = st.moveFrom.x - next.x, dy = st.moveFrom.y - next.y;
+	const shapes = dx || dy ? st.prev.shapes.map((s) => moveShape(s, dx, dy)) : st.prev.shapes;
+	return {...st, selection: next, shapes};
 }
 
-/**
- * 松开：尺寸真的变了才提交，并清空标注——标注锚在选区坐标系上，尺寸一变位置就错（可撤销）。
- * 缩得比 MIN_SELECTION 还小的还原：肉眼看不见的选区没有意义，手柄也全都叠在一起没法再拖。
- */
+/** 尺寸真的变了才提交。框缩得看不见时连标注一起恢复。 */
 export function endResize(st: CaptureState): CaptureState {
-	if (st.phase !== 'resizing' || !st.moveFrom || !st.selection) return st;
-	const base: CaptureState = {...st, phase: 'selected', anchor: null, handle: null, moveFrom: null};
+	if (st.phase !== 'resizing' || !st.moveFrom || !st.selection || !st.prev) return st;
+	const base: CaptureState = {...st, phase: 'selected', anchor: null, handle: null, moveFrom: null, prev: null};
 	const sel = st.selection;
-	if (sameRect(st.moveFrom, sel)) return base;
-	if (sel.w < MIN_SELECTION || sel.h < MIN_SELECTION) return {...base, selection: st.moveFrom};
-	return {...base, shapes: [], selected: null, shapeFrom: null, boxFrom: null, styleFrom: null, ...recorded(st, {selection: st.moveFrom, shapes: st.shapes})};
+	if (sameRect(st.moveFrom, sel) || sel.w < MIN_SELECTION || sel.h < MIN_SELECTION) return {...base, ...st.prev};
+	return {...base, selected: null, ...recorded(st, st.prev)};
 }
 
 export function beginMove(st: CaptureState, p: Point): CaptureState {
@@ -434,10 +450,7 @@ export function nudgeSelection(st: CaptureState, dx: number, dy: number): Captur
 	return endMove(updateMove(begun, {x: dx, y: dy}));
 }
 
-/**
- * 键盘改选区尺寸（Shift + 方向键）：左上角不动，右 / 下边移出去或收回来（负数收）。
- * 跟拖手柄调尺寸同一规则——标注锚在选区坐标系上，尺寸一变位置就错，所以清空（可撤销）。
- */
+/** Alt + 方向键改选区尺寸：左上角不动，右 / 下边移出去或收回来。 */
 export function resizeSelectionBy(st: CaptureState, dw: number, dh: number): CaptureState {
 	const begun = beginResize(st, 'se', {x: 0, y: 0});
 	if (begun.phase !== 'resizing') return st;
@@ -494,10 +507,12 @@ export function updateShapeMove(st: CaptureState, p: Point, scale = 1): CaptureS
 	if (st.phase !== 'shapemove' || !st.anchor || !st.shapeFrom || !st.selection || st.selected === null) return st;
 	const b = shapeBounds(st.shapeFrom, scaleOf(scale));
 	const frame = selectionFrame(st.selection);
-	const shift = (delta: number, lo: number, hi: number): number => (lo > hi ? 0 : Math.min(hi, Math.max(lo, delta)));
+	// 裁剪过的标注可能已有一部分在框外，微调时允许移回，不能一步跳到边缘。
+	const shift = (delta: number, lo: number, hi: number): number => Math.min(Math.max(0, hi), Math.max(Math.min(0, lo), delta));
 	const dx = shift(p.x - st.anchor.x, frame.x - b.x, frame.x + frame.w - (b.x + b.w));
 	const dy = shift(p.y - st.anchor.y, frame.y - b.y, frame.y + frame.h - (b.y + b.h));
-	return {...st, shapes: replaceShape(st.shapes, st.selected, moveShape(st.shapeFrom, dx, dy))};
+	const shape = dx || dy ? moveShape(st.shapeFrom, dx, dy) : st.shapeFrom;
+	return shape === st.shapes[st.selected] ? st : {...st, shapes: replaceShape(st.shapes, st.selected, shape)};
 }
 
 /** 松开：位置真的变了才提交。 */
@@ -628,18 +643,21 @@ export function setFontSizeCss(st: CaptureState, fontSizeCss: number, scale = 1)
 /** 线型：既更新工具档位，也改在选中的框线类标注上。 */
 export function setLineStyle(st: CaptureState, lineStyle: LineStyle): CaptureState {
 	if (!styleReady(st)) return st;
-	return st.lineStyle === lineStyle ? st : restyle({...st, lineStyle}, (s) => withLineStyle(s, lineStyle));
+	return restyle(st.lineStyle === lineStyle ? st : {...st, lineStyle}, (s) => withLineStyle(s, lineStyle));
 }
 
 /** 箭头的头数：同上。 */
 export function setArrowHeads(st: CaptureState, heads: ArrowHeads): CaptureState {
 	if (!styleReady(st)) return st;
-	return st.arrowHeads === heads ? st : restyle({...st, arrowHeads: heads}, (s) => withArrowHeads(s, heads));
+	return restyle(st.arrowHeads === heads ? st : {...st, arrowHeads: heads}, (s) => withArrowHeads(s, heads));
 }
 
 /** 画笔 / 荧光笔档位：只管下一笔，不改已画的笔迹。 */
 export function setPenKind(st: CaptureState, penKind: PenKind): CaptureState {
-	return styleReady(st) && st.penKind !== penKind ? {...st, penKind} : st;
+	if (!styleReady(st)) return st;
+	const picked = selectedShape(st);
+	const ready = picked?.type === 'pen' && !!picked.highlight !== (penKind === 'highlighter') ? selectShape(st, null) : st;
+	return ready.penKind === penKind ? ready : {...ready, penKind};
 }
 
 /** 荧光笔笔宽（CSS px 口径）；改在选中的荧光笔笔迹上。 */
@@ -652,7 +670,7 @@ export function setHighlightCss(st: CaptureState, highlightCss: number, scale = 
 /** 文字底色块：开 / 关，也改在选中的文字上。 */
 export function setTextBg(st: CaptureState, on: boolean): CaptureState {
 	if (!styleReady(st)) return st;
-	return st.textBg === on ? st : restyle({...st, textBg: on}, (s) => withTextBg(s, on));
+	return restyle(st.textBg === on ? st : {...st, textBg: on}, (s) => withTextBg(s, on));
 }
 
 /** 序号标直径（CSS px 口径）；改在选中的序号标上。 */
@@ -747,7 +765,9 @@ export function cancelOperation(st: CaptureState): CaptureState {
 		case 'drawing': return {...st, phase: 'selected', draft: null, anchorLocal: null};
 		case 'typing': return {...st, phase: 'selected', draft: null, anchorLocal: null, editText: null};
 		case 'erasing': return {...st, phase: 'selected', shapes: st.eraseFrom ?? st.shapes, eraseFrom: null};
-		case 'resizing': case 'moving':
+		case 'resizing':
+			return {...st, ...st.prev, phase: 'selected', prev: null, anchor: null, handle: null, moveFrom: null};
+		case 'moving':
 			return {...st, phase: 'selected', selection: st.moveFrom ?? st.selection, anchor: null, handle: null, moveFrom: null};
 		case 'shapemove': case 'shaperesize': {
 			const shapes = st.shapeFrom && st.selected !== null ? replaceShape(st.shapes, st.selected, st.shapeFrom) : st.shapes;

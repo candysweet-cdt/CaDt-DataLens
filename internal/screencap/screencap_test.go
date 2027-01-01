@@ -396,6 +396,51 @@ func (f *fakePlatform) grabBuffers() map[string][][]byte {
 	return out
 }
 
+func TestCaptureStandby(t *testing.T) {
+	env := newEnv(t)
+	e := env.engine
+	plan, err := e.StandbyPlan(true)
+	if err != nil || plan.SessionID != "" || len(plan.Create) != 2 || len(plan.Destroy) != 0 {
+		t.Fatalf("预建清单 %+v, %v", plan, err)
+	}
+	env.attachAll(plan)
+	env.bootAll(t, "capture", "capture-2")
+	if !e.Idle() || env.platform.grabs != 0 || len(e.buffers) != 0 || len(env.emitted) != 0 || env.ready != 0 {
+		t.Fatal("预建空白窗口不能抓屏、分配像素、投帧或显示")
+	}
+	res, err := e.Begin()
+	if err != nil || len(res.Create) != 0 || len(res.Destroy) != 0 {
+		t.Fatalf("正式截图应复用预热窗口: %+v, %v", res, err)
+	}
+	e.Pump()
+	if len(env.emitted) != 2 || env.ready != 0 {
+		t.Fatal("应直接投帧，待各屏 painted 再显示")
+	}
+	if _, err := e.StandbyPlan(false); !errors.Is(err, ErrBusy) || len(e.buffers) != 2 {
+		t.Fatal("正在截图时不能回收窗口或缓冲")
+	}
+	if err := e.Dismiss(); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.owners) != 1 || !env.owners[0].Ended || env.owners[0].SessionID != res.SessionID {
+		t.Fatalf("会话结束应让全部页面释放这一轮的图像: %+v", env.owners)
+	}
+	plan, err = e.StandbyPlan(true)
+	if err != nil || len(plan.Create)+len(plan.Destroy)+len(e.buffers) != 0 || env.platform.grabs != 2 {
+		t.Fatalf("空闲只释放像素缓冲: %+v, %v", plan, err)
+	}
+	env.platform.monitors = twoMonitors[1:]
+	plan, err = e.StandbyPlan(true)
+	if err != nil || len(plan.Create) != 0 || !reflect.DeepEqual(plan.Destroy, []string{"capture-2"}) {
+		t.Fatalf("拔掉副屏应关闭对应窗口: %+v, %v", plan, err)
+	}
+	e.Detach("capture-2")
+	plan, err = e.StandbyPlan(false)
+	if err != nil || len(plan.Create) != 0 || !reflect.DeepEqual(plan.Destroy, []string{"capture"}) {
+		t.Fatalf("热键失效应释放剩下的空白窗口: %+v, %v", plan, err)
+	}
+}
+
 func TestBeginIsBusyWhileSessionAliveAndReusesBuffers(t *testing.T) {
 	env := newEnv(t)
 	if _, err := env.engine.Begin(); err != nil {

@@ -361,8 +361,29 @@ func TestScreenCaptureStartIgnoresRepeatTrigger(t *testing.T) {
 		SessionEnded:        func() {}, OverlaysReady: func() {},
 	})
 	a := &App{winReg: windowreg.New[*application.WebviewWindow](), screencapService: svc, screenCap: engine}
-	a.startScreenCapture()
+	// 模拟预热正在占用窗口操作锁，UI 热键回调应先返回，由后台等待预热。
+	// 先前超时的窗口必须在下一轮抓帧前摘掉，不能让它反复阻塞整轮。
+	engine.Attach("capture", "stalled", screencap.Monitor{Device: "stalled"})
+	a.capture.stalled.Store(true)
+	a.capture.idleMu.Lock()
+	returned := make(chan struct{})
+	go func() {
+		a.startScreenCapture()
+		close(returned)
+	}()
+	select {
+	case <-returned:
+		if !a.capture.awaiting.Load() || !engine.Idle() {
+			t.Error("预热期间触发应先占入口，不能提前抓帧")
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("预热阻塞了热键回调")
+	}
+	a.capture.idleMu.Unlock()
 	<-platform.entered
+	if len(engine.Overlays()) != 0 || a.capture.stalled.Load() {
+		t.Error("超时后仍复用了失去响应的窗口")
+	}
 	a.startScreenCapture() // 连按：第一轮还在抓帧
 	a.startScreenCapture()
 	if got := a.capture.seq.Load(); got != 1 {

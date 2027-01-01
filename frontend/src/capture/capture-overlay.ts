@@ -36,6 +36,7 @@ import {
 	TOOL_KEYS, undo, updateText,
 } from './capture-state.ts';
 import {captureFileHint, composeCaptureCanvas} from './capture-export.ts';
+import {capturePenCursor, capturePenSamples, createCaptureInk} from './gesture/capture-pen.ts';
 import {type CaptureFramePayload, failedStage, paintedStage, parseCaptureFrame, parseCaptureOwner} from './capture-frame.ts';
 import {MAG_SIZE_CSS, drawMagnifier, samplePixel} from './capture-magnifier.ts';
 import {dragTo, nudgeSelectionBy, pressAt, releaseAt, undoFirstPress} from './gesture/capture-pointer.ts';
@@ -77,7 +78,7 @@ const PROBE_FRESH_CSS = 2;
 type PressNote = PressMark & {sel: Rect | null};
 
 /** 选区画布上一次画的内容；这些都没变就不用重画。 */
-type Painted = {frame: string; sel: Rect; scale: number; shapes: readonly Shape[]; draft: Shape | null; editing: number | null};
+type Painted = {frame: string; sel: Rect; scale: number; shapes: readonly Shape[]; draft: Shape | null; highlight: boolean; editing: number | null};
 
 /** 归给焦点所在输入控件的按键：滑杆 / 取色框自己的操作键（无修饰键时）。其余按键照常当截图快捷键。 */
 const CONTROL_KEYS: ReadonlySet<string> = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
@@ -88,17 +89,6 @@ const MAX_EXPORT_CHARS = 60 * 1024 * 1024;
 
 /** 自绘笔刷光标的固定直径（CSS px）：橡皮擦没有笔刷大小，画个不大不小的圈表示「划过去就删」。 */
 const ERASER_CURSOR_CSS = 22;
-/** 自绘笔刷光标的最小直径（CSS px）：细线宽的画笔也至少看得见一个圈。 */
-const BRUSH_CURSOR_MIN_CSS = 6;
-
-/** 当前工具在指针处该画多大的笔刷圈（CSS px 直径）；不画返回 null。 */
-export function brushCursorCss(tool: CaptureState['tool'], penKind: CaptureState['penKind'], stroke: number, highlight: number, marker: number, brush: number, maskKind: string): number | null {
-	if (tool === 'eraser') return ERASER_CURSOR_CSS;
-	if (tool === 'marker') return marker;
-	if (tool === 'pen') return Math.max(BRUSH_CURSOR_MIN_CSS, penKind === 'highlighter' ? highlight : stroke);
-	if (tool === 'mosaic' && maskKind === 'stroke') return brush;
-	return null;
-}
 
 function errorMessage(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
@@ -138,6 +128,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 	let disposed = false;
 	// frameSeq / frameAbort：帧加载的代次与取消闸。新一轮、resetPage 或 dispose 一到，旧加载立即作废。
 	let frameSeq = 0;
+	let loadingSession = '';
 	let frameAbort: AbortController | null = null;
 	let frameBlobUrl = '';
 	let probeSeq = 0;
@@ -186,9 +177,13 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 	const selEl = el('div', 'capture-selection');
 	const canvas = doc.createElement('canvas');
 	canvas.className = 'capture-shapes';
+	const ink = doc.createElement('canvas');
+	ink.className = 'capture-ink';
+	const paintInk = createCaptureInk(ink);
+	let penCursor = {width: 0, css: ''};
 	const handles = new Map<Handle, HTMLElement>();
 	// 画布先入 DOM、手柄后入：画布现在会画底图（不透明），手柄必须叠在它上面才看得见。
-	selEl.appendChild(canvas);
+	selEl.append(canvas, ink);
 	// 选区四角的 L 形角标：细框线在复杂画面上不显眼，白角标一眼能看出框在哪儿。
 	for (const corner of ['nw', 'ne', 'sw', 'se']) selEl.appendChild(el('span', 'capture-corner capture-corner-' + corner));
 	// 选中标注的选框与它的八个手柄（缩放标注用），叠在画布上、选区手柄之下。
@@ -219,7 +214,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 	const picker = doc.createElement('canvas');
 	picker.width = 1;
 	picker.height = 1;
-	const pickerCtx = picker.getContext('2d');
+	const pickerCtx = picker.getContext('2d', {willReadFrequently: true});
 	const toastEl = el('div', 'capture-toast');
 	toastEl.setAttribute('role', 'status');
 	// 自绘的笔刷光标：画笔 / 荧光笔 / 序号标 / 涂抹 / 橡皮擦在指针处画一个实际大小的圈（系统光标藏起来）。
@@ -430,6 +425,12 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		return sel ? {x: p.x - sel.x, y: p.y - sel.y} : p;
 	}
 
+	function penTip(): string {
+		const width = state.penKind === 'highlighter' ? state.highlightCss : state.strokeCss;
+		if (penCursor.width !== width) penCursor = {width, css: capturePenCursor(width)};
+		return penCursor.css;
+	}
+
 	function cursorNow(): string {
 		const sel = state.selection;
 		if (lockedByOther) return 'default';
@@ -437,10 +438,12 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		if (state.phase === 'typing') return 'text';
 		// 擦除拖动中系统光标也藏掉，指针处只有自绘的圈。
 		if (state.phase === 'erasing') return 'none';
+		if (state.phase === 'drawing' && state.tool === 'pen') return penTip();
 		if (!sel || state.phase !== 'selected' || !pointer) return 'crosshair';
 		const scale = dpr();
 		const handle = handleAt(pointer, sel, scale);
 		if (handle) return cursorForHandle(handle);
+		if (state.tool === 'pen') return pointInRect(pointer, sel) ? penTip() : 'crosshair';
 		const box = selectedBox(state, scale);
 		// 与手势判定同一口径（gesture/capture-pointer.ts）：光标显示什么，点下去就是什么。
 		const shapeHandle = box ? handleAt(localOf(pointer), box, scale, SHAPE_HANDLE_RADIUS_CSS) : null;
@@ -460,7 +463,10 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 	/** 当前工具的笔刷圈直径（CSS px）；不画的工具返回 null。只在选区内、选区落定时画。 */
 	function brushDiameterNow(): number | null {
 		if (!state.selection || state.phase !== 'selected' || !pointer || !pointInRect(pointer, state.selection)) return null;
-		return brushCursorCss(state.tool, state.penKind, state.strokeCss, state.highlightCss, state.markerCss, state.brushCss, state.maskKind);
+		if (state.tool === 'eraser') return ERASER_CURSOR_CSS;
+		if (state.tool === 'marker') return state.markerCss;
+		if (state.tool === 'mosaic' && state.maskKind === 'stroke') return state.brushCss;
+		return null;
 	}
 
 	/** 笔刷圈跟着指针走；没有（或指针不在选区里）就藏起来。擦除拖动中也跟着，直径按橡皮擦的固定大小。 */
@@ -474,7 +480,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		brushEl.style.height = diameter + 'px';
 	}
 
-	function renderSelection(sel: Rect, scale: number, vw: number, vh: number): void {
+	function renderSelection(sel: Rect, scale: number): void {
 		const origin = toCss({x: sel.x, y: sel.y}, scale);
 		const w = sel.w / scale, h = sel.h / scale;
 		place(selEl, origin.x, origin.y, w, h);
@@ -484,7 +490,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 			node.style.top = anchor.y * 100 + '%';
 		}
 		// 选中标注的选框：画完一笔 / 点中一个标注时贴着它显示（拖动、缩放中也跟着）；改文字时输入框已经在那儿，不叠。
-		const box = selectedBox(state, scale);
+		const box = state.tool === 'pen' ? null : selectedBox(state, scale);
 		const boxShown = !!box && (state.phase === 'selected' || state.phase === 'shapemove' || state.phase === 'shaperesize');
 		shapeBox.hidden = !boxShown;
 		if (box) {
@@ -495,37 +501,56 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 				node.style.top = anchor.y * 100 + '%';
 			}
 		}
-		// 画布的像素尺寸 = 选区的物理尺寸：标注按物理像素画，导出时原样重画。
-		// 画布上的内容只取决于下面这几样；它们都没变（指针在选区上滑过、悬停框变了）就整块跳过——铺满马赛克 /
-		// 模糊的选区重画一次要几十毫秒，以前每次指针移动都重画一遍。状态机是不可变的，按对象身份比就够。
+		renderAnnotations(sel, scale);
+	}
+
+	function renderSize(sel: Rect, scale: number, vw: number, vh: number, toolbarAbove: boolean): void {
+		const size = sel.w + ' × ' + sel.h;
+		if (sizeEl.textContent !== size) sizeEl.textContent = size;
+		const sizeW = sizeEl.offsetWidth, sizeH = sizeEl.offsetHeight;
+		const at = sizeLabelAnchor(sel, scale, {w: sizeW, h: sizeH, toolbarAbove}, vw, vh);
+		sizeEl.style.transform = 'translate(' + at.x + 'px, ' + at.y + 'px)';
+	}
+
+	/** 只有马赛克、模糊和荧光笔需要读底图。普通草稿单独画，移动时不用重算已经画好的遮罩。 */
+	function renderAnnotations(sel: Rect, scale: number): void {
 		const editing = state.phase === 'typing' ? state.editText : null;
-		const draft = state.draft && state.draft.type !== 'text' ? state.draft : null;
+		const pending = state.draft && state.draft.type !== 'text' ? state.draft : null;
+		const composite = (s: Shape) => s.type === 'mask' || (s.type === 'pen' && s.highlight);
+		const draft = pending?.type === 'mask' ? pending : null;
+		const highlight = pending?.type === 'pen' && !!pending.highlight;
+		ink.hidden = !pending || !!draft;
+		if (!ink.hidden && pending) {
+			if (ink.width !== sel.w) ink.width = sel.w;
+			if (ink.height !== sel.h) ink.height = sel.h;
+		}
+		paintInk(ink.hidden ? null : pending, scale);
+		// 拖框和空选区下直接透出冻结帧，不在每次移动时分配整屏画布、复印底图。
+		canvas.hidden = !state.shapes.length && !draft && !highlight;
+		if (canvas.hidden) {
+			painted = null;
+			return;
+		}
 		const unchanged = !!painted && painted.frame === frameBlobUrl && painted.sel === sel && painted.scale === scale
-			&& painted.shapes === state.shapes && painted.draft === draft && painted.editing === editing;
+			&& painted.shapes === state.shapes && painted.draft === draft && painted.highlight === highlight && painted.editing === editing;
 		if (!unchanged) {
-			canvas.width = sel.w;
-			canvas.height = sel.h;
+			if (canvas.width !== sel.w) canvas.width = sel.w;
+			if (canvas.height !== sel.h) canvas.height = sel.h;
 			const ctx = canvas.getContext('2d');
 			if (ctx) {
 				ctx.lineCap = 'round';
 				ctx.lineJoin = 'round';
 				// 底图与标注画在同一张画布上：遮罩才能就地改写底图像素，预览与导出所见一致。
-				if (frame) ctx.drawImage(frame, sel.x, sel.y, sel.w, sel.h, 0, 0, sel.w, sel.h);
+				if (frame && (draft || highlight || state.shapes.some(composite))) ctx.drawImage(frame, sel.x, sel.y, sel.w, sel.h, 0, 0, sel.w, sel.h);
+				else ctx.clearRect(0, 0, sel.w, sel.h);
 				// 正在改一段已有的文字时，原文由输入框显示，画布上那一份先不画（不然叠成两层）。
 				state.shapes.forEach((s, index) => {
 					if (index !== editing) drawShape(ctx, s, scale, scratch);
 				});
 				if (draft) drawShape(ctx, draft, scale, scratch);
-				painted = {frame: frameBlobUrl, sel, scale, shapes: state.shapes, draft, editing};
+				painted = {frame: frameBlobUrl, sel, scale, shapes: state.shapes, draft, highlight, editing};
 			}
 		}
-		canvas.style.width = w + 'px';
-		canvas.style.height = h + 'px';
-		sizeEl.textContent = sel.w + ' × ' + sel.h;
-		const sizeW = sizeEl.offsetWidth, sizeH = sizeEl.offsetHeight;
-		// 宽高贴在选区右上角外侧：工具条在选区下方，放右下会被它压住。
-		const at = sizeLabelAnchor(sel, scale, {w: sizeW, h: sizeH}, vw, vh);
-		place(sizeEl, at.x, at.y, sizeW, sizeH);
 	}
 
 	function renderMagnifier(scale: number, vw: number, vh: number): void {
@@ -549,6 +574,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 	}
 
 	function render(): void {
+		root.style.visibility = frame ? 'visible' : 'hidden';
 		const scale = dpr();
 		const vw = win.innerWidth, vh = win.innerHeight;
 		const sel = state.selection;
@@ -573,7 +599,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		if (hover && !lockedByOther) place(hoverEl, hover.x / scale, hover.y / scale, hover.w / scale, hover.h / scale);
 		selEl.hidden = !sel;
 		sizeEl.hidden = !sel;
-		if (sel) renderSelection(sel, scale, vw, vh);
+		if (sel) renderSelection(sel, scale);
 		renderMagnifier(scale, vw, vh);
 		// 从有选区开始工具条就常驻（打字 / 画 / 缩放 / 移动中不闪走），只有重新拖选时藏起来。
 		const css = sel ? {x: sel.x / scale, y: sel.y / scale, w: sel.w / scale, h: sel.h / scale} : null;
@@ -582,7 +608,8 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		const local = picked && sel ? selectedBox(state, scale) : null;
 		const pickBox = local && sel ? {x: (sel.x + local.x) / scale, y: (sel.y + local.y) / scale, w: local.w / scale, h: local.h / scale} : null;
 		toolbar.render({state, canUndo: canUndo(state), canRedo: canRedo(state), canExport: exportReady(), ocr: ocrInfo, ocrBusy, pickBox, scale});
-		toolbar.layout(sel && state.phase !== 'dragging' ? css : null, {w: vw, h: vh});
+		const toolbarAbove = toolbar.layout(sel && state.phase !== 'dragging' ? css : null, {w: vw, h: vh});
+		if (sel) renderSize(sel, scale, vw, vh, toolbarAbove);
 		root.style.cursor = lockedByOther ? 'default' : cursorNow();
 		renderBrushCursor();
 		syncOwnership();
@@ -650,6 +677,10 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 	function onOwnerEvent(payload: unknown): void {
 		const parsed = parseCaptureOwner(payload);
 		if (!parsed || disposed) return;
+		if (parsed.ended) {
+			if (parsed.sessionId === (loadingSession || sessionId)) resetPage();
+			return;
+		}
 		// 不论属于哪一轮都先记下：本页的帧可能比这条广播晚到（多屏冷启动时各页回报 booted 有先有后），
 		// 那一轮的持有者广播会被下面的会话号检查挡掉，帧到了再按它恢复「别的屏已先起手」的被动态。
 		lastOwner = {sessionId: parsed.sessionId, owner: parsed.owner};
@@ -750,6 +781,17 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		const ac = new AbortController();
 		frameAbort = ac;
 		const seq = ++frameSeq;
+		loadingSession = payload.sessionId;
+		// 保活页跨轮复用，每轮与取帧并行刷新 OCR 配置。
+		ocrInfo = null;
+		void backend.GetScreenCaptureSettings()
+			.then((settings) => {
+				if (disposed || seq !== frameSeq || !settings) return;
+				const label = String(settings.ocrBackend || '').trim();
+				ocrInfo = label ? {available: true, label} : null;
+				if (state.selection) render();
+			})
+			.catch((err: unknown) => console.warn('读取截图设置失败', err));
 		const stale = (): boolean => disposed || ac.signal.aborted || seq !== frameSeq;
 		let lastErr: unknown = null;
 		for (let attempt = 0; attempt < 2; attempt++) {
@@ -796,6 +838,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 			hoverAt = null;
 			pointer = null;
 			cancelProbeTimer();
+			loadingSession = '';
 			sessionId = payload.sessionId;
 			// 这一轮的持有者广播要是比这帧先到（别的屏先回报了 booted 并起手），按它恢复被动态；否则各屏都可起手。
 			const ownerNow = lastOwner && lastOwner.sessionId === sessionId ? lastOwner.owner : '';
@@ -833,6 +876,13 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 	function resetPage(): void {
 		// 递增代次并中止在途加载：迟到的 decode 回调醒来后看到 seq 已变，不会回写或上报 painted。
 		frameSeq += 1;
+		loadingSession = '';
+		probeSeq += 1;
+		probeInFlight = null;
+		releasePending = false;
+		painted = null;
+		paintInk(null, dpr());
+		for (const surface of [canvas, ink, scratch, magCanvas, picker]) surface.width = surface === picker ? 1 : 0;
 		if (frameAbort) {
 			frameAbort.abort();
 			frameAbort = null;
@@ -1169,6 +1219,11 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		pointer = p;
 		// 正在输入文字时移动指针不改选区 / 标注，也避免每次都重画整块选区画布。
 		if (state.phase === 'typing') return;
+		if (state.phase === 'selected') {
+			root.style.cursor = cursorNow();
+			renderBrushCursor();
+			return;
+		}
 		// 这一下已经松手、正在等按下处的识别结果判定（见 onPointerUp）：松手后的零星移动不碰手势。
 		if (releasePending) {
 			render();
@@ -1180,6 +1235,17 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 			cancelGesture();
 			return;
 		}
+		if (state.phase === 'drawing' && state.draft?.type === 'pen') {
+			const scale = dpr();
+			const samples = capturePenSamples(e, scale);
+			// 画圈回到起点也是拖动，不能让紧接着的一笔误触双击复制。
+			const start = lastPress?.p;
+			if (start && (!withinCss(p, start, CLICK_SLOP_CSS, scale) ||
+				samples?.some((q) => !withinCss(q, start, CLICK_SLOP_CSS, scale)))) lastPress = lastPressAny = null;
+			state = dragTo(state, p, scale, false, samples);
+			paintInk(state.draft, scale);
+			return;
+		}
 		if (probeable()) probe();
 		else {
 			// 回到选区里（或在拖动 / 缩放中）：认出来的窗口框不再有效。刚按下的那一下除外——松手要靠它判定点在了哪。
@@ -1187,7 +1253,13 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 				hover = null;
 				hoverAt = null;
 			}
-			state = dragTo(state, p, dpr());
+			state = dragTo(state, p, dpr(), e.shiftKey);
+			if (state.phase === 'drawing' && state.selection) {
+				// 笔划进行中只有草稿和笔刷跟着走，避免每次移动都测量选区和工具条。
+				renderAnnotations(state.selection, dpr());
+				renderBrushCursor();
+				return;
+			}
 		}
 		render();
 	}
@@ -1222,6 +1294,11 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 	function onPointerUp(e: PointerEvent): void {
 		if (!frame || lockedByOther || e.button !== 0) return;
 		const p = toPhysical(e.clientX, e.clientY, dpr());
+		// 快速甩笔时最后一段可能只有 up，没有 move。补上终点，避免短线、箭头或选区丢失。
+		if (gestureInProgress(state) && (!pointer || p.x !== pointer.x || p.y !== pointer.y)) {
+			state = dragTo(state, p, dpr(), e.shiftKey);
+			pointer = p;
+		}
 		// 这一下按下到松开没拖出多远 = 一次「点击」，才有资格当下一双击的第一下（拖动过的不算）。
 		if (lastPress && !lastPress.released) lastPress.released = withinCss(p, lastPress.p, CLICK_SLOP_CSS, dpr());
 		if (lastPressAny && !lastPressAny.released) lastPressAny.released = withinCss(p, lastPressAny.p, CLICK_SLOP_CSS, dpr());
@@ -1283,8 +1360,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 			return;
 		}
 		if (state.phase === 'selected') {
-			// 选中了一个标注：Delete 删掉，方向键微移（Shift 一次 10 像素）。Alt + 方向键不给它——
-			// 那是改选区尺寸的键，会清掉全部标注，选着标注时不顺手。
+			// 选中了一个标注：Delete 删掉，方向键只挪标注（Shift 一次 10 像素）。
 			if (state.selected !== null) {
 				if (key === 'delete' || key === 'backspace') {
 					e.preventDefault();
@@ -1293,7 +1369,7 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 				}
 				if (NUDGES[key] && !e.altKey) {
 					e.preventDefault();
-					step(nudgeSelectionBy(state, key, e.shiftKey ? 10 : 1, false));
+					step(nudgeSelectionBy(state, key, e.shiftKey ? 10 : 1, false, dpr()));
 					return;
 				}
 			} else if (NUDGES[key]) {
@@ -1389,15 +1465,6 @@ export function createCaptureOverlay(deps: CaptureOverlayDeps): CaptureOverlay {
 		});
 		on(win, 'keydown', (e) => onKeyDown(e as KeyboardEvent));
 		render();
-		// 文字识别的外部工具配置：读一次就够（改了外部工具要等下一轮截图才生效）。
-		void backend.GetScreenCaptureSettings()
-			.then((settings) => {
-				if (disposed || !settings) return;
-				const label = String(settings.ocrBackend || '').trim();
-				ocrInfo = label ? {available: true, label} : null;
-				render();
-			})
-			.catch((err: unknown) => console.warn('读取截图设置失败', err));
 		// 先订阅再报 booted：Go 会在处理 booted 时投帧，那一条先于本函数返回到达。
 		myName = await backend.ScreenCaptureProgress('booted');
 		if (disposed) return;

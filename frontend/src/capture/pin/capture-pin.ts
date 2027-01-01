@@ -187,22 +187,22 @@ export function createCapturePin(deps: CapturePinDeps): CapturePin {
 	);
 	setOpacity(opacity);
 
-	function menuItem(label: string, run: () => void): HTMLButtonElement {
-		return createButton({label, size: 'sm', onClick: run});
+	function menuItem(label: string, icon: string, run: () => void): HTMLButtonElement {
+		return createButton({label, icon, appearance: 'plain', onClick: run});
 	}
 
 	function openMenu(at: {x: number; y: number}): void {
 		popovers.openMenuAt('capture-pin-menu', at, 'capture-pin-menu', {w: win.innerWidth, h: win.innerHeight}, (node) => {
 			node.append(
-				menuItem('复制', () => {
+				menuItem('复制', 'copy', () => {
 					popovers.closeMenu();
 					copy();
 				}),
-				menuItem('保存…', () => {
+				menuItem('保存…', 'save', () => {
 					popovers.closeMenu();
 					void save();
 				}),
-				menuItem('关闭', () => {
+				menuItem('关闭', 'close', () => {
 					popovers.closeMenu();
 					deps.close();
 				}),
