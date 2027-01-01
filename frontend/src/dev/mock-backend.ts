@@ -785,6 +785,7 @@ function mockShellLabel(shell: any) {
 
 // mockUsageStats 生成一份稳定的演示快照（模块级缓存，多次打开面板数字不跳）。
 let mockUsageCache: any = null;
+const mockPredictionReviews = new Map<string,import('../core/ai-settings/suggestion-review.ts').SuggestionReview>();
 function mockUsageStats() {
     if (mockUsageCache) return mockUsageCache;
     const now = new Date();
@@ -934,7 +935,10 @@ const mockBackend: any = {
         return {written: true, current: ''};
     },
     // 使用统计 mock：确定性生成的 30 天演示数据（只走面板渲染链路）
-    async AIUsageStatsRecord() {
+    async AIUsageStatsRecord(payload?:string) {
+        const {suggestionEvent,review} = JSON.parse(payload || '{}');
+        if (suggestionEvent === 'review') mockPredictionReviews.set(review.id,review);
+        if (suggestionEvent === 'unreview') mockPredictionReviews.delete(review.id);
         return '';
     },
     async AIUsageStatsSync() {
@@ -962,8 +966,12 @@ const mockBackend: any = {
                 share: rangeTotal ? tokens / rangeTotal : 0,
             }))
             .sort((a, b) => b.tokens - a.tokens);
+        const since = new Date();
+        if (is24h) since.setHours(since.getHours()-23,0,0,0);
+        else { since.setHours(0,0,0,0); since.setDate(since.getDate()-days+1); }
         return {
             ...snapshot,
+            reviews:[...mockPredictionReviews.values()].filter(r=>r.ts >= since.getTime()).sort((a,b)=>b.ts-a.ts),
             range: is24h ? '24h' : days === 7 ? '7d' : '30d',
             generatedAt: Date.now(),
             dailyModelUsage,

@@ -12,6 +12,7 @@ import {inspectToolArguments} from '../tools/ai-tool-args.ts';
 import {toolArgsErrorText} from '../panel/pure-format.ts';
 import {commitRoundTiming, commitThinkTime, markFirstToken} from '../panel/pure-metrics.ts';
 import {resolveTruncation, truncatedNotice} from './ai-truncation.ts';
+import {normalizeRequestMetrics} from '../usage/ai-usage-record.ts';
 import {STREAM_RECOVERY_NOTE_KIND} from './ai-stream-retry.ts';
 
 // 重试 / 排队提示条：**归属轮次由宿主在分发前写进 noteRouteTarget**（handleEvent 里那行
@@ -143,7 +144,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
             current.renderTimer = 0;
         }
         commitRoundTiming(current);
-        current.assistant.statusCode = Number(payload.statusCode) || 0;
+        Object.assign(current.assistant, normalizeRequestMetrics(payload));
         // 结束原因随消息落盘：没有它，「被截断」与「模型写完了」事后完全无法区分
         // （排查 hy4-flash-free 停在 SVG 围栏前时的直接障碍）。
         current.assistant.finishReason = aiTextOf(payload.finishReason) || 'stop';

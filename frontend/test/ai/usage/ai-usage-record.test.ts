@@ -29,6 +29,7 @@ test('完整一轮：字段按契约打包，缺的可选字段补 0', () => {
     recordUsageFact(backend, 's1', {
         usage: usage(), ts: 1700000000000, model: 'deepseek-chat', modelAccount: '账号一',
         turnMs: 4200, modelMs: 3100, firstTokenMs: 800, statusCode: 200,
+        transport: 'ws-delta', connectionReuse: 'reused', sentBytes: 1536,
     });
     assert.equal(calls.length, 1);
     const payload = JSON.parse(calls[0]);
@@ -44,6 +45,7 @@ test('完整一轮：字段按契约打包，缺的可选字段补 0', () => {
         modelMs: 3100,
         ttftMs: 800,
         statusCode: 200,
+        transport: 'ws-delta', connectionReuse: 'reused', sentBytes: 1536,
         usageEstimated: false,
         usage: {promptTokens: 1200, completionTokens: 300, totalTokens: 1500, cachedTokens: 200, cacheWriteTokens: 50, reasoningTokens: 0},
     });
@@ -69,6 +71,9 @@ test('缺字段：ts 回退当前时间，其余补 0，不产生 undefined', ()
     assert.equal(payload.model, '');
     assert.equal(payload.turnMs, 0);
     assert.equal(payload.ttftMs, 0);
+    assert.equal(payload.transport, '');
+    assert.equal(payload.connectionReuse, '');
+    assert.equal(payload.sentBytes, 0);
     assert.deepEqual(payload.usage, {
         promptTokens: 10, completionTokens: 0, totalTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
     });
@@ -90,6 +95,7 @@ test('上游未回或全 0 usage：当场估算直写库带 usageEstimated=true�
             usage: u, status: 'done', ts: 1700000000000, model: 'gpt-6.3-astra',
             modelAccount: 'ChatGPT', content: '这是一段本地估算用的输出正文', reasoning: '',
             modelMs: 6000, firstTokenMs: 900, statusCode: 200,
+            transport: 'http', connectionReuse: 'new', sentBytes: 4123,
         };
         recordUsageFact(backend, 's1', assistant, {promptTokens: 50000, toolCalls: []});
         assert.equal(assistant.usage, u, 'assistant.usage 不得被估算覆盖');
@@ -102,6 +108,9 @@ test('上游未回或全 0 usage：当场估算直写库带 usageEstimated=true�
         assert.equal(p.usage.promptTokens, 50000);
         assert.ok(p.usage.totalTokens >= 50000);
         assert.equal(p.modelMs, 6000);
+        assert.equal(p.transport, 'http');
+        assert.equal(p.connectionReuse, 'new');
+        assert.equal(p.sentBytes, 4123);
     }
 });
 

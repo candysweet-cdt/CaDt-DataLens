@@ -3,6 +3,8 @@
 // 热力图用 CSS Grid 手写（53 周 × 7 天，每日/每周/累计三种模式）。
 
 import {createButton, createInput, createMarkerButton, createSelect} from '../../core/ui/public.ts';
+import {suggestionReviewEvents} from '../../core/ai-settings/suggestion-review.ts';
+import {renderPredictionStats} from './prediction-stats.ts';
 import {escapeHtml} from '../../core/escape.ts';
 import {
     buildDonutSlices,
@@ -20,6 +22,7 @@ import {
     formatHitRate,
     formatRequestSpeed,
     formatRequestTime,
+    formatRequestTransport,
     formatSharePercent,
     formatStatusCode,
     formatTokenCount,
@@ -80,6 +83,7 @@ const LOG_TIPS = {
     trueTokens: '新增输入 + 输出 + 缓存写入 + 缓存命中。新增输入不含缓存；部分协议（如 OpenAI）不上报缓存写入，这一项可能偏低。',
     hitRate: '缓存命中 ÷（新增输入 + 缓存写入 + 缓存命中）。',
     speed: '每秒输出多少 token，从首字算到结束。只统计输出不少于 100 token 的请求；思考过程不外露的模型是近似值。',
+    sentBytes: '本次成功请求发送的 HTTP 请求体或 WebSocket 业务帧大小，不含协议开销。',
     ttft: '从请求发出到上游返回第一个 token 的时间（含排队、预填充与网络往返）。',
     usageEstimated: '本地估算（上游未返回 token 用量时按上下文与输出长度当场估算直写入库，非计费精确值；只进统计库、不改聊天消息）。',
 };
@@ -187,14 +191,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
   </div>
   <div class="us-chart" id="us-trend"></div>
 </section>
-<section class="us-card">
-  <div class="us-card-head">
-    <div class="us-card-title">预测下一句</div>
-    <div class="us-card-sub" id="us-predict-period"></div>
-  </div>
-  <div class="us-metrics" id="us-predict"></div>
-  <div class="us-card-sub" id="us-predict-detail"></div>
-</section>
+<section class="us-card" id="us-predict"></section>
 <section class="us-card">
   <div class="us-card-head">
     <div class="us-card-title">用量分布</div>
@@ -235,13 +232,16 @@ export function createSettingsPaneUsageStats(deps?: any) {
           <th>账号</th>
           <th>供应商</th>
           <th>模型</th>
+          <th>实际传输</th>
+          <th>连接</th>
+          <th class="us-log-num" data-tip="${escapeHtml(LOG_TIPS.sentBytes)}">发送大小</th>
+          <th class="us-log-num"><span class="us-log-th">首字<button type="button" class="info-tip" data-tip="${escapeHtml(LOG_TIPS.ttft)}" aria-label="首字说明"></button></span></th>
           <th class="us-log-num">新增输入</th>
           <th class="us-log-num">输出</th>
           <th class="us-log-num">缓存命中</th>
           <th class="us-log-num">缓存写入</th>
           <th class="us-log-num"><span class="us-log-th">命中率<button type="button" class="info-tip" data-tip="${escapeHtml(LOG_TIPS.hitRate)}" aria-label="命中率说明"></button></span></th>
           <th class="us-log-num"><span class="us-log-th">速度<button type="button" class="info-tip" data-tip="${escapeHtml(LOG_TIPS.speed)}" aria-label="速度说明"></button></span></th>
-          <th class="us-log-num"><span class="us-log-th">首字<button type="button" class="info-tip" data-tip="${escapeHtml(LOG_TIPS.ttft)}" aria-label="首字说明"></button></span></th>
           <th class="us-log-num">总耗时</th>
           <th class="us-log-num">状态码</th>
         </tr>
@@ -459,7 +459,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
         const snap = state.snapshot || emptySnapshot(state.range);
         renderTrendTitle();
         renderMetrics(snap);
-        renderSuggestions(snap.suggestions || {});
+        renderSuggestions(snap);
         renderHeatmap(snap);
         renderModels(snap);
         renderModelPicker(snap);
@@ -628,26 +628,9 @@ export function createSettingsPaneUsageStats(deps?: any) {
         renderMetricCards(host, cards);
     }
 
-    function renderSuggestions(stats: Record<string, number>) {
+    function renderSuggestions(snap: Parameters<typeof renderPredictionStats>[1]) {
         const host = node('us-predict');
-        if (!host) return;
-        const {requested = 0, shown = 0, adopted = 0, dismissed = 0, direct = 0, edited = 0,
-            elapsed = 0, chars = 0, failed = 0, filtered = 0, hidden = 0, cancelled = 0, abandoned = 0} = stats;
-        const rate = (n: number, total: number) => total ? (100 * n / total).toFixed(1) + '%' : '—';
-        node('us-predict-period').textContent = snapshotRangeLabel(state.range) + ' · 按请求日期';
-        renderMetricCards(host, [
-            {label: '预测请求', value: String(requested), sub: '展示 ' + shown + ' 次'},
-            {label: '展示率', value: rate(shown, requested), sub: '主动忽略 ' + dismissed + ' 次', tip: '首次展示数 ÷ 请求数。重复展示只记一次。'},
-            {label: '采纳率', value: rate(adopted, shown), sub: '采纳 ' + adopted + ' 次', tip: '按 Tab 采纳的建议数 ÷ 展示数。'},
-            {label: '有效采纳率', value: rate(direct + edited, shown), sub: '发送 ' + (direct + edited) + ' 次',
-                tip: '采纳后成功直发且保留至少一半建议字符的次数 ÷ 展示数。按顺序匹配正文前 512 个字符，不含排队消息。'},
-            {label: '平均生成耗时', value: shown ? (elapsed / shown / 1000).toFixed(2) + ' 秒' : '—', sub: '仅统计已展示建议'},
-            {label: '预计节省输入', value: chars + ' 字', sub: '按发送内容估算', tip: '累计建议与有效发送正文按顺序匹配的字符数。'},
-        ]);
-        node('us-predict-detail').textContent = requested
-            ? '原样发送 ' + direct + ' · 修改后发送 ' + edited + ' · 采纳后放弃 ' + abandoned
-                + ' · 生成时未展示 ' + hidden + ' · 失败或超时 ' + failed + ' · 过滤 ' + filtered + ' · 取消 ' + cancelled
-            : '所选时段暂无预测记录';
+        if (host) renderPredictionStats(host, snap, {backend:deps.backend, flash:deps.flash, infoTip});
     }
 
     function renderMetricCards(host: HTMLElement, cards: {label: string; value: string; sub: string; tip?: string}[]) {
@@ -1067,7 +1050,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
     function appendLogMessageRow(body?: any, text?: any) {
         const row = document.createElement('tr');
         const cell = document.createElement('td');
-        cell.colSpan = 13;
+        cell.colSpan = body.closest('table').tHead.rows[0].cells.length;
         cell.className = 'us-log-empty';
         cell.textContent = text;
         row.appendChild(cell);
@@ -1103,20 +1086,24 @@ export function createSettingsPaneUsageStats(deps?: any) {
         modelCell.dataset.tipDelay = '0';
         const tokenText = (value: unknown) => missingUsage ? '—' : formatTokenCount(value);
         const cacheText = (value: unknown) => (estimated || missingUsage) ? '—' : formatTokenCount(value);
-        const speed = formatRequestSpeed(item);
-        const speedCell = cell(speed, 'us-log-num us-log-speed');
+        const transfer = formatRequestTransport(item);
+        const sizeCell = cell(transfer.size, 'us-log-num');
+        if (transfer.sizeTip) sizeCell.dataset.tip = transfer.sizeTip;
         row.append(
             timeCell,
             accountCell,
             providerCell,
             modelCell,
+            cell(transfer.transport),
+            cell(transfer.connection),
+            sizeCell,
+            cell(formatTtft(item && item.ttftMs), 'us-log-num'),
             cell(tokenText(requestNewInputTokens(item)), 'us-log-num'),
             cell(tokenText(item && item.completionTokens), 'us-log-num'),
             cell(cacheText(item && item.cachedTokens), 'us-log-num'),
             cell(cacheText(item && item.cacheWriteTokens), 'us-log-num'),
             cell((estimated || missingUsage) ? '—' : formatHitRate(item), 'us-log-num'),
-            speedCell,
-            cell(formatTtft(item && item.ttftMs), 'us-log-num'),
+            cell(formatRequestSpeed(item), 'us-log-num us-log-speed'),
             cell(formatChatDuration(item && item.modelMs), 'us-log-num'),
             cell(formatStatusCode(status), 'us-log-num' + statusClass),
         );
@@ -1437,8 +1424,20 @@ export function createSettingsPaneUsageStats(deps?: any) {
         if (!host) return null;
         hostEl = host;
         state.mounted = false;
-        renderUsageStatsPane().catch(() => {});
+        let reviewTimer = 0;
+        const changed = () => {
+            clearTimeout(reviewTimer);
+            reviewTimer = window.setTimeout(async () => {
+                const range = state.range;
+                await load(range);
+                if (hostEl === host && state.snapshot?.range === range && !state.loading) renderSuggestions(state.snapshot);
+            }, 150);
+        };
+        suggestionReviewEvents.addEventListener('change',changed);
+        renderUsageStatsPane().catch(error => deps.flash('使用统计加载失败：'+String(error),true));
         return () => {
+            suggestionReviewEvents.removeEventListener('change',changed);
+            clearTimeout(reviewTimer);
             disposeCharts();
             clearTimeout(logQueryTimer);
             logModelPicker = null;

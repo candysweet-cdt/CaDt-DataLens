@@ -3,6 +3,8 @@
 // DOM 与 ECharts 在 settings-pane-usage-stats.js。
 // 日界与 streak 口径由 Go 侧算好；这里只做展示层换算，全部函数可单测。
 
+import {formatBytes, formatCount} from '../../core/humanize.ts';
+
 export const HEATMAP_WEEKS = 53;
 export const HEATMAP_ROWS = 7;
 export const MODEL_SLICE_LIMIT = 6;
@@ -18,6 +20,9 @@ interface UsageRow {
     completionTokens?: unknown;
     modelMs?: unknown;
     ttftMs?: unknown;
+    transport?: unknown;
+    connectionReuse?: unknown;
+    sentBytes?: unknown;
     [key: string]: unknown;
 }
 
@@ -126,6 +131,18 @@ export function formatRequestSpeed(row: UsageRow | null | undefined): string {
     const speed = output / (windowMs / 1000);
     if (!Number.isFinite(speed) || speed <= 0) return '—';
     return (speed >= 100 ? Math.round(speed) : speed.toFixed(1)) + ' tok/s';
+}
+
+// 三项独立展示：旧记录不能用状态码或连接复用情况推测协议。
+export function formatRequestTransport(row: UsageRow | null | undefined) {
+    const {transport, connectionReuse, sentBytes} = row ?? {};
+    const bytes = typeof sentBytes === 'number' && Number.isSafeInteger(sentBytes) && sentBytes > 0 ? sentBytes : 0;
+    return {
+        transport: transport === 'http' ? 'HTTP SSE' : transport === 'ws-full' ? 'WS 全量' : transport === 'ws-delta' ? 'WS 增量' : '—',
+        connection: connectionReuse === 'new' ? '新建' : connectionReuse === 'reused' ? '复用' : '—',
+        size: bytes ? formatBytes(bytes) : '—',
+        sizeTip: bytes >= 1024 ? formatCount(bytes) + ' B' : '',
+    };
 }
 
 // 首字延迟：请求发出 → 第一个 token。

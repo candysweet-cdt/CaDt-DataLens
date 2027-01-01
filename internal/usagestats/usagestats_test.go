@@ -910,16 +910,47 @@ func TestSuggestionDailyCounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// 24h 是滚动窗口、预测事件只有日粒度：按窗口覆盖到的自然日计（23 点后只剩今天，其余时候跨昨天+今天）。
-	want24h := int64(1)
-	hour0 := time.Date(now.Year(), now.Month(), now.Day(), now.Hour()-(rangeHours24-1), 0, 0, 0, now.Location())
-	if hour0.Format(dayLayout) != now.Format(dayLayout) {
-		want24h = 2
-	}
-	for k, want := range map[string]int64{"24h": want24h, "7d": 2} {
+	// 昨天同一时刻已落在最近 24 个整点小时之外。
+	for k, want := range map[string]int64{"24h": 1, "7d": 2, "30d": 2} {
 		s, err := LoadSnapshot(k)
 		if err != nil || s.Suggestions["requested"] != want || s.Suggestions["elapsed"] != 123 || s.Suggestions["chars"] != 4 || s.Summary.TotalRequests != 0 {
 			t.Fatalf("%v %+v", err, s)
+		}
+	}
+}
+
+func TestSuggestionHourBoundary(t *testing.T) {
+	root := t.TempDir()
+	dataRoot = func() string { return root }
+	t.Cleanup(func() { Close(); dataRoot = appdata.Root })
+	now := time.Date(2026, 12, 30, 20, 21, 0, 0, time.Local)
+	start := time.Date(2026, 12, 29, 21, 0, 0, 0, time.Local)
+	// 旧版只有日期的记录保留在日统计，不能推测其所在小时。
+	if err := withDB(func(db *sql.DB) error {
+		_, err := db.Exec(`INSERT INTO suggestion_daily VALUES(?, 'requested', 7, 0, 0)`, start.Format(dayLayout))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []time.Time{start.Add(-time.Millisecond), start, start.Add(time.Minute), now} {
+		for _, kind := range []string{"requested", "shown", "direct"} {
+			if err := recordSuggestion(RecordInput{Ts: at.UnixMilli(), SuggestionEvent: kind, ModelMs: 123, SavedChars: 4}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		key             string
+		at              time.Time
+		requests, shown int64
+	}{
+		{"24h", now, 3, 3}, {"24h", now.Add(time.Hour), 1, 1},
+		{"7d", now, 11, 4}, {"30d", now, 11, 4},
+	} {
+		s, err := loadSnapshotDailyAt(tc.key, tc.at)
+		m := s.Suggestions
+		if err != nil || m["requested"] != tc.requests || m["shown"] != tc.shown || m["elapsed"] != 123*tc.shown || m["chars"] != 4*tc.shown {
+			t.Fatalf("%+v: %v %v", tc, err, m)
 		}
 	}
 }

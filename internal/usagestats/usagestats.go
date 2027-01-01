@@ -1,4 +1,4 @@
-// Package usagestats：AI 使用统计的派生事实库（<应用数据>/ai-usage.db，可随时删除重建）。
+// Package usagestats：AI 使用统计账本（<应用数据>/ai-usage.db，子代理与本地估算用量无法从会话重建）。
 //
 // 写入有两条路径：
 //   - 主路径：前端在流结束（主会话 / 子代理 / 群聊 / 辅助调用）实时上报一条事实：优先用上游真实 usage，
@@ -64,33 +64,40 @@ type Event struct {
 	CacheWriteTokens int64  `json:"cacheWriteTokens"`
 	// ReasoningTokens 存的是「隐藏推理」量：completionTokens 里 provider 报告的推理子集，
 	// 但思考文本可见时已在写入侧清零（其耗时在生成窗口内、不该从速度分子扣）。
-	ReasoningTokens int64 `json:"reasoningTokens"`
-	TurnMs          int64 `json:"turnMs"`  // 单轮耗时（assistant 消息的 turnMs，可为 0）
-	ModelMs         int64 `json:"modelMs"` // 单次模型请求耗时（含首字等待）
-	TtftMs          int64 `json:"ttftMs"`  // 首字延迟（请求发出 → 第一个 token）
-	StatusCode      int   `json:"statusCode"`
+	ReasoningTokens int64  `json:"reasoningTokens"`
+	TurnMs          int64  `json:"turnMs"`  // 单轮耗时（assistant 消息的 turnMs，可为 0）
+	ModelMs         int64  `json:"modelMs"` // 单次模型请求耗时（含首字等待）
+	TtftMs          int64  `json:"ttftMs"`  // 首字延迟（请求发出 → 第一个 token）
+	StatusCode      int    `json:"statusCode"`
+	Transport       string `json:"transport"`       // http / ws-full / ws-delta；空串表示未知
+	ConnectionReuse string `json:"connectionReuse"` // new / reused；空串表示未知
+	SentBytes       int64  `json:"sentBytes"`       // 0 表示未知
 	// UsageEstimated 标记 token 数为流结束时本地估算（上游未回 usage），仅作轻量标记展示，不写回消息 JSONL。
 	UsageEstimated bool `json:"usageEstimated"`
 }
 
 // RecordInput 前端 AIUsageStatsRecord 的上报载荷。
 type RecordInput struct {
-	SuggestionEvent string `json:"suggestionEvent"`
-	SavedChars      int64  `json:"savedChars"`
+	Review          *suggestionReview `json:"review"`
+	SuggestionEvent string            `json:"suggestionEvent"`
+	SavedChars      int64             `json:"savedChars"`
 	Attribution
-	SessionID      string      `json:"sessionId"`
-	MessageID      string      `json:"messageId"`
-	Ts             int64       `json:"ts"`
-	Model          string      `json:"model"`
-	ModelAccount   string      `json:"modelAccount"`
-	AccountID      string      `json:"accountId"`
-	Provider       string      `json:"provider"`
-	TurnMs         int64       `json:"turnMs"`
-	ModelMs        int64       `json:"modelMs"`
-	TtftMs         int64       `json:"ttftMs"`
-	StatusCode     int         `json:"statusCode"`
-	Usage          *UsageField `json:"usage"`
-	UsageEstimated bool        `json:"usageEstimated"`
+	SessionID       string      `json:"sessionId"`
+	MessageID       string      `json:"messageId"`
+	Ts              int64       `json:"ts"`
+	Model           string      `json:"model"`
+	ModelAccount    string      `json:"modelAccount"`
+	AccountID       string      `json:"accountId"`
+	Provider        string      `json:"provider"`
+	TurnMs          int64       `json:"turnMs"`
+	ModelMs         int64       `json:"modelMs"`
+	TtftMs          int64       `json:"ttftMs"`
+	StatusCode      int         `json:"statusCode"`
+	Transport       string      `json:"transport"`
+	ConnectionReuse string      `json:"connectionReuse"`
+	SentBytes       int64       `json:"sentBytes"`
+	Usage           *UsageField `json:"usage"`
+	UsageEstimated  bool        `json:"usageEstimated"`
 }
 
 // UsageField 与前端 assistant.usage 的字段一一对应。
@@ -181,18 +188,19 @@ type DimensionUsage struct {
 // Summary/Heatmap 恒为全历史；DailyModelUsage/Models/Accounts 按 Range 过滤。
 // Error 只由绑定壳在查询失败时填入，引擎自身恒为空。
 type Snapshot struct {
-	Suggestions     map[string]int64 `json:"suggestions,omitempty"`
-	GeneratedAt     int64            `json:"generatedAt"`
-	Range           string           `json:"range"`
-	Summary         Summary          `json:"summary"`
-	Heatmap         Heatmap          `json:"heatmap"`
-	DailyModelUsage []DailyModel     `json:"dailyModelUsage"`
-	HourlyUsage     []HourlyModel    `json:"hourlyUsage"` // 24h 滚动窗口逐小时分模型 token（仅 24h 范围填充）
-	Models          []ModelUsage     `json:"models"`
-	Accounts        []DimensionUsage `json:"accounts"`
-	Purposes        []DimensionUsage `json:"purposes"`  // 按用途（常规对话 / 预测下一句 / 标题 / 分类器 / 压缩）聚合
-	AllModels       []string         `json:"allModels"` // 全历史用过的模型（请求日志筛选下拉用）
-	Error           string           `json:"error,omitempty"`
+	Reviews         []suggestionReview `json:"reviews,omitempty"`
+	Suggestions     map[string]int64   `json:"suggestions,omitempty"`
+	GeneratedAt     int64              `json:"generatedAt"`
+	Range           string             `json:"range"`
+	Summary         Summary            `json:"summary"`
+	Heatmap         Heatmap            `json:"heatmap"`
+	DailyModelUsage []DailyModel       `json:"dailyModelUsage"`
+	HourlyUsage     []HourlyModel      `json:"hourlyUsage"` // 24h 滚动窗口逐小时分模型 token（仅 24h 范围填充）
+	Models          []ModelUsage       `json:"models"`
+	Accounts        []DimensionUsage   `json:"accounts"`
+	Purposes        []DimensionUsage   `json:"purposes"`  // 按用途（常规对话 / 预测下一句 / 标题 / 分类器 / 压缩）聚合
+	AllModels       []string           `json:"allModels"` // 全历史用过的模型（请求日志筛选下拉用）
+	Error           string             `json:"error,omitempty"`
 }
 
 // RequestRow 请求日志的一行（一条 usage 事实的展示字段）。
@@ -211,6 +219,9 @@ type RequestRow struct {
 	ModelMs          int64  `json:"modelMs"`
 	TtftMs           int64  `json:"ttftMs"`
 	StatusCode       int    `json:"statusCode"`
+	Transport        string `json:"transport"`
+	ConnectionReuse  string `json:"connectionReuse"`
+	SentBytes        int64  `json:"sentBytes"`
 	UsageEstimated   bool   `json:"usageEstimated"`
 }
 
@@ -272,6 +283,9 @@ func Record(payloadJSON string) error {
 	var in RecordInput
 	if err := json.Unmarshal([]byte(payloadJSON), &in); err != nil {
 		return fmt.Errorf("载荷不是合法 JSON: %w", err)
+	}
+	if in.SuggestionEvent == "review" || in.SuggestionEvent == "unreview" {
+		return writeSuggestionReview(in)
 	}
 	if in.SuggestionEvent != "" {
 		return recordSuggestion(in)
@@ -384,6 +398,7 @@ func eventFromInput(in RecordInput) (Event, error) {
 		StatusCode:       clampStatusCode(in.StatusCode),
 		UsageEstimated:   in.UsageEstimated,
 	}
+	ev.setTransport(in.Transport, in.ConnectionReuse, in.SentBytes)
 	if ev.TotalTokens <= 0 {
 		ev.TotalTokens = ev.PromptTokens + ev.CompletionTokens
 	}
@@ -396,6 +411,23 @@ func eventFromInput(in RecordInput) (Event, error) {
 		ev.ID = fmt.Sprintf("%s:%d", sessionID, ts)
 	}
 	return ev, nil
+}
+
+// setTransport 让实时上报与两种 JSONL 回填共用白名单；旧消息不从状态码或供应商猜测传输方式。
+func (ev *Event) setTransport(transport, reuse string, sentBytes int64) {
+	switch transport {
+	case "http", "ws-full", "ws-delta":
+		ev.Transport = transport
+	default:
+		ev.Transport = ""
+	}
+	switch reuse {
+	case "new", "reused":
+		ev.ConnectionReuse = reuse
+	default:
+		ev.ConnectionReuse = ""
+	}
+	ev.SentBytes = max(sentBytes, 0)
 }
 
 func clampTokens(v int64) int64 {

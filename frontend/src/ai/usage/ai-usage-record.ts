@@ -6,6 +6,17 @@
 // 失败一律吞掉：用量是旁路统计，任何异常都不能影响流式收尾。
 import {estimateUsageFromPrompt} from '../chat/ai-token-estimate.ts';
 
+// 只认本次请求实际回传的指标。旧消息、停止帧和未知枚举都不能从状态码反推传输方式。
+export function normalizeRequestMetrics(source: Record<string, unknown> | null | undefined) {
+    const {transport, connectionReuse, sentBytes, statusCode} = source ?? {};
+    return {
+        statusCode: Number(statusCode) || 0,
+        transport: transport === 'http' || transport === 'ws-full' || transport === 'ws-delta' ? transport : '',
+        connectionReuse: connectionReuse === 'new' || connectionReuse === 'reused' ? connectionReuse : '',
+        sentBytes: typeof sentBytes === 'number' && Number.isSafeInteger(sentBytes) && sentBytes > 0 ? sentBytes : 0,
+    } as const;
+}
+
 /** 上游返回的 usage 是否含有效 token 量（全 0 块视同未返回）。 */
 export function hasUsageTokens(usage: any): boolean {
     return !!usage && (Number(usage.promptTokens) > 0 || Number(usage.completionTokens) > 0
@@ -45,7 +56,7 @@ export function recordUsageFact(
             turnMs: Number(assistant.turnMs) || 0,
             modelMs: Number(assistant.modelMs) || 0,
             ttftMs: Number(assistant.firstTokenMs) || 0,
-            statusCode: Number(assistant.statusCode) || 0,
+            ...normalizeRequestMetrics(assistant),
             usageEstimated: !real,
             usage: {
                 promptTokens: Number(usage.promptTokens) || 0,

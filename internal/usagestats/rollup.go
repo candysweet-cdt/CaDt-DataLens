@@ -114,13 +114,17 @@ type dailyRollupRow struct {
 // 例外：24h 滚动窗口跨自然日，日汇总表给不出按 ts 过滤的窗口，改从 usage_events 取窗口内的行
 // （走 idx_usage_events_ts）。
 func loadSnapshotDaily(rangeKey string) (Snapshot, error) {
-	now := time.Now()
+	return loadSnapshotDailyAt(rangeKey, time.Now())
+}
+
+func loadSnapshotDailyAt(rangeKey string, now time.Time) (Snapshot, error) {
 	loc := now.Location()
 	nowMs := now.UnixMilli()
 	win := snapshotWindow(rangeKey, now)
 	var rows []dailyRollupRow
 	var windowEvents []Event
 	var suggestions map[string]int64
+	var reviews []suggestionReview
 	var longestTurn int64
 	var totalSessions int
 	var spanRows map[string][2]int64
@@ -206,8 +210,13 @@ func loadSnapshotDaily(rangeKey string) (Snapshot, error) {
 				return err
 			}
 		}
-		// 预测事件只有日粒度（suggestion_daily 没有 ts）：24h 窗口只能按它覆盖到的自然日取（1–2 天，近似）。
-		stats, err := tx.Query("SELECT kind,sum(n),sum(elapsed),sum(chars) FROM suggestion_daily WHERE day_key BETWEEN ? AND ? GROUP BY kind", win.startDay.Format(dayLayout), now.Format(dayLayout))
+		// 旧日汇总无法还原请求小时，滚动窗口只读小时桶，起点与 usage_events 一致。
+		var stats *sql.Rows
+		if win.rolling {
+			stats, err = tx.Query(`SELECT kind,sum(n),sum(elapsed),sum(chars) FROM suggestion_hourly WHERE hour_ms >= ? GROUP BY kind`, win.startMs)
+		} else {
+			stats, err = tx.Query(`SELECT kind,sum(n),sum(elapsed),sum(chars) FROM suggestion_daily WHERE day_key BETWEEN ? AND ? GROUP BY kind`, win.startDay.Format(dayLayout), now.Format(dayLayout))
+		}
 		if err != nil {
 			return err
 		}
@@ -226,6 +235,10 @@ func loadSnapshotDaily(rangeKey string) (Snapshot, error) {
 			suggestions["chars"] += chars
 		}
 		if err := stats.Err(); err != nil {
+			return err
+		}
+		reviews, err = readSuggestionReviews(tx, win, nowMs)
+		if err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -265,5 +278,6 @@ func loadSnapshotDaily(rangeKey string) (Snapshot, error) {
 	// 会话数始终取 SQL 的 COUNT(DISTINCT session_id)（spanRows 为空时 sessionSpan 也是按此口径构建的）。
 	snap.Summary.TotalSessions = totalSessions
 	snap.Suggestions = suggestions
+	snap.Reviews = reviews
 	return snap, nil
 }

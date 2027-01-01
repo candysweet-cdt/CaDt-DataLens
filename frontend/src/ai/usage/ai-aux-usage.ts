@@ -8,7 +8,9 @@
 // 幂等与防重：messageId 用 'aux:' + 请求 id（后端幂等键 = sessionId + ':' + messageId），
 // 且本地在收到终态（ai-done / ai-error）或 stopped 时即摘除登记——重放终态事件不会重复写。
 
-export type AuxCallKind = 'predict' | 'title' | 'classifier' | 'compact' | 'advisor';
+import {normalizeRequestMetrics} from './ai-usage-record.ts';
+
+export type AuxCallKind = 'predict' | 'title' | 'classifier' | 'compact' | 'advisor' | 'dlmap';
 
 type AuxJobMeta = {
     id: string;
@@ -55,7 +57,8 @@ export function clearAuxUsageTracking(): void {
     pending.clear();
 }
 
-function sendAuxUsage(backend: any, job: AuxJobMeta, usage: any, statusCode: any): void {
+function sendAuxUsage(backend: any, job: AuxJobMeta, done: any): void {
+    const usage = done.usage;
     const api = backend && backend.AIUsageStatsRecord;
     if (typeof api !== 'function' || !usage) return;
     const promptTokens = Math.max(0, Number(usage.promptTokens) || 0);
@@ -79,7 +82,7 @@ function sendAuxUsage(backend: any, job: AuxJobMeta, usage: any, statusCode: any
             turnMs: 0,
             modelMs: Math.max(0, now - job.startedAt),
             ttftMs: job.firstTokenAt ? Math.max(0, job.firstTokenAt - job.startedAt) : 0,
-            statusCode: Number(statusCode) || 0,
+            ...normalizeRequestMetrics(done),
             callKind: job.kind,
             usage: {
                 promptTokens,
@@ -125,5 +128,5 @@ export function handleAuxUsageStreamEvent(backend: any, name: string, payload: a
     if (name !== 'ai-done') return;
     pending.delete(id);
     if (payload.finishReason === 'stopped') return;
-    sendAuxUsage(backend, job, payload.usage, payload.statusCode);
+    sendAuxUsage(backend, job, payload);
 }

@@ -134,12 +134,20 @@ func statSessionLog(dir string) (os.FileInfo, bool) {
 	return info, true
 }
 
+// 主会话消息 m 与群聊平铺消息均在 statusCode 同层携带传输指标。
+type logTransport struct {
+	Transport       string `json:"transport"`
+	ConnectionReuse string `json:"connectionReuse"`
+	SentBytes       int64  `json:"sentBytes"`
+}
+
 // logEvent 只声明统计需要的最小字段；正文与工具参数不解析，避免大消息拖慢回填。
 type logEvent struct {
 	V   int    `json:"v"`
 	T   string `json:"t"`
 	Mid string `json:"mid"`
 	M   struct {
+		logTransport
 		Role           string      `json:"role"`
 		Model          string      `json:"model"`
 		ModelAccount   string      `json:"modelAccount"`
@@ -218,6 +226,7 @@ func syncSessionLog(item sessionLog, states map[string]syncState) (int, error) {
 
 // groupLogEvent 群聊共享对话的一行：平铺字段，与主会话的 {t,m} 信封不同。
 type groupLogEvent struct {
+	logTransport
 	Kind           string      `json:"kind"`
 	Gid            string      `json:"gid"`
 	Role           string      `json:"role"`
@@ -290,6 +299,7 @@ func parseGroupLogLine(sessionID string, line []byte) (Event, bool) {
 		ReasoningTokens:  clampTokens(raw.Usage.ReasoningTokens),
 		StatusCode:       clampStatusCode(raw.StatusCode),
 	}
+	ev.setTransport(raw.Transport, raw.ConnectionReuse, raw.SentBytes)
 	if raw.Timing != nil {
 		ev.TurnMs = clampTokens(raw.Timing.TotalMs)
 		ev.ModelMs = clampTokens(raw.Timing.TotalMs)
@@ -351,6 +361,7 @@ func parseSessionLogLine(sessionID string, line []byte) (Event, bool) {
 		TtftMs:           clampTokens(raw.M.FirstTokenMs),
 		StatusCode:       clampStatusCode(raw.M.StatusCode),
 	}
+	ev.setTransport(raw.M.Transport, raw.M.ConnectionReuse, raw.M.SentBytes)
 	if ev.TotalTokens <= 0 {
 		ev.TotalTokens = ev.PromptTokens + ev.CompletionTokens
 	}

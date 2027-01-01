@@ -18,6 +18,7 @@ import {
     formatHitRate,
     formatRequestSpeed,
     formatRequestTime,
+    formatRequestTransport,
     formatSharePercent,
     formatStatusCode,
     formatTokenCount,
@@ -305,6 +306,18 @@ test('请求日志：速度只算输出 ≥100 且窗口 ≥200ms', () => {
     assert.equal(formatRequestSpeed({completionTokens: 1000, reasoningTokens: 800, modelMs: 10000, ttftMs: 8000}), '100 tok/s');
     assert.equal(formatRequestSpeed({completionTokens: 500, reasoningTokens: 450, modelMs: 5000, ttftMs: 1000}), '—');
     assert.equal(formatRequestSpeed({completionTokens: 500, modelMs: 0, ttftMs: 0}), '—');
+});
+
+test('请求日志：实际传输、连接和发送大小各自按实测值显示，不用状态码推断', () => {
+    assert.deepEqual(formatRequestTransport({transport: 'ws-delta', connectionReuse: 'reused', sentBytes: 1536}),
+        {transport: 'WS 增量', connection: '复用', size: '1.5 KB', sizeTip: '1,536 B'});
+    assert.deepEqual(formatRequestTransport({transport: 'ws-full', connectionReuse: 'new', sentBytes: 57}),
+        {transport: 'WS 全量', connection: '新建', size: '57 B', sizeTip: ''});
+    assert.deepEqual(formatRequestTransport({transport: 'http', sentBytes: 0}),
+        {transport: 'HTTP SSE', connection: '—', size: '—', sizeTip: ''});
+    for (const row of [null, {statusCode: 200}, {statusCode: 101, transport: 'WS', connectionReuse: 'unknown', sentBytes: -1}]) {
+        assert.deepEqual(formatRequestTransport(row), {transport: '—', connection: '—', size: '—', sizeTip: ''});
+    }
 });
 
 test('请求日志：首字/时间/状态码格式化', () => {

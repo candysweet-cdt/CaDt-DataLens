@@ -13,7 +13,10 @@ import (
 )
 
 const schemaSQL = `
+CREATE TABLE IF NOT EXISTS suggestion_reviews (request_id TEXT PRIMARY KEY, ts INTEGER NOT NULL, payload TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_suggestion_reviews_ts ON suggestion_reviews(ts);
 CREATE TABLE IF NOT EXISTS suggestion_daily (day_key TEXT, kind TEXT, n INTEGER, elapsed INTEGER, chars INTEGER, PRIMARY KEY(day_key,kind));
+CREATE TABLE IF NOT EXISTS suggestion_hourly (hour_ms INTEGER, kind TEXT, n INTEGER, elapsed INTEGER, chars INTEGER, PRIMARY KEY(hour_ms,kind));
 CREATE TABLE IF NOT EXISTS usage_events (
 	id TEXT PRIMARY KEY,
 	session_id TEXT NOT NULL,
@@ -32,6 +35,9 @@ CREATE TABLE IF NOT EXISTS usage_events (
 	model_ms INTEGER NOT NULL DEFAULT 0,
 	ttft_ms INTEGER NOT NULL DEFAULT 0,
 	status_code INTEGER NOT NULL DEFAULT 0,
+	transport TEXT NOT NULL DEFAULT '',
+	connection_reuse TEXT NOT NULL DEFAULT '',
+	sent_bytes INTEGER NOT NULL DEFAULT 0,
 	owner_kind TEXT NOT NULL DEFAULT '',
 	root_task_id TEXT NOT NULL DEFAULT '',
 	agent_id TEXT NOT NULL DEFAULT '',
@@ -58,8 +64,9 @@ const upsertEventSQL = `
 INSERT INTO usage_events (
 	id, session_id, ts, model, model_account, account_id, provider,
 	prompt_tokens, completion_tokens, total_tokens, cached_tokens, cache_write_tokens, reasoning_tokens,
-	turn_ms, model_ms, ttft_ms, status_code, owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state, usage_estimated
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	turn_ms, model_ms, ttft_ms, status_code, transport, connection_reuse, sent_bytes,
+	owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state, usage_estimated
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	ts = excluded.ts,
 	model = excluded.model,
@@ -76,6 +83,10 @@ ON CONFLICT(id) DO UPDATE SET
 	model_ms = excluded.model_ms,
 	ttft_ms = excluded.ttft_ms,
 	status_code = excluded.status_code,
+	-- 刷新时旧消息可能没有传输指标，未知值不能抹掉已上报的实测值。
+	transport = COALESCE(NULLIF(excluded.transport, ''), usage_events.transport),
+	connection_reuse = COALESCE(NULLIF(excluded.connection_reuse, ''), usage_events.connection_reuse),
+	sent_bytes = COALESCE(NULLIF(excluded.sent_bytes, 0), usage_events.sent_bytes),
 	owner_kind = excluded.owner_kind,
 	root_task_id = excluded.root_task_id,
 	agent_id = excluded.agent_id,
@@ -118,6 +129,26 @@ func ensureDBLocked() error {
 		_ = conn.Close()
 		return err
 	}
+	if err := migrateUsageColumns(conn); err != nil {
+		_ = conn.Close()
+		return err
+	}
+	// 日汇总表 usage_daily 与触发器就位（首次创建在单事务内回填一次）。
+	if err := ensureUsageDailyLocked(conn); err != nil {
+		_ = conn.Close()
+		return err
+	}
+	dbHandle = conn
+	return nil
+}
+
+// 补列与重置扫描游标一同提交；中断后仍能在下次开库重试，绝不清空用量事实。
+func migrateUsageColumns(conn *sql.DB) error {
+	tx, err := conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	// 老库补列（SQLite 没有 ADD COLUMN IF NOT EXISTS）：只忽略 duplicate column，
 	// 其余错误（锁/只读/损坏）必须暴露，否则后续读写会持续失败且只留一条 warning。
 	addedColumn := false
@@ -126,6 +157,9 @@ func ensureDBLocked() error {
 		`ALTER TABLE usage_events ADD COLUMN model_ms INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE usage_events ADD COLUMN ttft_ms INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE usage_events ADD COLUMN status_code INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE usage_events ADD COLUMN transport TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE usage_events ADD COLUMN connection_reuse TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE usage_events ADD COLUMN sent_bytes INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE usage_events ADD COLUMN reasoning_tokens INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE usage_events ADD COLUMN account_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE usage_events ADD COLUMN provider TEXT NOT NULL DEFAULT ''`,
@@ -139,9 +173,8 @@ func ensureDBLocked() error {
 		`ALTER TABLE usage_events ADD COLUMN usage_estimated INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE usage_sync_state ADD COLUMN prefix_hash TEXT NOT NULL DEFAULT ''`,
 	} {
-		if _, err := conn.Exec(stmt); err != nil {
+		if _, err := tx.Exec(stmt); err != nil {
 			if !strings.Contains(err.Error(), "duplicate column") {
-				_ = conn.Close()
 				return err
 			}
 		} else if strings.Contains(stmt, "usage_events") && !strings.Contains(stmt, "usage_estimated") {
@@ -150,18 +183,12 @@ func ensureDBLocked() error {
 		}
 	}
 	if addedColumn {
-		// 新增时序/状态列后，旧游标对应的文件不会因为「没变化」被重读，历史事实就永远
-		// 缺这些字段。清一次游标让下次打开面板全量重读（upsert 幂等，代价只在这一次）。
-		// 清失败不回滚建表：下次打开面板仍会重读（upsert 幂等），只是可能重复解析一遍。
-		_, _ = conn.Exec(`DELETE FROM usage_sync_state`)
+		// 只在新增可回填列时让下次手动刷新重读未变动的 JSONL（按原幂等键更新）。
+		if _, err := tx.Exec(`DELETE FROM usage_sync_state`); err != nil {
+			return err
+		}
 	}
-	// 日汇总表 usage_daily 与触发器就位（首次创建在单事务内回填一次）。
-	if err := ensureUsageDailyLocked(conn); err != nil {
-		_ = conn.Close()
-		return err
-	}
-	dbHandle = conn
-	return nil
+	return tx.Commit()
 }
 
 // db 取当前连接（仅供测试与诊断；业务路径用 withDB，见下）。
@@ -186,12 +213,19 @@ func withDB(fn func(*sql.DB) error) error {
 	return fn(conn)
 }
 
+// eventArgs 与 upsertEventSQL 一一对应，实时单写与扫描批写共用同一列序。
+func eventArgs(ev Event) []any {
+	return []any{
+		ev.ID, ev.SessionID, ev.Ts, ev.Model, ev.ModelAccount, ev.AccountID, ev.Provider,
+		ev.PromptTokens, ev.CompletionTokens, ev.TotalTokens, ev.CachedTokens, ev.CacheWriteTokens, ev.ReasoningTokens,
+		ev.TurnMs, ev.ModelMs, ev.TtftMs, ev.StatusCode, ev.Transport, ev.ConnectionReuse, ev.SentBytes,
+		ev.OwnerKind, ev.RootTaskID, ev.AgentID, ev.ParentAgentID, ev.Depth, ev.CallKind, ev.RequestState, ev.UsageEstimated,
+	}
+}
+
 func upsertEvent(ev Event) error {
 	return withDB(func(conn *sql.DB) error {
-		_, err := conn.Exec(upsertEventSQL,
-			ev.ID, ev.SessionID, ev.Ts, ev.Model, ev.ModelAccount, ev.AccountID, ev.Provider,
-			ev.PromptTokens, ev.CompletionTokens, ev.TotalTokens, ev.CachedTokens, ev.CacheWriteTokens, ev.ReasoningTokens,
-			ev.TurnMs, ev.ModelMs, ev.TtftMs, ev.StatusCode, ev.OwnerKind, ev.RootTaskID, ev.AgentID, ev.ParentAgentID, ev.Depth, ev.CallKind, ev.RequestState, ev.UsageEstimated)
+		_, err := conn.Exec(upsertEventSQL, eventArgs(ev)...)
 		return err
 	})
 }
@@ -202,7 +236,8 @@ func loadEvents() ([]Event, error) {
 	err := withDB(func(conn *sql.DB) error {
 		rows, err := conn.Query(`SELECT id, session_id, ts, model, model_account, account_id, provider,
 			prompt_tokens, completion_tokens, total_tokens, cached_tokens, cache_write_tokens, reasoning_tokens,
-			turn_ms, model_ms, ttft_ms, status_code, owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state, usage_estimated
+			turn_ms, model_ms, ttft_ms, status_code, transport, connection_reuse, sent_bytes,
+			owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state, usage_estimated
 			FROM usage_events`)
 		if err != nil {
 			return err
@@ -212,7 +247,7 @@ func loadEvents() ([]Event, error) {
 			var ev Event
 			if err := rows.Scan(&ev.ID, &ev.SessionID, &ev.Ts, &ev.Model, &ev.ModelAccount, &ev.AccountID, &ev.Provider,
 				&ev.PromptTokens, &ev.CompletionTokens, &ev.TotalTokens, &ev.CachedTokens, &ev.CacheWriteTokens, &ev.ReasoningTokens,
-				&ev.TurnMs, &ev.ModelMs, &ev.TtftMs, &ev.StatusCode,
+				&ev.TurnMs, &ev.ModelMs, &ev.TtftMs, &ev.StatusCode, &ev.Transport, &ev.ConnectionReuse, &ev.SentBytes,
 				&ev.OwnerKind, &ev.RootTaskID, &ev.AgentID, &ev.ParentAgentID, &ev.Depth, &ev.CallKind, &ev.RequestState, &ev.UsageEstimated); err != nil {
 				return err
 			}
@@ -265,7 +300,8 @@ func loadRequestRows(offset, limit int, filter RequestFilter) ([]RequestRow, int
 		queryArgs := append(args, limit, offset)
 		rows, err := conn.Query(`SELECT ts, model, model_account, account_id, provider,
 			prompt_tokens, completion_tokens, cached_tokens, cache_write_tokens, reasoning_tokens,
-			model_ms, ttft_ms, status_code, owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state, usage_estimated
+			model_ms, ttft_ms, status_code, transport, connection_reuse, sent_bytes,
+			owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state, usage_estimated
 			FROM usage_events`+whereSQL+`
 			ORDER BY ts DESC, id DESC
 			LIMIT ? OFFSET ?`, queryArgs...)
@@ -277,7 +313,8 @@ func loadRequestRows(offset, limit int, filter RequestFilter) ([]RequestRow, int
 			var row RequestRow
 			if err := rows.Scan(&row.Ts, &row.Model, &row.ModelAccount, &row.AccountID, &row.Provider,
 				&row.PromptTokens, &row.CompletionTokens, &row.CachedTokens, &row.CacheWriteTokens, &row.ReasoningTokens,
-				&row.ModelMs, &row.TtftMs, &row.StatusCode, &row.OwnerKind, &row.RootTaskID, &row.AgentID, &row.ParentAgentID, &row.Depth, &row.CallKind, &row.RequestState, &row.UsageEstimated); err != nil {
+				&row.ModelMs, &row.TtftMs, &row.StatusCode, &row.Transport, &row.ConnectionReuse, &row.SentBytes,
+				&row.OwnerKind, &row.RootTaskID, &row.AgentID, &row.ParentAgentID, &row.Depth, &row.CallKind, &row.RequestState, &row.UsageEstimated); err != nil {
 				return err
 			}
 			items = append(items, row)
@@ -342,9 +379,7 @@ func saveScanResultTx(conn *sql.DB, sessionID string, events []Event, offset, si
 	}
 	defer stmt.Close()
 	for _, ev := range events {
-		if _, err := stmt.Exec(ev.ID, ev.SessionID, ev.Ts, ev.Model, ev.ModelAccount, ev.AccountID, ev.Provider,
-			ev.PromptTokens, ev.CompletionTokens, ev.TotalTokens, ev.CachedTokens, ev.CacheWriteTokens, ev.ReasoningTokens,
-			ev.TurnMs, ev.ModelMs, ev.TtftMs, ev.StatusCode, ev.OwnerKind, ev.RootTaskID, ev.AgentID, ev.ParentAgentID, ev.Depth, ev.CallKind, ev.RequestState, ev.UsageEstimated); err != nil {
+		if _, err := stmt.Exec(eventArgs(ev)...); err != nil {
 			return err
 		}
 	}
@@ -389,7 +424,7 @@ func pruneSyncStates(found map[string]bool) {
 	})
 }
 
-// 预测效果独立于模型用量，按请求发起日归集。
+// 预测效果按请求发起时间归集，小时桶与自然日桶在同一事务中更新。
 func recordSuggestion(in RecordInput) error {
 	switch in.SuggestionEvent {
 	case "requested", "shown", "adopted", "dismissed", "direct", "edited", "failed", "filtered", "cancelled", "hidden", "abandoned":
@@ -407,7 +442,20 @@ func recordSuggestion(in RecordInput) error {
 		chars = min(max(in.SavedChars, 0), 80)
 	}
 	return withDB(func(conn *sql.DB) error {
-		_, err := conn.Exec("INSERT INTO suggestion_daily VALUES(?,?,1,?,?) ON CONFLICT(day_key,kind) DO UPDATE SET n=n+1,elapsed=elapsed+excluded.elapsed,chars=chars+excluded.chars", time.UnixMilli(in.Ts).Format(dayLayout), in.SuggestionEvent, elapsed, chars)
-		return err
+		at := time.UnixMilli(in.Ts)
+		hour := time.Date(at.Year(), at.Month(), at.Day(), at.Hour(), 0, 0, 0, at.Location()).UnixMilli()
+		tx, err := conn.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		const increment = ` ON CONFLICT DO UPDATE SET n=n+1,elapsed=elapsed+excluded.elapsed,chars=chars+excluded.chars`
+		if _, err := tx.Exec(`INSERT INTO suggestion_daily VALUES(?,?,1,?,?)`+increment, at.Format(dayLayout), in.SuggestionEvent, elapsed, chars); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO suggestion_hourly VALUES(?,?,1,?,?)`+increment, hour, in.SuggestionEvent, elapsed, chars); err != nil {
+			return err
+		}
+		return tx.Commit()
 	})
 }

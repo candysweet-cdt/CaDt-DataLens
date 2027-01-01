@@ -1093,6 +1093,44 @@
 .us-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .us-card-title { font-size: var(--fs-13); font-weight: 600; color: var(--text); }
 .us-card-sub { font-size: var(--fs-11); color: var(--muted); font-variant-numeric: tabular-nums; }
+/* 预测效果按卡片实际可用宽度布局，不受 AI 侧栏与分栏占宽影响。 */
+#us-predict { container: predictions / inline-size; font-variant-numeric: tabular-nums; }
+#us-predict .us-card-head, .pred-review-head, .pred-actions, .pred-pager, .pred-outcomes { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.pred-performance { display:grid; grid-template-columns: 1.1fr 1fr; align-items:center; gap:24px; }
+.pred-bars { display:grid; grid-template-columns:max-content minmax(40px,1fr) max-content max-content; align-items:center; gap:10px 12px; font-size:var(--fs-12); text-align:right; }
+.pred-bars .app-progress { height:6px; background:color-mix(in srgb,var(--muted) 14%,transparent); }
+.pred-bars .app-progress-fill { background:var(--accent); }
+.pred-bars .app-progress:nth-child(6) .app-progress-fill { background:#8181db; }
+.pred-bars .app-progress:nth-child(10) .app-progress-fill { background:#269d80; }
+.pred-totals { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding:15px 4px; border-radius:var(--r-md); background:color-mix(in srgb,var(--accent) 5%,var(--panel)); text-align:center; }
+.pred-totals > div + div { border-left:1px solid var(--border); }
+.pred-totals .us-metric-label { justify-content:center; }
+.pred-totals strong { display:block; margin-top:5px; font-size:var(--fs-16); overflow-wrap:anywhere; }
+.pred-outcomes { margin:14px 0; gap:6px 16px; }
+.pred-outcomes b { color:var(--text); font-weight:500; }
+.pred-review-head { border-top:1px solid var(--border); padding-top:12px; }
+.pred-actions { margin-left:auto; font-size:var(--fs-11); }
+.pred-actions .set-check { color:var(--muted); }
+.pred-actions .dlg-btn { display:inline-flex; align-items:center; gap:5px; }
+.pred-reviews { margin-top:8px; }
+.pred-review { border-top:1px solid var(--border); font-size:var(--fs-12); }
+.pred-review summary { position:relative; display:grid; grid-template-columns:9em minmax(0,1fr) auto auto; align-items:center; justify-items:start; gap:6px 14px; padding:9px 4px 9px 22px; list-style:none; cursor:pointer; }
+.pred-expand { display:flex; position:absolute; left:2px; color:var(--muted); }
+.pred-review[open] .pred-expand { transform:rotate(90deg); }
+.pred-review summary:hover, .pred-review[open] { background:var(--panel2); }
+.pred-sentence { overflow-wrap:anywhere; }
+.pred-meta { padding:2px 8px 10px; line-height:1.8; overflow-wrap:anywhere; }
+.pred-pager { justify-content:flex-end; margin-top:8px; }
+@container predictions (max-width:740px) {
+    .pred-performance { grid-template-columns:1fr; gap:14px; }
+    .pred-review summary { grid-template-columns:auto 1fr; }
+    .pred-actions { margin-left:0; width:100%; }
+}
+@container predictions (max-width:380px) {
+    .pred-bars { column-gap:5px; }
+    .pred-totals strong { font-size:var(--fs-12); }
+    .pred-review summary { grid-template-columns:1fr; }
+}
 .us-chips { display: inline-flex; gap: 2px; padding: 2px; background: var(--panel2); border-radius: var(--r-sm); flex: none; }
 .us-chip { border: 0; background: transparent; color: var(--muted); font-size: var(--fs-11); padding: 3px 9px; border-radius: var(--r-xs); cursor: pointer; font-family: inherit; }
 .us-chip:hover { color: var(--text); }
@@ -1147,14 +1185,15 @@
 .us-mtotal-sub { font-size: var(--fs-11); color: var(--muted); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .us-model-trend { height: 220px; min-width: 0; }
 
-/* 请求日志：13 列在设置内容区放不下，横向滚动只发生在表格容器内 */
+/* 请求日志：窄窗内只滚动表格，筛选与分页留在可见范围。 */
 .us-log-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .us-log-filter-select { min-width: 108px; font-size: var(--fs-12); }
-.us-log-model-select { min-width: 200px; max-width: 300px; font-size: var(--fs-12); }
-.us-log-query-input { width: 220px; height: var(--ctl-h-sm); min-height: var(--ctl-h-sm); font-size: var(--fs-12); }
+.us-log-filters > span { min-width: 0; max-width: 100%; }
+.us-log-model-select { min-width: min(200px, 100%); max-width: min(300px, 100%); font-size: var(--fs-12); }
+.us-log-query-input { width: min(220px, 100%); height: var(--ctl-h-sm); min-height: var(--ctl-h-sm); font-size: var(--fs-12); }
 .us-log-reset { height: var(--ctl-h-sm); padding: 0 10px; font-size: var(--fs-11); }
 .us-log-scroll { overflow-x: auto; margin: 0 -4px; }
-.us-log-table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: var(--fs-11); }
+.us-log-table { width: 100%; min-width: 920px; border-collapse: collapse; font-size: var(--fs-11); }
 .us-log-table th {
     padding: 0 4px 7px; text-align: left; font-weight: 500; color: var(--muted);
     white-space: nowrap; border-bottom: 1px solid var(--border);
@@ -1165,14 +1204,14 @@
     font-variant-numeric: tabular-nums;
 }
 .us-log-table tbody tr:hover { background: var(--panel2); }
-.us-log-num { text-align: right; }
+.us-log-table .us-log-num { text-align: right; }
 .us-log-th { display: inline-flex; align-items: center; gap: 4px; }
 .us-log-col-time { width: 86px; color: var(--muted); }
 .us-log-ellipsis { max-width: 112px; overflow: hidden; text-overflow: ellipsis; }
 .us-log-status-ok { color: var(--green); }
 .us-log-status-error { color: var(--red); }
 .us-log-empty { text-align: center; color: var(--muted); padding: 22px 0; white-space: normal; }
-.us-log-foot { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: var(--fs-11); color: var(--muted); }
+.us-log-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; font-size: var(--fs-11); color: var(--muted); }
 .us-log-pagesize { display: inline-flex; align-items: center; gap: 4px; }
 .us-log-size-select { width: 68px; height: 24px; padding: 0 4px; font-size: var(--fs-11); }
 /* 请求日志「每页条数」下拉：原生 select 隐藏，.set-select wrap 继承

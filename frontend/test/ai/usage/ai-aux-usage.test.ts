@@ -37,7 +37,8 @@ test('五类辅助请求：拿到真实 usage 后按各自 callKind 上报一次
             modelAccount: '辅助账号', accountId: 'acc-1', provider: 'openai',
         });
         handleAuxUsageStreamEvent(backend, 'ai-chunk', {id: 'req-' + kind, delta: 'x'});
-        handleAuxUsageStreamEvent(backend, 'ai-done', {id: 'req-' + kind, finishReason: 'stop', statusCode: 200, usage: realUsage});
+        handleAuxUsageStreamEvent(backend, 'ai-done', {id: 'req-' + kind, finishReason: 'stop', statusCode: 200,
+            transport: 'http', connectionReuse: 'new', sentBytes: 1199, usage: realUsage});
         // 终态重放不应重复上报
         handleAuxUsageStreamEvent(backend, 'ai-done', {id: 'req-' + kind, finishReason: 'stop', statusCode: 200, usage: realUsage});
     }
@@ -58,6 +59,9 @@ test('五类辅助请求：拿到真实 usage 后按各自 callKind 上报一次
         assert.equal(p.turnMs, 0, '辅助请求不抬高最长聊天时长');
         assert.ok(p.modelMs >= 0);
         assert.equal(p.statusCode, 200);
+        assert.equal(p.transport, 'http');
+        assert.equal(p.connectionReuse, 'new');
+        assert.equal(p.sentBytes, 1199);
         assert.equal(p.usage.totalTokens, 840);
         assert.equal('usageEstimated' in p, false);
     }

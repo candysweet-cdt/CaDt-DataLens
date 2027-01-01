@@ -23,6 +23,21 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readAllStyles} from '../_helpers/css.ts';
+import {predictionReviewExport} from '../../src/settings/panes/prediction-stats.ts';
+
+test('预测评价导出覆盖所有匹配页，默认不含原句，额外字段不透传',()=>{
+    const reviews=Array.from({length:9},(_,i)=>({id:'private-id',reason:i<6?'exact':'intent',text:'示例原句',sessionId:'private-session',model:'demo',outcome:'direct'}));
+    const snap:any={range:'7d',generatedAt:123,reviews};
+    const data=predictionReviewExport(snap);
+    assert.equal(data.count,9);
+    assert.equal(data.items[0].predictionChars,4);
+    assert.doesNotMatch(JSON.stringify(data),/示例原句|private-/);
+    const selected=predictionReviewExport(snap,'exact',true);
+    assert.equal(selected.count,6);
+    assert.equal(selected.items[0].text,'示例原句');
+    assert.doesNotMatch(JSON.stringify(selected),/private-|intent/);
+    assert.equal(predictionReviewExport(snap,'close').count,0);
+});
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
 const paneSrc = readFileSync(join(srcRoot, 'settings/panes/settings-pane-usage-stats.ts'), 'utf8');
@@ -181,6 +196,17 @@ test('用量分布支持点击图例条目开关扇区绘制（含圆环点击�
         '扇区颜色须按固定 colorIndex 绑定，避免隐藏大项后其余扇区变色');
     assert.ok(/bindDonutClick\(\)/.test(sliceFunction(paneSrc, 'function renderCharts(snap?: any)')),
         '圆环本身点击扇区也可关闭该切片');
+});
+
+test('请求日志：传输指标与首字相邻、空行跨全表且窄窗只横滚表格', () => {
+    const head = paneSrc.match(/<table class="us-log-table">[\s\S]*?<\/thead>/)?.[0] ?? '';
+    assert.match(head, /实际传输[\s\S]+连接[\s\S]+发送大小[\s\S]+首字/);
+    assert.equal((head.match(/<th\b/g) || []).length, 16);
+    const row = sliceFunction(paneSrc, 'function buildLogRow(item?: any)');
+    assert.match(row, /formatRequestTransport\(item\)/);
+    assert.match(row, /row\.append\([\s\S]+transfer\.transport[\s\S]+transfer\.connection[\s\S]+sizeCell[\s\S]+formatTtft/);
+    assert.match(paneSrc, /cell\.colSpan = .*\.cells\.length/);
+    assert.match(cssSrc, /\.us-log-scroll\s*\{[^}]*overflow-x:\s*auto/);
 });
 
 test('请求日志带模型/关键字/时间范围筛选且传后端', () => {
