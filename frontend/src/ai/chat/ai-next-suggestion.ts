@@ -12,16 +12,18 @@
 //  ③ 建议按会话常驻：生成后存进本会话的槽位，**保留到该会话开新一轮**（或设置关闭）。
 //     切模型 / 换账号 / 换端点都**不作废**已有建议——它只是一句用户会说的话，与模型无关
 //     （实测切换模型后建议消失是 bug）。Tab 采纳只是把文字写进输入框，记录仍在——用户删掉
-//     那段文字建议会再出现。它只是覆盖层文本，不写草稿、不落盘。
+//     那段文字建议会再出现。它不写草稿，只有主动评价才会将建议原句保存到本地统计库。
 //  ④ 显示是纯函数：当前会话有建议 + 面板打开 + 输入框空（无附件、未组字）就显示，
 //     否则隐藏但**不丢**——打字时藏起来，清空输入区又回来；切到别的会话看到的是它自己的，
 //     切回来还是原来那条。后台会话也照常发请求：切过去就有，不必「正看着」才预测。
+import {createPredictionReview} from './ai-prediction-review.ts';
 import {captureSuggestionTurns, buildSuggestionContext} from './ai-suggestion-context.ts';
 import {learnSuggestionBehavior, suggestionBehaviorHint} from '../../core/ai-settings/suggestion-behavior.ts';
 import {learnSuggestionStyle, suggestionStyleHint} from '../../core/ai-settings/suggestion-style.ts';
 import type {AIAppConfig} from '../core/ai-contract-types.ts';
 import {catalogProjectionConsistentWithConfig, catalogProtocolOfProvider} from '../core/ai-config-model.ts';
 import {trackAuxRequest} from '../usage/ai-aux-usage.ts';
+import {helperErrorReporter, type HelperErrorNotify} from '../notify/ai-helper-error.ts';
 import {applyOutboundPrivacy} from '../security/ai-privacy-gateway.ts';
 import {readPrivacyOwner} from '../../core/ai-settings/privacy-policy.ts';
 
@@ -156,7 +158,8 @@ export type AINextSuggestionDeps = {
     estimateTokens: (messages: any[], tools: any[]) => number;
     /** 覆盖层显示 / 清除（宿主负责 placeholder 与 DOM）。 */
     ui: {show: (text: string) => void; clear: () => void};
-    /** 诊断日志（失败留痕；预测失败不打扰用户）。 */
+    /** 跳过与过滤仅留诊断；独立辅助模型请求报错另走通知。 */
+    notifyFailure?: HelperErrorNotify;
     warn?: (text: string) => void;
     now?: () => number;
     timer?: {schedule: (fn: () => void, ms: number) => any; cancel: (id: any) => void};
@@ -179,7 +182,9 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         at: number;
         buffer: string;
         assistantText: string;
+        sample: Omit<Parameters<typeof createPredictionReview>[0], 'ts'|'text'|'modelMs'|'truncated'>;
         cancelRequested: boolean;
+        reportError?: (message: string) => void;
         timer: ReturnType<typeof setTimeout> | number;
     };
     const jobs = new Map<string, PredictionJob>();
@@ -187,7 +192,8 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
      * 已生成的建议：key 是会话 id。**常驻**——不清 TTL，只由该会话开新一轮 / 设置关闭 /
      * 会话消失来作废（切模型 / 换账号 / 换端点不作废）。显示与否看 sync() 的那几条（面板、输入区）。
      */
-    const records = new Map<string, {text: string; roundId: string; at: number; shown: boolean; adopted: boolean; active: boolean; elapsed: number}>();
+    const records = new Map<string, {text: string; roundId: string; at: number; shown: boolean; adopted: boolean;
+        active: boolean; elapsed: number; review: ReturnType<typeof createPredictionReview>}>();
 
     // 只传数值与事件名。异步写库失败不干扰建议和发送。
     function effect(at: number, suggestionEvent: string, modelMs = 0, savedChars = 0) {
@@ -331,8 +337,14 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         }
     }
 
+    function predictionFailed(job: PredictionJob, message: string, cancel = false) {
+        if (jobs.get(job.sessionId) !== job) return;
+        endJob(job, cancel, 'failed');
+        job.reportError?.(message);
+    }
+
     type Projection = Pick<AINextSuggestionDeps,'currentSession'|'inputState'|'isOpen'|'ui'>;
-    function createProjection(view:Projection) {
+    function createProjection(view:Projection, surface:'panel'|'side'='panel') {
         /** 当前已经渲染到覆盖层上的那条（只是视图态，与 records 分开）。 */
         let shown: {sessionId: string; text: string} | null = null;
         /** 清覆盖层。reason 只进诊断日志：建议「闪一下就没了」必须能查出是谁清的。 */
@@ -378,6 +390,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
                 view.ui.show(record.text);
                 if (!record.shown) {
                     record.shown = true;
+                    record.review.observe('shown');
                     effect(record.at, 'shown', record.elapsed);
                 }
             } catch (e) { /* 忽略原因：覆盖层写入失败不影响建议生命周期。 */ }
@@ -401,6 +414,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             if (enabled() && deps.getConfig()?.suggestStyle === true) {
                 learnSuggestionStyle(id, '', '', {suggestion: record.text, points: -2});
             }
+            record.review.observe(record.adopted ? 'abandoned' : 'dismissed');
             effect(record.at, 'dismissed');
             if (record.adopted) effect(record.at, 'abandoned');
             sync();
@@ -416,7 +430,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             const behaviorLearning = () => enabled() && deps.getConfig()?.suggestBehavior === true;
             const behavior = id && behaviorLearning();
             const track = id && learning();
-            if (!track && !behavior && !record?.adopted) return;
+            if (!track && !behavior && !record?.adopted && !record?.review.tracking) return;
             const history = (track || behavior) ? view.currentSession()?.messages : null;
             const last = Array.isArray(history) ? history.at(-1) : null;
             const reply = last?.role === 'assistant' && typeof last.content === 'string' ? last.content.slice(-500) : '';
@@ -435,6 +449,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
                     const feedback = record && points ? {suggestion: record.text, points} : undefined;
                     learnSuggestionStyle(id, direct && record?.adopted ? '' : sent, reply, feedback);
                 }
+                if (record?.shown) record.review.observe(!record.adopted ? 'other' : !matches ? 'abandoned' : direct ? 'direct' : 'edited', sent.length, overlap);
                 if (!record?.adopted) return;
                 if (!matches) effect(record.at, 'abandoned');
                 else effect(record.at, direct ? 'direct' : 'edited', 0, shared);
@@ -454,7 +469,10 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             // 文字时 sync() 会把这条建议重新显示出来；只有本会话真的发出下一条消息（new-round /
             // send）才作废。这正是「建议常驻到开新轮」的口径。
             frequency.delete(id);
-            if (!record.adopted) effect(record.at, 'adopted');
+            if (!record.adopted) {
+                record.review.observe('adopted');
+                effect(record.at, 'adopted');
+            }
             record.adopted = record.active = true;
             clearShown('adopted');
             return record.text;
@@ -463,7 +481,16 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         function emptyFor(id: string) {
             return view.currentSession()?.id === id && view.isOpen() && view.inputState().empty;
         }
-        return {sync,adopt,dismiss,prepareSend,emptyFor,clearShown,get shown(){return shown;}};
+        function review() {
+            const id = shown?.sessionId;
+            if (!id) return;
+            const record = records.get(id);
+            if (!record?.shown) return;
+            const current = () => shown?.sessionId === id && records.get(id) === record && view.isOpen()
+                && view.currentSession()?.id === id && enabled() && !planModeBlocked(view.currentSession());
+            return current() ? record.review.edit(surface,current) : undefined;
+        }
+        return {sync,adopt,dismiss,review,prepareSend,emptyFor,clearShown,get shown(){return shown;}};
     }
     const main = createProjection(deps);
     const views = new Set([main]);
@@ -471,11 +498,11 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         for (const view of views) view.sync();
     }
     function mountView(id:string,ports:Projection) {
-        const view=createProjection(ports);
+        const view=createProjection(ports,'side');
         views.add(view);
         view.sync();
         return {
-            adopt:view.adopt, dismiss:view.dismiss, prepareSend:view.prepareSend,
+            adopt:view.adopt, dismiss:view.dismiss, review:view.review, prepareSend:view.prepareSend,
             invalidate:(reason?:string)=>{ if (views.has(view)) invalidate(reason,id); },
             dispose:()=>{views.delete(view);view.clearShown();},
         };
@@ -645,20 +672,26 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             skip('自适应预测暂停');
             return;
         }
+        const options = deps.getConfig();
         const job: PredictionJob = {
             id,
+            sample: {id, model:String(cfg.model), sourceModel:snapshot.source.entryModel, target:target.kind,
+                protocol:catalogProtocolOfProvider(cfg.provider), policy:policy.policy,
+                adaptive:options?.suggestAdaptive === true, style:options?.suggestStyle === true,
+                behavior:options?.suggestBehavior === true && options.suggestBehaviorUse === true},
             sessionId: String(snapshot.sessionId),
             roundId: snapshot.roundId,
             at: now(), buffer: '',
             // 来源回复正文：清洗时用来判「抄了回复最后一句」这种复述。
             assistantText: String(assistant.content || ''),
             cancelRequested: false,
+            reportError: helperErrorReporter(deps.notifyFailure, 'suggest', snapshot.sessionId, target.kind === 'helper' ? target : null),
             timer: 0,
         };
         job.timer = schedule(() => {
             if (jobs.get(job.sessionId) !== job) return;
             warn('[AI 预测] 超时（' + (AI_SUGGEST_TIMEOUT_MS / 1000) + 's），已取消');
-            endJob(job, true, 'failed');
+            predictionFailed(job, '预测请求超时', true);
         }, AI_SUGGEST_TIMEOUT_MS);
         jobs.set(job.sessionId, job);
         effect(job.at, 'requested');
@@ -684,11 +717,11 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
                     // 绑定层拒绝（配置 / 消息 / 工具定义校验失败）或请求异常：清掉在途状态。
                     // Go 侧已按跳过原因留了日志，这里补一条前端侧记录。
                     warn('[AI 预测] 请求被拒绝：' + ((e && e.message) || String(e)));
-                    endJob(job, false);
+                    predictionFailed(job, String(e?.message || e));
                 });
             }
         } catch (e: any) {
-            endJob(job, false);
+            predictionFailed(job, String(e?.message || e));
             warn('[AI 预测] 请求异常：' + ((e && e.message) || e));
         }
     }
@@ -851,8 +884,11 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             return false;
         }
         // 在途期间切模型 / 换账号不丢弃：请求已经发出，结果只是一句与模型无关的用户口吻建议。
+        const elapsed = Math.max(0, now() - job.at);
+        const review = createPredictionReview({...job.sample, ts:job.at, text, modelMs:elapsed, truncated:!!opts?.truncated},
+            deps.recordEffect, now, warn);
         records.set(job.sessionId, {text, roundId: job.roundId, at: job.at, shown: false, adopted: false,
-            active: false, elapsed: Math.max(0, now() - job.at)});
+            active: false, elapsed, review});
         sync();
         if (!records.get(job.sessionId)?.shown) effect(job.at, 'hidden');
         return true;
@@ -902,7 +938,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
                 return true;
             case 'ai-error':
                 warn('[AI 预测] 失败：' + String((payload && payload.message) || '未知错误'));
-                endJob(job, false);
+                predictionFailed(job, String(payload.message || '未知错误'));
                 return true;
             default:
                 return true;
@@ -965,5 +1001,5 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         };
     }
 
-    return {remember, complete, invalidate, sync, handleStreamEvent, adopt:main.adopt, dismiss:main.dismiss, prepareSend:main.prepareSend, mountView, snapshot};
+    return {remember, complete, invalidate, sync, handleStreamEvent, adopt:main.adopt, dismiss:main.dismiss, review:main.review, prepareSend:main.prepareSend, mountView, snapshot};
 }

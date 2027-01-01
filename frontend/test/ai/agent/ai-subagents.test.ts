@@ -2,6 +2,7 @@
 // 闭包内的运行时（runSubRound、事件状态机）依赖 DOM 与网络，端到端行为靠手工回归清单；
 // 这里锁住「改一处就会悄悄变味」的三条判定。
 import test from 'node:test';
+import {permitsDelegation} from '../../../src/core/conversation-policy.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -527,6 +528,17 @@ test('commandAuditSummary：只记命令族与 cwd，不记正文/参数', () =>
 
 // 磁盘转录的格式契约（写盘在 finalizeSubAgent，读回在 loadAgentTranscriptFromDisk）：
 // 坏行跳过、空行忽略、缺字段归一成空串，绝不因为一行坏了整段记录消失。
+test('精简转录保留定位字段且不复制工具正文和命令',()=>{
+    const rows=['read_file','search_text','run_command'].map(name=>JSON.stringify({
+        role:'tool',name,status:'error',arguments:JSON.stringify({path:'src/a.ts',startLine:3,endLine:8,query:'find',command:'private',content:'private'}),
+    }));
+    const [read,search,command]=parseTranscriptLines(rows.join('\n'));
+    assert.deepEqual(JSON.parse(read.arguments),{path:'src/a.ts',startLine:3,endLine:8});
+    assert.equal(read.status,'error');
+    assert.deepEqual(JSON.parse(search.arguments),{path:'src/a.ts',query:'find'});
+    assert.equal(command.arguments,undefined);
+});
+
 test('parseTranscriptLines：JSONL 解析，坏行跳过', () => {
     const text = [
         JSON.stringify({role: 'assistant', name: '', text: '开始'}),
@@ -635,15 +647,172 @@ test('子代理工具续轮：进入工具执行前将本轮思考签名写入�
 });
 
 
+import {configForModel, withOpencodeSessionHeader} from '../../../src/ai/core/ai-config-model.ts';
+import {encodeAgentRun} from '../../../src/ai/agent/ai-agent-resume.ts';
+
+function subCompactFixture() {
+    const noop=()=>undefined;
+    const sent:any[]=[];
+    const deps:any={
+        panel:{addEventListener:noop,querySelector:()=>null},ui:{refreshToolWrap:noop,renderSessionList:noop},
+        getConfig:()=>({autoCompact:true}),getSessions:()=>[],agentViews:[],contextWindowOf:()=>32000,
+        buildApiMessages:s=>s.messages,subAgentConfigFor:()=>({maxTokens:4096}),
+        backend:{AISendChat:(id,cfg,messages)=>sent.push({id,cfg,messages})},
+    };
+    const api=createAISubagents(new Proxy(deps,{get:(obj,key)=>obj[key]??noop}));
+    const group=(id:string,n:number)=>[{role:'assistant',toolCalls:[{id,name:'read_file',arguments:'{}'}]},
+        {role:'tool',name:'read_file',status:'done',toolCallId:id,content:'a'.repeat(n*4)}];
+    const messages:any[]=[{role:'user',content:'任务',from:'agent'},...group('old',18000),...group('new',9000)];
+    const sub:any={id:'sub',key:'k',rootSessionId:'p',profile:{id:'local'},entry:{outputWindow:4096},name:'测试',
+        session:{id:'sub',parentSessionId:'p',messages},flow:{profileCfg:{},systemPrompt:''}};
+    return {sub,messages,api,sent};
+}
+
+test('六条消息的子代理可按 token 自动压缩，轮边界手动请求也会执行',()=>{
+    for(const manual of [false,true]){
+        const {sub,api,messages,sent}=subCompactFixture();
+        sub.state='running';
+        sub.flow.assistant={role:'assistant',status:'streaming',content:''};
+        messages.push(sub.flow.assistant);
+        api.subAgents.set(sub.id,sub);
+        if(manual) assert.match(api.compactSubAgentByInput({agentId:sub.id},()=>true),/已请求/);
+        assert.equal(api.maybeStartSubCompact(sub),true);
+        assert.equal(sent.length,1);
+        const job=api.subCompacts.get(sent[0].id);
+        assert.equal(job.auto,!manual);
+        assert.equal(job.planned.plan.cutoff,3);
+        assert.equal(api.maybeStartSubCompact(sub),false);
+    }
+});
+
+test('已完成的子代理可滚动压缩，保留旧摘要和最新工具组，重复请求只发一次',()=>{
+    const {api,sub,messages,sent}=subCompactFixture();
+    sub.state='done';
+    sub.continuable=true;
+    sub.session.summary={text:'上一次归档的必要约束'};
+    api.subAgentRecords.set(sub.id,sub);
+    const compact=()=>api.compactSubAgentByInput({agentId:sub.id},()=>true);
+    assert.match(compact(),/已发起压缩/);
+    assert.match(compact(),/合并/);
+    assert.equal(sent.length,1);
+    assert.match(sent[0].messages[1].content,/上一次归档的必要约束/);
+    const job=api.subCompacts.get(sent[0].id);
+    job.buffer='目标与硬约束\n确认前不执行\n已决与否决\n无\n已完成事实与证据\n已读\n未完成与下一步\n核实\n工作流状态\n待办';
+    api.handleSubCompactEvent('ai-done',{id:job.id,naturalEnd:true,finishReason:'stop'},job);
+    assert.deepEqual(sub.session.messages,messages.slice(3));
+    assert.equal(sub.session.summary.prev.text,'上一次归档的必要约束');
+    assert.match(compact(),/未发起/);
+    assert.equal(sent.length,1);
+});
+
+test('子代理只有一个完整工具组、工具未配对或历史过小时不调用摘要模型',()=>{
+    for(const kind of ['one','pending','small']){
+        const {api,sub,messages,sent}=subCompactFixture();
+        if(kind==='one') messages.splice(1,2);
+        if(kind==='pending') messages.pop();
+        if(kind==='small') messages.forEach(m=>{m.content='x';});
+        assert.equal(api.startSubCompact(sub,{auto:false}),false,kind);
+        assert.equal(sent.length,0);
+    }
+});
+
+test('派单思考强度：同账号同条目继承独立快照，显式优先，切账号或模型回到默认', async () => {
+    const noop = () => undefined;
+    const profile = {id: 'a', provider: 'anthropic'};
+    const entry = {id: 'm', model: 'claude'};
+    for (const [accountId, modelId, reasoning, expected] of [
+        ['a', 'm', undefined, 'high'],
+        ['a', 'm', 'none', 'none'],
+        ['b', 'm', undefined, undefined],
+        ['a', 'other', undefined, undefined],
+        ['b', 'other', 'low', 'low'],
+    ] as const) {
+        const parent = {id: 'parent', scope: 'read', workspace: 'D:/book', messages: [],
+            reasoningOverride: {profileId: 'a', modelId: 'm', level: 'high'}};
+        const deps: any = {
+            panel: {addEventListener: noop, querySelector: () => null}, ui: {refreshToolWrap: noop, renderSessionList: noop},
+            getConfig: () => ({}), getSessions: () => [], agentViews: [],
+            profileOf: () => profile, entryOf: () => entry,
+            subAgentModelTarget: () => accountId === 'a' && modelId === 'm' ? null
+                : {account: {...profile, id: accountId}, entry: {...entry, id: modelId}},
+            subAgentConfigFor: () => ({}), backend: {AISendChat: noop},
+            newAssistantMessage: () => ({role: 'assistant', status: 'streaming', content: ''}),
+            buildApiMessages: () => [{role: 'user', content: '验证'}],
+        };
+        const api = createAISubagents(new Proxy(deps, {get: (obj, key) => obj[key] ?? noop}));
+        const {sub} = await api.startSubAgent({session: parent, toolMessage: {}, stream: {}}, {task: '验证', reasoning});
+        assert.deepEqual(sub.session.reasoningOverride, expected ? {profileId: accountId, modelId, level: expected} : undefined);
+        assert.notEqual(sub.session.reasoningOverride, parent.reasoningOverride);
+        assert.equal(parent.reasoningOverride.level, 'high');
+    }
+});
+
+test('普通子代理与冷恢复：固定模型与子会话头，逐次读取实际账号 WS 开关，禁止重放终帧', async () => {
+    const noop = () => undefined;
+    const entry = {id: 'picked', model: 'm'};
+    const profile = {id: 'worker', provider: 'openai', baseURL: 'https://opencode.ai/zen/go/v1',
+        preferWebSocket: true, models: [entry], privacy: {enabled: true, level: 'l2' as const}};
+    const parent = {id: 'parent', scope: 'read', workspace: 'D:/book', messages: [], opencodeSessionId: 'parent-header'};
+    const other = {...profile, id: 'other', preferWebSocket: false};
+    const config = {retryMax: 2, profiles: [other, profile]};
+    const sent: any[] = [];
+    const deps: any = {
+        panel: {addEventListener: noop, querySelector: () => null}, ui: {refreshToolWrap: noop, renderSessionList: noop},
+        getConfig: () => config, getSessions: () => [], agentViews: [],
+        profileOf: () => other, entryOf: () => entry,
+        subAgentModelTarget: () => ({account: profile, entry}),
+        subAgentConfigFor: (account, model, _target, session) => withOpencodeSessionHeader(configForModel(account, model), session || parent),
+        backend: {AISendChat: (id, cfg, messages) => { sent.push({id, cfg, messages}); }},
+        newAssistantMessage: () => ({role: 'assistant', status: 'streaming', content: ''}),
+        buildApiMessages: () => [{role: 'user', content: '电话 13838385438'}],
+    };
+    const make = () => createAISubagents(new Proxy(deps, {get: (obj, key) => obj[key] ?? noop}));
+    const api = make();
+    const {sub} = await api.startSubAgent({session: parent, toolMessage: {}, stream: {}}, {task: '验证'});
+    const header = sub.session.opencodeSessionId;
+    assert.ok(header && header !== parent.opencodeSessionId);
+    const verify = ({cfg, messages}) => {
+        assert.equal(cfg.extraHeaders['x-opencode-session'], header);
+        assert.equal(cfg.wsSessionId, sub.id);
+        assert.equal(cfg.wsProfileId, 'worker');
+        assert.equal(cfg.wsPurpose, 'subagent');
+        assert.equal(cfg.preferWebSocket, true);
+        assert.equal(cfg.accountId, '');
+        assert.ok(!JSON.stringify(messages).includes('13838385438'));
+    };
+    verify(sent[0]);
+    assert.equal(sub.flow.profileCfg.preferWebSocket, undefined, '压缩借用的配置必须无 WS 身份');
+    const saved = encodeAgentRun(sub, 'running');
+    config.profiles = [other, {...profile, preferWebSocket: false}];
+    api.handleSubEvent('ai-error', {id: sent[0].id, retryable: true}, sub);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1].cfg.preferWebSocket, undefined);
+    assert.equal(sent[1].cfg.wsSessionId, undefined);
+    sub.flow.assistant.content = '半截正文';
+    api.handleSubEvent('ai-error', {id: sent[1].id, message: '禁止重放', retryable: true, noReplay: true}, sub);
+    assert.equal(sub.state, 'error');
+    assert.equal(sub.flow.assistant.content, '半截正文');
+    assert.equal(sent.length, 2);
+    config.profiles = [other, {...profile}];
+    const restored = make();
+    assert.equal(restored.restoreAgentRuns({...parent, agentRuns: [saved]}), 1);
+    assert.equal(restored.resumeAgentRun(sub.id).ok, true);
+    assert.equal(sent.length, 3);
+    verify(sent[2]);
+});
+
 test('子代理工具轮：执行中迟到的终帧和断流错误都不重放工具，续发携带原结果', async () => {
     const noop = () => undefined;
     let count = 0, release!: (value: string) => void;
     const pending = new Promise<string>(resolve => { release = resolve; });
-    const sent: any[] = [];
+    const sent: any[] = [], facts: any[] = [];
     const deps: any = {
         panel: {addEventListener: noop, querySelector: () => null},
         getConfig: () => ({retryMax: 2}), getSessions: () => [], agentViews: [],
-        backend: {AISendChat: (id, cfg, messages) => { sent.push({id, messages}); }},
+        backend: {
+            AISendChat: (id, cfg, messages) => { sent.push({id, messages}); },
+            AIUsageStatsRecord: payload => { facts.push(JSON.parse(payload)); },
+        },
         executeTool: async () => { count++; return pending; },
         newAssistantMessage: () => ({role:'assistant',status:'streaming', content:''}),
         buildApiMessages: (session, index) => session.messages.slice(0, index),
@@ -657,7 +826,8 @@ test('子代理工具轮：执行中迟到的终帧和断流错误都不重放�
     };
     const deliver = () => {
         api.handleSubEvent('ai-toolcall', {id,index:0,callId:'c',name:'read_file',argsDelta:'{}'},sub);
-        api.handleSubEvent('ai-done', {id,finishReason:'tool',thinkingSignature:'sig'},sub);
+        api.handleSubEvent('ai-done', {id, finishReason: 'tool', thinkingSignature: 'sig', usage: {promptTokens: 42},
+            statusCode: 200, transport: 'ws-full', connectionReuse: 'reused', sentBytes: 2048}, sub);
         api.handleSubEvent('ai-error', {id,retryable:true},sub);
     };
     deliver();
@@ -669,7 +839,28 @@ test('子代理工具轮：执行中迟到的终帧和断流错误都不重放�
     deliver();
     assert.equal(count, 1);
     assert.equal(sent.length, 1);
+    assert.equal(facts.length, 1);
+    assert.equal(facts[0].sessionId, sub.id);
+    for (const item of [assistant, facts[0]]) {
+        assert.equal(item.transport, 'ws-full');
+        assert.equal(item.connectionReuse, 'reused');
+        assert.equal(item.sentBytes, 2048);
+    }
     assert.equal(sent[0].messages[0].thinkingSignature, 'sig');
     assert.equal(sent[0].messages[1].toolCallId, 'c');
     assert.equal(sent[0].messages[1].content, '完成');
+});
+
+test('派单按会话类型、派单快照与下一层深度共同决定', () => {
+    assert.ok(permitsDelegation({}));
+    assert.equal(permitsDelegation({mode:'chat'}),false);
+    assert.equal(permitsDelegation({mode:'chat',workTools:true}),true);
+    assert.equal(permitsDelegation({mode:'chat',workTools:true,parentSessionId:'root'}),false);
+    assert.ok(permitsDelegation({sideOf:'main',sideChatMode:'work'}));
+    assert.ok(!permitsDelegation({sideOf:'main',sideChatMode:'ask'}));
+    const child = {parentSessionId:'side'};
+    assert.ok(!permitsDelegation(child));
+    assert.ok(!permitsDelegation(child,{canSpawn:false}));
+    assert.ok(permitsDelegation(child,{canSpawn:true,maxDepth:3},1));
+    assert.ok(!permitsDelegation(child,{canSpawn:true,maxDepth:3},2));
 });

@@ -75,7 +75,7 @@ test('pickResumeTarget：latest 在本工作区无会话时给出可执行的下
     assert.match(out.message, /--cwd/);
 });
 
-test('isWiderThanSession：SCOPE_RANK 数值小=更宽，方向必须与编排口径一致', () => {
+test('isWiderThanSession：SCOPE_RANK 数值小=更宽，方向必须与无头新建会话一致', () => {
     // full:0 auto:1 edit:2 read:3
     assert.equal(isWiderThanSession('full', 'read'), true, 'read 会话上请求 full 是变宽');
     assert.equal(isWiderThanSession('auto', 'read'), true);

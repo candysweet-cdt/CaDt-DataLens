@@ -32,6 +32,7 @@ import {createAIAccountEditor} from './ai-account-editor.ts';
 import {createAIModelListView} from './ai-model-list.ts';
 import {mountAIPrivacySettingsInDocument} from './ai-privacy-settings-pane.ts';
 import {refreshSelect, configureSelectSearch} from '../../core/ui/public.ts';
+import {ensureMascotControl} from '../../core/ai-settings/mascot-control.ts';
 
 type BackendLike = {
     AIConfigRead?: () => Promise<unknown> | unknown;
@@ -500,7 +501,6 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         const setSelect = (id: string, value: string) => { const el = byId<HTMLSelectElement>(id); if (el) el.value = value; };
         const setValue = (id: string, value: string) => { const el = byId<HTMLInputElement>(id); if (el) el.value = value; };
         setSelect('ai-opt-memory-mode', v.memoryMode);
-        setValue('ai-opt-threshold', String(v.autoCompactThreshold));
         setCheck('ai-opt-autocompact', v.autoCompact);
         setSelect('ai-opt-output-lang', v.outputLanguage);
         setCheck('ai-opt-auto-title', v.autoTitle);
@@ -637,6 +637,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         set('ai-persona-user-label', p.userLabel);
         set('ai-persona-name', p.assistantName.custom);
         set('ai-persona-style', p.replyStyle);
+        set('ai-persona-mascot', p.mascotMode || 'natural');
         set('ai-persona-instructions', p.customInstructions);
         set('ai-persona-text', p.personaText);
         updatePersonaCounts();
@@ -1528,7 +1529,6 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
 
         // AI 通用配置（config 字段）
         bindConfigSelect('ai-opt-memory-mode', 'memoryMode');
-        bindConfigInput('ai-opt-threshold', 'autoCompactThreshold');
         bindConfigCheck('ai-opt-autocompact', 'autoCompact');
         bindConfigSelect('ai-opt-output-lang', 'outputLanguage');
         bindConfigCheck('ai-opt-auto-title', 'autoTitle');
@@ -1600,6 +1600,7 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
         if (fontNum) fontNum.addEventListener('change', () => applyFont(fontNum.value));
 
         // 个性化
+        ensureMascotControl();
         for (const [id, field] of [['ai-persona-user-label', 'userLabel'], ['ai-persona-name', 'assistantName'],
             ['ai-persona-instructions', 'instructions'], ['ai-persona-text', 'persona']] as const) {
             const el = byId<HTMLInputElement | HTMLTextAreaElement>(id);
@@ -1607,14 +1608,14 @@ export function createStandaloneAIPagesHost(deps: StandaloneAIPagesDeps): Standa
             el.addEventListener('input', () => { takePersona(field); schedulePersonaSave(false); });
             el.addEventListener('change', () => { takePersona(field); schedulePersonaSave(true); });
         }
-        const style = byId<HTMLSelectElement>('ai-persona-style');
-        if (style) style.addEventListener('change', () => {
-            if (!store.isLoaded()) return;
-            const next = JSON.parse(JSON.stringify(view().persona));
-            next.replyStyle = style.value;
-            view().persona = next;
-            saveConfig();
-        });
+        for (const [id, key] of [['ai-persona-style', 'replyStyle'], ['ai-persona-mascot', 'mascotMode']] as const) {
+            const choice = byId<HTMLSelectElement>(id);
+            choice?.addEventListener('change', () => {
+                if (!store.isLoaded()) return;
+                view().persona = {...view().persona, [key]: choice.value};
+                saveConfig();
+            });
+        }
         const loadPersona = byId<HTMLButtonElement>('ai-persona-text-load');
         if (loadPersona) loadPersona.addEventListener('click', () => {
             if (!store.isLoaded()) return;

@@ -68,6 +68,20 @@ export async function verifyStandalonePlatformField(check: Check) {
         '只列当前表提供的键 + 通用，实际 ' + values.join(','));
     check(select!.value === '', '旧账号无值默认「通用」，实际 ' + select!.value);
 
+    const ws = document.getElementById('ai-opt-prefer-websocket') as HTMLInputElement;
+    check(ws && !ws.disabled && !ws.checked && ws.closest('.set-switch'), '普通 HTTPS Chat 可以手动开启，默认关闭');
+    const baseURL = document.getElementById('ai-opt-baseurl') as HTMLInputElement;
+    baseURL.value = 'https://opencode.ai/zen/go/v1';
+    baseURL.dispatchEvent(new Event('input', {bubbles: true}));
+    check(!ws.disabled && !ws.checked, 'OpenCode Go 标准地址可用且默认关闭');
+    ws.click();
+    const fullUrl = document.getElementById('ai-opt-fullurl') as HTMLInputElement;
+    fullUrl.click();
+    check(ws.disabled && !ws.checked, '完整 URL 状态不允许 Chat 账号开启');
+    fullUrl.click();
+    check(!ws.disabled && !ws.checked, '改回标准地址不自动开启');
+    ws.click();
+
     // 2) 选平台保存：落盘 + 重读回视图
     select!.value = 'beta';
     select!.dispatchEvent(new Event('change', {bubbles: true}));
@@ -77,6 +91,17 @@ export async function verifyStandalonePlatformField(check: Check) {
     check(saved && saved.catalogPlatform === 'beta',
         '平台键随保存落盘，实际 ' + JSON.stringify(saved && saved.catalogPlatform));
     check(store.accountForEdit('acct1')?.catalogPlatform === 'beta', '重读视图拿到新平台键');
+
+    check(saved.preferWebSocket === true && store.accountForEdit('acct1')?.preferWebSocket === true, 'WebSocket 优先保存后重读');
+    await editor.open('acct1');
+    openAccountTab();
+    check(ws.checked && !ws.disabled, '重开回填 WebSocket 优先');
+    baseURL.value = 'https://opencode.ai/inference/go/openai/v1';
+    baseURL.dispatchEvent(new Event('input', {bubbles: true}));
+    check(!ws.checked && !ws.disabled, '切换合规地址需重新开启');
+    document.getElementById('ai-model-editor-save')!.click();
+    await tick(40);
+    check(store.accountForEdit('acct1')?.preferWebSocket === false, '改目标后的关闭状态落盘');
 
     // 3) 旧值不在表内：保留原值并提示
     await editor.open('acct2');

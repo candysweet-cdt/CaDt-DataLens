@@ -3,7 +3,8 @@
 // config 为重赋值 let（经 getConfig() 读）；
 // 对话框基建（openAIDialog/closeAIDialog/dialogNode/dialogButton）也归本模块（方案 M4 搬入）；浮动窗折叠状态经 ctx 访问器读写。
 import {compactRunOf} from '../session/ai-compact-run.ts';
-import {aiClamp, aiCtxBannerShow, aiCtxBannerState, aiEstimateTokens, aiEstimateImageTokens, aiEstimateVideoTokens, aiTextOf} from '../core/ai-constants.ts';
+import {aiCtxBannerShow, aiCtxBannerState, aiEstimateTokens, aiTextOf} from '../core/ai-constants.ts';
+import {estimateComposerDraft} from '../chat/composer-projection.ts';
 import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateMessageTokens} from '../chat/ai-token-estimate.ts';
 import {Button, createInput, createModal, createSelect, createSwitch, createTextarea} from '../../core/ui/public.ts';
 // 纯函数改 import（依赖倒置 R1）。
@@ -678,19 +679,16 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
     // estimateApiMessagesContext）下沉到 chat/ai-token-estimate.ts：回合执行器也要用，
     // 而它本来就是纯函数。四个名字仍从本工厂返回，调用点零改动。
 
-    // sessionOverride：支线标签页的统计行按指定会话估算（附件只属于面板输入框，不计入）；
+    // 只有持有输入视图的调用方才计入草稿，后台会话不借用面板输入。
     // 无参调用 = 面板当前会话，行为不变。
-    function estimateCurrentTokens(sessionOverride?: any) {
+    function estimateCurrentTokens(sessionOverride?: any,draft?:{input:HTMLElement;items:any[]}) {
         const session = sessionOverride || currentSession();
         const messages = buildApiMessages(session, null, promptTextOf(session && session.id));
         // 有实测锚点就用锚点 + 增量，否则退回全量字符估算（与旧行为一致）
         const built = estimateApiMessagesContext(messages, getBuildAnchor ? getBuildAnchor() : null);
         let tokens = built.tokens;
-        for (const item of sessionOverride ? [] : getAttachments()) {
-            if (item.kind === 'image') tokens += aiEstimateImageTokens(item);
-            else if (item.kind === 'video') tokens += aiEstimateVideoTokens();
-            else tokens += aiEstimateTokens(aiTextOf(item.content));
-        }
+        if(draft) tokens+=estimateComposerDraft(draft.input,draft.items);
+        else if(!sessionOverride) tokens+=estimateComposerDraft(el.input,getAttachments());
         if (!built.measured) tokens += toolsTokenEstimate(session);
         const windowSize = contextWindowOf(session);
         return {tokens, windowSize, percent: windowSize > 0 ? tokens / windowSize : 0};
@@ -700,17 +698,20 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
     // WeakMap 挂会话对象，会话删除即回收；压缩后百分比回落自然隐藏，不受关闭态影响。
     const ctxBannerDismissed = new WeakMap();
 
-    function updateCtxBanner() {
+    function updateCtxBanner(viewHost?:{session:any;refs:any;estimate:ReturnType<typeof estimateCurrentTokens>;gate:any}) {
+        return paintBanner(viewHost?.refs || el,viewHost);
+    }
+    function paintBanner(el:any,host?:Parameters<typeof updateCtxBanner>[0]):ReturnType<typeof estimateCurrentTokens>|undefined {
         if (!el.ctxBanner) return;
-        const estimate = estimateCurrentTokens();
+        const estimate = host?.estimate || estimateCurrentTokens();
         const {tokens, windowSize, percent} = estimate;
-        const threshold = aiClamp(Number(getConfig().autoCompactThreshold) || 0.8, 0.5, 0.95);
-        const session = currentSession();
+        const session = host?.session || currentSession();
         const dismissedAt = session ? ctxBannerDismissed.get(session) : null;
-        const show = aiCtxBannerShow(percent, threshold, dismissedAt);
+        const show = aiCtxBannerShow(percent, dismissedAt);
         // 状态与文案单一来源 aiCtxBannerState；blocked 与显隐无关（× 关闭后发送门禁仍在）
         const view = aiCtxBannerState(percent, tokens, windowSize);
-        if (setCtxGate) setCtxGate({blocked: view.blocked, compactBlocked: view.compactBlocked, percent});
+        if(host) Object.assign(host.gate,{blocked:view.blocked,compactBlocked:view.compactBlocked,percent});
+        else if (setCtxGate) setCtxGate({blocked: view.blocked, compactBlocked: view.compactBlocked, percent});
         // 超过 100% 时整体压缩请求发不出去，但 startCompact 有超窗兜底（按窗口比例截断转录），
         // 压缩仍可用、只是摘要略粗。按钮保持「压缩上下文」可点，仅补一句预期说明。
         // 已排队优先：生成中点过压缩后，banner 与弹层按钮保持同一个可见态（再点 = 取消）。
@@ -738,13 +739,18 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         const wasHidden = el.ctxBanner.classList.contains('hidden');
         el.ctxBanner.classList.toggle('hidden', !show);
         el.ctxBanner.classList.toggle('is-over', show && view.state === 'over');
-        if (wasHidden !== !show) positionOverlays();
+        if (!host && wasHidden !== !show) positionOverlays();
         if (show && el.ctxBannerText) el.ctxBannerText.textContent = view.text;
         return estimate;
     }
 
     // 点 × 关闭提醒：记下当前百分比（会话内），上下文再涨 5% 才重新出现
-    function dismissCtxBanner() {
+    function dismissCtxBanner(host?:Parameters<typeof updateCtxBanner>[0]) {
+        if(host){
+            ctxBannerDismissed.set(host.session,Math.round(host.estimate.percent*100));
+            host.refs.ctxBanner.classList.add('hidden');
+            return;
+        }
         const session = currentSession();
         if (session) ctxBannerDismissed.set(session, Math.round(estimateCurrentTokens().percent * 100));
         if (!el.ctxBanner) return;

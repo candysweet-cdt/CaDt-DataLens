@@ -138,7 +138,7 @@ function dispatchKeys(name) {
     const at = panel.indexOf('const ' + name + ' = {');
     assert.notEqual(at, -1, '找不到分派表：' + name);
     const body = braceBody(panel, at + ('const ' + name + ' = ').length);
-    return [...body.matchAll(/'([a-z-]+)':\s*\(/g)].map((m) => m[1]);
+    return [...body.matchAll(/'([a-z-]+)':\s*(?:\([^)]*\)|[\w$]+)\s*=>/g)].map((m) => m[1]);
 }
 
 for (const mod of MODULES) {
@@ -168,7 +168,8 @@ for (const mod of MODULES) {
 
     test(mod.name + '：发出的 type 都在联合类型里，且粒度不缩水', () => {
         const declared = new Set(unionTypes(src, mod.ui.type));
-        const emitted = [...src.matchAll(/ui\.notify\(\{type: '([a-z-]+)'/g)].map((m) => m[1]);
+        // 通知可以先写 sessionId；只认同一对象内的判别字段，不跨到下一次调用。
+        const emitted = [...src.matchAll(/ui\.notify\(\s*\{[^{}]*?\btype:\s*'([a-z-]+)'/g)].map((m) => m[1]);
         assert.deepEqual([...new Set(emitted.filter((t) => !declared.has(t)))], [], '发出了未声明的类型');
         assert.equal(declared.size, mod.ui.minEvents, '事件种类数低于登记值（被合并了？）');
         assert.ok(emitted.length >= mod.ui.minEvents, 'notify 调用点少于事件种类数');

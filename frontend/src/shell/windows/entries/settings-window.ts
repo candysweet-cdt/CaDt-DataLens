@@ -45,7 +45,6 @@ import {createSettingsPaneEnvvars} from '../../../settings/panes/settings-pane-e
 import {createSettingsPaneLifecycle} from '../../../settings/panes/settings-pane-lifecycle.ts';
 import {createSettingsPaneLang} from '../../../settings/panes/settings-pane-lang.ts';
 import {createSettingsPaneNewFileMenu} from '../../../settings/panes/settings-pane-new-file-menu.ts';
-import {mountOrchestrationSettings} from '../../../settings/panes/settings-pane-orchestration.ts';
 import {createSettingsPaneRun} from '../../../settings/panes/settings-pane-run.ts';
 import {createSettingsPaneStorage} from '../../../settings/panes/settings-pane-storage.ts';
 import {createSettingsPaneUsageStats} from '../../../settings/panes/settings-pane-usage-stats.ts';
@@ -338,15 +337,6 @@ async function boot() {
         flash,
     });
 
-    let orchestrationMounted = false;
-    const mountOrchestration = () => {
-        if (orchestrationMounted) return;
-        orchestrationMounted = true;
-        mountOrchestrationSettings(document.getElementById('settings-orchestration-root'), {
-            getSettings: () => settingsObj,
-            applySettings: () => settingsUI.applySettings(),
-        });
-    };
 
     settingsUI = createSettingsUI({
         nativeWindow: false,
@@ -397,8 +387,7 @@ async function boot() {
         },
         ai: {
             refreshPane: (pane: string) => {
-                if (pane === 'orchestration') mountOrchestration();
-                else if (pane === 'preferences') void aiPreferencesHost.open();
+                if (pane === 'preferences') void aiPreferencesHost.open();
                 else if (pane === 'ai' || pane === 'persona' || pane === 'context' || pane === 'models' || pane === 'permissions'
                     || pane === 'ai-runtime' || pane === 'ai-notify' || pane === 'permissions-classifier' || pane === 'permissions-advanced' || pane === 'privacy') {
                     void aiPagesHost.open(pane);

@@ -1,3 +1,4 @@
+import {canCreateSideChat} from '../../core/conversation-policy.ts';
 // 输入栏、展开编辑器和已发送消息的附件使用同一个只读预览入口。
 import {aiTextOf} from '../core/ai-constants.ts';
 import {isChatSession, isNoWorkspaceSession} from '../session/ai-session-scope.ts';
@@ -47,7 +48,7 @@ export function createAttachmentPreview({openVirtualDoc, readTextFile, flash}: P
 
 type Actions = {
     chatControls?: {
-        workspace: (anchor: HTMLElement) => void;
+        workspace: (anchor: HTMLElement, session:any) => void;
         canRebind: (session: any) => boolean;
     };
     canExpand: () => boolean;
@@ -57,7 +58,7 @@ type Actions = {
     openSideChat: (session:any,question?:string) => unknown;
     requestCompact: () => unknown;
     runInitAgentsMd: (target:any) => unknown;
-    showPromptDialog: (session:any) => unknown;
+    showPromptDialog: (session:any,items:any[]) => unknown;
     showMemoryDialog: () => unknown;
     showSkillsDialog: () => unknown;
 };
@@ -65,7 +66,7 @@ type Actions = {
 export function createAttachmentMenu(el: AIComposerDeps['el'],
         showContextMenu: (items: unknown[], x: number | null, y: number | null, options: {anchor: HTMLElement; anchorAbove: boolean}) => void,
         composerMod: Pick<ReturnType<typeof createAIComposer>, 'attachCurrentFile' | 'attachSelection' |
-            'attachFilesDialog' | 'showSkillPicker' | 'openExpandEditor'>, actions: Actions, currentSession: AIComposerDeps['currentSession']) {
+            'attachFilesDialog' | 'showSkillPicker' | 'openExpandEditor' | 'getAttachments'>, actions: Actions, currentSession: AIComposerDeps['currentSession']) {
     const {attachCurrentFile, attachSelection, attachFilesDialog, showSkillPicker} = composerMod;
     const {canExpand, createTimer, createReminder, openDeliverComposer, openSideChat,
         requestCompact, runInitAgentsMd, showPromptDialog, showMemoryDialog, showSkillsDialog} = actions;
@@ -93,17 +94,18 @@ export function createAttachmentMenu(el: AIComposerDeps['el'],
             ...(controls ? [
                 {label: isNoWorkspaceSession(target) ? '会话沙盒' : '工作区 · ' + (target?.workspace || '未选择'),
                     icon: 'folder', disabled: !controls.canRebind(target),
-                    action: () => valid() && controls.canRebind(target) && controls.workspace(anchor)},
+                    action: () => valid() && controls.canRebind(target) && controls.workspace(anchor,target)},
                 {sep: true},
             ] : chat ? [] : [
                 {label: '投递到会话…', icon: 'forward', action: () => valid() && openDeliverComposer(target)},
-                {label: '新建侧边会话', icon: 'bookmark', action: () => valid() && openSideChat(target)},
+                ...(canCreateSideChat(target) ?
+                    [{label: '新建侧边会话', icon: 'bookmark', action: () => valid() && openSideChat(target)}] : []),
                 {sep: true},
             ]),
             {label: '指令', icon: 'terminal', submenu: [
                 {label: '压缩上下文', action: () => valid() && requestCompact()},
                 ...(chat ? [] : [{label: '初始化 AGENTS.md', action: () => valid() && runInitAgentsMd(target)}]),
-                {label: '提示词…', action: () => valid() && showPromptDialog(target)},
+                {label: '提示词…', action: () => valid() && showPromptDialog(target,composerMod.getAttachments().slice())},
                 {label: '记忆管理…', action: () => showMemoryDialog()},
                 {label: '技能管理…', action: () => showSkillsDialog()},
             ]},

@@ -55,7 +55,7 @@ export function createAiPanelHost(deps: AiPanelHostDeps) {
     // 外部拖放（整块 AI 面板是落点，见 shell/file-drop-router.ts）：把一批文件附加进输入区。
     // 图片走降采样图片通道、视频走 base64 视频通道、其余按文本读（读不了正文自动降级为路径引用）。
     // 群聊视图没有附件能力——明确说一句，而不是静默把附件塞进看不见的会话输入区。
-    function attachPathsToAI(paths: any, view?:string) {
+    function attachPathsToAI(paths: any, view?:string,dropPoint?:{x:number;y:number}) {
         const list = Array.isArray(paths) ? paths.filter(Boolean) : [];
         if (!list.length) return Promise.resolve();
         const panel = ensure();
@@ -63,14 +63,14 @@ export function createAiPanelHost(deps: AiPanelHostDeps) {
             deps.flash('AI 面板不可用', true);
             return Promise.resolve();
         }
-        if (view) return panel.attachSidePaths(view,list);
+        if (view) return panel.attachSidePaths(view,list,dropPoint);
         const panelEl = document.getElementById('ai-panel');
         if (panelEl && panelEl.classList.contains('ai-group-mode')) {
             deps.flash('群聊视图暂不支持附件：切回普通会话后再把文件拖进来', true);
             return Promise.resolve();
         }
         panel.open(true);
-        return Promise.resolve(panel.attachPaths(list)).catch((e: any) => {
+        return Promise.resolve(panel.attachPaths(list,{dropPoint})).catch((e: any) => {
             deps.flash('附加失败：' + ((e && e.message) || e), true);
         });
     }
@@ -105,7 +105,7 @@ export function createAiPanelHost(deps: AiPanelHostDeps) {
             const caret = deps.docCaret(file);
             if (caret.selection) {
                 return [{
-                    label: '引用选取',
+                    label: '引用选区',
                     icon: 'sparkles',
                     action: () => {
                         const panel = ensure();

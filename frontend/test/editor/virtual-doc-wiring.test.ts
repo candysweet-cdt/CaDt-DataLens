@@ -15,6 +15,8 @@
 // 关标签后订阅与 DOM 泄漏。都不会报错，所以必须有守卫。
 
 import test from 'node:test';
+import {conversationScrollPosition} from '../../src/core/conversation/conversation-scroll.ts';
+import {conversationScrollState} from '../../src/core/conversation/conversation-scroll-state.ts';
 import {createSideTabState} from '../../src/editor/engine/side-tab-state.ts';
 import {stripTypeScriptTypes} from 'node:module';
 import assert from 'node:assert/strict';
@@ -252,18 +254,21 @@ test('空内容区下的后台标签不会让 activateDoc 的快速路径吞掉�
 });
 
 test('工作侧聊跨父隐藏，连续标签原序恢复，迟到的自动保存不能切走脏文件', async () => {
-    const file={id:'file',path:'a.txt',dirty:true}, other={id:'other',path:'b.txt'};
+    const file={id:'file',path:'a.txt',dirty:true,pane:{}}, other={id:'other',path:'b.txt'};
     const unmounted:string[]=[];
     const side=(id:string)=>({id,sideChat:id,sideChatMeta:{ownerId:'A',initialQuestion:'待发'},
         tabUnmount:()=>unmounted.push(id),pane:{remove(){}},sideChatBody:{scrollTop:87}});
     const a=side('a'), b=side('b');
+    conversationScrollState(a.sideChatBody as HTMLElement).setStickBottom(false);
     const docs=[file,a,b,other];
     const group={id:'g',docIds:docs.map(d=>d.id),activeId:'file'};
     const noop=()=>{};
     let unblock!:()=>void;
     const saving=new Promise<void>(r=>{unblock=r;});
     const deps={docs,file,dirty:true,settings:{autoSave:true},cancelAutoSave:noop,save:()=>saving};
-    const env={deps,splitRoot:null,hiddenSides:createSideTabState(noop).hidden,editorGroups:[group],groupById:()=>group,focusedGroup:()=>group,groupOfDoc:()=>group,
+    const sideTabs=createSideTabState(noop);
+    const env={deps,conversationScrollPosition,splitRoot:null,sideTabs,hiddenSides:sideTabs.hidden,editorGroups:[group],groupById:()=>group,focusedGroup:()=>group,groupOfDoc:()=>group,
+        focusedGroupId:'g',scheduleRevealActiveTabs:noop,externalDocs:{refresh:noop},
         pauseVideoInDoc:noop,pauseAudioInDoc:noop,pauseModelInDoc:noop,renderTabs:noop};
     const src=groupsSrc.slice(groupsSrc.indexOf('let activateToken ='),groupsSrc.indexOf('function visibleExternalDoc'));
     const api=Function(...Object.keys(env),stripTypeScriptTypes(src)+'\nreturn {syncSideTabs,activateDoc}')( ...Object.values(env));
@@ -276,6 +281,8 @@ test('工作侧聊跨父隐藏，连续标签原序恢复，迟到的自动保�
     assert.equal((a.sideChatMeta as any).scroll,87);
     api.syncSideTabs('A');
     api.syncSideTabs('A');
+    // 切回 A 会请求激活侧聊。用户在自动保存完成前重新点文件，后一次操作优先。
+    await api.activateDoc(file);
     unblock();
     await pending;
     assert.deepEqual(group.docIds,['file','a','b','other']);
@@ -283,4 +290,35 @@ test('工作侧聊跨父隐藏，连续标签原序恢复，迟到的自动保�
     assert.equal(deps.file,file);
     assert.equal(deps.dirty,true);
     assert.equal(group.activeId,'file');
+});
+
+test('切换主会话只激活最近使用的有效侧聊，回到无侧聊会话恢复原文件', () => {
+    const noop=()=>{};
+    const sideTabs=createSideTabState(noop);
+    const left={id:'left',docIds:['code'],activeId:'code'};
+    const right={id:'right',docIds:['first','prior'],activeId:'prior'};
+    const docs:any[]=[{id:'code'},{id:'first'},{id:'prior'}];
+    const deps={docs,file:docs[2],aiPanel:{bridgeSideChatState:(id:string)=>({ok:id!=='gone',work:true,ownerId:'A'})}};
+    const side=(id:string)=>({id,sideChat:id,sideChatMeta:{ownerId:'A',fileId:'prior'}});
+    const a=side('a'), b=side('b'), gone=side('gone');
+    sideTabs.park(a,'right',2,false);
+    sideTabs.park(b,'right',3,true);
+    sideTabs.park(gone,'right',4,false);
+    assert.equal(sideTabs.preferred(sideTabs.rows()),b);
+    for (const doc of [b,a,gone]) sideTabs.visited(doc);
+    const activated:string[]=[];
+    const env={deps,sideTabs,hiddenSides:sideTabs.hidden,conversationScrollPosition,splitRoot:null,
+        editorGroups:[left,right],groupById:(id:string)=>id==='left'?left:right,focusedGroup:()=>right,
+        groupOfDoc:()=>right,renderTabs:noop,activateDoc:(doc:any)=>{
+            activated.push(doc.id);deps.file=doc;right.activeId=doc.id;
+        }};
+    const body=groupsSrc.slice(groupsSrc.indexOf('function syncSideTabs('),groupsSrc.indexOf('let lastTabSwitchLog'));
+    const sync=Function(...Object.keys(env),stripTypeScriptTypes(body)+'\nreturn syncSideTabs')(...Object.values(env));
+    sync('A');
+    sync('A');
+    assert.deepEqual(activated,['a']);
+    assert.deepEqual(right.docIds,['first','prior','a','b']);
+    sync('B');
+    assert.deepEqual(activated,['a','prior']);
+    assert.deepEqual(left,{id:'left',docIds:['code'],activeId:'code'});
 });

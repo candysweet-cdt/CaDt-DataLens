@@ -41,14 +41,14 @@ function setup(over: any = {}) {
             byId: (id) => (over.sessionFor ? over.sessionFor(id) : null),
             profileOf: () => ({name: 'acct'}),
             entryOf: () => ({model: 'm-1'}),
-            isOpen: () => over.open === true,
+            visible: id => over.open === true && over.current?.id===id,
         },
         persistSessions: () => note('persist'),
         ui: {
-            showNote: (text, isError) => note('showNote', text, isError),
+            showNote: (id,text, isError) => note('showNote', text, isError),
             clearNoteKind: (kind) => note('clearNoteKind', kind),
             noteForSession: (id, text, isError) => note('noteForSession', id, text, isError),
-            updateAssistant: (wrap, assistant, streaming, opts) => note('updateAssistant', wrap, streaming, opts),
+            patchAssistantCard: (session, assistant, streaming) => { if(over.wrap) note('updateAssistant',over.wrap,streaming,{session}); },
             renderMessages: (keepScroll) => note('render', keepScroll),
             setStreaming: () => note('setStreaming'),
         },
@@ -60,7 +60,7 @@ function setup(over: any = {}) {
         },
         turn: {
             finish: (s) => note('finish', s),
-            finishError: (message, s) => note('finishError', message, s),
+            finishError: (message, s, noReplay) => note('finishError', message, s, noReplay),
             startRound: (s) => note('startRound', s),
             // 记下 firstTokenAt：markFirstToken 必须先于排渲染（否则首 token 耗时统计漏记）
             scheduleRender: (s) => note('scheduleRender', s.firstTokenAt),
@@ -88,7 +88,6 @@ function setup(over: any = {}) {
                 return over.steer === true;
             },
         },
-        el: {messages: {querySelector: () => (over.wrap === undefined ? null : over.wrap)}},
     };
     // deps 是二十多个端口的完整宿主形状，这里只给本模块会碰的几条，故整体断为 any
     const handlers = createStreamEventHandlers(deps as any);
@@ -234,7 +233,11 @@ test('ai-done（正常结束）：只把用量交给回合收尾写一次', () =
     const {handlers, calls, names} = setup();
     const current = makeStream();
     const usage = {promptTokens: 12, completionTokens: 3};
-    handlers['ai-done'](current, {finishReason: 'stop', usage}, false);
+    handlers['ai-done'](current, {finishReason: 'stop', usage, statusCode: 200,
+        transport: 'ws-delta', connectionReuse: 'reused', sentBytes: 736}, false);
+    assert.equal(current.assistant.transport, 'ws-delta');
+    assert.equal(current.assistant.connectionReuse, 'reused');
+    assert.equal(current.assistant.sentBytes, 736);
     assert.equal(current.assistant.usage, usage);
     assert.deepEqual(calls.filter((call) => call[0] === 'finish'), [['finish', current]]);
     assert.ok(!names().includes('reportUsage'));
@@ -351,6 +354,16 @@ test('桥接回信跳过停止、截断和非自然结束，并拒绝工具轮',
     }
 });
 
+test('ai-error：noReplay 优先于 retryable，向超窗恢复和持续目标传递禁止重发', () => {
+    const h = setup({retry: true});
+    const stream = makeStream();
+    const message = 'context length exceeded';
+    h.handlers['ai-error'](stream, {message, retryable: true, noReplay: true, failureKind: 'transient'}, true);
+    assert.deepEqual(h.names(), ['clearRetry', 'clearQueue', 'clearNoteKind', 'finishError']);
+    assert.deepEqual(h.calls.at(-1), ['finishError', message, stream, true]);
+    assert.equal(stream.goalFailure.kind, 'fatal');
+});
+
 test('ai-error：retryTruncated 命中就不走错误收尾，否则 finishError 带原文', () => {
     const retried = setup({retry: true});
     const s1 = makeStream();
@@ -363,7 +376,7 @@ test('ai-error：retryTruncated 命中就不走错误收尾，否则 finishError
     const s2 = makeStream();
     failed.handlers['ai-error'](s2, {message: 'boom'}, true);
     const err = failed.calls.find((c) => c[0] === 'finishError');
-    assert.deepEqual(err.slice(1), ['boom', s2]);
+    assert.deepEqual(err.slice(1), ['boom', s2, false]);
 
     const noMessage = setup({retry: false});
     const s3 = makeStream();

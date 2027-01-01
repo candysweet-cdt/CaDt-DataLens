@@ -5,7 +5,6 @@
 # ≤1ms 的 reduced-motion 哨兵、var(--dur-*) 引用、linear 关键字。
 # 2026-12-08 收敛后全仓为 0；重打快照：PRINT_MOTION_BASELINE=1 node --test test/core/motion-token-guard.test.ts
 src/devtools/devtools.css	0
-src/orchestration/orchestration.css	0
 src/reading.css	0
 src/styles/ai.css	0
 src/styles/app.css	0

@@ -1,4 +1,4 @@
-// ai-model-picker.ts：模型选择器（搜索 + 全部/收藏/最近使用筛选 + 供应商紧凑吸顶折叠分组
+// ai-model-picker.ts：模型选择器（搜索 + 全部/收藏/最近使用/顾问页签 + 供应商紧凑吸顶折叠分组
 // + 原始模型 ID 行（默认自动不外显）+ 会话上下文上限 + 底部「紧凑头行 + 松手吸附滑杆 + 底部刻度」）。
 // 方案 M1 从 ai-panel.js 逐字搬入（docs/finished-plans/side-chat-tab.md §7.4）。
 // 状态自持（弹层节点与文档监听器）；配置 / 会话 / 动作经 ctx 注入，档位与窗口计算
@@ -14,9 +14,11 @@ import type {AIAppConfig, AIProfileGroup, AIFlash, SessionLike} from '../core/ai
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AISettingsModelCatalogPort, AISettingsModelEntry, AISettingsProfile, AIUsageSnapshotPort} from './ai-settings-shapes.ts';
 import {catalogLookupFor} from './ai-catalog-context.ts';
+import {createAIAdvisorPicker} from './ai-advisor-picker.ts';
+import {normalizeAdvisorModelRef, supportsAdvisorSession} from '../core/ai-advisor-model.ts';
 import {scopedReasoning} from '../core/ai-session-reasoning.ts';
 import {
-    ctxLimitTiersFor, effectiveContextWindow, formatTokenAmount, normalizeCtxLimit, reasoningLevelInfo,
+    ctxLimitTiersFor, modelSessionWindow, formatTokenAmount, normalizeCtxLimit, reasoningLevelInfo,
 } from '../core/ai-config-model.ts';
 import {groupCurrentMemberId, effectiveModelsOf} from '../config/ai-account-groups.ts';
 import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
@@ -35,6 +37,8 @@ export type AIModelPickerDeps = {
     applyCtxLimit: (value: number) => void;
     /** 当前会话（选择器展示 / 勾选的都是「当前会话」的模型）。 */
     currentSession: () => SessionLike | null;
+    /** 仅主面板提供会话顾问写口。 */
+    advisor?: {isBusy: (id: string) => boolean; persist: () => void};
     /** 面板 DOM 引用表（本模块只用 el.modelChip 作锚点）。 */
     el: AIDomRefs;
     /** 会话当前生效的模型条目（无会话 / 无条目时 null）。 */
@@ -74,7 +78,6 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
     const switchModel = ctx.switchModel;
     const switchGroupMember = ctx.switchGroupMember;
     const openSettings = ctx.openSettings;
-    const setReasoningLevelFor = ctx.setReasoningLevelFor;
     const applyCtxLimit = ctx.applyCtxLimit;
     const flash = ctx.flash;
     // 额度外显（可选依赖）：分组头右侧显示余额主句；管线未注入时保持原样
@@ -89,11 +92,13 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
     // 供应商分组折叠态在面板生命周期内保持（重开选择器不丢，搜索时强制展开命中项）
     const collapsedAccounts = new Set<string>();
     // 「自动」态下滑块参考位置停住的位置（切回手动时落回这一档）
-    let lastEffortIdx = -1;
+    const lastEffortIdx = {main: -1, advisor: -1};
     // 浮层的弹层栈条目（页面级 body 浮层，popover 档）：Esc 与外点关闭都由栈处理
     let modelPickerStackHandle: { dispose: Function } | null = null;
 
+    let refreshAdvisorPage: (() => void) | undefined;
     function closeModelPicker() {
+        refreshAdvisorPage = undefined;
         quickBarControl?.destroy();
         quickBarControl = null;
         filterBarControl?.destroy();
@@ -117,7 +122,8 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             return;
         }
         const config = getConfig();
-        if (!config.profiles.length) {
+        const owner = currentSession();
+        if (!config.profiles.length && !(ctx.advisor && owner?.advisorModelRef && supportsAdvisorSession(owner))) {
             openSettings('models');
             return;
         }
@@ -155,18 +161,28 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         });
         searchWrap.append(searchIco, search);
         topRow.append(searchWrap, settingsBtn);
-        // 筛选行：「全部 / 收藏 / 最近使用」分段控件在左，右侧是匹配计数
+        // 顾问页共用筛选行、搜索和浮层，但不暴露主模型的配置写口。
         const filterRow = document.createElement('div');
         filterRow.className = 'ai-model-picker-filterrow';
         const filterCount = document.createElement('span');
         filterCount.className = 'ai-model-picker-count';
-        type PickerTab = 'all' | 'fav' | 'recent';
+        type PickerTab = 'all' | 'fav' | 'recent' | 'advisor';
         let activeTab: PickerTab = 'all';
+        const advisor = ctx.advisor && createAIAdvisorPicker({
+            currentSession, config: getConfig, mainModel: sessionModelRef, modelCatalog,
+            isBusy: ctx.advisor.isBusy, persist: ctx.advisor.persist,
+            active: () => modelPickerEl === picker && activeTab === 'advisor',
+            close: () => { closeModelPicker(); el.modelChip?.focus({preventScroll: true}); },
+            refresh: () => refreshAdvisorPage?.(),
+        });
+        const advisorPage = () => activeTab === 'advisor' ? advisor : undefined;
+        const advisorMembers = new Map<string, string>();
         const filterControl = createSegmentedControl(
             [
                 {value: 'all', label: '全部'},
                 {value: 'fav', label: '收藏'},
                 {value: 'recent', label: '最近使用'},
+                ...(advisor ? [advisor.tab()] : []),
             ],
             {
                 value: activeTab,
@@ -174,9 +190,17 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 size: 'sm',
                 semantics: 'tabs',
                 onChange: (value) => {
-                    activeTab = value === 'fav' || value === 'recent' ? value : 'all';
+                    const wasAdvisor = activeTab === 'advisor';
+                    activeTab = value === 'fav' || value === 'recent' || value === 'advisor' ? value : 'all';
                     expandedKey = '';
+                    if (wasAdvisor || activeTab === 'advisor') {
+                        listBox.scrollTop = 0;
+                        search.placeholder = activeTab === 'advisor' ? '搜索顾问模型…' : '搜索模型…';
+                        renderLimits();
+                    }
+                    expandSelectedAccount();
                     renderList();
+                    centerSelected();
                 },
             },
         );
@@ -187,6 +211,15 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         const limitRow = document.createElement('div');
         limitRow.className = 'ai-model-picker-limits';
         picker.append(topRow, filterRow, listBox, limitRow);
+        refreshAdvisorPage = () => {
+            if (owner !== currentSession() || (advisor && !advisor.valid())) return closeModelPicker();
+            if (!advisor) return;
+            filterControl.updateItem('advisor', advisor.tab());
+            if (activeTab === 'advisor') {
+                renderList();
+                renderLimits();
+            }
+        };
 
         type MemberBlock = {member: AISettingsProfile; entries: AISettingsModelEntry[]};
         let flatItems: HTMLButtonElement[] = [];
@@ -200,9 +233,12 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         // 搜索过滤（模型 ID / 账号名 / 备注）：返回该账号命中的模型条目。
         // 模型归分组后组内成员的清单看分组的 models[]（effectiveModelsOf 单点）。
         function entriesOf(account: AISettingsProfile, tokens: string[]) {
+            const forAdvisor = !!advisorPage();
             return effectiveModelsOf(getConfig(), account).filter((entry) => {
+                if (forAdvisor && (!account.baseURL?.trim() || !entry.model?.trim() ||
+                    !normalizeAdvisorModelRef(modelRefKey(account.id, entry.id)))) return false;
                 if (!tokens.length) return true;
-                const haystack = ((entry.model || '') + ' ' + (account.name || '') + ' ' + (entry.note || '')).toLowerCase();
+                const haystack = [entry.model, account.name, entry.note, forAdvisor ? account.provider : ''].join(' ').toLowerCase();
                 return tokens.every((token: string) => haystack.includes(token));
             });
         }
@@ -248,11 +284,13 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         // 模型行：左侧勾选位 + 原始模型 ID（mono，有备注带备注）+ 右侧非自动强度徽标 / 上下文胶囊 / 星标。
         // flat = true（收藏 / 最近使用平铺）时在 ID 下方补一行供应商名，区分跨账号同名 ID。
         function appendEntryRows(container: HTMLElement, account: AISettingsProfile, entries: AISettingsModelEntry[], flat = false) {
+            const page = advisorPage();
             const activeAccountId = (sessionRef.profile && sessionRef.profile.id) || '';
             const activeEntryId = (sessionRef.entry && sessionRef.entry.id) || '';
             for (const entry of entries) {
-                const isActive = account.id === activeAccountId && entry.id === activeEntryId;
                 const favKey = modelRefKey(account.id, entry.id);
+                const isMain = account.id === activeAccountId && entry.id === activeEntryId;
+                const isActive = page ? page.selected() === favKey : isMain;
                 const isFav = favorites.includes(favKey);
                 const item = createMarkerButton({
                     appearance: 'plain',
@@ -260,6 +298,12 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                     accessibleName: (account.name || '未命名账号') + ' ' + (entry.model || '未填写模型 ID'),
                 });
                 item.dataset.key = favKey;
+                if (page) {
+                    item.dataset.ref = favKey;
+                    item.disabled = page.blocked() || isMain;
+                    item.setAttribute('aria-pressed', String(isActive));
+                    if (isMain) item.dataset.tip = '当前主模型';
+                }
 
                 const check = document.createElement('span');
                 check.className = 'ai-model-picker-check';
@@ -293,7 +337,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 side.className = 'ai-model-picker-side';
                 // 默认「自动 / 不设」不占列表空间，只有非自动档位才出徽标
                 const hit = catalogLookupFor(modelCatalog, account, entry);
-                const info = reasoningLevelInfo(account, isActive ? scopedReasoning(currentSession(), account, entry, hit) : entry, hit);
+                const info = reasoningLevelInfo(account, isActive ? scopedReasoning(page ?? currentSession(), account, entry, hit) : entry, hit);
                 const badge = rowEffortBadge(info);
                 if (badge) {
                     const effort = document.createElement('span');
@@ -304,18 +348,21 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 }
                 // 上下文胶囊：点击在行下展开分段选上下文上限（本次会话级）。
                 const baseWindow = entry.contextWindow || 128000;
-                const sessionLimit = isActive ? normalizeCtxLimit(currentSession() && currentSession()!.ctxLimit) : 0;
-                const win = createButton({
+                const sessionLimit = !page && isActive ? normalizeCtxLimit(currentSession()?.ctxLimit) : 0;
+                const win = page ? document.createElement('span') : createButton({
                     appearance: 'plain',
                     className: 'ai-model-picker-ctx',
-                    label: formatTokenAmount(sessionLimit > 0 ? effectiveContextWindow(baseWindow, sessionLimit) : baseWindow),
+                    label: formatTokenAmount(modelSessionWindow(entry, sessionLimit)),
                     tip: '选择本次会话的上下文上限',
                     onClick: (e: Event) => {
                         e.stopPropagation();
                         toggleContextQuickBar(account, entry);
                     },
                 });
-                win.setAttribute('aria-label', '上下文上限');
+                if (page) {
+                    win.className = 'ai-model-picker-ctx';
+                    win.textContent = formatTokenAmount(baseWindow);
+                } else win.setAttribute('aria-label', '上下文上限');
                 const favBtn = createIconButton({
                     icon: 'star',
                     iconSize: 13,
@@ -335,14 +382,19 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
 
                 item.append(check, main, side);
                 item.addEventListener('click', () => {
+                    if (page) {
+                        page.choose(favKey);
+                        if (modelPickerEl === picker && page.selected() === favKey) centerSelected();
+                        return;
+                    }
                     recordRecentKey(favKey);
                     closeModelPicker();
                     switchModel(account.id, entry.id);
                 });
-                flatItems.push(item);
+                if (!item.disabled) flatItems.push(item);
                 container.appendChild(item);
                 // 上下文档位条是 item 的兄弟节点（按钮不能嵌套），展开态单开
-                if (favKey === expandedKey) {
+                if (!page && favKey === expandedKey) {
                     const bar = buildContextQuickBar(account, entry);
                     if (bar) container.appendChild(bar);
                 }
@@ -397,6 +449,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         //（会话 pin 过去、组默认同步、圆环原地更新，不关选择器）。plain = 折叠态的「当前成员」摘要行，
         // 不出圆环、不可点（下面就是它的模型）。groupId 为空（散账号不进这里）时忽略点击。
         function renderMemberRow(member: AISettingsProfile, selected: boolean, plain: boolean, groupId?: string) {
+            const page = advisorPage();
             const row = document.createElement(plain ? 'div' : 'button');
             if (!plain) (row as HTMLButtonElement).type = 'button';
             row.className = 'ai-model-picker-memberrow' + (plain ? ' plain' : '') + (!plain && selected ? ' sel' : '');
@@ -420,11 +473,31 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 row.addEventListener('click', () => {
                     // 切到组内该成员：会话 pin 过去、圆环原地更新（弹层不关）。
                     if (!groupId) return;
-                    switchGroupMember(groupId, member.id);
+                    if (page) advisorMembers.set(groupId, member.id);
+                    else switchGroupMember(groupId, member.id);
                     renderList();
                 });
             }
             return row;
+        }
+
+        function appendAdvisorOff(page: NonNullable<typeof advisor>) {
+            const checked = !page.selected();
+            const button = createMarkerButton({appearance: 'plain', accessibleName: '无',
+                className: 'ai-model-picker-item' + (checked ? ' active' : '')});
+            button.dataset.ref = '';
+            button.disabled = page.blocked();
+            button.setAttribute('aria-pressed', String(checked));
+            const check = document.createElement('span');
+            check.className = 'ai-model-picker-check';
+            if (checked) check.innerHTML = iconSvg('check', 14);
+            const name = document.createElement('span');
+            name.className = 'ai-model-picker-name';
+            name.textContent = '无';
+            button.append(check, name);
+            button.addEventListener('click', () => page.choose(''));
+            listBox.appendChild(button);
+            if (!button.disabled) flatItems.push(button);
         }
 
         function renderList() {
@@ -435,14 +508,18 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             const query = search.value.trim().toLowerCase();
             const tokens = query.split(/\s+/).filter(Boolean);
             const prevScroll = listBox.scrollTop;
+            const page = advisorPage();
+            if (page && !page.valid()) return closeModelPicker();
+            const focused = page && listBox.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.ref : undefined;
             listBox.innerHTML = '';
             flatItems = [];
+            if (page) appendAdvisorOff(page);
             const config = getConfig();
             const profiles = config.profiles;
             const hasQuery = tokens.length > 0;
 
             // 平铺视图（收藏 / 最近使用）：不按供应商分组，副标题带供应商名区分同名模型
-            if (activeTab !== 'all') {
+            if (activeTab === 'fav' || activeTab === 'recent') {
                 const byKey = new Map<string, {account: AISettingsProfile; entry: AISettingsModelEntry}>();
                 for (const profile of profiles) {
                     if (!profile) continue;
@@ -477,14 +554,16 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             const groupMetas = (config.profileGroups || []).filter((g) => g && g.id);
             // 组块：折叠 = 只出「当前成员」一行 + 它的模型；展开 = 列出全部成员（圆环可切换），
             // 下面仍是选中那个成员的模型。搜索时全展开，便于看到所有命中项。
-            const activeId = (sessionRef.profile && sessionRef.profile.id) || '';
+            const activeId = page ? page.target()?.account.id : sessionRef.profile?.id;
             function renderGroupBlock(groupMeta: AIProfileGroup, memberBlocks: MemberBlock[]) {
                 const expanded = expandedGroups.has(groupMeta.id) || hasQuery;
                 // 组块展示的「当前成员」优先用当前会话自己 pin 的成员（成员选择是会话级的），
                 // 会话没 pin / 不在组内时退回组内部选中（currentMemberId）。
                 const groupMemberId = groupCurrentMemberId(getConfig(), groupMeta.id);
                 const sessionMemberId = memberBlocks.some((b) => b.member.id === activeId) ? activeId : '';
-                const activeBlock = memberBlocks.find((b) => b.member.id === sessionMemberId)
+                const previewId = page && advisorMembers.get(groupMeta.id);
+                const activeBlock = memberBlocks.find((b) => b.member.id === previewId)
+                    || memberBlocks.find((b) => b.member.id === sessionMemberId)
                     || memberBlocks.find((b) => b.member.id === groupMemberId)
                     || memberBlocks[0] || null;
                 const block = document.createElement('div');
@@ -568,25 +647,29 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 const members = profiles.filter((p) => p && p.groupId === groupMeta.id);
                 if (!members.length) listBox.appendChild(renderGroupBlock(groupMeta, []));
             }
-            if (!listBox.children.length) {
+            if (!listBox.children.length || (page && !matchedTotal)) {
                 listBox.appendChild(renderEmptyState({
                     title: query ? '没有匹配「' + search.value.trim() + '」的模型' : '还没有模型',
                 }));
             }
             navIndex = -1;
             listBox.scrollTop = Math.min(prevScroll, listBox.scrollHeight);
+            if (focused !== undefined) flatItems.find(item => item.dataset.ref === focused)?.focus({preventScroll: true});
         }
 
-        // 上下文档位（本次会话上限）：比模型窗口小的固定档 + 末尾「默认」（value=0 用满窗口）。
+        // 0 继承模型默认档，保留显式用满窗口的选项。
         function contextStepsFor(entry: AISettingsModelEntry) {
             const base = (entry && entry.contextWindow) || 128000;
-            const tiers = ctxLimitTiersFor(base).slice().sort((a, b) => a - b);
+            const currentLimit = normalizeCtxLimit(currentSession()?.ctxLimit);
+            const tiers = ctxLimitTiersFor(base, currentLimit);
             const steps = tiers.map((tier) => ({
                 value: String(tier),
                 label: formatTokenAmount(tier),
             }));
-            if (steps.length) steps.push({value: '0', label: formatTokenAmount(base) + '·默认'});
-            return {base, steps};
+            const inherited = modelSessionWindow(entry);
+            if (inherited < base) steps.push({value: String(base), label: formatTokenAmount(base)});
+            if (steps.length) steps.push({value: '0', label: formatTokenAmount(inherited) + '·默认'});
+            return {steps, currentLimit};
         }
 
         // 展开 / 收起某模型行下的上下文档位条（同弹层内只开一个）
@@ -610,10 +693,8 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
 
         // 上下文容量档位条：选项与写回由模型选择器定义，通用组件只负责分段渲染。
         function buildContextQuickBar(account: AISettingsProfile, entry: AISettingsModelEntry) {
-            const {steps} = contextStepsFor(entry);
+            const {steps, currentLimit} = contextStepsFor(entry);
             if (!steps.length) return null;
-            const session = currentSession();
-            const currentLimit = normalizeCtxLimit(session && session.ctxLimit);
             const selected = currentLimit > 0 && steps.some((step) => step.value === String(currentLimit))
                 ? String(currentLimit)
                 : '0';
@@ -654,14 +735,22 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             effortModeControl?.destroy();
             effortModeControl = null;
             limitRow.innerHTML = '';
-            const session = currentSession();
-            const ref = sessionModelRef(session);
-            const profile = ref.profile;
-            const entry = ref.entry;
-            if (!session || !entry || !profile) {
+            const page = advisorPage();
+            const session = page ?? currentSession();
+            const target = page?.target();
+            const main = sessionModelRef(currentSession());
+            const profile = page ? target?.account : main.profile;
+            const entry = page ? target?.entry : main.entry;
+            if (!session || !entry || !profile || page?.blocked()) {
                 limitRow.style.display = 'none';
                 return;
             }
+            const role = page ? 'advisor' : 'main';
+            const setReasoningLevelFor = (profile: AISettingsProfile, entry: AISettingsModelEntry, level: string) => {
+                if (page) return page.setReasoningLevelFor(profile, entry, level);
+                ctx.setReasoningLevelFor(profile, entry, level);
+                return true;
+            };
             const activeProfile = profile;
             const activeEntry = entry;
             const readInfo = () => {
@@ -669,14 +758,14 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 return reasoningLevelInfo(activeProfile, scopedReasoning(session, activeProfile, activeEntry, hit), hit);
             };
             const info = readInfo();
-            const model = effortBarModel(info, lastEffortIdx);
+            const model = effortBarModel(info, lastEffortIdx[role]);
             if (!model.stops.length) {
                 // 没有可选档位的模型（effort 不可用且不可关）通常整行隐藏；但会话带着旧覆盖时
                 // 仍要露出清除入口，否则过期覆盖没有出口。
                 limitRow.style.display = session.reasoningOverride ? '' : 'none';
                 if (session.reasoningOverride) limitRow.appendChild(createButton({
                     appearance: 'plain', label: '跟随模型设置', className: 'ai-model-picker-effort-clear', onClick: () => {
-                        setReasoningLevelFor(activeProfile, activeEntry, '');
+                        if (setReasoningLevelFor(activeProfile, activeEntry, '') === false) return;
                         renderList();
                         renderLimits();
                     },
@@ -684,7 +773,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 return;
             }
             limitRow.style.display = '';
-            if (!model.isAuto) lastEffortIdx = model.index;
+            if (!model.isAuto) lastEffortIdx[role] = model.index;
 
             const len = model.stops.length;
             let currentIndex = model.index;
@@ -717,7 +806,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 tip: '跟随模型设置（' + followLabel + '）',
                 className: 'ai-model-picker-effort-reset',
                 onClick: () => {
-                    setReasoningLevelFor(activeProfile, activeEntry, '');
+                    if (setReasoningLevelFor(activeProfile, activeEntry, '') === false) return;
                     flash((activeEntry.model || '未命名模型') + ' 思考强度已跟随模型设置：' + followLabel);
                     renderList();
                     renderLimits();
@@ -761,7 +850,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 const pct = (effortPositionRatio(pos, len) * 100).toFixed(3) + '%';
                 sliderWrap.classList.remove('is-snapping');
                 body.classList.remove('is-auto');
-                fillEl.style.width = 'calc(' + pct + ' + 28px)';
+                fillEl.style.width = pct;
                 thumbEl.style.left = pct;
                 valueLabel.textContent = model.stops[idx].label;
                 valueLabel.classList.remove('is-auto');
@@ -800,7 +889,8 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             slider.control.setAttribute('aria-label', '思考强度');
             if (len <= 1) slider.control.disabled = true;
 
-            railEl.append(fillEl, dotsEl, thumbEl);
+            trackEl.appendChild(fillEl);
+            railEl.append(dotsEl, thumbEl);
             sliderWrap.append(trackEl, railEl, slider.element);
 
             const ticks = document.createElement('div');
@@ -824,7 +914,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             function applyLevel(level: string) {
                 const current = readInfo();
                 if (current.value === level) return;
-                setReasoningLevelFor(activeProfile, activeEntry, level);
+                if (setReasoningLevelFor(activeProfile, activeEntry, level) === false) return;
                 syncReset();
                 const nextLabel = readInfo().label;
                 flash('已更新 ' + (activeEntry.model || '未命名模型') + ' 思考强度：' + nextLabel);
@@ -843,7 +933,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 slider.setValue(idx);
                 body.classList.toggle('is-auto', autoMode);
                 const pct = (effortPositionRatio(idx, len) * 100).toFixed(3) + '%';
-                fillEl.style.width = 'calc(' + pct + ' + 28px)';
+                fillEl.style.width = pct;
                 thumbEl.style.left = pct;
                 valueLabel.textContent = autoMode ? model.autoLabel : model.stops[idx].label;
                 valueLabel.classList.toggle('is-auto', autoMode);
@@ -868,7 +958,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 dragging = false;
                 currentIndex = idx;
                 currentIsAuto = false;
-                lastEffortIdx = idx;
+                lastEffortIdx[role] = idx;
                 paintStop(idx, false, true);
                 applyLevel(model.stops[idx].value);
             }
@@ -880,7 +970,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             function applyAuto() {
                 dragging = false;
                 currentIsAuto = true;
-                lastEffortIdx = currentIndex;
+                lastEffortIdx[role] = currentIndex;
                 paintStop(currentIndex, true, true);
                 applyLevel('auto');
             }
@@ -956,12 +1046,32 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 setNav(navIndex < 0 ? flatItems.length - 1 : navIndex - 1);
             } else if (e.key === 'Enter') {
                 e.preventDefault();
+                // 顾问首行是「无」：仅显式导航到它才清空，搜索回车只选唯一可用模型。
+                if (activeTab === 'advisor' && navIndex < 0) {
+                    if (search.value.trim() && flatItems.length === 2) flatItems[1].click();
+                    return;
+                }
                 const target = flatItems[navIndex >= 0 ? navIndex : 0];
                 if (target) target.click();
             }
             // Esc 不在这里处理：浮层已进全局弹层栈，栈按层序关
         });
 
+        function expandSelectedAccount() {
+            const page = advisorPage();
+            const account = page ? page.target()?.account : sessionModelRef(currentSession()).profile;
+            if (account) collapsedAccounts.delete(account.id);
+            if (page) advisorMembers.clear();
+        }
+
+        function centerSelected() {
+            const row = listBox.querySelector<HTMLElement>('.ai-model-picker-item.active');
+            if (!row || !listBox.clientHeight) return;
+            const bounds = row.getBoundingClientRect();
+            listBox.scrollTop += bounds.top - listBox.getBoundingClientRect().top + (bounds.height - listBox.clientHeight) / 2;
+        }
+
+        expandSelectedAccount();
         renderList();
         renderLimits();
         // 打开时对开启额度查询的账号补查一次：选择器只 peek 缓存，而缓存只在设置页 /
@@ -996,6 +1106,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         const top = Math.max(margin, Math.min(rawTop, window.innerHeight - height - margin));
         picker.style.left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin)) + 'px';
         picker.style.top = top + 'px';
+        centerSelected();
         picker.style.visibility = '';
         search.focus();
         if (modelPickerStackHandle) modelPickerStackHandle.dispose();
@@ -1012,5 +1123,5 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         {showModelPicker:()=>void;closeModelPicker:()=>void} {
         return createAIModelPicker({...ctx,...ports,el:{modelChip:button} as AIDomRefs});
     }
-    return {showModelPicker, closeModelPicker, forSession};
+    return {showModelPicker, closeModelPicker, forSession, refreshAdvisor: () => refreshAdvisorPage?.()};
 }

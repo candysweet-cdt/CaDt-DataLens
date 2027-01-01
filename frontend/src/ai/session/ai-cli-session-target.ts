@@ -8,14 +8,14 @@
 //      记忆、AGENTS.md 与用户预期的仓库不一致——宁可拒绝，不要悄悄换仓库。
 //   ② **档位只许更窄**：续跑请求的权限档不得比该会话已有档位更宽。这条同时是给无头写档开的
 //      唯一受控出口：用户必须在面板里把该会话放到 auto / full，CLI 才可能写文件；命令行自己
-//      升不上去（与编排执行会话同口径，见 ai-orchestration-sessions.ts 语义①）。
+//      升不上去（与无头执行会话同口径，见 ai-execution-sessions.ts）。
 //   ③ **占用不抢**：本地在跑（流式 / 压缩）或跨窗口 / 跨进程租约被持有，一律报 busy，
 //      不去 acquire 别人的租约——两个写入者交替改写同一份 JSONL 比拒绝执行糟得多。
 //   ④ 懒加载会话（`_stub`）必须先读盘；读不出来不许起轮（正文缺失时起轮会写出一份没有历史的会话）。
 import {SCOPE_RANK} from './ai-session-create-command.ts';
 import {forkMessages, forkSettings} from './ai-session-fork.ts';
 
-/** 会话对象（值类型未收口，同编排模块口径标 any）。 */
+/** 会话对象（值类型未收口，同无头模块口径标 any）。 */
 type SessionLike = any;
 
 export type CLISessionTargetDeps = {
@@ -91,7 +91,7 @@ export function pickResumeTarget(
  * 档位宽窄：请求档不得比会话已有档更宽。
  *
  * 注意 SCOPE_RANK 的方向是**数值越小越宽**（full:0 / auto:1 / edit:2 / read:3），
- * 与 ai-orchestration-sessions.ts 的「编排执行会话不能比发起会话更宽」同一条判定：
+ * 与 ai-execution-sessions.ts 的「无头执行会话不能比发起会话更宽」同一条判定：
  * 请求档的排名更小 = 更宽 = 拒绝。别照「数字大 = 权限高」的直觉反着写。
  */
 export function isWiderThanSession(permission: string, sessionScope: string): boolean {

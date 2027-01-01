@@ -11,7 +11,7 @@ import {createAIStreamTicker} from '../../../src/ai/chat/ai-stream-ticker.ts';
 // HTMLElement（真实签名收 HTMLElement），逐处断言 DOM 形状买不到安全。
 function nodeWith(childrenBySelector = {}): any {
     const el = {
-        className: '', textContent: '', dataset: {},
+        isConnected: true, className: '', textContent: '', dataset: {},
         querySelector: (sel) => childrenBySelector[sel] || null,
         querySelectorAll: (sel) => childrenBySelector['all:' + sel] || [],
     };
@@ -90,6 +90,25 @@ test('streamPhaseOf：别的会话的待办不算在我头上', () => {
     } finally { restore(); }
 });
 
+test('排队与重试按轮次过滤，已结束的快速命令在空回复前显示结果', () => {
+    const assistant = {role: 'assistant', content: ''};
+    const s = {...live(), roundId: 'now', assistant};
+    const tool = {role: 'tool', name: 'run_command', status: 'done',
+        compactEvidence: {value: {kind: 'exit', code: 0, timedOut: false}}};
+    const {mod, restore} = setup({streams: {s1: s}, sessions: {s1: {messages: [tool, assistant]}}});
+    try {
+        assert.equal(mod.streamPhaseOf('s1', {...s, retryNote: {roundId: 'old'}}), 'wait');
+        assert.equal(mod.streamPhaseOf('s1', {...s, retryNote: {roundId: 'now'}}), 'retry');
+        assert.equal(mod.streamPhaseOf('s1', {...s, queueNote: {roundId: 'now'}}), 'queue');
+        const bar = nodeWith({'.ai-streaming-label': {textContent: ''}});
+        mod.ensureProcessTicker(bar, 's1');
+        assert.equal(bar.dataset.mood, 'happy');
+        assistant.content = '回复';
+        mod.refreshStreamingPhrase(bar, 's1');
+        assert.equal(bar.dataset.phase, 'talk');
+    } finally { mod.dispose(); restore(); }
+});
+
 test('streamPhaseOf：最后一条是工具消息也算 tool 阶段', () => {
     const {mod, restore} = setup({sessions: {s1: {id: 's1', messages: [{role: 'tool'}]}}});
     try {
@@ -101,19 +120,19 @@ test('refreshStreamingPhrase：没有 label / 没有流时什么都不做', () =
     const idle = setup();
     try {
         const bar = nodeWith({'.ai-streaming-label': null});
-        assert.doesNotThrow(() => idle.mod.refreshStreamingPhrase(bar));
+        assert.doesNotThrow(() => idle.mod.refreshStreamingPhrase(bar, 's1'));
         assert.equal(Object.keys(bar.dataset).length, 0, '没有 label 不该写 dataset');
 
         const noStream = setup({current: null});
         try {
             const bar2 = nodeWith({'.ai-streaming-label': {textContent: ''}});
-            noStream.mod.refreshStreamingPhrase(bar2);
+            noStream.mod.refreshStreamingPhrase(bar2, 's1');
             assert.equal(bar2.dataset.phase, undefined, '没有当前会话/流时提前返回');
         } finally { noStream.restore(); }
     } finally { idle.restore(); }
 });
 
-test('refreshStreamingPhrase：写入阶段与文案基准，且相同文案不重复赋值', () => {
+test('refreshStreamingPhrase：重绘沿用同一条流的文案，相同文案不重复赋值', () => {
     const {mod, restore} = setup({
         current: {id: 's1'},
         streams: {s1: live({thinkStartedAt: 1})},
@@ -121,19 +140,16 @@ test('refreshStreamingPhrase：写入阶段与文案基准，且相同文案不�
     try {
         const label = {textContent: ''};
         const bar = nodeWith({'.ai-streaming-label': label});
-        mod.refreshStreamingPhrase(bar);
+        mod.refreshStreamingPhrase(bar, 's1');
         assert.equal(bar.dataset.phase, 'think');
-        assert.ok(bar.dataset.phraseBaseAt, '缺基准时要补上');
-        assert.ok(bar.dataset.phraseSalt, '缺偏移时要补上');
+        assert.equal(bar.dataset.mood, 'think');
         assert.match(label.textContent, /^「.+」$/, '文案经 personaText 包装');
 
         // 同一时刻再刷一次：文案不变 → 不重写（避免无谓 DOM 写）
         let writes = 0;
         const stable = {get textContent() { return label.textContent; }, set textContent(v) { writes += 1; label.textContent = v; }};
         const bar2 = nodeWith({'.ai-streaming-label': stable});
-        bar2.dataset.phraseBaseAt = bar.dataset.phraseBaseAt;
-        bar2.dataset.phraseSalt = bar.dataset.phraseSalt;
-        mod.refreshStreamingPhrase(bar2);
+        mod.refreshStreamingPhrase(bar2, 's1');
         assert.equal(writes, 0, '文案没变时不该再写 DOM（每 100ms 一次的白写会拖慢流式渲染）');
     } finally { restore(); }
 });
@@ -142,15 +158,23 @@ test('压缩进度优先于轮播，只在目标会话刷新，结束后无流�
     const label = {textContent: ''};
     const bar = nodeWith({'.ai-streaming-label': label});
     const job = {id: 'job', sessionId: 's1', buffer: '', committing: false};
-    const current = {id: 's2'};
-    const env = setup({current, messages: nodeWith({'all:.ai-streaming-bar': [bar]})});
+    const streams = {s2: live({thinkStartedAt: 1})};
+    const env = setup({streams});
+    const panel = nodeWith({'.ai-streaming-label': {textContent: ''}});
+    const timer = {textContent: '0.3 秒'};
+    const second = nodeWith({'.ai-process-timer': timer});
+    second.dataset.processStart = String(Date.now() - 5000);
     setCompactRun(job);
     try {
-        env.mod.ensureProcessTicker();
-        assert.equal(env.timers.size, 0);
-        current.id = 's1';
-        env.mod.ensureProcessTicker();
+        env.mod.ensureProcessTicker(panel, 's2');
+        env.mod.ensureProcessTicker(bar, 's1');
+        env.mod.ensureProcessTicker(second, 's1');
         env.fireTick();
+        assert.equal(panel.dataset.phase, 'think');
+        assert.notEqual(timer.textContent, '0.3 秒');
+        streams.s2 = null;
+        env.mod.stopProcessTicker();
+        assert.equal(env.timers.size, 1);
         assert.equal(label.textContent, '正在压缩上下文');
         job.buffer = 'abc';
         env.fireTick();
@@ -167,31 +191,36 @@ test('压缩进度优先于轮播，只在目标会话刷新，结束后无流�
 test('ensureProcessTicker：没有流不启动；有流启动 100ms ticker', () => {
     const idle = setup({streaming: false});
     try {
-        idle.mod.ensureProcessTicker();
+        idle.mod.ensureProcessTicker(nodeWith(), 's1');
         assert.equal(idle.timers.size, 0, '没有在飞的流不该起定时器');
     } finally { idle.restore(); }
 
-    const running = setup({streaming: true});
+    const running = setup({streams: {s1: live()}});
     try {
-        running.mod.ensureProcessTicker();
+        running.mod.ensureProcessTicker(nodeWith(), 's1');
         assert.equal(running.timers.size, 1);
         assert.equal([...running.timers.values()][0].ms, 100);
-        running.mod.ensureProcessTicker();
+        running.mod.ensureProcessTicker(nodeWith(), 's1');
         assert.equal(running.timers.size, 1, '重复调用不该叠出第二个 ticker');
     } finally { running.restore(); }
 });
 
-test('ticker 回调：面板关了 / 流结束时自动停', () => {
-    const closed = setup({streaming: true, open: false});
+test('ticker 回调：视图卸载 / 流结束时自动停', () => {
+    const closed = setup({streams: {s1: live()}});
     try {
-        closed.mod.ensureProcessTicker();
+        const bar = nodeWith();
+        closed.mod.ensureProcessTicker(bar, 's1');
+        bar.isConnected = false;
         closed.fireTick();
-        assert.equal(closed.timers.size, 0, '面板关闭后 ticker 必须自停，否则后台空转');
+        assert.equal(closed.timers.size, 0);
+        closed.mod.ensureProcessTicker(nodeWith(), 's1');
+        closed.mod.dispose();
+        assert.equal(closed.timers.size, 0);
     } finally { closed.restore(); }
 
     const done = setup({streaming: false});
     try {
-        done.mod.ensureProcessTicker();
+        done.mod.ensureProcessTicker(nodeWith(), 's1');
         assert.equal(done.timers.size, 0);
         done.mod.stopProcessTicker(); // 无 ticker 时调用不该炸
     } finally { done.restore(); }
@@ -211,7 +240,7 @@ test('ticker 回调：刷新每条状态条的计时文本与提示文案', () =
         messages: nodeWith({'all:.ai-streaming-bar': [bar]}),
     });
     try {
-        mod.ensureProcessTicker();
+        mod.ensureProcessTicker(bar, 's1');
         assert.equal(timers.size, 1);
         for (const [, t] of timers) t.fn();
         assert.match(timerEl.textContent, /秒|:\d\d/, '计时文本要按 aiFormatLiveDuration 的格式刷新');

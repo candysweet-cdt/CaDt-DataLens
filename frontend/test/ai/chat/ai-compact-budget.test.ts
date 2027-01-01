@@ -73,14 +73,13 @@ test('并行调用按实例提取状态，回执不携带命令或输出，截�
     assert.ok(aiEstimateTokens(block) <= 500);
 });
 
-test('50%、80%、95% 软线按配置生效，关闭自动不改变发送硬线',()=>{
-    assert.equal(compactLimitsFor({}, {autoCompactThreshold:.55}, 100000).soft,55000);
-    assert.equal(compactLimitsFor({}, {autoCompactThreshold:.55}, 100001).soft,55001);
-    for (const [threshold,soft] of [[.5,16000],[.8,25600],[.95,30400]]) {
-        for (const autoCompact of [true,false]) {
-            const limits = compactLimitsFor({},{autoCompact,autoCompactThreshold:threshold},32000);
-            assert.equal(limits.soft,soft);
-            assert.equal(limits.hard,32001);
+test('自动压缩随窗口分档并向上取整，旧配置和自动开关不改变预算', () => {
+    for (const [size, soft] of [[32000, 25600], [100001, 85001], [128000, 108800],
+        [200000, 180000], [1000000, 950000]]) {
+        for (const autoCompact of [true, false]) {
+            const limits = compactLimitsFor({}, {autoCompact, autoCompactThreshold: .55}, size);
+            assert.equal(limits.soft, soft);
+            assert.equal(limits.hard, size + 1);
         }
     }
 });

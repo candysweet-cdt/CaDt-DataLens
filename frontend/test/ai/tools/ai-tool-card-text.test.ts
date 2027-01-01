@@ -61,6 +61,13 @@ test('toolStateText：后台命令三态带退出码', () => {
     assert.equal(mod.toolStateText({name: 'background_command', bg: {state: 'exited', code: 0}}), '已结束（退出码 0）');
 });
 
+test('read_reference 审批允许不等于读取成功，也不是应用更改', () => {
+    const state = (status: string) => mod.toolStateText({name: 'read_reference', status, approval: {kind: 'action', state: 'approved'}});
+    assert.equal(state('running'), '读取中…');
+    assert.equal(state('done'), '已读取');
+    assert.equal(state('error'), '未读取');
+});
+
 test('toolStateText：审批五态 × 三种 kind', () => {
     const st = (approval, extra = {}) => mod.toolStateText({name: 'write_file', approval, ...extra});
     assert.equal(st({state: 'pending'}), '等待审批…');
@@ -100,8 +107,6 @@ test('待审批占位条：五种 kind 的文案，且挂到容器', () => {
         [{kind: 'command'}, /命令待审批/],
         [{kind: 'worktree'}, /隔离工作区操作待审批/],
         [{kind: 'action'}, /操作待审批/],
-        [{kind: 'orchestration', mode: 'control'}, /编排控制待确认/],
-        [{kind: 'orchestration', mode: 'plan'}, /编排计划待批准/],
         [{kind: 'edit'}, /更改待审批/],
     ];
     for (const [approval, re] of cases) {

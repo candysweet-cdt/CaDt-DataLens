@@ -29,6 +29,7 @@
 import {snapshotFailureCode} from '../tools/isolation-failure.ts';
 import {inspectReadWindow} from '../tools/ai-file-tools.ts';
 import {ARGUMENT_ERROR_CODES} from '../tools/ai-tool-contract.ts';
+import {READ_REFERENCE_DEFAULTS} from '../tools/ai-reference-policy.ts';
 import type {ToolArgumentIssue} from '../tools/ai-tool-contract.ts';
 
 type Dict = Record<string, any>;
@@ -126,7 +127,7 @@ export function isRepeatGuardExempt(name: unknown, args?: unknown): boolean {
 // （见 toolAttachedMediaSignature）；列进观察类是让「图在变」时参数计数一并重置。
 // 审计补齐：browser_snapshot / hidden_browser_read / terminal / browser_wait 是
 // 页面/终端的观察口（页面加载中反复快照、等终端输出都是标准用法），session_list /
-// schedule_list / orchestration_status / cognition_status / memory_list / skill_list /
+// schedule_list / cognition_status / memory_list / skill_list /
 // preference_list / reminder_list / env_list 是纯读取清单类——结果随状态变化、文本签名
 // 能感知，但不在观察类时参数计数不重置，同参数连调 8 次会被③参数兜底误拦。
 export const OBSERVE_TOOLS = Object.freeze(new Set([
@@ -134,7 +135,7 @@ export const OBSERVE_TOOLS = Object.freeze(new Set([
     'read_image', 'read_video', 'web_fetch', 'web_search',
     'browser_screenshot', 'app_control',
     'browser_snapshot', 'hidden_browser_read', 'terminal', 'browser_wait', 'run_command',
-    'session_list', 'schedule_list', 'orchestration_status', 'cognition_status',
+    'session_list', 'schedule_list', 'cognition_status',
     'memory_list', 'skill_list', 'preference_list', 'reminder_list', 'env_list',
 ]));
 
@@ -188,6 +189,7 @@ const PATH_KEYS = Object.freeze(new Set([
 // 未登记的带参工具必须在 TOOL_PARAM_REGISTERED 里显式出现（= 确认过无需归一）。
 export const TOOL_PARAM_DEFAULTS: Record<string, Record<string, unknown> | null> = Object.freeze({
     read_file: {offset: 0, limit: 65536},
+    read_reference: READ_REFERENCE_DEFAULTS,
     list_dir: {depth: 1},
     code_outline: {action: 'read', offset: 0, limit: 200, sectionsOnly: false},
     // work_tools 的 action 缺省按 enter 执行（plan-bundle：aiTextOf(input.action).trim() || 'enter'）
@@ -201,7 +203,7 @@ export const TOOL_PARAM_DEFAULTS: Record<string, Record<string, unknown> | null>
 // 已登记「参数归一」判定的工具全集（有默认值的在上面，其余为确认无需归一）。
 // 守卫测试按 AI_TOOL_DEFS 双向核对：新增带参工具漏登记 = 静默漏检，编译期完全看不见。
 export const TOOL_PARAM_REGISTERED = Object.freeze(new Set([
-    'list_dir', 'read_file', 'code_outline', 'read_image', 'read_video', 'search_text', 'glob',
+    'list_dir', 'read_file', 'read_reference', 'code_outline', 'read_image', 'read_video', 'search_text', 'glob',
     'memory_read', 'memory_write', 'query_app_action', 'preference_write', 'preference_remove',
     'skill_use', 'session_history', 'session_search', 'session_read', 'notify_send',
     'reminder_add', 'reminder_update', 'reminder_remove', 'start_timer', 'stop_timer',
@@ -214,8 +216,7 @@ export const TOOL_PARAM_REGISTERED = Object.freeze(new Set([
     'browser_wait', 'browser_scroll', 'browser_hover', 'browser_select', 'browser_evaluate',
     'browser_resize', 'hidden_browser_read', 'env_create', 'ocr', 'translate_text', 'text_to_speech',
     'transcribe_audio', 'terminal', 'windows_control_mode', 'work_tools', 'cognition_read', 'cognition_edit',
-    'cognition_status', 'orchestration_plan', 'orchestration_report', 'orchestration_status',
-    'orchestration_control',
+    'cognition_status',
 ]));
 
 // FNV-1a 32 位（手写，体积预算 0）：签名与桶键都用它。

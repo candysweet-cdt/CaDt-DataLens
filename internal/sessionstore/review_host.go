@@ -1,3 +1,5 @@
+// 轮次审阅只持有可丢弃的差异，不持有文件写权。回执在内存聚合，封存才写私有存储。
+// 读、清空和封存仍校验窗口、会话与真实目录身份。
 package sessionstore
 
 import (
@@ -8,7 +10,6 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -17,254 +18,183 @@ var errReviewDenied = errors.New("review identity or capability unavailable")
 const maxReviewTickets = 16
 
 type pendingReview struct {
-	barrier                           string
-	intent, intentFailed              bool
+	barrier, token                    string
 	configured                        *turnreview.Policy
-	mu                                sync.Mutex
 	owner, session, turn, scope, root string
 	lease                             *sessionLeaseEntry
 	gen                               int64
-	ops                               map[string]struct{}
 	records                           []turnreview.Record
 	bytes                             int
-	partial, closed                   bool
+	partial                           bool
 	timer                             *time.Timer
 }
-type ReviewSaveResult struct {
-	Attempted bool                   `json:"attempted"`
-	Saved     *fileio.SaveFileResult `json:"saved,omitempty"`
-	Reason    string                 `json:"reason,omitempty"`
+
+type writeObserver struct {
+	*pendingReview
+	parent string
 }
 
-func ownedReviewLease(id, owner string) *sessionLeaseEntry {
-	sessionLeaseMu.Lock()
-	defer sessionLeaseMu.Unlock()
-	if e := sessionLeases[id]; e != nil && owner != "" && e.holders[owner] > 0 {
-		return e
+// 计时器只回收失去原租约且未正常封存的记录。长时间等待审批也不算失活。
+func (s *Service) reapReview(p *pendingReview) {
+	s.reviewMu.Lock()
+	defer s.reviewMu.Unlock()
+	if s.reviewPending[p.token] != p {
+		return
 	}
-	return nil
+	if ownsTurnLease(p.lease, p.session, p.owner) {
+		p.timer.Reset(time.Hour)
+		return
+	}
+	delete(s.reviewPending, p.token)
+	p.records = nil
 }
-func (s *Service) AITurnReviewBegin(ctx context.Context, session, turn, workspace string) (string, error) {
-	s.reviewLife.RLock()
-	defer s.reviewLife.RUnlock()
-	if !reviewTokenID(turn) {
-		return "", errReviewDenied
+
+func (s *Service) observerFor(ctx context.Context, w *TurnFileWrite, lease *sessionLeaseEntry) *pendingReview {
+	// 同一租约的首次采集串行，不在进程共享锁内查会话元数据或读审阅索引。
+	lease.reviewInit.Lock()
+	defer lease.reviewInit.Unlock()
+	s.reviewMu.Lock()
+	for _, p := range s.reviewPending {
+		if p.lease == lease && p.session == w.Session && p.owner == s.owner(ctx) && p.turn == w.Turn && sameReviewPath(p.root, w.Workspace) {
+			s.reviewMu.Unlock()
+			return p
+		}
 	}
-	scope, root, err := s.reviewAccess(ctx, session, workspace)
+	s.reviewMu.Unlock()
+	if lease.reviewClaimed {
+		return nil
+	}
+	lease.reviewClaimed = true
+	scope, root, err := s.reviewAccess(ctx, w.Session, w.Workspace)
 	if err != nil {
-		return "", err
+		return nil
 	}
-	owner := s.owner(ctx)
-	lease := ownedReviewLease(session, owner)
-	if lease == nil {
-		return "", errReviewDenied
-	}
-	barrier, e := s.reviews.Barrier(scope, session)
-	if e != nil {
-		return "", e
+	barrier, err := s.reviews.TryReviewBarrier(scope, w.Session)
+	if err != nil {
+		return nil
 	}
 	s.reviewMu.Lock()
 	defer s.reviewMu.Unlock()
-	for key, p := range s.reviewPending {
-		if p.session == session && p.turn == turn {
-			if p.lease == lease && p.owner == owner && p.scope == scope {
-				return key, nil
-			}
-			return "", errReviewDenied
-		}
-	}
 	if len(s.reviewPending) >= maxReviewTickets {
-		return "", errReviewDenied
+		return nil
 	}
-	sessionLeaseMu.Lock()
-	if sessionLeases[session] != lease || lease.holders[owner] <= 0 || lease.reviewClaimed {
-		sessionLeaseMu.Unlock()
-		return "", errReviewDenied
-	}
-	lease.reviewClaimed = true
-	sessionLeaseMu.Unlock()
-	now := time.Now().UnixMicro()
-	if now <= s.reviewNext {
-		now = s.reviewNext + 1
-	}
-	s.reviewNext = now
-	key := rand.Text()
-	p := &pendingReview{barrier: barrier, owner: owner, session: session, scope: scope, root: root, turn: turn, lease: lease, gen: now, ops: make(map[string]struct{})}
-	s.reviewPending[key] = p
-	// Bounded idle/crashed window storage; never spawn polling goroutines.
-	p.timer = time.AfterFunc(time.Hour, func() {
-		s.reviewMu.Lock()
-		if s.reviewPending[key] == p {
-			delete(s.reviewPending, key)
-		}
-		s.reviewMu.Unlock()
-	})
-	return key, nil
-}
-func (s *Service) reviewTicket(ctx context.Context, session, turn, token string) (*pendingReview, error) {
-	s.reviewMu.Lock()
-	p := s.reviewPending[token]
-	s.reviewMu.Unlock()
-	if p == nil || p.owner != s.owner(ctx) || p.session != session || p.turn != turn {
-		return nil, errReviewDenied
-	}
-	return p, nil
+	s.reviewNext = max(s.reviewNext+1, time.Now().UnixMicro())
+	p := &pendingReview{token: rand.Text(), barrier: barrier, owner: s.owner(ctx), session: w.Session, scope: scope, root: root, turn: w.Turn, lease: lease, gen: s.reviewNext}
+	s.reviewPending[p.token] = p
+	p.timer = time.AfterFunc(time.Hour, func() { s.reapReview(p) })
+	return p
 }
 
-// A false attempted response is only produced before entering the mutation path.
-// A rejected promise, stale lease, conflict, or unknown outcome must never retry.
-func (s *Service) AITurnReviewSave(ctx context.Context, session, turn, token, opID, rel, content, eol string, bom bool, encoding, expected string, absent bool) (ReviewSaveResult, error) {
-	s.reviewLife.RLock()
+func (s *Service) observeTurnWrite(ctx context.Context, w *TurnFileWrite, lease *sessionLeaseEntry) *writeObserver {
+	if s.reviews == nil || !reviewTokenID(w.Turn) || w.Rel == "" || !s.reviewLife.TryRLock() {
+		return nil
+	}
 	defer s.reviewLife.RUnlock()
-	stop := ReviewSaveResult{Attempted: true}
-	p, err := s.reviewTicket(ctx, session, turn, token)
+	// 审阅路径必须来自已审批的绝对目标，不接受额外的路径探测。
+	if !filepath.IsAbs(w.Workspace) || !filepath.IsLocal(w.Rel) || !sameReviewPath(w.Path, filepath.Join(w.Workspace, w.Rel)) {
+		return nil
+	}
+	// 先过滤不可收集的路径，避免仅操作私有文件的会话占用待封存名额。
+	candidate, ok := reviewCandidate(w.Workspace, w.Rel, s.deps.ReviewRoot)
+	if !ok || !sameReviewPath(w.Path, candidate) {
+		return nil
+	}
+	p := s.observerFor(ctx, w, lease)
+	if p == nil || !matchesReviewRoot(p.root, p.scope) {
+		return nil
+	}
+	parent, err := fileio.DirectoryReviewKey(filepath.Dir(w.Path))
 	if err != nil {
-		return stop, err
+		return nil
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.closed || !reviewTokenID(opID) || ownedReviewLease(session, p.owner) != p.lease {
-		return stop, errReviewDenied
+	return &writeObserver{pendingReview: p, parent: parent}
+}
+
+// 清空、关闭和封存均可先于回执返回；只允许追加到原对象，不得重建已撤销的记录。
+func (s *Service) recordTurnWrite(o *writeObserver, w *TurnFileWrite, r *fileio.WriteReceipt) bool {
+	if r == nil || !s.reviewLife.TryRLock() {
+		return false
 	}
-	// Pin the exact lease across ordinary write + receipt. A normal stream
-	// release cannot let a second owner race a receipt still in flight. Forced
-	// window teardown invalidates it and is checked again before publication.
-	sessionLeaseMu.Lock()
-	if sessionLeases[session] != p.lease || p.lease.holders[p.owner] <= 0 {
-		sessionLeaseMu.Unlock()
-		return stop, errReviewDenied
+	defer s.reviewLife.RUnlock()
+	parent, err := fileio.DirectoryReviewKey(filepath.Dir(w.Path))
+	candidate, ok := reviewCandidate(o.root, w.Rel, s.deps.ReviewRoot)
+	if err != nil || parent != o.parent || !ok || !sameReviewPath(w.Path, candidate) || !matchesReviewRoot(o.root, o.scope) {
+		return false
 	}
-	p.lease.holders[p.owner]++
-	sessionLeaseMu.Unlock()
-	defer s.AISessionLeaseRelease(ctx, session)
-	if _, dup := p.ops[opID]; dup {
-		return stop, errors.New("duplicate review operation")
+	s.reviewMu.Lock()
+	defer s.reviewMu.Unlock()
+	p := o.pendingReview
+	if s.reviewPending[p.token] != p || !ownsTurnLease(p.lease, p.session, p.owner) {
+		return false
 	}
-	if len(p.ops) >= 256 {
-		p.partial = true
-		return ReviewSaveResult{Reason: "capacity"}, nil
+	kind, evidence := "modify", "observed"
+	if !r.BeforeExists {
+		kind, evidence = "create", "created"
 	}
-	p.ops[opID] = struct{}{}
-	// Session metadata was resolved on Begin under this exact lease. Pin the
-	// original real root here; do not rescan every session bucket for every
-	// write. Seal rechecks persistent ownership. The window's current workspace
-	// view is intentionally not part of the check (switching the view in a
-	// multi-workspace window must not revoke an in-flight turn).
-	if !matchesReviewRoot(p.root, p.scope) {
-		return stop, errReviewDenied
-	}
-	if p.bytes+len(content) > 4<<20 {
-		p.partial = true
-		return ReviewSaveResult{Reason: "capacity"}, nil
-	}
-	path, ok := reviewCandidate(p.root, rel, s.deps.ReviewRoot)
-	if !ok {
-		p.partial = true
-		return ReviewSaveResult{Reason: "not-captured"}, nil
-	}
-	// A crash between file publication and seal leaves only a bounded, opaque
-	// "uncertain" marker. It is NOT authority to retry or resurrect a write.
-	if !p.intent && !p.intentFailed {
-		if e := s.reviews.Pending(p.scope, session, turn, p.gen, p.barrier); e != nil {
-			p.intentFailed = true
-		} else {
-			p.intent = true
+	next := turnreview.Record{Evidence: evidence, OpID: w.OpID, RelPath: w.Rel, Kind: kind, Before: r.Before, After: r.After, BeforeExists: r.BeforeExists, AfterExists: true, BeforeVersion: r.BeforeVersion, AfterVersion: r.AfterVersion}
+	return p.appendRecord(next)
+}
+
+// 高频连续编辑只保留首尾，避免几十次小改吃掉整轮预算。先核对字节与版本，断链交存储层剔除。
+func (p *pendingReview) appendRecord(next turnreview.Record) bool {
+	for i := len(p.records) - 1; i >= 0; i-- {
+		prev := &p.records[i]
+		if prev.RelPath != next.RelPath {
+			continue
 		}
-	}
-	if p.intentFailed {
-		p.partial = true
-		return ReviewSaveResult{Reason: "not-captured"}, nil
-	}
-	parentKey, keyErr := fileio.DirectoryReviewKey(filepath.Dir(path))
-	if keyErr != nil {
-		p.partial = true
-		return ReviewSaveResult{Reason: "not-captured"}, nil
-	}
-	allowed := func() bool {
-		candidate, ok := reviewCandidate(p.root, rel, s.deps.ReviewRoot)
-		stable, kerr := fileio.DirectoryReviewKey(filepath.Dir(path))
-		if kerr != nil || parentKey != stable {
+		if prev.AfterVersion == "" || prev.AfterVersion != next.BeforeVersion || prev.After != next.Before {
+			break
+		}
+		size := p.bytes + len(next.After) - len(prev.After)
+		if size > 3<<20 {
+			p.partial = true
 			return false
 		}
-		return ok && sameReviewPath(path, candidate) && ownedReviewLease(session, p.owner) == p.lease && matchesReviewRoot(p.root, p.scope)
+		prev.After, prev.AfterVersion = next.After, next.AfterVersion
+		prev.Evidence = "observed"
+		p.bytes = size
+		return true
 	}
-	saved, r, err := fileio.SaveTextWithReceipt(path, content, eol, bom, encoding, expected, absent, allowed)
-	if errors.Is(err, fileio.ErrReceiptUnavailable) {
-		if ownedReviewLease(session, p.owner) != p.lease || !matchesReviewRoot(p.root, p.scope) {
-			return stop, errReviewDenied
-		}
+	size := p.bytes + len(next.Before) + len(next.After)
+	if len(p.records) >= 256 || size > 3<<20 {
 		p.partial = true
-		return ReviewSaveResult{Reason: "not-captured"}, nil
+		return false
 	}
-	if err != nil {
-		p.partial = true
-		return stop, err
-	}
-	stop.Saved = saved
-	if r == nil {
-		if saved != nil && saved.OK {
-			p.partial = true
-		}
-		return stop, nil
-	}
-	if p.bytes+len(r.Before)+len(r.After) > 4<<20 {
-		p.partial = true
-		return stop, nil
-	}
-	kind := "modify"
-	if !r.BeforeExists {
-		kind = "create"
-	}
-	evidence := "observed"
-	if kind == "create" {
-		evidence = "created"
-	}
-	p.records = append(p.records, turnreview.Record{Evidence: evidence, OpID: opID, RelPath: filepath.ToSlash(rel), Kind: kind, Before: r.Before, After: r.After, BeforeExists: r.BeforeExists, AfterExists: true, BeforeVersion: r.BeforeVersion, AfterVersion: r.AfterVersion})
-	p.bytes += len(r.Before) + len(r.After)
-	return stop, nil
+	p.records = append(p.records, next)
+	p.bytes = size
+	return true
 }
 
-// Seal may run after the stream releases its lease. It can publish only the
-// already captured bytes, once; storage rejects stale generations.
+// 回合结束后异步调用。先摘下内存记录，再进行耗时的存储操作；不再阻塞下一轮文件写入。
 func (s *Service) AITurnReviewSeal(ctx context.Context, session, turn, token string, partial, history bool, n, days int) (turnreview.Review, error) {
 	s.reviewLife.RLock()
 	defer s.reviewLife.RUnlock()
-	p, err := s.reviewTicket(ctx, session, turn, token)
-	if err != nil {
-		return turnreview.Review{}, err
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.closed {
+	s.reviewMu.Lock()
+	p := s.reviewPending[token]
+	if p == nil || p.owner != s.owner(ctx) || p.session != session || p.turn != turn {
+		s.reviewMu.Unlock()
 		return turnreview.Review{}, errReviewDenied
 	}
+	delete(s.reviewPending, token)
+	p.timer.Stop()
+	s.reviewMu.Unlock()
 	scope, _, err := s.reviewAccess(ctx, session, p.root)
 	if err != nil || scope != p.scope {
 		return turnreview.Review{}, errReviewDenied
 	}
-	p.closed = true
-	s.reviewMu.Lock()
-	delete(s.reviewPending, token)
-	p.timer.Stop()
-	s.reviewMu.Unlock()
-	policy := turnreview.Policy{Partial: partial || p.partial, History: history, MaxTurns: n, Days: days}
+	policy := turnreview.Policy{History: history, MaxTurns: n, Days: days}
 	if p.configured != nil {
-		partial := policy.Partial
 		policy = *p.configured
-		policy.Partial = partial
 	}
-	if p.intentFailed {
-		p.records = nil
-		p.ops = nil
-		return turnreview.Review{Status: "unavailable", Turn: turn, Generation: p.gen}, nil
+	policy.Partial = partial || p.partial
+	if len(p.records) == 0 {
+		return turnreview.Review{Status: "metadata", Turn: turn}, nil
+	}
+	if err := s.reviews.Pending(p.scope, session, turn, p.gen, p.barrier); err != nil {
+		return turnreview.Review{Status: "unavailable", Turn: turn}, err
 	}
 	review, err := s.reviews.Publish(p.scope, session, turn, p.gen, p.records, policy)
-	p.records = nil
-	p.ops = nil
-	for i := range review.Records {
-		review.Records[i].Before = ""
-		review.Records[i].After = ""
-	}
+	review.Records = nil
 	return review, err
 }
 func (s *Service) AITurnReviewRead(ctx context.Context, session, turn, workspace string) (turnreview.Review, error) {
@@ -329,13 +259,13 @@ func (s *Service) dropPendingReviews(id string) {
 	for token, p := range s.reviewPending {
 		if id == "" || p.session == id {
 			p.timer.Stop()
+			p.records = nil
 			delete(s.reviewPending, token)
 		}
 	}
 }
 
-// Caller serializes delete against Begin/Seal/Read; tombstones also cover
-// delayed publications in the persisted store across service instances.
+// 删除与采集、封存、读取互斥；跨实例由持久化墓碑拒绝迟到的封存。
 func (s *Service) dropDeletedReview(id string) error {
 	if s.reviews == nil {
 		return nil

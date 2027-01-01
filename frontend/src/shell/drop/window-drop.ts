@@ -15,7 +15,7 @@ type WindowDropDeps = {
     copyIntoDir: (paths: string[], dir: string) => unknown;
     currentRoot: () => string;
     dbDrop: (paths: string[]) => unknown;
-    aiAttach: (paths: string[], view?:string) => unknown;
+    aiAttach: (paths: string[], view?:string,dropPoint?:{x:number;y:number}) => unknown;
     workspaceRootsDrop?: (paths: string[]) => unknown;
 };
 

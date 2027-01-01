@@ -3,7 +3,7 @@
 // 用户硬规则：形态只能由用户在面板 […] 菜单 / 设置页 / 视图菜单切换。
 // 曾出现过的两条越权路径都已删除，别再请回来：
 //   1) 标题栏双击 → applyMode(..., true)：双击会话标题想选字都会静默把全屏写进设置；
-//      现在没有这个手势。
+//      现在双击仅在标题区空白处开合编辑区，不写面板形态。
 //   2) 子代理详情 / 支线对话开标签页时 setMode('dock')：程序替用户改布局。
 //      「编辑区收起 → 新标签页出现就展开」是 main.js 的 revealEditorForContent 的事，
 //      与面板形态无关（判定与接线见 ai-auto-collapse.test.ts）。
@@ -17,7 +17,7 @@ import {stripTypes} from '../_helpers/source-normalize.ts';
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 
-test('形态切换只剩菜单一条路：没有标题栏双击，也没有自动调用', () => {
+test('形态切换只走菜单和设置，标题区双击不能改形态', () => {
     const panel = stripTypes(read('ai/ai-panel.ts'));
     // B5 起设置页装配在 compose/settings-factory.ts：setMode 的 deps 注入随之迁入工厂；
     // B10 起「显示方式」三个菜单项随 showMoreMenu 搬进 settings/ai-settings-menus.ts。
@@ -28,6 +28,7 @@ test('形态切换只剩菜单一条路：没有标题栏双击，也没有自�
     const panelFactory = read('ai/compose/panel-factory.ts');
     const wiring = panel + '\n' + settingsFactory + '\n' + menus + '\n' + panelFactory;
     assert.doesNotMatch(wiring, /addEventListener\('dblclick'/, '标题栏双击切形态已删除，不许回归');
+    assert.doesNotMatch(read('ai/panel/ai-panel-chrome-bindings.ts'), /\b(?:applyMode|setMode)\(/, '标题区只控制分屏收起，不切换形态');
     assert.doesNotMatch(wiring, /toggleFullscreen\(/, 'toggleFullscreen 已删除');
     // 9 处：主文件提升转发壳（定义 + 转发）、设置页 deps 注入、菜单三项（停靠 / 全屏 / 悬浮窗）、
     // 设置域端口注入、工厂里的定义 + 写宿主 `mode` 的那一处。

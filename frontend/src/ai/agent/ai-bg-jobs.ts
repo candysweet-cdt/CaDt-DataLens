@@ -18,7 +18,20 @@
 // 查询就不再打扰；code=-1 是被停止，也不投。
 
 import {AI_BG_LIVE_MAX_CHARS} from '../core/ai-constants.ts';
+import {sha256Hex} from '../../core/ai-settings/model-catalog-v2-digest.ts';
+import {newId} from '../../core/id.ts';
+import {legacyPathKey, stripTrailingSlashes} from '../../core/path-key.ts';
 import {takeBgReconcileSlot} from '../core/ai-throttle.ts';
+
+// Go 的 bg-N 在重启后会复用。把启动时的归属与一次性代际随工具消息保存；
+// 支线复制消息、会话换根时不能把旧输出当作本会话启动的作业。
+export function bgJobInstanceOwner(root: string, sessionId: string, jobId: string) {
+    const path = /^(?:[a-z]:|[\\/]{2})/i.test(root) ? legacyPathKey(root) : stripTrailingSlashes(root);
+    return sha256Hex(JSON.stringify([path, sessionId, jobId])).slice(0, 32);
+}
+export function validBgJobInstance(value: unknown): value is string {
+    return typeof value === 'string' && /^[a-f0-9]{32}\.[a-z0-9]{17,32}$/.test(value);
+}
 
 /** 实时输出保留的行数上限（超出丢最早的）。 */
 const AI_BG_LIVE_MAX_LINES = 200;
@@ -98,6 +111,12 @@ export function createAIBgJobs(deps: AIBgJobsDeps) {
 
     /** 作业启动登记（工具侧唯一入口；归属校验读同一个 index）。 */
     function register(jobId: any, entry: any) {
+        const bg = entry?.message?.bg;
+        const root = entry?.session?.workspace;
+        if (bg && bg.jobId === jobId && root && entry.rootSessionId) {
+            const owner = bgJobInstanceOwner(root, entry.rootSessionId, jobId);
+            bg.instance = owner + '.' + newId('', {suffixLength: 18});
+        }
         index.set(String(jobId || ''), entry);
     }
 

@@ -7,6 +7,7 @@
 // 唯一的宿主耦合 isMock / mockEmpty（浏览器 dev mock 的演示配置）改成显式参数传入。
 import {aiTextOf, aiClamp, aiClampInt, aiNormalizedPromptText, aiNowId,
     AI_BUILTIN_PROMPTS, AI_LEGACY_DEFAULT_PROMPTS} from '../core/ai-constants.ts';
+import {accountWebSocketEnabled} from '../../core/ai-settings/account-editor-model.ts';
 import {normalizePreferenceList} from '../../core/ai-settings/shared.ts';
 import {normalizeAccountPrivacy, normalizePrivacyKinds, normalizeCustomWords, normalizePrivacyStyle, normalizePrivacyMediaMode} from '../../core/ai-settings/privacy-policy.ts';
 import {AUX_TASK_KINDS, normalizeHelperTaskModels} from '../../core/ai-settings/helper-models.ts';
@@ -40,6 +41,7 @@ export function normalizeProfile(raw: unknown, index: number): AIAppProfile | nu
         extraHeaders: isConfigObject(raw.extraHeaders) ? raw.extraHeaders : {},
         // 完整 URL：把 baseURL 当完整端点原样使用，不再拼接协议路径（给端点路径不标准的网关用）
         fullUrl: raw.fullUrl === true,
+        preferWebSocket: accountWebSocketEnabled(raw),
         // 平台键（模型目录 v2）：只透传归一为字符串并 trim，缺省空串 = 通用；绝不按 vendor / 显示名 / URL 猜
         catalogPlatform: aiTextOf(raw.catalogPlatform).trim(),
         // 请求体覆盖：用户手填的 JSON 对象，每轮合并进请求体（缺省 {} = 不覆盖）
@@ -120,12 +122,14 @@ function normalizeProfileGroups(raw: unknown): AIProfileGroup[] {
     return out;
 }
 
-// 克隆账号进组（§3.1）：深拷贝模板 + 换 id + 标 groupId，其余字段原样保留。
+// 克隆账号进组（§3.1）：深拷贝模板 + 换 id + 标 groupId；传输偏好须逐账号明确开启。
 // 成员是完整 profile——key / 代理 / 用量等由调用方（组管理 UI）随后覆盖；这里只保证
 // 「不串 id、不共享引用」两件事。配置是纯 JSON，深拷贝用 JSON 往返即可。
-export function cloneProfileForGroup<T>(template: T, groupId: string): (Omit<T, 'id' | 'groupId'> & {id: string; groupId: string}) | null {
+type GroupProfileCopy<T> = Omit<T, 'id' | 'groupId' | 'preferWebSocket'> & {id: string; groupId: string; preferWebSocket: boolean};
+export function cloneProfileForGroup<T>(template: T, groupId: string): GroupProfileCopy<T> | null {
     if (!template || typeof template !== 'object') return null;
-    const clone: Omit<T, 'id' | 'groupId'> & {id: string; groupId: string} = JSON.parse(JSON.stringify(template));
+    const clone: GroupProfileCopy<T> = JSON.parse(JSON.stringify(template));
+    clone.preferWebSocket = false;
     clone.id = aiNowId('profile-');
     clone.groupId = aiTextOf(groupId);
     return clone;
@@ -172,7 +176,6 @@ export function normalizeAIConfig(rawStored: unknown, env?: {isMock?: boolean; m
         prompts: [],
         preferences: [],
         activePromptId: aiTextOf(stored.activePromptId),
-        autoCompactThreshold: aiClamp(Number(stored.autoCompactThreshold) || 0.8, 0.5, 0.95),
         autoCompact: stored.autoCompact !== false,
         autoTitle: stored.autoTitle !== false,
         // 随对话更新标题（实验性）：默认关。开启后按所有用户消息定期重算会话标题，
@@ -185,7 +188,7 @@ export function normalizeAIConfig(rawStored: unknown, env?: {isMock?: boolean; m
         suggestBehavior: stored.suggestBehavior === true,
         suggestBehaviorUse: stored.suggestBehaviorUse === true,
         // 辅助任务模型（设置 → AI → 辅助任务模型）：'账号id|模型id'；空串 = 跟随当前会话模型。
-        // 用于自动标题、上下文摘要等后台小任务；失效引用在归一化末尾按账号表回收为空（回退默认）
+        // 用于自动标题和输入建议；失效引用在归一化末尾按账号表回收为空（回退默认）
         helperModel: aiTextOf(stored.helperModel),
         // 隐私识别偏好（运行时主发送链从 getConfig() 读，必须与 page-fields 双侧归一一致）
         privacyKinds: normalizePrivacyKinds(stored.privacyKinds),

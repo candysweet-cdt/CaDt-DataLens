@@ -18,14 +18,14 @@ function harness(opts: any = {}) {
                 ? {ok: true, mode: 'resumed', sessionId: 'resume-1', scope: 'read', keep: true}
                 : opts.target;
         },
-        bridgeCreateOrchestrationSession: async (opts: any) => { calls.created.push(opts); return {id: 's-1'}; },
+        bridgeCreateExecutionSession: async (opts: any) => { calls.created.push(opts); return {id: 's-1'}; },
         bridgeSessionModelRef: () => 'deepseek|deepseek-chat',
-        bridgeOrchestrationStartTurn: async (id: string, prompt: string) => {
+        bridgeExecutionStartTurn: async (id: string, prompt: string) => {
             if (opts.startError) throw new Error(opts.startError);
             calls.started.push({id, prompt});
             return opts.startResult;
         },
-        bridgeDiscardOrchestrationSession: (id: string) => { calls.discarded.push(id); return true; },
+        bridgeDiscardExecutionSession: (id: string) => { calls.discarded.push(id); return true; },
         bridgeAgentRun: {
             register: (spec: any) => { calls.registered.push(spec); return true; },
             unregister: (id: string) => { calls.unregistered.push(id); return true; },

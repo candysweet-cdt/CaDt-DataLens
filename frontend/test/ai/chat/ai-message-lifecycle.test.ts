@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {conversationScrollState} from '../../../src/core/conversation/conversation-scroll-state.ts';
+import {bindConversationMessages,createConversationLifecycle} from '../../../src/core/conversation/conversation-lifecycle.ts';
 import {createAIMessageHosts} from '../../../src/ai/chat/ai-message-hosts.ts';
 import {createAIMessageViewport} from '../../../src/ai/chat/ai-message-viewport.ts';
 import {createAIMessageNotes} from '../../../src/ai/chat/ai-message-notes.ts';
@@ -13,6 +15,7 @@ function node() {
     const classes = new Set<string>();
     const dom: any = {
         dataset: {}, className: '', children, listeners, parent: null, style: {setProperty() {}},
+        get parentNode(){return this.parent;},
         classList: {
             add: (k: string) => classes.add(k), remove: (k: string) => classes.delete(k),
             contains: (k: string) => classes.has(k),
@@ -72,12 +75,39 @@ test('主宿主按当前会话和可见性现取；支线去重、逐个刷新�
     assert.equal(refreshed, 1);
 });
 
-test('支线只在距底不超过 80px 时吸底，不打断上翻阅读', () => {
+test('合帧刷新只属于原订阅，同 ID 重挂、同步刷新和销毁都取消旧通知', async () => {
+    const hosts = createAIMessageHosts({panel: {root: node(), messages: () => null}, current: () => null, visible: () => false});
+    const calls: string[] = [];
+    const first = {body: node(), refresh: () => calls.push('first')};
+    const next = {body: node(), refresh: () => calls.push('next')};
+    hosts.registerSideChatHost('A', first);
+    hosts.invalidate('A');
+    hosts.unregisterSideChatHost('A', first);
+    hosts.registerSideChatHost('A', next);
+    await Promise.resolve();
+    assert.deepEqual(calls, []);
+    hosts.invalidate('A');
+    hosts.notifySideChatHosts('A');
+    await Promise.resolve();
+    assert.deepEqual(calls, ['next']);
+    hosts.invalidate('A');
+    hosts.dispose();
+    await Promise.resolve();
+    assert.deepEqual(calls, ['next']);
+});
+
+test('所有宿主按手势跟随，异步增高超过一屏仍贴底，截图和上翻不被打断', () => {
     const host = {scrollHeight: 300, scrollTop: 99, clientHeight: 120} as HTMLElement;
     const view = createAIMessageHosts({panel:{root:node(), messages: () => null}, current: () => null, visible: () => false});
+    const state=conversationScrollState(host);
+    state.setStickBottom(false);
     view.stickHostScroll(host);
     assert.equal(host.scrollTop, 99);
-    host.scrollTop++;
+    state.setStickBottom(true);
+    state.setScrollHeld(true);
+    view.stickHostScroll(host);
+    assert.equal(host.scrollTop, 99);
+    state.setScrollHeld(false);
     view.stickHostScroll(host);
     assert.equal(host.scrollTop, 300);
 });
@@ -143,17 +173,19 @@ test('普通提示只保留最近六条、流式条始终居底，上翻时不�
         const empty = node(), bar = node(), original = node();
         empty.className = 'ai-empty'; bar.className = 'ai-streaming-bar';
         original.appendChild(empty); original.appendChild(bar);
-        let current = original, stick = false;
+        let current = original;
+        conversationScrollState(original).setStickBottom(false);
         const scroll: boolean[] = [];
         const view = createAIMessageNotes({
-            current: () => ({id: 'A'}), messages: () => current, stickBottomOn: () => stick,
+            view: () => ({selectedId: 'A', renderedId: 'A'}), messages: () => current,
             scrollToBottom: smooth => scroll.push(smooth),
         });
         for (let i = 0; i < 8; i++) view.showNote(String(i));
         assert.deepEqual(original.children.map((n: any) => n.textContent), ['2','3','4','5','6','7',undefined]);
         assert.equal(original.children.at(-1), bar);
         assert.deepEqual(scroll, []);
-        current = node(); stick = true;
+        current = node();
+        conversationScrollState(current).setStickBottom(true);
         view.showNote('local', true);
         assert.equal(current.children[0].className, 'ai-note error');
         assert.equal(original.children.length, 7);
@@ -161,12 +193,44 @@ test('普通提示只保留最近六条、流式条始终居底，上翻时不�
     } finally { restore(); }
 });
 
+test('保存失败按会话投影，切换空档不串台，恢复或删除后精确清除',()=>{
+    const restore=replaceGlobal('document',{createElement:node});
+    try {
+        let active='B', rendered='B';
+        const host=node();
+        const view=createAIMessageNotes({messages:()=>host,view:()=>({selectedId:active, renderedId:rendered}),
+            scrollToBottom:()=>{}});
+        view.showNote('普通提示');
+        view.setSaveWarning('A','A 保存失败');
+        assert.equal(host.children.length,1);
+        active='A';
+        view.syncSaveWarning();
+        assert.equal(host.children.length,1,'选中 A 时消息区仍是 B');
+        rendered='A';
+        view.syncSaveWarning();
+        view.syncSaveWarning();
+        assert.equal(host.children.length,2);
+        assert.equal(host.children[1].className,'ai-note error');
+        assert.equal(host.children[1].dataset.sessionId,'A');
+        active=rendered='B';
+        view.syncSaveWarning();
+        assert.equal(host.children.length,1);
+        view.setSaveWarning('B','B 保存失败');
+        view.setSaveWarning('A');
+        assert.equal(host.children[1].textContent,'B 保存失败');
+        view.setSaveWarning('B');
+        active=rendered='A';
+        view.syncSaveWarning();
+        assert.deepEqual(host.children.map(n=>n.textContent),['普通提示']);
+    } finally {restore();}
+});
+
 test('带 kind 的过程胶囊只留最新一条，并按 kind 清除（其它提示不动）', () => {
     const restore = replaceGlobal('document', {createElement: node});
     try {
         const messages = node();
         const view = createAIMessageNotes({
-            current: () => ({id: 'A'}), messages: () => messages, stickBottomOn: () => false,
+            view: () => ({selectedId: 'A', renderedId: 'A'}), messages: () => messages,
             scrollToBottom: () => {},
         });
         view.showNote('系统提示');
@@ -183,8 +247,8 @@ test('超时提示只有在重试受理后移除', () => {
     try {
         const messages = node();
         const view = createAIMessageNotes({
-            current: () => ({id: 'A'}), messages: () => messages,
-            stickBottomOn: () => false, scrollToBottom: () => {},
+            view: () => ({selectedId: 'A', renderedId: 'A'}), messages: () => messages,
+            scrollToBottom: () => {},
         });
         let accepted = false;
         view.showNote('压缩超时', false, undefined, 'compact-timeout', () => accepted);
@@ -203,7 +267,7 @@ test('带 ttl 的判定胶囊到点自动移除，未带 ttl 的系统提示保�
     try {
         const messages = node();
         const view = createAIMessageNotes({
-            current: () => ({id: 'A'}), messages: () => messages, stickBottomOn: () => false,
+            view: () => ({selectedId: 'A', renderedId: 'A'}), messages: () => messages,
             scrollToBottom: () => {},
         });
         view.showNote('系统提示');
@@ -337,4 +401,109 @@ test('工作侧聊同 ID 快速重挂，旧监听先释放，关闭最后一个�
     hosts.dispose();
     await new Promise<void>(r=>setImmediate(r));
     assert.deepEqual(events,[true,false,true,false]);
+});
+
+test('同一功能只注册一次，面板和两个标签页独立刷新，切换及卸载后不串页',async()=>{
+    let current='A';
+    const panel=node(),one=node(),two=node();
+    const calls:string[]=[],frames:any[]=[];
+    const install=(view:any)=>({refresh:()=>{calls.push(view.body.name+view.id());},dispose:()=>calls.push('dispose'+view.body.name)});
+    const views=[panel,one,two].map((body,i)=>{
+        body.closest=()=>body;
+        body.name=String(i);
+        const life=createConversationLifecycle(body,[install]);
+        life.switchSession('A',{refresh(){}});
+        return life;
+    });
+    const hosts=createAIMessageHosts({panel:{root:panel,messages:()=>panel},visible:()=>true,current:()=>({id:current})});
+    const h1={body:one,refresh:views[1].refresh},h2={body:two,refresh:views[2].refresh};
+    hosts.registerSideChatHost('A',h1);
+    hosts.registerSideChatHost('A',h2);
+    hosts.eachBody('A',body=>frames.push(body));
+    assert.deepEqual(frames,[panel,one,two]);
+    current='B';
+    views[0].switchSession('B',{refresh(){}});
+    hosts.invalidate('A');hosts.invalidate('A');
+    hosts.unregisterSideChatHost('A',h1);
+    views[1].dispose();
+    await Promise.resolve();
+    assert.deepEqual(calls,['0A','1A','2A','0B','dispose1','2A']);
+    hosts.dispose();
+    for(const view of views) view.dispose();
+});
+
+test('公共消息事件按视图归属处理文件定位与菜单，释放后不再响应',()=>{
+    const calls:unknown[]=[];
+    function setup(id:string){
+        const body=Object.assign(new EventTarget(),{
+            closest:()=>({dataset:{aiRefPath:id,aiRefLine:'7',aiRefCol:'3'}}),
+        });
+        const controller=new AbortController();
+        bindConversationMessages(body as unknown as HTMLElement,controller.signal,{
+            handleMessageClick:()=>calls.push(id),
+            openTargets:targets=>calls.push(...targets),
+            showAIMessageContextMenu:()=>calls.push('menu-'+id),
+        });
+        return {body,controller};
+    }
+    const a=setup('a'),b=setup('b');
+    a.controller.abort();
+    for(const {body} of [a,b]){
+        body.dispatchEvent(new Event('click'));
+        body.dispatchEvent(new Event('contextmenu',{cancelable:true}));
+        const consumed=new Event('contextmenu',{cancelable:true});
+        consumed.preventDefault();
+        body.dispatchEvent(consumed);
+    }
+    assert.deepEqual(calls,['b',{path:'b',line:7,column:3},'menu-b']);
+    b.controller.abort();
+});
+
+test('后台主会话标签单独订阅，按会话刷新所有镜像且不调用其他面板', async()=>{
+    const calls:string[]=[];
+    let selected='A';
+    const hosts=createAIMessageHosts({panel:{root:node(),messages:()=>node()},current:()=>({id:selected}),visible:()=>true,
+        watch:async (id,on)=>{calls.push(id+on);}});
+    const first={body:node(),refresh:()=>{calls.push('one');}};
+    const second={body:node(),refresh:()=>{calls.push('two');}};
+    hosts.registerSideChatHost('B',first);
+    hosts.registerSideChatHost('B',second);
+    await new Promise<void>(r=>setImmediate(r));
+    assert.deepEqual(calls,['Btrue']);
+    calls.length=0;
+    hosts.refreshSession('B',()=>calls.push('panel'));
+    await new Promise<void>(r=>setImmediate(r));
+    assert.deepEqual(calls,['one','two']);
+    selected='B';
+    calls.length=0;
+    hosts.refreshSession('B',()=>calls.push('panel'));
+    await new Promise<void>(r=>setImmediate(r));
+    assert.deepEqual(calls.sort(),['one','panel','two']);
+    hosts.dispose();
+});
+
+test('同会话的重试提示和恢复事件同时落到两个标签，不污染主面板',()=>{
+    const restore=replaceGlobal('document',{createElement:node});
+    try {
+        const panel=node(), left=node(), right=node();
+        const notes=createAIMessageNotes({messages:()=>panel,view:()=>({selectedId:'A',renderedId:'A'}),
+            eachBody:(id,visit)=>(id==='B'?[left,right]:[panel]).forEach(visit),scrollToBottom(){}});
+        notes.noteForSession('B','重试',false,undefined,'stream-recovery');
+        assert.deepEqual([panel,left,right].map(body=>body.children.length),[0,1,1]);
+        notes.clearNoteKind('stream-recovery','B');
+        assert.deepEqual([panel,left,right].map(body=>body.children.length),[0,0,0]);
+    } finally {restore();}
+});
+
+test('已挂载但未展示的标签仍更新，不视作已读',()=>{
+    const hosts=createAIMessageHosts({panel:{root:node(),messages:()=>null},current:()=>null,visible:()=>false});
+    const body=node();
+    let shown=false;
+    body.checkVisibility=()=>shown;
+    hosts.registerSideChatHost('B',{body});
+    assert.equal(hosts.hasHost('B'),true);
+    assert.equal(hosts.reading('B'),false);
+    shown=true;
+    assert.equal(hosts.reading('B'),true);
+    hosts.dispose();
 });

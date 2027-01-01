@@ -10,6 +10,7 @@ import {kvGet, kvSet} from '../../core/kv-store.ts';
 import {schedFireKey} from '../../core/storage-keys.ts';
 import {normalizeScheduleScope, resolveScheduleScope, resolveOnceAt, splitOnceAt} from './ai-schedule-scope.ts';
 import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.ts';
+import {hasArchivedSideOwner, setSessionArchiveGroup} from '../session/side-work.ts';
 import {
     buildTargetChoices, buildScopeChoices, previewOnce, previewInterval, previewCron, buildScheduleSummary,
 } from './ai-schedule-plan.ts';
@@ -515,7 +516,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
 
     // 弹层（胶囊点开）：只列绑定**当前会话**的启用任务（与胶囊口径一致）；
     // 其他任务在「自动化」对话框与设置页。行点击进编辑器，底部新建与全部管理入口。
-    function renderSchedulePop(host: any, opts?: {showTitle?: boolean; currentSessionOnly?: boolean}) {
+    function renderSchedulePop(host: any, opts?: {showTitle?: boolean; currentSessionOnly?: boolean; sessionId?: string}) {
         if (!host) return;
         host.textContent = '';
         // currentSessionOnly：摘要分区固定跟随当前会话，不受会话列表弹层残留的 popSessionId 串扰。
@@ -532,7 +533,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
         }
         // 纯渲染：只读 scheduleListCache，不发后端请求。刷新由胶囊点击处负责，
         // 数据回来经 onSchedulesChanged → renderChipsPop 重绘，避免递归重建打断点击。
-        const sorted = usePopSession ? tasksOfSession(popSessionId) : currentSessionTasks();
+        const sorted = opts?.sessionId ? tasksOfSession(opts.sessionId) : usePopSession ? tasksOfSession(popSessionId) : currentSessionTasks();
         for (const s of sorted) {
             const row = document.createElement('button');
             row.type = 'button';
@@ -562,6 +563,8 @@ export function createAISchedule(ctx: AIScheduleDeps) {
             empty.textContent = '本会话暂无定时任务';
             host.appendChild(empty);
         }
+        // 新建动作使用主面板当前会话，异会话摘要仅允许查看和编辑已绑定的任务。
+        if (opts?.sessionId && opts.sessionId !== currentSession()?.id) return;
         const addBtn = document.createElement('button');
         addBtn.type = 'button';
         addBtn.className = 'ai-chips-row ai-timer-back';
@@ -1078,6 +1081,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
             if (target && typeof ctx.isSessionLocal === 'function' && !ctx.isSessionLocal(target)) {
                 throw new Error('目标会话属于其他工作区，请到对应工作区的窗口处理');
             }
+            if (target && hasArchivedSideOwner(target, getSessions())) throw new Error('主会话已归档，请先取消归档');
             let session = target;
             const bound = !!session;
             if (!session) {
@@ -1107,7 +1111,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
             }
             if (session.archivedAt) {
                 // 用户自己设的定时任务，唤醒即恢复归档（§4.13.4：与「外部投递拒收归档会话」是两套语义）
-                session.archivedAt = 0;
+                setSessionArchiveGroup(session, getSessions(), false);
                 persistSessions();
                 ctx.ui.renderSessionList();
                 flash('定时任务目标会话已归档，已自动取消归档：' + (session.title || '新会话'));
@@ -1228,8 +1232,8 @@ export function createAISchedule(ctx: AIScheduleDeps) {
         if (typeof ctx.togglePop === 'function') ctx.togglePop(anchor || chipEl());
     }
 
-    function summaryState() {
-        const mine = currentSessionTasks();
+    function summaryState(sessionId?: string) {
+        const mine = sessionId ? tasksOfSession(sessionId) : currentSessionTasks();
         return {visible: mine.length > 0, count: mine.length, text: mine.length ? String(mine.length) : ''};
     }
 

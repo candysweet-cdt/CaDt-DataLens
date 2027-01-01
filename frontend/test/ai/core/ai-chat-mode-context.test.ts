@@ -1,10 +1,11 @@
-// 聊天模式提示词层测试：<chat_mode> 与常驻 <visual> 块只对 mode=chat 注入、进 stableDigest、
+// 聊天模式提示词层测试：<chat_mode>、<conversation> 与常驻 <visual> 只对 mode=chat 注入、进 stableDigest、
 // no_workspace_session 块对聊天会话不称「默认只读」、注入跟着工具面走。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAISystemContext, chatModeBlock, visualResidentBlock} from '../../../src/ai/core/ai-system-context.ts';
 import {VISUAL_RULES} from '../../../src/core/render/visual-spec.ts';
 import {createAIToolDefs} from '../../../src/ai/tools/ai-tool-defs.ts';
+import {createAIAdvisorHost} from '../../../src/ai/tools/ai-advisor-host.ts';
 import {AI_DEFAULT_SYSTEM_PROMPT, AI_LEGACY_DEFAULT_PROMPTS, normalizePromptCatalog} from '../../../src/core/ai-settings/prompts.ts';
 
 test('同回合切换工作面与计划模式：复用前缀，目录、技能和守则按实际工具刷新', async () => {
@@ -22,6 +23,8 @@ test('同回合切换工作面与计划模式：复用前缀，目录、技能�
     const render = () => refresh(s, defs.toolsForScope('full', s.planMode, s));
     assert.doesNotMatch(bundle.text, /only-work|inline-visual|answer-me-with-html|<visual>|- edit_file:/);
     s.workTools = true;
+    assert.equal(render().split('<conversation>').length, 2, '禁用配图并开启工作工具后仍有且仅有一份交流原则');
+    assert.match(render(), /区分讨论与执行/);
     assert.match(render(), /only-work/);
     assert.match(render(), /needs-editor/);
     assert.doesNotMatch(render(), /missing-tool/);
@@ -35,6 +38,50 @@ test('同回合切换工作面与计划模式：复用前缀，目录、技能�
     s.workTools = false;
     assert.equal(render(), bundle.text);
     assert.equal(reads, 1);
+});
+
+test('工作会话未选或清除顾问：工具、目录和系统提示词均无顾问痕迹，缓存不残留', async () => {
+    const account = {id: 'a', baseURL: 'https://example.invalid', models: [
+        {id: 'main', model: 'Main'}, {id: 'strong', model: 'Strong'},
+    ]};
+    const host = createAIAdvisorHost({
+        config: () => ({profiles: [account], profileGroups: []}) as any,
+        mainModel: () => ({profile: account as any, entry: account.models[0]}),
+        catalog: null, ownsTurn: () => false, sendChat: () => assert.fail('组装提示词不发请求'), stopChat: () => {},
+    });
+    const defs = createAIToolDefs({appControlOn: () => false, externalToolsOn: () => false, advisorAvailable: host.available});
+    const ctx = createAISystemContext(makeCtx({ctx: {...defs, currentScopeOf: () => 'full',
+        effectiveSystemPrompt: () => AI_DEFAULT_SYSTEM_PROMPT}}));
+    const session = {id: 'advisor-toggle', mode: 'work', todos: [], advisorModelRef: ''};
+    const tools = () => defs.toolsForScope('full', false, session);
+    const mention = /advisor|顾问|second opinion|第二意见/i;
+    const initial = await ctx.assembleSystemContext(session, []);
+    assert.doesNotMatch(initial.text, mention);
+    assert.ok('promptForTools' in initial && initial.promptForTools);
+    const refresh = initial.promptForTools;
+    session.advisorModelRef = 'a|strong';
+    assert.ok(tools().some(t => t.name === 'consult_advisor'));
+    assert.match(refresh(session, tools()), /- consult_advisor:/);
+    assert.match((await ctx.assembleSystemContext(session, [])).text, /- consult_advisor:/);
+    for (const ref of ['', 'a|deleted', 'a|main']) {
+        session.advisorModelRef = ref;
+        assert.doesNotMatch(JSON.stringify(tools()), mention);
+        assert.doesNotMatch(defs.toolCatalogText('full', false, session), mention);
+        assert.doesNotMatch(refresh(session, tools()), mention);
+        const next = await ctx.assembleSystemContext(session, []);
+        assert.doesNotMatch(next.text, mention);
+        assert.doesNotMatch(next.turnBlock || '', mention);
+    }
+});
+
+test('默认助手以 Agent Harness 工作空间为定位，六行旧版升级后保留原行为规则', () => {
+    const old = AI_LEGACY_DEFAULT_PROMPTS.find(text => text.startsWith('You are the built-in AI assistant in CaDt-DataLens,'));
+    assert.ok(old);
+    const catalog = normalizePromptCatalog([{id: 'builtin-default', content: old.replaceAll('\n', '\r\n')}], 'builtin-default');
+    const [identity, goal, ...rules] = catalog.prompts[0].content.split('\n');
+    assert.match(identity, /local-first Windows desktop workspace built around an Agent Harness/);
+    assert.match(goal, /reasoning, conversation, and the tools available in the current session/);
+    assert.deepEqual(rules, old.split('\n').slice(1));
 });
 
 test('只升级旧内置默认模板，保留自定义正文', () => {
@@ -87,6 +134,7 @@ test('chatModeBlock：回答是交付物、少写文件、可视化交给 <visua
     assert.match(block, /^<chat_mode>\n/);
     assert.match(block, /<\/chat_mode>$/);
     assert.match(block, /默认不在磁盘上留文件/);
+    assert.match(block, /征求建议或质疑做法.*不要据此修改文件.*无需重复确认/);
     // 可视化只指路、不展开：规则与模板在常驻的 <visual> 块与 inline-visual 技能里
     assert.match(block, /<visual>/);
     assert.match(block, /拿不准时倾向画/);
@@ -102,6 +150,7 @@ test('visualResidentBlock：聊天会话常驻可视化规范，只带 core（�
     assert.match(block, /^<visual>\n/);
     assert.match(block, /\n<\/visual>$/);
     assert.match(block, /不必先加载 inline-visual 技能/, '要先说明不必加载技能——原先最鼓励的那句藏在技能里');
+    assert.match(block, /避免把正文原样搬进卡片/);
     assert.ok(block.includes(VISUAL_RULES.core), '单一来源：块内就是 VISUAL_RULES.core');
     for (const anchor of ['宁可多画', '拿不准的时候，倾向画', '场景 / 意象 / 体会', '这份清单不是门槛', '最多 3 张',
         '用户本人在倾诉情绪的时候', '## 2. 可以用的表达方式（选哪种由你按内容决定）', '```gallery', 'generate_image',
@@ -117,17 +166,22 @@ test('work 会话不注入 <chat_mode>；聊天会话注入且 meta.chatMode.act
     const mod = createAISystemContext(makeCtx());
     const work = await mod.assembleSystemContext({id: 's1', mode: 'work', todos: []}, []);
     assert.equal(work.text.includes('<chat_mode>'), false);
+    assert.doesNotMatch(work.text, /<conversation>/);
     assert.equal(work.text.includes('<visual>'), false, '常驻可视化块只给聊天会话，工作会话的系统提示词不变');
     const legacy = await mod.assembleSystemContext({id: 's2', todos: []}, []);
     assert.equal(legacy.text.includes('<chat_mode>'), false, '旧会话（无 mode 字段）不得被当成聊天');
     assert.equal(legacy.text.includes('<visual>'), false);
+    assert.doesNotMatch(legacy.text, /<conversation>/);
     const chat = await mod.assembleSystemContext({id: 's3', mode: 'chat', todos: []}, []);
     assert.equal(chat.text.includes('<chat_mode>'), true);
     assert.equal(chat.meta.chatMode.active, true);
-    // 顺序：先说「这是什么会话」，紧跟「怎么画」，其后才是目录与守则（工作态内容不再夹在两者之间）
+    const conversation = chat.text.match(/<conversation>\n([\s\S]*?)\n<\/conversation>/)?.[1] ?? '';
+    for (const rule of ['自然地接话', '调整篇幅', '独立判断', '上下文', '倾诉', '一致的标准', '文风和格式']) {
+        assert.ok(conversation.includes(rule), '交流原则缺少：' + rule);
+    }
     const at = (needle: string) => chat.text.indexOf(needle);
-    assert.ok(at('<chat_mode>') < at('\n<visual>\n') && at('\n<visual>\n') < at('<tool_catalog>'),
-        '<visual> 应紧跟 <chat_mode>、排在工具目录之前');
+    assert.ok(at('<chat_mode>') < at('<conversation>') && at('</conversation>') < at('\n<visual>\n')
+        && at('\n<visual>\n') < at('<tool_catalog>'), '聊天守则、交流原则、配图规范依次排在工具目录之前');
     assert.ok(!chat.text.includes('## 7. 模板'), '常驻的是 core，不带模板');
 });
 
@@ -209,7 +263,7 @@ test('聊天会话：技能索引不列只服务工作的内置技能；记忆�
         ctx: {
             listSkills: async () => [
                 {name: 'inline-visual', description: '画图', source: 'builtin', builtin: true},
-                {name: 'orchestrate', description: '编排', source: 'builtin', builtin: true, workOnly: true},
+                {name: 'work-only-example', description: '工作技能', source: 'builtin', builtin: true, workOnly: true},
                 {name: 'docx', description: '读 Word', source: 'builtin'},
             ],
             resolveMemoryDir: async () => ({dir: 'C:/app/ai-memory', mode: 'app', project: ''}),
@@ -219,16 +273,16 @@ test('聊天会话：技能索引不列只服务工作的内置技能；记忆�
     const mod = createAISystemContext(ctx);
     const chat = await mod.assembleSystemContext({id: 'c', mode: 'chat', noWorkspace: true, todos: []}, []);
     assert.ok(chat.text.includes('- inline-visual：') && chat.text.includes('- docx：'));
-    assert.ok(!chat.text.includes('- orchestrate：'), '聊天面不列只服务工作的内置技能');
+    assert.ok(!chat.text.includes('- work-only-example：'), '聊天面不列只服务工作的内置技能');
     assert.match(chat.text, /<memory mode="app"[^>]*>\n# MEMORY\n- 用户喜欢简短回答\n<\/memory>/, '聊天会话注入应用级记忆索引');
     assert.equal(chat.meta.memory.mode, 'app');
     // 开启工作工具后照常列出
     const entered = await mod.assembleSystemContext({id: 'c2', mode: 'chat', noWorkspace: true, workTools: true, todos: []}, []);
-    assert.ok(entered.text.includes('- orchestrate：'));
+    assert.ok(entered.text.includes('- work-only-example：'));
     // 旧会话沙盒（work 模式）维持不注入记忆（守则里提到 <memory> 字样不算，认块起始标签）
     const sandbox = await mod.assembleSystemContext({id: 's', mode: 'work', noWorkspace: true, todos: []}, []);
     assert.ok(!sandbox.text.includes('<memory mode='), '旧会话沙盒不注入记忆索引');
-    assert.ok(sandbox.text.includes('- orchestrate：'));
+    assert.ok(sandbox.text.includes('- work-only-example：'));
 });
 
 test('配图档位：聊天块那一行随档位换，常驻块换判定；禁用档不注入常驻块；缓存键随档位变', async () => {
@@ -255,6 +309,8 @@ test('配图档位：聊天块那一行随档位换，常驻块换判定；禁�
     // 禁用档：整块不注入（约省 3000 token），聊天块里明说不画
     const off = await assemble('off');
     assert.ok(!off.text.includes('\n<visual>\n'), '禁用档不注入常驻块');
+    assert.match(off.text, /<conversation>/);
+    assert.doesNotMatch(off.text, /避免把正文原样搬进卡片/);
     assert.match(off.text, /本会话已禁用配图：不要输出可视化围栏/);
     assert.equal(off.meta.chatMode.visualMode, 'off');
     assert.ok(off.text.length < rich.text.length - 2000, '禁用档要真的省下常驻块的体积');

@@ -110,7 +110,7 @@ function fillPagesFixture() {
         + select('ai-opt-tool-chain-style', ['card', 'quote']) + checkbox('ai-opt-turn-meta-all')
         + checkbox('ai-opt-assistant-card') + checkbox('ai-opt-todos-expanded') + checkbox('ai-opt-inline-widgets')
         + '<div id="ai-opt-memory-path"></div>' + select('ai-opt-memory-mode', ['workspace', 'app'])
-        + numberInput('ai-opt-threshold') + checkbox('ai-opt-autocompact') + checkbox('ai-opt-context-slim') + checkbox('ai-opt-cognition')
+        + checkbox('ai-opt-autocompact') + checkbox('ai-opt-context-slim') + checkbox('ai-opt-cognition')
         + button('ai-opt-open-memory') + button('ai-opt-open-skills')
         + select('ai-opt-sendkey', ['enter', 'ctrl-enter']) + '<div id="ai-opt-long-paste-host"></div>'
         + select('ai-opt-output-lang', ['zh', 'en', 'auto'])
@@ -133,6 +133,7 @@ function fillPagesFixture() {
         + '<div class="settings-pane" data-pane="persona">'
         + '<input id="ai-persona-user-label">' + '<div id="ai-persona-name-hint"></div>' + '<input id="ai-persona-name">'
         + select('ai-persona-style', ['default', 'tangerine', 'professional', 'friendly'])
+        + '<div id="ai-mascot-control"></div>'
         + '<span id="ai-persona-instructions-count"></span><textarea id="ai-persona-instructions"></textarea>'
         + '<span id="ai-persona-text-count"></span>' + button('ai-persona-text-load') + button('ai-persona-text-clear')
         + '<textarea id="ai-persona-text"></textarea>'
@@ -321,6 +322,12 @@ export async function verifyAIPagesPersonaAndContext(check: Check) {
     change(style);
     await tick(30);
     check(JSON.parse(made.disk()).persona.replyStyle === 'tangerine', '回复风格应落盘');
+    const mascot = el<HTMLSelectElement>('ai-persona-mascot');
+    check(mascot.value === 'natural', '缺省陪伴程度为自然');
+    mascot.value = 'lively';
+    change(mascot);
+    await tick(30);
+    check(JSON.parse(made.disk()).persona.mascotMode === 'lively', '陪伴程度应落盘');
     el<HTMLButtonElement>('ai-persona-text-load').click();
     await tick(30);
     check(JSON.parse(made.disk()).persona.personaText.includes('甜澄'), '载入甜澄人设应写入配置');
@@ -422,6 +429,7 @@ export async function verifyAIPagesPersonaAndContext(check: Check) {
     await tick(10);
     check(el<HTMLInputElement>('ai-persona-user-label').value === '新称呼', '重开应读回已保存称呼');
     check(el<HTMLInputElement>('ai-persona-name').value === '失败后保留的名字', '重开应读回失败重试后保存的名字');
+    check(el<HTMLSelectElement>('ai-persona-mascot').value === 'lively', '重开应读回陪伴程度');
     check(made.writes() === writesBeforeReopen, '重开读取不得触发写盘');
     host2.dispose();
 }
@@ -458,8 +466,10 @@ export async function verifyAIPagesModelsPermissionsAndGuards(check: Check) {
     await tick(30);
     const perTaskSaved = JSON.parse(made.disk());
     check(perTaskSaved.helperPerTask === true, '逐个配置开关应落盘');
-    check(perTaskSaved.helperTaskModels?.title === 'acct1|m1' && perTaskSaved.helperTaskModels?.summary === 'acct1|m1',
-        '打开逐个配置时各任务应继承统一模型');
+    check(perTaskSaved.helperTaskModels?.title === 'acct1|m1' && perTaskSaved.helperTaskModels?.suggest === 'acct1|m1',
+        '打开逐个配置时标题和输入建议应继承统一模型');
+    check(perTaskSaved.helperTaskModels?.summary === '' && el<HTMLSelectElement>('ai-opt-helper-model-summary').value === '',
+        '摘要下拉框和落盘值均应默认跟随会话模型');
     check(el('ai-helper-unified-row').classList.contains('hidden') && !el('ai-helper-row-title').classList.contains('hidden'),
         '逐个配置开启后隐藏统一模型行、展示任务行');
     const titleSel = el<HTMLSelectElement>('ai-opt-helper-model-title');
@@ -467,7 +477,7 @@ export async function verifyAIPagesModelsPermissionsAndGuards(check: Check) {
     change(titleSel);
     await tick(30);
     const perTaskEdited = JSON.parse(made.disk());
-    check(perTaskEdited.helperTaskModels?.title === '' && perTaskEdited.helperTaskModels?.summary === 'acct1|m1',
+    check(perTaskEdited.helperTaskModels?.title === '' && perTaskEdited.helperTaskModels?.summary === '' && perTaskEdited.helperTaskModels?.suggest === 'acct1|m1',
         '单项辅助模型可单独改为跟随会话模型且不影响其它项');
     perTaskBox.checked = false;
     change(perTaskBox);
@@ -818,15 +828,15 @@ export async function verifyAIPagesModelsPermissionsAndGuards(check: Check) {
     await tick(5);
     check(el<HTMLButtonElement>('ai-opt-clear-sessions').disabled === true, '清空全部 AI 会话必须保持禁用');
     check(el<HTMLInputElement>('ai-opt-display-mode').disabled === true, '显示方式等主窗运行态控件应禁用');
-    const threshold = el<HTMLInputElement>('ai-opt-threshold');
-    threshold.value = '0.95';
-    change(threshold);
+    const compact = el<HTMLInputElement>('ai-opt-autocompact');
+    compact.checked = false;
+    change(compact);
     const output = el<HTMLSelectElement>('ai-opt-output-lang');
     output.value = 'en';
     change(output);
     await tick(40);
     disk = JSON.parse(made.disk());
-    check(disk.autoCompactThreshold === 0.95 && disk.outputLanguage === 'en', 'AI 通用配置应落盘');
+    check(disk.autoCompact === false && disk.outputLanguage === 'en', 'AI 通用配置应落盘');
     const parallel = document.querySelector('#ai-opt-parallel-scan input') as HTMLInputElement | null;
     check(!!parallel, '工具并行上限应生成真实数字控件');
     parallel!.value = '99';

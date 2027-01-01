@@ -1,0 +1,221 @@
+/* 子代理问答在普通卡片和引用块中共用布局。窄面板按卡片本身的宽度换行。 */
+.ai-agent-dialogue {
+    container-type: inline-size;
+    min-width: 0;
+    margin: 4px 0;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    color: var(--text);
+    background: var(--chat-bg);
+    font-size: var(--ai-chat-font);
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+    --dialogue-green: color-mix(in srgb, var(--success) 83%, var(--text));
+    --dialogue-inset: color-mix(in srgb, var(--text) 5%, var(--chat-bg));
+}
+.ai-dialogue-content { display: contents; }
+.ai-agent-dialogue [hidden] { display: none; }
+.ai-dialogue-bar, .ai-dialogue-tools, .ai-dialogue-bar button,
+.ai-dialogue-result, .ai-dialogue-brief, .ai-dialogue-author, .ai-dialogue-options {
+    display: flex;
+    align-items: center;
+}
+.ai-dialogue-bar {
+    position: sticky;
+    top: 0;
+    z-index: var(--ai-z-base);
+    background: var(--chat-bg);
+    border-radius: var(--r-lg);
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    padding: 6px 9px;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+}
+.ai-agent-dialogue:not(.folded) .ai-dialogue-bar {
+    border-bottom: 1px solid var(--line);
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+}
+.ai-dialogue-tools { margin-left: auto; flex-wrap: wrap; gap: 2px; }
+.ai-dialogue-bar button {
+    background: none;
+    padding: 5px 8px;
+    gap: 6px;
+    min-height: 30px;
+    border: none;
+    border-radius: var(--r-sm);
+    font-size: var(--fs-13);
+    color: var(--muted);
+    cursor: pointer;
+}
+.ai-dialogue-bar .ai-dialogue-fold { color: var(--text); font-size: var(--fs-14); font-weight: 600; }
+.ai-dialogue-fold > svg { color: var(--accent); }
+.ai-dialogue-caret { display: flex; color: var(--muted); }
+.ai-dialogue-bar button:hover { background: var(--dialogue-inset); color: var(--text); }
+.ai-dialogue-bar button[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent-text); }
+.ai-dialogue-brief { flex: 1 1 80px; min-width: 0; gap: 8px; }
+.ai-dialogue-brief > span:first-child, .ai-dialogue-result > span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.ai-dialogue-result { max-width: 48%; flex: none; gap: 2px; color: var(--dialogue-green); }
+.ai-dialogue-result svg, .ai-dialogue-tick { flex: none; }
+.ai-dialogue-thread, .ai-dialogue-original { padding: 16px 18px 18px; user-select: text; }
+.ai-dialogue-post { display: grid; position: relative; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; }
+.ai-dialogue-post + .ai-dialogue-post { margin-top: 18px; }
+.ai-dialogue-post.asking:has(+ .replying)::after {
+    position: absolute;
+    content: "";
+    top: 37px;
+    bottom: -13px;
+    left: 16px;
+    width: 1px;
+    background: var(--line);
+}
+.ai-dialogue-avatar {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    color: var(--accent);
+    border-radius: var(--r-md);
+    background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.ai-dialogue-post.replying .ai-dialogue-avatar { color: var(--dialogue-green); }
+.ai-agent-report .ai-notice-title small { margin-left: 8px; font-weight: 400; color: var(--muted); }
+.ai-agent-dialogue .ai-notice-context { grid-column: 1 / -1; --notice-tone: var(--accent-text); }
+.ai-agent-dialogue .ai-dialogue-fold > svg {
+    box-sizing: content-box;
+    padding: 8px;
+    width: 20px;
+    height: 20px;
+    border-radius: var(--r-md);
+    color: var(--accent-text);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.ai-tool-chain-quote .ai-dialogue-bar .ai-dialogue-fold > svg { padding: 0; background: none; }
+.ai-dialogue-author { gap: 8px; flex-wrap: wrap; margin: 2px 0 4px; font-size: var(--fs-12); color: var(--muted); }
+.ai-dialogue-author strong { color: var(--text); font-size: var(--fs-14); font-weight: 600; }
+.ai-dialogue-post.late .ai-dialogue-author { color: var(--warn); }
+.ai-dialogue-text { white-space: pre-wrap; min-height: 1.65em; }
+.ai-dialogue-text code {
+    color: var(--accent-text);
+    background: var(--dialogue-inset);
+    font-family: var(--ai-chat-code-font, var(--editor-font-family));
+    font-size: calc(var(--ai-chat-font) * .93);
+    padding: 1px 5px;
+    border-radius: var(--r-xs);
+}
+.ai-dialogue-n { color: var(--muted); }
+.ai-dialogue-options { gap: 6px 8px; margin-top: 8px; flex-wrap: wrap; }
+.ai-dialogue-options + .ai-dialogue-text { margin-top: 12px; }
+.ai-dialogue-options .mi-badge {
+    max-width: 100%;
+    height: auto;
+    min-width: 0;
+    gap: 4px;
+    padding: 3px 9px;
+    font-size: var(--fs-12);
+    line-height: 1.5;
+    border-radius: var(--r-sm);
+    white-space: normal;
+    color: var(--muted);
+    background: var(--dialogue-inset);
+    font-weight: 400;
+}
+.ai-agent-dialogue:not(.replaying) .ai-dialogue-options .mi-badge.success {
+    color: var(--dialogue-green);
+    background: color-mix(in srgb, var(--success) 11%, transparent);
+    font-weight: 600;
+}
+.ai-agent-dialogue.replaying .ai-dialogue-tick { display: none; }
+.ai-dialogue-missing { margin: 10px 0 0 44px; color: var(--muted); font-size: var(--fs-12); }
+.ai-dialogue-original { font-size: var(--fs-13); }
+.ai-dialogue-original pre {
+    margin: 5px 0 12px;
+    padding: 10px;
+    background: var(--dialogue-inset);
+    border-radius: var(--r-sm);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: var(--fs-12)/1.65 var(--ai-chat-code-font, var(--editor-font-family));
+}
+.ai-dialogue-original pre:last-child { margin-bottom: 0; }
+@container (max-width: 470px) {
+    .ai-dialogue-brief { order: 3; flex-basis: 100%; padding: 2px 6px; }
+    .ai-dialogue-post { column-gap: 9px; }
+    .ai-dialogue-thread, .ai-dialogue-original { padding: 12px; }
+    .ai-dialogue-bar { padding-inline: 5px; gap: 2px; }
+    .ai-dialogue-bar button { padding-inline: 5px; gap: 4px; }
+}
+@container (max-width: 275px) {
+    .ai-dialogue-bar time { display: none; }
+}
+
+/* 引用块与卡片共用同一套按钮。展开时只保留结果，操作移到时间线下面。 */
+.ai-agent-dialogue:not(.folded) .ai-dialogue-brief { display: none; }
+.ai-tool-chain-quote .ai-agent-dialogue {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    align-items: center;
+    min-height: 27px;
+    box-sizing: border-box;
+    padding: 3px 6px;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+}
+.ai-tool-chain-quote .ai-dialogue-bar { display: contents; }
+.ai-tool-chain-quote .ai-dialogue-bar time { margin-left: 6px; line-height: 1.55; }
+.ai-tool-chain-quote .ai-dialogue-bar .ai-dialogue-fold {
+    position: static;
+    padding: 0;
+    gap: 6px;
+    min-height: 0;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    font-weight: 500;
+    line-height: 1.55;
+    background: none;
+}
+/* 扩大折叠按钮的命中范围，仅覆盖首行，正文仍可选中。 */
+.ai-tool-chain-quote .ai-dialogue-fold::after {
+    content: "";
+    position: absolute;
+    grid-area: 1 / 1 / 2 / -1;
+    inset: -3px -6px;
+    cursor: pointer;
+}
+.ai-tool-chain-quote .ai-dialogue-fold > svg { width: 14px; height: 14px; color: inherit; }
+.ai-tool-chain-quote .ai-dialogue-fold:is(:hover, [aria-expanded=true]) { color: var(--text); }
+.ai-tool-chain-quote .ai-dialogue-fold[aria-expanded=true] > svg { color: var(--accent); }
+.ai-tool-chain-quote .ai-agent-dialogue .ai-dialogue-brief {
+    display: flex;
+    grid-area: 1 / 3;
+    padding: 0;
+    margin-left: 6px;
+    line-height: 1.55;
+}
+.ai-tool-chain-quote .ai-dialogue-result { margin-left: auto; }
+.ai-tool-chain-quote .ai-agent-dialogue:not(.folded) .ai-dialogue-brief > span:first-child,
+.ai-tool-chain-quote .ai-agent-dialogue.folded .ai-dialogue-tools { display: none; }
+.ai-tool-chain-quote :is(.ai-dialogue-thread, .ai-dialogue-original) {
+    grid-area: 2 / 1 / 3 / -1;
+    min-width: 0;
+    padding: 8px 0 0 20px;
+}
+.ai-tool-chain-quote .ai-agent-dialogue .ai-notice-context { grid-row: 4; }
+.ai-tool-chain-quote .ai-dialogue-tools {
+    grid-area: 3 / 1 / 4 / -1;
+    margin: 4px 0 6px 58px;
+}
+.ai-tool-chain-quote .ai-dialogue-tools button { padding: 3px 6px; min-height: 24px; font-size: var(--fs-12); }
+@container (max-width: 470px) {
+    .ai-tool-chain-quote :is(.ai-dialogue-thread, .ai-dialogue-original) { padding-left: 0; }
+    .ai-tool-chain-quote .ai-dialogue-tools { margin-left: 35px; }
+}

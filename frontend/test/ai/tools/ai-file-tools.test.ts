@@ -191,8 +191,23 @@ test('readWindowOf: 行号模式 64KB 截断给续读 startLine', () => {
     const view = readWindowOf(text, {mode: 'lines', startLine: 1, endLine: null});
     assert.equal(view.truncated, true);
     assert.ok(view.nextStartLine > 1);
+    assert.equal(view.endLine, view.nextStartLine - 1);
+    assert.equal(view.endLine, view.text.trimEnd().split('\n').length);
     assert.match(view.hint, /startLine=/);
     assert.equal(view.text.length + 'x'.repeat(0).length <= AI_READ_MAX_CHARS + view.text.split('\n').length, true);
+});
+
+test('readWindowOf: 单行超过预算时切到字符续读，CRLF 偏移准确且无重复', () => {
+    const prefix = 'a\r\nb\r\n';
+    const raw = prefix + 'x'.repeat(AI_READ_MAX_CHARS) + 'tail\nend';
+    const first = readWindowOf(raw, {mode:'lines',startLine:3,endLine:3});
+    assert.equal(first.text,'x'.repeat(AI_READ_MAX_CHARS));
+    assert.equal(first.nextOffset, prefix.length + AI_READ_MAX_CHARS);
+    assert.ok(first.hint.includes('offset='+first.nextOffset));
+    assert.equal(first.startLine,null);
+    assert.equal(first.truncated,true);
+    const rest = readWindowOf(raw, {mode:'chars',offset:first.nextOffset,limit:100});
+    assert.equal(rest.text,'tail\nend');
 });
 
 test('readWindowOf: 行号超界给出总行数提示；CRLF 行尾去 \\r', () => {

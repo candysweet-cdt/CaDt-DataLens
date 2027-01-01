@@ -65,8 +65,8 @@ family/exact 互斥、项目级独立判断）。其余分支按同样方式分�
 
 - **文案与审计仍在宿主**。`decideApproval` 里还有两个大嵌套三元（卡片状态文案、
   审计 kind/subject 推导），计划按同样方式切出（`outcome-text` / `audit-subject`）。
-- **`worktree` / `orchestration` 落进写路径分支**是既有行为，本包原样保留
-  （它们的卡不提供 remember 按钮时 `remember` 为空，因此不命中任何分支）。
+- **`worktree` 落进写路径分支**是既有行为，本包原样保留
+  （卡片不提供 remember 按钮时 `remember` 为空，因此不命中任何分支）。
   这是刻意不「顺手修」的——行为漂移比难看的分支更危险。
 - **`planRemember` 返回动作描述而非执行**。宿主拿 `actions` 自己去写规则，
   因此同一份策略既能在单测里断言，也能在真实宿主里跑。

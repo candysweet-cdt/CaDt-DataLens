@@ -51,7 +51,7 @@ export function bindVoiceHold({canStart, start, stop}: {
     signal.addEventListener('abort', clearHold, {once: true});
 }
 
-export function bindVoiceToggle(input: HTMLTextAreaElement, button: HTMLButtonElement,
+export function bindVoiceToggle(input: HTMLElement, button: HTMLButtonElement,
     {allowed, toggle, cancel}: {allowed: () => boolean; toggle: () => void; cancel: () => boolean}, signal: AbortSignal) {
     const on = {signal, capture: true};
     button.addEventListener('mousedown', event => {

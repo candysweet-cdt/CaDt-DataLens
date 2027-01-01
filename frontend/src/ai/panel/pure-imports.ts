@@ -190,10 +190,12 @@ export function sessionMetaMatches(meta: any, session: any) {
         if (meta.reasoningOverride?.[key] !== session.reasoningOverride?.[key]) return false;
     }
     if (aiTextOf(meta.advisorModelRef) !== aiTextOf(session.advisorModelRef)) return false;
+    if (aiTextOf(meta.advisorReasoningLevel) !== aiTextOf(session.advisorReasoningLevel)) return false;
     if (aiTextOf(meta.sideOf) !== aiTextOf(session.sideOf)) return false;
     if (aiTextOf(meta.title) !== aiTextOf(session.title)) return false;
     if ((Number(meta.updatedAt) || 0) !== (Number(session.updatedAt) || 0)) return false;
     if ((Number(meta.archivedAt) || 0) !== (Number(session.archivedAt) || 0)) return false;
+    if (!!meta.sideArchivedWithParent !== !!session.sideArchivedWithParent) return false;
     if (!!meta.pinned !== !!session.pinned) return false;
     const unread = meta.unread === 'error' ? 'error' : (meta.unread === 'done' || meta.unread === true ? 'done' : '');
     if (unread !== (session.unread || '')) return false;

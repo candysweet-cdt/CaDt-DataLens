@@ -24,7 +24,7 @@ function sliceFunction(source, marker) {
 
 test('captureComposerMessage：输入被排队/插话/抢占消费后立即作废会话草稿', () => {
     const body = sliceFunction(composer, 'function captureComposerMessage() {');
-    const clearAt = body.indexOf("el.input.value = '';");
+    const clearAt = body.indexOf("composerControl(el.input).value = '';");
     assert.notEqual(clearAt, -1, '排队路径必须清输入区');
     const dropAt = body.indexOf('dropComposerDraft(session.id)');
     assert.notEqual(dropAt, -1, '缺少草稿作废调用');
@@ -47,7 +47,7 @@ test('submitText onStarted：起轮成功清输入区时同步作废会话草稿
     assert.notEqual(start, -1, '找不到 onStarted');
     const end = turn.indexOf('\n            },', start);
     const body = turn.slice(start, end);
-    assert.match(body, /el\.input\.value = '';/);
+    assert.match(body, /composerControl\(el\.input\)\.value = '';/);
     // 参数名可能是 session.id / 提交时捕获的 sessionId（异步起轮期间防误清）
     assert.match(body, /dropComposerDraft\((?:session\.id|sessionId)\);/, '发送消费输入后草稿必须作废');
 });
@@ -57,16 +57,18 @@ test('switchSession：同 id 重复切换保持输入区现场（不保存也不
     // 补水 / 工作区 / 提交共用 runSwitch，switchTo 只负责取一个世代。
     const nav = read('../../src/ai/session/ai-session-navigation.ts');
     const body = sliceFunction(nav, 'async function runSwitch(');
-    assert.match(body, /const sameSession = !!\(previous && previous\.id === id\);/);
-    assert.match(body, /if \(previous && !sameSession\) \{\s*deps\.drafts\.save\(previous\.id\);/);
-    // loadComposerDraft 必须在 sameSession 守卫下：同 id 切换不复活旧草稿、不打断正在敲的内容
-    assert.match(body, /if \(!sameSession\) deps\.drafts\.load\(id, target\);/);
+    assert.match(body,/view\.switchSession\(id,\{\s*previousId:previous\?\.id/);
+    assert.match(body,/save:\(\)=>\{\s*deps\.drafts\.save\(previous\.id\);/);
+    assert.match(body,/restore:\(\)=>\{[^}]*deps\.drafts\.load\(id, target\);/);
+    const lifecycle=read('../../src/core/conversation/conversation-lifecycle.ts');
+    assert.match(lifecycle,/if\(changed && previous\)\{[^}]*hooks\.save\?\.\(\)/);
+    assert.match(lifecycle,/if\(changed\) hooks\.restore\?\.\(\)/);
 });
 
 test('面板接线：dropComposerDraft 注入 composer 消费方', () => {
-    // composerMod 从 let 改 const（它是句柄不是状态，S4 顺手纠的）
+    // 所有输入宿主都通过同一装配函数取得消费草稿的端口。
     const input = stripTypes(read('../../src/ai/chat/ai-input-stack.ts'));
-    const composerCtx = sliceFunction(input, 'const composerMod = createAIComposer({');
+    const composerCtx = sliceFunction(input, 'function createConversationComposer(');
     assert.match(composerCtx, /dropComposerDraft: \(sessionId\) => dropComposerDraft\(sessionId\)/);
     // 队列冲刷自方案 B 起不再经过输入区，队列模块也就不再需要草稿作废依赖：
     // 少一个消费方是有意的，不是漏注入

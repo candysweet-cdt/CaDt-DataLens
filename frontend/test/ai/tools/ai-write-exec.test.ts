@@ -33,7 +33,6 @@ function makeEnv(over: any = {}) {
         isPathApproved: () => false,
         persistApproval: () => calls.push('persistApproval'),
         requestApproval: async () => { calls.push('ask'); return {approved: true}; },
-        orchestration: () => null,
         backend: () => ({
             SaveFileChecked: async (path, content, eol, bom, enc, expectMtime) => {
                 calls.push('save:' + path);
@@ -55,6 +54,38 @@ const toolMessage = (): any => ({toolCallId: 'tc1', status: 'pending', content: 
 const info = (over: any = {}): any => ({
     tool: 'write_file', path: 'D:/ws/a.ts', relPath: 'a.ts', content: 'x',
     added: 1, removed: 0, newFile: false, added2: undefined, diff: '', ...over,
+});
+
+test('回合写入只调一次，审阅失败不会覆盖成功回执或重发',async()=>{
+    for(const mode of ['captured','disabled','observer-error','disconnected','invalid','denied','conflict']) {
+        let count=0;
+        const {deps,env,saved,calls}=makeEnv();
+        deps.turnWrite=()=>({session:'s1',stamp:'lease',opId:'op',turn:mode==='disabled'?'':'turn',
+            observe(){if(mode==='observer-error') throw new Error('capture failed');}});
+        deps.backend=()=>({...env.backend(),AISaveFileChecked:async (req:any)=>{
+            count++;
+            assert.equal(req.expected,'v1:test');
+            assert.equal(req.path,'D:/ws/a.ts');
+            assert.equal(req.observe,undefined);
+            if(mode==='disconnected') throw new Error('lost response');
+            if(mode==='invalid') return {saved:{}};
+            if(mode==='denied') return {rejected:'会话写权已失效'};
+            if(mode==='conflict') return {saved:{conflict:true}};
+            return {saved:{ok:true,mtime:'123'},captured:mode==='captured'};
+        }});
+        const tm=toolMessage();
+        const result=createAIWriteExec(deps).applyWorkspaceWrite(session(),tm,info({expectedVersion:'v1:test',expectMtime:'999'}));
+        if(['disconnected','invalid','denied','conflict'].includes(mode)) {
+            await assert.rejects(result,/lost response|无法确认|写权已失效|外部修改/);
+            assert.equal(calls.includes('recordChange'),false);
+            assert.equal(tm.activityStatus,['denied','conflict'].includes(mode)?'denied':undefined);
+        } else {
+            assert.match(await result,/已应用更改/);
+            assert.ok(calls.includes('recordWrite:D:/ws/a.ts:123'));
+        }
+        assert.equal(count,1);
+        assert.deepEqual(saved,[]);
+    }
 });
 
 // ---------- ① 停止闸门 ----------
@@ -186,22 +217,6 @@ test('审批拒绝与停止的文案不同', async () => {
     const stopped = makeEnv({decidePermission: () => ({decision: 'ask', source: 'risky', rule: ''}), requestApproval: async () => ({approved: false, cancelled: true})});
     assert.equal(await createAIWriteExec(stopped.deps).applyWorkspaceWrite(session(), toolMessage(), info()),
         '用户已停止生成，写操作已取消。');
-});
-
-// ---------- ⑤ 编排写闸 ----------
-
-test('编排写闸在审批之后、落盘之前：拒绝即 fail-closed', async () => {
-    const {deps, calls, saved} = makeEnv({
-        decidePermission: () => ({decision: 'allow', source: 'auto', rule: ''}),
-        orchestration: () => ({authorizeWrite: async () => ({allowed: false, message: '路径不在本批 owns 内'})}),
-    });
-    const mod = createAIWriteExec(deps);
-    const tm = toolMessage();
-    const out = await mod.applyWorkspaceWrite(session(), tm, info());
-    assert.equal(out, '路径不在本批 owns 内');
-    assert.equal(tm.activityStatus, 'denied');
-    assert.deepEqual(saved, [], '拒绝的写入绝不能落盘（否则会污染上游摘要）');
-    assert.ok(calls.indexOf('persistApproval') < calls.findIndex((c) => c.startsWith('save:')) || !calls.some((c) => c.startsWith('save:')));
 });
 
 // ---------- ⑥ Go 侧权威边界 ----------

@@ -192,6 +192,19 @@ export const ACTION_APPROVAL_SPECS = {
         passThrough: [],
     },
 
+    // 引用只授权本页，不复用文件读根、网页指纹或完全权限档的免审策略。
+    read_reference: {
+        action: 'read_reference',
+        risk: (v: Record<string, unknown>) => v.view === 'summary' ? 'medium' : 'high',
+        title: (v: Record<string, unknown>) => v.view === 'summary' ? '读取引用状态' : '读取引用内容',
+        target: (v: Record<string, unknown>) => v.summary,
+        warnings: (v: Record<string, unknown>) => v.view === 'summary'
+            ? ['仅将对象类别和状态发送给当前会话的模型。本次授权不包含正文。']
+            : ['将本页只读内容发送给当前会话的模型，可能包含敏感信息。翻页需重新确认。'],
+        remember: 'none',
+        passThrough: [],
+    },
+
     // —— 面板内动作（P4 第 4 步；ai/ai-panel.js）——
     request_desktop_control: {
         action: 'request_desktop_control',

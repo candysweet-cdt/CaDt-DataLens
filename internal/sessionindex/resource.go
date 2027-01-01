@@ -10,7 +10,7 @@ func (x *Index) ResourceChanged(kind, key string, paths []string, overflow bool)
 }
 
 func affectsSessionIndex(kind string, paths []string, overflow bool) bool {
-	if kind != "ai-session" {
+	if kind != "ai-session" && kind != "ai-session-tab" {
 		return false
 	}
 	if overflow || len(paths) == 0 {

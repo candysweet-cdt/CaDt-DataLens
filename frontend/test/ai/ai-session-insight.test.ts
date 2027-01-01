@@ -75,14 +75,13 @@ function makeDeps(over = {}) {
         estimateCurrentTokens: () => ({tokens: 52300, windowSize: 128000, percent: 0.41}),
         sessionUsageTotals: (session) => session._usage,
         contextWindowOf: (session) => Math.min(128000, Number(session.ctxLimit) || 128000),
-        compactThresholdOf: () => 0.8,
         profileOf: (session) => session._profile,
         entryOf: (session) => session._entry,
         sessionScopeRoot: (session) => session.workspace,
         getBuildAnchor: () => anchor.value,
         setBuildAnchor: (value) => { anchor.value = value; },
-        // 两份设置是不同对象：ai-config（阈值）与 settings（界面 / 瘦身开关），别混
-        getConfig: () => ({autoCompactThreshold: 0.8}),
+        // 两份设置是不同对象：ai-config（模型预算）与 settings（界面 / 瘦身开关），别混
+        getConfig: () => ({}),
         getFormatSettings: () => ({aiContextSlim: true}),
         aiFormatCompactTokens: (n) => String(n),
         aiFormatCompactDuration: (ms) => Math.round(ms / 1000) + 's',

@@ -14,12 +14,12 @@
 // test/core/ai-panel-deps-contract.test.ts 按类型对账，缺键/拼错即红。
 
 import {isChatSession} from '../session/ai-session-scope.ts';
+import {groupsWithSideOwner} from './side-work.ts';
 import {aiFormatSessionTime} from '../core/ai-constants.ts';
 import {spinPhaseDelayMs} from '../core/ai-spin.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {IconButton} from '../../core/ui/public.ts';
 import {
-    orderSessionsWithOrchestration,
     orderSessionsWithSides,
     sessionMetaText,
     sessionOverLimitOf,
@@ -30,15 +30,6 @@ import {
 import {sessionRunTs, sessionActivityTs} from './ai-session-store.ts';
 import {captureSessionListStructure, itemStructureToken, type SessionSection} from './session-list-structure.ts';
 import {tagBadgePlan} from './ai-session-tags.ts';
-
-/** 条目徽标里与编排相关的父会话汇总（渲染与结构键共用同一份判断）。 */
-type OrchParentSummary = {
-    done: number;
-    total: number;
-    failed: boolean;
-    attention: boolean;
-    openable: boolean;
-};
 
 export type SessionListIncrementalDeps = {
     /** 列表容器（活引用；面板重建后由宿主更新）。 */
@@ -70,12 +61,8 @@ export type SessionListIncrementalDeps = {
     pageCountOf: (pageKey: string) => unknown;
     /** 子分组是否被用户显式折叠（读口）。 */
     subgroupFoldedOf: (pageKey: string) => boolean;
-    /** 编排批次分组的显式展开态（读口）。 */
-    orchExpandedOf: (id: string) => unknown;
     /** 该会话绑定且启用的定时任务（会话条目上的「定时」胶囊）。 */
     scheduleTasks: (sessionId: string) => unknown[];
-    /** 宿主是否注入了「打开编排看板」（决定父会话条目上是否出现入口图标）。 */
-    canOpenOrchestration: () => boolean;
 };
 
 /** 支线徽标只在母会话仍存在时显示（母会话删除后回落为普通会话）。 */
@@ -85,54 +72,12 @@ export function sideBadgeOn(session: any, liveIds: Set<string>): boolean {
 }
 
 /**
- * 编排父子关系（父会话必须仍存在；只认 work / review 两种角色）。
- * 传全部会话 id 而不是「父对象」：父会话占位/归档不影响挂靠，只要还在列表里。
- */
-export function buildOrchMaps(ordered: any[], allSessions: any[]): {children: Map<string, any[]>; childOf: Map<string, string>} {
-    const children = new Map<string, any[]>();
-    const childOf = new Map<string, string>();
-    const ids = new Set(allSessions.map((session: any) => session.id));
-    for (const session of ordered) {
-        const orc = session && session.orchestration;
-        if (!orc || (orc.role !== 'work' && orc.role !== 'review')) continue;
-        if (!ids.has(orc.parentSessionId)) continue;
-        childOf.set(session.id, orc.parentSessionId);
-        if (!children.has(orc.parentSessionId)) children.set(orc.parentSessionId, []);
-        children.get(orc.parentSessionId)!.push(session);
-    }
-    return {children, childOf};
-}
-
-/** 编排批次分组是否展开：显式设置优先；有失败批次默认展开（与旧渲染同一口径）。 */
-export function isOrchGroupExpanded(parent: any, children: any[], explicitOf: (id: string) => unknown): boolean {
-    const id = (parent && parent.orchestration && parent.orchestration.id) || (parent && parent.id);
-    const value = explicitOf(id);
-    if (typeof value === 'boolean') return value;
-    const summary = parent && parent._orchestrationSummary;
-    if (summary && Number(summary.failedWork || 0) > 0) return true;
-    return children.some((child: any) => {
-        const st = child && child._orchestrationBatchStatus && child._orchestrationBatchStatus.status;
-        return st === 'failed' || st === 'blocked' || st === 'awaiting_user';
-    });
-}
-
-/** 某父会话的批次子项（事件委托里现查，不吃渲染时的闭包快照）。 */
-export function orchChildrenOf(allSessions: any[], parentId: string): any[] {
-    const ids = new Set(allSessions.map((session: any) => session.id));
-    if (!ids.has(parentId)) return [];
-    return allSessions.filter((session: any) => {
-        const orc = session && session.orchestration;
-        return !!orc && (orc.role === 'work' || orc.role === 'review') && orc.parentSessionId === parentId;
-    });
-}
-
-/**
- * 条目类名（纯函数）：高亮 / 归档 / 支线缩进 / 批次缩进。
+ * 条目类名（纯函数）：高亮 / 归档 / 支线缩进。
  *
  * 单一来源：首次渲染与原地刷新都用它——「高亮从 A 移到 B」时旧条目必须丢掉 active，
  * 只加新不移旧就是两个条目同时高亮（增量更新最容易漏的一步）。
  */
-export function sessionItemClassList(session: any, currentId: string, liveIds: Set<string>, isOrchChild = false,
+export function sessionItemClassList(session: any, currentId: string, liveIds: Set<string>,
     section: 'canonical' | 'recent' | 'tags' = 'canonical', hasCanonicalCurrent = false): string[] {
     const classes = ['ai-session-item'];
     if (currentId && String((session && session.id) || '') === currentId) {
@@ -142,8 +87,6 @@ export function sessionItemClassList(session: any, currentId: string, liveIds: S
     if (session && session.archivedAt) classes.push('archived');
     if (section === 'canonical') {
         if (sideBadgeOn(session, liveIds)) classes.push('ai-session-branch');
-        // 父会话已删除的批次子项回落为普通条目（与渲染的 orchChildOf 同一口径）。
-        if (isOrchChild) classes.push('ai-session-orch-batch');
     }
     return classes;
 }
@@ -162,31 +105,8 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
 
 
     /** 条目徽标的结构键输入（结构计算与渲染共用，避免两处判断漂移）。 */
-    function itemTokenInputOf(session: any, archived: boolean, env: {liveIds: Set<string>; orchChildren: Map<string, any[]>; listWidth: number}) {
+    function itemTokenInputOf(session: any, archived: boolean, env: {liveIds: Set<string>; listWidth: number}) {
         const schedTasks = deps.scheduleTasks(session.id) || [];
-        const children = env.orchChildren.get(session.id) || null;
-        let orchParent: OrchParentSummary | null = null;
-        if (children) {
-            const summary = session._orchestrationSummary || {};
-            const childOrch = children.find((child: any) => child.orchestration && child.orchestration.id);
-            const openable = deps.canOpenOrchestration() && !!((session.orchestration && session.orchestration.id)
-                || summary.id
-                || (childOrch && childOrch.orchestration && childOrch.orchestration.id));
-            orchParent = {
-                done: Number(summary.doneWork || 0),
-                total: Number(summary.totalWork || children.length),
-                failed: Number(summary.failedWork || 0) > 0,
-                attention: !!summary.hasAttention,
-                openable,
-            };
-        }
-        const orc = session.orchestration;
-        const orchChild = orc && (orc.role === 'work' || orc.role === 'review')
-            ? {
-                batchId: String(orc.batchId || '批次'),
-                status: String((session._orchestrationBatchStatus && session._orchestrationBatchStatus.status) || ''),
-            }
-            : null;
         const overLimit = sessionOverLimitOf(session);
         const activeSchedCount = (sessionScheduleTasksOf(schedTasks, session.id) as any[]).length;
         return {
@@ -195,19 +115,16 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             sideBadge: sideBadgeOn(session, env.liveIds),
             overLimit,
             schedIds: (sessionScheduleTasksOf(schedTasks, session.id) as any[]).map((task: any) => String((task && task.id) || '')),
-            orchParent,
-            orchChild,
             tagsToken: tagBadgePlan(session.tags, env.listWidth, {
                 pinned: !!(session.pinned && !archived),
                 schedCount: activeSchedCount,
-                hasOrchBadges: !!(children || orchChild),
                 overLimit,
             }).token,
         };
     }
 
     /** 当前应渲染的结构（节点序列 + 键）：不建 DOM，只决定骨架。 */
-    function computeStructure(listWidth: number) {
+    function computeStructure(listWidth: number, filterHits?: ReadonlySet<string>) {
         const all = deps.sessions();
         // 仅本次渲染的快照，不保留正文；磁盘占位只读索引时间，不触发补水。
         const byId = new Map(all.map(session => [String(session.id), session]));
@@ -219,11 +136,10 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             activity.set(session.id, at || Number(session.updatedAt) || Number(session.createdAt) || 0);
         }
         const at = (session: {id: string}) => activity.get(session.id) || 0;
-        const ordered = orderSessionsWithOrchestration(orderSessionsWithSides(all.filter(session => !isChatSession(session) &&
-            !(session.sideChatMode === 'work' && session.sideOf && byId.has(session.sideOf) && !byId.get(session.sideOf)?.sideOf)).sort((a, b) => at(b) - at(a))));
-        const orch = buildOrchMaps(ordered, all);
+        const ordered = orderSessionsWithSides(all.filter(session => !isChatSession(session) &&
+            !groupsWithSideOwner(session, byId.get(session.sideOf))).sort((a, b) => at(b) - at(a)));
         const liveIds = new Set(all.map((session: any) => session.id));
-        const tokenEnv = {liveIds, orchChildren: orch.children, listWidth};
+        const tokenEnv = {liveIds, listWidth};
         const sessions = ordered.map((session: any) => ({
             id: String(session.id || ''),
             title: String(session.title || ''),
@@ -240,6 +156,7 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
         const structure = captureSessionListStructure({
             pending: deps.pending(),
             filterText: deps.filterText(),
+            filterHits,
             archivedOpen: deps.archivedOpen(),
             sectionFolded: deps.sectionFolded,
             currentId,
@@ -252,16 +169,10 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             groupOverrideOf: deps.groupOverrideOf,
             pageCountOf: deps.pageCountOf,
             subgroupFoldedOf: deps.subgroupFoldedOf,
-            orchParentOf: (id: string) => orch.childOf.get(id) || '',
-            isOrchChild: (id: string) => orch.childOf.has(id),
-            orchGroupExpanded: (parentId: string) => {
-                const parent = byId.get(parentId);
-                return parent ? isOrchGroupExpanded(parent, orch.children.get(parentId) || [], deps.orchExpandedOf) : true;
-            },
         });
         // 只在正本不可见时让最近快捷项接手主选中态；首次渲染和增量刷新共用。
         const hasCanonicalCurrent = !!currentId && structure.nodes.some(node => node.kind === 'item' && node.id === currentId);
-        return {...structure, ordered, activity, byId, currentId, hasCanonicalCurrent};
+        return {...structure, ordered, structureSessions: sessions, activity, byId, currentId, hasCanonicalCurrent};
     }
 
     /** 状态徽标（运行中转环 / 待确认 / 未查看点）；首次渲染与原地刷新共用。 */
@@ -372,7 +283,6 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
         if (!listEl) return;
         const all = deps.sessions();
         const liveIds = new Set(all.map((session: any) => session.id));
-        const orchChildOf = buildOrchMaps(all, all).childOf;
         for (const node of Array.from(listEl.querySelectorAll('.ai-session-item'))) {
             const itemEl = node as HTMLElement;
             const id = String(itemEl.dataset.aiSessionId || '');
@@ -381,7 +291,7 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             const archived = !!session.archivedAt;
             const rawSection = itemEl.dataset.aiListSection;
             const section: 'canonical' | 'recent' | 'tags' = rawSection === 'recent' || rawSection === 'tags' ? rawSection : 'canonical';
-            const classes = sessionItemClassList(session, currentId, liveIds, orchChildOf.has(session.id), section, hasCanonicalCurrent);
+            const classes = sessionItemClassList(session, currentId, liveIds, section, hasCanonicalCurrent);
             if (itemEl.className !== classes.join(' ')) itemEl.className = classes.join(' ');
             const titleEl = itemEl.querySelector('.ai-session-title');
             const titleText = session.title || '新会话';

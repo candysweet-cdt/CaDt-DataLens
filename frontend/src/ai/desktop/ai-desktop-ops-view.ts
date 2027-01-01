@@ -111,8 +111,7 @@ export function createAIDesktopOpsView(deps: DesktopOpsViewDeps) {
                 .map((message) => message.name + ':' + String(message.status || '') + ':' + String(message.content || '').length).join('|');
     }
 
-    function openTabForCurrent(): any {
-        const session = deps.currentSession();
+    function openTabForCurrent(session=deps.currentSession()): any {
         if (!session || !session.id) return null;
         return deps.openTab({sessionId: String(session.id), title: String(session.title || '')});
     }

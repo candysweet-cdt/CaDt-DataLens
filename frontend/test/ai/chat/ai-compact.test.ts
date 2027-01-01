@@ -300,10 +300,9 @@ test('applyCompactToSession：压缩只裁消息，session.todos 原样保留', 
     assert.deepEqual(session.todos, todos, '任务清单存在会话字段上，不随消息裁剪丢失');
 });
 
-test('compactThresholdOf：默认 0.8，夹在 0.5–0.95', () => {
-    assert.equal(compactThresholdOf({}), 0.8);
-    assert.equal(compactThresholdOf({autoCompactThreshold: 0.2}), 0.5);
-    assert.equal(compactThresholdOf({autoCompactThreshold: 0.99}), 0.95);
-    assert.equal(compactThresholdOf({autoCompactThreshold: 0.7}), 0.7);
-    assert.equal(compactThresholdOf(null), 0.8);
+test('compactThresholdOf：各档上界归入较小窗口', () => {
+    for (const [size, at, above] of [[32768, .8, .85], [131072, .85, .9], [262144, .9, .95]]) {
+        assert.equal(compactThresholdOf(size), at);
+        assert.equal(compactThresholdOf(size + 1), above);
+    }
 });

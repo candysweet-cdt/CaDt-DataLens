@@ -14,7 +14,7 @@ import type {AISettingsModelEntry, AISettingsProfile} from './ai-settings-shapes
 // 选择器（列表 / 搜索 / 档位条）仍在 settings/ai-model-picker.ts，这里只做动作与写入。
 
 import {
-    effectiveContextWindow, formatTokenAmount, modelEntryOf, normalizeCtxLimit, reasoningLevelInfo,
+    modelSessionWindow, formatTokenAmount, modelEntryOf, normalizeCtxLimit, reasoningLevelInfo,
 } from '../core/ai-config-model.ts';
 import type {CatalogLookup} from '../core/ai-config-model.ts';
 import {scopedReasoning} from '../core/ai-session-reasoning.ts';
@@ -214,7 +214,8 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         const effort = effortLabel(profile, scopedReasoning(session, profile, entry, hit), hit);
         // 本次会话上下文上限生效中（低于模型窗口）时在等级旁挂一枚档位徽标。
         const baseWindow = (entry && entry.contextWindow) || 128000;
-        const capActive = session && session.ctxLimit > 0 && session.ctxLimit < baseWindow ? session.ctxLimit : 0;
+        const limit = modelSessionWindow(entry, session?.ctxLimit);
+        const capActive = limit < baseWindow ? limit : 0;
         chip.innerHTML = '';
         const icon = document.createElement('span');
         icon.className = 'ai-model-ico';
@@ -309,7 +310,7 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         deps.ui.composer();
         deps.ui.closePicker();
         deps.notes.record(prev.profile, prev.entry, profile, entry);
-        if (session && entry && Number(entry.contextWindow) < Number(prev.entry?.contextWindow)) deps.maybeAutoCompact(session);
+        if (session && entry && modelSessionWindow(entry, session.ctxLimit) < modelSessionWindow(prev.entry, session.ctxLimit)) deps.maybeAutoCompact(session);
     }
 
     /** 切换当前生效清单下的具体模型条目（模型菜单 / 设置页）。 */
@@ -334,7 +335,7 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         deps.ui.modelList();
         deps.ui.closePicker();
         deps.notes.record(prev.profile, prev.entry, profile, entry);
-        if (session && Number(entry.contextWindow) < Number(prev.entry?.contextWindow)) deps.maybeAutoCompact(session);
+        if (session && modelSessionWindow(entry, session.ctxLimit) < modelSessionWindow(prev.entry, session.ctxLimit)) deps.maybeAutoCompact(session);
         deps.ui.flash('已切换模型：' + (entry.model || profile.name || '未命名'));
     }
 
@@ -405,7 +406,7 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         renderModelChip();
         deps.ui.stats();
         deps.ui.ctxBanner();
-        const applied = effectiveContextWindow(base, session.ctxLimit);
+        const applied = modelSessionWindow(ref.entry, session.ctxLimit);
         if (applied < base) {
             deps.ui.flash('本次会话上下文上限：' + formatTokenAmount(applied));
             // 调低上限当场生效：占用已过阈值就不用等下一轮，直接尝试压缩（内部有流式 / 连压守卫）。
@@ -423,7 +424,7 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
             applyWindowGroup:unchanged, applyWindowModel:unchanged, setGroupMember:unchanged,
             rememberModel:unchanged,saveConfig:unchanged,
             notes:{...deps.notes, record:(a,b,c,d)=>deps.notes.record(a,b,c,d,session.current())},
-            ui:{...deps.ui,composer:refresh,stats:refresh,ctxBanner:refresh,
+            ui:{...deps.ui,composer:refresh,stats:refresh,ctxBanner:refresh,messages:refresh,profileSelect:refresh,afterRender:unchanged,
                 settingsPane:unchanged,modelList:unchanged,closePicker:unchanged},
         });
     }

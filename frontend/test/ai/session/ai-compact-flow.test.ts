@@ -10,6 +10,15 @@ import assert from 'node:assert/strict';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from '../../../src/ai/session/ai-compact-flow.ts';
 
 import {compactRun, setCompactRun} from '../../../src/ai/session/ai-compact-run.ts';
+import {prepareRoundCompact, hasCompleteToolPairs, projectCompactHistory} from '../../../src/ai/turn/ai-round-compact.ts';
+import {createAIContextEstimate} from '../../../src/ai/chat/ai-context-estimate.ts';
+import {estimateApiMessagesTokens} from '../../../src/ai/chat/ai-token-estimate.ts';
+import {planCompactCutoff} from '../../../src/ai/chat/ai-compact-plan.ts';
+import {createSessionDiskStore} from '../../../src/ai/session/ai-session-disk.ts';
+import {replaySessionLog} from '../../../src/ai/session/ai-session-store.ts';
+import {createCompactSelection} from '../../../src/ai/session/ai-compact-selection.ts';
+import {summaryBlock} from '../../../src/ai/chat/ai-compact-checkpoint.ts';
+import {aiEstimateTokens} from '../../../src/ai/core/ai-constants.ts';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -59,9 +68,9 @@ function makeFlow(session, overrides: any = {}) {
             },
         },
         notices: {
-            renderedSessionId: () => session.id,
+            visible: (id:string):boolean => deps.isOpen() && deps.sessions.current()?.id===id && session.id===id,
             retry: () => false, clearNoteKind: () => {},
-            note: (text, isError, ttlMs) => calls.notes.push({text, isError: !!isError, ttlMs}),
+            note: (_id,text, isError, ttlMs, kind) => calls.notes.push({text, isError: !!isError, ttlMs, kind}),
             flash: (text, isError) => calls.flashes.push({text, isError: !!isError}),
             desktop: (opts) => calls.desktops.push(opts),
         },
@@ -276,6 +285,28 @@ test('收尾：请求失败（reject）→ 自动与手动压缩都只走本会�
     assert.equal(compactRun(), null, '两次失败都不能把槽留在原地');
 });
 
+test('摘要：独立模型请求错误才通知，取消、空摘要和回退会话模型不弹', async () => {
+    for (const mode of ['source', 'cancel', 'empty', 'error', 'timeout']) {
+        resetModuleState();
+        const {flow, calls, deps} = makeFlow(makeSession());
+        const notices = [];
+        deps.notices.notifyFailure = (...args) => notices.push(args);
+        deps.requestCfg.helperTarget = () => mode === 'source' ? null : {account: {id: 'aux'}, entry: {model: 'm9'}};
+        assert.equal(flow.startCompact(), true);
+        await tick();
+        const id = calls.sent[0].id;
+        if (mode === 'cancel') flow.cancelOneShot();
+        if (mode === 'empty') await flow.finishCompact({});
+        flow.failCompact(id, mode === 'timeout' ? 'AI 响应超时（90 秒无数据）' : 'HTTP 401');
+        assert.equal(notices.length, ['error', 'timeout'].includes(mode) ? 1 : 0, mode);
+        if (notices.length) {
+            assert.match(notices[0][0], /会话摘要/);
+            assert.match(notices[0][1], mode === 'timeout' ? /超时/ : /HTTP 401/);
+        }
+        assert.equal(compactRun(), null);
+    }
+});
+
 test('辅助任务模型：摘要请求走设置里的模型；未设 / 失效时回退会话模型', async () => {
     resetModuleState();
     const {flow, calls, deps} = makeFlow(makeSession('s1'));
@@ -324,6 +355,157 @@ test('cancelOneShot：无任务时退化为取消准备闸；有任务时停流�
     assert.match(second.calls.notes.at(-1).text, /已取消压缩/);
 });
 
+test('轮内压缩保留最早活动派发组，摘要期间及归档后的原对象回写均可见', async () => {
+    resetModuleState();
+    const session: any = makeSession('live', 10);
+    const first = {role:'tool', status:'done', toolCallId:'a', agent:{state:'running'}, content:'派发'};
+    const second = {role:'tool', status:'done', toolCallId:'b', agent:{state:'running'}, content:'派发'};
+    const group = {role:'assistant', toolCalls:[{id:'peer'}, {id:'a'}]};
+    const assistant = {role:'assistant', status:'streaming'};
+    session.messages.push(group, {role:'tool', toolCallId:'peer'}, first,
+        ...makeSession('tail', 12).messages, {role:'assistant', toolCalls:[{id:'b'}]}, second, assistant);
+    const stream = {assistant, roundNo:4};
+    const {flow, deps} = makeFlow(session);
+    deps.streams.get = () => stream;
+    deps.store.ready = () => true;
+    const results: boolean[] = [];
+    assert.ok(prepareRoundCompact({session, stream, config:{autoCompact:true}, window:128000,
+        before:120000, force:false, owns:()=>true, measure:()=>50000,
+        start: options=>flow.startCompact(options), resume:ok=>results.push(ok)}));
+    const job = compactRun();
+    assert.ok(job.planned.plan.cutoff > 10, '能跨过第一组归档后续历史');
+    assert.ok(!job.planned.session.messages.includes(first));
+    assert.ok(!job.planned.session.messages.includes(second));
+    first.agent.state = 'done';
+    first.content = '摘要期间完成';
+    job.buffer = '目标与硬约束\n无。\n已决与否决\n无。\n已完成事实与证据\n已记录。\n未完成与下一步\n等复核。\n工作流状态\n待办。';
+    job.buffer += '正在核对执行结果。'.repeat(150);
+    await flow.finishCompact({});
+    await tick();
+    assert.deepEqual(results, [true]);
+    assert.ok(session.messages.includes(group));
+    assert.equal(session.messages[session.messages.indexOf(group)+2], first);
+    assert.equal(session.messages.at(-2), second);
+    second.agent.state = 'done';
+    assert.equal(session.messages.at(-2).agent.state, 'done');
+    assert.equal(session.messages.at(-1), assistant);
+});
+
+test('同一派发组跨两轮自动压缩，重写期间回写、回执丢失和重新加载均保持配对及 mid', async () => {
+    resetModuleState();
+    const session: any = {...makeSession('repeat', 0), archived:[], createdAt:1, updatedAt:1};
+    const agent: any = {role:'tool', name:'spawn_agent', toolCallId:'a', status:'done',
+        content:'已派发', agent:{id:'sub',state:'running'}};
+    const group = [{role:'assistant',status:'done',toolCalls:[
+        {id:'a', name:'spawn_agent',arguments:'{}'}, {id:'p',name:'read_file',arguments:'{}'}]},
+        {role:'tool',toolCallId:'p',status:'done',content:'同行工具'},agent];
+    session.messages.push(...group);
+    let log = '', meta = '', writes = 0;
+    const backend = {
+        AISessionList:async()=>[meta], AISessionRead:async()=>log, AISessionDelete:async()=>{},
+        AISessionAppend:async (_id, text)=>{log+=text;},
+        AISessionWriteMeta:async (_id, text)=>{meta=text;},
+        AISessionRewrite:async (_id, text)=>{
+            log=text;
+            if (++writes === 2) {
+                agent.agent.state='done';
+                agent.content='回执前完成';
+                throw new Error('模拟重写成功后丢失回执');
+            }
+        },
+    };
+    const disk = createSessionDiskStore({backend} as any);
+    const {flow,deps} = makeFlow(session);
+    deps.store.ready = () => true;
+    deps.store.commit = disk.commitCompact;
+    deps.persist.archived = (s, moved) => s.archived.push(...moved);
+    let stable: string[] = [];
+    for (let round = 1; round <= 2; round++) {
+        const assistant = {role:'assistant',status:'streaming'};
+        const stream = {assistant,roundNo:round+1};
+        deps.streams.get = () => stream;
+        session.messages.push(...makeSession('more', 10).messages, assistant);
+        const results: boolean[] = [];
+        const oldLength = session.archived.length;
+        assert.ok(prepareRoundCompact({session,stream,config:{autoCompact:true},window:128000,before:120000,
+            force:false,owns:()=>true,measure:view=>{
+                assert.deepEqual(view.messages.slice(0,3),group);
+                return 40000;
+            },start:o=>flow.startCompact(o),resume:ok=>results.push(ok)}));
+        const job = compactRun()!;
+        job.buffer='目标与硬约束\n无。\n已决与否决\n无。\n已完成事实与证据\n已记录。\n未完成与下一步\n等复核。\n工作流状态\n待办。';
+        await flow.finishCompact({});
+        await tick();
+        assert.deepEqual(results,[true]);
+        assert.ok(session.archived.length > oldLength);
+        assert.equal(session.messages[2],agent);
+        assert.equal(session.messages.pop(),assistant);
+        if (round === 1) stable=session._mids.slice(0,3);
+        assert.deepEqual(session._mids.slice(0,3),stable);
+        await disk.persistSession(session);
+        const replay = replaySessionLog(log);
+        assert.deepEqual(replay.messages.map(m=>m._mid),session._mids);
+        assert.deepEqual(replay.archived.map(m=>m._mid),session._archivedMids);
+        assert.equal(replay.messages[2].agent.state,agent.agent.state);
+        assert.ok(hasCompleteToolPairs(replay.messages));
+        assert.ok(hasCompleteToolPairs(replay.archived));
+    }
+    assert.equal(writes,2);
+    const [loaded] = await createSessionDiskStore({backend} as any).loadAll(null,undefined);
+    assert.equal(loaded.messages[2].content,'回执前完成');
+    assert.deepEqual(loaded._mids,session._mids);
+    assert.equal(loaded.summary.checkpointId,session.summary.checkpointId);
+});
+
+test('缺失结果时拒绝跨组，重复调用 ID 按各自的派发批次保护，完成后下轮解锁', () => {
+    const dispatch = () => ({role:'assistant',toolCalls:[{id:'same'},{id:'other'}]});
+    const result = () => ({role:'tool',toolCallId:'same',agent:{state:'running'}});
+    const peer = () => ({role:'tool',toolCallId:'other'});
+    const first = result(), second = result();
+    const session: any = {messages:[dispatch(),first]};
+    assert.equal(createCompactSelection(session),null);
+    session.messages.push(peer(),{role:'user',content:'中间历史'},dispatch(),peer(),second);
+    const initial = createCompactSelection(session)!;
+    assert.equal(initial.source.messages.length,1);
+    first.agent.state = 'done';
+    assert.equal(initial.retained(1).length,6);
+    const next = createCompactSelection(session)!;
+    assert.deepEqual(next.source.messages,session.messages.slice(0,4));
+    assert.deepEqual(next.retained(4),session.messages.slice(4));
+    second.agent.state = 'done';
+    assert.equal(createCompactSelection(session)!.source,session);
+});
+
+test('原始前缀规划器不直接切入活动组，结束后恢复正常切分', () => {
+    const agent = {state:'running'};
+    const list = [{role:'assistant',toolCalls:[{id:'x'}]}, {role:'tool',toolCallId:'x',agent},
+        ...makeSession().messages];
+    assert.equal(planCompactCutoff(list, 2, ()=>1).cutoff, 0);
+    agent.state = 'done';
+    assert.ok(planCompactCutoff(list, 2, ()=>1).cutoff > 0);
+});
+
+test('活动组前没有历史时记录跳过原因，不能派发摘要请求', () => {
+    const assistant = {role:'assistant', status:'streaming'};
+    const session = {id:'live-first', messages:[
+        {role:'assistant', toolCalls:[{id:'a'}]},
+        {role:'tool', toolCallId:'a', agent:{state:'running'}}, assistant,
+    ]};
+    const logs: any[] = [];
+    const previous = (globalThis as any).__debugConsole;
+    try {
+        (globalThis as any).__debugConsole = {push: (_level, args) => logs.push(args)};
+        assert.equal(prepareRoundCompact({session, stream:{assistant, roundId:'r1'}, config:{autoCompact:true},
+            window:1000, before:950, force:false, owns:()=>true, measure:()=>0,
+            start:()=>assert.fail('不应发送'), resume:()=>assert.fail('不应恢复')}), false);
+        assert.equal(logs[0][1].roundId, 'r1');
+        assert.match(logs[0][1].reason, /无可归档前缀/);
+    } finally {
+        if (previous === undefined) delete (globalThis as any).__debugConsole;
+        else (globalThis as any).__debugConsole = previous;
+    }
+});
+
 test('借用回合时只结算摘要，不能释放租约、清队列或重发用户轮', async () => {
     resetModuleState();
     const {flow, calls, deps, session} = makeFlow(makeSession());
@@ -354,7 +536,6 @@ test('2K 辅助模型压缩长中文：按实际请求估算留出输出，不�
     await tick();
     const sent = h.calls.sent[0];
     h.flow.finishCompact({});
-    const {estimateApiMessagesTokens} = await import('../../../src/ai/chat/ai-token-estimate.ts');
     assert.ok(estimateApiMessagesTokens(sent.messages) + sent.cfg.maxTokens <= 2048);
     assert.match(sent.messages[1].content, /应纳入归档的事实/);
     assert.doesNotMatch(sent.messages[1].content, /最后的事实/);
@@ -383,6 +564,7 @@ test('不开请求的无效果压缩不占次数；不得写归档或改 summary
     const {flow,calls}=makeFlow(s);let spent=0;const snap=JSON.stringify(s);
     flow.startCompact({auto:true,onAccepted:()=>spent++,onDispatched:()=>spent++});await tick();
     assert.equal(spent,0);assert.equal(calls.sent.length,0);assert.equal(compactRun(),null);assert.equal(JSON.stringify(s),snap);
+    assert.deepEqual(calls.notes, [], '空闲自动预检也不能在正文插入提示');
 });
 test('重试是同一租约、新的物理流；迟到的首个 done 不改记录，二次坏摘要不落假归档',async()=>{
     resetModuleState();const s=makeSession();const {flow,calls}=makeFlow(s);const old=JSON.stringify(s);
@@ -425,6 +607,288 @@ test('自动、AI 和轮内共用额度，显式手动仍可执行', async () =>
 
 const verifiedSummary = '目标与硬约束\n禁止发布\n已决与否决\n推迟部署\n已完成事实与证据\n已记录\n未完成与下一步\n修复测试\n工作流状态\n待办';
 
+function readGroup(id: string, tokens: number) {
+    return [{role:'assistant', toolCalls:[{id, name:'read_file', arguments:'{}'}]},
+        {role:'tool', name:'read_file', toolCallId:id, status:'done', content:'x'.repeat(tokens * 4)}];
+}
+
+function twoGroupTurn(older: number, latest: number, window: number, overhead = 0) {
+    resetModuleState();
+    const assistant = {role:'assistant', status:'streaming'};
+    const session: any = {id:'groups', messages:[{role:'user',content:'goal'}, ...readGroup('a',older), ...readGroup('b',latest), assistant]};
+    const stream: any = {assistant, roundNo:3, compactWindow:window};
+    const w = makeFlow(session);
+    w.deps.streams.get = () => stream;
+    const measure = view => overhead + estimateApiMessagesTokens(view.messages) +
+        (view.summary ? aiEstimateTokens(summaryBlock(view.summary,window)) : 0);
+    const request = {stream,session,window,before:measure(session),config:{autoCompact:true},force:false,
+        owns:()=>true,start:w.flow.startCompact,measure,resume:()=>{}};
+    return {...w,request,stream};
+}
+
+test('100 轮在第 95 次模型请求前压缩，按工具续轮计数，低占用也生效', async () => {
+    const {flow, session, request, stream, deps} = twoGroupTurn(1, 1, 128000);
+    const config = deps.getConfig();
+    Object.assign(config.profiles[0].models[0], {roundLimit: 100});
+    Object.assign(request.config, config);
+    for (let i = 0; i < 91; i++) session.messages.splice(1, 0, ...readGroup('old' + i, 1));
+    request.before = request.measure(session);
+    assert.equal(prepareRoundCompact(request), false);
+    session.messages.splice(1, 0, ...readGroup('next', 1));
+    request.before = request.measure(session);
+    assert.ok(prepareRoundCompact(request));
+    const job = compactRun()!;
+    assert.ok(job.trigger.causes.includes('round-limit'));
+    job.buffer = verifiedSummary;
+    await flow.finishCompact({});
+    const remaining = session.messages.filter(m => m.role === 'assistant').length;
+    assert.ok(remaining > 2 && remaining < 50);
+    assert.ok(hasCompleteToolPairs(projectCompactHistory(session, stream).messages));
+    assert.equal(prepareRoundCompact(request), false);
+});
+
+test('最新工具组占三分之二时，整组保留并归档上一组，不能只归档本轮原话', async () => {
+    const {flow,session,request,stream} = twoGroupTurn(9000,18000,32000);
+    const [goal,,,call,result,placeholder] = session.messages;
+    assert.ok(prepareRoundCompact(request));
+    const job = compactRun()!;
+    assert.equal(job.planned.plan.cutoff,3);
+    job.buffer=verifiedSummary;
+    await flow.finishCompact({});
+    assert.deepEqual(session.messages,[call,result,placeholder]);
+    assert.deepEqual(stream.compactPinned,[goal]);
+    assert.ok(hasCompleteToolPairs(projectCompactHistory(session,stream).messages));
+    assert.ok(job.result.released>8000);
+});
+
+test('历史中断的只读组原样留在会话，组内其他结果也不送去摘要',async()=>{
+    const {flow,session,request,calls}=twoGroupTurn(18000,9000,32000);
+    const group:any[] = readGroup('first',1);
+    group[0].toolCalls.push({id:'peer',name:'search_text',arguments:'{}'});
+    Object.assign(group[1],{status:'error',interrupted:true,content:'INTERRUPTED-READ'});
+    group.push({role:'tool',name:'search_text',toolCallId:'peer',status:'done',content:'KEEP-PEER'});
+    session.messages.unshift({role:'user',content:'old'},...group);
+    assert.ok(prepareRoundCompact(request));
+    assert.equal(calls.sent.length,1);
+    assert.doesNotMatch(JSON.stringify(calls.sent[0].messages),/INTERRUPTED-READ|KEEP-PEER/);
+    const job=compactRun()!;
+    job.buffer=verifiedSummary;
+    await flow.finishCompact({});
+    assert.equal(job.result.status,'committed');
+    group.forEach((row,i)=>assert.equal(session.messages[i],row));
+    assert.ok(hasCompleteToolPairs(session.messages));
+});
+
+test('历史中断组从摘要中摘出后仍复核完整性，迟到的配对变化取消提交',async()=>{
+    const w=twoGroupTurn(18000,9000,32000);
+    const group:any[]=readGroup('first',5);
+    Object.assign(group[1],{status:'error',interrupted:true});
+    w.session.messages.unshift({role:'user',content:'old'},...group);
+    assert.ok(prepareRoundCompact(w.request));
+    const job=compactRun()!;
+    group[1].toolCallId='other';
+    job.buffer=verifiedSummary;
+    await w.flow.finishCompact({});
+    assert.equal(job.result.status,'expired');
+    assert.equal(w.session.summary,undefined);
+    assert.equal(w.session.messages[2],group[1]);
+});
+
+test('正在运行、审批中、未配对、当前中断及结果未知的写入仍禁止轮内压缩',()=>{
+    for(const kind of ['running','pending','unmatched','latest','write_file','run_command','mismatch']){
+        const {session,request,calls}=twoGroupTurn(18000,9000,32000);
+        const name=kind==='write_file'||kind==='run_command'?kind:'read_file';
+        const row=session.messages[kind==='latest'?4:2];
+        session.messages[1].toolCalls[0].name=name;
+        Object.assign(row,{name,status:'error',interrupted:true});
+        if(kind==='running') row.status='running';
+        if(kind==='pending') row.approval={state:'pending'};
+        if(kind==='unmatched') row.toolCallId='missing';
+        if(kind==='mismatch') row.name='write_file';
+        assert.equal(prepareRoundCompact(request),false,kind);
+        assert.equal(calls.sent.length,0);
+    }
+});
+
+test('大段归档按剩余空间选中间输出档，过短时放大重试，配置上限不足则不付费',async()=>{
+    const {session,flow,request,calls}=twoGroupTurn(110000,100000,262144,47000);
+    assert.ok(prepareRoundCompact(request));
+    const job=compactRun()!;
+    assert.equal(job.planned.plan.archivedTokens,110005);
+    assert.equal(calls.sent[0].cfg.maxTokens,4096);
+    assert.match(calls.sent[0].messages[1].content,/至少需要 1000 tokens/);
+    job.buffer=verifiedSummary;
+    await flow.finishCompact({id:job.id,finishReason:'stop',naturalEnd:true});
+    assert.ok(calls.sent[1].cfg.maxTokens>4096);
+    job.buffer=verifiedSummary+'证据'.repeat(1000);
+    await flow.finishCompact({id:job.id,finishReason:'stop',naturalEnd:true});
+    assert.ok(session.summary?.text);
+    const capped=twoGroupTurn(110000,100000,262144,47000);
+    capped.deps.requestCfg.forProfile=()=>({maxTokens:512});
+    assert.ok(prepareRoundCompact(capped.request));
+    assert.equal(capped.calls.sent.length,0);
+    assert.equal(compactRun(),null);
+});
+
+test('自动压缩保留普通收益要求，本地已经超窗时能恢复发送即可，仍超窗或无收益不发送',async()=>{
+    for(const [before,after,manual,ok] of [
+        [530009,509568,false,true],[520000,509568,false,false],[520000,509568,true,true],
+        [530009,524289,false,false],[520000,520000,true,false],
+    ] as const){
+        const w=twoGroupTurn(21000,17000,524288);
+        if(manual) w.session.pendingCompact={trigger:'manual'};
+        assert.ok(prepareRoundCompact({...w.request,before,measure:()=>after}));
+        assert.equal(w.calls.sent.length,Number(ok),String([before,after,manual]));
+        if(compactRun()) w.flow.cancelOneShot();
+        await tick();
+    }
+});
+
+test('手动或发送超窗时允许压缩小于默认保留预算的完整历史，普通自动预检不发起',async()=>{
+    for(const options of [{auto:true},{auto:false},{auto:true,overBudget:true,pendingTokens:126000}]){
+        resetModuleState();
+        const w=makeFlow(makeSession('small',4));
+        w.session.messages[1].content='x'.repeat(8000);
+        w.session.messages[3].content='x'.repeat(1600);
+        w.deps.requestCfg.measure=s=>s.summary?1200:2402;
+        assert.ok(w.flow.startCompact(options));
+        await tick();
+        assert.equal(w.calls.sent.length,Number(!options.auto || !!options.overBudget));
+        if(compactRun()){
+            assert.equal(compactRun()!.planned.plan.cutoff,2);
+            w.flow.cancelOneShot();
+        }
+    }
+});
+
+test('发送超限仅预留待发内容的空间，压后仍放不下不调用模型',async()=>{
+    for(const [estimated,ok] of [[60000,true],[97000,false]] as const){
+        resetModuleState();
+        const w=makeFlow(makeSession());
+        w.deps.requestCfg.measure=s=>s.summary?estimated:96000;
+        assert.ok(w.flow.startCompact({auto:true,overBudget:true,pendingTokens:33000}));
+        await tick();
+        assert.equal(w.calls.sent.length,Number(ok));
+        if(ok){
+            const job=compactRun()!;
+            assert.equal(job.trigger.estimate,129000);
+            assert.equal(job.projection.after,93000);
+            w.flow.cancelOneShot();
+        }
+    }
+});
+
+function mediaTurn() {
+    const goal = {role: 'user', content: '按图核对', images: [{mime: 'image/png', data: 'aW1hZ2U=', file: 'images/a.png'}]};
+    const steer = {role: 'user', steer: true, content: '再看视频', videos: [{mime: 'video/mp4', data: 'dmlkZW8='}]};
+    const assistant = {role: 'assistant', status: 'streaming'};
+    const groups = Array.from({length: 12}, (_, i) => [
+        {role: 'assistant', toolCalls: [{id: 't' + i, name: 'read_file', arguments: '{}'}]},
+        {role: 'tool', toolCallId: 't' + i, name: 'read_file', content: '记录'.repeat(4500), status: 'done'},
+    ]);
+    const session: any = {id: 'media', messages: [goal, ...groups[0], steer, ...groups.slice(1).flat(), assistant]};
+    const stream: any = {assistant, roundNo: 413};
+    const w = makeFlow(session);
+    w.deps.streams.get = () => stream;
+    const noop = () => {};
+    const builder = createAIContextEstimate({contextWindowOf: () => 128000, getSettings: () => ({}),
+        setAnchor: noop, setSavedTokens: noop, setShrinkPressure: noop, setShrinkRatio: noop});
+    const wire = view => builder.buildApiMessages(view, view.messages.indexOf(assistant), 'system');
+    const resumed: boolean[] = [];
+    const request = {session, stream, config: {autoCompact: true}, window: 128000, force: false,
+        before: estimateApiMessagesTokens(wire(session)), measured: 108800, owns: () => true,
+        start: w.flow.startCompact, measure: view => estimateApiMessagesTokens(wire(view)), resume: ok => resumed.push(ok)};
+    return {...w, goal, steer, stream, request, wire, resumed};
+}
+
+test('带图长工具轮跨过用户消息和视频插话，预演和续发均保留原附件，摘要只接收文本', async () => {
+    resetModuleState();
+    const {flow, calls, session, stream, request, goal, steer, wire, resumed} = mediaTurn();
+    assert.ok(prepareRoundCompact(request));
+    const job = compactRun();
+    assert.ok(job, '含图的用户消息不能封死所有工具组切点');
+    assert.equal(calls.sent.length, 1);
+    assert.doesNotMatch(JSON.stringify(calls.sent[0].messages), /aW1hZ2U=|dmlkZW8=/);
+    assert.equal(stream.compactPinned, undefined, '提交前不得改变请求');
+    job.buffer = verifiedSummary;
+    await flow.finishCompact({});
+    await tick();
+    assert.deepEqual(resumed, [true]);
+    assert.deepEqual(stream.compactPinned, [goal, steer]);
+    const packet = wire(projectCompactHistory(session, stream));
+    assert.equal(job.result.after, estimateApiMessagesTokens(packet));
+    assert.deepEqual(packet.flatMap(m => m.images || []), [{mime: 'image/png', data: goal.images[0].data}]);
+    assert.deepEqual(packet.flatMap(m => m.videos || []), steer.videos);
+    assert.equal(packet.at(-1).toolCallId, 't11');
+    assert.ok(hasCompleteToolPairs(packet));
+});
+
+test('带图工具轮仍受首发保护和整包预算限制，附件在摘要期间变化则取消发布', async () => {
+    resetModuleState();
+    const {flow, calls, session, stream, request, goal, resumed} = mediaTurn();
+    const original = session.messages;
+    stream.roundNo = 1;
+    assert.ok(prepareRoundCompact(request));
+    await Promise.resolve();
+    stream.roundNo++;
+    let previews = 0;
+    assert.ok(prepareRoundCompact({...request, force: true, measure: view => {
+        previews++;
+        return view.messages[0] === goal ? request.window + 1 : 10000;
+    }}));
+    await Promise.resolve();
+    assert.ok(previews > 0);
+    assert.equal(calls.sent.length, 0);
+    assert.ok(prepareRoundCompact(request));
+    assert.equal(calls.sent.length, 1);
+    goal.images[0].data = 'Y2hhbmc=';
+    compactRun()!.buffer = verifiedSummary;
+    await flow.finishCompact({});
+    assert.deepEqual(resumed, [false, false, false]);
+    assert.equal(stream.compactPinned, undefined);
+    assert.equal(session.messages, original);
+    assert.equal(session.summary, undefined);
+});
+
+test('缺失附件时自动预检不反复写消息或日志，主动压缩仍提示，附件就绪后立即重试', async t => {
+    resetModuleState();
+    t.mock.timers.enable({apis: ['Date'], now: 2000000});
+    const {flow, calls, session, stream, request, goal, resumed} = mediaTurn();
+    const data = goal.images[0].data;
+    goal.images[0].data = '';
+    const original = session.messages.slice();
+    const logs: any[] = [];
+    const previous = (globalThis as any).__debugConsole;
+    try {
+        (globalThis as any).__debugConsole = {push: (_level, args) => logs.push(args)};
+        for (let i = 413; i <= 415; i++) {
+            stream.roundId = 'media#25-' + i;
+            assert.ok(prepareRoundCompact(request));
+            await Promise.resolve();
+            t.mock.timers.tick(61000);
+        }
+        assert.deepEqual(resumed, [false, false, false]);
+        assert.deepEqual(calls.notes, []);
+        assert.equal(logs.filter(args => args[1]?.sessionId === session.id).length, 1);
+        session.pendingCompact = {trigger: 'manual'};
+        assert.ok(prepareRoundCompact(request));
+        await Promise.resolve();
+        assert.match(calls.notes[0].text, /附件/);
+        assert.equal(calls.notes[0].kind, 'compact-info');
+        assert.equal(calls.notes[0].ttlMs, 4000);
+        assert.equal(calls.sent.length, 0);
+        assert.deepEqual(session.messages, original);
+        assert.equal(stream.compactPinned, undefined);
+        goal.images[0].data = data;
+        assert.ok(prepareRoundCompact(request));
+        assert.equal(calls.sent.length, 1);
+    } finally {
+        flow.cancelOneShot();
+        if (previous === undefined) delete (globalThis as any).__debugConsole;
+        else (globalThis as any).__debugConsole = previous;
+    }
+});
+
 test('自动压缩无全局预告，落盘期间切会话或正文未同步都不显示完成提示', async () => {
     for (const mode of ['active', 'switch', 'stale', 'closed']) {
         resetModuleState();
@@ -434,7 +898,7 @@ test('自动压缩无全局预告，落盘期间切会话或正文未同步都�
         deps.store.commit = async (...args) => {
             await commit(...args);
             if (mode === 'switch') deps.sessions.current = () => makeSession('b');
-            if (mode === 'stale') deps.notices.renderedSessionId = () => 'b';
+            if (mode === 'stale') deps.notices.visible = () => false;
             if (mode === 'closed') deps.isOpen = () => false;
         };
         assert.ok(flow.startCompact({session, auto: true}));
@@ -447,7 +911,7 @@ test('自动压缩无全局预告，落盘期间切会话或正文未同步都�
         assert.equal(job.result.status, 'committed');
         assert.deepEqual(calls.flashes, []);
         assert.deepEqual(calls.notes, mode === 'active'
-            ? [{text: '已压缩上下文。', isError: false, ttlMs: 3000}] : [], mode);
+            ? [{text: '已压缩上下文。', isError: false, ttlMs: 3000, kind: 'compact-info'}] : [], mode);
     }
 });
 
@@ -459,7 +923,7 @@ test('后台压缩超时或取消只结算原会话，不向当前会话写提�
         await tick();
         compactRun().stage = stage;
         deps.sessions.current = () => makeSession('b');
-        deps.notices.renderedSessionId = () => 'b';
+        deps.notices.visible = () => false;
         flow.cancelOneShot();
         assert.deepEqual(calls.released, ['a']);
         assert.deepEqual(calls.notes, []);
@@ -476,7 +940,7 @@ test('首包超时才开始冷却：本会话自动请求等满一分钟，其�
     const other = makeSession('b');
     sessions.set('b', other);
     let retry: () => boolean;
-    deps.notices.note = (text, error, ttl, kind, action) => {
+    deps.notices.note = (_id,text, error, ttl, kind, action) => {
         if (kind === 'compact-timeout') {
             assert.match(text, /120 秒/);
             retry = action;
@@ -691,12 +1155,12 @@ test('手动、批准的 AI 和自动阈值同时满足，按用户重点发一�
     resetModuleState();
     const {flow,deps,session,calls}=makeFlow(makeSession());
     const cfg=deps.getConfig();
-    deps.getConfig=()=>({...cfg,autoCompact:true,autoCompactThreshold:.5});
+    deps.getConfig=()=>({...cfg,autoCompact:true});
     const stream={};
     deps.streams.get=()=>stream;
     deps.store.ready=()=>true;
     let settlements=0;
-    const boundary={stream,before:90000,after:30000,valid:()=>true,accept:()=>true,verify:()=>true,done:()=>settlements++};
+    const boundary={stream,before:110000,after:30000,valid:()=>true,accept:()=>true,verify:()=>true,done:()=>settlements++};
     const intent={intentId:'i',version:1,trigger:'manual',causes:['manual','ai'],instruction:'保留故障 A'};
     assert.ok(flow.startCompact({session,boundary,intent,instruction:intent.instruction}));
     const job=compactRun();
@@ -708,7 +1172,7 @@ test('手动、批准的 AI 和自动阈值同时满足，按用户重点发一�
     assert.equal(calls.archives.length,1);
     assert.deepEqual(job.result.causes,['manual','ai','threshold']);
     assert.equal(settlements,1);
-    assert.equal(job.result.released,60000);
+    assert.equal(job.result.released,80000);
 });
 
 test('外窗持有租约时不生成，取消等待不影响另一会话',async()=>{

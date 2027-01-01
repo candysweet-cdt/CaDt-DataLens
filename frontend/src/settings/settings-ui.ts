@@ -33,6 +33,7 @@ import {keymap} from '../core/keymap.ts';
 import {createRemoteSettingsSync} from './runtime/settings-sync.ts';
 import {createTrackedBackendWrite} from './runtime/settings-mode-sync.ts';
 import {requestExternalVoiceConfig} from './panes/settings-pane-external-tools.ts';
+import {mountComposerPreferences} from './panes/composer-preferences.ts';
 import {createVoiceInputSettings} from './panes/voice-input-settings.ts';
 import {createSettingsPaneHotkeys} from './panes/settings-pane-hotkeys.ts';
 import {createSettingsPaneCapture} from './panes/settings-pane-capture.ts';
@@ -305,6 +306,7 @@ type SettingsUiDeps = {
 const SETTINGS_NAV_GROUPS = [
     {id: 'snav-ai-group', label: 'AI 助手', icon: 'sparkles', children: [
         {pane: 'ai', label: '对话与显示'},
+        {pane: 'ai-composer', label: '输入框'},
         {pane: 'ai-runtime', label: '工具与运行'},
         {pane: 'ai-notify', label: '通知与语音'},
     ]},
@@ -379,6 +381,8 @@ const activityLog = createActivityLog({
     relativize: (p: string) => actRel(p),
 });
 ensureSettingsNavGroups();
+const refreshComposerPreferences = mountComposerPreferences(document.querySelector<HTMLElement>('.settings-pane[data-pane="ai-composer"]'),
+    () => deps.settings.value, applySettings);
 
 // 「使用独立设置窗口」开关（默认开 = 独立设置窗口）：控件工厂挂载，远端同步后随 applySettings 刷新。
 const syncSettingsWindowModeSwitch = mountSettingsWindowModeSwitch({
@@ -514,6 +518,7 @@ function syncAboutBannerByTime() {
 }
 
 function applySettings() {
+    refreshComposerPreferences();
     syncSettingsWindowModeSwitch();
     voiceInput.refresh();
     // 便签字体档位非法值收敛（档位表见 bridge/memo-model.js 的 MEMO_FONT_TIERS）
@@ -795,7 +800,7 @@ function selectSettingsPane(pane: string) {
     // 权限页也含惰性装配的 AI 审阅与审批设置；冷直达不能要求先打开其他 AI 页。
     if (pane === 'permissions' || pane === 'permissions-classifier' || pane === 'permissions-advanced'
         || pane === 'ai' || pane === 'ai-runtime' || pane === 'ai-notify'
-        || pane === 'models' || pane === 'gen-models' || pane === 'orchestration' || pane === 'persona' || pane === 'context' || pane === 'preferences') {
+        || pane === 'models' || pane === 'gen-models' || pane === 'persona' || pane === 'context' || pane === 'preferences') {
         deps.ai.refreshPane(pane);
     }
     // 定时任务已迁为内容区标签页（应用页面 → 定时任务），CRUD 后由页面自己刷新列表

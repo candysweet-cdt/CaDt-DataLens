@@ -2,8 +2,65 @@
 // 树的父子归属与排序复用 ai-agent-tree.js；这里只做「主代理置顶」与展示文案。
 import {buildAgentTree} from '../agent/ai-agent-tree.ts';
 import {sandboxModeLabel} from '../security/ai-sandbox-grant.ts';
+import {ADVISOR_ANSWER_PREFIX, supportsAdvisorSession} from '../core/ai-advisor-model.ts';
+import type {SessionLike} from '../core/ai-contract-types.ts';
 
 export const TEAM_MAIN_KEY = '__main__';
+
+// 标签页按所属会话复用，不能让不同会话的顾问共用同一个详情页。
+export function advisorViewKey(sessionId: string) {
+    return '__advisor__:' + sessionId;
+}
+
+// 只读成员。仅展示实际发送的脱敏文本，旧记录不从原始工具参数推测问题。
+export function makeAdvisorTeamNode(session: SessionLike, currentModel: string, earlier: any[] = []) {
+    if (!supportsAdvisorSession(session)) return null;
+    const calls = [];
+    for (const messages of [earlier, session.archived, session.messages]) {
+        if (!Array.isArray(messages)) continue;
+        for (const message of messages) {
+            if (message?.role !== 'tool' || message.name !== 'consult_advisor' || !message.advisorName) continue;
+            // 分叉保留源消息，但不把源会话的顾问计入新团队。
+            if (message.sideInherited || (message.advisorSessionId && message.advisorSessionId !== session.id)) continue;
+            const state = message.interrupted || message.status === 'stopped' ? 'stopped' : message.status === 'running' ? 'running'
+                : message.status === 'error' ? 'error' : 'done';
+            const label = {stopped: '已停止', running: '咨询中', error: '失败', done: '已回复'}[state];
+            calls.push({state, label, model: message.advisorName, ref: message.advisorRef, prompt: message.advisorPrompt,
+                ts: message.ts, content: message.content || '', id: message._mid || message.toolCallId});
+        }
+    }
+    if (!session.advisorModelRef && !calls.length) return null;
+    const latest = calls.at(-1);
+    const selected = !!session.advisorModelRef;
+    const same = latest && latest.model === currentModel && (!latest.ref || latest.ref === session.advisorModelRef);
+    const current = same || latest?.state === 'running' ? latest : undefined;
+    const label = current?.label || (!selected ? '已关闭' : currentModel ? '待命' : '不可用');
+    const state = current?.state || 'idle';
+    const count = calls.length ? '已咨询 ' + calls.length + ' 次' : '未咨询';
+    const model = current?.model || (selected ? currentModel : latest?.model);
+    return {
+        key: '__advisor__', toolCallId: advisorViewKey(session.id), parentSessionId: session.id, depth: 1, name: '顾问代理',
+        task: [count, model].filter(Boolean).join(' · '), startedAt: latest?.ts || 0,
+        state, advisor: {label, calls, count},
+    };
+}
+
+// 普通子代理的会话视图按 user / assistant 分轮。每轮保留当时实际应答的模型。
+export function projectAdvisorConversation(sessionId: string, node: ReturnType<typeof makeAdvisorTeamNode>) {
+    const messages = [];
+    for (const call of node?.advisor.calls || []) {
+        const prompt = typeof call.prompt === 'string' ? call.prompt.replace(/^问题：\s*\n/, '') : '';
+        messages.push({role: 'user', ts: call.ts, status: 'done', content: prompt || '这次咨询未保存提问内容。'});
+        const text = String(call.content || '');
+        const answer = text.startsWith(ADVISOR_ANSWER_PREFIX) ? text.slice(ADVISOR_ANSWER_PREFIX.length)
+            : call.state === 'error' ? text.replace(/^【tool:error】[^\n]*\n/, '') : text;
+        messages.push({role: 'assistant', ts: call.ts, model: call.model, status: call.state === 'error' ? 'error' : 'done',
+            content: call.state === 'running' ? '正在等待顾问回复…' : call.state === 'stopped' ? '本次咨询已停止。'
+                : answer || (call.state === 'error' ? '本次咨询失败。' : '没有可用的回复。')});
+    }
+    return {id: advisorViewKey(sessionId), parentSessionId: sessionId, title: '顾问代理', advisorDialogue: true,
+        messages, archived: []};
+}
 
 // 主代理的合成根条目：subId 用会话 id，一级子代理的 parentSessionId 正好指向它。
 export function makeMainAgentNode(info: any) {
@@ -118,7 +175,8 @@ function agentTreeLine(agent: any, viewerId: any) {
 // viewer: {isMain, id, name?, title?, depth?}；agents: listAgentsForHud 的条目。
 // 主代理看整棵树；子代理只看自己这一支，并在自己那行标「（你）」。
 export function agentTreeText(viewer: any, agents: any) {
-    const list = (Array.isArray(agents) ? agents : []).filter(Boolean);
+    // 只读顾问没有可收信、派单或续跑的子会话，不把展示节点作为 agent_tree 的可操作目标。
+    const list = (Array.isArray(agents) ? agents : []).filter(agent => agent && !agent.advisor);
     const isMain = !viewer || !!viewer.isMain;
     const viewerId = String((viewer && viewer.id) || '');
     const roots = buildAgentTree(list);
@@ -132,10 +190,12 @@ export function agentTreeText(viewer: any, agents: any) {
         return null;
     };
     const selfNode = isMain ? null : find(roots);
-    const scoped = !isMain && selfNode ? [selfNode] : roots;
-    const scopedAgents = !isMain && selfNode
-        ? subtreeAgents(selfNode)
-        : list;
+    // 记录同步期间无法确定分支时，连其他分支的计数也不能当成本支统计。
+    if (!isMain && !selfNode) {
+        return '团队记录里暂时查不到你自己，当前分支不可用。' + (viewerId ? '你的 id=' + viewerId : '');
+    }
+    const scoped = selfNode ? [selfNode] : roots;
+    const scopedAgents = selfNode ? subtreeAgents(selfNode) : list;
     const stats = teamAgentStats(scopedAgents);
 
     const lines: any[] = [];
@@ -148,7 +208,6 @@ export function agentTreeText(viewer: any, agents: any) {
         lines.push('你是：「' + name + '」' + (viewerId ? ' id=' + viewerId : '') +
             (viewer && Number(viewer.depth) >= 1 ? '（' + agentLevelText(viewer.depth) + '）' : ''));
         lines.push('本支：运行中 ' + stats.running + ' · 共 ' + stats.total);
-        if (!selfNode) lines.push('（团队记录里暂时查不到你自己，下面是能看到的团队树）');
     }
     const walk = (nodes: any, level: any) => {
         for (const node of nodes) {

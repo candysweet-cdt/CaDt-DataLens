@@ -43,7 +43,7 @@ const MIN_CHECKED = 150;
 
 /** 需要扫描调用点的文件：主文件 + 组合工厂 + 组合根（目录不存在时只有主文件）。 */
 function callSiteFiles() {
-    const files = [PANEL, join(AI_DIR, 'chat', 'ai-input-stack.ts'), join(AI_DIR, 'chat', 'ai-input-takeover.ts'), join(AI_DIR, 'chat', 'side-composer.ts')];
+    const files = [PANEL, join(AI_DIR, 'chat', 'ai-input-stack.ts'), join(AI_DIR, 'chat', 'ai-input-takeover.ts'), join(AI_DIR, 'chat', 'session-input-ports.ts')];
     files.push(join(AI_DIR, 'settings', 'ai-model-selection.ts'), join(AI_DIR, 'settings', 'ai-settings-controls.ts'),
         join(AI_DIR, 'config', 'ai-settings-lifecycle.ts'));
     if (existsSync(COMPOSE_DIR)) {

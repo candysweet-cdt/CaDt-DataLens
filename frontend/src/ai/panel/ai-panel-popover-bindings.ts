@@ -20,7 +20,7 @@ export type AIPanelPopoverBindingsDeps = {
     /** 面板 DOM 引用表（statsSessionBtn / statsTokenBtn / ctxBtn / quotaPill / changesPop / …）。 */
     el: any;
     /** 文档对象（测试注入；默认 globalThis.document）。 */
-    document: any;
+    document: any; signal?:AbortSignal;
     currentSession: () => any;
     /** 会话模型引用（取绑定账号）。 */
     sessionModelRef: (session: any) => any;
@@ -88,13 +88,13 @@ export function createAIPanelPopoverBindings(deps: AIPanelPopoverBindingsDeps): 
             if (popKind) {
                 const pop = deps.statsPop.elementOf(popKind);
                 const inPop = pop && pop.contains(e.target);
-                const onTrigger = e.target.closest('#ai-ctx-btn') || e.target.closest('#ai-stats-session') || e.target.closest('#ai-stats-token');
+                const onTrigger = deps.signal ? [el.ctxBtn,el.statsSessionBtn,el.statsTokenBtn].some(btn=>btn?.contains(e.target)) : e.target.closest('#ai-ctx-btn') || e.target.closest('#ai-stats-session') || e.target.closest('#ai-stats-token');
                 if (!inPop && !onTrigger) deps.statsPop.hideAll();
             }
             if (!el.changesPop || el.changesPop.classList.contains('hidden')) return;
             if (e.target.closest('#ai-changes') || e.target.closest('#ai-changes-pop')) return;
             deps.changesPop.hide();
-        });
+        },{signal:deps.signal});
         doc.addEventListener('keydown', (e: any) => {
             // AI 弹窗本体已进全局弹层栈（core/overlay-stack.js），Esc 由栈按层序退——
             // 栈消费时会 stopImmediatePropagation，这里的监听只在栈空/让路时到达，
@@ -104,7 +104,7 @@ export function createAIPanelPopoverBindings(deps: AIPanelPopoverBindingsDeps): 
                 deps.ctxPop.hide();
                 deps.changesPop.hide();
             }
-        });
+        },{signal:deps.signal});
     }
 
     return {bind};

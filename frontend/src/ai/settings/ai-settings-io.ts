@@ -7,7 +7,7 @@ import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIAppConfig, AIAppPrompt, AIFlash} from '../core/ai-contract-types.ts';
 import type {Backend} from '../../types/backend.d.ts';
 import {
-    AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT, aiClamp, aiClampInt, aiNowId, aiTextOf,
+    AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT, aiClampInt, aiNowId, aiTextOf,
 } from '../core/ai-constants.ts';
 import {
     resolveStoredDefaultScope,
@@ -109,7 +109,6 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             disabledSkills: getConfig().disabledSkills,
             hiddenSkills: getConfig().hiddenSkills,
             skillIndexMaxUser: getConfig().skillIndexMaxUser,
-            autoCompactThreshold: getConfig().autoCompactThreshold,
             autoCompact: getConfig().autoCompact,
             autoTitle: getConfig().autoTitle !== false,
             autoTitleRefresh: getConfig().autoTitleRefresh === true,
@@ -244,9 +243,6 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             const importedScopeExplicit = data.defaultScopeExplicit === true;
             getConfig().defaultScopeExplicit = importedScopeExplicit;
             getConfig().defaultScope = resolveStoredDefaultScope(data.defaultScope, importedScopeExplicit);
-            if (Number.isFinite(Number(data.autoCompactThreshold))) {
-                getConfig().autoCompactThreshold = aiClamp(Number(data.autoCompactThreshold), 0.5, 0.95);
-            }
             if (typeof data.autoCompact === 'boolean') getConfig().autoCompact = data.autoCompact;
             if (typeof data.autoTitle === 'boolean') getConfig().autoTitle = data.autoTitle;
             if (typeof data.autoTitleRefresh === 'boolean') getConfig().autoTitleRefresh = data.autoTitleRefresh;

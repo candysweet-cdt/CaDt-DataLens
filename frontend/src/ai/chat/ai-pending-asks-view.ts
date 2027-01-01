@@ -73,8 +73,7 @@ export function createAIPendingAsksView(deps: AIPendingAsksViewDeps) {
     }
 
     /** 当前会话里待答的非阻塞提问（按消息出现顺序）。 */
-    function list(): PendingAskItem[] {
-        const session = deps.currentSession();
+    function list(session = deps.currentSession()): PendingAskItem[] {
         const messages = session && Array.isArray(session.messages) ? session.messages : [];
         const out: PendingAskItem[] = [];
         for (let index = 0; index < messages.length; index++) {
@@ -110,9 +109,9 @@ export function createAIPendingAsksView(deps: AIPendingAsksViewDeps) {
     }
 
     /** 弹层内容：当前会话的待处理提问列表；主按钮回到底部提问卡并跳到原消息，行尾按钮关掉问题。 */
-    function renderPop(hostEl: HTMLElement, opts?: { showTitle?: boolean; onNavigate?: () => void }): void {
-        const session = deps.currentSession();
-        const items = list();
+    function renderPop(hostEl: HTMLElement, opts?: { showTitle?: boolean; onNavigate?: () => void; session?: any; jumpToAsk?: (index: number) => void }): void {
+        const session = opts?.session === undefined ? deps.currentSession() : opts.session;
+        const items = list(session);
         if (!opts || opts.showTitle !== false) {
             const title = document.createElement('div');
             title.className = 'ai-chips-pop-title';
@@ -165,7 +164,7 @@ export function createAIPendingAsksView(deps: AIPendingAsksViewDeps) {
                 if (opts && typeof opts.onNavigate === 'function') opts.onNavigate();
                 else deps.hidePop();
                 deps.openAsk(item.message, session);
-                deps.jumpToAsk(item.index);
+                (opts?.jumpToAsk || deps.jumpToAsk)(item.index);
             });
             // 行尾按钮：关掉问题
             const dismiss = createIconButton({

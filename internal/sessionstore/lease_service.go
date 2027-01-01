@@ -13,6 +13,7 @@ package sessionstore
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -45,14 +46,18 @@ type LogStat struct {
 
 // LeaseStatus 是租约获取/探测结果。
 type LeaseStatus struct {
-	Acquired bool                `json:"acquired"` // 本进程是否持有
-	Busy     bool                `json:"busy"`     // 是否被其它进程/窗口持有
-	Owner    resourcelease.Owner `json:"owner,omitempty"`
-	Stat     LogStat             `json:"stat,omitempty"`
+	WriteStamp string              `json:"writeStamp,omitempty"` // 仅获取成功时发给持有窗口，不进状态探测或聊天记录
+	Acquired   bool                `json:"acquired"`             // 本进程是否持有
+	Busy       bool                `json:"busy"`                 // 是否被其它进程/窗口持有
+	Owner      resourcelease.Owner `json:"owner,omitempty"`
+	Stat       LogStat             `json:"stat,omitempty"`
 }
 
 type sessionLeaseEntry struct {
-	// A successful Begin can never mint another receipt authority for this same lease.
+	writeStamp string
+	writeOps   map[string]struct{}
+	// 清空或封存审阅后，同一租约不能重新开始采集。
+	reviewInit    sync.Mutex
 	reviewClaimed bool
 	root          *resourcelease.Lease
 	session       *resourcelease.Lease
@@ -88,7 +93,7 @@ func (s *Service) AISessionLeaseAcquire(ctx context.Context, id, purpose, label 
 	if entry := sessionLeases[id]; entry != nil {
 		if _, held := entry.holders[ownerKey]; held {
 			entry.holders[ownerKey]++
-			st := LeaseStatus{Acquired: true, Owner: entry.owner, Stat: statLog(store, id)}
+			st := LeaseStatus{Acquired: true, WriteStamp: entry.writeStamp, Owner: entry.owner, Stat: statLog(store, id)}
 			sessionLeaseMu.Unlock()
 			return st, nil
 		}
@@ -135,21 +140,29 @@ func (s *Service) AISessionLeaseAcquire(ctx context.Context, id, purpose, label 
 	// 双检：并发 Acquire 可能已经入表；把本次多拿的 ref 还回去。
 	sessionLeaseMu.Lock()
 	if entry := sessionLeases[id]; entry != nil {
+		if entry.holders[ownerKey] == 0 {
+			sessionLeaseMu.Unlock()
+			sessionLease.Release()
+			rootLease.Release()
+			return LeaseStatus{Busy: true, Owner: entry.owner, Stat: statLog(store, id)}, nil
+		}
 		entry.holders[ownerKey]++
-		st := LeaseStatus{Acquired: true, Owner: entry.owner, Stat: statLog(store, id)}
+		st := LeaseStatus{Acquired: true, WriteStamp: entry.writeStamp, Owner: entry.owner, Stat: statLog(store, id)}
 		sessionLeaseMu.Unlock()
 		sessionLease.Release()
 		rootLease.Release()
 		return st, nil
 	}
 	entry := &sessionLeaseEntry{
-		root:    rootLease,
-		session: sessionLease,
-		holders: map[string]int{ownerKey: 1},
-		owner:   owner,
+		writeStamp: rand.Text(),
+		writeOps:   make(map[string]struct{}),
+		root:       rootLease,
+		session:    sessionLease,
+		holders:    map[string]int{ownerKey: 1},
+		owner:      owner,
 	}
 	sessionLeases[id] = entry
-	st := LeaseStatus{Acquired: true, Owner: owner, Stat: statLog(store, id)}
+	st := LeaseStatus{Acquired: true, WriteStamp: entry.writeStamp, Owner: owner, Stat: statLog(store, id)}
 	sessionLeaseMu.Unlock()
 	return st, nil
 }
@@ -173,10 +186,14 @@ func leaseOwnerLabel(label, ownerKey string) string {
 // AISessionLeaseRelease 释放调用方窗口对这个会话的回合租约；最后一个持有者
 // 退出才真正解锁。
 func (s *Service) AISessionLeaseRelease(ctx context.Context, id string) error {
-	ownerKey := s.leaseOwnerKey(ctx)
+	return releaseLeaseEntry(id, s.leaseOwnerKey(ctx), nil)
+}
+
+// 在途写入持有的额外引用必须精确归还；关窗强制释放后，同名窗口可能已重新取得租约。
+func releaseLeaseEntry(id, ownerKey string, expected *sessionLeaseEntry) error {
 	sessionLeaseMu.Lock()
 	entry := sessionLeases[id]
-	if entry == nil {
+	if entry == nil || (expected != nil && expected != entry) {
 		sessionLeaseMu.Unlock()
 		return nil
 	}

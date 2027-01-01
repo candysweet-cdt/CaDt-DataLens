@@ -145,7 +145,7 @@
     <header id="toolbar">
         <img id="app-logo" src="/icon.png" alt="CaDt-DataLens">
         <button type="button" id="tb-menu" data-tip="主菜单" aria-label="主菜单">
-            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>
+            <cadt-icon name="menu" size="16"></cadt-icon>
         </button>
         <nav id="menubar" class="hidden" aria-label="主菜单">
             <div class="menu" data-menu="file">
@@ -182,12 +182,12 @@
             <button type="button" id="ws-project" class="ws-project" data-tip="工作区" aria-label="工作区">
                 <span id="ws-project-badge" class="ws-project-badge">C</span>
                 <span id="ws-project-name" class="ws-project-name"></span>
-                <svg class="ws-chev" viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M4.4 6.2 8 9.8l3.6-3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <cadt-icon name="chevron-down" size="10" class="ws-chev"></cadt-icon>
             </button>
             <button type="button" id="ws-branch" class="ws-branch hidden" data-tip="当前 Git 分支" aria-label="当前 Git 分支">
-                <svg class="ws-branch-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="4.6" cy="3.7" r="1.7" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4.6" cy="12.3" r="1.7" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="11.4" cy="5.4" r="1.7" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.6 5.4v5.2M11.4 7.1c0 2.1-2.2 2.9-4.3 3.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+                <cadt-icon name="git" size="14" class="ws-branch-icon"></cadt-icon>
                 <span id="ws-branch-name" class="ws-branch-name"></span>
-                <svg class="ws-chev" viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M4.4 6.2 8 9.8l3.6-3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <cadt-icon name="chevron-down" size="10" class="ws-chev"></cadt-icon>
             </button>
         </div>
         <!-- 窗口模式：在 ws-crumbs 之外——多工作区模式下没有单个工作区，crumbs 整块隐藏，模式仍要可见。
@@ -195,29 +195,29 @@
         <button type="button" id="ws-mode" class="ws-mode" aria-label="窗口模式" aria-haspopup="true" aria-expanded="false">
             <span id="ws-mode-icon" class="ws-mode-icon"></span>
             <span id="ws-mode-name" class="ws-mode-name">工作区</span>
-            <svg class="ws-chev" viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M4.4 6.2 8 9.8l3.6-3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <cadt-icon name="chevron-down" size="10" class="ws-chev"></cadt-icon>
         </button>
         <div class="spacer"></div>
         <div id="tb-run-widget" class="tb-run-widget">
             <button type="button" id="tb-run-config" class="tb-run-config" data-tip="选择运行配置" aria-label="运行配置" aria-haspopup="true" aria-expanded="false">
                 <span id="tb-run-badge" class="tb-run-badge" aria-hidden="true"></span>
                 <span id="tb-run-name" class="tb-run-name">当前文件</span>
-                <svg class="ws-chev" viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M4.4 6.2 8 9.8l3.6-3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <cadt-icon name="chevron-down" size="10" class="ws-chev"></cadt-icon>
             </button>
             <button type="button" id="tb-run" data-tip="运行当前文件 (F5)" aria-label="运行当前文件">
-                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6.4 4.2l8.6 5.8-8.6 5.8V4.2z" fill="currentColor"/></svg>
+                <cadt-icon name="play"></cadt-icon>
             </button>
         </div>
         <button type="button" id="editor-collapse-strip" data-tip="收起编辑区（标签页保留，位置让给 AI 助手）" aria-label="收起编辑区" aria-pressed="false">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <cadt-icon name="chevron-right"></cadt-icon>
         </button>
         <button type="button" id="tb-ai" class="tb-ai-btn" data-tip="AI 助手 (Alt+9)" aria-label="AI 助手" aria-pressed="false">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.2l1.1 3.1 3.1 1.1-3.1 1.1L10 11.6 8.9 8.5 5.8 7.4l3.1-1.1z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M15.2 12.3l.6 1.7 1.7.6-1.7.6-.6 1.7-.6-1.7-1.7-.6 1.7-.6zM5.1 12.9l.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4-1.4-.5 1.4-.5z" fill="currentColor"/></svg>
+            <cadt-icon name="sparkles"></cadt-icon>
         </button>
         <div id="win-controls">
-            <button id="wc-min" class="wc-btn" aria-label="最小化"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M2.5 8.5h11"/></svg></button>
-            <button id="wc-max" class="wc-btn" aria-label="最大化 / 还原"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.9" y="2.9" width="10.2" height="10.2" rx="0.8"/></svg></button>
-            <button id="wc-close" class="wc-btn wc-close" aria-label="关闭"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2"/></svg></button>
+            <button id="wc-min" class="wc-btn" aria-label="最小化"><cadt-icon name="minimize" size="12"></cadt-icon></button>
+            <button id="wc-max" class="wc-btn" aria-label="最大化 / 还原"><cadt-icon name="maximize" size="12"></cadt-icon></button>
+            <button id="wc-close" class="wc-btn wc-close" aria-label="关闭"><cadt-icon name="close" size="12"></cadt-icon></button>
         </div>
     </header>
     <!-- ===== 标题栏弹层：项目 / Git 分支 / 运行配置（点标题栏 chip 打开）===== -->
@@ -227,14 +227,14 @@
     <div id="git-branch-pop" class="tb-pop git-branch-pop hidden" role="dialog" aria-label="Git 分支">
         <div class="gb-search-row">
             <div class="gb-search-wrap">
-                <span class="gb-search-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="6.8" cy="6.8" r="3.9"/><path d="M9.7 9.7l3.4 3.4"/></svg></span>
+                <span class="gb-search-icon" aria-hidden="true"><cadt-icon name="search" size="12"></cadt-icon></span>
                 <input id="gb-search" class="gb-search" type="text" placeholder="搜索分支和操作" autocomplete="off" spellcheck="false" aria-label="搜索分支和操作">
             </div>
             <button type="button" id="gb-fetch" class="gb-tool" data-tip="刷新远程分支（git fetch）" aria-label="刷新远程分支">
-                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4"/><path d="M12.8 2.6v3.2H9.6"/></svg>
+                <cadt-icon name="refresh" size="14"></cadt-icon>
             </button>
             <button type="button" id="gb-pin" class="gb-tool" data-tip="固定窗口（点击外部不关闭）" aria-label="固定窗口" aria-pressed="false">
-                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.8l3.7 3.7-1.5.5-2 2 .2 2.3-1 1-4.7-4.7 1-1 2.3.2 2-2z"/><path d="M6.7 9.3l-3.9 3.9"/></svg>
+                <cadt-icon name="pin" size="14"></cadt-icon>
             </button>
         </div>
         <div id="gb-body" class="gb-body" role="listbox" aria-label="分支和操作"></div>
@@ -244,7 +244,7 @@
     </div>
     <!-- ===== 查找栏 ===== -->
     <div id="find-bar" class="find-bar hidden" role="search" aria-label="查找">
-        <span class="find-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="6.8" cy="6.8" r="3.9"/><path d="M9.7 9.7l3.4 3.4"/></svg></span>
+        <span class="find-icon" aria-hidden="true"><cadt-icon name="search" size="12"></cadt-icon></span>
         <input id="find-input" class="find-input" type="text" placeholder="查找" aria-label="查找" data-tip="↑ / ↓ 切换匹配项，Enter 下一个，Shift+Enter 上一个，Alt+↑ / ↓ 翻历史" spellcheck="false" autocomplete="off">
         <div class="find-opts">
             <button type="button" id="find-case" class="find-opt" data-tip="区分大小写" aria-label="区分大小写" aria-pressed="false">Cc</button>
@@ -252,16 +252,16 @@
             <button type="button" id="find-regex" class="find-opt" data-tip="正则表达式" aria-label="正则表达式" aria-pressed="false">.*</button>
         </div>
         <span id="find-count" class="find-count">0 个结果</span>
-        <button type="button" id="find-prev" class="find-nav" data-tip="上一个 (Shift+Enter)" aria-label="上一个"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 10L8 5.6l4.4 4.4"/></svg></button>
-        <button type="button" id="find-next" class="find-nav" data-tip="下一个 (Enter)" aria-label="下一个"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 6L8 10.4l4.4-4.4"/></svg></button>
-        <button type="button" id="find-close" class="find-nav" data-tip="关闭 (Esc)" aria-label="关闭"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        <button type="button" id="find-prev" class="find-nav" data-tip="上一个 (Shift+Enter)" aria-label="上一个"><cadt-icon name="chevron-up" size="10"></cadt-icon></button>
+        <button type="button" id="find-next" class="find-nav" data-tip="下一个 (Enter)" aria-label="下一个"><cadt-icon name="chevron-down" size="10"></cadt-icon></button>
+        <button type="button" id="find-close" class="find-nav" data-tip="关闭 (Esc)" aria-label="关闭"><cadt-icon name="close" size="10"></cadt-icon></button>
     </div>
 
     <!-- ===== 命令面板与查询浮层：quick-switch / palette / 全局搜索 / JSONPath / diff / JSON Schema ===== -->
     <div id="quick-switch-mask" class="quick-switch-mask hidden">
         <div id="quick-switch" class="quick-switch" tabindex="-1" role="dialog" aria-label="切换">
             <div class="quick-switch-title">
-                <button type="button" id="quick-switch-back" class="quick-switch-back hidden" data-tip="返回 (Esc)" aria-label="返回 (Esc)"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8H3.4"/><path d="M7.4 3.6L3.4 8l4 4.4"/></svg></button>
+                <button type="button" id="quick-switch-back" class="quick-switch-back hidden" data-tip="返回 (Esc)" aria-label="返回 (Esc)"><cadt-icon name="back" size="12"></cadt-icon></button>
                 <span id="quick-switch-title-text">切换</span>
             </div>
             <div id="quick-switch-list" class="quick-switch-list"></div>
@@ -270,7 +270,7 @@
     <div id="palette-mask" class="quick-switch-mask hidden">
         <div id="palette-panel" class="quick-switch palette-panel" role="dialog" aria-label="命令面板">
             <div class="gs-search">
-                <span class="gs-search-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="6.8" cy="6.8" r="3.9"/><path d="M9.7 9.7l3.4 3.4"/></svg></span>
+                <span class="gs-search-icon" aria-hidden="true"><cadt-icon name="search" size="12"></cadt-icon></span>
                 <input id="palette-input" class="dlg-input" type="text" placeholder="输入命令名搜索…" autocomplete="off" spellcheck="false" aria-label="搜索命令">
             </div>
             <div id="palette-list" class="quick-switch-list palette-list"></div>
@@ -283,7 +283,7 @@
     <div id="gs-mask" class="gs-mask hidden">
         <div id="gs-panel" class="gs-panel" role="dialog" aria-label="全局搜索">
             <div class="gs-search">
-                <span class="gs-search-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="6.8" cy="6.8" r="3.9"/><path d="M9.7 9.7l3.4 3.4"/></svg></span>
+                <span class="gs-search-icon" aria-hidden="true"><cadt-icon name="search" size="12"></cadt-icon></span>
                 <input id="gs-input" type="text" placeholder="在打开的工作区中搜索文本…" autocomplete="off" spellcheck="false" aria-label="全局搜索">
                 <span id="gs-count" class="gs-count"></span>
             </div>
@@ -297,7 +297,7 @@
     <div id="jp-mask" class="gs-mask hidden">
         <div id="jp-panel" class="gs-panel jp-panel" role="dialog" aria-label="JSONPath 查询">
             <div class="gs-search">
-                <span class="gs-search-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="6.8" cy="6.8" r="3.9"/><path d="M9.7 9.7l3.4 3.4"/></svg></span>
+                <span class="gs-search-icon" aria-hidden="true"><cadt-icon name="search" size="12"></cadt-icon></span>
                 <input id="jp-input" type="text" placeholder="JSONPath，例如 $.items[?(@.price > 100)].name" autocomplete="off" spellcheck="false" aria-label="JSONPath 查询">
                 <span id="jp-count" class="gs-count"></span>
             </div>
@@ -347,7 +347,7 @@
         <div id="dlg-settings" class="dialog dialog-settings hidden" role="dialog" aria-label="设置">
             <div class="dialog-head">
                 <span class="dialog-title">设置</span>
-                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><cadt-icon name="close" size="10"></cadt-icon></button>
             </div>
             <div class="settings-layout">
                 <div class="settings-nav">
@@ -387,7 +387,6 @@
                 <button type="button" class="snav-item" data-pane="persona"><span class="snav-ic" data-icon="star"></span><span>个性化</span></button>
                 <button type="button" class="snav-item" data-pane="context"><span class="snav-ic" data-icon="paste"></span><span>上下文与记忆</span></button>
                 <button type="button" class="snav-item" data-pane="preferences"><span class="snav-ic" data-icon="list"></span><span>用户偏好</span></button>
-                <button type="button" class="snav-item" data-pane="orchestration"><span class="snav-ic" data-icon="branch"></span><span>编排</span></button>
                 <div class="snav-section">安全与权限</div>
                 <div id="snav-perm-group" class="snav-group expanded"></div>
                 <div class="snav-section">集成与自动化</div>
@@ -849,12 +848,12 @@
                             <div class="set-row">
                                 <div class="set-main">
                                     <div class="set-title">逐个配置<button type="button" class="info-tip" data-tip="如果选中的模型失效，将默认回退到默认模型" aria-label="辅助任务模型说明"></button></div>
-                                    <div class="set-desc">关闭时所有辅助任务共用一个模型；打开后可分别为每项辅助任务指定模型，不影响主对话所用模型</div>
+                                    <div class="set-desc">开启后可分别指定模型。会话摘要默认跟随当前会话模型</div>
                                 </div>
                                 <div class="set-control" id="ai-opt-helper-per-task-host"></div>
                             </div>
                             <div class="set-row" id="ai-helper-unified-row">
-                                <div class="set-main"><div class="set-title">统一模型</div><div class="set-desc">用于生成标题、会话摘要、输入建议等全部辅助任务</div></div>
+                                <div class="set-main"><div class="set-title">统一模型</div><div class="set-desc">用于生成标题和预测下一句</div></div>
                                 <div class="set-control">
                                     <select id="ai-opt-helper-model" data-app-select data-pop-width="1.5" class="opt-select"></select>
                                 </div>
@@ -912,7 +911,7 @@
                             </div>
                         </div>
                     </div>
-            <!-- AI 相关 pane：模型 / 生成模型 / 对话 / 编排 / 人设 / 上下文 / 偏好 / 应用页面 … -->
+            <!-- AI 相关 pane：模型 / 生成模型 / 对话 / 人设 / 上下文 / 偏好 / 应用页面 … -->
                     <div class="settings-pane hidden" data-pane="ai">
                         <div class="set-group-title">界面</div>
                         <div class="set-card">
@@ -1156,6 +1155,7 @@
                         </div>
                     </div>
 
+                    <div class="settings-pane hidden" data-pane="ai-composer"></div>
 <div class="settings-pane hidden" data-pane="ai-runtime">
                         <div class="set-group-title">工具执行（并行与熔断）</div>
                         <div class="set-card">
@@ -1399,9 +1399,6 @@
                             </div>
                         </div>
                     </div>
-                    <div class="settings-pane hidden" data-pane="orchestration">
-                        <div id="settings-orchestration-root"></div>
-                    </div>
                     <div class="settings-pane hidden" data-pane="persona">
                         <div class="set-group-title">身份</div>
                         <div class="set-card">
@@ -1416,6 +1413,10 @@
                                 <div class="set-control">
                                     <input id="ai-persona-name" class="ai-settings-input" type="text" maxlength="32" placeholder="甜澄" spellcheck="false" autocomplete="off" aria-label="助手的名字">
                                 </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">陪伴程度</div><div class="set-desc">只影响回复下方的头像和短句</div></div>
+                                <div class="set-control" id="ai-mascot-control"></div>
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">回复风格</div><div class="set-desc">只影响语气，不改事实准确性与工具纪律；保存后从下一条消息起生效</div></div>
@@ -1523,14 +1524,7 @@
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">上下文压缩阈值</div><div class="set-desc">上下文占用达到该比例时提示压缩。自动压缩也使用此阈值。</div></div>
-                                <div class="set-control">
-                                    <input id="ai-opt-threshold" class="ai-settings-input" type="number" min="0.5" max="0.95" step="0.05">
-                                    <span class="popover-value">占比</span>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">自动压缩</div><div class="set-desc">达到阈值后，在发送新消息前或工具调用之间自动压缩，随后继续任务。回合结束时不自动压缩。</div></div>
+                                <div class="set-main"><div class="set-title">自动压缩</div><div class="set-desc">上下文占用达到 80% 时提醒。开启后，按窗口大小在发送前或工具调用之间自动压缩，回合结束时不触发。<br>≤32K 为 80%，超过 32K、128K、256K 分别为 85%、90%、95%。共享窗口需预留输出空间，可能提前压缩。</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="ai-opt-autocompact"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
@@ -2266,6 +2260,7 @@
                                 <span>作者</span><span>OraSkyC</span>
                                 <span>组织</span><span>CandySweet</span>
                                 <span>版本</span><span id="about-version">—</span>
+                                <span>官网</span><a class="about-link" href="https://datalens.candysweet.top/" data-url="https://datalens.candysweet.top/" target="_blank" rel="noopener" data-tip="https://datalens.candysweet.top/" aria-label="https://datalens.candysweet.top/">datalens.candysweet.top</a>
                             </div>
                             <div class="about-update">
                                 <div class="about-update-row">
@@ -2297,7 +2292,7 @@
                     <div id="ai-model-view-seg-host" class="me-view-seg-host"></div>
                 </div>
                 <button type="button" id="ai-model-editor-close" class="ai-icon-btn" data-tip="关闭" aria-label="关闭">
-                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                    <cadt-icon name="close"></cadt-icon>
                 </button>
             </div>
             <div class="dialog-body ai-model-editor-body">
@@ -2350,8 +2345,8 @@
                                     <div class="me-key-tools">
                                         <div id="ai-key-copy-host"></div>
                                         <button type="button" id="ai-opt-key-toggle" class="mcfg-inline-btn" data-tip="显示密钥" aria-label="显示密钥" aria-pressed="false">
-                                    <svg class="mcfg-eye-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 8S4.2 3.9 8 3.9 14.4 8 14.4 8 11.8 12.1 8 12.1 1.6 8 1.6 8Z" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="8" r="1.9" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
-                                    <svg class="mcfg-eye-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 8S4.2 3.9 8 3.9 14.4 8 14.4 8 11.8 12.1 8 12.1 1.6 8 1.6 8Z" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="8" r="1.9" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2.9 2.9 13.1 13.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                                    <cadt-icon name="eye" class="mcfg-eye-on"></cadt-icon>
+                                    <cadt-icon name="eye-off" class="mcfg-eye-off"></cadt-icon>
                                 </button>
                                     </div>
                                 </div>
@@ -2415,7 +2410,7 @@
                         <div class="me-ml-toolbar" id="ai-opt-models-toolbar">
                             <button type="button" id="ai-opt-models" class="dlg-btn mcfg-card-action" data-tip="从服务商的 /models 接口拉取可选模型" aria-label="从服务商的 /models 接口拉取可选模型">拉取模型列表</button>
                             <button type="button" id="ai-opt-entry-add" class="mcfg-add-btn" data-tip="在当前账号下新增一个模型" aria-label="在当前账号下新增一个模型">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                            <cadt-icon name="plus"></cadt-icon>
                             新增模型
                         </button>
                         </div>
@@ -2556,7 +2551,7 @@
         <div id="dlg-confirm" class="dialog hidden" role="dialog" aria-label="关闭">
             <div class="dialog-head">
                 <span class="dialog-title">关闭</span>
-                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><cadt-icon name="close" size="10"></cadt-icon></button>
             </div>
             <div class="dialog-body">
                 <span id="dlg-confirm-text">有未保存的修改，关闭后将丢弃。</span>
@@ -2569,7 +2564,7 @@
         <div id="dlg-close-confirm" class="dialog hidden" role="dialog" aria-label="关闭窗口">
             <div class="dialog-head">
                 <span class="dialog-title">关闭窗口？</span>
-                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><cadt-icon name="close" size="10"></cadt-icon></button>
             </div>
             <div class="dialog-body">
                 <span id="dlg-close-confirm-text">最小化到托盘后，Agent 和后台任务会继续运行；退出应用会停止正在进行的工作。</span>
@@ -2588,7 +2583,7 @@
         <div id="dlg-run-dirty" class="dialog dialog-run-dirty hidden" role="dialog" aria-label="运行前保存">
             <div class="dialog-head">
                 <span class="dialog-title">运行前处理未保存的修改</span>
-                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><cadt-icon name="close" size="10"></cadt-icon></button>
             </div>
             <div class="dialog-body">
                 <span id="dlg-run-dirty-text">当前文件有未保存的修改。</span>
@@ -2607,7 +2602,7 @@
         <div id="dlg-run-confirm" class="dialog hidden" role="dialog" aria-label="运行确认">
             <div class="dialog-head">
                 <span class="dialog-title">运行本机代码</span>
-                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><cadt-icon name="close" size="10"></cadt-icon></button>
             </div>
             <div class="dialog-body">
                 <span id="dlg-run-confirm-text"></span>
@@ -2620,7 +2615,7 @@
         <div id="dlg-save-conflict" class="dialog hidden" role="dialog" aria-label="保存冲突">
             <div class="dialog-head">
                 <span class="dialog-title">文件已被外部修改</span>
-                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><cadt-icon name="close" size="10"></cadt-icon></button>
             </div>
             <div class="dialog-body">
                 <span id="dlg-save-conflict-text"></span>
@@ -2634,7 +2629,7 @@
         <div id="dlg-name" class="dialog dialog-name hidden" role="dialog" aria-label="名称">
             <div class="dialog-head">
                 <span id="dlg-name-title" class="dialog-title">新建文件</span>
-                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><cadt-icon name="close" size="10"></cadt-icon></button>
             </div>
             <div class="dialog-body">
                 <label id="dlg-name-label" class="dlg-label" for="dlg-name-input">文件名</label>
@@ -2652,7 +2647,7 @@
                     <img class="dialog-icon" src="/icon.png" alt="">
                     <span class="dialog-title">转到行:列</span>
                 </div>
-                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><cadt-icon name="close" size="10"></cadt-icon></button>
             </div>
             <div class="dialog-body">
                 <div class="goto-row">
@@ -2669,7 +2664,7 @@
         <div id="dlg-props" class="dialog dialog-props hidden" role="dialog" aria-label="文件属性">
             <div class="dialog-head">
                 <span class="dialog-title">文件属性</span>
-                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><cadt-icon name="close" size="10"></cadt-icon></button>
             </div>
             <div class="dialog-body">
                 <div id="dlg-props-grid" class="props-grid"></div>
@@ -2681,7 +2676,7 @@
         <div id="dlg-update" class="dialog dialog-update hidden" role="dialog" aria-label="检查更新">
             <div class="dialog-head">
                 <span class="dialog-title">检查更新</span>
-                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><cadt-icon name="close" size="10"></cadt-icon></button>
             </div>
                 <div class="dialog-body">
                     <div id="dlg-update-status" class="update-status">正在检查更新…</div>
@@ -2697,7 +2692,7 @@
                              ↗ 箭头提示「会离开本程序去浏览器」 -->
                         <button type="button" id="btn-update-page" class="update-browser-link hidden">
                             <span id="btn-update-page-text">在浏览器中打开</span>
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.6 9.4 13.2 2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8.4 2.8h4.8v4.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                            <cadt-icon name="arrow-up-right"></cadt-icon>
                         </button>
                         <button type="button" id="btn-update-download" class="dlg-btn primary hidden">下载并安装</button>
                         <button type="button" id="btn-update-close" class="dlg-btn">关闭</button>
@@ -2707,7 +2702,7 @@
         <div id="dlg-writing" class="dialog dialog-writing hidden" role="dialog" aria-label="码字统计">
             <div class="dialog-head">
                 <span class="dialog-title">码字统计</span>
-                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><cadt-icon name="close" size="10"></cadt-icon></button>
             </div>
             <div class="dialog-body">
                 <div class="writing-stats-grid">
@@ -2742,7 +2737,7 @@
         <div id="dlg-writing-name" class="dialog dialog-writing-name hidden" role="dialog" aria-label="起名器">
             <div class="dialog-head">
                 <span class="dialog-title">起名器</span>
-                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                <button type="button" class="dialog-close" data-close="1" data-tip="关闭" aria-label="关闭"><cadt-icon name="close" size="10"></cadt-icon></button>
             </div>
             <div class="dialog-body">
                 <div id="dlg-writing-name-text" class="writing-name-text">李文轩</div>
@@ -2769,58 +2764,58 @@
         <nav id="activity-bar" aria-label="工具窗口">
             <div class="ab-group ab-top">
                 <button type="button" id="ab-files" class="ab-btn" data-tip="文件树 (Ctrl+B)" aria-label="文件树" aria-pressed="false">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.4c0-.9.7-1.6 1.6-1.6h3.1l1.7 1.9h5c.9 0 1.6.7 1.6 1.6v7.3c0 .9-.7 1.6-1.6 1.6H4.6c-.9 0-1.6-.7-1.6-1.6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+                    <cadt-icon name="folder"></cadt-icon>
                 </button>
                 <button type="button" id="ab-git" class="ab-btn" data-tip="Git：变更列表" aria-label="Git">
                     <span class="ab-dot" aria-hidden="true"></span>
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M1.8 10H6.6M13.4 10H18.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="10" cy="10" r="3.4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+                    <cadt-icon name="git-commit"></cadt-icon>
                 </button>
                 <button type="button" id="ab-structure" class="ab-btn" data-tip="结构 (Alt+7)" aria-label="结构" aria-pressed="false">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 3.8V16.2M4.5 6.5H8M4.5 13.5H8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><rect x="8" y="4" width="8" height="5" rx="2.1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><rect x="8" y="11" width="8" height="5" rx="2.1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+                    <cadt-icon name="tree"></cadt-icon>
                 </button>
                 <button type="button" id="ab-app-pages" class="ab-btn" data-tip="应用页面" aria-label="应用页面" aria-pressed="false">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.2" y="3.6" width="5.4" height="5.4" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="11.4" y="3.6" width="5.4" height="5.4" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="3.2" y="11.2" width="5.4" height="5.4" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="11.4" y="11.2" width="5.4" height="5.4" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+                    <cadt-icon name="apps"></cadt-icon>
                 </button>
                 <button type="button" id="ab-database" class="ab-btn" data-tip="数据库" aria-label="数据库" aria-pressed="false">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><ellipse cx="10" cy="4.6" rx="6.4" ry="2.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.6 4.6v10.8c0 1.3 2.9 2.4 6.4 2.4s6.4-1.1 6.4-2.4V4.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.6 10c0 1.3 2.9 2.4 6.4 2.4s6.4-1.1 6.4-2.4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+                    <cadt-icon name="database"></cadt-icon>
                 </button>
                 <button type="button" id="ab-maven" class="ab-btn hidden" data-tip="Maven" aria-label="Maven" aria-pressed="false">
                     <!-- 与 core/icons.js 的 'maven' 同一造型（16 网格等比 ×1.25 到 20 网格） -->
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 15.75V4.75L10 11.5l6-6.75v11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <cadt-icon name="maven"></cadt-icon>
                 </button>
                 <button type="button" id="ab-memo" class="ab-btn" data-tip="快捷便签 面板 (Ctrl+Alt+T)" aria-label="快捷便签 面板">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.6 4.2l1.9 1.9 3.1-3.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.6 4.4h5M3.6 10h2.9M11.6 10h5M3.6 15.4h2.9M11.6 15.4h5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                    <cadt-icon name="memo"></cadt-icon>
                 </button>
                 <div class="ab-sep" aria-hidden="true"></div>
                 <button type="button" id="ab-ai" class="ab-btn" data-tip="AI 助手 (Alt+9)" aria-label="AI 助手" aria-pressed="false">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.2l1.1 3.1 3.1 1.1-3.1 1.1L10 11.6 8.9 8.5 5.8 7.4l3.1-1.1z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M15.2 12.3l.6 1.7 1.7.6-1.7.6-.6 1.7-.6-1.7-1.7-.6 1.7-.6zM5.1 12.9l.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4-1.4-.5 1.4-.5z" fill="currentColor"/></svg>
+                    <cadt-icon name="sparkles"></cadt-icon>
                 </button>
                 <button type="button" id="ab-chats" class="ab-btn" data-tip="AI 会话 (Alt+8)" aria-label="AI 会话" aria-pressed="false">
                     <span class="ab-dot" aria-hidden="true"></span>
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.2 5.2c0-.8.6-1.4 1.4-1.4h7.1c.8 0 1.4.6 1.4 1.4v4.2c0 .8-.6 1.4-1.4 1.4H7.4l-2.7 2.1V10.8h-.1c-.8 0-1.4-.6-1.4-1.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8.2 12.2v2.2c0 .8.6 1.4 1.4 1.4h4.2l2.4 1.8v-1.8c.8 0 1.4-.6 1.4-1.4V9.9c0-.8-.6-1.4-1.4-1.4h-2.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
+                    <cadt-icon name="chats"></cadt-icon>
                 </button>
                 <button type="button" id="ab-more" class="ab-btn" data-tip="视图与工具窗口" aria-label="更多">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="10" r="1.2" fill="currentColor"/><circle cx="10" cy="10" r="1.2" fill="currentColor"/><circle cx="15" cy="10" r="1.2" fill="currentColor"/></svg>
+                    <cadt-icon name="more"></cadt-icon>
                 </button>
                 <div class="ab-sep" aria-hidden="true"></div>
             </div>
             <div class="ab-spacer"></div>
             <div class="ab-group ab-bottom">
                 <button type="button" id="ab-debug" class="ab-btn hidden" data-tip="调试控制台 (F12)" aria-label="调试控制台" aria-pressed="false">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><ellipse cx="10" cy="11.5" rx="3" ry="3.5" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="10" cy="7.3" r="1.15" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M9.2 6.3 8.3 4.7M10.8 6.3l.9-1.6M6.9 9.3 4.8 8.3M6.8 11.5H4.2M6.9 13.7l-2.1 1M13.1 9.3l2.1-1M13.2 11.5h2.6M13.1 13.7l2.1 1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                    <cadt-icon name="debug"></cadt-icon>
                 </button>
                 <button type="button" id="ab-terminal" class="ab-btn" data-tip="终端 (Alt+F12)" aria-label="终端" aria-pressed="false">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.2 7.3 9.2 10 6.2 12.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.6 12.7H14.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                    <cadt-icon name="terminal"></cadt-icon>
                 </button>
                 <button type="button" id="ab-git-graph" class="ab-btn" data-tip="Git 图谱" aria-label="Git 图谱" aria-pressed="false">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="5" cy="15" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="14" cy="10" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 6.6v6.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 8c0 2 3 2 5 2s4 0 4-1.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                    <cadt-icon name="git-graph"></cadt-icon>
                 </button>
                 <button type="button" id="ab-settings" class="ab-btn" data-tip="设置 (Ctrl+,)" aria-label="设置">
                     <span class="ab-dot" aria-hidden="true"></span>
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8.625 2.25h2.75l.5 2.25c.625.25 1.25.5 1.75.875l2.125-.75 1.375 2.375-1.625 1.5c.125.625.125 1.25 0 1.875l1.625 1.5-1.375 2.375-2.125-.75c-.5.375-1.125.625-1.75.875l-.5 2.25h-2.75l-.5-2.25c-.625-.25-1.25-.5-1.75-.875l-2.125.75-1.375-2.375 1.625-1.5c-.125-.625-.125-1.25 0-1.875l-1.625-1.5 1.375-2.375 2.125.75c.5-.375 1.125-.625 1.75-.875l.5-2.25z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="10" cy="10" r="2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+                    <cadt-icon name="gear"></cadt-icon>
                 </button>
                 <button type="button" id="ab-about" class="ab-btn" data-tip="关于 CaDt-DataLens" aria-label="关于">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.3" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="10" cy="6.8" r=".9" fill="currentColor"/><path d="M10 9.3v4.1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                    <cadt-icon name="info"></cadt-icon>
                 </button>
             </div>
         </nav>
@@ -2835,7 +2830,7 @@
                     <button type="button" id="sb-filter-btn" class="sb-tool" data-tip="过滤文件名" aria-label="过滤文件名" aria-pressed="false"></button>
                     <button type="button" id="sb-reveal" class="sb-tool" data-tip="定位当前文件" aria-label="定位当前文件"></button>
                     <button type="button" id="sb-refresh" class="sb-tool" data-tip="刷新" aria-label="刷新"></button>
-                    <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8.5h11"/></svg></button>
+                    <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><cadt-icon name="minimize"></cadt-icon></button>
                 </div>
             </div>
             <div id="sb-filter-row" class="sb-filter-row hidden">
@@ -2849,7 +2844,7 @@
                         <button type="button" id="structure-export" class="sb-tool" data-tip="结构化复制 / 导出" aria-label="结构化复制 / 导出"></button>
                         <button type="button" id="structure-collapse" class="sb-tool" data-tip="全部折叠" aria-label="全部折叠"></button>
                         <button type="button" id="structure-refresh" class="sb-tool" data-tip="刷新结构" aria-label="刷新结构"></button>
-                        <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8.5h11"/></svg></button>
+                        <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><cadt-icon name="minimize"></cadt-icon></button>
                     </div>
                 </div>
                 <div id="structure-body" class="sb-body structure-body"></div>
@@ -2861,7 +2856,7 @@
                         <button type="button" id="git-refresh" class="sb-tool" data-tip="刷新" aria-label="刷新"></button>
                         <button type="button" id="git-recent-log" class="sb-tool" data-tip="最近提交" aria-label="最近提交"></button>
                         <button type="button" id="git-more" class="sb-tool" data-tip="更多操作" aria-label="更多操作"></button>
-                        <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8.5h11"/></svg></button>
+                        <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><cadt-icon name="minimize"></cadt-icon></button>
                     </div>
                 </div>
                 <div class="git-toolbar git-meta">
@@ -2886,7 +2881,7 @@
                 <div class="sb-head">
                     <span class="sb-title">应用页面</span>
                     <div class="sb-tools">
-                        <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8.5h11"/></svg></button>
+                        <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><cadt-icon name="minimize"></cadt-icon></button>
                     </div>
                 </div>
                 <div id="app-pages-filter-row" class="sb-filter-row">
@@ -2898,7 +2893,7 @@
                 <div class="sb-head">
                     <span class="sb-title">数据库</span>
                     <div class="sb-tools">
-                        <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8.5h11"/></svg></button>
+                        <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><cadt-icon name="minimize"></cadt-icon></button>
                     </div>
                 </div>
                 <div id="database-nav" class="database-nav"></div>
@@ -2909,7 +2904,7 @@
                     <div class="sb-tools">
                         <button type="button" id="maven-goal" class="sb-tool" data-tip="执行目标…" aria-label="执行目标"></button>
                         <button type="button" id="maven-refresh" class="sb-tool" data-tip="重新识别 Maven 项目" aria-label="重新识别 Maven 项目"></button>
-                        <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8.5h11"/></svg></button>
+                        <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><cadt-icon name="minimize"></cadt-icon></button>
                     </div>
                 </div>
                 <div id="maven-flags" class="maven-flags hidden"></div>
@@ -2921,9 +2916,9 @@
                     <div class="sb-tools">
                         <button type="button" id="ai-session-filter-btn" class="sb-tool" data-tip="按 ID 或标题过滤会话" aria-label="按 ID 或标题过滤会话" aria-pressed="false"></button>
                         <button type="button" id="ai-session-more" class="sb-tool" data-tip="会话列表操作" aria-label="会话列表操作">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1" fill="currentColor"/><circle cx="8" cy="8" r="1" fill="currentColor"/><circle cx="12.5" cy="8" r="1" fill="currentColor"/></svg>
+                            <cadt-icon name="more"></cadt-icon>
                         </button>
-                        <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8.5h11"/></svg></button>
+                        <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><cadt-icon name="minimize"></cadt-icon></button>
                     </div>
                 </div>
                 <div id="ai-list-segment" class="ai-list-segment" data-mode="sessions">
@@ -2935,25 +2930,18 @@
                 <div id="ai-session-actions" class="ai-session-actions">
                     <!-- 主体新建常规会话：始终建在**当前根**（单工作区=窗口工作区；多工作区=聚焦会话
                          的工作区），没有当前根就建成会话沙盒。
-                         内部的 ⌄（不是独立胶囊）：点它列出「最近工作区 / 打开文件夹 / 会话沙盒」。
-                         右侧「⋯」是另一个入口：临时会话等其它新建方式。 -->
+                         下拉按钮列出最近工作区、打开文件夹与会话沙盒。 -->
                     <div class="ai-session-action-split">
                         <button type="button" id="ai-session-action-new" class="ai-session-action-btn" aria-label="新建会话（当前工作区）">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>新建会话</span>
-                            <span id="ai-session-action-chev" class="ai-session-action-chev" role="button" tabindex="-1" aria-label="选择工作区新建会话" aria-haspopup="menu">
-                                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.4 6.2 8 9.8l3.6-3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                            </span>
-                        </button>
-                        <button type="button" id="ai-session-action-more" class="ai-session-action-more" aria-label="其它新建方式" aria-haspopup="menu">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1" fill="currentColor"/><circle cx="8" cy="8" r="1" fill="currentColor"/><circle cx="12.5" cy="8" r="1" fill="currentColor"/></svg>
+                            <cadt-icon name="plus"></cadt-icon><span>新建会话</span>
                         </button>
                     </div>
                     <div class="ai-session-action-row">
                         <button type="button" id="ai-session-action-auto" class="ai-session-action-btn" aria-label="自动化：定时任务一览与创建">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.9" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M8 4.6V8l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg><span>自动化</span>
+                            <cadt-icon name="clock"></cadt-icon><span>自动化</span>
                         </button>
                         <button type="button" id="ai-session-action-send" class="ai-session-action-btn" aria-label="投递：把消息发给其他会话">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.6 8.1l10.7-4.9-3.9 10.4-2.2-4.1z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><path d="M7.2 9.5l3.6-3.4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg><span>投递</span>
+                            <cadt-icon name="deliver"></cadt-icon><span>投递</span>
                         </button>
                     </div>
                 </div>
@@ -2967,7 +2955,7 @@
                     <div id="ai-group-section-host">
                         <div id="ai-group-actions" class="ai-session-actions hidden">
                             <button type="button" id="ai-group-action-new" class="ai-session-action-btn" data-tip="新建群聊：多智能体圆桌讨论" aria-label="新建群聊：多智能体圆桌讨论">
-                                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>新建群聊</span>
+                                <cadt-icon name="plus"></cadt-icon><span>新建群聊</span>
                             </button>
                         </div>
                         <div id="ai-group-list" class="ai-session-list hidden"></div>
@@ -2980,7 +2968,7 @@
             <div id="banner" class="banner hidden">
                 <span id="banner-text" class="banner-text"></span>
                 <button type="button" id="banner-close" class="banner-close" data-tip="关闭提示" aria-label="关闭提示">
-                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                    <cadt-icon name="close"></cadt-icon>
                 </button>
             </div>
             <div id="layer-host" data-file-drop-target="editor" data-drop-hint="松开以打开文件">
@@ -3004,35 +2992,35 @@
                         <div class="wb-title">常用入口</div>
                         <div class="wb-grid">
                             <button type="button" class="wb-item" data-wentry="ai">
-                                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.2l1.1 3.1 3.1 1.1-3.1 1.1L10 11.6 8.9 8.5 5.8 7.4l3.1-1.1z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M15.2 12.3l.6 1.7 1.7.6-1.7.6-.6 1.7-.6-1.7-1.7-.6 1.7-.6zM5.1 12.9l.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4-1.4-.5 1.4-.5z" fill="currentColor"/></svg>
+                                <cadt-icon name="sparkles"></cadt-icon>
                                 <span>AI 面板</span>
                             </button>
                             <button type="button" class="wb-item" data-wentry="memo">
-                                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.6 4.2l1.9 1.9 3.1-3.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.6 4.4h5M3.6 10h2.9M11.6 10h5M3.6 15.4h2.9M11.6 15.4h5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                                <cadt-icon name="memo"></cadt-icon>
                                 <span>便签</span>
                             </button>
                             <button type="button" class="wb-item" data-wentry="browser">
-                                <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.7 10h12.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M10 3.7c1.8 1.8 2.7 4 2.7 6.3S11.8 14.5 10 16.3C8.2 14.5 7.3 12.3 7.3 10S8.2 5.5 10 3.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+                                <cadt-icon name="globe"></cadt-icon>
                                 <span>浏览器</span>
                             </button>
                             <button type="button" class="wb-item" data-wentry="terminal">
-                                <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.2 7.3 9.2 10 6.2 12.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.6 12.7H14.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                                <cadt-icon name="terminal"></cadt-icon>
                                 <span>终端</span>
                             </button>
                             <button type="button" class="wb-item" data-wentry="graph">
-                                <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="5" cy="15" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="14" cy="10" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 6.6v6.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 8c0 2 3 2 5 2s4 0 4-1.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                                <cadt-icon name="git-graph"></cadt-icon>
                                 <span>Git 图谱</span>
                             </button>
                             <button type="button" class="wb-item" data-wentry="reading">
-                                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 5.6C9 4.6 7.6 4.1 6.2 4.1H3.4v10.3h3c1.3 0 2.7.5 3.6 1.4.9-.9 2.3-1.4 3.6-1.4h3V4.1h-2.8c-1.4 0-2.8.5-3.8 1.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M10 5.6v10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                                <cadt-icon name="book-open"></cadt-icon>
                                 <span>阅读模式</span>
                             </button>
                             <button type="button" class="wb-item" data-wentry="search">
-                                <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="m12.8 12.8 3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                                <cadt-icon name="search"></cadt-icon>
                                 <span>全局搜索</span>
                             </button>
                             <button type="button" class="wb-item" data-wentry="settings">
-                                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8.625 2.25h2.75l.5 2.25c.625.25 1.25.5 1.75.875l2.125-.75 1.375 2.375-1.625 1.5c.125.625.125 1.25 0 1.875l1.625 1.5-1.375 2.375-2.125-.75c-.5.375-1.125.625-1.75.875l-.5 2.25h-2.75l-.5-2.25c-.625-.25-1.25-.5-1.75-.875l-2.125.75-1.375-2.375 1.625-1.5c-.125-.625-.125-1.25 0-1.875l-1.625-1.5 1.375-2.375 2.125.75c.5-.375 1.125-.625 1.75-.875l.5-2.25z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="10" cy="10" r="2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+                                <cadt-icon name="gear"></cadt-icon>
                                 <span>设置</span>
                             </button>
                         </div>
@@ -3058,7 +3046,9 @@
             <div class="ai-resize ai-resize-br" data-ai-resize="br"></div>
             <div class="ai-head" id="ai-head">
                 <div class="ai-head-row ai-head-title-row">
-                    <span class="ai-title" id="ai-session-title">AI 助手</span>
+                    <div class="ai-title-wrap">
+                        <span class="ai-title" id="ai-session-title">AI 助手</span>
+                    </div>
                     <div class="ai-head-chips" id="ai-head-chips">
                         <button type="button" id="ai-chip-desktop" class="ai-chip ai-chip-desktop hidden" aria-label="桌面控制（本会话）">
                             <span class="ai-chip-icon"></span>
@@ -3097,23 +3087,20 @@
                     </div>
                     <div class="ai-head-actions">
                         <button type="button" id="ai-new-session" class="ai-icon-btn" data-tip="新建会话（当前工作区）" aria-label="新建会话（当前工作区）">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.3 2.7h6.3a1.7 1.7 0 0 1 1.7 1.7v4.8a1.7 1.7 0 0 1-1.7 1.7H6.3L3.6 13.4V4.4a1.7 1.7 0 0 1 1.7-1.7z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><path d="M8.4 5v3.6M6.6 6.8h3.6" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>
+                            <cadt-icon name="message-plus"></cadt-icon>
                         </button>
                         <button type="button" id="ai-git" class="ai-icon-btn hidden" data-tip="快捷操作" aria-label="快捷操作" aria-haspopup="menu"></button>
                         <button type="button" id="ai-float-fullscreen" class="ai-icon-btn ai-float-only" data-tip="全屏（当前窗口）" aria-label="全屏（当前窗口）">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 2.8H2.8v3.4M9.8 2.8h3.4v3.4M6.2 13.2H2.8V9.8M9.8 13.2h3.4V9.8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                            <cadt-icon name="fullscreen-enter"></cadt-icon>
                         </button>
                         <button type="button" id="ai-float-collapse" class="ai-icon-btn ai-float-only" data-tip="收起（只保留标题栏）" aria-label="收起（只保留标题栏）">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.8 8.2h8.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
-                        </button>
-                        <button type="button" id="ai-side-btn" class="ai-icon-btn" data-tip="AI 面板换到另一侧（停靠分屏时生效）" aria-label="AI 面板换到另一侧（停靠分屏时生效）">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="3" width="11.2" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M6.2 3v10" stroke="currentColor" stroke-width="1.1"/><path class="ai-side-arrow" d="M9.6 6.6 11.4 8.4 9.6 10.2" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                            <cadt-icon name="chevron-up"></cadt-icon>
                         </button>
                         <button type="button" id="ai-more" class="ai-icon-btn" data-tip="更多工具与设置" aria-label="更多工具与设置">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="8" r="1.15" fill="currentColor"/><circle cx="8" cy="8" r="1.15" fill="currentColor"/><circle cx="12" cy="8" r="1.15" fill="currentColor"/></svg>
+                            <cadt-icon name="more"></cadt-icon>
                         </button>
                         <button type="button" id="ai-close" class="ai-icon-btn" data-tip="关闭 (Alt+9)" aria-label="关闭 (Alt+9)">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                            <cadt-icon name="close"></cadt-icon>
                         </button>
                     </div>
                 </div>
@@ -3130,9 +3117,11 @@
                 <div class="ai-summary-head">
                     <span class="ai-summary-title">摘要</span>
                 </div>
-                <div class="ai-summary-body"></div>
-                <div class="ai-summary-foot">
-                    <div class="ai-sum-changes-list hidden" id="ai-sum-changes-list"></div>
+                <div class="ai-summary-body">
+                    <div class="ai-summary-sections"></div>
+                    <div class="ai-summary-foot">
+                        <div class="ai-sum-changes-list hidden" id="ai-sum-changes-list"></div>
+                    </div>
                 </div>
             </aside>
             <div id="ai-changes-pop" class="ai-popover hidden"></div>
@@ -3142,47 +3131,43 @@
             <div id="ai-group-host" class="ai-group-host hidden"></div>
             <div id="ai-messages" class="ai-messages" role="log" aria-live="polite"></div>
             <button type="button" id="ai-scroll-btn" class="ai-scroll-btn hidden" data-tip="回到底部" aria-label="回到底部">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.6v8M4.6 8.4L8 11.8l3.4-3.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <cadt-icon name="arrow-down"></cadt-icon>
             </button>
             <div id="ai-slash" class="ai-slash hidden"></div>
             <div class="ai-bottom-stack">
             <div id="ai-ctx-banner" class="ai-ctx-banner hidden">
-                <svg class="ai-ctx-banner-icon" viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M8 2.4 14.4 13.1H1.6L8 2.4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
-                    <path d="M8 6.6v3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
-                    <circle cx="8" cy="11.3" r="0.8" fill="currentColor"/>
-                </svg>
+                <cadt-icon name="warn" class="ai-ctx-banner-icon"></cadt-icon>
                 <span id="ai-ctx-banner-text">上下文接近窗口上限</span>
                 <button type="button" id="ai-ctx-compact" class="ai-ctx-banner-btn">压缩上下文</button>
                 <button type="button" id="ai-ctx-close" class="ai-ctx-banner-close" data-tip="关闭提醒；上下文再涨 5% 会再次提醒" aria-label="关闭上下文提醒">
-                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                    <cadt-icon name="close"></cadt-icon>
                 </button>
             </div>
             <div id="ai-todos" class="ai-todos hidden"></div>
-            <div class="ai-chat-greeting">开始新的对话</div>
+            <div class="ai-chat-greeting"></div>
             <div class="ai-composer">
                 <div id="ai-queue" class="ai-queue hidden"></div>
                 <div id="ai-takeover" class="ai-takeover hidden"></div>
                 <div id="ai-attach" class="ai-attach hidden"></div>
                 <div id="ai-archived-banner" class="ai-archived-banner hidden">
-                    <svg class="ai-archived-banner-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.6" width="11.6" height="3.1" rx="0.7"/><path d="M3.4 5.7v6.6c0 .6.5 1.1 1.1 1.1h7c.6 0 1.1-.5 1.1-1.1V5.7"/><path d="M6.2 8.6h3.6"/></svg>
+                    <cadt-icon name="archive" class="ai-archived-banner-icon"></cadt-icon>
                     <span>归档会话 · 只读，不能发送消息</span>
                     <button type="button" id="ai-unarchive-btn" class="ai-archived-banner-btn">取消归档</button>
                 </div>
                 <div class="ai-input-wrap">
                     <textarea id="ai-input" class="ai-input" rows="2" placeholder="发消息或粘贴图片；/ 调用指令，@ 提及文件" spellcheck="false" autocomplete="off"></textarea>
-                    <div id="ai-suggestion" class="ai-suggestion hidden" aria-hidden="true"><span class="ai-suggestion-text"></span><kbd class="ai-suggestion-key">Tab</kbd></div>
+                    <div id="ai-suggestion" class="ai-suggestion hidden"><span class="ai-suggestion-text"></span></div>
                     <button type="button" id="ai-expand-btn" class="ai-expand-btn hidden" data-tip="展开编辑" aria-label="展开编辑"></button>
                 </div>
                 <div class="ai-composer-bottom">
                     <button type="button" id="ai-attach-btn" class="ai-plus-btn" data-tip="添加附件或指令" aria-label="添加附件或指令">+</button>
                     <button type="button" id="ai-permission" class="ai-pill" aria-label="权限：只读访问">只读访问</button>
                     <button type="button" id="ai-plan" class="ai-pill ai-mode-pill" aria-label="计划模式" aria-pressed="false">
-                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M10.6 5.4l-1.6 3.7-3.7 1.6 1.6-3.7 3.7-1.6z"/></svg>
+                        <cadt-icon name="compass"></cadt-icon>
                         <span>计划</span>
                     </button>
                     <button type="button" id="ai-worktree" class="ai-pill ai-mode-pill" aria-label="隔离工作区" aria-pressed="false">
-                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 4.4c0-.6.5-1.1 1.1-1.1h2.9l1.5 1.7h4.9c.6 0 1.1.5 1.1 1.1v5.9c0 .6-.5 1.1-1.1 1.1H3.3c-.6 0-1.1-.5-1.1-1.1V4.4z"/></svg>
+                        <cadt-icon name="folder"></cadt-icon>
                         <span>隔离</span>
                     </button>
                     <span class="ai-session-context">
@@ -3193,10 +3178,10 @@
                     <button type="button" id="ai-model-chip" class="ai-pill ai-model-pill">选择模型</button>
                     <button type="button" id="ai-voice-input" class="ai-pill hidden" aria-label="语音输入"></button>
                     <button type="button" id="ai-stop" class="ai-send-btn ai-stop hidden" data-tip="停止生成" aria-label="停止生成">
-                        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.3" fill="currentColor"/></svg>
+                        <cadt-icon name="stop"></cadt-icon>
                     </button>
                     <button type="button" id="ai-send" class="ai-send-btn" data-tip="发送" aria-label="发送">
-                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5V4M4.6 7.4L8 4l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        <cadt-icon name="arrow-up"></cadt-icon>
                     </button>
                 </div>
             </div>
@@ -3205,7 +3190,7 @@
                 <div id="ai-scope" class="ai-scope hidden"></div>
                 <div id="ai-stats" class="ai-stats hidden">
                     <button type="button" id="ai-stats-session" class="ai-stat-btn" aria-label="会话统计">
-                        <svg class="ai-stat-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 4.8V8l2.2 1.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        <cadt-icon name="clock" class="ai-stat-icon"></cadt-icon>
                         <span class="ai-stat-text">
                             <span id="ai-stats-turns" class="ai-stats-item"></span>
                             <span id="ai-stats-speed" class="ai-stats-item hidden"></span>
@@ -3213,7 +3198,7 @@
                     </button>
                     <span id="ai-stats-sep" class="ai-stats-sep">·</span>
                     <button type="button" id="ai-stats-token" class="ai-stat-btn" aria-label="Token 用量">
-                        <svg class="ai-stat-icon" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4.2" rx="4.5" ry="1.7" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M3.5 4.2v7.6c0 1 2 1.7 4.5 1.7s4.5-.7 4.5-1.7V4.2M3.5 8c0 1 2 1.7 4.5 1.7S12.5 9 12.5 8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>
+                        <cadt-icon name="database" class="ai-stat-icon"></cadt-icon>
                         <span class="ai-stat-text">
                             <span id="ai-stats-total" class="ai-stats-item hidden"></span>
                             <span id="ai-stats-cache" class="ai-stats-item hidden"></span>
@@ -3231,7 +3216,7 @@
                 <div id="ai-session-pop" class="ai-ctx-pop ai-stat-pop hidden">
                     <div class="ai-stat-pop-head">
                         <span class="ai-stat-pop-title">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 4.8V8l2.2 1.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                            <cadt-icon name="clock"></cadt-icon>
                             会话统计
                         </span>
                         <b id="ai-session-pop-turns">—</b>
@@ -3245,7 +3230,7 @@
                 <div id="ai-token-pop" class="ai-ctx-pop ai-stat-pop hidden">
                     <div class="ai-stat-pop-head">
                         <span class="ai-stat-pop-title">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4.2" rx="4.5" ry="1.7" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M3.5 4.2v7.6c0 1 2 1.7 4.5 1.7s4.5-.7 4.5-1.7V4.2M3.5 8c0 1 2 1.7 4.5 1.7S12.5 9 12.5 8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>
+                            <cadt-icon name="database"></cadt-icon>
                             Token 用量
                         </span>
                         <b id="ai-token-pop-total">—</b>
@@ -3281,7 +3266,7 @@
                     <div class="ai-dialog-head">
                         <span id="ai-dialog-title"></span>
                         <button type="button" id="ai-dialog-close" class="ai-icon-btn" data-tip="关闭 (Esc)" aria-label="关闭 (Esc)">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                            <cadt-icon name="close"></cadt-icon>
                         </button>
                     </div>
                     <div id="ai-dialog-body" class="ai-dialog-body"></div>
@@ -3298,16 +3283,16 @@
                     <div class="term-tabs" id="term-tabs"></div>
                     <div class="term-tab-actions">
                         <button type="button" id="term-new" class="term-btn" data-tip="新建终端（默认 Shell）" aria-label="新建终端">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                            <cadt-icon name="plus"></cadt-icon>
                         </button>
                         <button type="button" id="term-shell-menu" class="term-btn" data-tip="选择 Shell 新建终端" aria-label="选择 Shell 新建终端">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                            <cadt-icon name="chevron-down"></cadt-icon>
                         </button>
                     </div>
                 </div>
                 <div class="term-actions">
                     <button type="button" id="term-panel-close" class="term-btn" data-tip="关闭面板" aria-label="关闭面板">
-                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                        <cadt-icon name="close"></cadt-icon>
                     </button>
                 </div>
             </div>
@@ -3322,13 +3307,13 @@
                     <input id="run-args-input" class="run-args" type="text" spellcheck="false" autocomplete="off" placeholder="运行参数（可选）" data-tip="传给程序的参数，空格分隔；含空格的用引号包起来" aria-label="传给程序的参数，空格分隔；含空格的用引号包起来">
                     <div class="run-actions">
                         <button type="button" id="run-clear" class="term-btn" data-tip="清空当前输出" aria-label="清空当前输出">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.7l3.8 3.8-6 6H4.5L2.6 10.6l6.9-6.9z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M2.6 13.4h8.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                            <cadt-icon name="eraser"></cadt-icon>
                         </button>
                         <button type="button" id="run-close-all" class="term-btn" data-tip="关闭全部运行" aria-label="关闭全部运行">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 4.4h10.4M6.4 4.4V3.1c0-.4.3-.7.7-.7h1.8c.4 0 .7.3.7.7v1.3M4.4 4.4l.6 8.3c0 .6.5 1.1 1.1 1.1h3.8c.6 0 1.1-.5 1.1-1.1l.6-8.3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+                            <cadt-icon name="trash"></cadt-icon>
                         </button>
                         <button type="button" id="run-panel-close" class="term-btn" data-tip="收起面板" aria-label="收起面板">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                            <cadt-icon name="close"></cadt-icon>
                         </button>
                     </div>
                 </div>
@@ -3358,12 +3343,12 @@
     <div id="enc-popover" class="enc-popover hidden"></div>
     <footer id="statusbar">
         <button type="button" id="btn-sidebar" class="sb-toggle" data-tip="文件侧边栏 (Ctrl+B)" aria-label="文件侧边栏 (Ctrl+B)" aria-pressed="false">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6.2 2.8v10.4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+            <cadt-icon name="sidebar"></cadt-icon>
         </button>
         <!-- 新版本胶囊（常驻到更新完）：放在侧栏按钮右边而不是右端——右侧图标区用户根本不看，
              左侧紧跟常用的侧栏开关才是视觉主动线 -->
         <button type="button" id="btn-update-pill" class="status-update-pill hidden" data-tip="发现新版本，点击查看并安装" aria-label="发现新版本">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.4V3.6M4.7 6.9 8 3.6l3.3 3.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.4 13.2h9.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <cadt-icon name="update"></cadt-icon>
             <span id="btn-update-pill-text"></span>
         </button>
         <div id="breadcrumb"></div>
@@ -3387,10 +3372,10 @@
             <span id="st-enc"></span>
         </div>
         <button type="button" id="btn-lock" class="status-lock" data-tip="只读锁定" aria-label="只读锁定" aria-pressed="false">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6 7V5.6A2.4 2.4 0 0 1 10.8 4.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="10.4" r="1" fill="currentColor"/></svg>
+            <cadt-icon name="unlock"></cadt-icon>
         </button>
         <button type="button" id="btn-messages" class="status-lock status-msg" data-tip="消息中心" aria-label="消息中心" aria-haspopup="true">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4a3.7 3.7 0 0 0-3.7 3.7v2.5L3 11.4h10l-1.3-2.8V6.1A3.7 3.7 0 0 0 8 2.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M6.6 13.2a1.4 1.4 0 0 0 2.8 0" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+            <cadt-icon name="bell"></cadt-icon>
             <span id="msg-badge" class="msg-badge hidden"></span>
         </button>
     </footer>

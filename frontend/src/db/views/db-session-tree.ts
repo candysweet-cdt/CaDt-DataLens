@@ -310,7 +310,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
             ];
             if (snap.info.editable && deps.deleteByPrefixConfirm) {
                 items.push({sep: true});
-                items.push({label: '删除此前缀下所有键…', icon: 'trash', action: () => deps.deleteByPrefixConfirm(entry, db, fullPrefix)});
+                items.push({label: '删除此前缀下所有键…', icon: 'trash', danger: true, action: () => deps.deleteByPrefixConfirm(entry, db, fullPrefix)});
             }
             openTreeMenu(items, ev.clientX, ev.clientY);
         });
@@ -347,13 +347,12 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
                     else if (deps.flash) deps.flash(k.name);
                 }},
             ];
+            if (deps.openConsole) {
+                items.push({label: '打开查询控制台', icon: 'terminal', action: () => deps.openConsole(entry)});
+            }
             if (snap.info.editable && deps.deleteKeyConfirm) {
                 items.push({sep: true});
-                items.push({label: '删除键…', icon: 'trash', action: () => deps.deleteKeyConfirm(entry, db, k.name)});
-            }
-            if (deps.openConsole) {
-                items.push({sep: true});
-                items.push({label: '打开查询控制台', icon: 'terminal', action: () => deps.openConsole(entry)});
+                items.push({label: '删除键…', icon: 'trash', danger: true, action: () => deps.deleteKeyConfirm(entry, db, k.name)});
             }
             openTreeMenu(items, ev.clientX, ev.clientY);
         });
@@ -398,7 +397,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
 
     // 树内右键菜单（层级各自的动作集合；条目行的右键直接复用 db-ui 的 rowMenu）
     function openTreeMenu(items: any, x: any, y: any) {
-        if (deps.ctxMenu) deps.ctxMenu.open(items, x, y);
+        if (deps.ctxMenu) deps.ctxMenu.open(items, x, y, {variant: items.length <= 5 ? 'compact' : 'command'});
     }
 
     function menuForDbRow(entry: any, snap: any, db: any) {

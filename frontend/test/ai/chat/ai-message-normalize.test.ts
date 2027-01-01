@@ -197,6 +197,23 @@ test('助手消息停在 streaming：判「上次被杀」，收敛为 stopped',
     assert.equal(m._recovered, true);
 });
 
+test('助手读回保留请求指标；旧记录不按状态码猜协议，非法枚举和字节数归零', () => {
+    const base = {role: 'assistant', content: 'ok', statusCode: 200, modelMs: 2500, firstTokenMs: 320};
+    const msg = normalizeMessage({...base, transport: 'ws-full', connectionReuse: 'new', sentBytes: 3792});
+    assert.equal(msg.statusCode, 200);
+    assert.equal(msg.modelMs, 2500);
+    assert.equal(msg.firstTokenMs, 320);
+    assert.equal(msg.transport, 'ws-full');
+    assert.equal(msg.connectionReuse, 'new');
+    assert.equal(msg.sentBytes, 3792);
+    for (const extra of [{}, {transport: 'ws', connectionReuse: true, sentBytes: -1}, {sentBytes: 0.5}]) {
+        const old = normalizeMessage({...base, ...extra});
+        assert.equal(old.transport, '');
+        assert.equal(old.connectionReuse, '');
+        assert.equal(old.sentBytes, 0);
+    }
+});
+
 test('助手消息完全空且已完成：直接丢弃，不留空气泡', () => {
     assert.equal(normalizeMessage({role: 'assistant', content: '', status: 'done'}), null);
     // 有思考过程就不算空
@@ -225,7 +242,7 @@ test('生成任务停在 running：收敛为 failed 并说明原因', () => {
 
 // ---------- 审批载荷 ----------
 
-test('审批 kind 原样保住：worktree / action / orchestration 各自留住载荷', () => {
+test('审批 kind 原样保住：worktree / action 各自留住载荷', () => {
     const wt = normalizeApproval({state: 'approved', kind: 'worktree', action: 'discard', name: 'wt', carry: true});
     assert.equal(wt.kind, 'worktree');
     assert.equal(wt.action, 'discard');
@@ -244,7 +261,7 @@ test('审批 kind 原样保住：worktree / action / orchestration 各自留住�
     assert.equal(act.ownerSessionId, 's9');
 
     const orch = normalizeApproval({state: 'pending', kind: 'orchestration', title: 'T', summary: 'S'});
-    assert.equal(orch.tool, 'orchestration_plan');
+    assert.equal(orch, null, '已退役的待批卡不会重新挂起');
 });
 
 test('审批工具名：网图/网页抓取按原样留住，否则卡文案与「记住」粒度会退化', () => {

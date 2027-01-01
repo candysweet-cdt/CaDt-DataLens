@@ -53,7 +53,9 @@ function sliceModuleFn(text, name) {
 
 // 统一入口必须覆盖全部会话级 chrome——以后给面板加新的会话级芯片时，这里的清单要同步补
 test('syncActiveSessionUI：包含全部会话级 chrome 刷新', () => {
-    const body = sliceModuleFn(presentation, 'syncActiveSessionUI');
+    const sync=sliceModuleFn(presentation,'syncActiveSessionUI');
+    assert.match(sync,/controller\.switchSession\(id,\{refresh:\(\)=>paint\(keepScroll\)/);
+    const body = sliceModuleFn(presentation, 'paint');
     assert.match(fnBody('syncActiveSessionUI'), /sessionDomain\.presentation\.syncActiveSessionUI\(keepScroll\)/);
     assert.match(src, /timers: \(\) => timerMod\.render\(\), schedules: \(\) => scheduleMod\.syncChip\(\)/);
     assert.match(src, /worktree: session => worktreeMod\.syncChip\(session\)/);
@@ -148,4 +150,29 @@ test('子代理父会话解析不再回落 currentSession', () => {
     const body = subSrc.slice(start, start + 400);
     assert.ok(!body.includes('currentSession()'), 'parentSessionOfSub 不得回落 currentSession');
     assert.ok(body.includes('|| null'), '找不到父/根会话时应返回 null');
+});
+
+test('主面板、标签和子代理通过公共生命周期切换、挂载和释放',()=>{
+    const source=(file:string)=>readFileSync(new URL('../../src/'+file+'.ts',import.meta.url),'utf8');
+    for(const host of [navSrc,source('bridge/views/bridge-sidechat-view'),source('ai/agent/agent-conversation')]){
+        assert.match(host,/(?:createConversationLifecycle|mountConversationTab)\(/);
+        assert.match(host,/\.switchSession\(/);
+    }
+    for(const host of [src,source('bridge/views/bridge-sidechat-view'),source('ai/agent/agent-conversation')]){
+        assert.match(host,/(?:lifecycle|sessionNav\.view)\.mount\(/);
+        assert.match(host,/(?:lifecycle|sessionNav\.view)\.dispose\(/);
+    }
+    assert.match(source('ai/chat/ai-transcript-bindings'),/bindConversationScroll\(host,deps\.scroll\)/);
+    assert.match(source('core/conversation/conversation-scroll'),/bindConversationScroll\(body,/);
+    assert.doesNotMatch(source('ai/compose/chat-factory'),/loadSideHistory/);
+    assert.doesNotMatch(source('bridge/views/bridge-sidechat-view'),/POLL_MS|createTextarea/);
+    assert.doesNotMatch(source('ai/compose/turn-factory'),/hostContainer/);
+    for(const entry of [src,source('ai/chat/session-input-ports'),source('ai/agent/agent-conversation')]){
+        assert.ok(entry.includes('.connectView('));
+    }
+    for(const entry of ['ai/chat/ai-transcript-bindings','bridge/views/bridge-sidechat-view','ai/agent/agent-conversation']){
+        assert.ok(source(entry).includes('bindConversationMessages('));
+    }
+    assert.doesNotMatch(source('ai/chat/ai-input-stack'),/connectDraft|mirrors\./);
+    assert.match(source('ai/chat/session-input-ports'),/sessionPorts\.bindDraft\(/);
 });

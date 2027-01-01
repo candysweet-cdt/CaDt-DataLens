@@ -2,6 +2,7 @@
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
+import {dlmapLocator,restoreDlmapPaths} from '../../core/dlmap/storage.ts';
 import {createSideLayoutCodec} from './side-layout.ts';
 import {defaultMediaMode} from '../../core/formats.ts';
 import {kvGetJson, kvRemove, kvSetJson} from '../../core/kv-store.ts';
@@ -53,7 +54,7 @@ function writeWorkspaceSession(sess?: any) {
     // 只保存属于该工作区的文件环境，避免工作区切换后把另一工作区的标签带进本工作区。
     const inside = (path?: any) => {
         const fileKey = sessionPathKey(path);
-        return !!fileKey && (fileKey === key || fileKey.startsWith(key + '/'));
+        return !!fileKey && (Object.hasOwn(sess.maps || {},path) || fileKey === key || fileKey.startsWith(key + '/'));
     };
     const groups: any[] = [];
     let filtered = false;
@@ -80,7 +81,7 @@ function writeWorkspaceSession(sess?: any) {
     }
     const map = readWorkspaceSessions();
     map[key] = {
-        workspace: sess.workspace,
+        workspace: sess.workspace, maps:sess.maps,
         virtuals:sess.virtuals,groups,
         current: sess.current && inside(sess.current) ? sess.current : '',
         split: filtered ? null : (sess.split || null),
@@ -124,6 +125,11 @@ function serializeSession() {
             active: (deps.docs.find((d?: any) => d.id === g.activeId && d.path) || entries[0])?.path || '',
         });
     }
+    const maps:Record<string,any>={}
+    for(const d of deps.docs){
+        const record=dlmapLocator(d,deps.workspaceFolder||'')
+        if(record)maps[d.path]=record
+    }
     const virtuals=sideLayout.capture(gidToIdx);
     if (!groups.length && !deps.workspaceFolder && !virtuals.length) return null;
     const modes: Record<string, any> = {};
@@ -147,7 +153,7 @@ function serializeSession() {
         if (!liveKeys.has(key)) knownDocViews.delete(key);
     }
     return {
-        workspace: deps.workspaceFolder || '',
+        workspace: deps.workspaceFolder || '', ...(Object.keys(maps).length?{maps}:{}),
         ...(virtuals.length?{virtuals}:{}),groups,
         current: deps.file && deps.file.path ? deps.file.path : '',
         split: deps.splitRoot ? serializeSplitSession(deps.splitRoot, gidToIdx) : null,
@@ -269,7 +275,10 @@ async function restoreSession(sess?: any) {
         if (sess.workspace && !deps.workspaceFolder && !workspaceHidden) {
             // 同一工作区禁止双开（v3 会话/监听/租约按单打开设计）：已被其他窗口
             // 打开的工作区不再恢复，等用户回到那个窗口（用户裁定）。
-            if (deps.backend && deps.backend.IsWorkspaceOpen) {
+            if(sess.maps){
+                if(await deps.backend?.IsWorkspaceOpen?.(sess.workspace))return false
+                await deps.openFolderWorkspace(sess.workspace)
+            }else if (deps.backend && deps.backend.IsWorkspaceOpen) {
                 Promise.resolve(deps.backend.IsWorkspaceOpen(sess.workspace)).then((open?: any) => {
                     if (open) {
                         if (typeof deps.flash === 'function') {
@@ -296,6 +305,7 @@ async function restoreSession(sess?: any) {
         // 落在隐藏目录、窗口又没绑定工作区时，当前根会从活动文件父目录回退到隐藏目录，
         // 树/Git/AI 又指向那个已关闭的工作区。
         const pathHidden = (p?: any) => !!(p && typeof deps.isWorkspaceHidden === 'function' && deps.isWorkspaceHidden(p));
+        if(sess.maps && !workspaceHidden) sess=await restoreDlmapPaths(sess,deps.backend);
         const idxToGid = new Map();
         const parked:any[]=[];
         const sides=await sideLayout.readySides(workspaceHidden ? {} : sess,parked);
@@ -308,6 +318,11 @@ async function restoreSession(sess?: any) {
             deps.setFocusedGroupId(g.id);
             idxToGid.set(index, g.id);
             if (paths.length) await deps.openPathsHere(paths);
+            for(const p of paths)if(sess.maps?.[p]?.view){
+                const d=deps.findDocByPath(p)
+                if(d?.mapRestore)d.mapRestore(sess.maps[p].view)
+                else if(d)d.mapPending=sess.maps[p].view
+            }
             const file=pathHidden(gspec.active) ? null : deps.findDocByPath(gspec.active);
             const activeDoc=await sideLayout.mount(rows,g,file);
             if (activeDoc?.sideChat) selected=activeDoc;

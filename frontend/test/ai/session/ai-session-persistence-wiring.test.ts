@@ -36,7 +36,7 @@ test('面板构造并持有唯一持久化控制器（策略不再散在宿主�
 
 test('五个持久化策略位不再由宿主自持', () => {
     for (const name of ['storageFallback', 'pendingPersist', 'lastDiskLoadAt', 'sessionStoreErrorAt', 'storageFailAt']) {
-        const decl = new RegExp('(?:^|\\n)\\s{4}(?:let|var)\\s+' + name + '\\b');
+        const decl = new RegExp('(?:^|\\n)\\s{4}(?:let|var|const)\\s+' + name + '\\b');
         assert.doesNotMatch(panel, decl, '宿主又自持了 ' + name + '（应归控制器）');
     }
 });
@@ -80,8 +80,10 @@ test('写入口只剩三个提升转发（按就绪写入 / 审批先失效 / �
     assert.match(useDisk, /persistence\.useDisk\(\)/);
 
     // 写盘失败提示同样只有一个出口（节流位在控制器）
-    const notify = sliceFunction(panel, 'function notifySessionStoreError(error) {');
-    assert.match(notify, /persistence\.notifyStoreError\(error\)/);
+    const notify = sliceFunction(panel, 'function notifySessionStoreError(');
+    assert.match(notify, /persistence\.notifyStoreError\(error,\s*id\)/, '写盘错误必须保留所属会话');
+    assert.match(panel, /note:\s*\(id,\s*text\)\s*=>\s*setSaveWarning\(id,\s*text\)/);
+    assert.match(panel, /clearNote:\s*id\s*=>\s*setSaveWarning\(id\)/);
 });
 
 test('重读结果的宿主收尾仍由 applyLoadedSessions 负责视图与未读', () => {
@@ -119,7 +121,8 @@ test('控制器自身仍保留三条启动分支与五个策略位（防止被�
     for (const branch of ["source: 'legacy'", "source: 'disk'", "source: 'fallback'"]) {
         assert.ok(persistenceSrc.includes(branch), '缺少启动分支：' + branch);
     }
-    for (const name of ['storageFallback', 'pendingPersist', 'lastDiskLoadAt', 'sessionStoreErrorAt', 'storageFailAt']) {
+    assert.match(persistenceSrc, /const sessionStoreErrorAt = new Map<string,\s*number>/, '会话写盘失败分别节流');
+    for (const name of ['storageFallback', 'pendingPersist', 'lastDiskLoadAt', 'storageFailAt']) {
         assert.match(persistenceSrc, new RegExp('let ' + name), '控制器应持有 ' + name);
     }
     // 迁移确认必须看 whenIdle 的结果，而不是 rewriteSession 的返回值

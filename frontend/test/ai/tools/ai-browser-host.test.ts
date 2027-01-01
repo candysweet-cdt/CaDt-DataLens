@@ -99,7 +99,7 @@ test('页面快照：完全空页面给「（页面为空）」，不是三行�
 
 test('页面快照：可交互元素与链接各限 30 条', () => {
     const {deps} = makeDeps();
-    const inputs = Array.from({length: 40}, (_, i) => ({tag: 'INPUT', id: 'i' + i}));
+    const inputs = Array.from({length: 40}, (_, i) => ({tag: 'INPUT', id: 'i' + i, value: 'private'}));
     const links = Array.from({length: 40}, (_, i) => ({text: 'L' + i, href: 'https://e.com/' + i}));
 
     const text = createBrowserHost(deps).browserSnapshotText({title: 'T', url: 'u', inputs, links});
@@ -107,6 +107,7 @@ test('页面快照：可交互元素与链接各限 30 条', () => {
     assert.equal((text.match(/^- - INPUT/gm) || []).length + (text.match(/^- INPUT/gm) || []).length, 30,
         '可交互元素截到 30 条');
     assert.equal((text.match(/^- L\d+ → /gm) || []).length, 30, '链接截到 30 条');
+    assert.doesNotMatch(text, /private/);
     assert.match(text, /链接（前 30 个）/, '标题里要说明只给了前 30 个');
 });
 

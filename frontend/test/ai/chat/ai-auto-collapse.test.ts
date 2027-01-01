@@ -122,7 +122,8 @@ test('接线：同一文档重新激活也要解开收起态（单例虚拟文�
 
 test('接线：AI 面板在流注册/注销处广播回合状态', () => {
     const code = stripTypes(read('src/ai/ai-panel.ts'));
-    assert.match(code, /const onTurnStateChange = typeof opts\.onTurnStateChange/, '未接宿主回调');
+    assert.match(code, /const onTurnStateChange = \(turnRunning: boolean, sid: string, isCurrent: boolean\) => \{/, '未接宿主回调');
+    assert.match(code, /opts\.onTurnStateChange\?\.\(turnRunning, sid, isCurrent\)/, '宿主回合状态回调未转发');
     const runtime = read('src/ai/turn/ai-turn-runtime.ts');
     assert.match(runtime, /onTurnState\(true, next\.sessionId/, 'attachStream 未广播回合开始');
     assert.match(runtime, /onTurnState\(false, next\.sessionId/, 'detachStream 未广播回合结束');

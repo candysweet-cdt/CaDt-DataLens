@@ -15,7 +15,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {createAIComposerDrafts} from '../../../src/ai/session/ai-composer-drafts.ts';
-import {wsDraftLSKey} from '../../../src/core/storage-keys.ts';
+import {draftLSKey,wsDraftLSKey} from '../../../src/core/storage-keys.ts';
 import {kvSetJson} from '../../../src/core/kv-store.ts';
 
 // ---- localStorage 桩（kv-store 走 window.localStorage）----
@@ -116,7 +116,7 @@ test('只留附件不留文本时不写 localStorage（省一次无意义写入�
     assert.equal(env.composer.attachments.length, 1, '但附件仍在内存里');
 }));
 
-test('内存丢了：从 localStorage 恢复文本（附件本就回不来）', withKv(async ({env, kv, sess}) => {
+test('内存丢了：恢复文本并用本地占位提醒用户重新附图', withKv(async ({env, kv, sess}) => {
     const mod = createAIComposerDrafts(env.deps);
     const a = sess('a');
     env.composer.text = '重启前写的';
@@ -132,7 +132,15 @@ test('内存丢了：从 localStorage 恢复文本（附件本就回不来）', 
     env.composer.attachments = [];
     mod.load(fresh.id, fresh);
     assert.equal(env.composer.text, '重启前写的');
-    assert.deepEqual(env.composer.attachments, [], '附件不落盘，回不来');
+    assert.equal(env.composer.attachments.length,1);
+    const missing=env.composer.attachments[0];
+    assert.ok(missing.id);
+    assert.deepEqual(missing,{id:missing.id,kind:'missing-media',label:'图片未恢复，请移除并重新附加'});
+    mod.save(fresh.id);
+    assert.equal(JSON.parse(kv.mem.get(key)).missingMedia,true,'再次保存仍保留缺图标识');
+    env.composer.attachments=[];
+    mod.save(fresh.id);
+    assert.deepEqual(JSON.parse(kv.mem.get(key)),{text:'重启前写的'},'主动删除占位后解除阻断');
 }));
 
 // ---------- ③ 清空即删 ----------
@@ -304,6 +312,21 @@ test('支线带回：追加正文保留可见的未保存文字与图片，不�
     assert.equal(env.composer.text, '主对话写到一半\n\n旁路结论');
 }));
 
+test('会话胶囊只持久化位置与 ID，跨会话和空会话工作区槽可恢复',withKv(async({env,kv,sess})=>{
+    const a=sess('source'),b=sess('target'),id='session-my9a8p2mohwje';
+    const text='看 '+id,links=[{start:2,id}];
+    const applied=[];
+    const mod=createAIComposerDrafts({...env.deps,readComposer:()=>({text,attachments:[],links:[{start:2,id,title:'不存标题'},{start:0,id}]}),
+        applyDraft:draft=>applied.push(draft)});
+    mod.save(a.id);
+    const [key,saved]=[...kv.mem][0];
+    assert.deepEqual(JSON.parse(saved),{text,links});
+    kv.mem.set(key.replace(encodeURIComponent(a.id),encodeURIComponent(b.id)),saved);
+    mod.load(b.id,b);assert.deepEqual(applied.at(-1),{text,attachments:[],links});
+    mod.stashWorkspace(a);assert.deepEqual(mod.takeWorkspace(a)?.links,links);
+    mod.setDraft(b.id,text,false,[],[]);assert.deepEqual(mod.readLinks(b.id),[]);
+}));
+
 test('无正文引用独立恢复，不把同一草稿的文件数据写入 KV',withKv(async({env,kv,sess})=>{
     const mod=createAIComposerDrafts(env.deps), a=sess('source'), b=sess('target');
     mod.setDraft(a.id,'',false,[{kind:'message_quote',label:'引用',content:'问这句',id:'q',data:'private'}, {kind:'image',data:'private'}]);
@@ -311,6 +334,79 @@ test('无正文引用独立恢复，不把同一草稿的文件数据写入 KV',
     assert.ok(!saved.includes('private'));
     kv.mem.set(key.replace(encodeURIComponent(a.id),encodeURIComponent(b.id)),saved);
     mod.load(b.id,b);
-    assert.equal(env.composer.attachments.length,1);
+    assert.equal(env.composer.attachments.length,2);
     assert.equal(env.composer.attachments[0].content,'问这句');
+    assert.equal(env.composer.attachments[1].kind,'missing-media');
 }));
+
+test('侧聊读回：重复图只提示一次，保留手写标记并平移后续引用与会话链接',withKv(async({env,kv,sess})=>{
+    const mod=createAIComposerDrafts(env.deps),a=sess('source'),b=sess('target');
+    const mark='[图片1]',prefix='手写'+mark,quote='[引用1：内容]',id='session-abc';
+    const text=prefix+mark+mark+quote+id;
+    const span=(start:number,mark:string)=>({v:1,start,end:start+mark.length,mark});
+    const images=[0,1].map(i=>({kind:'image',id:'img-'+i,resourceId:'asset',data:'secret',
+        composerSpan:span(prefix.length+i*mark.length,mark)}));
+    const items=[...images,{kind:'message_quote',id:'q',label:'内容',content:'原始引用',composerSpan:span(text.indexOf(quote),quote)}];
+    mod.setDraft(a.id,text,false,items,[{start:text.indexOf(id),id}]);
+    assert.equal(mod.readText(a.id),text);
+    assert.deepEqual(mod.readItems(a.id),items);
+    const [key,saved]=[...kv.mem][0];
+    assert.ok(!saved.includes('secret'));
+    kv.mem.set(key.replace(encodeURIComponent(a.id),encodeURIComponent(b.id)),saved);
+    assert.equal(mod.readText(b.id),prefix+quote+id);
+    assert.deepEqual(mod.readLinks(b.id),[{start:prefix.length+quote.length,id}]);
+    const restored=mod.readItems(b.id);
+    assert.deepEqual(restored.map(i=>i.kind),['message_quote','missing-media']);
+    assert.deepEqual(restored[0].composerSpan,span(prefix.length,quote));
+    assert.ok(restored[1].id);
+}));
+
+test('工作区快照：元素截图不写盘，错位图和手写文字不误删，空白纯图淘汰',withKv(async({env,kv,sess,ws})=>{
+    const mod=createAIComposerDrafts(env.deps),a=sess('source');
+    const text='[图片1]手写';
+    mod.setDraft(a.id,text,false,[{kind:'element',shot:{data:'secret'}}]);
+    mod.stashWorkspace(a);
+    const saved=kv.mem.get(wsDraftLSKey(ws.toLowerCase()));
+    assert.ok(!saved.includes('secret'));
+    const other=ws.toLowerCase()+'-restart';
+    kvSetJson(wsDraftLSKey(other),JSON.parse(saved));
+    const restored=mod.takeWorkspace({workspace:other});
+    assert.equal(restored.text,text);
+    assert.equal(restored.attachments[0].kind,'missing-media');
+    assert.equal(mod.takeWorkspace({workspace:other}),null);
+    const image={id:'img',kind:'image',data:'secret',composerSpan:{v:1,start:1,end:6,mark:'[图片1]'}};
+    mod.setDraft(a.id,text,false,[image]);
+    assert.equal(JSON.parse(kv.mem.get(draftLSKey(a.id))).text,text);
+    mod.setDraft(a.id,' [图片1]',false,[image]);
+    assert.equal(kv.mem.size,1,'只剩原工作区槽，无纯图空草稿');
+}));
+
+import {createDraftChannel} from '../../../src/ai/session/conversation-drafts.ts';
+
+test('共享草稿支持同会话多视图、输入法保护、独立退订和附件清空',()=>{
+    const drafts=createDraftChannel();
+    const attach=(id:string)=>{
+        const input=new EventTarget() as HTMLElement;
+        const life=new AbortController();
+        let entry={text:'',attachments:[] as object[]};
+        const publish=drafts.bind(id,input,()=>entry,next=>{entry=next;},life.signal);
+        return {input,life,get:()=>entry,set:(text:string)=>{entry={text,attachments:[]};publish();}};
+    };
+    const a=attach('a'),b=attach('a'),c=attach('a'),d=attach('b');
+    a.set('旧内容');
+    assert.equal(c.get().text,'旧内容');
+    assert.equal(d.get().text,'');
+    b.input.dispatchEvent(new Event('compositionstart'));
+    b.set('拼音');
+    c.life.abort();
+    a.set('新内容');
+    assert.equal(b.get().text,'拼音');
+    b.input.dispatchEvent(new Event('compositionend'));
+    assert.equal(a.get().text,'拼音');
+    assert.equal(c.get().text,'旧内容');
+    drafts.write('a',{text:'文件',attachments:[{kind:'file'}]});
+    assert.equal(b.get().attachments.length,1);
+    drafts.write('a',{text:'',attachments:[]});
+    assert.deepEqual(a.get().attachments,[]);
+    assert.equal(b.get().text,'');
+});

@@ -143,7 +143,7 @@ test('行内细节：箭头只在悬停时出现且跟在文字后，成功行�
         '状态字未固定在最右（非成功行的箭头会被挤到状态字之后）');
 });
 
-test('引用块：应用消息收入竖线当一步（一行合并、只留箭头、不显示来源提示）', () => {
+test('引用块：应用消息收入竖线当一步（保留来源、开关只留箭头、正文独占一行）', () => {
     const css = read('src/styles/ai.css');
     assert.match(css,
         /\.ai-tool-chain-quote \.ai-chain \.ai-msg\.user\.ai-app-msg \{[\s\S]{0,140}background: none;/,
@@ -155,18 +155,15 @@ test('引用块：应用消息收入竖线当一步（一行合并、只留箭�
         '应用消息时间仍钉最右');
     assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-toggle \{ margin-left: 0; \}/,
         '查看指令开关仍钉最右');
-    // 一行合并：卡片本身 flex 换行，头与脚 display:contents 拆平到同一行；正文整行挂在下一行
+    // 引用块中卡头拆平到同一行，正文整行挂在下一行
     assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-card \{[\s\S]{0,120}display: flex;[\s\S]{0,80}flex-wrap: wrap;/,
-        '应用消息行未压成单行（头 / 脚未合并）');
-    assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-head,\s*\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-foot \{ display: contents; \}/,
-        '头 / 脚未拆平进同一行');
+        '应用消息行未使用可换行布局');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-head \{ display: contents; \}/,
+        '卡头未拆平进同一行');
     assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-body \{[\s\S]{0,80}flex: 0 0 100%;[\s\S]{0,80}padding-left: 14px;/,
         '展开正文未整行缩进挂在行下');
-    // 来源提示不显示（只限 foot 内，图片 / 视频卡直接挂的 hint 保留）
-    assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-foot \.ai-app-msg-hint \{ display: none; \}/,
-        '引用块下仍显示「由应用自动注入…」来源提示');
-    assert.equal(/\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-hint\s*\{[^}]*display:\s*none/.test(css), false,
-        '不能整类隐藏 ai-app-msg-hint（会连图片 / 视频来源说明一起藏掉）');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-label \{[\s\S]{0,100}flex-direction: row;[\s\S]{0,80}flex-wrap: wrap;/,
+        '来源与标题应同行，窄栏允许换行');
     // 开关只留箭头：文字视觉隐藏但保留无障碍名称；默认隐藏，悬停整行 / 键盘聚焦 / 展开常显
     assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-toggle > span:not\(\.ai-app-msg-chev\) \{[\s\S]{0,180}clip-path: inset\(50%\);/,
         '开关文字未视觉隐藏（仍显示「查看指令」）');

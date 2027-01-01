@@ -9,6 +9,7 @@ func TestResourceChangedFilter(t *testing.T) {
 		overflow, want bool
 	}{
 		{"ai-session", nil, false, true},
+		{"ai-session-tab", []string{"session.v1.jsonl"}, false, true},
 		{"ai-session", []string{"other"}, true, true},
 		{"ai-session", []string{"other", "foo\\SESSION.V1.JSONL"}, false, true},
 		{"ai-session", []string{"a/Meta.json"}, false, true},

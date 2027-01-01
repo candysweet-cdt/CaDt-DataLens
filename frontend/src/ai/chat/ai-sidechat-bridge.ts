@@ -2,6 +2,9 @@
 // 标签页是「另一个视图」，但会话状态、流、审批登记表都在面板闭包里，这里只做薄转发、
 // 不复制任何状态：状态查询 / 发送 / 停止 / 胶囊 / 统计 / slash 子集 / 消息点击代理 /
 // 接管区渲染 / 失联横幅动作。失联态靠宿主的 sessionSwitchListeners 通知各标签页重新判定。
+import {canCreateSideChat,conversationKind,conversationCommandAllowed} from '../../core/conversation-policy.ts';
+import {conversationUsageStats} from '../usage/ai-usage-ui.ts';
+import {visualDisabled} from '../session/ai-session-visual-mode.ts';
 import {workSideAllowed} from '../session/side-work.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 
@@ -14,7 +17,7 @@ type SideChatSession = {
     images?: unknown;
     videos?: unknown;
 } & Record<string, unknown>;
-type SideChatResult = {ok: boolean; reason?: string; message?: string};
+type SideChatResult = {ok: boolean; reason?: string; message?: string; tokens?: number};
 type ChipsPopKind = 'agents' | 'terms' | 'timers' | 'schedules';
 type TimerModule = {snapshot: (ids: string[]) => unknown};
 type ChipsElements = {
@@ -31,8 +34,8 @@ type AISideChatBridgeDeps = {
     currentSession: () => SideChatSession | null;
     streamOf: (id: string) => unknown;
     compactOf: (id: string) => unknown;
-    submit: (session:SideChatSession,text:string,extra:{sessionHost:SideChatSession;attachments:any[];onHostResult:(r:SideChatResult)=>void})=>Promise<boolean>;
-    onOverBudget?:(session:SideChatSession)=>void;
+    submit: (session:SideChatSession,text:string,extra:{composerSubmit:true;sessionHost:SideChatSession;attachments:any[];onHostResult:(r:SideChatResult)=>void})=>Promise<boolean>;
+    onOverBudget?:(session:SideChatSession,tokens?:number)=>void;
     stopGeneration: (live: unknown) => void;
     /** 后台作业条目（查询方法；B25 起不再交出作业表 Map）。 */
     bgJobEntries: () => Array<{session: SideChatSession}>;
@@ -49,9 +52,6 @@ type AISideChatBridgeDeps = {
     sessionUsageTotals: (session: SideChatSession) => UsageTotals;
     estimateCurrentTokens: (session: SideChatSession) => TokenEstimate;
     startCompact: (options: {session: SideChatSession; flashNotify: boolean; instruction?: string}) => boolean;
-    clearCurrentSession: (session: SideChatSession) => void;
-    contextSummaryText: (session: SideChatSession) => Promise<string>;
-    flash: (message: string, isError?: boolean) => void;
 };
 
 /**
@@ -74,34 +74,38 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         return {
             ok: true,
             sessionId: session.id,
+            kind: conversationKind(session), visualOff:visualDisabled(session),
             title: session.title || '支线对话',
             ownerId,
             viewingId:viewing?.id || '',
             work: session.sideChatMode === 'work',
-            blocked: !workSideAllowed(session,deps.sessionById),
+            blocked: !!session.archivedAt || !!session._loadError || !workSideAllowed(session,deps.sessionById),
             plan: !!session.planMode, desktopActive:!!deps.desktopActive?.(session),desktopEnabled:!!session.desktopEnabled,
             sourceCount:source?.parts?.length || sourceCount, source,
             askOnly: !!ownerId && session.sideChatMode === 'ask',
+            canUpgrade: session.sideChatMode === 'ask' && !session.archivedAt && !session._loadError && canCreateSideChat(owner),
             ownerTitle: owner ? (owner.title || '主对话') : '',
             ownerGone: !!ownerId && !owner,
             // 无 sideOf（转正后的独立会话）不受「与母会话同场」约束，视为在位
             inPlace: ownerId ? (!!owner && !!viewing && viewing.id === owner.id) : true,
             streaming: !!deps.streamOf(session.id),
-            // 压缩也靠轮询推进（标签页轮询条件见 bridge-sidechat-view 的 refresh）
             compacting: !!deps.compactOf(session.id),
             scope: session.scope || 'read',
-            count: (session.messages || []).length,
+            hasHistory:!!(history.length || (Array.isArray(session.archived) && session.archived.length)),
+            count: history.length,
         };
     }
 
-    async function sendSideChatMessage(sessionId: string, text: string, options?: {items?:any[]}): Promise<SideChatResult> {
+    async function sendSideChatMessage(sessionId: string, text: string, options?: {items?:any[];composerLayout?:unknown}): Promise<SideChatResult> {
         const session = deps.sessionById(sessionId);
         if (!session) return {ok: false, reason: 'gone'};
-        if (!workSideAllowed(session, deps.sessionById) ||
+        if(!conversationCommandAllowed(conversationKind(session),text,session)) return {ok:false,reason:'command'};
+        if (session.archivedAt || session._stub || session._loadError || !workSideAllowed(session, deps.sessionById) ||
             (session.sideChatMode === 'work' && deps.currentSession()?.id !== session.sideOf)) return {ok:false,reason:'parent'};
         const result:{value?:SideChatResult}={};
-        const ok=await deps.submit(session,text,{sessionHost:session,attachments:options?.items || [],onHostResult:r=>{result.value=r;}});
-        if (result.value?.reason==='over_budget') deps.onOverBudget?.(session);
+        const ok=await deps.submit(session,text,{composerSubmit:true,sessionHost:session,attachments:options?.items || [],
+            ...(options?.composerLayout?{composerLayout:options.composerLayout}:{}),onHostResult:r=>{result.value=r;}});
+        if (result.value?.reason==='over_budget') deps.onOverBudget?.(session,result.value.tokens);
         return result.value || {ok};
     }
 
@@ -178,7 +182,16 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
      */
     function renderSideChatTakeover(root: HTMLElement | null, sessionId: string): boolean {
         const session = deps.sessionById(sessionId);
-        if (!root || !session || !workSideAllowed(session,deps.sessionById)) return false;
+        if (!root) return false;
+        if (!session || session.archivedAt || session._loadError || !workSideAllowed(session,deps.sessionById)) {
+            if (root.dataset?.takeoverKey) {
+                root.dataset.takeoverKey = '';
+                root.replaceChildren();
+                root.classList.add('hidden');
+                root.closest('.ai-composer')?.classList.remove('ai-takeover-active');
+            }
+            return false;
+        }
         deps.takeoverMod().updateComposerTakeover(false, session, root);
         return true;
     }
@@ -197,14 +210,11 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
             closest?: (sel: string) => {dataset: DOMStringMap} | null;
         } | null;
         if (!target || !target.closest) return {handled: false};
-        const actionBtn = target.closest('.ai-msg-action');
-        if (!workSideAllowed(session,deps.sessionById) && actionBtn?.dataset.aiAct !== 'copy') return {handled:true};
-        if (actionBtn) {
-            deps.handleMessageClick(e, session);
-            return {handled: true};
-        }
-        if (!target.closest('[data-ai-approve],[data-ai-env],[data-ai-act="usage"]')) return {handled: false};
-        deps.handleMessageClick(e, session);
+        const action = target.closest('.ai-msg-action');
+        const link = target.closest('.ai-md a[href]');
+        if (!link && !workSideAllowed(session,deps.sessionById) && action?.dataset.aiAct !== 'copy') return {handled:true};
+        deps.handleMessageClick(e,session);
+        if(!link && !action && !target.closest('[data-ai-approve],[data-ai-env],[data-ai-act="usage"]')) return {handled:e.defaultPrevented || false};
         return {handled: true};
     }
 
@@ -213,24 +223,13 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
     /**
      * 支线会话 id
      */
-    function sideChatStatsOf(sessionId: string): Record<string, number> | null {
+    function sideChatStatsOf(sessionId: string,estimate?:TokenEstimate): Record<string, number> | null {
         const session = deps.sessionById(sessionId);
         if (!session) return null;
-        const totals = deps.sessionUsageTotals(session);
-        const est = deps.estimateCurrentTokens(session);
-        return {
-            rounds: totals.rounds,
-            steps: totals.steps,
-            speed: totals.speed,
-            total: totals.total,
-            cacheRate: totals.prompt > 0 && totals.cached > 0 ? Math.round(totals.cached / totals.prompt * 100) : 0,
-            ctxTokens: est.tokens,
-            windowSize: est.windowSize,
-            ctxPct: est.windowSize > 0 ? Math.max(0, Math.round(est.percent * 100)) : 0,
-        };
+        return conversationUsageStats(deps.sessionUsageTotals(session),estimate || deps.estimateCurrentTokens(session));
     }
 
-    // 共享命令控制器的压缩、清空、统计出口，以及旧问答页的只读命令。
+    // 共享命令控制器按支线会话发起压缩。
     /**
      * 支线会话 id
      * 命令名（含前导斜杠）
@@ -240,30 +239,13 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         if (!session) return {ok: false, message: '会话不存在'};
         const raw = String(name || '').trim();
         const focus = /^\/compact(?:\s+([\s\S]*))?$/i.exec(raw);
-        const cmd = focus ? '/compact' : raw.toLowerCase();
         if (!workSideAllowed(session,deps.sessionById)) return {ok:false,message:'当前侧聊只读'};
-        if (session.sideOf && session.sideChatMode === 'ask') {
-            if (cmd === '/help') return {ok:true, message:'追问支持 /context、/help。需要执行任务时，选择「转为独立会话」。'};
-            if (cmd !== '/context') return {ok:false, message:'此追问不执行这条命令，原记录未改动。'};
-        }
-        if (cmd === '/help') {
-            return {ok: true, message: '支线可用命令：/compact 压缩上下文 · /clear 清空会话 · /context 查看占用 · /help'};
-        }
-        if (cmd === '/compact') {
+        if (session.sideOf && session.sideChatMode === 'ask') return {ok:false, message:'此追问不执行命令，原记录未改动。'};
+        if (focus) {
             const ok = deps.startCompact({session, flashNotify: true, instruction: (focus?.[1] || '').slice(0,500)});
             return {ok, message: ok ? '已受理当前支线的压缩请求' : '当前支线压缩未受理'};
         }
-        if (cmd === '/clear') {
-            deps.clearCurrentSession(session);
-            return {ok: true, message: ''};
-        }
-        if (cmd === '/context') {
-            deps.contextSummaryText(session).then((text) => {
-                if (text) deps.flash(text);
-            }).catch(() => {}); // 统计文本失败属尽力而为路径
-            return {ok: true, message: ''};
-        }
-        return {ok: false, message: '支线标签页只支持 /compact /clear /context /help，其余命令请回主对话面板使用'};
+        return {ok: false, message: '此入口只支持 /compact'};
     }
 
     return {

@@ -77,7 +77,7 @@ var goEnginePackages = map[string]bool{
 	"imageinfo":    true,
 	"installercli": true, "integration": true, "isolation": true, "launchargs": true, "lightedit": true, "mavenproject": true,
 	"mcp": true, "mcpbridge": true, "mcpauth": true, "mcpregistry": true, "mcpsamples": true, "mcpserver": true, "memo": true, "netguard": true,
-	"notify": true, "oauthquota": true, "orchestration": true, "patch": true, "peerchat": true,
+	"notify": true, "oauthquota": true, "patch": true, "peerchat": true,
 	"patchcli": true, "plugins": true, "previewassets": true, "reading": true,
 	"resourcelease": true, "run": true, "runproject": true, "sandbox": true,
 	"screencap":  true, // 屏幕截图引擎：显示器枚举 / 抓帧 / 帧路由 / 遮罩握手，持会话与缓冲池，有状态故不是叶子

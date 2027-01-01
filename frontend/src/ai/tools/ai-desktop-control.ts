@@ -4,8 +4,8 @@
 //   ① 启用（应用级）：外部工具页一个「启用桌面控制」开关。执行器内置于应用（同一个 exe 起的
 //      子进程），不需要安装；开关下方逐项勾选白名单工具；
 //   ② 会话启用（session.desktopEnabled，与 planMode / worktree 同族的会话字段）：用户点
-//      权限面板开关（二次确认）或 AI 经 app_control 的 request_desktop_control 申请
-//      （危险审批卡，全档必弹）后置真；关闭不弹；
+//      权限面板开关或 AI 经 app_control 的 request_desktop_control 申请
+//      （完全权限直接授权，其他档需确认）后置真；关闭不弹；
 //   ③ 控制模式（windows_control_mode 工具，进出都不审批）：模型声明进入后，白名单桌面
 //      工具才全量注入工具表，面板顶部挂「AI 正在控制你的电脑」跑马灯；退出即移除。
 //

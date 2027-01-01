@@ -9,20 +9,29 @@ import {
 } from './ai-privacy-queue.ts';
 import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {AI_MSG_QUEUE_KEY} from '../../core/storage-keys.ts';
+import {conversationCommandAllowed,conversationKind} from '../../core/conversation-policy.ts';
 import {workSideAllowed} from '../session/side-work.ts';
-import {createSessionBusyProbe, canStartTurn, isChatSession} from '../session/ai-session-scope.ts';
+import {losesComposerImage, missingMediaAttachment, omitImageSpans, trustedImageSpans} from '../session/ai-composer-drafts.ts';
+import {createSessionBusyProbe, canStartTurn} from '../session/ai-session-scope.ts';
+import {composerCommandOf} from '../core/ai-constants.ts';
+import {composerControl} from '../../core/text/composer-editor.ts';
 import {AI_QUOTE_KIND, quoteMarkupFromAttachments, groupAttachmentsForTurn} from './ai-quote.ts';
 import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from './ai-layout-motion.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {planApprovalKey} from './ai-plan-approval.ts';
 import {planAwaitingUserReply} from '../core/ai-plan-file.ts';
+import {normalizeComposerLayout,type ComposerMessageLayout} from './composer-message.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
-// 流状态切换和队列清空都会重写提示。聊天已有停止按钮，留空让输入框不额外增高。
-export function composerGenerationHint(session: unknown, model = '') {
-    return isChatSession(session) ? '' : '生成中' + (model ? ' · ' + model : '');
+// 普通生成由停止按钮表示。提示区只显示压缩及实际排队状态。
+export function composerActivityHint(compacting:boolean,items:ReadonlyArray<{delivery?:string}>=[]) {
+    if(compacting) return '正在压缩上下文…'+(items.length?' · 已排队 '+items.length+' 条':'');
+    if(!items.length) return '';
+    const steer=items.filter(item=>item.delivery==='steer').length;
+    const count=items.length-steer;
+    return '已'+[count && '排队 '+count+' 条',steer && '插话 '+steer+' 条'].filter(Boolean).join(' · ');
 }
 
 // 队列条目 → startSessionTurn 的附件载荷：分组本体在 ai-quote.js 的 groupAttachmentsForTurn
@@ -72,18 +81,27 @@ const QUEUE_STORAGE_KEY = AI_MSG_QUEUE_KEY;
 // 是尽力而为的兜底，不能反过来把存储撑爆。
 const QUEUE_STORAGE_BUDGET = 800 * 1024;
 
-// 图片 / 视频附件的 base64 data 动辄数百 KB~数 MB，不进 localStorage——快照只保留
-// 文本类附件；媒体在恢复后会随条目消失，用户重贴即可（消息文本才是条目主体）。
-// 元素截图并入元素卡后藏在 item.shot 里（kind=element 不在上面两个过滤名下）——
-// 快照时必须剥掉 shot 本体，只留认领名 shotName，否则一张截图就能把整个队列快照
-// 撑超 QUEUE_STORAGE_BUDGET 而整表放弃（恢复时元素卡降级为纯文本元素）。
+// 快照保留原正文与布局，仅额外记录已核对的图片位置，不存图片、视频或元素截图本体。
+// 缺图占位只在恢复后加入，不能让空白正文 + 纯媒体的条目通过淘汰检查。
+function blockedByMissingMedia(item:any) {
+    return item?.missingMedia===true || (Array.isArray(item?.attachments) &&
+        item.attachments.some((att:any)=>att?.kind==='missing-media'));
+}
+
 export function persistSafeItem(item: any) {
+    const text=item.text==null?'':String(item.text);
+    const attachments:any[]=Array.isArray(item.attachments)?item.attachments:[];
+    const missingMedia=item.missingMedia===true || losesComposerImage(attachments);
+    const imageSpans=trustedImageSpans(text,attachments);
     return {
         id: item.id,
         sessionId: item.sessionId,
-        text: item.text == null ? '' : String(item.text),
-        attachments: (item.attachments || [])
-            .filter((att: any) => att && att.kind !== 'image' && att.kind !== 'video')
+        text,
+        ...(missingMedia?{missingMedia:true}:{}),
+        ...(imageSpans.length?{imageSpans}:{}),
+        ...(item.composerLayout?{composerLayout:normalizeComposerLayout(item.composerLayout)}:{}),
+        attachments: attachments
+            .filter((att: any) => att && att.kind !== 'image' && att.kind !== 'video' && att.kind !== 'missing-media')
             .map((att: any) => {
                 if (!att || att.kind !== 'element' || !att.shot) return att;
                 const {shot, ...rest} = att;
@@ -99,6 +117,30 @@ export function persistSafeItem(item: any) {
     };
 }
 
+// 旧版只有布局或截图认领名时可以判定缺图，但不能凭它们删除任何正文。
+// 编辑取回只会读取剩余附件与会话槽；同步平移，避免第二次重启又删到同名手写标记。
+function restoreQueueSnapshot(item:any) {
+    const attachments:any[]=Array.isArray(item.attachments)?item.attachments:[];
+    const layout=normalizeComposerLayout(item.composerLayout);
+    const missing=blockedByMissingMedia(item) || losesComposerImage(attachments) ||
+        attachments.some(a=>a?.kind==='element' && a.shotName) || layout?.slots.some(s=>s.kind==='image') ||
+        layout?.resources?.some(r=>r.kind==='image');
+    if (!missing) return item;
+    const raw=typeof item.text==='string'?item.text:'';
+    const {text,shift,shiftItem}=omitImageSpans(raw,Array.isArray(item.imageSpans)?item.imageSpans:[]);
+    const remaining=attachments.filter(a=>a && !['image','video','missing-media'].includes(a.kind)).map(a=>{
+        if (a.kind!=='element') return shiftItem(a);
+        const {shot,shotName,...rest}=a;
+        return shiftItem(rest);
+    });
+    if (!text.trim() && !remaining.length) return null;
+    const slots=layout?.slots.filter(s=>s.kind!=='image' && s.kind!=='video').map(s=>({...s,start:shift(s.start)}));
+    const entities=layout?.entities?.map(p=>({...p,start:shift(p.start)}));
+    const {imageSpans,...rest}=item;
+    return {...rest,text,delivery:'queue',missingMedia:true,attachments:[...remaining,missingMediaAttachment()],
+        composerLayout:layout?{...layout,slots,...(entities?{entities}:{})}:undefined};
+}
+
 // 从快照列表挑出可恢复的条目：剔除失效（无 id / 无会话 / 无正文且无可恢复附件、会话已删除或归档）
 // 与内存里已有的（双窗口先后恢复同一批时按 id 去重）。纯函数，便于单测。
 export function restorableQueueItems(list: any, existingIds: any, sessionLookup: any) {
@@ -112,8 +154,10 @@ export function restorableQueueItems(list: any, existingIds: any, sessionLookup:
             (att: any) => att && att.kind !== 'image' && att.kind !== 'video');
         if (!hasText && !hasRestorableAttachment) continue;
         if (typeof sessionLookup === 'function' && !sessionLookup(item.sessionId)) continue;
+        const restored=restoreQueueSnapshot(item);
+        if (!restored) continue;
         seen.add(item.id);
-        out.push(item);
+        out.push(restored);
     }
     return out;
 }
@@ -146,6 +190,7 @@ export type ComposerMessagePayload = {
     sessionId: string;
     text: string;
     attachments: unknown[];
+    composerLayout?:ComposerMessageLayout;
     /** 车道：`'steer'` = 插话（下一个工具边界注入），缺省按排队。 */
     delivery?: 'queue' | 'steer';
     roundId?: string;
@@ -174,7 +219,9 @@ export function createQueueModel(options: QueueModelDeps) {
             sessionId: payload.sessionId,
             text: payload.text == null ? '' : String(payload.text),
             attachments: (payload.attachments || []).slice(),
-            delivery: payload.delivery === 'steer' ? 'steer' : 'queue',
+            ...(payload.composerLayout?{composerLayout:payload.composerLayout}:{}),
+            delivery: payload.delivery === 'steer' && !blockedByMissingMedia(payload) ? 'steer' : 'queue',
+            ...(payload.missingMedia===true?{missingMedia:true}:{}),
             ts: Date.now(),
             seq: nextQueueItemOrder(),
             roundId: payload.roundId || '',
@@ -218,14 +265,14 @@ export function createQueueModel(options: QueueModelDeps) {
         insert(index: any, item: any) {
             items.splice(Math.max(0, Math.min(index, items.length)), 0, item);
         },
-        hasSteer: (sessionId: any) => items.some((item: any) => item.sessionId === sessionId && item.delivery === 'steer'),
+        hasSteer: (sessionId: any) => items.some((item: any) => item.sessionId === sessionId && item.delivery === 'steer' && !blockedByMissingMedia(item)),
         // 改投车道：队列行「插话 / 排队」按钮与窗口关闭时的静默降级都走这里（一次同步操作内完成）。
         setDelivery(itemOrId: any, delivery: any) {
             const index = findIndex(itemOrId);
             if (index < 0) return false;
             const target = items[index];
             const next = delivery === 'steer' ? 'steer' : 'queue';
-            if (target.delivery === next) return false;
+            if (target.delivery === next || (next==='steer' && blockedByMissingMedia(target))) return false;
             target.delivery = next;
             return true;
         },
@@ -255,7 +302,7 @@ export function createQueueModel(options: QueueModelDeps) {
         },
         // FIFO 取出该会话全部 steer（roundId 只用于诊断，不参与过滤）；取后从队列移除。
         drainSteer(sessionId: any) {
-            const taken = items.filter((item: any) => item.sessionId === sessionId && item.delivery === 'steer');
+            const taken = items.filter((item: any) => item.sessionId === sessionId && item.delivery === 'steer' && !blockedByMissingMedia(item));
             if (!taken.length) return [];
             items = items.filter((item: any) => !taken.includes(item));
             return taken;
@@ -265,7 +312,7 @@ export function createQueueModel(options: QueueModelDeps) {
             const next = delivery === 'steer' ? 'steer' : 'queue';
             const restored = (list || []).slice();
             if (!restored.length) return;
-            for (const item of restored) item.delivery = next;
+            for (const item of restored) item.delivery = blockedByMissingMedia(item)?'queue':next;
             const sessionId = restored[0].sessionId;
             // 新条目按 seq 定序，避免同毫秒 ts 相同时误插；旧快照没有 seq 时保持原回落逻辑。
             const useSeq = restored.every((item: any) => queueItemOrder(item) > 0);
@@ -320,7 +367,7 @@ export function createQueueModel(options: QueueModelDeps) {
                 ? list.slice().sort(compareQueueItemOrder)
                 : list;
             for (const item of ordered) {
-                items.push(item);
+                items.push(blockedByMissingMedia(item) && item.delivery==='steer'?{...item,delivery:'queue'}:item);
                 queueItemOrderSeq = Math.max(queueItemOrderSeq, queueItemOrder(item));
             }
             return true;
@@ -348,14 +395,13 @@ export function createQueueModel(options: QueueModelDeps) {
 export type AIMessageQueueDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
+    refreshActivity?:()=>void;
     /** 输入区捕获；null = 输入区没内容（只带附件不算，由 composer 判定）。 */
     captureComposerMessage: () => ComposerMessagePayload | null;
     /** 会话 id → 压缩中的 oneShot（null = 没在压缩）；只喂忙探针。 */
     compactOf: (sessionId: unknown) => unknown;
     /** 该会话是否有未结算的提问（存在性判断：队列只需要知道输入区是否被接管）。 */
     hasPendingAsk: (sessionId: string) => boolean;
-    /** 该会话的排队项（队列顺序）。 */
-    currentQueueItems: () => QueueItem[];
     /** 面板当前会话；无当前会话时为 null。 */
     currentSession: () => SessionLike | null;
     /** 起轮失败的文案（与手动发送同一张表，queued 语境的措辞由宿主负责）。 */
@@ -367,7 +413,7 @@ export type AIMessageQueueDeps = {
     /** 输入区已附加的附件（判「有内容可排」：文字或附件任一）。 */
     getAttachments: () => unknown[];
     /** 被「继续规划」忽略掉的计划 key。 */
-    getDismissedPlanApproval: () => string;
+    getDismissedPlanApproval: (key:string) => string;
     /** 当前查看会话的流（本模块只读 sessionId / roundId / stopped / finished 四个标记）。 */
     getStream: () => {sessionId?: string; roundId?: string; stopped?: boolean; finished?: boolean} | null;
     /** 输入框内容交给斜杠命令域处理；返回是否被当成命令吃掉。 */
@@ -377,14 +423,14 @@ export type AIMessageQueueDeps = {
     /** 失败提醒（状态栏 + 系统通知）：排队消息没发出去时用户必须看得见。 */
     notifyFailure: (title: string, body: string, opts: {key: string; kind: string; sessionId: string}) => void;
     /** 内核预检拦下（over_budget）时的兜底钩子（宿主触发一次自动压缩）。 */
-    onQueueOverBudget: ((session: SessionLike) => void) | null;
+    onQueueOverBudget: ((session: SessionLike, tokens?: number) => void) | null;
     /** 该会话待批准的计划（没有则 null；判定本体在 chat/ai-plan-approval）。 */
     planApprovalMessage: (session: SessionLike) => unknown;
     /** 浮层重定位（队列高度变化后要重算锚点）。 */
     positionOverlays: () => void;
     /** 按 id 查会话（后台会话冲刷用）；未注入时退回 currentSession。 */
     sessionById: ((sessionId: string) => SessionLike | null) | null;
-    setDismissedPlanApproval: (key: string) => void;
+    setDismissedPlanApproval: (key:string,id?:string) => void;
     /** 会话未读标记（内容仍留在队列，不能让用户漏掉）。 */
     setSessionUnread: ((session: SessionLike, kind: 'done' | 'error') => void) | null;
     /** 会话级起轮内核（所有会话同一条路径）；未注入时「不发送、留队」。 */
@@ -454,9 +500,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     const flushingSessions = new Map<string, {cleared: boolean}>();
     const flushRetries = new Map<string, ReturnType<typeof setTimeout>>();
     // 拖动排序：内核在起拖时快照行几何，拖动中不重绘队列（重绘会换掉行 DOM、打断拖拽）。
-    let queueReorder: ReturnType<typeof createDragReorder> | null = null;
-    let queueRenderPending = false;
-    let queueHeightAnim: any = null;          // 当前队列高度补间动画：新渲染先 cancel 旧的，避免状态竞态
+    let panelQueue: ReturnType<typeof mountSessionQueue> | undefined;
     const streams = ctx.streams;
     const flash = ctx.flash;
     const notifyFailure = typeof ctx.notifyFailure === 'function' ? ctx.notifyFailure : () => {};
@@ -464,7 +508,6 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     const compactOf = ctx.compactOf;
     const currentSession = ctx.currentSession;
     const syncStreamView = ctx.syncStreamView;
-    const currentQueueItems = ctx.currentQueueItems;
     const planApprovalMessage = ctx.planApprovalMessage;
     const editQueuedMessage = ctx.editQueuedMessage;
     const captureComposerMessage = ctx.captureComposerMessage;
@@ -600,112 +643,23 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         return restored.length;
     }
 
+    function paintQueue(queue:HTMLElement,session:any,items:QueueItem[],actions:{
+        edit:(item:QueueItem)=>void;active:()=>boolean;reopen?:()=>void;
+    }){
+        const reminder=reminderFor(session);
+        queue.innerHTML='';
+        queue.classList.toggle('hidden',!items.length && !reminder);
+        if(session && reminder) appendPlanReminder(queue,session.id,actions.reopen);
+        if(session) renderQueueRows({queue},session,items,actions.edit,actions.active);
+    }
     function renderMessageQueue() {
-        for (const refresh of queueViews) refresh();
-        if (!el.queue) return;
-        queueReorder ??= queueSorter({queue:el.queue},currentSession,currentQueueItems,renderMessageQueue,()=>{
-            if (!queueRenderPending) return;
-            queueRenderPending=false;
-            renderMessageQueue();
-        });
-        // 重绘会换掉行 DOM：拖动中把渲染推迟到 dragend，否则拖到一半行节点被销毁、排序作废。
-        if (queueReorder && queueReorder.isDragging()) {
-            queueRenderPending = true;
-            return;
+        if (el.queue && !panelQueue) {
+            panelQueue=mountSessionQueue(el.queue,currentSession,editQueuedMessage,{position:positionOverlays});
         }
-        syncStreamView();
-        const items = currentQueueItems();
-        const session = currentSession();
-        const plan = session ? planApprovalMessage(session) : null;
-        const planKey = plan ? planApprovalKey(session, plan) : '';
-        // 横条只在「用户点了继续规划、但还没发出修订消息」时作为回到审批卡的入口出现。
-        // 用户一旦发言（ts 晚于计划提交），说明已在继续规划，横条收起，不再反复提示批准。
-        const showPlanReminder = !!(plan && getDismissedPlanApproval() === planKey &&
-            planAwaitingUserReply(session));
-        // 队列高度补间：记录旧高度，重建后对比——增减/清空时给容器补一段收缩/展开，
-        // 动画期间逐帧 positionOverlays() 让消息区 padding 跟着平滑变化（面板不再瞬间缩一截）。
-        const wasHidden = el.queue.classList.contains('hidden');
-        const oldHeight = wasHidden ? 0 : el.queue.getBoundingClientRect().height;
-        el.queue.innerHTML = '';
-        el.queue.classList.toggle('hidden', !items.length && !showPlanReminder);
-        if (showPlanReminder) {
-            const row = document.createElement('div');
-            row.className = 'ai-queue-row ai-plan-reminder';
-            const badge = document.createElement('span');
-            badge.className = 'ai-queue-badge';
-            badge.textContent = '计划';
-            const text = document.createElement('span');
-            text.className = 'ai-queue-text';
-            text.textContent = '计划等待批准';
-            const view = document.createElement('button');
-            view.type = 'button';
-            view.className = 'ai-queue-action';
-            view.textContent = '查看';
-            view.addEventListener('click', () => {
-                setDismissedPlanApproval('');
-                ctx.ui.updateComposerTakeover(true);
-                renderMessageQueue();
-            });
-            row.append(badge, text, view);
-            el.queue.appendChild(row);
-        }
-        // 停止后暂停横幅：队列里有排队项且该会话处于「停止后暂停」态时，在队列顶部
-        // 出现【继续】按钮——不点它队列就停着不发（用户对停止后「排队消息秒发」的
-        // 预期错位修正）。点击 = 解除暂停并立即冲刷队首。
-        renderQueueRows({queue:el.queue},session,items,editQueuedMessage,()=>session?.id===currentSession()?.id);
-        if (el.hint) {
-            if (getStream()) {
-                const steerCount = items.filter((item: any) => item.delivery === 'steer').length;
-                const queueCount = items.length - steerCount;
-                if (!items.length) {
-                    el.hint.textContent = composerGenerationHint(session);
-                } else {
-                    const parts: any[] = [];
-                    if (queueCount) parts.push('排队 ' + queueCount + ' 条');
-                    if (steerCount) parts.push('插话 ' + steerCount + ' 条');
-                    el.hint.textContent = '已' + parts.join(' · ');
-                }
-            } else if (items.length && compactOf((currentSession() || {}).id)) {
-                // 压缩中不覆盖「正在压缩上下文…」，只补排队条数
-                el.hint.textContent = '正在压缩上下文 · 已排队 ' + items.length + ' 条';
-            }
-        }
-        positionOverlays();
-        // 队列增减/清空的收缩/展开动画。display:none 无法做高度动画，所以清空（新态 hidden）
-        // 时先临时撤掉 hidden、从旧高度收到 0，结束后再补回；出现（旧态 hidden）时从 0 展开到新高度。
-        const nowHidden = el.queue.classList.contains('hidden');
-        const newHeight = nowHidden ? 0 : el.queue.getBoundingClientRect().height;
-        const reduce = !!(typeof window !== 'undefined' && window.matchMedia &&
-            window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-        const canAnimate = typeof el.queue.animate === 'function';
-        if (shouldAnimateLayout(oldHeight, newHeight, reduce, canAnimate)) {
-            if (nowHidden) el.queue.classList.remove('hidden');
-            // 新动画来了先取消旧的：cancel 会触发旧 finish，把 hidden 状态按旧目标收口——
-            // 随后新动画按新目标重建，最终状态以最后一次渲染为准。
-            if (queueHeightAnim) queueHeightAnim.cancel();
-            const anim = el.queue.animate(heightKeyframes(oldHeight, newHeight), LAYOUT_MOTION_OPTIONS);
-            queueHeightAnim = anim;
-            const finish = () => {
-                const stale = queueHeightAnim !== anim;
-                if (!stale) queueHeightAnim = null;
-                // cancel 事件是异步排队的：闭包里的 nowHidden 可能已经过期
-                //（期间删空又快速入队）。只有「仍是当前动画」且「此刻队列真的为空」
-                // 才补 hidden，否则会把有消息的队列一起藏掉。
-                if (nowHidden && !stale && !el.queue.querySelector('[data-queue-id]')) {
-                    el.queue.classList.add('hidden');
-                }
-                positionOverlays();
-            };
-            anim.addEventListener('finish', finish, {once: true});
-            anim.addEventListener('cancel', finish, {once: true});
-            // height 参与布局、逐帧改变堆叠区高度：贴底态逐帧补底，padding 平滑跟随。
-            const follow = () => {
-                if (anim.playState === 'finished' || anim.playState === 'idle') return;
-                positionOverlays();
-                requestAnimationFrame(follow);
-            };
-            requestAnimationFrame(follow);
-        }
+        if(el.queue) syncStreamView();
+        ctx.refreshActivity?.();
+        for(const refresh of queueViews) refresh();
+        if(!el.queue) return;
         persistQueueSnapshot();
     }
 
@@ -752,11 +706,12 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
             badge.className = 'ai-queue-badge';
             // 两条车道用不同颜色：排队=蓝（accent），插话=琥珀（warn）
             badge.classList.toggle('is-steer', steering);
-            badge.textContent = steering ? '插话' : '排队';
+            const missing=blockedByMissingMedia(item);
+            badge.textContent = missing ? '缺图' : steering ? '插话' : '排队';
             const text = document.createElement('span');
             text.className = 'ai-queue-text';
             const imageCount = (item.attachments || []).filter((att: any) => att.kind === 'image').length;
-            const attachCount = (item.attachments || []).filter((att: any) => att.kind !== 'image').length;
+            const attachCount = (item.attachments || []).filter((att: any) => att.kind !== 'image' && att.kind !== 'missing-media').length;
             const meta: any[] = [];
             if (imageCount) meta.push(imageCount + ' 张图片');
             if (attachCount) meta.push(attachCount + ' 个附件');
@@ -765,7 +720,9 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
             edit.type = 'button';
             edit.className = 'ai-queue-action ai-queue-icon';
             edit.innerHTML = iconSvg('rename', 12);
-            edit.dataset.tip = '编辑：取回输入区重新编辑，附件一并带回';
+            const warning='图片未恢复，请取回编辑并重新附加，或移除这条消息';
+            if (missing) text.textContent=warning+' · '+text.textContent;
+            edit.dataset.tip = missing ? warning : '编辑：取回输入区重新编辑，附件一并带回';
             edit.setAttribute('aria-label', '编辑排队消息');
             edit.addEventListener('click', () => { if (allowed()) editQueuedMessage(item); });
             const interject = createButton({label:'插话',appearance:'plain'});
@@ -824,7 +781,8 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
                 model.remove(item);
                 renderMessageQueue();
             });
-            row.append(handle, badge, text, edit, interject, preempt, remove);
+            if (missing) row.append(handle, badge, text, edit, remove);
+            else row.append(handle, badge, text, edit, interject, preempt, remove);
             if (sharedRawPassTable.has(item.id)) {
                 const rawTag = document.createElement('span');
                 rawTag.className = 'ai-queue-raw-badge';
@@ -838,35 +796,106 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
 
     const queueViews = new Set<()=>void>();
     const draftChecks = new Set<(id:string)=>boolean>();
-    function mountSessionQueue(queue:HTMLElement,sessionOf:()=>any,edit:(item:QueueItem)=>void,hasDraft?:()=>boolean) {
+    function reminderFor(session:any) {
+        const plan = session && planApprovalMessage ? planApprovalMessage(session) : null;
+        const planKey = plan ? planApprovalKey(session, plan) : '';
+        // 横条只在「用户点了继续规划、但还没发出修订消息」时作为回到审批卡的入口出现。
+        // 用户一旦发言（ts 晚于计划提交），说明已在继续规划，横条收起，不再反复提示批准。
+        return !!(plan && getDismissedPlanApproval(planKey) === planKey &&
+            planAwaitingUserReply(session));
+    }
+    function appendPlanReminder(queue:HTMLElement,id:string,reopen?:()=>void) {
+        const row = document.createElement('div');
+        row.className = 'ai-queue-row ai-plan-reminder';
+        const badge = document.createElement('span');
+        badge.className = 'ai-queue-badge';
+        badge.textContent = '计划';
+        const text = document.createElement('span');
+        text.className = 'ai-queue-text';
+        text.textContent = '计划等待批准';
+        const view = createButton({label: '查看', appearance: 'plain', className: 'ai-queue-action'});
+        view.addEventListener('click', () => {
+            setDismissedPlanApproval('',id);
+            ctx.ui.updateComposerTakeover(true);
+            reopen?.();
+            renderMessageQueue();
+        });
+        row.append(badge, text, view);
+        queue.appendChild(row);
+    }
+
+    function mountSessionQueue(queue:HTMLElement,sessionOf:()=>any,edit:(item:QueueItem)=>void,
+            {hasDraft,reopen,position=()=>{}}:{hasDraft?:()=>boolean;reopen?:()=>void;position?:()=>void}) {
+        let queueHeightAnim:Animation|null=null;
+        function animateQueue(oldHeight:number,wasHidden:boolean){
+            // 队列增减/清空的收缩/展开动画。display:none 无法做高度动画，所以清空（新态 hidden）
+            // 时先临时撤掉 hidden、从旧高度收到 0，结束后再补回；出现（旧态 hidden）时从 0 展开到新高度。
+            const nowHidden = queue.classList.contains('hidden');
+            const newHeight = nowHidden ? 0 : queue.getBoundingClientRect().height;
+            const reduce = !!(typeof window !== 'undefined' && window.matchMedia &&
+                window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+            const canAnimate = typeof queue.animate === 'function';
+            if (shouldAnimateLayout(oldHeight, newHeight, reduce, canAnimate)) {
+                if (nowHidden) queue.classList.remove('hidden');
+                // 新动画来了先取消旧的：cancel 会触发旧 finish，把 hidden 状态按旧目标收口——
+                // 随后新动画按新目标重建，最终状态以最后一次渲染为准。
+                if (queueHeightAnim) queueHeightAnim.cancel();
+                const anim = queue.animate(heightKeyframes(oldHeight, newHeight), LAYOUT_MOTION_OPTIONS);
+                queueHeightAnim = anim;
+                const finish = () => {
+                    const stale = queueHeightAnim !== anim;
+                    if (!stale) queueHeightAnim = null;
+                    // cancel 事件是异步排队的：闭包里的 nowHidden 可能已经过期
+                    //（期间删空又快速入队）。只有「仍是当前动画」且「此刻队列真的为空」
+                    // 才补 hidden，否则会把有消息的队列一起藏掉。
+                    if (nowHidden && !stale && !queue.querySelector('[data-queue-id]')) {
+                        queue.classList.add('hidden');
+                    }
+                    position();
+                };
+                anim.addEventListener('finish', finish, {once: true});
+                anim.addEventListener('cancel', finish, {once: true});
+                // height 参与布局、逐帧改变堆叠区高度：贴底态逐帧补底，padding 平滑跟随。
+                const follow = () => {
+                    if (!mounted || anim.playState === 'finished' || anim.playState === 'idle') return;
+                    position();
+                    requestAnimationFrame(follow);
+                };
+                requestAnimationFrame(follow);
+            }
+        }
+
         const currentQueueItems = () => model.forSession(sessionOf()?.id || '');
-        let mounted=true, previous='';
+        let mounted=true, previous='', previousSession:unknown;
         const check=(id:string)=>sessionOf()?.id===id && !!hasDraft?.();
         draftChecks.add(check);
         const refresh = () => {
             if (!mounted || sorter.isDragging()) return;
             const session=sessionOf();
             const items=currentQueueItems();
-            const key=JSON.stringify([!!session,queuePaused.has(session?.id),streams.has(session?.id),
+            const reminder=reminderFor(session);
+            const key=JSON.stringify([reminder,session?.id,queuePaused.has(session?.id),streams.has(session?.id),
                 items.map((item:any)=>[item.id,item.delivery])]);
-            if (key===previous) return;
+            if (session===previousSession && key===previous) return;
+            previousSession=session;
             previous=key;
-            queue.replaceChildren();
-            queue.classList.toggle('hidden',!items.length);
-            if (session) renderQueueRows({queue},session,items,edit,()=>mounted && sessionOf()===session);
+            const wasHidden=queue.classList.contains('hidden');
+            const oldHeight=wasHidden?0:queue.getBoundingClientRect().height;
+            paintQueue(queue,session,items,{edit,active:()=>mounted && sessionOf()===session,reopen});
             sorter.refresh();
+            position();
+            animateQueue(oldHeight,wasHidden);
         };
         const sorter=queueSorter({queue},sessionOf,currentQueueItems,renderMessageQueue,refresh);
         queueViews.add(refresh);
-        return {refresh,dispose:()=>{mounted=false;draftChecks.delete(check);queueViews.delete(refresh);sorter.destroy();}};
+        return {refresh,dispose:()=>{mounted=false;queueHeightAnim?.cancel();draftChecks.delete(check);queueViews.delete(refresh);sorter.destroy();}};
     }
 
-    // opts.plain：跳过「/ 开头转斜杠命令」检查——斜杠技能调用（sendComposerMessage）的
-    // 文本本身以 / 开头但已是待发消息，再转 handleSlashText 会死循环。
+    // plain 表示上游已完成命令判定；其余入口也只接管已注册的完整系统命令。
     function enqueueComposerMessage(opts: any) {
         if (!syncStreamView() && !compactOf((currentSession() || {}).id)) return false;
-        const text = el.input ? String(el.input.value || '').trim() : '';
-        if (!(opts && opts.plain) && text.startsWith('/')) {
+        const text = el.input ? String(composerControl(el.input).value || '').trim() : '';
+        if (!(opts && opts.plain) && composerCommandOf(text)) {
             handleSlashText(text);
             return true;
         }
@@ -892,8 +921,8 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     function interjectComposerMessage(opts: any) {
         const session = currentSession();
         if (!session) return;
-        const text = el.input ? String(el.input.value || '').trim() : '';
-        if (!(opts && opts.plain) && text.startsWith('/')) {
+        const text = el.input ? String(composerControl(el.input).value || '').trim() : '';
+        if (!(opts && opts.plain) && composerCommandOf(text)) {
             handleSlashText(text);
             return;
         }
@@ -960,7 +989,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         const plan = planApprovalMessage(session);
         if (!plan) return;
         const key = typeof planApprovalKey === 'function' ? planApprovalKey(session, plan) : '';
-        if (!key || getDismissedPlanApproval() === key) return;
+        if (!key || getDismissedPlanApproval(key) === key) return;
         setDismissedPlanApproval(key);
         if (typeof ctx.ui.updateComposerTakeover === 'function') ctx.ui.updateComposerTakeover(true);
     }
@@ -969,13 +998,17 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     function preemptComposerMessage(opts: any) {
         const session = currentSession();
         if (!session) return;
+        if (blockedByMissingMedia({attachments:getAttachments?.()})) {
+            flash('图片未恢复，请移除并重新附加',true);
+            return;
+        }
         // 抢占 = 立即发出 + 后续自动冲刷，不该被暂停：清掉可能遗留的暂停态与 pauseOnce
         // 标记（用户先停止再抢占时，stopGeneration 置的 pauseOnce 会让抢占后的轮也暂停）。
         queuePaused.delete(session.id);
         const preemptStream = streams.get(session.id) as any;
         if (preemptStream) preemptStream.pauseOnce = false;
-        const text = el.input ? String(el.input.value || '').trim() : '';
-        if (!(opts && opts.plain) && text.startsWith('/')) {
+        const text = el.input ? String(composerControl(el.input).value || '').trim() : '';
+        if (!(opts && opts.plain) && composerCommandOf(text)) {
             handleSlashText(text);
             return;
         }
@@ -1019,20 +1052,27 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         stopGeneration(streams.get(session.id));
     }
 
-    // 侧聊只从自己的宿主取输入。显式匹配父、子和运行轮，禁止回落到面板的当前轮。
-    function queueSide(id:string,text:string,attachments:any[],intent:string) {
+    // 所有输入区按明确的会话 ID 投递，侧聊额外校验父会话。
+    function queueComposerPayload(id:string,text:string,attachments:any[],intent:string,composerLayout?:ComposerMessageLayout) {
         const session:any = sessionOf(id);
-        if (session?.sideChatMode !== 'work' || session.sideOf !== currentSession()?.id ||
+        if (!session || session._stub || session.archivedAt || session._loadError ||
+            (session.sideOf && (session.sideChatMode!=='work' || session.sideOf!==currentSession()?.id)) ||
+            !conversationCommandAllowed(conversationKind(session),text,session) ||
             !workSideAllowed(session,sessionOf) || (intent !== 'resume' && !text.trim() && !attachments.length)) return {ok:false};
         if (intent === 'resume') {
             resumeQueue(id);
             return {ok:true};
         }
-        const live:any = streams.get(id);
+        const live:any = streams.get?.(id) || (currentSession()?.id===id && syncStreamView());
         if ((!live && !compactOf(id)) || (live && live.sessionId !== id)) return {ok:false};
-        const payload = {sessionId:id,text,attachments};
+        const payload = {sessionId:id,text,attachments,composerLayout};
+        if (blockedByMissingMedia(payload)) {
+            flash('图片未恢复，请移除并重新附加',true);
+            return {ok:false};
+        }
         if (intent !== 'steer' && intent !== 'preempt') return {ok:enqueuePayload(session,payload)};
         releasePauseForSubmit(id);
+        if(intent==='preempt' && live) live.pauseOnce=false;
         if (intent === 'steer') steerPayload(session,payload);
         else preemptPayload(session,payload);
         return {ok:true};
@@ -1041,6 +1081,10 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     // 队列行「抢占」：停掉当前轮，把这条消息作为普通用户消息立即发送（原「插话」语义）。
     // 行内已有编辑 / 改投 / 删除三个文字动作，这里用 ⚡ 图标 + tooltip，避免把行挤爆。
     function preemptQueuedItem(item: any) {
+        if (blockedByMissingMedia(item)) {
+            flash('图片未恢复，请取回编辑并重新附加',true);
+            return;
+        }
         const sessionId = item.sessionId;
         if (compactOf(sessionId)) {
             flash('正在压缩上下文，消息保持排队');
@@ -1096,13 +1140,14 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         const pendingPlan = typeof planApprovalMessage === 'function' ? planApprovalMessage(session) : null;
         if (pendingPlan && typeof planApprovalKey === 'function' &&
             typeof getDismissedPlanApproval === 'function' &&
-            getDismissedPlanApproval() !== planApprovalKey(session, pendingPlan)) return null;
+            getDismissedPlanApproval(planApprovalKey(session,pendingPlan)) !== planApprovalKey(session, pendingPlan)) return null;
         const item = model.forSession(sessionId)[0];
-        if (!item) return null;
+        // 缺图的队首留给用户取回或删除，后台冲刷、重试及 ignoreDraft 都不能绕过。
+        if (!item || blockedByMissingMedia(item)) return null;
         const viewing = typeof currentSession === 'function' ? currentSession() : null;
         if (!opts?.ignoreDraft && [...draftChecks].some(check=>check(sessionId))) return null;
         if (!(opts && opts.ignoreDraft) && viewing && viewing.id === sessionId &&
-            ((el.input && el.input.value.trim()) || getAttachments().length)) return null;
+            ((el.input && composerControl(el.input).value.trim()) || getAttachments().length)) return null;
         model.remove(item);
         renderMessageQueue();
         return {session, item};
@@ -1163,6 +1208,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         try {
             result = await startSessionTurn(session, text, {
                 attachments: queuedAttachmentsPayload(item.attachments),
+                ...(item.composerLayout?{composerLayout:item.composerLayout}:{}),
                 // 冲刷不是用户主动发送：绝不拿它去截断用户正在原地编辑的那条（§5 唤醒防护）
                 allowPendingEdit: false,
                 truncateAt: null,
@@ -1181,7 +1227,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         if (result && result.reason === 'over_budget' && onQueueOverBudget) {
             // 消息塞不下：兜底触发一次自动压缩腾地方。消息已退回队列，压缩完成后
             // flushMessageQueue 会自动重发（panel 侧压缩完成路径已有冲刷，闭环不丢消息）。
-            onQueueOverBudget(session);
+            onQueueOverBudget(session, result.tokens);
         }
         reportFlushFailure(session, result);
         // 失败都排一次重试（fromRetry 防无限打转）：busy 是流注册 / 压缩的时序差，
@@ -1328,7 +1374,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     return {
         renderMessageQueue,
         restorePersistedQueue,
-        queueSide, mountSessionQueue, enqueueComposerMessage,
+        queueComposerPayload, mountSessionQueue, enqueueComposerMessage,
         interjectComposerMessage,
         preemptComposerMessage,
         preemptQueuedItem,

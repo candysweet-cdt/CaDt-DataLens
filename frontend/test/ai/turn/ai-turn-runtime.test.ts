@@ -21,7 +21,7 @@ function setup(side:any={}) {
     const runtime = createAITurnRuntime({
         current: () => viewing as any,
         clearUnread: (session) => { events.push(['read', session.id]); },
-        syncView: () => { events.push(['sync', viewing.id]); },
+        view: {visible: id => viewing.id === id, sync: () => { events.push(['sync', viewing.id]); }},
         onTurnState: (...args) => { events.push(['turn', ...args]); },
         inner: async (_session, _text, options) => {
             const entry = {gate: gate(), options};
@@ -213,7 +213,7 @@ test('流式更新只写当前挂载的侧聊卡片，主会话同下标与卸�
     let mounted=true;
     const host={querySelector:()=>({id:'child'})};
     const {runtime,domain,a,b}=setup({
-        cards:{hostOf:(id:string)=>mounted && id==='B'?host:null},
+        cards:{eachBody:(id:string,visit:any)=>{if(mounted && id==='B'){visit(host);visit({querySelector:()=>({id:'mirror'})});}}},
         ui:{assistant:(wrap:any,_msg:any,_live:boolean,opts:any)=>writes.push(wrap.id+opts.session.id),hostScroll(){}},
     });
     const assistant={role:'assistant',content:'stream'};
@@ -223,11 +223,11 @@ test('流式更新只写当前挂载的侧聊卡片，主会话同下标与卸�
     const stream=runtime.attachStream({sessionId:'B',roundId:'B#1',assistant,toolCalls:new Map()});
     domain.scheduleStreamRender(stream);
     await new Promise(r=>setTimeout(r,100));
-    assert.deepEqual(writes,['childB']);
+    assert.deepEqual(writes,['childB','mirrorB']);
     domain.scheduleStreamRender(stream);
     mounted=false;
     await new Promise(r=>setTimeout(r,100));
-    assert.deepEqual(writes,['childB']);
+    assert.deepEqual(writes,['childB','mirrorB']);
 });
 
 test('侧聊与主面板共享提交，侧聊起轮不能消费主输入或主编辑态',async()=>{

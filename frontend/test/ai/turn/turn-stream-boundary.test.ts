@@ -22,15 +22,15 @@ function fixture() {
     const seen: string[] = [];
     const notes: any[][] = [];
     const runtime = createAITurnRuntime({
-        current: () => null, syncView() {}, clearUnread() {}, onTurnState() {}, flushNotices() {},
+        current: () => null, view: {visible: () => false, sync() {}}, clearUnread() {}, onTurnState() {}, flushNotices() {},
         inner: async () => undefined,
     });
     runtime.attachStream(stream);
     const recover = createStreamRecovery({
-        current: () => view.current, byId: id => id === s.id ? s : b, isOpen: () => view.open,
+        visible:id=>view.open && view.current?.id===id, byId: id => id === s.id ? s : b,
         profileOf: x => x.id, entryOf: x => x.id,
     }, {
-        showNote: (...args: any[]) => { seen.push('note'); notes.push(args); },
+        showNote: (_id,...args: any[]) => { seen.push('note'); notes.push(args); },
         renderMessages: () => seen.push('render'), setStreaming: () => seen.push('sync'),
     }, {
         owns: runtime.owns, retryMax: () => view.max, persistSessions: () => seen.push('save'),
@@ -41,6 +41,18 @@ function fixture() {
     const failure = {id: stream.roundId, retryable: true, message: 'unexpected EOF'};
     return {runtime, s, b, old, user, view, stream, seen, notes, recover, failure};
 }
+
+test('明确禁止重放时不换助手、不起新请求，也不改正文或续写提示', () => {
+    for (const pureText of [true, false]) {
+        const {old, stream, seen, recover, failure} = fixture();
+        if (pureText) old.toolCalls = [];
+        assert.equal(recover(stream, {...failure, noReplay: true}), false);
+        assert.equal(stream.assistant, old);
+        assert.equal(old.content, '中断的旧内容');
+        assert.equal(stream.continuationPrompt, undefined);
+        assert.deepEqual(seen, []);
+    }
+});
 
 test('断流且已有正文：保留半截回复原样，写入续写提示交给下一轮请求', () => {
     const {runtime, s, old, stream, seen, notes, recover, failure} = fixture();
@@ -168,8 +180,8 @@ test('只有当前流仍绑定的模型且编辑器未打开时，参数降档�
 test('起轮、工具和收尾的滚动语义不同；后台事件不替换前台监听', () => {
     const log: unknown[] = [];
     const ui = createTurnUi({
-        renderMessages: flag => log.push(flag), setStreamingUI() {}, patchAssistantCard() {}, appendToolCard() {},
-        refreshToolWrap() {}, flushToolImages() {}, showNote: text => log.push(text),
+        refreshSession:(id,paint)=>{if(id==='a') paint();},renderMessages: flag => log.push(flag), setStreamingUI() {}, patchAssistantCard() {}, appendToolCard() {},
+        refreshToolWrap() {}, flushToolImages() {}, showNote: (_id,text) => log.push(text),
     }, {
         renderTodos() {}, setStickBottom() {}, positionOverlays() {}, updateContextCount() {}, updateCtxBanner() {},
         renderMessageQueue() {}, updateScrollButton() {}, updateComposerTakeover() {}, refreshSystemPromptEstimate() {},
@@ -177,15 +189,20 @@ test('起轮、工具和收尾的滚动语义不同；后台事件不替换前�
     }, {
         renderSessionList() {}, setSessionUnread() {}, appendChangesSummary() {}, activeSessionId: () => 'a',
         syncSessionWatch: id => log.push(id), notifyTurnFinished: (_, __, stopped) => log.push(stopped),
+        updateHeadHud: () => log.push('团队刷新'),
     });
-    ui.start.notify({type: 'messages-dirty'});
-    ui.tool.notify({type: 'messages-dirty', keepScroll: false});
-    ui.round.notify({type: 'messages-dirty'});
+    ui.start.notify({type: 'messages-dirty', sessionId:'a'});
+    ui.tool.notify({type: 'messages-dirty', sessionId:'a', keepScroll: false});
+    ui.round.notify({type: 'messages-dirty', sessionId:'a'});
     ui.round.notify({type: 'session-watch', sessionId: 'b'});
     ui.round.notify({type: 'session-watch', sessionId: 'a'});
-    ui.tool.notify({type: 'notify', text: '工具信息'});
+    ui.tool.notify({type: 'messages-dirty', sessionId:'b'});
+    ui.tool.notify({type: 'notify', sessionId:'a', text: '工具信息'});
     ui.round.notify({type: 'turn-finished', session: {}, assistant: {}, stopped: true});
     assert.deepEqual(log, [undefined, false, true, 'a', '工具信息', true]);
+    ui.tool.notify({type: 'tool-wrap-refreshed', session: {}, toolMessage: {name: 'read_file'}});
+    ui.tool.notify({type: 'tool-wrap-refreshed', session: {}, toolMessage: {name: 'consult_advisor', advisorName: 'Strong'}});
+    assert.deepEqual(log.slice(6), ['团队刷新']);
 });
 
 test('队列端口构造时不读输入栈；停止暂停与队列冲刷使用事件指定的会话', () => {

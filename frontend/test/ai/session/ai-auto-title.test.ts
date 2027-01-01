@@ -8,6 +8,7 @@
 // 另加两条搬动时才看清的语义：排队不丢会话、改名优先于自动生成。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createFailureNotifier} from '../../../src/shell/failure-notifier.ts';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -59,6 +60,44 @@ function put(sessions, session) {
     sessions.set(session.id, session);
     return session;
 }
+
+test('独立标题模型：429 走右下角通知，按发起时的目标归属，跨会话节流且不泄漏原文', () => {
+    const notices = [];
+    const {notifyFailure} = createFailureNotifier({addMessage: (msg, opts) => notices.push({msg, opts}), now: () => 100});
+    const helper = {account: {id: 'acc', name: '测试账号'}, entry: {id: 'm1', model: '模型A'}};
+    let target = helper;
+    const {deps, calls, sessions} = makeDeps({helperModelRef: () => target, notifyFailure});
+    const mod = createAIAutoTitle(deps);
+    for (const id of ['s1', 's2', 's3']) {
+        target = id === 's3' ? null : helper;
+        assert.ok(mod.maybeAutoTitle(put(sessions, makeSession({id}))));
+        target = null;
+        mod.handleStreamEvent('ai-error', {id: calls.sent.at(-1).id, message: 'AI 接口返回 HTTP 429: token plan entitlement exhausted 敏感原文'});
+    }
+    assert.equal(calls.warned.length, 3);
+    assert.deepEqual(notices, [{msg: {kind: 'error', sessionId: 's1', title: '辅助模型 · 生成标题失败',
+        body: '测试账号 · 模型A · 额度不足（HTTP 429）'}, opts: {toast: true}}]);
+});
+
+test('标题：跟随会话报错、正常完成、空回复和语言不符都不弹；独立模型同步抛错和拒绝才弹', async () => {
+    for (const mode of ['source', 'ok', 'empty', 'mismatch', 'throw', 'reject']) {
+        const notices = [];
+        const {deps, calls, sessions} = makeDeps({notifyFailure: (...args) => notices.push(args),
+            helperModelRef: () => mode === 'source' ? null : {account: {id: 'acc'}, entry: {id: 'm1'}}});
+        if (mode === 'throw') deps.sendChat = () => { throw new Error('连接失败'); };
+        if (mode === 'reject') deps.sendChat = () => Promise.reject(new Error('HTTP 401'));
+        const mod = createAIAutoTitle(deps);
+        mod.maybeAutoTitle(put(sessions, makeSession()));
+        const id = calls.sent[0]?.id;
+        if (id) {
+            const delta = mode === 'ok' ? '变量重命名' : mode === 'mismatch' ? 'Rename variable' : '';
+            mod.handleStreamEvent('ai-chunk', {id, delta});
+            mod.handleStreamEvent(mode === 'source' ? 'ai-error' : 'ai-done', {id});
+        }
+        await Promise.resolve();
+        assert.equal(notices.length, ['throw', 'reject'].includes(mode) ? 1 : 0, mode);
+    }
+});
 
 // ---------- T1：请求形态 ----------
 
@@ -670,4 +709,30 @@ test('v1 回归：无 catalogControl 时标题仍走 thinking=false + reasoningE
     assert.equal(cfg.reasoningEffort, 'none');
     assert.equal(cfg.catalogOffRequested, undefined, 'v1 不引入新字段');
     assert.equal(base.thinking, true, '不原地改来源配置');
+});
+
+test('侧聊按首次有效正文只命名一次，继承内容、图片、子代理和迟到结果不触发覆盖',()=>{
+    const {deps,calls,sessions}=makeDeps({getConfig:()=>({autoTitle:true,autoTitleRefresh:true})});
+    const mod=createAIAutoTitle(deps);
+    const s=put(sessions,makeSession({sideOf:'owner',title:'侧边聊天',messages:[
+        {role:'user',sideInherited:true,content:'不要将这段发给标题模型'},
+        {role:'user',content:'[图片1][引用1：主会话原文]'}]}));
+    assert.equal(mod.maybeAutoTitle(s),false);
+    s.messages.push({role:'user',content:'[图片2] 检查导出日期'});
+    assert.ok(mod.maybeAutoTitle(s));
+    assert.equal(s.title,'检查导出日期');
+    assert.doesNotMatch(JSON.stringify(calls.sent),/不要将这段|图片2/);
+    const id=calls.sent[0].id;
+    mod.handleStreamEvent('ai-chunk',{id,delta:'导出日期问题'});
+    mod.handleStreamEvent('ai-done',{id});
+    assert.equal(s.title,'导出日期问题');
+    s.messages.push({role:'user',content:'另一个问题'});
+    assert.equal(createAIAutoTitle(deps).maybeAutoTitle(s),false);
+    assert.equal(mod.maybeAutoTitle(makeSession({parentSessionId:'owner'})),false);
+    const promoted=put(sessions,makeSession({id:'s2',sideOf:'owner',title:'侧边聊天'}));
+    assert.ok(mod.maybeAutoTitle(promoted));
+    promoted.sideOf='';
+    mod.handleStreamEvent('ai-chunk',{id:calls.sent[1].id,delta:'过期结果'});
+    mod.handleStreamEvent('ai-done',{id:calls.sent[1].id});
+    assert.equal(promoted.title,FALLBACK_TITLE);
 });

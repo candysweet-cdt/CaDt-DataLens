@@ -3,8 +3,10 @@
 // 磁盘存储才有「复制会话路径」；普通对话不再出现一排灰掉的无关项。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSessionMenuItems, buildWorkspaceMenuItems, buildSubgroupMenuItems, subgroupFolded, aggregateSessionBadge, planPendingNeedsAttention, workspaceGroupExpanded, sessionOverLimitOf, sessionOverLimitTip, sessionFilterHit, buildWorkspaceSubgroups, subgroupPageKey, orderSessionsWithOrchestration, sessionMetaText, sessionScheduleTasksOf, sessionScheduleTip, resolveWorkspaceSortMode, compareWorkspaceGroups} from '../../../src/ai/session/ai-session-list.ts';
-import {sessionAttentionKind, sessionStopAction, normalizeWorkspaceOrder, moveWorkspaceKey, emptyWorkspaceKeys} from '../../../src/ai/session/session-list-model.ts';
+import {buildSessionMenuItems, buildWorkspaceMenuItems, buildSubgroupMenuItems, subgroupFolded, aggregateSessionBadge, planPendingNeedsAttention, workspaceGroupExpanded, sessionOverLimitOf, sessionOverLimitTip, sessionFilterHit, buildWorkspaceSubgroups, subgroupPageKey, sessionMetaText, sessionScheduleTasksOf, sessionScheduleTip, resolveWorkspaceSortMode, compareWorkspaceGroups} from '../../../src/ai/session/ai-session-list.ts';
+import {readFileSync} from 'node:fs';
+import {inBrowser} from '../../_helpers/ui-browser.ts';
+import {bindSessionMenuActions, sessionAttentionKind, sessionStopAction, normalizeWorkspaceOrder, moveWorkspaceKey, emptyWorkspaceKeys} from '../../../src/ai/session/session-list-model.ts';
 import {sessionScopeMismatch, createComposerSessionContext} from '../../../src/ai/session/composer-session-context.ts';
 import {ICONS} from '../../../src/core/icons.ts';
 import {createSessionListIncremental} from '../../../src/ai/session/ai-session-list-incremental.ts';
@@ -16,11 +18,11 @@ test('聊天不占工作最近分页，置顶、归档、重新读盘也不混�
     const list = createSessionListIncremental({
         listEl: () => { throw new Error('结构计算不应逐行读取 DOM'); },
         sessions: () => [chat, work], currentSession: () => chat, scheduleTasks: () => [],
-        canOpenOrchestration: () => false, aiWorkspaceKey: () => '', sessionWorkspacePath: () => '',
+        aiWorkspaceKey: () => '', sessionWorkspacePath: () => '',
         pending: () => false, filterText: () => '', archivedOpen: () => true, sectionFolded: () => false,
         isMultiWorkspace: () => false, windowWorkspaceKey: () => '', focusedWorkspaceKey: () => '',
         sortMode: () => 'recent', workspaceOrder: () => [], groupOverrideOf: () => undefined, pageCountOf: () => 1,
-        subgroupFoldedOf: () => false, orchExpandedOf: () => false,
+        subgroupFoldedOf: () => false,
     } as any);
     for (const flags of [{}, {pinned:true}, {archivedAt:300}, {_stub:false, messages:[], archivedAt:0}]) {
         Object.assign(chat, flags);
@@ -29,39 +31,52 @@ test('聊天不占工作最近分页，置顶、归档、重新读盘也不混�
         assert.deepEqual(nodes.flatMap(n => n.kind === 'recentItem' ? [n.id] : []), ['work']);
     }
     assert.notEqual(list.computeStructure(240).key, list.computeStructure(600).key, '宽度跨过标签换行阈值后重新布局');
-    const labels = buildSessionMenuItems(chat, baseEnv).map(item => item.label);
+    const labels = allLabelsOf(buildSessionMenuItems(chat, baseEnv));
     assert.ok(labels.includes('新建聊天'));
+    const inEditor = deepItems(buildSessionMenuItems({...chat,archivedAt:0},{...baseEnv,canOpenTab:true}));
+    assert.ok(inEditor.some(item=>item.act==='openTab'));
+    assert.ok(!inEditor.some(item=>item.act==='newSide'));
     assert.ok(!labels.includes('新建侧聊'));
-    assert.ok(buildSessionMenuItems({id:'p'},baseEnv).some(item=>item.act==='newSide'));
-    assert.ok(!buildSessionMenuItems({id:'s',sideOf:'p'},baseEnv).some(item=>item.act==='newSide'));
+    const offersSide = (data: any) => deepItems(buildSessionMenuItems({id:'p',...data},baseEnv)).some(item=>item.act==='newSide');
+    assert.equal(offersSide({messages:[],draft:'尚未发送'}),false);
+    assert.equal(offersSide({_stub:true,_msgCount:0}),false);
+    assert.equal(offersSide({_stub:true,_msgCount:2}),true);
+    assert.equal(offersSide({messages:[] ,_msgCount:2}),false);
+    assert.equal(offersSide({messages:[{role:'user'}]}),true);
+    assert.ok(!deepItems(buildSessionMenuItems({id:'s',sideOf:'p'},baseEnv)).some(item=>item.act==='newSide'));
 });
 const labelsOf = (items) => items.filter((item) => item.label).map((item) => item.label);
 // 含子菜单的递归展开与标签收集（工作区菜单有「分组显示 / 最近打开 / 更多」三个子菜单）
 const deepItems = (items) => items.reduce(
-    (acc, item) => acc.concat(item, Array.isArray(item.submenu) ? deepItems(item.submenu) : []),
+    (acc, item) => acc.concat(item.row ? deepItems(item.row) : item, Array.isArray(item.submenu) ? deepItems(item.submenu) : []),
     [],
 );
 const allLabelsOf = (items) => labelsOf(deepItems(items));
 
 test('普通会话：不出现「提升为独立会话」「清空信箱」，出现两个复制项', () => {
-    const session = {id: 's1', pinned: false};
-    const items = buildSessionMenuItems(session, baseEnv);
-    const labels = labelsOf(items);
+    const session = {id: 's1', pinned: false, messages:[{role:'user',content:'你好'}]};
+    const items = buildSessionMenuItems(session, {...baseEnv, canOpenTab: true});
+    const labels = allLabelsOf(items);
     assert.ok(!labels.includes('提升为独立会话'), '非支线不应有提升项');
     assert.ok(!labels.some((l) => l.startsWith('清空信箱')), '无积压不应有清空信箱');
-    assert.ok(labels.includes('复制会话ID'));
-    assert.ok(labels.includes('复制会话路径'));
-    // act 键齐全：每个非 sep 项都能映射到真实动作（子菜单项同样要带 act）
-    for (const item of items) {
-        if (item.sep) continue;
-        if (Array.isArray(item.submenu)) {
-            for (const sub of item.submenu) {
-                if (!sub.sep) assert.ok(sub.act, '子菜单项缺少 act 键: ' + JSON.stringify(sub));
-            }
-            continue;
-        }
-        assert.ok(item.act, '菜单项缺少 act 键: ' + JSON.stringify(item));
+    assert.deepEqual(items[0].row.map(i => i.act), ['new', 'newSide', 'openTab', 'togglePin']);
+    assert.equal(new Set(items[0].row.map(i => i.icon)).size, 4);
+    assert.equal(labelsOf(items).length, 7);
+    const copy = items.find(i => i.label === '复制');
+    assert.deepEqual(copy.submenu.map(i => i.act), ['copyId', 'copyPath']);
+    assert.equal(copy.defaultSub, 'id');
+    assert.equal(copy.submenu[1].subId, undefined);
+    for (const item of deepItems(items)) {
+        if (!item.sep && !item.submenu) assert.ok(item.act, '菜单项缺少 act 键: ' + JSON.stringify(item));
     }
+});
+
+test('主会话已归档时不单独提供侧聊恢复入口，仍可删除侧聊', () => {
+    const side = {id:'s',sideOf:'p',sideChatMode:'work',archivedAt:12};
+    const actions = (parentArchived:boolean) => buildSessionMenuItems(side,{...baseEnv,parentArchived}).map(item=>item.act);
+    assert.ok(!actions(true).includes('archive'));
+    assert.ok(actions(true).includes('remove'));
+    assert.ok(actions(false).includes('archive'));
 });
 
 test('支线会话：出现「提升为独立会话」', () => {
@@ -102,16 +117,19 @@ test('内存/legacy 模式：不出现「复制会话路径」，保留「复制
     assert.ok(labels.includes('复制会话ID'));
 });
 
-test('置顶与归档：标签切换、归档会话的置顶项禁用', () => {
+test('置顶与归档：标签切换、归档会话不显示不可用的快捷栏', () => {
     const pinned = buildSessionMenuItems({id: 's5', pinned: true}, baseEnv);
-    assert.ok(labelsOf(pinned).includes('取消置顶'));
+    assert.ok(allLabelsOf(pinned).includes('取消置顶'));
+    assert.equal(deepItems(pinned).find(i => i.act === 'togglePin').icon, 'pin-vertical');
     const archived = buildSessionMenuItems({id: 's5', archivedAt: 123}, baseEnv);
     const labels = labelsOf(archived);
     assert.ok(labels.includes('取消归档'));
     assert.ok(labels.includes('归档会话') === false);
-    assert.equal(archived.find((it) => it.act === 'togglePin').disabled, true);
+    assert.equal(deepItems(archived).some(it => ['togglePin', 'newSide', 'openTab'].includes(it.act)), false);
+    assert.equal(archived[0].act, 'new');
     const normal = buildSessionMenuItems({id: 's5'}, baseEnv);
-    assert.ok(labelsOf(normal).includes('置顶会话'));
+    assert.ok(allLabelsOf(normal).includes('置顶会话'));
+    assert.equal(deepItems(normal).find(i => i.act === 'togglePin').icon, 'pin');
     assert.ok(labelsOf(normal).includes('归档会话'));
 });
 
@@ -132,7 +150,7 @@ test('结构不变量：「更多」收底、删除在其上且 danger、归档�
     // 分隔线只负责划段（新建 / 会话操作 / 归档与删除 / 更多），不再每 2–3 项切一刀：
     // 2026-12-12 从 4 条收敛到 3 条，这里锁上限防回涨。
     assert.equal(items.filter((it) => it.sep).length, 3, '主菜单分隔线不宜再增加');
-    assert.equal(items[0].label, '新建会话');
+    assert.equal(items[0].row[0].label, '新建会话');
 });
 
 test('归档/取消归档：已归档会话用「取消归档」与 unarchive 图标', () => {
@@ -171,9 +189,10 @@ test('「更多」的监控项：绑定缺失时灰置而不是消失', () => {
 
 test('每个菜单项（含「更多」子项）都有已注册的图标（图标不缺、不拼错）', () => {
     for (const session of [{id: 'a'}, {id: 'b', sideOf: 'a'}, {id: 'c', archivedAt: 1}]) {
-        const env = {pendingNoticeCount: () => 3, diskStorage: true};
+        const env = {pendingNoticeCount: () => 3, diskStorage: true, canOpenTab: true};
         const walk = (items) => {
             for (const item of items) {
+                if (item.row) { walk(item.row); continue; }
                 if (item.sep) continue;
                 assert.ok(item.icon, '菜单项缺 icon: ' + item.label);
                 assert.ok(ICONS[item.icon], '图标未注册: ' + item.icon + '（' + item.label + '）');
@@ -270,6 +289,57 @@ test('工作区菜单：最近打开以子菜单给出，act=openRecent 带路�
     assert.equal(recentItem.submenu[0].act, 'openRecent');
     assert.equal(recentItem.submenu[0].arg, 'D:/repos/bar');
     assert.equal(recentItem.submenu[1].label, 'baz', '无 name 时回退 baseName');
+});
+
+test('工作区快捷栏和管理动作可执行，最近工作区保留路径参数，瘦身只在达到阈值后显示', () => {
+    const calls: string[] = [];
+    const management = ['编辑', '移除'].map(label => ({label, action: () => calls.push(label)}));
+    const raw = buildWorkspaceMenuItems({path: 'D:/a'}, {...wsEnv([{path: 'D:/b'}]), management, multiRoot: true});
+    const keys = ['newSession', 'switchHere', 'reveal', 'copyPath'];
+    assert.deepEqual(raw[0].row.map(i => i.act), keys);
+    assert.equal(labelsOf(raw).length, 5);
+    const actions = Object.fromEntries(keys.map(key => [key, () => calls.push(key)]));
+    const items = bindSessionMenuActions(raw, {...actions, openRecent: path => calls.push(path)});
+    for (const button of items[0].row) button.action();
+    items.find(i => i.label === '工作区管理').submenu[0].action();
+    items.find(i => i.label === '最近打开的工作区').submenu[0].action();
+    assert.deepEqual(calls, [...keys, '编辑', 'D:/b']);
+    assert.equal(items.at(-1).label, '更多');
+    assert.ok(!items.some(i => i.defaultSubKey));
+    for (const size of [16777215, 16777216]) {
+        const menu = buildSessionMenuItems({}, {...baseEnv, canVacuumArchive: true, logSizeOf: () => size});
+        assert.equal(menu.at(-1).submenu.some(i => i.act === 'vacuumArchive'), size === 16777216);
+    }
+});
+
+test('会话菜单实际 DOM：横排可点、方向键导航、复制路径不替换默认 ID、更多只展开、Esc 还焦', t => {
+    const css = ['components/overlays.css', 'app.css'].map(file =>
+        readFileSync(new URL('../../../src/styles/' + file, import.meta.url), 'utf8')).join('\n');
+    inBrowser(t, ['./src/ai/session/session-list-model.ts', './src/core/ui/contextmenu.ts', './src/core/ui/overlay-stack.ts'], async (api, check) => {
+        const menu = api.createContextMenu(), anchor = document.body.appendChild(document.createElement('button'));
+        const calls: string[] = [];
+        const raw = api.buildSessionMenuItems({id: 's',messages:[{role:'user',content:'问题'}]}, {diskStorage: true, canOpenTab: true, pendingNoticeCount: () => 0});
+        const actions = Object.fromEntries(['new', 'newSide', 'openTab', 'togglePin', 'copyId', 'copyPath', 'export'].map(key => [key, () => calls.push(key)]));
+        const open = () => menu.open(api.bindSessionMenuActions(raw, actions), 12, 12, {variant: 'command', anchor, focusFirst: true});
+        const find = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.ctx-menu button')].find(b => b.querySelector('.mi-label')?.textContent === label)!;
+        open();
+        const buttons = [...document.querySelectorAll<HTMLButtonElement>('.ctx-command .menu-btn')];
+        check(buttons.length === 4 && buttons.every(b => b.offsetTop === buttons[0].offsetTop), '四键同排');
+        check(document.activeElement === buttons[0], '首项焦点');
+        buttons[0].dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true}));
+        check(document.activeElement === buttons[1], '右键移到侧聊');
+        buttons[1].click();
+        open();
+        find('复制').dispatchEvent(new MouseEvent('mouseenter'));
+        check(find('会话路径').closest('.ctx-sub.ctx-command') && calls.join() === 'newSide', '悬停只侧开');
+        find('会话路径').click();
+        open(); find('复制').click();
+        check(!menu.isOpen() && calls.join() === 'newSide,copyPath,copyId', '复制默认值固定');
+        open(); find('更多').click();
+        check(menu.isOpen() && find('导出会话…') && calls.length === 3, '更多不执行首项');
+        api.overlayStack.dispatchEscape(new KeyboardEvent('keydown', {key: 'Escape'}));
+        check(!menu.isOpen() && document.activeElement === anchor, '关闭后还焦');
+    }, css);
 });
 
 // 活动栏会话图标状态点：按 error > pending > done 取最高，仅当前工作区，running 忽略。
@@ -543,34 +613,6 @@ test('sessionMetaText：条数带千分位，归档前缀与时间文案原样�
     assert.equal(sessionMetaText(0, false, '刚刚'), '0 条消息 · 刚刚');
 });
 
-
-test('编排批次会话紧跟发起会话，parentSessionId 优先于活跃度排序', () => {
-    const list = [
-        {id: 'other', title: '别的'},
-        {id: 'child-2', title: 'B2', orchestration: {role: 'work', parentSessionId: 'parent', batchId: 'B2'}},
-        {id: 'parent', title: '发起'},
-        {id: 'child-1', title: 'B1', orchestration: {role: 'work', parentSessionId: 'parent', batchId: 'B1'}},
-    ];
-    const ids = orderSessionsWithOrchestration(list).map((s) => s.id);
-    assert.deepEqual(ids, ['other', 'parent', 'child-2', 'child-1']);
-
-    // 父会话已删除 / parentSessionId 悬空：批次回落普通会话，渲染不能少一条
-    const orphan = [{id: 'child', orchestration: {role: 'work', parentSessionId: 'gone'}}];
-    assert.deepEqual(orderSessionsWithOrchestration(orphan).map((s) => s.id), ['child']);
-});
-
-test('编排批次子项按计划顺序排列，review 紧跟其 work', () => {
-    const list = [
-        {id: 'parent', title: '发起'},
-        {id: 'review-b', orchestration: {role: 'review', parentSessionId: 'parent', batchId: 'review-B', order: 1.5}},
-        {id: 'work-b', orchestration: {role: 'work', parentSessionId: 'parent', batchId: 'B', order: 1}},
-        {id: 'review-a', orchestration: {role: 'review', parentSessionId: 'parent', batchId: 'review-A', order: 0.5}},
-        {id: 'work-a', orchestration: {role: 'work', parentSessionId: 'parent', batchId: 'A', order: 0}},
-        {id: 'final', orchestration: {role: 'review', parentSessionId: 'parent', batchId: 'final-1', order: 1000}},
-    ];
-    assert.deepEqual(orderSessionsWithOrchestration(list).map((s) => s.id),
-        ['parent', 'work-a', 'review-a', 'work-b', 'review-b', 'final']);
-});
 
 test('sessionScheduleTasksOf：只统计绑定该会话且启用的任务', () => {
     const tasks = [

@@ -39,6 +39,9 @@ export function createAIMessageResubmit(deps: AIMessageResubmitDeps) {
         const userMessage = session.messages[userIndex];
         // 重发的必须是用户正文：已落盘 content 的前缀是上一轮环境块（<system-reminder>），原样带上会叠成两层；与编辑重发 / 复制一致。
         const userText = splitTurnReminderPrefix(userMessage.content).body;
+        if(userMessage.composerLayout && userMessage.images?.some((image:any)=>!image?.data)) {
+            deps.editor.flash('原图尚未恢复，请先加载图片再重试',true);return;
+        }
         const media = attachmentsFromImages(userMessage.images).concat(attachmentsFromVideos(userMessage.videos));
         // 重发保留「这条用户消息是不是应用注入」：定时任务 / Git 快捷操作 / 计划批准等卡片
         // 重试一次若只带正文，会退化成普通用户气泡（卡片身份丢失，页脚与指令折叠都没了）。
@@ -49,7 +52,8 @@ export function createAIMessageResubmit(deps: AIMessageResubmitDeps) {
         const texts = normalizeMessageAttachments(userMessage.attachments);
         // 截断必须发生在拿到回合租约、按 stat 重读之后（startSessionTurn 的 truncateAt）；
         // 这里不能先 slice + persist，否则会用旧前缀截掉另一窗口已提交的消息。
-        submitText(userText, userIndex, {app, sessionHost:sessionOverride || undefined, attachments: media.concat(texts)});
+        submitText(userText, userIndex, {app, sessionHost:sessionOverride || undefined, attachments: media.concat(texts),
+            ...(userMessage.composerLayout?{composerLayout:userMessage.composerLayout,replayMedia:true}:{})});
     }
 
     const makeEditor = (editor:typeof deps.editor, local?: Parameters<typeof createAIInlineEditController>[1]) => createAIInlineEditController({
@@ -87,7 +91,9 @@ export function createAIMessageResubmit(deps: AIMessageResubmitDeps) {
         const editor=editors.get(host);
         const state=editor?.stateOf();
         editors.delete(host);
-        return state && !state.busy ? editor?.snapshotInlineEdit(state) : null;
+        const snap=state && !state.busy ? editor?.snapshotInlineEdit(state) : null;
+        state?.rich?.dispose();
+        return snap;
     }
     function resumeEdit(host:HTMLElement,id:string,snap:any) {
         if (snap?.sessionId===id) editorOf(host,id).restoreInlineEdit(snap);

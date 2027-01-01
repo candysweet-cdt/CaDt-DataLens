@@ -6,7 +6,7 @@
 //
 // 三个约束写在代码里而不是散在宿主：
 //   1. 一律改「内存里的真身」（sessionById 取活对象）——工具 ctx 与 currentSession() 可能给副本；
-//   2. 开启桌面控制要二次确认，关闭不要（点关闭就是明确意图）；
+//   2. 非完全权限开启桌面控制要二次确认，关闭不要（点关闭就是明确意图）；
 //   3. 后台会话改计划模式只落盘，切回去时由 syncActiveSessionUI 统一刷新。
 //
 // DESKTOP_AVAILABILITY / desktopAvailabilitySummary 是纯常量与纯格式化函数，直接 import；
@@ -77,7 +77,7 @@ export type AISessionPermissionActionsDeps = {
     /** 反馈与视图刷新。 */
     ui: {
         flash: AIFlash;
-        note: AIFlash;
+        note: (text:string,error:boolean,id:string)=>void;
         sendState: () => void;
         renderMessages: (keepScroll?: boolean) => void;
         renderMessageQueue: () => void;
@@ -106,7 +106,7 @@ export type AISessionPermissionActions = {
     setPlanMode: (on: boolean, announce?: boolean, force?: boolean, target?: any) => boolean;
     togglePlanMode: () => void;
     handlePlanCommand: (arg: string,target?:any,submit?:(text:string)=>void) => void;
-    setVisualMode: (mode: string) => boolean;
+    setVisualMode: (mode: string, target?: SessionLike) => boolean;
 };
 
 // ===== 权限动作工厂与 shell / scope（createAISessionPermissionActions / shell / applyScope） =====
@@ -126,7 +126,7 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
         deps.ui.sendState();
         // 除完全权限外都要有根：没有工作区范围时工具无处落地
         if (scope !== 'full' && !deps.sessions.scopeRoot(session)) {
-            deps.ui.note('当前没有工作区范围：请先打开文件或文件夹，工具才能执行。', true);
+            deps.ui.note('当前没有工作区范围：请先打开文件或文件夹，工具才能执行。', true, session.id);
         }
         if (scope === 'edit' && !hintShown.has(session.id)) {
             hintShown.add(session.id);
@@ -154,6 +154,7 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
         const rows = [
             {icon: 'folder', title: '文件和文件夹', desc: '查看、新建、更新、上传或移除设备上的文件与文件夹'},
             {icon: 'terminal', title: '终端命令', desc: '执行终端命令、安装依赖，并调整必要的系统配置'},
+            {icon: 'cursor', title: '桌面控制', desc: '桌面工具可用时，AI 可直接启用本会话的桌面控制，读取窗口并操作键鼠和剪贴板'},
             {icon: 'globe', title: '互联网和已连接的应用', desc: '打开网页、传输数据，并调用用户已启用的插件或连接应用'},
         ];
         for (const item of rows) {
@@ -233,7 +234,7 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
         }
     }
 
-    // 用户手动启停（权限面板 / 标题胶囊共用）：开启要二次确认，关闭不弹。
+    // 用户手动启停（权限面板 / 标题胶囊共用）：非完全权限开启要二次确认，关闭不弹。
     function setDesktopControlEnabled(session: any, enabled: boolean, options?: any): boolean {
         if (!session) return false;
         // 一律改「内存里的真身」（currentSession() / 工具 ctx 拿到的可能是副本）
@@ -276,7 +277,7 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
                 deps.ui.flash('已为本会话启用桌面控制：AI 进入控制模式时，面板顶部会显示「AI 正在控制你的电脑」');
             }
         };
-        if (opts2.skipConfirm) {
+        if (opts2.skipConfirm || aiScopeOf(target) === 'full') {
             apply();
             return true;
         }
@@ -358,8 +359,8 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
      * 改完刷新输入区提示（「配图已禁用」只在禁用档出现）并重画消息——历史里的卡片随档位挂上或退回源码。
      * 非聊天会话与非法档位由唯一写口拒绝，这里不弹提示（菜单只对聊天会话给这一项）。
      */
-    function setVisualMode(mode: string): boolean {
-        const viewed = deps.sessions.current();
+    function setVisualMode(mode: string, target?: SessionLike): boolean {
+        const viewed = target || deps.sessions.current();
         if (!viewed || !isChatSession(viewed)) return false;
         if (deps.sessions.isBusy(viewed.id)) {
             deps.ui.flash('生成中不能切换配图', true);
@@ -368,6 +369,7 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
         // 改内存里的真身：currentSession() 可能是副本
         const live = deps.sessions.byId(viewed.id) || viewed;
         const changed = deps.permission.setVisualMode(live, normalizeChatVisualMode(mode), 'panel');
+        if (target && target.id!==deps.sessions.current()?.id) return changed;
         deps.view.refreshScope();
         deps.ui.sendState();
         if (!deps.ui.streaming()) deps.ui.renderMessages(true);

@@ -90,9 +90,46 @@ import {
     thinkingOffBodyFor,
     thinkingToggleMode,
     toolHeartbeatIntervalMs,
+    inferenceRequestConfig,
     withOpencodeSessionHeader,
     withoutCatalogOffRequested,
 } from '../../../src/ai/core/ai-config-model.ts';
+import {readPrivacyOwner} from '../../../src/core/ai-settings/privacy-policy.ts';
+import {applyPluginAIPatch} from '../../../src/plugin/registries/plugin-ai-providers.ts';
+
+test('WS 身份只在最后发送时投影：散账号与分组、插件、隐私、桥接和关闭开关', () => {
+    for (const groupId of ['', 'g']) {
+        const profile = normalizeProfile({id: 'actual', groupId, provider: 'responses', baseURL: 'https://api.example.test/v1',
+            preferWebSocket: true, privacy: {enabled: true, level: 'l2'}}, 0)!;
+        const base = configForModel(profile, {model: 'm'}, undefined, groupId ? v2Source('responses', null) : undefined);
+        const patched = applyPluginAIPatch(withOpencodeSessionHeader(base, {opencodeSessionId: 'header'}), {
+            extraHeaders: {'X-Test': 'ok'}, extraBody: {custom: 1}, preferWebSocket: true, wsPurpose: 'fake',
+        });
+        const hasWs = cfg => Object.keys(cfg).some(key => /^(preferWebSocket|wsSessionId|wsProfileId|wsPurpose)$/i.test(key));
+        const send = (account = profile) => inferenceRequestConfig(patched, [account], 'child', 'subagent');
+        const wire = send();
+        assert.deepEqual(wire, {...patched, preferWebSocket: true, wsSessionId: 'child', wsProfileId: 'actual', wsPurpose: 'subagent'});
+        assert.deepEqual(readPrivacyOwner(wire), {enabled: true, level: 'l2'});
+        assert.equal(wire.accountId, groupId ? profile.id : '');
+        assert.deepEqual(wire.extraHeaders, {'x-opencode-session': 'header', 'X-Test': 'ok'});
+        assert.deepEqual(wire.extraBody, {custom: 1});
+        assert.equal(hasWs(base) || hasWs(patched), false, '共享请求配置不能污染辅助任务');
+        assert.equal(hasWs(inferenceRequestConfig(wire, [profile], 'child', null)), false);
+        assert.equal(hasWs(inferenceRequestConfig(wire, [], 'child', 'chat')), false);
+        assert.equal(hasWs(inferenceRequestConfig(wire, [profile], '', 'chat')), false);
+        assert.equal(hasWs(send({...profile, pluginAI: true})), false);
+        const virtual = configForModel({...profile, pluginAI: true}, {model: 'm'});
+        assert.equal(hasWs(inferenceRequestConfig(virtual, [profile], 'child', 'subagent')), false);
+        assert.equal(hasWs(inferenceRequestConfig(JSON.parse(JSON.stringify(patched)), [profile], 'child', 'chat')), false,
+            '序列化后不可借账号分桶或普通字段重建发送身份');
+        assert.equal(hasWs(send({...profile, baseURL: 'https://changed.test'})), false);
+        for (const flag of [false, 'true', 1, null]) {
+            const dirty = {...wire, PreferWebSocket: true, WSSESSIONID: 'fake'};
+            assert.equal(hasWs(inferenceRequestConfig(dirty, [{...profile, preferWebSocket: flag as any}], 'child', 'chat')), false);
+        }
+    }
+});
+
 import {cloneProfileForGroup, normalizeProfile} from '../../../src/ai/config/ai-config-normalize.ts';
 import {AI_PRESETS} from '../../../src/ai/core/ai-constants.ts';
 import {PROVIDER_ICONS} from '../../../src/core/ai-settings/provider-icons.ts';
@@ -155,6 +192,16 @@ test('modelVideoInputEnabled：协议非 openai 或模态位显式关闭即不�
     assert.equal(modelVideoInputEnabled(null, null), true);
     assert.equal(modelVideoInputEnabled(openai, {}), true);
     assert.equal(modelVideoInputEnabled({}, null), true);
+});
+
+test('normalizeModelEntry：独立保存会话默认档和轮次，旧配置继续跟随窗口', () => {
+    const limits = {contextWindow: 1050000, defaultCtxLimit: 524288, roundLimit: 100};
+    const entry = normalizeModelEntry(limits);
+    assert.equal(entry.contextWindow, limits.contextWindow);
+    assert.equal(entry.defaultCtxLimit, limits.defaultCtxLimit);
+    assert.equal(entry.roundLimit, 100);
+    assert.equal(normalizeModelEntry({}).defaultCtxLimit, undefined);
+    assert.equal(normalizeModelEntry({roundLimit: -1}).roundLimit, undefined);
 });
 
 test('normalizeModelEntry：字段 clamp 与回退', () => {
@@ -625,6 +672,14 @@ test('ctxLimitTiersFor：只保留严格小于模型窗口的档位，≤最小�
     assert.deepEqual(ctxLimitTiersFor(384 * 1024), [262144], '窗口在档位之间时保留更小的档');
     assert.deepEqual(ctxLimitTiersFor(0), []);
     assert.deepEqual(ctxLimitTiersFor('bad'), []);
+});
+
+test('ctxLimitTiersFor：自定义上限可回显和恢复默认，不改变其他会话的固定档位', () => {
+    assert.deepEqual(ctxLimitTiersFor(128000, 65536), [65536]);
+    assert.deepEqual(ctxLimitTiersFor(1048576, 393216), [262144, 393216, 524288]);
+    assert.deepEqual(ctxLimitTiersFor(1048576, 262144), [262144, 524288]);
+    assert.deepEqual(ctxLimitTiersFor(128000, 262144), []);
+    assert.deepEqual(ctxLimitTiersFor(128000), []);
 });
 
 test('findModelEntry：严格按 id 命中，失效/空 id 返回 null（不做静默回落）', () => {

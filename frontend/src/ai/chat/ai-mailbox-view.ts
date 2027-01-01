@@ -45,16 +45,15 @@ export type AIMailboxViewDeps = {
 
 export function createAIMailboxView(deps: AIMailboxViewDeps) {
     /** 当前会话的信箱分组（角标与弹层共用这一个来源）。 */
-    function groups(): Array<{sessionId: string; items: any[]}> {
-        const session = deps.session.current();
+    function groups(session = deps.session.current()): Array<{sessionId: string; items: any[]}> {
         const id = session ? String(session.id) : '';
         if (!id) return [];
         return deps.notices.listPending().filter((group) => group.sessionId === id);
     }
 
-    function count(): number {
+    function count(session = deps.session.current()): number {
         let total = 0;
-        for (const group of groups()) total += group.items.length;
+        for (const group of groups(session)) total += group.items.length;
         return total;
     }
 
@@ -72,7 +71,7 @@ export function createAIMailboxView(deps: AIMailboxViewDeps) {
     }
 
     // 单行构造：meta 行（会话名 + 类别徽标）+ 摘要独立占满宽，杜绝长命令被会话名挤成窄列竖排。
-    function row(host: any, sessionId: string, notice: any): void {
+    function row(host: any, sessionId: string, notice: any, onNavigate?: () => void): void {
         const owner = deps.session.byId(sessionId);
         const kind = notice.kind || '';
         // kind 来自外部数据，不直接拼进 class：只有白名单内的才加类别色。
@@ -111,6 +110,7 @@ export function createAIMailboxView(deps: AIMailboxViewDeps) {
         go.innerHTML = iconSvg('chevron-right', 12);
         rowEl.append(body, go);
         rowEl.addEventListener('click', () => {
+            if (onNavigate) return onNavigate();
             deps.hidePop();
             deps.switchSession(sessionId, 'mailbox-click');
         });
@@ -118,14 +118,14 @@ export function createAIMailboxView(deps: AIMailboxViewDeps) {
     }
 
     /** 弹层内容：只列当前会话（与角标同源），content 首行做摘要。 */
-    function renderInto(host: any): void {
+    function renderInto(host: any, session = deps.session.current(), onNavigate?: () => void): void {
         if (!host) return;
         host.innerHTML = '';
         let rows = 0;
-        for (const group of groups()) {
+        for (const group of groups(session)) {
             for (const notice of group.items) {
                 rows += 1;
-                row(host, group.sessionId, notice);
+                row(host, group.sessionId, notice, onNavigate);
             }
         }
         if (!rows) {

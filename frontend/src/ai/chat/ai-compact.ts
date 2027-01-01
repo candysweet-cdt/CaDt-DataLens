@@ -188,8 +188,10 @@ export function fitHelperCompactRequest(session: Parameters<typeof compactTransc
     return {messages: compactEnvelope(system, prefix + marker + suffix, focus, todoNote), maxTokens};
 }
 
-// 自动压缩阈值（0.5–0.95，默认 0.8）：主会话与子代理共用同一口径。
-export function compactThresholdOf(config?: any) {
-    const value = Number(config && config.autoCompactThreshold) || 0.8;
-    return Math.min(0.95, Math.max(0.5, value));
+// 以当前会话的有效窗口分档，包含 32768、131072、262144 token 窗口。
+export function compactThresholdOf(windowSize: number) {
+    if (windowSize > 256 * 1024) return 0.95;
+    if (windowSize > 128 * 1024) return 0.9;
+    if (windowSize > 32 * 1024) return 0.85;
+    return 0.8;
 }

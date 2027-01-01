@@ -88,7 +88,7 @@ test('P4 host.default 子代理工具表挂命令四件套（run / background / 
     for (const name of ['run_command', 'background_command', 'check_command', 'stop_command']) {
         assert.ok(tools.includes('AI_TOOL_DEFS.' + name), '子代理必须能用 ' + name + '（沙箱档执行）');
     }
-    // 命令挂载由快照 execution.command 闸住（denied = 不挂，编排强制收窄的只读面没有命令）
+    // 命令挂载由快照 execution.command 闸住（denied = 不挂，只读面没有命令）
     assert.ok(tools.includes("caps.execution.command === 'sandboxed'"),
         '命令四件套必须按快照 execution.command 门控');
 });
@@ -101,13 +101,8 @@ test('P4b 工具面投影消费能力快照：写工具只由 allow 决定，不
     assert.ok(!/hasWorktree/.test(tools), 'worktree 不再是写工具开关（快照在派单时注入前缀与写工具）');
 });
 
-test('P4c 编排会话派生的子代理强制收窄为只读 preset（阶段零硬前置，§10.5）', () => {
+test('子代理派发遵守父快照并统一解析 preset', () => {
     const text = sourceOf('ai/agent/ai-subagents.ts');
-    const resolve = sliceBetween(text, 'function resolveSpawnPreset(', 'async function confirmPresetWriteGrant(');
-    assert.ok(resolve.includes("orcRole === 'work' || orcRole === 'review' || orcRole === 'arbiter'"),
-        '编排三角色派生都要识别');
-    assert.ok(resolve.includes('HOST_PRESET_READ_ONLY'), '强制收窄必须走宿主只读 preset（不信任派单参数）');
-    assert.ok(resolve.includes('不支持 isolation=worktree'), '编排派单不得建 worktree（隔离车道也不给）');
     const spawn = sliceBetween(text, 'async function startSubAgent(', 'async function runSubAgent(');
     assert.ok(spawn.includes('canSpawn === false'), '父快照 canSpawn=false 时不能再派（层间只收窄）');
     assert.ok(spawn.includes('resolveSpawnPreset(input, parentSession)'), '派单入口必须走统一 preset 解析（fail-fast 在并发等待之前）');
@@ -120,7 +115,7 @@ test('P4d spawn_agent 派单读取 preset 且旧 sandbox 参数直接报错（§
     // rejectLegacySandboxArg 在派单入口直接抛错给新用法指引，不做静默兼容。
     assert.ok(guard.includes('input.sandbox'), '拒绝守卫必须读取旧 sandbox 参数');
     assert.ok(guard.includes('sandbox 参数已删除'), '拒绝信息必须带新用法指引（preset）');
-    // preset 解析与编排收窄在 resolveSpawnPreset（startSubAgent 调用它）
+    // preset 解析在 resolveSpawnPreset（startSubAgent 调用它）
     assert.ok(guard.includes('input.preset'), '派单解析必须读取 input.preset');
     const spawn = sliceBetween(text, 'async function startSubAgent(', 'async function runSubAgent(');
     assert.ok(!spawn.includes('input.sandbox'), 'startSubAgent 主体不得读取旧 sandbox 参数');
@@ -229,7 +224,7 @@ test('P13 收尾轮真的不下发工具，幻觉调用直接收尾（不死循�
     const round = sliceBetween(text, 'const apiMessages = buildApiMessages(', 'async function runSubToolRound(');
     assert.ok(/const tools = s\.wrapUp \? \[\] : subToolsForCapabilities\(/.test(round),
         'wrapUp 时必须传空工具表');
-    assert.ok(round.includes('AISendChat(s.roundId, s.profileCfg, apiMessages, tools,'),
+    assert.ok(round.includes('sendChatWithPrivacy(backend, requestId, cfg, apiMessages, tools,'),
         '请求要用上面算好的 tools，而不是再调一次投影');
     const toolRound = sliceBetween(text, 'async function runSubToolRound(', 'const toolMessage: {');
     assert.ok(toolRound.includes('if (s.wrapUp)'), '收尾轮收到工具调用要单独处理');
@@ -304,12 +299,13 @@ test('P16 子代理写判定消费能力快照：deny 规则在前、Go 权威�
     assert.ok(branch.includes('session.parentSessionId ? session.capabilities'), '只对子代理会话生效，主会话走审批链');
     assert.ok(branch.includes('deps.decidePermission({'), '主会话 decidePermission 零改动（§0.3 第 2 条）');
     assert.ok(!branch.includes('agentWorktreeWriteVerdict'), 'worktree 特判不应回归（快照已注入前缀）');
-    // Go 权威判定在编排写闸之后、落盘之前
-    const orchAt = write.indexOf('authorizeWrite');
     const goAt = write.indexOf('backend.WriteBoundaryCheck(');
-    const saveAt = write.indexOf('backend.SaveFileChecked(');
-    assert.ok(orchAt > 0 && goAt > orchAt && saveAt > goAt,
-        'guard 链顺序：编排写闸 → Go 写边界 → SaveFileChecked（§5.2）');
+    // 同时检查带回合身份的保存入口和旧后端回退入口，兼容非空断言。
+    const boundSaveAt = write.indexOf('await saveTurnFile(');
+    const saveAt = write.search(/await backend\.SaveFileChecked!?\(/);
+    assert.ok(boundSaveAt > goAt && write.includes('await backend.AISaveFileChecked('));
+    assert.ok(goAt > 0 && saveAt > goAt,
+        'guard 链顺序：Go 写边界 → SaveFileChecked（§5.2）');
     assert.ok(write.includes("subCaps.fs.mode === 'workspace-write'"), 'Go 判定只对 workspace-write 生效（full 不设边界）');
 });
 
@@ -448,20 +444,22 @@ test('P18 续跑接线补全 + 终态记录带隔离区登记（2026-11-28 实�
     // P6：resumeAgentRun 曾全仓零 UI 消费者——「重启后可续跑」只有落盘半截，入口不存在；
     // restoreAgentRuns 只在启动 hydrate 窗口跑，懒加载会话永不重建可续记录。
     const sub = sourceOf('ai/agent/ai-subagents.ts');
-    const view = sourceOf('ai/agent/ai-agent-view.ts');
+    const view = sourceOf('ai/agent/agent-conversation.ts');
     const panel = sourceOf('ai/ai-panel.ts');
     // ① 视图 extras 注入 + 详情视图按钮
     assert.ok(/\n\s*resumeAgentRun,\n/.test(sub),
         'resumeAgentRun 必须注入详情视图 extras');
-    assert.ok(view.includes('extras.resumeAgentRun'), '视图必须消费 resumeAgentRun');
-    assert.ok(view.includes("resume.className = 'ai-agv-resume hidden'"), '详情视图必须有续跑按钮（默认隐藏）');
-    assert.ok(view.includes('record.resumeAvailable === true'), '续跑按钮必须按 resumeAvailable 门控');
+    assert.match(view,/resumeAgentRun\(record.id\)/);
+    assert.match(view,/resume\s*&&\s*!port\.value\.trim\(\)\s*\?\s*'续跑'/,'空输入时主按钮必须支持续跑');
+    assert.match(view,/!current\.live && current\.record && startSubCompact\(current\.record,\{auto:false\}\)/,
+        '终态记录的手动压缩入口与主按钮的续跑操作分开');
+    assert.match(view,/record\?\.resumeAvailable===true/);
     // ② 懒加载会话也恢复可续记录（不再只限启动 hydrate 窗口）
     // B28：按需补水的实现搬进 session/ai-session-hydration-controller.ts，断言随实现走。
     const hydration = readFileSync(new URL('../../src/ai/session/ai-session-hydration-controller.ts', import.meta.url), 'utf8');
     assert.ok(hydration.includes('deps.restoreAgentRuns(session)'), '懒加载 hydrate 后必须恢复可续记录（幂等）');
     // ③ interrupted 态要有可读文案（曾落进空字符串）
-    assert.ok(view.includes("interrupted: '已中断（进程重启）'"), '状态表必须包含 interrupted');
+    assert.ok(view.includes("已中断（进程重启）"), '状态表必须包含 interrupted');
     // P1：终态记录与恢复记录都要带 worktree（否则结算后隔离区变孤儿，export/discard 够不着）
     assert.ok(sub.includes('worktree: sub.worktree || null'), 'pushSubAgentRecord 必须登记 worktree');
     assert.ok(sub.includes('worktree: detail.worktree || null'), 'restoreAgentRuns 必须登记 worktree');

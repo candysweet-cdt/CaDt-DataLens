@@ -16,7 +16,7 @@ globalThis.window ??= {addEventListener: noop, removeEventListener: noop, matchM
 const noopUiKeys = [
     'syncStreamView',
     'notifyStructure', 'scheduleOutlineSync', 'refreshSessionRail', 'updateContextCount',
-    'updateScrollButton', 'updateComposerTakeover', 'ensureProcessTicker',
+    'updateScrollButton', 'updateComposerTakeover',
     'renderLoadFailureCard', 'emptyState', 'profileOf',
     'groupTurns', 'appendInterruptedTurnNotice', 'paintRetryNote', 'paintQueueNote',
     'renderMessage', 'renderMarkdown', 'enhanceAICodeBlocks', 'resolveAIImages',
@@ -67,8 +67,6 @@ function makeDomain(overrides: any = {}) {
         sessionById: () => viewing,
         streamOf: () => undefined,
         sessionsPending: () => false,
-        anyStreaming: () => false,
-        isOpen: () => true,
         positionOverlays: noop,
         // 桩：pending 端口多给一个 asks（真源契约只声明 approvals / hasAsk / envCreations），as any 放行
         pending: {approvals: () => new Map(), asks: () => new Map(), envCreations: () => new Map()} as any,
@@ -86,7 +84,7 @@ function makeDomain(overrides: any = {}) {
         } as any,
         scroll: {
             stickBottomOn: () => false, setStickBottom: noop, scrollToBottom: noop,
-            tickRetryNote: noop, setScrollLastTop: noop, resetScrollGesture: noop, resetShrinkBurst: noop,
+            tickRetryNote: noop,
         },
         inlineEdit: {
             inlineEditOf: () => null, setInlineEdit: noop, snapshotInlineEdit: () => null,
@@ -97,7 +95,6 @@ function makeDomain(overrides: any = {}) {
             persistSessions: noop, sidecarStateOf: () => null, ensureArchivedSidecar: noop,
             fillArchivedSidecar: noop, openCompactSummary: noop,
             renderWindows: new Map(),
-            loadingEarlier: {get: () => false, set: noop},
         },
         usage: {
             turnUsageTotal: () => 0, turnUsageChip: () => null, turnClockLabel: () => '',
@@ -149,17 +146,6 @@ test('contextSummaryText：指定会话时不读输入框附件', async () => {
     }});
     await domain.contextSummaryText({id: 'other', messages: []});
     assert.deepEqual(attached, []);
-});
-
-test('noteForSession：只给当前查看会话塞提示，后台会话丢弃，ttl 透传', () => {
-    const notes = [];
-    const {domain} = makeDomain({ctx: {showNote: (text, isError, ttlMs) => notes.push([text, isError, ttlMs])}});
-    domain.noteForSession('s2', '后台', true);
-    assert.deepEqual(notes, []);
-    domain.noteForSession('s1', '前台', false);
-    assert.deepEqual(notes, [['前台', false, undefined]]);
-    domain.noteForSession('s1', '判定提示', false, 8000);
-    assert.deepEqual(notes.at(-1), ['判定提示', false, 8000]);
 });
 
 test('injectionStatusText：无 meta 给占位，有 meta 拼四段状态', () => {

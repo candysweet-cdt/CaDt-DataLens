@@ -64,15 +64,6 @@ export const EVENT_SCOPES = Object.freeze({
 
     // 工作区 / 资源
     'workspace-changed': 'workspace',
-    // 编排：派发 / 状态变化 / 统一停止 / 仲裁事件 / 交接 / 审计，按 payload.root 归属。
-    // 消费端统一 onApp 收后自行路由：普通窗口只收当前根；多工作区 harness 跨根全收
-    // （派发靠 ClaimBatch 互斥，仲裁/停止按 payload 里的工作区更新对应看板）。
-    'orchestration-dispatch': 'workspace',
-    'orchestration-changed': 'workspace',
-    'orchestration-stop': 'workspace',
-    'orchestration-arbiter-event': 'workspace',
-    'orchestration-arbiter-handoff': 'workspace',
-    'orchestration-audit': 'workspace',
     // git 仓库根监听（Go internal/watch/gitroot.go）：工作区是仓库子目录时，窗口自己的
     // workspace-changed 看不到仓库根上的提交 / 切分支。payload.root = 仓库根，消费端（只有
     // bridge/views/bridge-git.ts）onApp 收后按 root 自行路由。独立事件名是为了不往

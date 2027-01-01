@@ -124,6 +124,9 @@
     --dur-3: 240ms;
     --ease-out: cubic-bezier(.2, .7, .3, 1);
     --ease-in-out: cubic-bezier(.4, 0, .2, 1);
+    /* 角色动作与换句沿用 CSS 标准曲线，区别于面板和控件的快速缓停。 */
+    --ease-mascot-out: ease-out;
+    --ease-mascot-in-out: ease-in-out;
 
     /* ---- z 档位 --z-*（从 core/overlay-stack.ts 的 OVERLAY_TIERS 档位表导出）----
        档位表（低→高）：bar 100 < lightbox 1100 < dialog 2100 < modal 3100 < popover 4100 < menu 5100；

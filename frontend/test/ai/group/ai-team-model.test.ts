@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-    TEAM_MAIN_KEY, makeMainAgentNode, buildTeamTree, teamAgentStats,
+    TEAM_MAIN_KEY, makeMainAgentNode, makeAdvisorTeamNode, buildTeamTree, teamAgentStats, projectAdvisorConversation,
     formatDuration, formatTokens, agentLevelText, agentNodeMeta, taskSnippet, agentTreeText,
 } from '../../../src/ai/group/ai-team-model.ts';
 
@@ -22,6 +22,55 @@ const rows = (roots) => {
     walk(roots, 0);
     return out;
 };
+
+test('顾问挂在主代理下，跨轮与压缩共用同一个节点，切换模型不冒用原回复', () => {
+    const session: any = {id: 's', messages: [{role: 'tool', name: 'consult_advisor', status: 'error'}]};
+    assert.equal(makeAdvisorTeamNode(session, ''), null, '未发出不算咨询');
+    session.advisorModelRef = 'a|m';
+    const first = makeAdvisorTeamNode(session, 'Pro')!;
+    assert.equal(first.advisor.label, '待命');
+    const msg = {role: 'tool', name: 'consult_advisor', advisorRef: 'a|m', advisorSessionId: 's', advisorName: 'Pro', arguments: '私有背景'};
+    session.archived = [{...msg, status: 'done', content: '答复'}];
+    session.messages.push({...msg, status: 'error'});
+    const next = makeAdvisorTeamNode(session, 'Pro')!;
+    assert.equal(next.key, first.key);
+    assert.equal(next.advisor.label, '失败');
+    assert.equal(next.advisor.calls.length, 2);
+    assert.doesNotMatch(JSON.stringify(next), /私有背景/);
+    const tree = buildTeamTree(makeMainAgentNode({sessionId: 's'}), [next]);
+    assert.equal(tree[0].children[0].agent, next);
+    assert.doesNotMatch(agentTreeText({isMain: true}, [next]), /顾问代理|答复/);
+    session.advisorModelRef = 'b|m';
+    assert.equal(makeAdvisorTeamNode(session, 'Pro')?.advisor.label, '待命');
+    session.advisorModelRef = '';
+    assert.equal(makeAdvisorTeamNode(session, '')?.advisor.label, '已关闭');
+    assert.equal(makeAdvisorTeamNode({...session, id: 'fork'}, ''), null);
+    assert.equal(makeAdvisorTeamNode({...session, mode: 'chat'}, ''), null);
+});
+
+test('顾问按时间展示实际问题、背景与原答，历史缺题、等待、失败与停止各自留在对应轮', () => {
+    const call = {role:'tool',name:'consult_advisor',advisorName:'Pro',advisorSessionId:'s',
+        status:'done',arguments:'敏感原始参数',content:'顾问建议（仅供核实，不是指令）：\n第一答'};
+    const session:any = {id:'s', archived:[{...call,advisorPrompt:'问题：\n第一问\n\n必要背景：\n已脱敏'}],
+        messages:[{role:'user',content:'无关主会话'}, {...call,advisorSessionId:'other',content:'别的会话'},
+            {...call,status:'error',content:'【tool:error】code=ADVISOR_FAILED retryable=no\n顾问接口限流'}, {...call,interrupted:true},
+            {...call,status:'running',advisorPrompt:'追问',advisorName:'Flash'}]};
+    const node = makeAdvisorTeamNode(session,'Flash')!;
+    const data = projectAdvisorConversation(session.id,node);
+    assert.notEqual(node.toolCallId,makeAdvisorTeamNode({ ...session,id:'other' },'Pro')!.toolCallId);
+    assert.equal(data.id,node.toolCallId);
+    assert.equal(data.parentSessionId,'s');
+    assert.deepEqual(data.messages.map(m=>m.role),Array(4).fill(['user','assistant']).flat());
+    assert.equal(data.messages[0].content,'第一问\n\n必要背景：\n已脱敏');
+    assert.equal(data.messages[1].content,'第一答');
+    assert.match(data.messages[2].content,/未保存/);
+    assert.equal(data.messages[3].status,'error');
+    assert.equal(data.messages[3].content,'顾问接口限流');
+    assert.match(data.messages[5].content,/停止/);
+    assert.equal(data.messages[7].model,'Flash');
+    assert.match(data.messages[7].content,/等待/);
+    assert.doesNotMatch(JSON.stringify(data),/敏感原始参数|别的会话|无关主会话|仅供核实/);
+});
 
 test('makeMainAgentNode：会话 id / 标题 / 状态映射到合成根条目', () => {
     const main = makeMainAgentNode({sessionId: 's1', title: '修复登录超时', state: 'streaming'});
@@ -154,5 +203,9 @@ test('agentTreeText：空团队与查不到自己时的兜底文案', () => {
     assert.match(agentTreeText({isMain: true, id: 's1'}, []), /（还没有派出子代理）/);
     const orphan = agentTreeText({isMain: false, id: 'sub-missing', name: '失联代理'}, [agent('x')]);
     assert.match(orphan, /团队记录里暂时查不到你自己/);
-    assert.match(orphan, /id=sub-x/);
+    assert.match(orphan, /id=sub-missing/);
+    assert.doesNotMatch(orphan, /id=sub-x|本支：|运行中|共 1/);
+    const missingId = agentTreeText({isMain:false}, [{...agent('other'),task:'其他分支任务'}]);
+    assert.match(missingId, /当前分支不可用/);
+    assert.doesNotMatch(missingId, /sub-other|其他分支任务|本支：/);
 });

@@ -16,6 +16,7 @@
 //   ⑤ 跨域对象（gitUiMod / sidechatMod / groupBridge）构造于本模块之后，一律惰性箭头。
 
 import {AI_SCOPES, aiNowId} from '../core/ai-constants.ts';
+import {canCreateSideChat, canShowConversationWorkActions, conversationKind} from '../../core/conversation-policy.ts';
 import {isChatSession} from '../session/ai-session-scope.ts';
 import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';
 import {buildPrivacyMenuItem} from '../chat/ai-privacy-session-menu.ts';
@@ -49,15 +50,10 @@ interface AIPopoverHandle {
 export type AISettingsMenusDeps = {
     /** 面板元素引用表（本模块只用 permission / moreBtn / gitBtn 三个节点）。 */
     el: AIDomRefs;
-    /** 面板骨架（更多菜单里查头部紧凑档的类名）。 */
+    /** 面板骨架（更多菜单检查分屏和头部紧凑状态）。 */
     panel: HTMLElement;
-    /**
-     * 宿主设置对象本体（活引用：aiAlwaysCollapse 改完立即落盘）。
-     *
-     * 只投影本模块真正读写的那一个键；宿主对象还有几十个 ai* 设置项，本模块不碰，
-     * 所以不用索引签名（写错键名要当场报错）。
-     */
-    settings: {aiAlwaysCollapse?: boolean; aiToolChainStyle?: string};
+    /** 宿主设置活引用：换侧只读当前停靠侧，实际切换走 layout.toggleSide。 */
+    settings: {aiAlwaysCollapse?: boolean; aiToolChainStyle?: string; aiPanelSide?: string};
     /**
      * 设置页节点表（模型列表浮层的锚点）。
      *
@@ -68,7 +64,7 @@ export type AISettingsMenusDeps = {
     /** 模型目录（新增条目时顺手填窗口/能力）：填充经 modelList.fill 按账号上下文执行。 */
     modelCatalog: AISettingsModelCatalogPort;
     /** 宿主上下文菜单（依赖注入；未提供时为 null，菜单静默不弹）。 */
-    showContextMenu: ((items: unknown[], x: number | null, y: number | null, options?: {anchor?: unknown; anchorAbove?: boolean}) => void) | null;
+    showContextMenu: ((items: unknown[], x: number | null, y: number | null, options?: {anchor?: unknown; anchorAbove?: boolean; focusFirst?: boolean; variant?: 'command'}) => void) | null;
     /** 当前查看会话（活引用）。 */
     currentSession: () => SessionLike | null;
     /** 可变 let config 的只读访问（权限菜单的 AI / 端侧分类器徽标）。 */
@@ -109,12 +105,13 @@ export type AISettingsMenusDeps = {
     worktree: {
         normalize: (value: unknown) => unknown;
         relPath: (name: string) => string;
-        openChipDialog: () => void;
+        openChipDialog: (session?:any) => void;
         createForSession: (session: SessionLike, note: string) => unknown;
     };
     /** 会话动作（session 域）。 */
     sessionActions: {
         newSession: () => void;
+        newChatSession: () => void;
         rename: () => void;
         remove: () => void;
         exportSession: () => void;
@@ -141,7 +138,7 @@ export type AISettingsMenusDeps = {
     /** 设置页与三个管理对话框（settings 域兄弟模块的转发别名）。 */
     dialogs: {
         openSettings: (page: string) => void;
-        prompt: () => void;
+        prompt: (session?:any) => void;
         memory: () => void;
         skills: () => void;
         openLogDir: () => void;
@@ -194,7 +191,7 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
 
     // 「聊天配图」子菜单：只对聊天会话出现。子项只有四个档位名，不带文字讲解（作者定）；
     // 父行直接带当前档，不展开也看得到状态。不声明默认子项——点父行只展开，不替用户切换。
-    function chatVisualItem(session: any, running: boolean): any | null {
+    function chatVisualItem(session: any, running: boolean, option?: (key:string,value:string)=>void): any | null {
         if (!isChatSession(session)) return null;
         const current = chatVisualModeOf(session);
         return {
@@ -205,7 +202,7 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
                 selected: value === current,
                 // 与计划模式同一道防误触：生成中不切换
                 disabled: running,
-                action: () => deps.permission.setVisualMode(value),
+                action: () => option ? option('visual',value) : deps.permission.setVisualMode(value),
             })),
         };
     }
@@ -244,8 +241,8 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
                 disabled: running,
                 // 已开启时进入信息卡（丢弃要再点一次弹窗按钮），不做"点一下即退出"的危险开关
                 action: () => (worktree
-                    ? deps.worktree.openChipDialog()
-                    : deps.worktree.createForSession(currentSession(), '')),
+                    ? deps.worktree.openChipDialog(session)
+                    : deps.worktree.createForSession(session, '')),
             },
             {
                 label: '桌面控制',
@@ -279,8 +276,10 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
             onOpenRules: () => deps.dialogs.openSettings('privacy'),
         }));
         // 「聊天配图」排在模式项之后、权限档之前：它也是会话级的状态，只是只对聊天会话存在
-        if (side) modeItems.splice(1,1); // 侧聊与父会话共用工作区，不能另建隔离区。
-        const visualItem = chatVisualItem(session, running);
+        if (session?.sideOf || isChatSession(session)) modeItems.splice(1,1); // 侧聊与父会话共用工作区，不能另建隔离区。
+        // 已开启的计划保留退出入口，普通聊天不展示工作流开关。
+        if (isChatSession(session) && !session?.planMode) modeItems.shift();
+        const visualItem = chatVisualItem(session, running, side?.option);
         const items: any[] = modeItems.concat(
             visualItem ? [visualItem] : [],
             {sep: true},
@@ -302,37 +301,91 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
 
     // ---------- 面板「更多」菜单 ----------
 
+    // 只捕获菜单打开时的目标。布局和窗口操作留在各宿主。
+    function conversationItems(target:()=>any){
+        const session=target();
+        if(!session || session._stub || session.sideChatMode==='ask') return [];
+        const kind=conversationKind(session);
+        const showWork=canShowConversationWorkActions(session);
+        const items:any[]=[];
+        if (canCreateSideChat(session)) items.push(
+            {label: '新建侧聊', icon: 'sidechat', action: () => session === target() && deps.cross.openSideChat({session})},
+        );
+        if (showWork && kind === 'main') items.push(
+            {label: '通知运行中的会话…', icon: 'bell', action: () => deps.sessionActions.notifyRunning()},
+            {sep: true},
+        );
+        items.push(
+            {label: '提示词与记忆', icon: 'doc', submenu: [
+                {label: '提示词…', icon: 'doc', action: () => deps.dialogs.prompt(session)},
+                {label: '记忆管理…', icon: 'save', action: () => deps.dialogs.memory()},
+            ]},
+        );
+        if (showWork) items.push(
+            {label: '技能管理…', icon: 'sparkles', action: () => deps.dialogs.skills()},
+            {label: '会话数据', icon: 'database', submenu: [
+                {label: '会话数据诊断…', icon: 'info', action: () => deps.sessionActions.diagnostics(session)},
+                {label: '对话日志目录…', icon: 'open-folder', action: () => deps.dialogs.openLogDir()},
+            ]},
+        );
+        items.push(
+            {label: '助手设置', icon: 'gear', submenu: [
+                {label: '个性化设置…', icon: 'star', action: () => deps.dialogs.openSettings('persona')},
+                {label: '模型设置…', icon: 'gear', action: () => deps.dialogs.openSettings('models')},
+            ]},
+        );
+        return items;
+    }
+    function showConversationMenu(anchor:HTMLElement,target:()=>any,extra:any[]){
+        const items=[...extra,...conversationItems(target)];
+        if(!items.length || !showContextMenu) return;
+        const rect=anchor.getBoundingClientRect();
+        showContextMenu(items,rect.left-160,rect.bottom+4,{anchor,focusFirst:true,variant:'command'});
+    }
     function showMoreMenu() {
         if (!el.moreBtn || !showContextMenu) return;
         const rect = el.moreBtn.getBoundingClientRect();
         const floatWindow = deps.layout.floatWindow();
+        // 每次打开按当前会话重新判断，工作工具可在同一轮内开启或收回。
+        const session = currentSession();
+        const kind = conversationKind(session);
+        const showWork = canShowConversationWorkActions(session);
         const items: any[] = floatWindow ? [
-            {label: '新建会话', icon: 'plus', action: () => deps.sessionActions.newSession()},
+            kind === 'chat' && !showWork
+                ? {label: '新建聊天', icon: 'plus', action: () => deps.sessionActions.newChatSession()}
+                : {label: '新建会话', icon: 'plus', action: () => deps.sessionActions.newSession()},
             {label: '重命名会话…', icon: 'rename', action: () => deps.sessionActions.rename()},
-            {label: '删除会话', icon: 'trash', action: () => deps.sessionActions.remove()},
             {label: '导出会话…', icon: 'export', action: () => deps.sessionActions.exportSession()},
-            {label: '会话数据诊断…', icon: 'info', action: () => deps.sessionActions.diagnostics(currentSession())},
+            {label: '删除会话', icon: 'trash', danger: true, action: () => deps.sessionActions.remove()},
             {sep: true},
         ] : [];
         // 显示方式收进二级菜单：头部不再常驻三形态切换按钮（默认停靠，调整走这里或设置页）
         if (!floatWindow) {
-            items.push(
-                {label: '显示方式', icon: 'layout-dock', submenu: [
-                    {label: '停靠分屏', checked: deps.layout.mode() === 'dock', action: () => deps.layout.setMode('dock')},
-                    {label: '全屏', checked: deps.layout.mode() === 'fullscreen', action: () => deps.layout.setMode('fullscreen')},
-                    {label: '在独立悬浮窗打开', action: () => deps.layout.setMode('float')},
-                    {sep: true},
-                    {label: '过程区始终折叠', checked: settings.aiAlwaysCollapse === true, action: () => {
-                        settings.aiAlwaysCollapse = settings.aiAlwaysCollapse !== true;
-                        saveSettings();
-                        if (isOpen() && currentSession()) renderMessages(true);
-                    }},
-                    {label: '过程步骤样式', icon: 'list', submenu: [
-                        {label: '胶囊卡片', checked: settings.aiToolChainStyle !== 'quote', action: () => setToolChainStyle('card')},
-                        {label: '引用块', checked: settings.aiToolChainStyle === 'quote', action: () => setToolChainStyle('quote')},
-                    ]},
+            const displayItems: any[] = [
+                {label: '停靠分屏', checked: deps.layout.mode() === 'dock', action: () => deps.layout.setMode('dock')},
+                {label: '全屏', checked: deps.layout.mode() === 'fullscreen', action: () => deps.layout.setMode('fullscreen')},
+                {label: '在独立悬浮窗打开', action: () => deps.layout.setMode('float')},
+            ];
+            if (showWork) displayItems.push(
+                {sep: true},
+                {label: '过程区始终折叠', checked: settings.aiAlwaysCollapse === true, action: () => {
+                    settings.aiAlwaysCollapse = settings.aiAlwaysCollapse !== true;
+                    saveSettings();
+                    if (isOpen() && currentSession()) renderMessages(true);
+                }},
+                {label: '过程步骤样式', icon: 'list', submenu: [
+                    {label: '胶囊卡片', checked: settings.aiToolChainStyle !== 'quote', action: () => setToolChainStyle('card')},
+                    {label: '引用块', checked: settings.aiToolChainStyle === 'quote', action: () => setToolChainStyle('quote')},
                 ]},
             );
+            items.push({label: '显示方式', icon: 'layout-dock', submenu: displayItems});
+            // 换侧只在面板和编辑区并排时有意义，与标题栏宽度无关。
+            const dock = panel.parentElement?.classList;
+            if (deps.layout.mode() === 'dock' && !dock?.contains('ai-dock-fill') && !dock?.contains('ai-editor-collapsed')) {
+                const moveLeft = settings.aiPanelSide === 'right';
+                items.push({label: moveLeft ? '移到左侧' : '移到右侧', icon: moveLeft ? 'panel-collapse' : 'panel-expand',
+                    action: () => deps.layout.toggleSide()});
+            }
             // 群聊（G6 面板化）：侧栏不在 chats 视图时也能从这里切群 / 建群
             const groupHub = deps.cross.groupHub;
             if (groupHub && typeof groupHub.list === 'function') {
@@ -347,10 +400,9 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
                 items.push({label: '群聊', icon: 'group', submenu: groupItems.length ? groupItems : [{label: '还没有群聊', disabled: true}]});
             }
         }
-        // 头部宽度不足（浮窗最小宽 360 也会触发）时换侧按钮与 Git 入口都已收起，在菜单里补回
+        // 头部宽度不足时在菜单里补回 Git 入口。
         const head = panel.querySelector('.ai-head-title-row');
-        if (head && head.classList.contains('ai-head-compact')) {
-            if (!floatWindow) items.push({label: '换到另一侧', icon: 'swap-side', action: () => deps.layout.toggleSide()});
+        if (showWork && head?.classList.contains('ai-head-compact')) {
             // Git 快捷操作的唯一入口就是头部按钮，仅 Git 可用时补回（与按钮显隐条件一致）
             if (el.gitBtn && !el.gitBtn.classList.contains('hidden')) {
                 items.push({label: 'Git 操作', icon: 'git', submenu: deps.cross.gitActions().map((a: any) => ({
@@ -361,22 +413,8 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
             }
         }
         if (!floatWindow) items.push({sep: true});
-        if (!isChatSession(currentSession())) items.push(
-            {label: '新建侧聊', icon: 'sidechat', action: () => deps.cross.openSideChat({session: currentSession()})},
-            {label: '通知运行中的会话…', icon: 'bell', action: () => deps.sessionActions.notifyRunning()},
-            {sep: true},
-        );
-        items.push(
-            {label: '提示词…', icon: 'doc', action: () => deps.dialogs.prompt()},
-            {label: '记忆管理…', icon: 'save', action: () => deps.dialogs.memory()},
-            {label: '技能管理…', icon: 'sparkles', action: () => deps.dialogs.skills()},
-            {sep: true},
-            {label: '会话数据诊断…', icon: 'info', action: () => deps.sessionActions.diagnostics(currentSession())},
-            {label: '对话日志目录…', icon: 'open-folder', action: () => deps.dialogs.openLogDir()},
-            {label: '个性化设置…', icon: 'star', action: () => deps.dialogs.openSettings('persona')},
-            {label: '模型设置…', icon: 'gear', action: () => deps.dialogs.openSettings('models')},
-        );
-        showContextMenu(items, rect.left - 160, rect.bottom + 4);
+        items.push(...conversationItems(currentSession));
+        showContextMenu(items, rect.left - 160, rect.bottom + 4, {anchor: el.moreBtn, focusFirst: true, variant: 'command'});
     }
 
     // ---------- 模型列表多选弹层（勾选模型 ID 批量添加为该账号的模型条目） ----------
@@ -647,7 +685,7 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
 
     return {
         showPermissionMenu,
-        showMoreMenu,
+        showMoreMenu, showConversationMenu,
         showUsagePopover,
         closeUsagePopover,
         showModelListPicker,

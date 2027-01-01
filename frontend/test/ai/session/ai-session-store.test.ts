@@ -90,6 +90,8 @@ test('buildSessionMeta：archivedUsage 随 meta 持久化', () => {
     assert.equal(buildSessionMeta({id: 's2'}).archivedUsage, null);
 });
 import {createSessionDiskStore} from '../../../src/ai/session/ai-session-disk.ts';
+import {commitAgentHistory} from '../../../src/ai/agent/agent-history.ts';
+import {normalizeSession} from '../../../src/ai/session/ai-session-normalize.ts';
 
 function logOf(...events) {
     return encodeSessionLines(events);
@@ -216,6 +218,13 @@ test('buildSessionMeta：group 随 meta 持久化，且变化改变签名', () =
     const sig = (m) => metaSignature(buildSessionMeta(m));
     assert.notEqual(sig({id: 's1'}), sig({id: 's1', group: '前端'}), '改分组必须触发 meta 重写');
     assert.notEqual(sig({id: 's1', group: '前端'}), sig({id: 's1', group: '后端'}));
+});
+
+test('messageFingerprint：终帧只补传输指标也能触发重写', () => {
+    const message = {role: 'assistant', status: 'done', statusCode: 200};
+    for (const update of [{transport: 'http'}, {connectionReuse: 'new'}, {sentBytes: 42}]) {
+        assert.notEqual(messageFingerprint({...message, ...update}), messageFingerprint(message));
+    }
 });
 
 test('messageFingerprint：思考循环守卫状态变化要能触发重写', () => {
@@ -523,6 +532,34 @@ test('未落盘前缀在归档提交时映射为持久 ID，重放可查回来�
     assert.equal(c.through,loaded.archived[2]._mid);
     assert.equal(c.rows[0].mid,c.through);
     assert.doesNotMatch(JSON.stringify(c),/preview-/);
+});
+
+test('跨组归档原子重写失败不发布，原消息顺序、mid 和后续状态写回保留', async () => {
+    const backend = fakeBackend();
+    const store = makeDiskStore({backend});
+    const agent = {role:'tool', toolCallId:'a', status:'done', content:'派发', agent:{state:'running'}};
+    const old = {role:'user',content:'可归档'};
+    const session = newSession({messages:[
+        {role:'assistant',toolCalls:[{id:'a',name:'spawn_agent',arguments:'{}'}]},agent,old,
+        {role:'assistant',content:'保留'},
+    ]});
+    await store.persistSession(session);
+    const before = backend._logs.get('s1');
+    const mids = session._mids.slice();
+    backend.AISessionRewrite = async () => { throw new Error('模拟磁盘写入失败'); };
+    let published = false;
+    await assert.rejects(store.commitCompact(session,[old],{text:'摘要'},()=>true,()=>{published=true;}),
+        /模拟磁盘写入失败/);
+    assert.equal(published,false);
+    assert.equal(backend._logs.get('s1'),before);
+    assert.deepEqual(session._mids,mids);
+    assert.equal(session.messages[1],agent);
+    agent.agent.state='done';
+    await store.persistSession(session);
+    const replay = replaySessionLog(backend._logs.get('s1'));
+    assert.equal(replay.messages[1].agent.state,'done');
+    assert.deepEqual(replay.messages.map(m=>m._mid),mids);
+    assert.equal(replay.archived.length,0);
 });
 
 test('disk store: archive moves messages and keeps summary', async () => {
@@ -1273,4 +1310,195 @@ test('超过 1 MiB 的多字节 meta 在 archive 追加前被拒绝',async()=>{
     await assert.rejects(store.commitCompact(session,1,{text:'字'.repeat(400000)},()=>true,assert.fail),/1 MiB/);
     assert.equal(session.messages.length,2);
     assert.doesNotMatch(backend._logs.get('s1'),/"t":"archive"/);
+});
+
+function snapshotBackend() {
+    const base = fakeBackend();
+    const runs = new Map<string, string>();
+    const stats = {reads: 0, writes: 0};
+    return {
+        ...base, runs, stats,
+        async AISessionReadAgentRuns(id: string) {
+            stats.reads++;
+            if (!runs.has(id)) throw new Error('快照缺失');
+            return runs.get(id);
+        },
+        async AISessionWriteMetaWithRuns(id: string, data: string, snapshot: string) {
+            if (snapshot) {
+                stats.writes++;
+                runs.set(id, snapshot);
+            }
+            const slot = (stats.writes - 1) % 2;
+            await base.AISessionWriteMeta(id, JSON.stringify({...JSON.parse(data),agentRunsSlot:slot}));
+            return slot;
+        },
+    };
+}
+
+function agentSnapshots(size: number) {
+    return Array.from({length: 6}, (_, i) => ({
+        id: 'agent-' + i, parentSessionId: 's1', state: 'done', task: '检查' + i,
+        run: {messages: Array.from({length: 60}, (_, n) => ({
+            role: n ? 'assistant' : 'user', content: i + '/' + n + '字'.repeat(size),
+        }))},
+    }));
+}
+
+test('两名子代理并行写历史只延后所属会话的租约交接，退出等到回执触发的保存结束',async()=>{
+    const backend=fakeBackend(), store=makeDiskStore({backend});
+    let finishA!:()=>void,finishB!:()=>void;
+    const a=new Promise<void>(resolve=>{finishA=resolve;});
+    const b=new Promise<void>(resolve=>{finishB=resolve;});
+    const owner=newSession({messages:[{role:'user',content:'测试'}]});
+    store.trackAgentHistory(owner.id,a);
+    store.trackAgentHistory(owner.id,b.then(()=>store.persistSession(owner)));
+    let idle=false, flushed=false;
+    const waiting=store.whenIdle(owner.id).then(()=>{idle=true;});
+    const exiting=store.flush().then(()=>{flushed=true;});
+    finishA();
+    assert.deepEqual(await store.whenIdle('other'),{ok:true});
+    assert.equal(idle,false);
+    assert.equal(flushed,false);
+    finishB();
+    await Promise.all([waiting,exiting]);
+    assert.ok(backend._metas.has(owner.id));
+});
+
+test('完成回执清空最后一份续跑快照，压缩和重启仅取历史目录，清空会话同步删除', async()=>{
+    const info={id:'sub-first',rootSessionId:'s1',parentSessionId:'s1',state:'done',name:'校对'};
+    let history=[JSON.stringify(info),'{',JSON.stringify({...info,rootSessionId:'other'})], reads=0;
+    const backend={...snapshotBackend(),
+        async AISessionAppendAgentHistory(){},
+        async AISessionReadAgentHistory(){reads++;return '';},
+        async AISessionListAgentHistory(){return history;},
+        async AISessionClearAgentHistory(){
+            assert.equal(JSON.parse(backend._metas.get('s1')).agentRunsSlot,undefined);
+            history=[];
+        },
+    };
+    const store=makeDiskStore({backend});
+    const session=newSession({agentRuns:[{...agentSnapshots(1)[0],id:info.id}],messages:[
+        {role:'user',content:'任务',ts:1},{role:'assistant',content:'已派单',status:'done'},
+        {role:'user',content:'继续',ts:2},
+    ]});
+    await store.persistSession(session);
+    assert.equal(JSON.parse(backend._metas.get('s1')).agentRuns,undefined);
+    assert.equal(JSON.parse(backend.runs.get('s1')!)[0].id,info.id);
+    commitAgentHistory(session,info);
+    await store.persistSession(session);
+    assert.equal(backend.runs.get('s1'),'[]');
+    await store.commitCompact(session,2,{text:'摘要'},()=>true,()=>{
+        session.archived=session.messages.splice(0,2);
+        session.summary={text:'摘要'};
+    });
+    assert.doesNotMatch(backend._metas.get('s1'),/sub-first|_agentHistory/);
+    const cold=makeDiskStore({backend});
+    const [stub]=cold.toStubs(await cold.loadMetas(undefined),normalizeSession);
+    assert.equal(stub._agentHistory,undefined);
+    assert.equal(await cold.hydrateSession(stub),true);
+    assert.deepEqual(stub._agentHistory,[info]);
+    assert.deepEqual(stub.agentRuns,[]);
+    assert.equal(reads,0);
+    stub.messages=[];
+    await cold.resetSession(stub);
+    assert.deepEqual(history,[]);
+    assert.deepEqual(stub._agentHistory,[]);
+});
+
+for (const size of [870, 1000]) {
+    test('六份子代理快照' + (size === 870 ? '叠加摘要后超限' : '普通保存已超限') + '，可无损归档和懒加载', async () => {
+        const backend = snapshotBackend();
+        const store = makeDiskStore({backend});
+        const agentRuns = agentSnapshots(size);
+        const session = newSession({agentRuns, scope:'full', modelId:'m', messages:[
+            {role:'user',content:'任务',ts:1}, {role:'assistant',content:'答复',status:'done'},
+            {role:'user',content:'继续',ts:2},
+        ]});
+        await store.persistSession(session);
+        assert.deepEqual(await store.whenIdle('s1'), {ok:true});
+        assert.equal(backend.stats.writes, 1, '不论快照大小都走独立存储');
+        assert.ok(Buffer.byteLength(backend._metas.get('s1')) <= 1 << 20);
+        const summary = {text:'新'.repeat(23000),prev:{text:'旧'.repeat(19000)},upTo:2,trigger:{automatic:true}};
+        assert.ok(Buffer.byteLength(JSON.stringify({agentRuns, summary})) > 1 << 20);
+        await store.commitCompact(session, 2, summary, () => true, () => {
+            session.archived = session.messages.splice(0, 2);
+            session.summary = summary;
+        });
+        const json = backend._metas.get('s1');
+        assert.ok(Buffer.byteLength(json) <= 1 << 20);
+        assert.equal(JSON.parse(json).agentRuns, undefined);
+        assert.equal(JSON.parse(json).summary.text, summary.text);
+        assert.deepEqual(JSON.parse(backend.runs.get('s1')!), agentRuns);
+        assert.equal(session.agentRuns, agentRuns);
+        assert.equal(backend.stats.writes, 1);
+        const cold = makeDiskStore({backend});
+        const [stub] = cold.toStubs(await cold.loadMetas(undefined), normalizeSession);
+        stub.title = '重命名';
+        await cold.persistSession(stub);
+        await cold.whenIdle(stub.id);
+        assert.deepEqual(backend.stats, {reads:0, writes:1});
+        assert.equal(JSON.parse(backend._metas.get('s1')).title, '重命名');
+        assert.equal(await cold.hydrateSession(stub), true);
+        assert.equal(stub.scope, 'full');
+        assert.equal(stub.modelId, 'm');
+        assert.equal(stub.agentRuns.length, 6);
+        assert.deepEqual(stub.agentRuns[5].run.messages, agentRuns[5].run.messages);
+        assert.equal(stub.summary.prev.text, summary.prev.text);
+        assert.equal(stub.archived.length, 2);
+        assert.deepEqual(stub.messages.map(m => m.content), ['继续']);
+        assert.equal(cold.stubSession(stub), true);
+        assert.equal(stub.agentRuns, undefined);
+        assert.equal(await cold.hydrateSession(stub), true);
+        assert.deepEqual(backend.stats, {reads:2, writes:1});
+        stub.agentRuns[0].run.messages[1].content = '进展';
+        await cold.persistSession(stub);
+        await cold.whenIdle('s1');
+        assert.equal(backend.stats.writes, 2);
+        assert.equal(stub._metaDisk.agentRunsSlot, 1);
+        assert.equal(stub._metaDisk.agentRuns, undefined);
+        const [loaded] = await cold.loadAll(normalizeSession, undefined);
+        assert.equal(loaded.agentRuns[0].run.messages[1].content, '进展');
+        assert.equal(loaded.archived.length, 2);
+        assert.equal((backend._logs.get('s1').match(/"t":"archive"/g) || []).length, 1);
+    });
+}
+
+test('旧版内联快照能重开，超限非快照字段不能覆盖上次保存', async () => {
+    const backend = snapshotBackend();
+    const store = makeDiskStore({backend});
+    const session = newSession({agentRuns:agentSnapshots(1), messages:[{role:'user',content:'任务'}]});
+    const legacy = makeDiskStore({backend:{...backend,AISessionWriteMetaWithRuns:undefined}});
+    await legacy.persistSession(session);
+    const previous = backend._metas.get('s1');
+    assert.equal(JSON.parse(previous).agentRuns.length,6);
+    const [loaded] = await store.loadAll(normalizeSession, undefined);
+    assert.equal(loaded.agentRuns.length, 6);
+    assert.deepEqual(backend.stats, {reads:0, writes:0});
+    loaded.systemPrompt = '大'.repeat(400000);
+    await store.persistSession(loaded);
+    assert.equal((await store.whenIdle('s1')).ok, false);
+    assert.equal(backend._metas.get('s1'), previous);
+});
+
+test('独立快照首次写入失败不发布压缩，读失败不覆盖快照也不锁死正文', async () => {
+    const backend = snapshotBackend();
+    const errors: Error[] = [];
+    const store = makeDiskStore({backend,onError:(error: Error) => errors.push(error)});
+    const session = newSession({agentRuns:agentSnapshots(1000), messages:[
+        {role:'user',content:'任务'}, {role:'assistant',content:'答复',status:'done'},
+    ]});
+    const write = backend.AISessionWriteMetaWithRuns;
+    backend.AISessionWriteMetaWithRuns = async () => {throw new Error('快照保存失败');};
+    await assert.rejects(store.commitCompact(session, 1, {text:'摘要'}, () => true, assert.fail), /快照保存失败/);
+    assert.doesNotMatch(backend._logs.get('s1'), /"t":"archive"/);
+    backend.AISessionWriteMetaWithRuns = write;
+    await store.persistSession(session);
+    backend.AISessionReadAgentRuns = async () => {throw new Error('暂时不可读');};
+    const [loaded] = await store.loadAll(normalizeSession, undefined);
+    assert.match(errors.at(-1)!.message, /暂时不可读/);
+    assert.equal(loaded.messages.length, 2);
+    loaded.title = '仍能改名';
+    await store.persistSession(loaded);
+    assert.equal(JSON.parse(backend._metas.get('s1')).title, '仍能改名');
+    assert.equal(backend.stats.writes, 1);
 });

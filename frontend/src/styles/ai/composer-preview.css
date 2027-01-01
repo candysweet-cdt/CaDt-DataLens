@@ -1,0 +1,75 @@
+/* 输入框摘录始终在不可编辑的胶囊内随正常文档流排版，不覆盖输入面或另建滚动区。 */
+.composer-token.composer-expanded {
+    display: inline-grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    max-width: min(46em, 98%);
+    margin-block: .2em;
+    padding-block: .3em;
+    text-align: start;
+    vertical-align: middle;
+}
+.composer-token.composer-expanded:has(.composer-element-thumb) {
+    grid-template-columns: max-content max-content minmax(0, 1fr);
+}
+.composer-token.composer-expanded > .composer-excerpt {
+    grid-column: 1 / -1;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 8;
+    min-width: 0;
+    max-height: 11.6em;
+    padding-block-start: .25em;
+    border-block-start: 1px solid color-mix(in srgb, var(--token-color) 22%, transparent);
+    color: var(--text);
+    font: var(--fs-12)/1.45 var(--font-mono, monospace);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 4;
+    pointer-events: none;
+}
+.dialog.composer-media-preview { width: min(720px, 90vw); }
+.composer-media-preview :is(video, audio) { display: block; width: 100%; max-height: 70vh; }
+
+/* Ace 会延迟注入默认亮色主题。限定到当前编辑器，提高特异性，不影响主编辑器。 */
+.composer-excerpt :is(.hljs-keyword, .hljs-selector-tag),
+.composer-code-editor .composer-code-ace :is(.ace_keyword, .ace_storage) { color: var(--syn-keyword, var(--accent)); }
+.composer-excerpt :is(.hljs-string, .hljs-regexp, .hljs-addition),
+.composer-code-editor .composer-code-ace :is(.ace_string, .ace_string.ace_regex) { color: var(--code-val-string, var(--val-string)); }
+.composer-excerpt .hljs-number,
+.composer-code-editor .composer-code-ace .ace_constant.ace_numeric { color: var(--code-val-number, var(--val-number)); }
+.composer-excerpt :is(.hljs-attr, .hljs-attribute, .hljs-name),
+.composer-code-editor .composer-code-ace :is(.ace_entity.ace_name.ace_tag, .ace_meta.ace_tag) { color: var(--syn-attr, var(--orange)); }
+.composer-excerpt :is(.hljs-literal, .hljs-built_in, .hljs-type),
+.composer-code-editor .composer-code-ace :is(.ace_constant, .ace_constant.ace_language, .ace_support.ace_type) { color: var(--code-val-bool, var(--val-bool)); }
+.composer-excerpt :is(.hljs-comment, .hljs-quote),
+.composer-code-editor .composer-code-ace :is(.ace_comment, .ace_comment.ace_doc.ace_tag) { color: var(--syn-comment, var(--muted)); }
+.composer-excerpt :is(.hljs-title, .hljs-section),
+.composer-code-editor .composer-code-ace :is(.ace_entity.ace_name.ace_function, .ace_support.ace_function) { color: var(--syn-function, var(--accent)); }
+.composer-code-editor .composer-code-ace .ace_keyword.ace_operator { color: var(--syn-operator, var(--ace-punct)); }
+.composer-code-editor .composer-code-ace .ace_variable { color: var(--editor-text, var(--text)); }
+.composer-excerpt .hljs-deletion { color: var(--danger); }
+
+.dialog.composer-code-editor { width: min(680px, 94vw); }
+.composer-code-editor .dialog-body { padding-bottom: 6px; }
+.composer-code-editor .dialog-footer { align-items: center; flex-wrap: wrap; }
+.composer-code-error { flex: 1 1 auto; color: var(--danger); font-size: var(--fs-12); }
+.composer-code-surface { height: min(380px, 52vh); min-height: 0; }
+.composer-code-surface > :is(.composer-code-ace, .dlg-input) {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    resize: none;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--editor-bg, var(--bg));
+    color: var(--editor-text, var(--text));
+    font-family: var(--editor-font-family, var(--font-mono, monospace));
+    line-height: 1.5;
+    tab-size: 4;
+}
+.composer-code-surface > :focus-within { border-color: var(--accent); }
+.composer-code-editor .composer-code-ace .ace_gutter { background: var(--editor-bg, var(--panel)); color: var(--ace-gutter, var(--muted)); }
+.composer-code-editor .composer-code-ace .ace_cursor { color: var(--editor-text, var(--text)); }
+.composer-code-editor .composer-code-ace :is(.ace_gutter-active-line, .ace_marker-layer .ace_active-line) { background: var(--ace-active); }
+.composer-code-editor .composer-code-ace .ace_marker-layer .ace_selection { background: var(--ace-selection); }

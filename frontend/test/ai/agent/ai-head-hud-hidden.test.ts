@@ -112,11 +112,12 @@ function makeEnv(opts: any = {}) {
     const chipTerms = makeChip();
     const pop = makeEl('div');
     const headTitle = makeEl('span');
+    const headTitleEdit = makeEl('button');
     const panel = makeEl('div');
     let popKind = '';
     const session: any = {id: 's1', title: '会话一', messages: [], ...(opts.session || {})};
     const env: any = {
-        chipAgents, chipTerms, pop, headTitle, panel, session,
+        chipAgents, chipTerms, pop, headTitle, headTitleEdit, panel, session,
         state: {
             status: opts.status || {live: false},
             stops: [] as string[],
@@ -134,18 +135,19 @@ function makeEnv(opts: any = {}) {
     };
     env.hud = createAIHeadHud({
         ui: {renderSessionList() {}},
-        agentRegistry: new Map(),
+        agentRegistry: opts.registry || new Map(),
         bgJobEntries: () => opts.bgJobs || [],
         currentSession: () => session,
-        el: {headTitle, chipAgents, chipTerms, chipsPop: pop},
+        el: {headTitle, headTitleEdit, chipAgents, chipTerms, chipsPop: pop},
         flash: (text: string, error?: boolean) => env.state.flashes.push({text, error}),
         getChipsPopKind: () => popKind,
         getSessions: () => [session],
         panel,
         reconcileBgJobs: async () => {},
-        sessionById: () => session,
+        sessionById: (id:string) => opts.sessions?.get(id) || (session.id === id ? session : null),
         setChipsPopKind: (kind: string) => { popKind = kind; },
         openTermTab: null,
+        openAgentTeamTab: opts.openAgentTeamTab,
         hiddenBrowserStatus: opts.noStatus ? null : async () => {
             env.state.fetches++;
             return env.state.status;
@@ -180,17 +182,83 @@ function makeEnv(opts: any = {}) {
     } as any, {
         subAgents: new Map(),
         subAgentRecords: new Map(),
+        advisorModel: opts.advisorModel,
         unseenInboxCount: () => 0,
-        openAgentView: () => {},
+        openAgentView: opts.openAgentView || (() => {}),
         onAgentsChanged: () => {},
     });
     env.termCount = chipTerms.querySelector('.ai-chip-count');
     return env;
 }
 
+test('会话标题编辑按钮在占位会话隐藏，载入正文后可用', () => {
+    const env = makeEnv({session: {_stub: true}});
+    env.hud.updateHeadIdentity();
+    assert.equal(env.headTitleEdit.classList.contains('hidden'), true);
+    delete env.session._stub;
+    env.hud.updateHeadIdentity();
+    assert.equal(env.headTitleEdit.classList.contains('hidden'), false);
+});
+
 function browserRow(pop: any) {
     return (pop.children || []).find((child: any) => String(child.className || '').includes('ai-chips-browser-row')) || null;
 }
+
+test('团队摘要只展示一个顾问，咨询中点亮角标，无团队标签页时也能打开顾问对话', () => {
+    let opened: any;
+    const env = makeEnv({session: {advisorModelRef: 'a|m'}, advisorModel: () => 'Strong',
+        openAgentView: spec => { opened = spec; }});
+    const {hud, session} = env;
+    assert.deepEqual(hud.hudSummaryStats().advisor, {label: '待命', count: '未咨询'});
+    const call = {role: 'tool', name: 'consult_advisor', status: 'running', advisorName: 'Strong', advisorRef: 'a|m'};
+    session.messages.push({...call, status: 'done'}, call);
+    hud.refreshHeadChips();
+    assert.equal(env.chipAgents.classes.has('ai-chip-live'), true);
+    assert.equal(hud.hudSummaryStats().agentsTotal, 1);
+    assert.deepEqual(hud.hudSummaryStats().advisor, {label: '咨询中', count: '已咨询 2 次'});
+    call.status = 'done';
+    hud.refreshHeadChips();
+    assert.equal(env.chipAgents.classes.has('ai-chip-live'), false);
+    const host = makeEl();
+    hud.renderChipsPop('agents', {host, showTitle: false, onNavigate() {}});
+    assert.match(textOf(host), /顾问代理.*已回复.*已咨询 2 次.*Strong/);
+    findByClass(host, 'ai-chips-row-main').click();
+    assert.equal(opened.sessionId, session.id);
+    assert.equal(opened.toolCallId, hud.listAgentsForHud(session.id)[0].toolCallId);
+    assert.equal(opened.subId, '');
+    assert.equal(hud.listAgentsForHud('other').length, 0);
+});
+
+test('主对话已压缩时仍能从根会话找到嵌套子代理，旧派单不重复，不混入其他会话',()=>{
+    const {session,hud}=makeEnv({});
+    const top={id:'sub-top',key:'k1',toolCallId:'c1',name:'执行',rootSessionId:session.id,parentSessionId:session.id,state:'done'};
+    const nested={...top,id:'sub-nested',key:'k2',toolCallId:'c2',parentSessionId:top.id,state:'running'};
+    session._agentHistory=[top,nested,{...top,id:'sub-foreign',key:'k3',toolCallId:'c3',rootSessionId:'elsewhere'}];
+    session.messages=[];
+    const rows=hud.listAgentsForHud(session.id);
+    assert.deepEqual(rows.map(row=>row.subId),[top.id,nested.id]);
+    assert.equal(rows[1].parentSessionId,top.id);
+    assert.equal(rows[1].state,'interrupted');
+    session.messages.push({role:'tool',name:'spawn_agent',toolCallId:top.toolCallId,agent:top});
+    assert.equal(hud.listAgentsForHud(session.id).length,2);
+});
+
+test('摘要团队：仅 done 计入完成数，展示任务与档位，详情入口位于成员之后', () => {
+    const states = ['done', 'error', 'stopped', 'interrupted', 'running'];
+    const messages = states.map((state, i) => ({role: 'tool', name: 'spawn_agent', toolCallId: 'call-' + i,
+        agent: {id: 'agent-' + i, state, depth: 1, task: '检查界面', sandboxMode: 'workspace-write'}}));
+    let team = '';
+    const env = makeEnv({session: {messages}, openAgentTeamTab: spec => { team = spec.sessionId; }});
+    const stats = env.hud.hudSummaryStats();
+    assert.deepEqual([stats.agentsTotal, stats.agentsDone, stats.agentsRunning], [5, 1, 1]);
+    const host = makeEl();
+    env.hud.renderChipsPop('agents', {host, showTitle: false, onNavigate() {}});
+    assert.equal(findByClass(host, 'ai-sum-agent-task').textContent, '检查界面');
+    assert.equal(findByClass(host, 'ai-chips-sub').textContent, '第 2 层 · 可写');
+    assert.equal(host.children.at(-1).className, 'ai-sum-team-bar');
+    findByClass(host, 'ai-chips-pop-action').click();
+    assert.equal(team, 's1');
+});
 
 // ── 空闲实例 ───────────────────────────────────────────────────────────────
 
@@ -453,4 +521,25 @@ test('旧宿主没注入 stopBgJob：运行中的行也不画停止按钮（不�
     const row = jobRow(env.pop);
     assert.ok(row);
     assert.equal((row.children || []).some((c: any) => String(c.className || '').includes('ai-chips-job-stop')), false);
+});
+
+test('摘要按侧聊任务树隔离，嵌套代理只展示后代与自己启动的终端', () => {
+    const side = {id:'side',sideOf:'s1',messages:[]};
+    const agent = {id:'a',parentSessionId:'side',rootSessionId:'side'};
+    const sibling = {...agent,id:'b'};
+    const registry = new Map(['a','b','c','d'].map((id,i) => [id, {
+        subId:id, parentSessionId:['side','side','a','c'][i], rootSessionId:'side',
+        name:id, task:id, state:'running', depth:[1,1,2,3][i],
+    }]));
+    const bgJobs = [side,agent,sibling].map(session => ({session,message:{bg:{state:'running'}}}));
+    const {hud} = makeEnv({registry, bgJobs, sessions:new Map([['side',side]])});
+    assert.equal(hud.hudSummaryStats().agentsTotal,0);
+    assert.equal(hud.hudSummaryStats(side).agentsTotal,4);
+    assert.equal(hud.hudSummaryStats(side).termsTotal,3);
+    assert.equal(hud.hudSummaryStats(agent).agentsTotal,2);
+    assert.equal(hud.hudSummaryStats(agent).termsRunning,1);
+    assert.equal(hud.hudSummaryStats(sibling).agentsTotal,0);
+    const host = makeEl();
+    hud.renderChipsPop('agents',{host,session:agent,showTitle:false});
+    assert.equal(findByClass(host,'ai-sum-agent-task').textContent,'c');
 });

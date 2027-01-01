@@ -593,6 +593,7 @@ function openPluginEntryDialog(driver: any, existing: any) {
 // 行菜单（JetBrains 对齐）：浏览入口已移到树节点（双击表开标签页），这里只留连接级操作。
 function rowMenu(entry: any, anchorRect: any) {
     const snap = getSessionState(entry.id);
+    const globalConnection = entry.kind === 'mysql' || entry.kind === 'mariadb' || entry.kind === 'redis';
     const items: any[] = [];
     items.push({
         label: '打开查询控制台',
@@ -619,8 +620,10 @@ function rowMenu(entry: any, anchorRect: any) {
             },
         });
         items.push({
-            label: entry.allowEdit ? '允许编辑 ✓（点击关闭）' : '允许编辑（点击开启，断开重连后生效）',
-            icon: entry.allowEdit ? 'check' : 'unlock',
+            label: '允许编辑',
+            title: '断开重连后生效',
+            checked: !!entry.allowEdit,
+            icon: 'unlock',
             action: () => {
                 updateEntry(entry.id, {allowEdit: !entry.allowEdit});
                 deps.flash(entry.allowEdit ? '已关闭允许编辑，断开重连后生效' : '已开启允许编辑，断开重连后生效');
@@ -628,7 +631,7 @@ function rowMenu(entry: any, anchorRect: any) {
             },
         });
     }
-    if (entry.kind === 'mysql' || entry.kind === 'mariadb' || entry.kind === 'redis') {
+    if (globalConnection) {
         items.push({sep: true});
         items.push({
             label: '测试连接',
@@ -648,35 +651,19 @@ function rowMenu(entry: any, anchorRect: any) {
             },
         });
         items.push({
-            label: '属性…（连接管理）',
+            label: '连接属性…',
+            title: '在连接管理中编辑',
             icon: 'gear',
             action: async () => {
                 await openManageFor(entry.connectionId);
-            },
-        });
-        items.push({
-            label: '删除连接…（全局，含凭据）',
-            icon: 'trash',
-            action: () => {
-                (async () => {
-                    const cfg = (await globalConnections()).find((c: any) => c.id === entry.connectionId);
-                    if (!cfg) return;
-                    confirmDeleteConnection(deps, cfg, () => {
-                        // 全局删除：所有引用它的条目一并移除，会话与树缓存一并清
-                        disconnectSession(entry.id);
-                        tree.resetEntry(entry.id);
-                        getSettings()[REGISTRY_KEY] = listAll().filter((e: any) => e.connectionId !== cfg.id);
-                        persist();
-                        renderSidebar();
-                    });
-                })();
             },
         });
     }
     if (isPluginDbKind(entry.kind)) {
         items.push({sep: true});
         items.push({
-            label: '测试连接（连接即测）',
+            label: '测试连接',
+            title: '临时连接后立即断开',
             icon: 'zap',
             action: async () => {
                 const driver = pluginDbDriverOf(entry.kind);
@@ -710,7 +697,9 @@ function rowMenu(entry: any, anchorRect: any) {
     items.push({sep: true});
     items.push({
         label: '从工作区移除',
-        icon: 'close',
+        icon: 'minus',
+        danger: true,
+        title: globalConnection ? '保留全局连接配置和凭据' : undefined,
         action: () => {
             disconnectSession(entry.id);
             tree.resetEntry(entry.id);
@@ -719,7 +708,26 @@ function rowMenu(entry: any, anchorRect: any) {
             renderSidebar();
         },
     });
-    deps.ctxMenu.open(items, anchorRect.left, anchorRect.bottom + 2);
+    if (globalConnection) {
+        items.push({
+            label: '删除全局连接…',
+            title: '删除连接配置、凭据及所有工作区中的引用',
+            icon: 'trash',
+            danger: true,
+            action: async () => {
+                const cfg = (await globalConnections()).find((c: any) => c.id === entry.connectionId);
+                if (!cfg) return;
+                confirmDeleteConnection(deps, cfg, () => {
+                    disconnectSession(entry.id);
+                    tree.resetEntry(entry.id);
+                    getSettings()[REGISTRY_KEY] = listAll().filter((e: any) => e.connectionId !== cfg.id);
+                    persist();
+                    renderSidebar();
+                });
+            },
+        });
+    }
+    deps.ctxMenu.open(items, anchorRect.left, anchorRect.bottom + 2, {variant: 'command'});
 }
 
 // ---------- 面板渲染 ----------

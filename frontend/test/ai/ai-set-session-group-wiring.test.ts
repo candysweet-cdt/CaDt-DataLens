@@ -84,7 +84,7 @@ test('get_ai 返回 session.group / callerSession / sessionGroups', () => {
     assert.match(fn, /group: session\.group \|\| '',\n\s*messages:/);
     // bridgeListSessions（get_state 用）也带 group —— 实现搬进
     // ai/session/ai-session-queries.ts，行为断言在同名行为测试里；这里只钉接线。
-    assert.match(queries, /group: s\.group \|\| '',/, '全量列表字段仍是契约（编排页 / 窗口列表读它）');
+    assert.match(queries, /group: s\.group \|\| '',/, '全量列表字段仍是契约（窗口列表读它）');
     assert.match(panel, /bridgeListSessions: \(callerSessionId(?:\?\s*:\s*string)?\) => sessionQueries\.listSessions\(callerSessionId\)/, '宿主必须转发到 sessionQueries.listSessions');
 });
 
@@ -99,13 +99,15 @@ test('get_state 用精简会话列表 + 工作区列表，不再下发全量会�
     assert.doesNotMatch(state, /bridgeListSessions\(callerSessionId\)/);
     // 工作区聚合列表
     assert.match(state, /workspaces: aiPanel && aiPanel\.bridgeListWorkspaces \? aiPanel\.bridgeListWorkspaces\(\) : \[\]/);
-    // 技能表同步：声明身份 2 + 运行中 20 的语义与「按 id 找走 session_list / get_ai」的指引
+    // 技能表同步：声明身份 2 + 运行中 20 的语义与身份、投递、搜索各自的查询范围
     const line = constants.split('\n').find((l) => l.includes("name: 'get_state'"));
     assert.ok(line, '找不到技能表 get_state 行');
     assert.match(line, /身份会话/);
     assert.match(line, /运行中会话/);
     assert.match(line, /aiPanel\.workspaces/);
-    assert.match(line, /session_list \/ get_ai/);
+    assert.match(line, /get_ai 只查调用者与面板会话/);
+    assert.match(line, /session_list 最多列 50 个可投递会话/);
+    assert.match(line, /按关键词找会话用 session_search/);
 });
 
 // bridgeListSessionsBrief / bridgeListWorkspaces 的实现搬进

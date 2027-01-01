@@ -7,6 +7,7 @@
 // deps：buildImageStrip（宿主缩略图条）/ openAttachmentDoc（只读预览，惰性箭头——定义在宿主靠后）。
 import {createFileIcon} from '../../core/fileicons.ts';
 import {normalizeMessageAttachments} from './ai-inline-edit.ts';
+import {openComposerReference} from './composer-entity-open.ts';
 
 type AttachmentItem = {
     kind?: string;
@@ -152,14 +153,7 @@ export function createAIMessageAttachments(deps: AIMessageAttachmentsDeps) {
                 card.classList.add('clickable');
                 card.setAttribute('role', 'button');
                 card.tabIndex = 0;
-                const openRef = () => {
-                    const start = (item.range && item.range.start) || item.start || {};
-                    deps.openTargets!([{
-                        path: item.path as string,
-                        line: Number(start.line) || 0,
-                        column: Number(start.column) || 0,
-                    }]);
-                };
+                const openRef = () => openComposerReference(deps.openTargets,item);
                 card.addEventListener('click', openRef);
                 card.addEventListener('keydown', (e: KeyboardEvent) => {
                     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRef(); }

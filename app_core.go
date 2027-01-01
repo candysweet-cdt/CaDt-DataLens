@@ -67,7 +67,6 @@ import (
 	"datalens/internal/netguard"
 	"datalens/internal/notify"
 	"datalens/internal/oauthquota"
-	"datalens/internal/orchestration"
 	"datalens/internal/patch"
 	"datalens/internal/peerchat"
 	"datalens/internal/plugins"
@@ -154,7 +153,6 @@ type (
 	gitinfoService       = gitinfo.Service
 	desktopmcpService    = desktopmcp.Service
 	winutilService       = winutil.Service
-	orchestrationService = orchestration.Service
 	oauthQuotaService    = oauthquota.Service
 	storageBindings      = storage.Bindings
 	wipeguardBindings    = wipeguard.Bindings
@@ -239,7 +237,6 @@ type App struct {
 	*gitinfoService                                // Git 浅集成与图谱（internal/gitinfo）
 	*desktopmcpService                             // 桌面控制（windows-mcp）安装与诊断（internal/desktopmcp）
 	*winutilService                                // 系统光标等纯平台能力（internal/winutil）
-	*orchestrationService                          // 多会话编排控制面（internal/orchestration）
 	*oauthQuotaService                             // 通用 OAuth 额度查询（internal/oauthquota）
 	*storageBindings                               // 存储与清理（internal/storage）
 	*wipeguardBindings                             // 工作区破坏防护（internal/wipeguard）
@@ -459,7 +456,7 @@ func NewApp() *App {
 	}), dbclientService: dbclient.New(dbclient.Deps{Logf: writeAppLog}), gitinfoService: gitinfo.New(gitinfo.Deps{OnMutateWorktree: func() func() {
 		watch.BeginQuiet()
 		return watch.EndQuiet
-	}, DataContainer: dataContainerFn}), desktopmcpService: desktopmcp.NewService(), winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
+	}, DataContainer: dataContainerFn}), desktopmcpService: desktopmcp.NewService(), winutilService: &winutil.Service{}, oauthQuotaService: &oauthquota.Service{}, aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
 
 	a.Hub = peerchat.New(peerchat.Deps{
 		Root: appDataRoot, Provider: peerchat.Demo{},
@@ -639,7 +636,6 @@ func NewApp() *App {
 	a.storageBindings = storage.NewBindings(a.storage)
 	a.wipeguardBindings = wipeguard.NewBindings(a.wipeGuard)
 	a.resources.OnEvent = a.sessionIndex.ResourceChanged
-	a.wireServiceHooks()
 	a.autoStartService = autostart.New(appconfig.AutoStart, appconfig.SaveAutoStart)
 	// 外部工具能力槽的直调器：用户亲自点的功能（截图的文字识别）按槽里配置的后端调 MCP 工具，
 	// 不经 AI 会话与审批卡。读配置 / 列工具 / 调工具都在本壳接 MCP 客户端。

@@ -1,10 +1,11 @@
-// 宿主表只登记支线。不缓存主会话或消息节点，切换时每次查询都读取当前可见性。
-type ChatHost = {body: HTMLElement | null; root?: HTMLElement; isPanel?: boolean; refresh?: () => void};
+// 宿主表登记主会话和侧聊的标签页。面板随当前会话动态加入，避免切换时串页。
+import {settleConversationScroll} from '../../core/conversation/conversation-scroll.ts';
+type ChatHost = {body: HTMLElement | null; root?: HTMLElement; isPanel?: boolean; refresh?: () => void; refreshTakeover?: () => void};
 
 export type AIMessageHostsDeps = {
     visible: () => boolean;
     current: () => {id: string} | null;
-    panel: {root:HTMLElement;messages:()=>HTMLElement|null};
+    panel: {root:HTMLElement;messages:()=>HTMLElement|null;rendered?:()=>string};
     watch?: (id:string,enabled:boolean)=>Promise<unknown>;
 };
 
@@ -13,7 +14,7 @@ function sideObservation(watch:AIMessageHostsDeps['watch'],active:(id:string)=>b
     const registered = new Set<string>();
     const tails = new Map<string, Promise<void>>();
     function schedule(id:string, enable:boolean) {
-        if (!id.startsWith('side-v1-') || !watch) return;
+        if (!id || !watch) return;
         const pending = (tails.get(id) || Promise.resolve()).then(async () => {
             if (enable) {
                 if (!active(id) || registered.has(id)) return;
@@ -37,21 +38,22 @@ export function createAIMessageHosts(deps: AIMessageHostsDeps) {
     // 会话内容视图可以同时被多个宿主渲染（面板 / 支线标签页）：渲染是否落到 DOM 的判定收敛到 hasHost()，
     // 不要假设「面板当前查看的会话是唯一渲染目标」（旧守卫会让面板显示母会话时吞掉支线的流式块）。
     // 面板当前会话永远是第一宿主、查询时现算不进表；支线标签页挂载时登记、卸载时注销（bridge/bridge-sidechat-view.js）。
-    const sideChatHosts = new Map<string, Set<ChatHost>>(); // sessionId -> Set<host>
+    // 合帧标记跟随本次订阅，最后一个标签退出时随登记项一起失效。
+    const sideChatHosts = new Map<string, {hosts: Set<ChatHost>; pending: boolean}>();
     const {schedule,needsWatch} = sideObservation(deps.watch,id=>sideChatHosts.has(id));
     function registerSideChatHost(sessionId: string, host: ChatHost) {
         if (disposed || !sessionId || !host || !host.body) return;
-        let set = sideChatHosts.get(sessionId);
-        if (!set) {
-            set = new Set();
-            sideChatHosts.set(sessionId, set);
+        let entry = sideChatHosts.get(sessionId);
+        if (!entry) {
+            entry = {hosts: new Set(), pending: false};
+            sideChatHosts.set(sessionId, entry);
         }
-        const first = set.size === 0;
-        set.add(host);
+        const first = entry.hosts.size === 0;
+        entry.hosts.add(host);
         if (first || needsWatch(sessionId)) schedule(sessionId,true);
     }
     function unregisterSideChatHost(sessionId: string, host: ChatHost) {
-        const set = sessionId ? sideChatHosts.get(sessionId) : null;
+        const set = sideChatHosts.get(sessionId)?.hosts;
         if (!set) return;
         set.delete(host);
         if (!set.size) {
@@ -68,38 +70,77 @@ export function createAIMessageHosts(deps: AIMessageHostsDeps) {
             const viewed = deps.current();
             if (viewed && viewed.id === sessionId) list.push({isPanel: true, root: deps.panel.root, body: deps.panel.messages()});
         }
-        const set = sessionId ? sideChatHosts.get(sessionId) : null;
+        const set = sideChatHosts.get(sessionId)?.hosts;
         if (set) for (const host of set) if (host.body?.isConnected !== false) list.push(host);
         return list;
     }
-    // 增量更新（工具卡挂载 / 原位刷新）的落点：面板正在看就落面板，否则落第一个支线标签页
+    // 隐藏的标签仍接收更新，但不应吞掉未读状态。
+    function reading(id:string) {
+        return sideChatHostsOf(id).some(h=>h.isPanel || (h.body && h.body.checkVisibility?.()!==false));
+    }
+    function rendered(id:string) {
+        return sideChatHostsOf(id).some(h=>!!h.body && (!h.isPanel || !deps.panel.rendered || deps.panel.rendered()===id));
+    }
+    function eachBody(id:string,visit:(body:HTMLElement)=>void) {
+        for(const host of sideChatHostsOf(id)){
+            if(!host.body || (host.isPanel && deps.panel.rendered && deps.panel.rendered()!==id)) continue;
+            try { visit(host.body); } catch(error){console.warn('会话视图增量更新失败',error);}
+        }
+    }
+    // 只有需要唯一焦点的导航与设置操作选择一个宿主。
     function hostContainer(sessionId: string) {
         const hosts = sideChatHostsOf(sessionId);
         return hosts.length ? hosts[0].body : null;
     }
-    // 支线标签页宿主的贴底跟随：距底 80px 内算「在看尾部」，增量内容落进来就跟到底；
-    // 上翻阅读时保持原位（与宿主全量渲染的 nearBottom 判定同口径）
+    // 增量更新沿用所在消息区的跟随意图。
     function stickHostScroll(host: HTMLElement) {
-        const gap = host.scrollHeight - host.scrollTop - host.clientHeight;
-        if (gap <= 80) host.scrollTop = host.scrollHeight;
+        settleConversationScroll(host);
     }
     function hasHost(sessionId: string) {
         return sideChatHostsOf(sessionId).length > 0;
     }
+    // 只在事件抵达时匹配主面板。切页后不得使用发起异步操作时的选中状态。
+    function refreshSession(id:string, panel:()=>void) {
+        if(disposed || !id) return;
+        invalidate(id);
+        if(deps.visible() && deps.current()?.id===id) panel();
+    }
     // 会话数据在宿主外被改动（清空 / 回退确认 / 压缩收尾）时通知各支线标签页重绘
     function notifySideChatHosts(sessionId: string) {
-        const set = sessionId ? sideChatHosts.get(sessionId) : null;
-        if (!set) return;
-        for (const host of set) {
+        const entry = sideChatHosts.get(sessionId);
+        if (!entry) return;
+        entry.pending = false;
+        const set = entry.hosts;
+        for (const host of [...set]) {
+            if(!set.has(host) || host.body?.isConnected===false) continue;
             try {
                 if (typeof host.refresh === 'function') host.refresh();
-            } catch {
-                // 该宿主可能已卸载，仍须刷新后续支线。
-                continue;
+            } catch (error) {
+                console.warn('会话视图刷新失败',error);
             }
         }
     }
 
+    // 接管可能在流式工具调用中途发生。只同步已挂载的表单，不重绘消息或重置滚动位置。
+    function refreshTakeovers() {
+        for (const {hosts} of sideChatHosts.values()) for (const host of hosts) {
+            try {
+                host.refreshTakeover?.();
+            } catch (error) {
+                console.warn('标签页输入接管刷新失败', error);
+            }
+        }
+    }
+
+    // 同一轮的多个状态写入合成一次刷新，执行时重新查询仍订阅此会话的视图。
+    function invalidate(id: string) {
+        const entry = sideChatHosts.get(id);
+        if (!entry || entry.pending) return;
+        entry.pending = true;
+        queueMicrotask(() => {
+            if (entry.pending && sideChatHosts.get(id) === entry) notifySideChatHosts(id);
+        });
+    }
     function forEachId(visit: (id: string) => void) {
         for (const id of sideChatHosts.keys()) visit(id);
     }
@@ -111,7 +152,7 @@ export function createAIMessageHosts(deps: AIMessageHostsDeps) {
     }
 
     return {
-        registerSideChatHost, unregisterSideChatHost, sideChatHostsOf, hostContainer,
-        stickHostScroll, hasHost, notifySideChatHosts, forEachId, dispose,
+        registerSideChatHost, unregisterSideChatHost, sideChatHostsOf, eachBody, rendered, reading, hostContainer,
+        stickHostScroll, refreshSession, invalidate, hasHost, notifySideChatHosts, refreshTakeovers, forEachId, dispose,
     };
 }

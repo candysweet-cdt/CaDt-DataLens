@@ -21,6 +21,17 @@ test('侧栏树：必须提供 sessionApi 分派（插件 api 优先，内置回
     assert.ok(/return \(\(snap && snap\.api\) \|\| deps\.backend\) as DbSessionTreeDeps\[.backend.\];/.test(src), 'sessionApi 的回落顺序必须是 api → deps.backend');
 });
 
+test('侧栏树：Redis 删除单键和前缀必须可编辑、单独标红并交给确认入口', () => {
+    for (const confirm of ['deleteKeyConfirm', 'deleteByPrefixConfirm']) {
+        const start = src.indexOf(`if (snap.info.editable && deps.${confirm})`);
+        assert.ok(start >= 0, confirm);
+        const group = src.slice(start, src.indexOf('openTreeMenu(items', start));
+        assert.match(group, /sep: true[\s\S]*danger: true/);
+        assert.ok(group.includes(`action: () => deps.${confirm}(`));
+        assert.doesNotMatch(group, /subId|defaultSub/);
+    }
+});
+
 test('侧栏树：库清单/对象清单/表结构三处会话调用必须走 sessionApi', () => {
     assert.ok(/sessionApi\(entry\)\.DBListDatabases\(info\.id\)/.test(src), 'loadDatabases 必须走 sessionApi');
     assert.ok(/sessionApi\(entry\)\.DBListObjects\(info\.id, db\)/.test(src), 'loadObjects 必须走 sessionApi');

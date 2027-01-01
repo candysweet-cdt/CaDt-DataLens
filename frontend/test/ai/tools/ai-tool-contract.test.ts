@@ -42,6 +42,24 @@ function issueOf(checked: PreparedToolCall): ToolArgumentIssue {
     return issue;
 }
 
+test('read_reference：只认本次对象编号和严格字符窗口，拒绝伪造身份、定位点及授权', () => {
+    const ref = 'R0123456789abcdef';
+    const check = (args: unknown) => prepareToolCall('read_reference', args, AI_TOOL_DEFS.read_reference);
+    const basic = check({ref});
+    assert.deepEqual(basic.ok && basic.semanticArgs, {ref, view: 'summary', offset: 0, limit: 2000});
+    assert.ok(check({ref, view: 'content', offset: 65535, limit: 4096}).ok);
+    assert.ok(check({ref, view: 'summary', offset: 0, limit: 1}).ok);
+    for (const args of [null, [], {}, {ref: null}, {ref: [ref]}, {ref: 'R0123456789abcdeF'}, {ref: ref.slice(1)},
+        {ref: ref + '0'}, {ref: ref + '\n'}, {ref: ' ' + ref}, {ref: 'cadt-ref://patch/private'},
+        {ref, path: 'private'}, {ref, sessionId: 'private'}, {ref, approved: true}, {ref, view: 'body'},
+        {ref, view: null}, {ref, offset: 65536}, {ref, offset: -1}, {ref, offset: '0'}, {ref, offset: 0.1},
+        {ref, limit: 0}, {ref, limit: '1'}, {ref, limit: 4097}, {ref, limit: NaN}, {ref, limit: null}]) {
+        const issue = issueOf(check(args));
+        assert.equal(issue.code, 'INVALID_OPTION');
+        assert.doesNotMatch(formatToolArgumentMessage(issue), /private|R0123456789abcdef/);
+    }
+});
+
 test('read_file：截图中的四参数调用直接按行窗口通过，并给出纠偏提示', () => {
     const checked = prepareToolCall('read_file', {
         path: 'README.md', startLine: 1, endLine: 130, offset: 0, limit: 65536,

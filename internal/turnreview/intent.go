@@ -4,14 +4,13 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"time"
 )
 
 var ErrClosed = errors.New("turn review intent unavailable or already closed")
 
-// Pending is a metadata-only receipt issued before the first controlled
-// mutation. It holds no path, code, action, or replay capability. A new
-// process can display "uncertain" but cannot take over a former issuer's
-// unfinished operation. A Store must be shared by capture and finalization.
+// Pending 在封存前登记仅含元数据的发布意图，不再涉及工作区写入。
+// 它不含路径、代码或重放能力。新进程只能显示「不确定」，不能接管旧进程的未完成发布。
 func (s *Store) Pending(scope, session, turn string, generation int64, expectedEpoch ...string) error {
 	own, k, e := coords(scope, session, turn)
 	if e != nil || generation <= 0 {
@@ -66,6 +65,15 @@ func epochFor(own string, global, local uint64) string {
 // issuing a write intent, retaining a path/body, or running a collection.
 // Pending compares this token under the same cross-process lock as Clear.
 func (s *Store) Barrier(scope, session string) (string, error) {
+	return s.barrier(scope, session, 2*time.Second)
+}
+
+// TryReviewBarrier 只在开始采集时取一次清空代次；锁忙就跳过，不等待历史读写。
+func (s *Store) TryReviewBarrier(scope, session string) (string, error) {
+	return s.barrier(scope, session, 0)
+}
+
+func (s *Store) barrier(scope, session string, wait time.Duration) (string, error) {
 	own, _, e := coords(scope, session, "epoch")
 	if e != nil {
 		return "", e
@@ -75,7 +83,7 @@ func (s *Store) Barrier(scope, session string) (string, error) {
 	} else if e != nil {
 		return "", e
 	}
-	l, e := s.lock()
+	l, e := s.lockWithin(wait)
 	if e != nil {
 		return "", e
 	}

@@ -18,6 +18,7 @@ import {
     aiNowId,
 } from '../core/ai-constants.ts';
 import {cloneProfileForGroup} from '../config/ai-config-normalize.ts';
+import {syncAccountConnectionFields} from '../../core/ai-settings/model-list-ops.ts';
 import {
     normalizeReasoningEffortForMode, normalizeReasoningMode, parseReasoningCustom,
 } from '../../core/reasoning/levels.ts';
@@ -1124,8 +1125,6 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
 
     // 同步设置（§3.7 显式动作，以此账号为源）：白名单只含连接域字段；
     // 模型清单归分组（不再逐成员同步），成员的 apiKey / name / usage / proxy / extraHeaders / groupId 永不被覆盖。
-    const GROUP_SYNC_FIELDS = ['provider', 'baseURL', 'temperature',
-        'model', 'maxTokens', 'thinking', 'thinkingBudget', 'reasoningEffort', 'contextWindow'];
     function syncGroupFrom(source: any) {
         const groupMeta = groupMetaOf(source && source.groupId);
         if (!source || !groupMeta) return;
@@ -1137,12 +1136,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         askConfirm('把「' + (source.name || '账号') + '」的连接与模型设置同步到其余 ' + targets.length +
             ' 个成员？各成员的密钥、名称、用量配置不会被覆盖。',
             () => {
-                for (const target of targets) {
-                    for (const key of GROUP_SYNC_FIELDS) {
-                        target[key] = typeof source[key] === 'object' && source[key] !== null
-                            ? JSON.parse(JSON.stringify(source[key])) : source[key];
-                    }
-                }
+                for (const target of targets) syncAccountConnectionFields(source, target);
                 saveAIConfig();
                 renderModelList();
                 flash('已同步到 ' + targets.length + ' 个成员（密钥与用量配置保持不变）');
@@ -1645,6 +1639,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         if (!profile) return;
         const copy = JSON.parse(JSON.stringify(profile));
         copy.id = aiNowId('profile-');
+        copy.preferWebSocket = false;
         copy.name = (profile.name || '模型') + ' 副本';
         // 复制成员账号 = 新的独立账号：不静默继承分组关系（进组走「用此账号新建分组」/组管理）；
         // 模型归分组：副本的清单取生效清单深拷贝（组内成员看分组清单，散账号看自己的）

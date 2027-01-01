@@ -136,7 +136,6 @@ import {
 export {
     AI_DEFAULT_SYSTEM_PROMPT, AI_LEGACY_DEFAULT_PROMPTS, AI_BUILTIN_PROMPTS, aiNormalizedPromptText,
 } from '../../core/ai-settings/prompts.ts';
-// inline-visual 正文来自 VISUAL_RULES 单一来源、orchestrate 被单元测试按名断言。
 export const AI_BUILTIN_SKILLS = [
     {
         name: 'app-operations',
@@ -148,67 +147,9 @@ export const AI_BUILTIN_SKILLS = [
     {
         name: 'inline-visual',
         category: '设计',
-        summary: '解释原理、流程、架构或对比时在对话内直接画图。支持 SVG、HTML、Mermaid、ECharts、词云和 3D 卡片，无需写文件',
-        description: '在对话里直接用 ```svg / ```html / ```mermaid / ```echarts / ```graph / ```wordcloud / ```model 围栏画出可视化卡片（流程 / 架构 / 时序 / 对比 / 示意 / 图表 / 词云 / 3D 模型），不写文件、不开浏览器；用户说「画个图 / 没看懂 / 讲原理 / 看下结构 / 对比一下」，或答案靠图才讲清时优先使用',
+        summary: '在对话内直接画图。支持 SVG、HTML、Mermaid、ECharts、交互式二维和三维函数图、词云和 3D 卡片，无需写文件',
+        description: '在对话里直接用 ```svg / ```html / ```mermaid / ```echarts / ```plot / ```plot3d / ```graph / ```wordcloud / ```model 围栏画出可视化卡片（流程 / 架构 / 时序 / 对比 / 示意 / 图表 / 函数曲线 / 词云 / 3D 模型），不写文件、不开浏览器；用户说「画个图 / 没看懂 / 讲原理 / 看下结构 / 对比一下」，或答案靠图才讲清时优先使用',
         content: VISUAL_RULES.inlineVisual,
-    },
-    {
-        name: 'orchestrate',
-        category: '编排',
-        summary: '大型改造、分几批做或并行做时主动推荐 /orchestrate 编排与验收',
-        description: '把一个大改造交给内置编排生产线：按依赖拆批次、文件所有权隔离、自动验收与独立审查、失败自动返工。'
-            + '当任务规模超过单个会话的上下文（大重构 / 多阶段迁移 / 跨几十个文件）、用户说「分几批做」「并行做」「你来指挥」「用编排跑」，'
-            + '或你判断手工串行做不完 / 上下文会耗尽时主动推荐；与群聊（讨论）、spawn_agent（临时工）不同，编排是跨会话的生产线。'
-            + '斜杠输入 /orchestrate 可直接进入。',
-        // 只服务工作的内置技能：聊天面（未开启工作工具）不在技能索引里列它——编排工具要进入工作面才有
-        workOnly: true,
-        content: [
-            '# 编排生产线（orchestrate）',
-            '先估算批次数、依赖关键路径、并发会话数与返工成本；单会话能完成的局部修改直接处理。失败先核对批次证据、所有权与依赖，保留已验收结果，只重派受影响批次。',
-            '',
-            '用内置编排把一个大改造切成可独立验收的批次，交给多个独立会话按依赖图执行。这是会新建多个会话、烧大量 token、改大量文件、跑很久的动作——'
-            + '发起前先与用户把目标和边界聊清，任何权限档都会强制弹审批卡，不要重试绕过。',
-            '',
-            '## 1. 什么时候主动推荐编排',
-            '',
-            '| 场景 | 怎么做 |',
-            '| --- | --- |',
-            '| 任务超过单会话上下文（大重构 / 多阶段迁移 / 几十个文件） | **主动建议**用编排，说明会拆批、隔离文件、自动验收 |',
-            '| 用户说「分几批做 / 并行做 / 你来指挥 / 用编排跑」 | 直接走本流程 |',
-            '| 只是改几个文件、看个 diff、查个问题 | 用 edit_file / write_file / propose_patch，**不要**上编排 |',
-            '| 讨论方案、写文档、一次性问答 | 用群聊或普通会话，**不要**上编排 |',
-            '| 主代理派的一次性小工 | 用 spawn_agent，**不要**上编排 |',
-            '',
-            '推荐时一句话说清收益与代价：拆批隔离防互相覆盖、verify + 独立审查防假绿、失败自动返工；代价是要用户批准边界、会跑较久。用户点头后再调 `orchestration_plan`。',
-            '',
-            '## 2. 发起：调 orchestration_plan',
-            '',
-            '先与用户确认目标与边界，再提交计划。每个 batch 字段：',
-            '',
-            '- `id`：字母数字 ._-，≤64，计划内唯一；`title`：一句话；`spec`：本批完整任务说明（派单时原样注入新会话，别塞全局手册）。',
-            '- `owns`：相对工作区的可写 glob，只有 `*` 与 `**`；**空数组 = 只读设计批次**。不要把同一文件交给两个可能并行的批次。',
-            '- `dependsOn`：只依赖 work 批次，必须无环；不要自己编造「已完成」的依赖。审查批次由系统自动生成，不要自己写。',
-            '- `verify`：`{file, args, cwd, timeoutMs}`（exe + argv，**不走 shell**）；编排器会自己复跑，不采信执行者自报。没配 verify 就没人自动验收。',
-            '- `model`：默认省略（继承母会话当前模型）；换模型要用户在审批卡上授权白名单后才生效。',
-            '- `policy`：并发数、单批重试上限（≤2）、预算、超时、自主执行、开始前快照、终审——都在审批卡上改，卡上会显示完整 verify 命令与模型分配。',
-            '',
-            '## 3. 批准之后你做什么',
-            '',
-            '批准后有确定性 Router 按依赖与文件所有权推进，你只做判断性仲裁，**不要**自己动手改文件：',
-            '',
-            '- 查进度：`orchestration_status`（省略 id 列全部，给 id 看批次状态 / attempts / 失败分类）；也可看侧栏「应用页面 → 编排」看板。',
-            '- 需要裁决时（某批 blocked / 重派用尽 / 审查不可用）：Router 会把事件投给你并唤醒，用 `orchestration_control` 决定跳过 / 改 spec / 重派 / 回答用户问题 / 关闭事件。',
-            '- `orchestration_control` 非完全权限档每次弹确认卡；完全权限下普通控制动作直接执行，只有 `stop` 仍确认一次（会终止其他执行会话）。拿不准先 `orchestration_status`。',
-            '- 编排整体完成后汇总成果向用户汇报；收尾写工作日志。',
-            '',
-            '## 4. 边界（别踩）',
-            '',
-            '- 编排只产出改动与验收记录，**不做**自动提交 / 自动合并 / 自动回滚；需要后路就在审批卡勾「开始前快照」。',
-            '- 本期只做单工作区；`workspaces` 长度必须为 1。',
-            '- Worker 默认拿不到 Shell / 终端 / MCP / 补丁工具，写文件受 `owns` 闸约束——这是写闸承诺，不靠 prompt 自觉。',
-            '- 不逐批自动审查：全部批次收尾后按审批卡选项统一做终审；终审会话只读，会做反向验证（「把实现删掉这条测试会不会红」），没跑成不放行。',
-            '- 与群聊（讨论）、spawn_agent（临时工）区分开：编排是跨会话的生产线，三者不要混用。',
-        ].join('\n'),
     },
 ];
 
@@ -390,24 +331,19 @@ export function isBridgeSendCommand(text: string): boolean {
 
 export const AI_COMMANDS = [
     {name: '/side', desc: '新建侧边会话，可在命令后输入问题'},
-    {name: '/context', desc: '查看上下文用量估算'},
     {name: '/compact', desc: '压缩上下文：摘要 + 保留最近 6 条；可带重点指令，如 /compact 保住补丁库方案'},
-    {name: '/clear', desc: '清空当前会话消息'},
-    {name: '/help', desc: '列出可用命令'},
-    {name: '/model', desc: '切换 AI 配置'},
-    {name: '/export', desc: '导出会话为 Markdown'},
-    {name: '/memory', desc: '打开记忆管理'},
-    {name: '/schedule', desc: '打开定时任务管理'},
     {name: BRIDGE_SEND_COMMAND, desc: '发给外部适配器，格式为 /bridge-send 参与者 消息'},
     {name: BRIDGE_REPLY_COMMAND, desc: '回复外部来信，格式为 /bridge-reply 参与者 消息ID 回复正文'},
-    {name: '/skill', desc: '打开技能管理'},
-    {name: '/persona', desc: '打开个性化设置（称呼 / 名字 / 回复风格 / 人设 / 长期指令）'},
     {name: '/plan', desc: '进入计划模式（/plan off 关闭，/plan 指令 直接开始规划）'},
     {name: '/init', desc: '生成 AGENTS.md 模板（走写审批）'},
-    {name: '/patch', desc: '把改动做成 .patch 补丁待审批（可带需求）'},
-    {name: '/diff', desc: '只看本次改动的差异，不写文件'},
     {name: '/worktree', desc: '创建隔离工作区（普通目录无需 Git；仓库可用 /worktree --snapshot 强制快照）'},
 ];
+
+// 只有完整注册的首词才是命令；技能是显式插入的附件，不在提交阶段扫描或猜测。
+export function composerCommandOf(text: string) {
+    const first = text.trimStart().split(/\s+/, 1)[0];
+    return first.startsWith('/') ? AI_COMMANDS.find(cmd => cmd.name === first) : undefined;
+}
 
 // ===== 数值与文本工具 =====
 export function aiClamp(value: number, min: number, max: number): number {
@@ -709,10 +645,10 @@ export function aiEstimateVideoTokens() {
 }
 
 // ===== 上下文横幅与溢出判断 =====
-// 上下文提醒条的显隐判定：达到压缩阈值即提醒；用户点 × 关闭后按「再涨 5%」档位重新提醒
+// 上下文提醒条的显隐判定：达到 80%即提醒；用户点 × 关闭后按「再涨 5%」档位重新提醒
 // （dismissedAt 为关闭时的整数百分比，会话内记忆）。压到阈值以下自然隐藏，与关闭态互不干扰。
-export function aiCtxBannerShow(percent: any, threshold: any, dismissedAt: any) {
-    if (!(Number(percent) >= Number(threshold))) return false;
+export function aiCtxBannerShow(percent: any, dismissedAt: any) {
+    if (!(Number(percent) >= 0.8)) return false;
     return dismissedAt == null || Math.round(Number(percent) * 100) >= dismissedAt + 5;
 }
 
@@ -749,7 +685,7 @@ function aiGroupDigits(value: any) {
 }
 
 // 上下文提醒条的文案与状态：percent = tokens / windowSize。
-// - 'suggest'：达到压缩阈值、仍有发送余量（琥珀提醒）；
+// - 'suggest'：达到 80%、仍有发送余量（琥珀提醒）；
 // - 'over'：达到发送硬门槛（红色门禁；blocked 与显隐无关，updateCtxBanner 据此回写发送门禁）。
 // compactBlocked（估算 >100%）：整体压缩请求会把整段会话一起发给模型，直接发不出去；但
 // startCompact 有超窗兜底（按窗口比例截断转录），此时压缩仍可用、只是摘要略粗。所以这里只

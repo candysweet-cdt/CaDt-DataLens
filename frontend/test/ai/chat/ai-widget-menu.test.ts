@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {CAPTURING_CLASS, createAIWidgetMenu} from '../../../src/ai/chat/ai-widget-menu.ts';
-import {scrollHeld, setScrollHeld, setStickBottom, stickBottomOn} from '../../../src/ai/chat/ai-scroll-runtime.ts';
+import {conversationScrollState} from '../../../src/core/conversation/conversation-scroll-state.ts';
 import {installCaptureGlobals} from '../../_helpers/capture-globals.ts';
 
 // 一张已挂好的活 HTML 卡（没有 SVG 可取）：围栏源码在 .ai-widget-src code 里，画面在 .ai-widget-body 里。
@@ -44,7 +44,7 @@ function harness(opts: {captureRegion?: ((rect: any) => Promise<string>) | null;
         panel: () => panel as any,
         captureRegion: opts.captureRegion === null ? null : async (rect: any) => {
             shots.push(rect);
-            seen.push({held: scrollHeld(), stick: stickBottomOn(), capturing: classes.has(CAPTURING_CLASS)});
+            seen.push({held: conversationScrollState(live.scroller).scrollHeld(), stick: conversationScrollState(live.scroller).stickBottomOn(), capturing: classes.has(CAPTURING_CLASS)});
             return 'png';
         },
         copyText: async (text: string, label?: string) => { copied.push([text, label]); },
@@ -94,7 +94,6 @@ test('复制为图像：可截带到不了底部堆叠区，拼接期间暂停�
         set src(_url: string) { queueMicrotask(() => this.onload?.()); }
     };
     const env = installCaptureGlobals({dpr: 1, width: 800, height: 1000});
-    setStickBottom(true);
     try {
         const h = harness({stackTop: 700});
         await h.menu.forTarget({closest: () => h.live.widget})!.copyImage!.action();
@@ -105,8 +104,8 @@ test('复制为图像：可截带到不了底部堆叠区，拼接期间暂停�
         assert.ok(h.seen.length && h.seen.every(state => !state.stick && state.held && state.capturing), JSON.stringify(h.seen));
         // 结束后：滚动位置还原，三样都恢复
         assert.equal(h.live.scroller.scrollTop, 0);
-        assert.equal(stickBottomOn(), true);
-        assert.equal(scrollHeld(), false);
+        assert.equal(conversationScrollState(h.live.scroller).stickBottomOn(), true);
+        assert.equal(conversationScrollState(h.live.scroller).scrollHeld(), false);
         assert.equal(h.classes.has(CAPTURING_CLASS), false);
         // node 里没有剪贴板 API：给的是「剪贴板不支持」而不是「已复制」
         assert.deepEqual(h.flashes, [['剪贴板不支持图像', true]]);
@@ -114,7 +113,6 @@ test('复制为图像：可截带到不了底部堆叠区，拼接期间暂停�
         env.restore();
         (globalThis as any).requestAnimationFrame = saved.raf;
         (globalThis as any).Image = saved.image;
-        setScrollHeld(false);
     }
 });
 

@@ -11,11 +11,9 @@ function make(opts) {
         todos: {resetDoneTimer: (id) => log.reset.push(id)},
         session: {
             persist: () => { log.persisted += 1; },
-            current: () => o.current || null,
         },
         view: {
-            isOpen: () => o.open !== false,
-            render: () => { log.rendered += 1; },
+            render: (target) => { if (o.open!==false && target===o.current) log.rendered += 1; },
         },
     });
     return {handlers, log};

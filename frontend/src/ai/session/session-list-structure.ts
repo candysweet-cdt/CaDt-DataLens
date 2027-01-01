@@ -11,7 +11,7 @@
 // 纪律（改渲染时必须同步这里）：
 //   · 本模块只描述「会新增/删除/移动节点」的结构。条目内部随状态变化的**内容**
 //     （running / pending / unread / 标题 / 条数 / 时间 / 高亮）不进结构键——它们由快路径更新。
-//   · 会新增/删除节点的**条目徽标**（置顶针 / 支线 / 定时 / 编排 / 临时 / 超限）用
+//   · 会新增/删除节点的**条目徽标**（置顶针 / 支线 / 定时 / 临时 / 超限）用
 //     itemStructureToken 计入键：徽标增减必须重建（快路径只改文本与状态，不做徽标增删）。
 //   · 新增一种分区 / 分组层 / 可折叠层时，必须在这里加节点，否则列表会「结构变了但不重建」
 //     （症状：过滤后条目残留、折叠没收起）。test/ai/session/session-list-structure.test.ts
@@ -84,10 +84,6 @@ export type ItemTokenInput = {
     overLimit: boolean;
     /** 绑定该会话的定时任务 id（数量与「定时 N」文案同源）。 */
     schedIds: string[];
-    /** 编排父会话的汇总（无则为 null）：有汇总即渲染「编排 x/y」+ 打开按钮 + 折叠箭头。 */
-    orchParent: {done: number; total: number; failed: boolean; attention: boolean; openable: boolean} | null;
-    /** 编排批次子项的徽标（无则为 null）：批次 id + 状态文案。 */
-    orchChild: {batchId: string; status: string} | null;
     /** 自定义标签徽标的布局 + 有序 tags 指纹（`tagBadgePlan().token` 产物；不含颜色序号）。 */
     tagsToken?: string;
 };
@@ -131,7 +127,7 @@ export function structureKeyOf(nodes: readonly StructureNode[]): string {
     }).join('\n');
 }
 
-/** 条目徽标结构键（纯函数）。文本也计入：徽标文案变化（如编排进度、批次状态）走重建。 */
+/** 条目徽标结构键（纯函数）。文本也计入：徽标文案变化走重建。 */
 export function itemStructureToken(input: ItemTokenInput): string {
     const parts: string[] = [];
     if (input.pinned) parts.push('pin');
@@ -139,11 +135,6 @@ export function itemStructureToken(input: ItemTokenInput): string {
     if (input.sideBadge) parts.push('side');
     if (input.overLimit) parts.push('over');
     if (input.schedIds.length) parts.push('sched' + input.schedIds.length);
-    if (input.orchParent) {
-        const p = input.orchParent;
-        parts.push('orch' + p.done + '/' + p.total + (p.failed ? '!' : '') + (p.attention ? '?' : '') + (p.openable ? '+' : ''));
-    }
-    if (input.orchChild) parts.push('batch:' + input.orchChild.batchId + ':' + input.orchChild.status);
     if (input.tagsToken) parts.push('tags=' + input.tagsToken);
     return parts.join(',');
 }
@@ -177,6 +168,8 @@ export type CaptureStructureInput = {
     /** 首次读盘未完成：渲染的是「正在读取会话…」占位。 */
     pending: boolean;
     filterText: string;
+    /** 宿主提供完整命中集（含工作区名称和侧聊），缺省时只匹配标题和 ID。 */
+    filterHits?: ReadonlySet<string>;
     archivedOpen: boolean;
     sectionFolded?: (section: SessionSection) => boolean;
     currentId: string;
@@ -188,7 +181,7 @@ export type CaptureStructureInput = {
     sortMode: string;
     /** 自定义顺序表（工作区归一 key 序列）；仅 sortMode 为 'custom' 时参与分组比较。 */
     workspaceOrder: readonly string[];
-    /** 已按活跃度 + 支线 + 编排排序的全集（含归档）。 */
+    /** 已按活跃度 + 支线排序的全集（含归档）。 */
     ordered: StructureSession[];
     /** 用户显式展开/折叠过的分组（读口：键 → true / false / undefined）。 */
     groupOverrideOf: (key: string) => unknown;
@@ -196,12 +189,6 @@ export type CaptureStructureInput = {
     pageCountOf: (pageKey: string) => unknown;
     /** 子分组是否被用户显式折叠（读口）。 */
     subgroupFoldedOf: (pageKey: string) => boolean;
-    /** 编排批次父会话 id（仅当该会话是「父会话存在」的批次子项时非空）。 */
-    orchParentOf: (sessionId: string) => string;
-    /** 该会话是否属于某个批次（父会话存在）。 */
-    isOrchChild: (sessionId: string) => boolean;
-    /** 编排批次分组是否展开（含默认规则）。 */
-    orchGroupExpanded: (parentId: string) => boolean;
 };
 
 type WorkspaceGroup = {
@@ -230,18 +217,9 @@ export function captureSessionListStructure(input: CaptureStructureInput): {node
         push({kind: 'empty', variant: 'sessions'});
         return {nodes, key: structureKeyOf(nodes)};
     }
-    const hasSession = (id: string) => input.ordered.some((session) => session.id === id);
-
-    // 过滤 + 编排批次折叠（与渲染代码的 filtered 同一口径）：
-    // 有过滤词时命中集全部展开（不藏批次子项）；无过滤词时批次子项跟随父会话的展开态。
     const filtered = input.ordered.filter((session) => {
-        if (input.filterText && !sessionFilterHit({id: session.id, title: session.title}, input.filterText)) return false;
-        if (input.filterText) return true;
-        const parentId = input.orchParentOf(session.id);
-        if (!parentId) return true;
-        // 当前正在看的批次会话不能被折叠藏掉。
-        if (input.currentId && input.currentId === session.id) return true;
-        return !hasSession(parentId) || input.orchGroupExpanded(parentId);
+        if (input.filterText) return input.filterHits?.has(session.id) ?? sessionFilterHit(session, input.filterText);
+        return true;
     });
     if (!filtered.length) {
         push({kind: 'empty', variant: 'filter'});
@@ -251,7 +229,8 @@ export function captureSessionListStructure(input: CaptureStructureInput): {node
     const activeList = filtered.filter((session) => !session.archived);
     const archivedList = filtered.filter((session) => session.archived);
 
-    const folded = (section: SessionSection) => !input.filterText && !!input.sectionFolded?.(section);
+    // 宿主已为筛选结果提供独立的折叠状态。这里与渲染层读取同一份选择。
+    const folded = (section: SessionSection) => !!input.sectionFolded?.(section);
     // 置顶区（不受工作区分组与时间排序影响）。
     const pinnedList = activeList.filter((session) => session.pinned);
     if (pinnedList.length) {
@@ -278,7 +257,7 @@ export function captureSessionListStructure(input: CaptureStructureInput): {node
         }
     }
     if (archivedList.length) {
-        const archivedOpen = input.archivedOpen || !!input.filterText;
+        const archivedOpen = input.archivedOpen;
         push({kind: 'archHead', open: archivedOpen, count: archivedList.length});
         if (archivedOpen) pushWorkspaceGroups(archivedList, true, false);
     }
@@ -324,8 +303,7 @@ export function captureSessionListStructure(input: CaptureStructureInput): {node
         }
         for (const group of groups) {
             if (showHeaders) {
-                // 过滤时命中分组一律展开（否则收起的非当前工作区会吞掉匹配的会话）。
-                const expanded = !!input.filterText || workspaceGroupExpanded(group.key, group, groupEnv);
+                const expanded = workspaceGroupExpanded(group.key, group, groupEnv);
                 const collapsed = collapsible && !expanded;
                 push({kind: 'groupHead', key: group.key, collapsed, current: group.current});
                 if (collapsed) continue;
@@ -335,7 +313,7 @@ export function captureSessionListStructure(input: CaptureStructureInput): {node
             if (showSubHeaders) {
                 for (const sub of subgroups) {
                     const pageKey = subgroupPageKey(archived, group.key, sub.name);
-                    const folded = !input.filterText && input.subgroupFoldedOf(pageKey);
+                    const folded = input.subgroupFoldedOf(pageKey);
                     push({kind: 'subHead', pageKey, folded});
                     if (!folded) pushBucket(sub, pageKey);
                 }
@@ -347,45 +325,32 @@ export function captureSessionListStructure(input: CaptureStructureInput): {node
 
     function pushBucket(sub: {sessions: StructureSession[]}, pageKey: string): void {
         const bucketList = sub.sessions;
-        // 分页只数「顶层会话」：编排批次是父会话的子项，折叠/展开不能挤掉其他顶层会话。
-        const topLevel = bucketList.filter((session) => !input.isOrchChild(session.id));
-        const topIndex = new Map(topLevel.map((session, index) => [session.id, index]));
+        const topIndex = new Map(bucketList.map((session, index) => [session.id, index]));
         // 过滤时分页失效（命中集本来就小，再藏一批反而像丢结果）。
         let visibleTop = input.filterText
-            ? topLevel.length
-            : Math.min(Number(input.pageCountOf(pageKey)) || AI_SESSION_GROUP_PAGE, topLevel.length);
-        // 当前会话即使排在分页之外也保持可见（若当前是批次子项，保留其父行）。
+            ? bucketList.length
+            : Math.min(Number(input.pageCountOf(pageKey)) || AI_SESSION_GROUP_PAGE, bucketList.length);
         if (input.currentId) {
-            const topId = input.orchParentOf(input.currentId) || input.currentId;
-            const activeIndex = topIndex.get(topId);
-            if (activeIndex != null && activeIndex >= visibleTop) visibleTop = Math.min(topLevel.length, activeIndex + 1);
+            const activeIndex = topIndex.get(input.currentId);
+            if (activeIndex != null && activeIndex >= visibleTop) visibleTop = Math.min(bucketList.length, activeIndex + 1);
         }
         let shownTop = 0;
         for (const session of bucketList) {
-            if (input.isOrchChild(session.id)) {
-                const parentIndex = topIndex.get(input.orchParentOf(session.id));
-                // 父行还不在当前页时，子项也不渲染；没有父行（过滤/异常）时保留子项。
-                if (parentIndex != null && parentIndex >= visibleTop) continue;
-                push(itemNode(session));
-                continue;
-            }
             if (shownTop >= visibleTop) break;
             push(itemNode(session));
             shownTop += 1;
         }
-        if (visibleTop < topLevel.length) push({kind: 'pageMore', pageKey});
+        if (visibleTop < bucketList.length) push({kind: 'pageMore', pageKey});
     }
 }
 
 /** 会话条目点击归属（事件委托的判定，纯函数可测）。 */
-export type ListClickTarget = 'stop' | 'sched' | 'orch-open' | 'orch-toggle' | 'tag' | 'more' | 'item' | 'none';
+export type ListClickTarget = 'stop' | 'sched' | 'tag' | 'more' | 'item' | 'none';
 
 export function resolveListClickTarget(closest: (selector: string) => Element | null | undefined): ListClickTarget {
     // 顺序即优先级：条目内的按钮先于「点整条切会话」判定。
     if (closest('.ai-session-stop')) return 'stop';
     if (closest('.ai-session-badge.sched')) return 'sched';
-    if (closest('.ai-session-orch-open')) return 'orch-open';
-    if (closest('.ai-session-orch-toggle')) return 'orch-toggle';
     if (closest('.ai-session-tag-badge')) return 'tag';
     if (closest('.ai-session-more')) return 'more';
     if (closest('.ai-session-item')) return 'item';

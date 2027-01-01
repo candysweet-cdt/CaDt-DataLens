@@ -150,13 +150,12 @@ test('newNoWorkspaceSession：用 noWorkspace 造会话、空标题、不接草�
     assert.match(fn, /logActivity\([^)]*noWorkspace: true/);
 });
 
-test('两个新建菜单都给出「新建会话沙盒」入口', () => {
-    const newMenu = sliceFunction(sessionCreate, 'function showNewSessionMenu(): void {', '\n    // ');
-    assert.match(newMenu, /label: '新建会话沙盒'/);
-    assert.match(newMenu, /newNoWorkspaceSession\(\)/);
+test('新建会话下拉承载沙盒，列表工具不再重复新建入口', () => {
+    assert.match(sessionCreate, /onSandbox: \(\) => newNoWorkspaceSession\(\)/);
+    assert.match(read('../../src/ai/session/ai-new-session-picker.ts'), /label: '会话沙盒'/);
     const listMenu = sliceFunction(panel, 'function showSessionListMenu()');
-    assert.match(listMenu, /label: '新建会话沙盒'/);
-    assert.match(listMenu, /newNoWorkspaceSession\(\)/);
+    assert.doesNotMatch(listMenu, /newNoWorkspaceSession\(\)|requestNewSession\(\)/);
+    assert.match(listMenu, /打开对话日志目录/);
 });
 
 test('dedupe：无工作区空会话用独立 key，避免跨窗口误删', () => {

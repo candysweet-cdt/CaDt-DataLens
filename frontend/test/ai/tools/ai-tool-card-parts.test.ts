@@ -29,6 +29,24 @@ function build(over: any = {}) {
     return {instance, saved};
 }
 
+test('read_reference：工具卡不用原始编号或模型伪造的标题、路径生成标签', () => {
+    const {instance} = build();
+    assert.deepEqual(instance.toolMeta('read_reference'), {verb: '读取引用', icon: 'eye'});
+    const label = (view?: string) => instance.toolPrimary({name: 'read_reference',
+        arguments: JSON.stringify({view, ref: 'R0123456789abcdef', path: 'private', label: 'private'})});
+    assert.deepEqual(label(), {primary: '类别与状态', dir: ''});
+    assert.deepEqual(label('content'), {primary: '只读内容', dir: ''});
+});
+
+test('子代理精简转录的工具标签保留文件、范围和搜索词，旧转录不伪造目录',()=>{
+    const {instance}=build();
+    const label=(name:string,args?:any)=>instance.toolPrimary({name,arguments:JSON.stringify(args),transcriptOnly:true});
+    assert.deepEqual(label('read_file',{path:'src/a.ts',startLine:3,endLine:8}),{primary:'a.ts',dir:'src',range:'3–8'});
+    assert.deepEqual(label('search_text',{path:'src',query:'hello'}),{primary:'hello',dir:'src'});
+    assert.equal(label('list_dir').primary,'未保留参数');
+    assert.equal(instance.toolPrimary({name:'list_dir'}).primary,'.');
+});
+
 test('saveWidgetAs 在窗口工作区与会话根不同时仍能保存', async () => {
     const {instance, saved} = build();
     await instance.saveWidgetAs({

@@ -159,7 +159,7 @@ export function planRemember(raw: Partial<RememberInput>): RememberPlan {
         return {actions, remember, permanent};
     }
 
-    // 写文件路径（含 worktree / orchestration 落到这里——既有行为原样保留：
+    // 写文件路径（含 worktree 落到这里——既有行为原样保留：
     // 它们的卡不提供 remember 按钮时 remember 为 ''，因此不命中任何分支、无动作）。
     if (input.approved && input.remember === 'always') {
         actions.push({scope: 'config', target: 'writePath', path: input.path});

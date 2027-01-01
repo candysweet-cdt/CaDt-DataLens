@@ -1,3 +1,4 @@
+import {createConversationView} from '../../core/ui/public.ts';
 // ai-dom-refs.ts：AI 面板的 DOM 引用表。
 //   · createAIDomRefs：94 个 `panel.querySelector` 结果 + panel 本身（宿主读作 `el.xxx`）
 //   · createAISettingsDomRefs：设置页的 165 个 `document.getElementById` 结果（宿主读作 `opt.xxx`，
@@ -18,6 +19,7 @@
 // 原样传给调用方，谁用谁决定（与搬出前逐字一致）。
 
 import {createButton, createIconButton, createSelect, createSwitch, createTextarea} from '../../core/ui/public.ts';
+import {composerInputHost} from '../../core/text/composer-editor.ts';
 import {REASONING_MODES} from '../../core/reasoning/levels.ts';
 import {ensureSuggestStyleControls} from '../../core/ai-settings/suggest-style-controls.ts';
 
@@ -154,7 +156,6 @@ export function createAISettingsDomRefs() {
         headers: document.getElementById('ai-opt-headers'),
         memoryMode: document.getElementById('ai-opt-memory-mode'),
         memoryPath: document.getElementById('ai-opt-memory-path'),
-        threshold: document.getElementById('ai-opt-threshold'),
         autoCompact: document.getElementById('ai-opt-autocompact'),
         openMemory: document.getElementById('ai-opt-open-memory'),
         openSkills: document.getElementById('ai-opt-open-skills'),
@@ -317,26 +318,26 @@ export function createAISettingsDomRefs() {
 }
 
 export function createAIDomRefs(panel: HTMLElement) {
+    const view = createConversationView(panel,'main',true);
     // 停靠或独立窗口都必须由同一份模板提供这些节点；其余节点允许缺省。
     const required = <E extends HTMLElement>(selector: string): E => {
         const element = panel.querySelector<E>(selector);
         if (!element) throw new Error('AI 面板缺少必需节点：' + selector);
         return element;
     };
+    const headTitleEdit = createIconButton({icon: 'pen', iconSize: 14, accessibleName: '编辑会话标题', appearance: 'plain', className: 'ai-icon-btn hidden'});
+    headTitleEdit.id = 'ai-title-edit';
+    panel.querySelector('.ai-title-wrap')?.appendChild(headTitleEdit);
     // 摘要开关与底部「变更」按钮经 core/ui 工厂创建（UI 边界禁裸 button）：插入标题栏与摘要底部。
-    const advisorChip = createButton({label: '顾问', appearance: 'plain', className: 'ai-pill hidden'});
-    advisorChip.id = 'ai-advisor-chip';
-    advisorChip.setAttribute('aria-haspopup', 'listbox');
-    advisorChip.setAttribute('aria-expanded', 'false');
-    panel.querySelector<HTMLButtonElement>('#ai-model-chip')?.after(advisorChip);
     const summaryBtn = createIconButton({icon: 'summary-list', accessibleName: '摘要 · 查看任务与变更', tip: '摘要 · 查看任务与变更', appearance: 'plain', className: 'ai-icon-btn'});
     summaryBtn.id = 'ai-summary-btn';
     summaryBtn.setAttribute('aria-controls', 'ai-summary-panel');
     summaryBtn.setAttribute('aria-expanded', 'false');
-    panel.querySelector<HTMLButtonElement>('#ai-side-btn')?.after(summaryBtn);
+    const moreBtn = panel.querySelector<HTMLButtonElement>('#ai-more');
+    moreBtn?.parentElement?.insertBefore(summaryBtn, moreBtn);
 
     const changesBtn = createButton({
-        label: '变更', appearance: 'plain', className: 'ai-sum-changes-btn',
+        label: '文件变更', appearance: 'plain', className: 'ai-sum-changes-btn',
     });
     changesBtn.id = 'ai-changes';
     changesBtn.textContent = '';
@@ -349,9 +350,10 @@ export function createAIDomRefs(panel: HTMLElement) {
     changesIco.setAttribute('aria-hidden', 'true');
     const changesLabel = document.createElement('span');
     changesLabel.className = 'ai-sum-changes-label';
-    changesLabel.textContent = '变更';
+    changesLabel.textContent = '文件变更';
     const changesCount = document.createElement('span');
     changesCount.id = 'ai-changes-count';
+    changesCount.dataset.tip = '当前会话保留的变更记录数，同一文件可能有多条记录';
     changesCount.textContent = '0';
     const changesStat = document.createElement('span');
     changesStat.className = 'ai-sum-changes-stat';
@@ -360,12 +362,14 @@ export function createAIDomRefs(panel: HTMLElement) {
     changesChev.className = 'ai-sum-changes-chev';
     changesChev.setAttribute('aria-hidden', 'true');
     changesBtn.append(changesIco, changesLabel, changesCount, changesStat, changesChev);
-    panel.querySelector('.ai-summary-foot')?.appendChild(changesBtn);
+    const foot = panel.querySelector('.ai-summary-foot');
+    foot?.insertBefore(changesBtn, foot.querySelector('#ai-sum-changes-list'));
 
     return {
         panel,
         head: panel.querySelector<HTMLDivElement>('#ai-head'),
         headTitle: panel.querySelector<HTMLSpanElement>('#ai-session-title'),
+        headTitleEdit,
         chipAgents: panel.querySelector<HTMLButtonElement>('#ai-chip-agents'),
         chipTerms: panel.querySelector<HTMLButtonElement>('#ai-chip-terms'),
         chipTimers: panel.querySelector<HTMLButtonElement>('#ai-chip-timers'),
@@ -381,16 +385,15 @@ export function createAIDomRefs(panel: HTMLElement) {
         gitBtn: panel.querySelector<HTMLButtonElement>('#ai-git'),
         changesBtn,
         changesCount,
-        moreBtn: panel.querySelector<HTMLButtonElement>('#ai-more'),
+        moreBtn,
         changesPop: panel.querySelector<HTMLDivElement>('#ai-changes-pop'),
-        sideBtn: panel.querySelector<HTMLButtonElement>('#ai-side-btn'),
         summaryBtn,
         summaryPanel: panel.querySelector<HTMLElement>('#ai-summary-panel'),
         floatFullscreen: panel.querySelector<HTMLButtonElement>('#ai-float-fullscreen'),
         floatCollapse: panel.querySelector<HTMLButtonElement>('#ai-float-collapse'),
         todos: panel.querySelector<HTMLDivElement>('#ai-todos'),
         bottomStack: panel.querySelector<HTMLElement>('.ai-bottom-stack'),
-        messages: required<HTMLDivElement>('#ai-messages'),
+        messages: view.body as HTMLDivElement,
         scrollBtn: panel.querySelector<HTMLButtonElement>('#ai-scroll-btn'),
         slash: required<HTMLDivElement>('#ai-slash'),
         ctxBanner: panel.querySelector<HTMLDivElement>('#ai-ctx-banner'),
@@ -415,8 +418,7 @@ export function createAIDomRefs(panel: HTMLElement) {
         plan: panel.querySelector<HTMLButtonElement>('#ai-plan'),
         worktreeToggle: panel.querySelector<HTMLButtonElement>('#ai-worktree'),
         modelChip: panel.querySelector<HTMLButtonElement>('#ai-model-chip'),
-        advisorChip,
-        input: required<HTMLTextAreaElement>('#ai-input'),
+        input: composerInputHost(view.input),
         expandBtn: panel.querySelector<HTMLButtonElement>('#ai-expand-btn'),
         // 预测下一句的纯文本覆盖层（与 textarea 的文字区对齐，鼠标透传）
         suggestion: required<HTMLDivElement>('#ai-suggestion'),
@@ -424,20 +426,16 @@ export function createAIDomRefs(panel: HTMLElement) {
         // 「配图已禁用」提示：聊天会话的禁用档才显示（ai-session-permission-view.ts 渲染）
         visualNotice: panel.querySelector<HTMLSpanElement>('#ai-visual-notice'),
         hint: panel.querySelector<HTMLSpanElement>('#ai-hint'),
-        send: panel.querySelector<HTMLButtonElement>('#ai-send'),
-        stop: panel.querySelector<HTMLButtonElement>('#ai-stop'),
-        statsWrap: panel.querySelector<HTMLElement>('.ai-stats-wrap'),
+        send: view.send,
+        stop: view.stop,
+        statsWrap: view.statsWrap,
         // 空会话作用域行（本地 / 工作区 / 分支）：由 ai/chat/ai-scope-row.ts 填充，
         // 只在统计行隐藏时显示（与 renderStats 的 show 取反）。
         scope: panel.querySelector<HTMLDivElement>('#ai-scope'),
-        stats: panel.querySelector<HTMLDivElement>('#ai-stats'),
-        statsTurns: panel.querySelector<HTMLSpanElement>('#ai-stats-turns'),
-        statsSpeed: panel.querySelector<HTMLSpanElement>('#ai-stats-speed'),
-        statsTotal: panel.querySelector<HTMLSpanElement>('#ai-stats-total'),
-        statsCache: panel.querySelector<HTMLSpanElement>('#ai-stats-cache'),
+        stats: view.stats as HTMLDivElement,
+        statNodes:view.statNodes,
         statsSessionBtn: panel.querySelector<HTMLButtonElement>('#ai-stats-session'),
         statsTokenBtn: panel.querySelector<HTMLButtonElement>('#ai-stats-token'),
-        statsSep: panel.querySelector<HTMLSpanElement>('#ai-stats-sep'),
         quotaPill: panel.querySelector<HTMLButtonElement>('#ai-quota-pill'),
         // quotaPillRing 已删：#ai-quota-pill-ring 元素还在 index.html 里，
         // 但全仓没有任何一处读 el.quotaPillRing —— 环形指示改走别的渲染，这个查询是残留。
@@ -455,8 +453,6 @@ export function createAIDomRefs(panel: HTMLElement) {
         tokenCached: panel.querySelector<HTMLElement>('#ai-token-cached'),
         tokenOutput: panel.querySelector<HTMLElement>('#ai-token-output'),
         ctxBtn: panel.querySelector<HTMLButtonElement>('#ai-ctx-btn'),
-        ctxRing: panel.querySelector<HTMLSpanElement>('#ai-ctx-ring'),
-        statsCtxPct: panel.querySelector<HTMLSpanElement>('#ai-stats-ctx-pct'),
         ctxPop: panel.querySelector<HTMLDivElement>('#ai-ctx-pop'),
         ctxPopPct: panel.querySelector<HTMLElement>('#ai-ctx-pop-pct'),
         ctxPopSize: panel.querySelector<HTMLSpanElement>('#ai-ctx-pop-size'),

@@ -129,6 +129,7 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
             profileId: modelTarget ? (modelTarget.account ? modelTarget.account.id : '') : inherited.profileId,
             modelId: modelTarget ? (modelTarget.entry ? modelTarget.entry.id : '') : inherited.modelId,
             advisorModelRef: '',
+            advisorReasoningLevel: '',
             // 新会话继承当前会话跟随的组（外部选中 = 组）；调用方显式指定模型时固定到该账号
             accountGroupId: modelTarget ? '' : inherited.groupId,
             ctxLimit: 0,
@@ -158,9 +159,6 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
             browserBackgroundGrant: false,
             readRoots: [],
             sideOf: '',
-            // 编排归属（Worker / 审查者 / 仲裁者）；票据只存内存，不落盘。
-            orchestration: null,
-            _orchestrationToken: '',
             // OpenCode（Zen/Go）的稳定会话标识：整会话复用，用于 x-opencode-session 头。
             opencodeSessionId: newOpencodeSessionId(),
         };

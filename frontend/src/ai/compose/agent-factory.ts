@@ -31,13 +31,13 @@
 //     **openAgentTeamTab 不在此列**：子代理模块自己不读它，但 ai-subagents 把 ctx 的这个键交给 createAIHeadHud，
 //     HUD 弹层「智能体团队 → 查看详情」靠它开内容区标签页。判定「死键」只 grep 本模块的 `ctx.<键>` 会漏掉这类
 //     经本模块透传给兄弟工厂的键——曾因此把它当残留删掉，入口随之消失。
-//   · **工具 ctx 的四个键标成可选**：`AISubagentsDeps` 的 session / stream / toolMessage / agentDepth 来自
-//     `startSubAgent(ctx, input)` 一类函数的形参遮蔽，宿主从来没传过。
+//   · session / stream / toolMessage / agentDepth 属于每次工具调用的上下文，不进工厂依赖。
 import {createAIAgentNotices} from '../agent/ai-agent-notices.ts';
 import type {AIAgentNoticesDeps} from '../agent/ai-agent-notices.ts';
 import {createAISubagents} from '../agent/ai-subagents.ts';
 import type {AISubagentsDeps} from '../agent/ai-subagents.ts';
 import {mergeAgentRun} from '../agent/ai-agent-resume.ts';
+import {commitAgentHistory} from '../agent/agent-history.ts';
 import {toolArgsErrorText} from '../panel/pure-format.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {SessionLike} from '../session/ai-session-normalize.ts';
@@ -84,7 +84,7 @@ export type AgentPorts = {
         /** 诊断日志（busy 退回队列这类预期等待只留痕，不弹系统通知）。 */
         logFrontend: (...args: any[]) => any;
         /** 上下文超阈时触发一次自动压缩，压缩收口后再恢复信箱。 */
-        onOverBudget: (session: any) => any;
+        onOverBudget: (session: any, tokens?: number) => any;
         /** 工作区归一化键（会话对象取其工作区路径，字符串直接归一化）。 */
         workspaceKeyOf: (value: any) => string;
         /** 信箱增减 → 头部「信箱」胶囊角标刷新。 */
@@ -133,13 +133,10 @@ export type AgentPorts = {
     };
     /** 头部 HUD 与后台作业：上下文预算、作业卡刷新、正文增强链。 */
     hud: {
+        conversation: NonNullable<AISubagentsDeps['conversation']>;
         getConfig: () => any;
         contextWindowOf: (...args: any[]) => any;
         getBuildAnchor: () => any;
-        /** 子代理正文与主消息区同一条增强链（代码复制钮 / 本地图片 / 可视化卡片）。 */
-        enhanceAnswerBody: ((...args: any[]) => any) | null;
-        /** 工具行动词+图标映射（主消息区同一份，缺省时详情视图回退裸工具名）。 */
-        toolMeta: ((...args: any[]) => any) | null;
     };
     /** 工具与模型侧：延时原语、认知索引与插件工具面。 */
     tools: {
@@ -169,14 +166,18 @@ export function createAgentDomain(ports: AgentPorts): AgentDomain {
         try { store.appendAuditEvent(sessionId, event).catch(() => {}); } catch (e) {} // 审计写失败不阻塞生命周期
     }
 
-    // 运行态快照（S6）：按根会话归集，写进 session.agentRuns 随 meta 落盘。嵌套子代理的
+    // 运行态快照按根会话归集，独立于执行历史。嵌套子代理的
     // parentSessionId 是上层子代理的会话 id，所以优先 rootSessionId——否则删根会话时快照
     // 清不掉，且重启后找不到归属。
     function saveAgentRun(snapshot: any): void {
         if (!snapshot) return;
         const owner = session.sessionById(snapshot.rootSessionId) || session.sessionById(snapshot.parentSessionId);
         if (!owner) return;
-        owner.agentRuns = mergeAgentRun(owner.agentRuns, snapshot);
+        if (snapshot.historySaved) commitAgentHistory(owner,snapshot);
+        else {
+            owner.agentRuns = mergeAgentRun(owner.agentRuns, snapshot);
+            delete owner._agentRunsCleared;
+        }
         session.persistSessions();
     }
 
@@ -255,12 +256,12 @@ export function createAgentDomain(ports: AgentPorts): AgentDomain {
         openAgentTab: spawn.openAgentTab,
         openAgentTeamTab: spawn.openAgentTeamTab,
         isFloatWindow: spawn.isFloatWindow,
-        enhanceAnswerBody: hud.enhanceAnswerBody,
-        toolMeta: hud.toolMeta,
+        conversation:hud.conversation,
         currentSession: session.currentSession,
         persistSessions: session.persistSessions,
         sessionById: session.sessionById,
         auditEvent,
+        trackAgentHistory: (root,write)=>session.auditStore()?.trackAgentHistory?.(root,write),
         saveAgentRun,
         queueLanesOf,
         ensureSessionLoaded: session.ensureSessionLoaded,

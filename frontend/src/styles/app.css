@@ -3027,55 +3027,25 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
 }
 .ai-session-action-btn:hover { border-color: var(--accent); }
 .ai-session-action-btn svg { flex: none; width: 13px; height: 13px; display: block; color: var(--muted); }
-/* 只亮按钮自己的图标：内部（chev）的箭头由它自己的 :hover 控制，避免整颗一起亮 */
+/* 同一分体按钮，两个独立焦点：主按钮直接新建，下拉选择工作区或沙盒。 */
 .ai-session-action-btn:hover > svg { color: var(--accent); }
-/* 新建会话是分体按钮：主体占满剩余宽度，右侧「⋯」只开更多新建方式的菜单 */
-.ai-session-action-split { display: flex; gap: 4px; }
-.ai-session-action-split .ai-session-action-btn { flex: 1; min-width: 0; }
-/* 按钮内部的「选择工作区」箭头：不是独立胶囊（那是右侧「⋯」的形态），
-   只用一条细分隔线与文字分开，点击区域窄、靠近右边缘。 */
+.ai-session-action-split { display: flex; }
+.ai-session-action-split .ai-session-action-btn { flex: 1; min-width: 0; border-radius: var(--r-sm) 0 0 var(--r-sm); }
 .ai-session-action-chev {
-    flex: none;
-    display: inline-grid;
-    place-items: center;
-    width: 18px;
-    height: 18px;
-    margin-left: auto;
-    margin-right: -3px;
-    padding-left: 5px;
-    box-sizing: content-box;
-    border-left: 1px solid var(--border);
-    color: var(--muted);
-    cursor: pointer;
-}
-/* 箭头自身的 hover：分隔线与内部的 svg 都要亮——`.ai-session-action-btn svg`
-   给内层 svg 直接赋了 muted，光改 span 的 color 传不下去（原先就是这么失效的）。 */
-.ai-session-action-chev:hover { border-left-color: var(--accent); }
-.ai-session-action-chev:hover,
-.ai-session-action-chev:hover svg { color: var(--accent); }
-.ai-session-action-chev svg { display: block; width: 11px; height: 11px; }
-/* 悬浮箭头区时不把整颗按钮描边成 accent：文字区（当前根新建）与箭头区（选工作区新建）
-   是两个动作，视觉上也要分开——只有箭头和它左边的分隔线亮。 */
-.ai-session-action-split .ai-session-action-btn:has(.ai-session-action-chev:hover) {
-    border-color: var(--border);
-}
-.ai-session-action-split .ai-session-action-btn:has(.ai-session-action-chev:hover) > svg {
-    color: var(--muted);
-}
-.ai-session-action-more {
-    flex: none;
     display: grid;
     place-items: center;
-    width: 28px;
+    width: 32px;
     padding: 0;
+    margin-left: -1px;
     border: 1px solid var(--border);
-    border-radius: var(--r-sm);
+    border-radius: 0 var(--r-sm) var(--r-sm) 0;
     background: var(--panel2);
     color: var(--muted);
     cursor: pointer;
 }
-.ai-session-action-more:hover { border-color: var(--accent); color: var(--accent); }
-.ai-session-action-more svg { display: block; width: 13px; height: 13px; }
+.ai-session-action-split button:is(:hover, :focus-visible) { position: relative; border-color: var(--accent); }
+.ai-session-action-chev:hover { color: var(--accent); }
+.ai-session-action-chev svg { display: block; width: 12px; height: 12px; }
 /* 自动化 / 投递并排一行：窄侧栏里两条同样重要的入口，竖排会把列表再往下推一行 */
 .ai-session-action-row { display: flex; gap: 4px; }
 .ai-session-action-row .ai-session-action-btn {
@@ -3149,46 +3119,6 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
 /* 支线对话：缩进一级并带徽标（排序已保证紧跟母会话；母会话删除后回落为普通会话）。
    20px = 基线 8px + 一级 12px；--ai-session-indent 是分组层级缩进，两者叠加。 */
 .ai-session-item.ai-session-branch { padding-left: calc(20px + var(--ai-session-indent, 0px)); }
-/* 编排批次：缩进同支线；父行徽标兼作进度显示，右侧箭头是折叠开关 */
-.ai-session-item.ai-session-orch-batch { padding-left: calc(20px + var(--ai-session-indent, 0px)); }
-.ai-session-badge.orch {
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
-}
-.ai-session-badge.orch.attention,
-.ai-session-badge.orch-batch.attention {
-    color: #d9534f;
-    background: color-mix(in srgb, #d9534f 14%, transparent);
-}
-.ai-session-orch-toggle {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 18px;
-    height: 18px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--r-xs);
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-}
-.ai-session-orch-toggle:hover { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--text); }
-.ai-session-orch-open {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 18px;
-    height: 18px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--r-xs);
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-}
-.ai-session-orch-open:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
-.ai-session-orch-open svg { width: 12px; height: 12px; display: block; }
 .ai-session-badge {
     flex: none;
     padding: 0 5px;
@@ -3467,7 +3397,9 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     border-top-color: var(--accent);
     animation: ai-spin 0.9s linear infinite;
 }
-.ai-session-item:has(.ai-session-stop):is(:hover, :focus-within) .ai-session-meta { padding-right: 21px; }
+/* 有侧聊时提前给停止按钮留位，悬停时展开入口不挪动。 */
+.ai-session-item:has(.ai-session-stop) .ai-session-details,
+.ai-session-item:has(.ai-session-stop):is(:hover, :focus-within) .ai-session-main > .ai-session-meta { padding-right: 21px; }
 .ai-session-more {
     position: absolute;
     inset: 100% 0 auto;

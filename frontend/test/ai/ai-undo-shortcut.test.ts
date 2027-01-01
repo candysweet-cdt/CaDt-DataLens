@@ -59,5 +59,9 @@ test('右键菜单不放撤销/重做（2026-11-29 定：菜单只留操作，�
     assert.doesNotMatch(src, /label: '撤销'/, '右键菜单不应有撤销');
     assert.doesNotMatch(src, /label: '重做'/, '右键菜单不应有重做');
     const composer = read('ai/chat/ai-composer.ts');
-    assert.match(composer, /openEditMenu\(showContextMenu, event, target, \{paste: \(\) => pasteIntoEditable\(target, isCurrent\)\}\)/);
+    const menu = composer.slice(composer.indexOf('function showAIEditMenu('),composer.indexOf('return {\n        renderAttachments,'));
+    assert.match(menu,/openEditMenu\(\(items,x,y,options\)=>\{/);
+    assert.match(menu,/showContextMenu\(submenu\.length\?[\s\S]*引用已附图片/);
+    assert.match(menu,/event, target, \{paste: \(\) => pasteIntoEditable\(target, isCurrent\)\}\)/);
+    assert.doesNotMatch(menu,/label:\s*['"](?:撤销|重做)/);
 });

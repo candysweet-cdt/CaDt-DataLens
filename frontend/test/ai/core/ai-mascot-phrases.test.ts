@@ -1,78 +1,223 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {stripTypes} from '../../_helpers/source-normalize.ts';
-import {
-    AI_MASCOT_PHRASES, AI_MASCOT_PHRASE_ROTATE_MS, MASCOT_PHRASE_PHASES,
-    mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
-} from '../../../src/ai/core/ai-mascot-phrases.ts';
+import {AI_MASCOT_PHRASES as lines, type MascotCue} from '../../../src/ai/core/ai-mascot-phrases.ts';
+import {createMascotSelector} from '../../../src/ai/core/ai-mascot-selector.ts';
+import {createMascotVoice} from '../../../src/ai/core/ai-mascot-state.ts';
+import {createMascotRhythm} from '../../../src/ai/core/ai-mascot-rhythm.ts';
+import {createMascotInteraction} from '../../../src/ai/core/ai-mascot-interaction.ts';
+import {mascotFace} from '../../../src/ai/core/ai-mascot-faces.ts';
 
-test('文案池：七组各 6 条，首句跨组不重复，漫游中只在 wait 出现', () => {
-    assert.deepEqual([...MASCOT_PHRASE_PHASES].sort(), ['approval', 'ask', 'env', 'talk', 'think', 'tool', 'wait']);
-    const firsts = [];
-    for (const phase of MASCOT_PHRASE_PHASES) {
-        const list = AI_MASCOT_PHRASES[phase];
-        assert.equal(list.length, 6, `${phase} 应有 6 条`);
-        assert.ok(list.every((s) => typeof s === 'string' && s.startsWith('甜澄')), `${phase} 文案应以甜澄开头`);
-        firsts.push(list[0]);
+const minute = 60_000;
+const morning = new Date(2027, 0, 5, 8).getTime();
+function sharedStore() {
+    let data: unknown;
+    return {read: () => data, write: (v: unknown) => { data = v; return true; }};
+}
+
+test('问候按本地时段选择，仅首次或久别开场，跨窗冷却六小时', () => {
+    for (const [hour, cue] of [[4, 'night'], [5, 'morning'], [11, 'noon'], [14, 'afternoon'], [18, 'evening'], [23, 'night']] as const) {
+        const r = createMascotRhythm(sharedStore());
+        const now = new Date(2027, 0, 5, hour).getTime();
+        r.activity(now);
+        assert.equal(r.hint('open', now), cue);
     }
-    assert.equal(new Set(firsts).size, firsts.length, '各组首句不能重复');
-    const roam = MASCOT_PHRASE_PHASES.filter((p) => AI_MASCOT_PHRASES[p].includes('甜澄漫游中'));
-    assert.deepEqual(roam, ['wait']);
+    const store = sharedStore();
+    const r = createMascotRhythm(store);
+    r.activity(morning);
+    assert.equal(r.hint('open', morning), 'morning');
+    const other = createMascotRhythm(store);
+    other.activity(morning + minute);
+    assert.equal(other.hint('open', morning + minute), undefined);
+    for (let i = 1; i <= 370; i++) r.activity(morning + i * minute);
+    assert.equal(r.hint('open', morning + 370 * minute), undefined);
+    r.activity(morning + 415 * minute);
+    assert.equal(r.hint('open', morning + 415 * minute), 'afternoon');
 });
 
-test('mascotPhraseIndex：每 8 秒顺序推进一条，到末尾回绕', () => {
-    const step = AI_MASCOT_PHRASE_ROTATE_MS;
-    const got = [0, step, step * 2, step * 3, step * 4].map((t) => mascotPhraseIndex(t, 0, 4));
-    assert.deepEqual(got, [0, 1, 2, 3, 0]);
-    assert.equal(mascotPhraseIndex(step - 1, 0, 4), 0, '不足一个周期仍停在当前条');
-    assert.equal(mascotPhraseIndex(step + 1, 0, 4), 1);
+test('休息提示只计活跃间隔，空闲重置，间隔九十分钟，每天最多两次', () => {
+    const store = sharedStore();
+    const r = createMascotRhythm(store);
+    const work = (from: number, to: number) => {
+        for (let i = from; i <= to; i++) r.activity(morning + i * minute);
+    };
+    work(0, 59);
+    assert.equal(r.hint('pause', morning + 59 * minute), undefined);
+    work(90, 149);
+    assert.equal(r.hint('pause', morning + 149 * minute), undefined);
+    work(150, 150);
+    assert.equal(r.hint('pause', morning + 150 * minute), 'stretch');
+    work(151, 239);
+    assert.equal(r.hint('pause', morning + 239 * minute), undefined);
+    work(240, 240);
+    assert.equal(r.hint('pause', morning + 240 * minute), 'stretch');
+    work(241, 360);
+    assert.equal(r.hint('pause', morning + 360 * minute), undefined);
+    work(1440, 1500);
+    assert.equal(r.hint('pause', morning + 1500 * minute), 'stretch');
 });
 
-test('mascotPhraseIndex：开场偏移生效，负数/超大 salt 与非法入参安全回落', () => {
-    assert.equal(mascotPhraseIndex(0, 2, 4), 2);
-    assert.equal(mascotPhraseIndex(0, -1, 4), 3);
-    assert.equal(mascotPhraseIndex(0, 7, 4), 3);
-    assert.equal(mascotPhraseIndex(0, NaN, 4), 0);
-    assert.equal(mascotPhraseIndex(0, 0, 0), 0);
-    assert.equal(mascotPhraseIndex(0, 0, -3), 0);
-    assert.equal(mascotPhraseIndex(-500, 0, 4), 0, '负 elapsed 视为 0');
-    assert.equal(mascotPhraseIndex(NaN, 0, 4), 0);
+test('只在开场和普通等待第二个窗口插话，审批和错误期间不出现提醒', () => {
+    const calls: string[] = [];
+    const make = () => createMascotVoice(createMascotSelector(() => 0), () => 0, kind => {
+        calls.push(kind);
+        return kind === 'open' ? 'morning' : 'stretch';
+    });
+    const v = make();
+    matches(v('wait', 0), 'morning');
+    matches(v('wait', 10000), 'waiting');
+    matches(v('wait', 20000), 'stretch');
+    matches(v('approval', 20100), 'approval');
+    for (const phase of ['retry', 'queue', 'ask', 'env', 'think', 'talk', 'tool'] as const) {
+        const other = make();
+        other(phase, 0, {status: 'error'});
+        other(phase, 25000, {status: 'error'});
+    }
+    assert.deepEqual(calls, ['open', 'pause']);
 });
 
-test('mascotPhraseIndex：阶段切换只换池不重置基准，索引继续漂移', () => {
-    const seq = [0, 1000, 9000, 17000, 25000].map((t) => mascotPhraseIndex(t, 0, 4));
-    assert.deepEqual(seq, [0, 0, 1, 2, 3]);
+const first = () => 0;
+const voice = () => createMascotVoice(createMascotSelector(first), first);
+function matches(line: {text: string}, cue: MascotCue) {
+    assert.ok((lines[cue] as readonly string[]).includes(line.text), line.text + ' 应属于 ' + cue);
+}
+
+test('短句不重复，单行展示，候选用尽后避免立即重复', () => {
+    const all = Object.values(lines).flat();
+    assert.equal(new Set(all).size, all.length);
+    for (const line of all) assert.ok(line.length <= 18 && !line.includes('\n'));
+    const select = createMascotSelector(first);
+    const order = Array.from(lines.wait, () => select('wait'));
+    const seen = new Set(order);
+    assert.equal(seen.size, lines.wait.length);
+    assert.equal(select('wait'), order[0]);
+    assert.equal(select('wait'), order[1]);
 });
 
-test('randomMascotSalt：覆盖边界并落在 [0,len)', () => {
-    assert.equal(randomMascotSalt(4, () => 0), 0);
-    assert.equal(randomMascotSalt(4, () => 0.999), 3);
-    assert.equal(randomMascotSalt(4, () => 1), 3, 'random 返回 1 时钳到末条');
-    assert.equal(randomMascotSalt(4, () => NaN), 0);
-    assert.equal(randomMascotSalt(0, () => 0.5), 0);
-    for (let i = 0; i < 50; i++) {
-        const s = randomMascotSalt(4, () => i / 50);
-        assert.ok(s >= 0 && s < 4);
+test('等待窗口有上限，后台恢复不补播，长等后回应', () => {
+    const v = voice();
+    const start = v('wait', 0);
+    assert.equal(v('wait', 9999), start);
+    matches(v('wait', 10000), 'waiting');
+    matches(v('wait', 40000), 'comfort');
+    const quiet = v('wait', 70000);
+    matches(quiet, 'quiet');
+    assert.equal(v('wait', 999999), quiet);
+    matches(v('talk', 1000000), 'arrived');
+    const background = voice();
+    background('wait', 0);
+    assert.equal(background('wait', 500000).revision, 2);
+    assert.equal(background('wait', 500100).revision, 2);
+});
+
+test('随机窗口在进入时确定，跳过第一句后仍能安抚', () => {
+    const v = createMascotVoice(createMascotSelector(first), () => 0.99);
+    const start = v('wait', 0);
+    assert.equal(v('wait', 18000), start);
+    matches(v('wait', 35000), 'waiting');
+    matches(v('wait', 60000), 'comfort');
+    matches(v('think', 64000), 'resumed');
+    matches(v('talk', 65000), 'arrived');
+});
+
+test('审批、提问与配置不轮播，决定只看真实状态', () => {
+    for (const phase of ['approval', 'ask', 'env', 'queue', 'retry'] as const) {
+        const v = voice();
+        v('think', 0);
+        const line = v(phase, 100);
+        matches(line, phase);
+        assert.equal(v(phase, 999999), line);
+    }
+    const v = voice();
+    v('approval', 0);
+    matches(v('tool', 1, {status: 'running', approval: {state: 'approved'}}), 'approved');
+    v('approval', 2);
+    matches(v('tool', 3, {status: 'done', approval: {state: 'denied'}}), 'denied');
+});
+
+test('工具识别、突发合并、文件名白名单', () => {
+    for (const [name, cue] of [['read_file','read'], ['search_text','search'], ['edit_file','edit'], ['run_command','run']] as const) {
+        matches(voice()('tool', 0, {name, status: 'running'}), cue);
+    }
+    const read = (path: string) => ({name: 'read_file', status: 'running', arguments: JSON.stringify({path})});
+    for (const path of ['.env', '/tmp/main.go', 'key.txt', 'secret/README.md']) matches(voice()('tool', 0, read(path)), 'read');
+    const v = voice();
+    const start = v('tool', 0, read('main.go'));
+    assert.match(start.text, /main\.go/);
+    for (let i = 1; i < 8; i++) assert.equal(v('tool', i * 300, read('README')), start);
+    matches(v('tool', 3100, read('README')), 'batch');
+});
+
+test('退出码不明确不能报成功，错误后进入分析', () => {
+    const value = {kind: 'exit', code: 0, timedOut: false};
+    const cmd = {name: 'run_command', status: 'done', compactEvidence: {value}};
+    matches(voice()('tool', 0, cmd), 'success');
+    matches(voice()('tool', 0, {...cmd, compactEvidence: undefined}), 'result');
+    matches(voice()('tool', 0, {...cmd, compactEvidence: {value: {...value, code: 1}}}), 'result');
+    matches(voice()('tool', 0, {...cmd, compactEvidence: {value: {...value, timedOut: true}}}), 'error');
+    const v = voice();
+    matches(v('tool', 0, {...cmd, status: 'error'}), 'error');
+    matches(v('think', 3500), 'inspect');
+});
+test('任务按实际工具衔接，失败后重跑才报喜', () => {
+    const v = voice();
+    const run = (name: string, time: number) => v('tool', time, {name, status: 'running'});
+    matches(run('search_text', 0), 'search');
+    matches(run('read_file', 4000), 'trace');
+    matches(run('edit_file', 8000), 'revise');
+    matches(run('run_command', 12000), 'verify');
+    matches(v('tool', 13000, {name: 'run_command', status: 'error'}), 'error');
+    matches(run('run_command', 17000), 'rerun');
+    matches(v('tool', 18000, {name: 'run_command', status: 'done',
+        compactEvidence: {value: {kind: 'exit', code: 0, timedOut: false}}}), 'relief');
+    for (const [name, cue] of [['browser_click','browser'], ['spawn_agent','agent'], ['check_command','background'],
+        ['generate_image','image'], ['generate_video','video'], ['wait_agent','team']] as const) {
+        matches(voice()('tool', 0, {name, status: 'running'}), cue);
     }
 });
 
-test('phrasesForPhase：未知阶段回落 wait', () => {
-    assert.equal(phrasesForPhase('nope'), AI_MASCOT_PHRASES.wait);
-    assert.equal(phrasesForPhase('think'), AI_MASCOT_PHRASES.think);
+test('上轮事件十分钟后过期，活泼模式有不同开场', () => {
+    const memory = {at: 0};
+    const make = () => createMascotVoice(createMascotSelector(first), first, undefined, {memory});
+    make()('tool', 5000, {status: 'error'});
+    const second = make();
+    matches(second('wait', 10000), 'recover');
+    second('wait', 71000);
+    matches(make()('wait', 72000), 'follow');
+    matches(make()('wait', 800000), 'wait');
+    matches(createMascotVoice(createMascotSelector(first), first, undefined, {lively: true})('wait', 0), 'playful');
 });
 
-test('接线：ai-panel.ts 只从新模块取文案逻辑，不在本地重复定义且不写回 phaseAt', () => {
-    // 提交 7：文案逻辑的消费点随 renderMessagesInner 搬进 chat/ai-transcript-view.ts；
-    // ai-panel 侧只保留「不重复定义」的反向断言。
-    const src = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
-    const transcript = readFileSync(new URL('../../../src/ai/chat/ai-transcript-view.ts', import.meta.url), 'utf8');
-    assert.match(transcript, /from '\.\.\/core\/ai-mascot-phrases\.ts'/);
-    assert.doesNotMatch(src + transcript, /const AI_MASCOT_PHRASES\s*=/);
-    assert.doesNotMatch(src + transcript, /AI_MASCOT_PHRASE_ROTATE_MS\s*=\s*30000/);
-    assert.doesNotMatch(src + transcript, /dataset\.phaseAt/);
-    assert.match(transcript, /dataset\.phraseSalt/);
-    assert.match(transcript, /dataset\.phraseBaseAt/);
+test('状态栏头像只选用品牌图已有的表情，休息表情按当地时段切换', () => {
+    const sprite = readFileSync(new URL('../../../public/brand/mascot-faces.svg', import.meta.url), 'utf8');
+    const ids = [...sprite.matchAll(/<g id="([a-z]+)"/g)].map(m => m[1]);
+    assert.equal(ids.length, 8);
+    for (const id of ids) assert.equal(mascotFace(id, 12), `/brand/mascot-faces.svg#${id}`);
+    for (const mood of ['slow', 'still']) {
+        for (const hour of [23, 0, 4]) assert.equal(mascotFace(mood, hour), mascotFace('sleepy', hour));
+        for (const hour of [5, 22]) assert.equal(mascotFace(mood, hour), mascotFace('rest', hour));
+    }
+    for (const mood of ['hello', 'unknown', 'constructor']) assert.equal(mascotFace(mood, 12), mascotFace('smile', 12));
+});
+
+test('八套表情、点击、连击、冷却、阶段打断与安静模式', () => {
+    const faces = ['hello', 'think', 'work', 'curious', 'happy', 'oops', 'slow'].map(m => mascotFace(m, 12));
+    assert.equal(new Set([...faces, mascotFace('slow', 23)]).size, 8);
+    const a = createMascotInteraction(createMascotSelector(first));
+    const show = (n: number, phase = 'wait', mode = 'natural') => a.display(n, phase, mode, {mood: 'work', text: '原文'});
+    show(0);
+    a.click(100, false, false);
+    matches(show(101), 'poke');
+    a.click(500, false, false);
+    matches(show(501), 'again');
+    assert.equal(show(3000).text, '原文');
+    a.click(4000, false, false);
+    assert.equal(show(4001).text, '原文');
+    a.click(13000, true, false);
+    matches(show(13001), 'patience');
+    assert.equal(show(13002, 'approval').enabled, false);
+    assert.equal(show(13003).text, '原文');
+    assert.equal(show(14000, 'wait', 'quiet').text, '等待回复');
 });
 
 test('状态机：approval 拆成 approval/ask/env 三个独立分支，不再合并判定', () => {

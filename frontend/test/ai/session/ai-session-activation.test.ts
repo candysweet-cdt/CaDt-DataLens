@@ -29,8 +29,8 @@ function make(current: any, opts: any = {}) {
     const notify = (name: string) => () => { calls.push(name); };
     const root = () => opts.root || 'D:/a';
     // boot 是 duck-typed 端口袋：reopenPendingAsk 由用例按需补上（宿主没有提问卡时不传）
-    const boot: {dedupe: () => void; adopt: () => boolean; hydrate: () => void; replay: () => void; reopenPendingAsk?: () => void} = {
-        dedupe: notify('dedupe'), adopt: () => { calls.push('align'); return true; }, hydrate: notify('hydrate'), replay: notify('replay'),
+    const boot: {dedupe: () => void; adopt: () => boolean; hydrate: () => void; reopenPendingAsk?: () => void} = {
+        dedupe: notify('dedupe'), adopt: () => { calls.push('align'); return true; }, hydrate: notify('hydrate'),
     };
     const activation = createAISessionActivation({
         sessions, selection,
@@ -157,31 +157,31 @@ test('会话对齐：已复用或新开外窗均返回 window；旧会话补根�
     assert.equal(s.workspace, 'D:/a');
 });
 
-test('启动来源的投影顺序：磁盘才去重/补水/重放，旧存储仍对齐，兜底不猜根；关闭时只画列表与发送状态', () => {
+test('启动来源的投影顺序：磁盘才去重/补水，旧存储仍对齐，兜底不猜根；关闭时只画列表与发送状态', () => {
     for (const source of ['disk', 'legacy', 'fallback'] as const) {
         const {projection, calls} = make({id: 'a'}, {closed: true});
         projection.onBootLoaded({source, migrated: 0});
         const common = ['list', 'scope', 'send', 'watch:a'];
-        assert.deepEqual(calls, source === 'disk' ? ['dedupe', 'align', ...common, 'hydrate', 'replay']
+        assert.deepEqual(calls, source === 'disk' ? ['dedupe', 'align', ...common, 'hydrate']
             : source === 'legacy' ? ['align', ...common] : common);
     }
 });
 
-test('启动恢复上次会话：待答的非阻塞提问弹回一次，排在刷新之后、补水重放之前；面板关着也照常', () => {
+test('启动恢复上次会话：待答的非阻塞提问弹回一次，排在刷新之后、补水之前；面板关着也照常', () => {
     // 启动恢复不经过切换（switchTo），卡片记录又只在内存里——不在这里弹回，重启后就等于没问过
     for (const source of ['disk', 'legacy', 'fallback'] as const) {
         const {projection, calls, boot} = make({id: 'a'}, {closed: true});
         boot.reopenPendingAsk = () => { calls.push('reopenAsk'); };
         projection.onBootLoaded({source, migrated: 0});
         const common = ['list', 'scope', 'send', 'watch:a', 'reopenAsk'];
-        assert.deepEqual(calls, source === 'disk' ? ['dedupe', 'align', ...common, 'hydrate', 'replay']
+        assert.deepEqual(calls, source === 'disk' ? ['dedupe', 'align', ...common, 'hydrate']
             : source === 'legacy' ? ['align', ...common] : common, '启动来源 ' + source);
     }
     // 宿主没有提问卡（不传该端口）：不弹回，其余照常完成启动
     const {projection, calls} = make({id: 'a'});
     projection.onBootLoaded({source: 'disk', migrated: 0});
     assert.ok(!calls.includes('reopenAsk'));
-    assert.ok(calls.includes('hydrate') && calls.includes('replay'));
+    assert.ok(calls.includes('hydrate'));
 });
 
 test('重读只清除正在看的未读；过期结果不重画，不重排，完整刷新所有会话胶囊再触发淘汰', () => {

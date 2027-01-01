@@ -185,7 +185,7 @@ export function appendAITodoRows(body: HTMLElement, list: readonly {status: stri
 export type AITodosDeps = {
     /** 面板当前会话（任务清单按会话从消息里现算）。 */
     currentSession: () => SessionLike | null;
-    el: AIDomRefs;
+    el: Pick<AIDomRefs, 'todos'>;
     /** 浮层重定位（清单展开 / 收起改变底部堆叠区高度）。 */
     positionOverlays: () => void;
     /** 面板设置（只读 `aiTodosDefaultExpanded` 一项）。 */
@@ -261,8 +261,8 @@ export function createAITodos(ctx: AITodosDeps) {
         const session = currentSession();
         const chat = isChatSession(session);
         // todo_write 和起轮清空均整表替换，流式重绘时不重复刷新摘要。
-        const chatId = chat ? session?.id || '' : '';
-        const chatList = chat ? session?.todos : undefined;
+        const chatId = session?.id || '';
+        const chatList = session?.todos;
         if (lastChatId !== chatId || lastList !== chatList) {
             lastChatId = chatId;
             lastList = chatList;
@@ -363,5 +363,15 @@ export function createAITodos(ctx: AITodosDeps) {
         // 渲染完成后刷新悬浮层位置：回到底部按钮等以 todos 当前高度为基准。
         positionOverlays();
     }
-    return {todoStateOf, renderTodos, applyDefaultCollapse, resetDoneTimer, setSummaryListener};
+    function refresh(){
+        const session=currentSession();
+        if(lastChatId===session?.id && lastList===session?.todos) return;
+        resetDoneTimer(session?.id);
+        renderTodos();
+    }
+    function dispose(){
+        for(const state of todoStates.values()) clearTimeout(state.timer);
+        todoStates.clear();
+    }
+    return {refresh,dispose,todoStateOf, renderTodos, applyDefaultCollapse, resetDoneTimer, setSummaryListener};
 }

@@ -683,6 +683,14 @@ test('B29 接线：面板不再持留痕表，五个入口全是薄转发', asyn
     assert.match(panel, /modelSwitchNote: \(x, p, e, auto\) => flushModelSwitchNote\(x, p, e, auto\)/, '起轮侧端口仍在，并传唤醒标记');
 });
 
+test('模型能力窗口相同，切到较小默认档时也复核会话预算', () => {
+    const session = makeSession('s1');
+    const {mod, calls, config} = makeActions({session});
+    Object.assign(config.profiles[0].models[1], {contextWindow: 128000, defaultCtxLimit: 64000});
+    mod.switchModel('a1', 'm2');
+    assert.deepEqual(calls.compact, [session]);
+});
+
 test('切换小窗口模型触发目标会话预算复核，切回大窗口不触发', () => {
     const session = makeSession('s1');
     const {mod, calls} = makeActions({session});

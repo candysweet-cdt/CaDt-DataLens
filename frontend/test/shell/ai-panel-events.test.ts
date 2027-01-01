@@ -121,7 +121,7 @@ test('群聊挂载：晚到的视图服务接收实际 DOM 容器，停靠和浮
             const host = {classList: {toggle() {}}} as unknown as HTMLElement;
             const shell: any = {
                 els: {aiPanel: panel}, pluginHostWiring: {}, mockScenario: new URLSearchParams(),
-                ensureOrchestrationHost: () => ({adapter: {}}), hasWails: true,
+                hasWails: true,
                 get openBrowserTab() { throw Error('不该提前读取尚未创建的 bridgeUI'); },
             };
             const opts = buildAIPanelDeps(shell);
@@ -150,7 +150,7 @@ test('群聊挂载：晚到的视图服务接收实际 DOM 容器，停靠和浮
     }
 });
 
-test('编排先行不建面板；无挂载点可重试；boot 重入、设置、群聊共享面板与唯一订阅', () => {
+test('无挂载点可重试；boot 重入、设置、群聊共享面板与唯一订阅', () => {
     const log: string[] = [];
     const seen: string[] = [];
     const bus = new Map<string, (payload: unknown) => void>();
@@ -168,38 +168,20 @@ test('编排先行不建面板；无挂载点可重试；boot 重入、设置、
     const startup = createWindowAI({
         panel: null as typeof panel | null, createPanel: () => available ? panel : null,
         settingsOnly: () => false,
-        createHost: (read, ensure) => {
-            assert.equal(read(), null);
-            log.push('host');
-            return {
-                subscribe(events) {
-                    log.push('subscribe');
-                    events.onApp('orchestration-dispatch', () => {
-                        log.push('dispatch');
-                        ensure();
-                    });
-                },
-                async bootstrapSessionProjections() { log.push('project'); },
-            };
-        },
         installSessionFollow() { log.push('follow'); },
         connectPanel() { log.push('voice'); },
-        createGroup(bootstrap) { log.push('group'); bootstrap(); return group; },
+        createGroup() { log.push('group'); return group; },
         exposeGroup(result, emit) { assert.equal(result, group); mockEmit = emit; },
         events: {...makeHarness().deps, appEvents: lifetime.appEvents},
     });
     assert.deepEqual(log, []);
-    startup.startOrchestration();
-    startup.startOrchestration();
-    assert.deepEqual(log, ['host', 'subscribe']);
     assert.equal(startup.ensureAiPanel(), null);
     assert.equal(bus.has('ai-done'), false);
     available = true;
-    bus.get('orchestration-dispatch')!({});
     assert.equal(startup.ensureAiPanel(), panel);
     assert.equal(startup.ensureAiPanel(), panel);
     assert.equal(startup.group, group);
-    assert.deepEqual(log, ['host', 'subscribe', 'dispatch', 'boot', 'badge', 'follow', 'voice', 'group', 'project']);
+    assert.deepEqual(log, ['boot', 'badge', 'follow', 'voice', 'group']);
     const names = ['ai-chunk', 'ai-think', 'ai-toolcall', 'ai-done', 'ai-error', 'ai-retry', 'ai-param-adjust', 'ai-queue'];
     for (const fire of [(name: string) => bus.get(name)!({}), (name: string) => mockEmit(name, {})]) {
         seen.length = 0;
@@ -210,8 +192,6 @@ test('编排先行不建面板；无挂载点可重试；boot 重入、设置、
     seen.length = 0;
     names.forEach(name => bus.get(name)!({}));
     assert.deepEqual(seen, []);
-    bus.get('orchestration-dispatch')!({});
-    assert.equal(log.at(-1), 'project');
 });
 
 test('面板处理异常也不会吞掉群聊的结束事件', () => {
@@ -266,7 +246,6 @@ test('设置窗：面板只走 bootSettings，不建群聊 / 会话跟随，也�
     };
     const startup = createWindowAI({
         panel: null as typeof panel | null, createPanel: () => panel,
-        createHost: () => assert.fail('设置窗不该建编排宿主'),
         installSessionFollow: () => assert.fail('设置窗不该跟随会话'),
         connectPanel: () => log.push('voice'),
         createGroup: () => assert.fail('设置窗不该建群聊运行时'),

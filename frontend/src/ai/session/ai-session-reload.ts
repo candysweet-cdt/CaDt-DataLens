@@ -42,7 +42,7 @@ export type AISessionReloadDeps = {
         renderMessages: (keepScroll: boolean) => void;
         updateComposer: () => void;
         updateContextCount: () => void;
-        showNote: (text: string) => void;
+        showNote: (text: string,id:string) => void;
         tidyToast: (sessionId: string, result: any) => void;
     };
     /** 重读收尾时冲刷该会话排队的信箱（投递尽力而为，不拦重读）。 */
@@ -80,12 +80,12 @@ export function createAISessionReload(deps: AISessionReloadDeps) {
     // 自己的写入（本进程持有回合租约）不重读；流式消息不落盘，所以中途不整份重载。
     async function handleResourceChange(payload: any): Promise<void> {
         if (!deps.useDisk()) return;
-        if (!payload || payload.kind !== 'ai-session') return;
+        if (!payload || (payload.kind !== 'ai-session' && payload.kind !== 'ai-session-tab')) return;
         const id = String(payload.key || '').trim();
         if (!id) return;
         const session = deps.sessions.byId(id);
         if (!session) return;
-        if (deps.sessions.activeId() !== id && !(session.sideChatMode === 'work' && deps.ui.sideVisible?.(id))) {
+        if (deps.sessions.activeId() !== id && !deps.ui.sideVisible?.(id)) {
             // 不是当前查看的会话：只让列表反映「有更新」，正文等切过去再读。
             deps.ui.renderList();
             return;
@@ -96,6 +96,15 @@ export function createAISessionReload(deps: AISessionReloadDeps) {
         if (deps.isBusy(id) || isSessionReloading(id)) return;
         if (!deps.backend.AISessionStat || !deps.store.ready()) return;
         await check(4, session, id);
+    }
+
+    function repaint(session:any,after?:()=>void) {
+        if (deps.sessions.byId(session.id)!==session) return;
+        deps.ui.refreshSide?.(session.id);
+        if(deps.sessions.isOpen() && deps.sessions.current()===session){
+            deps.ui.renderMessages(true);
+            after?.();
+        }
     }
 
     async function check(retries: number, session: any, id: string): Promise<void> {
@@ -126,7 +135,7 @@ export function createAISessionReload(deps: AISessionReloadDeps) {
             stat.archiveSize !== baseline.archiveSize || stat.archiveRevision !== baseline.archiveRevision : !!stat.archiveExists);
         if (prefersPagedHistory(target)) {
             if (archiveChanged) deps.dropSidecarPages(id);
-            if (archiveChanged && deps.sessions.isOpen() && deps.sessions.current() === target) deps.ui.renderMessages(true);
+            if (archiveChanged) repaint(target);
             return;
         }
         if (!archiveChanged && deps.store.sameLogStat(baseline, stat)) return;
@@ -139,8 +148,7 @@ export function createAISessionReload(deps: AISessionReloadDeps) {
             // Sidecar-only changes still need the guarded reload: it refreshes the declared
             // count (including 0→nonzero) and invalidates the old generation in this view.
             await deps.store.reload(target);
-            if (target.sideChatMode === 'work') deps.ui.refreshSide?.(id);
-            if (deps.sessions.isOpen() && deps.sessions.current() === target) deps.ui.renderMessages(true);
+            repaint(target);
             deps.ui.renderList();
         } finally {
             done();
@@ -163,15 +171,14 @@ export function createAISessionReload(deps: AISessionReloadDeps) {
             if (result && result.liveDominant) {
                 session._tidyFailed = false;
                 session._liveDominant = true;
-                deps.ui.renderMessages(true);
+                repaint(session);
                 return;
             }
             await deps.store.reload(session);
             session._tidyFailed = false;
             if (result && result.changed) deps.dropSidecarPages(session.id);
             deps.ui.renderList();
-            deps.ui.renderMessages(true);
-            deps.ui.updateComposer();
+            repaint(session,deps.ui.updateComposer);
             if (result && result.changed && result.movedArchived) deps.ui.tidyToast(session.id, result);
         } catch (e) {
             const message = errorText(e);
@@ -179,7 +186,7 @@ export function createAISessionReload(deps: AISessionReloadDeps) {
                 // 整理后仍然超限：不当作失败，切到「应当临时加载」的提示态。
                 session._tidyFailed = false;
                 session._liveDominant = true;
-                deps.ui.renderMessages(true);
+                repaint(session);
                 return;
             }
             deps.ui.flash('重试整理失败：' + message, true);
@@ -201,9 +208,8 @@ export function createAISessionReload(deps: AISessionReloadDeps) {
             const ok = await deps.store.reloadForce(session);
             if (!ok) return;
             deps.ui.renderList();
-            deps.ui.renderMessages(true);
-            deps.ui.updateComposer();
-            deps.ui.showNote('已临时载入超限会话：建议尽快 /compact 回归常态。');
+            repaint(session,deps.ui.updateComposer);
+            deps.ui.showNote('已临时载入超限会话：建议尽快 /compact 回归常态。',session.id);
         } catch (e) {
             deps.ui.flash('临时加载失败：' + errorText(e), true);
         } finally {
@@ -237,10 +243,7 @@ export function createAISessionReload(deps: AISessionReloadDeps) {
             const result = await deps.store.vacuumArchive(session);
             deps.dropSidecarPages(session.id);
             deps.ui.renderList();
-            if (deps.sessions.isOpen() && deps.sessions.current() === session) {
-                deps.ui.renderMessages(true);
-                deps.ui.updateContextCount();
-            }
+            repaint(session,deps.ui.updateContextCount);
             const moved = Math.max(0, Number(result && result.movedArchived) || 0);
             const before = Math.max(0, Number(result && result.beforeBytes) || 0);
             const after = Math.max(0, Number(result && result.afterBytes) || 0);

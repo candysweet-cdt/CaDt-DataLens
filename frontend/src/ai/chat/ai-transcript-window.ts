@@ -3,7 +3,7 @@
 import {isTurnBoundaryMessage} from '../session/ai-session-store.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 import {alignWindowToTurn} from '../panel/pure-metrics.ts';
-import {scrollHeld} from './ai-scroll-runtime.ts';
+import {conversationScrollState} from '../../core/conversation/conversation-scroll-state.ts';
 
 export type TranscriptRange = {start: number; end?: number; len: number; trimFrom?: number};
 type Source = {messages: readonly any[]};
@@ -27,7 +27,7 @@ export function transcriptPageEdge(session: Source, from: number, direction: -1 
 }
 
 export function protectTranscriptWindow(host?: HTMLElement | null) {
-    if (scrollHeld() || host?.querySelector?.('.ai-edit, .ai-msg.editing')) return true;
+    if (conversationScrollState(host).scrollHeld() || host?.querySelector?.('.ai-edit, .ai-msg.editing')) return true;
     const selection = host?.ownerDocument?.getSelection();
     return !!(host && selection && !selection.isCollapsed && selection.containsNode(host, true));
 }

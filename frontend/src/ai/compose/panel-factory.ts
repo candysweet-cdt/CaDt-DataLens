@@ -14,13 +14,13 @@
 //   ③ 输入框等可编辑元素在 WebView2 里没有可依赖的原生菜单，要给「撤销/重做/剪贴/复制/粘贴/全选」。
 import {createAIPanelChromeBindings} from '../panel/ai-panel-chrome-bindings.ts';
 import type {AIPanelChromeBindingsDeps} from '../panel/ai-panel-chrome-bindings.ts';
-import {createAIPanelChipBindings} from '../panel/ai-panel-chip-bindings.ts';
+import {bindPanelHeader} from '../panel/ai-panel-chip-bindings.ts';
 import type {AIPanelChipBindingsDeps} from '../panel/ai-panel-chip-bindings.ts';
-import {createAIPanelPopoverBindings} from '../panel/ai-panel-popover-bindings.ts';
-import type {AIPanelPopoverBindingsDeps} from '../panel/ai-panel-popover-bindings.ts';
+
 import {createAITranscriptBindings} from '../chat/ai-transcript-bindings.ts';
 import {decideSqueeze, normalizeFloatMode, SQUEEZE_MIN_WIDTH} from '../panel/pure-misc.ts';
 import {aiClamp} from '../core/ai-constants.ts';
+import {iconSvg} from '../../core/icons.ts';
 
 /** 消息区绑定（滚动跟随 / 手势 / 长高补底都在模块里，这里只给能力）。 */
 export type PanelTranscriptPort = {
@@ -32,10 +32,7 @@ export type PanelTranscriptPort = {
     loadEarlierMessages: (newer?: boolean) => void;
     scheduleOutlineSync: (...args: any[]) => void;
     messagesBottomGap: () => number;
-    scrollGesture: any;
-    shrinkBurst: any;
-    getScrollLastTop: () => number;
-    setScrollLastTop: (top: number) => void;
+
 };
 
 /** 尺寸拖拽（分割线手柄 + 窗口 resize 重排）。 */
@@ -91,17 +88,12 @@ export type PanelPorts = {
     /** 头部/操作条的独立节点（不在 el 表里）。 */
     nodes: AIPanelChromeBindingsDeps['nodes'] & {sessionMoreBtn?: any};
     /** 窗口控制：面板开关 / 侧栏 / 悬浮窗 / 全屏 / 收起。 */
-    windowCtl: Pick<AIPanelChromeBindingsDeps, 'toggle' | 'open' | 'ensureOpen' | 'floatWindow'
-        | 'hasRunningTurn' | 'forceQuitFloatWindow' | 'dialogs'>;
+    windowCtl: Pick<AIPanelChromeBindingsDeps, 'toggle' | 'open' | 'ensureOpen' | 'dialogs'>
+        & AIPanelChromeBindingsDeps['floatControl'];
     /** 新建会话操作条的出口。 */
     sessionActions: AIPanelChromeBindingsDeps['sessionActions'];
     /** 气片菜单出口。 */
-    menus: Pick<AIPanelChipBindingsDeps, 'showMoreMenu' | 'showAttachMenu' | 'showPermissionMenu'
-        | 'desktopEntry' | 'togglePlanMode' | 'showModelPicker' | 'showSessionListMenu'
-        | 'startCompact' | 'dismissCtxBanner' | 'archiveSession'> & {showGitMenu: () => void; openExpandEditor?: () => void};
-    /** 额度 / 统计 / 上下文 / 变更弹层。 */
-    popovers: Pick<AIPanelPopoverBindingsDeps, 'quota' | 'statsPop' | 'ctxPop' | 'changesPop'>;
-    sessionModelRef: (session: any) => any;
+    menus: Pick<AIPanelChipBindingsDeps,'showMoreMenu'|'desktopEntry'|'showSessionListMenu'> & {showGitMenu:()=>void};
     transcript: PanelTranscriptPort;
     /** 可编辑元素的右键菜单（撤销/重做/剪贴…）。 */
     showAIEditMenu: (event: any, target: any) => void;
@@ -261,22 +253,52 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         if (geom.isOpen()) requestAnimationFrame(() => el.input && el.input.focus());
     }
 
+    // 图标、提示和读屏名称都表示下一步动作，保留原按钮上的事件与焦点。
+    function setFloatAction(button: HTMLButtonElement | null, key: string, label: string): void {
+        if (!button) return;
+        button.innerHTML = iconSvg(key, 14);
+        button.dataset.tip = label;
+        button.setAttribute('aria-label', label);
+    }
+
+    let changingFullscreen = false;
+    let fullscreenRead = 0;
+    let fullscreenTimer: number | undefined;
+
+    function showFullscreenAction(full: boolean): void {
+        setFloatAction(el.floatFullscreen, full ? 'fullscreen-exit' : 'fullscreen-enter',
+            full ? '退出全屏' : '全屏（当前窗口）');
+    }
+
+    // 从窗口外部进入或退出全屏也会触发 resize。旧查询不能覆盖后续点击的结果。
+    async function syncFloatFullscreen(): Promise<void> {
+        const rt = ports.window.runtime;
+        if (!el.floatFullscreen || changingFullscreen || !rt?.WindowIsFullscreen) return;
+        const read = ++fullscreenRead;
+        try {
+            const full = !!(await rt.WindowIsFullscreen());
+            if (read === fullscreenRead) showFullscreenAction(full);
+        } catch (error) {
+            console.warn('读取 AI 浮窗全屏状态失败', error);
+        }
+    }
+
     async function toggleFloatFullscreen(): Promise<void> {
-        if (!ports.windowCtl.floatWindow()) return;
-        const rt = ports.window.runtime || {};
-        if (!rt.WindowFullscreen) return;
-        let full = false;
+        if (!ports.windowCtl.floatWindow() || changingFullscreen) return;
+        const rt = ports.window.runtime;
+        if (!rt?.WindowIsFullscreen) return;
+        changingFullscreen = true;
+        ++fullscreenRead;
         try {
-            if (rt.WindowIsFullscreen) full = !!(await rt.WindowIsFullscreen());
-        } catch (e) {}
-        try {
-            if (full) {
-                if (rt.WindowUnfullscreen) rt.WindowUnfullscreen();
-            } else {
-                rt.WindowFullscreen();
-            }
-            if (el.floatFullscreen) el.floatFullscreen.dataset.tip = full ? '全屏（当前窗口）' : '退出全屏';
-        } catch (e) {}
+            const full = !!(await rt.WindowIsFullscreen());
+            if (full) await rt.WindowUnfullscreen();
+            else await rt.WindowFullscreen();
+            showFullscreenAction(!full);
+        } catch (error) {
+            console.warn('切换 AI 浮窗全屏失败', error);
+        } finally {
+            changingFullscreen = false;
+        }
     }
 
     function setFloatCollapsed(next: boolean): void {
@@ -287,7 +309,9 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         // 收起态的标题栏高度不是用户偏好：同步给 Go，几何采集跳过这段时间。
         try {
             if (geom.backend.SetWindowCollapsed) geom.backend.SetWindowCollapsed(collapsed);
-        } catch (e) {}
+        } catch (error) {
+            console.warn('同步 AI 浮窗收起状态失败', error);
+        }
         if (collapsed) {
             const apply = (size: any) => {
                 const w = size && (size.w || size.width);
@@ -299,22 +323,14 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
             };
             geom.setFloatCollapsed(true);
             ports.document.body.classList.add('ai-float-collapsed');
-            if (el.floatCollapse) {
-                el.floatCollapse.dataset.tip = '展开（恢复面板）';
-                const path = el.floatCollapse.querySelector('path');
-                if (path) path.setAttribute('d', 'M4.2 6 8 9.8 11.8 6');
-            }
+            setFloatAction(el.floatCollapse, 'chevron-down', '展开（恢复面板）');
             if (rt.WindowGetSize) Promise.resolve(rt.WindowGetSize()).then(apply).catch(() => apply(null));
             else apply(null);
             return;
         }
         geom.setFloatCollapsed(false);
         ports.document.body.classList.remove('ai-float-collapsed');
-        if (el.floatCollapse) {
-            el.floatCollapse.dataset.tip = '收起（只保留标题栏）';
-            const path = el.floatCollapse.querySelector('path');
-            if (path) path.setAttribute('d', 'M4.2 10 8 6.2 11.8 10');
-        }
+        setFloatAction(el.floatCollapse, 'chevron-up', '收起（只保留标题栏）');
         if (rt.WindowSetMinSize) rt.WindowSetMinSize(360, 480);
         const size = geom.sizeBeforeCollapse.get() || {w: ports.window.outerWidth || 560, h: ports.window.outerHeight || 760};
         if (rt.WindowSetSize) rt.WindowSetSize(size.w, size.h);
@@ -327,11 +343,6 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
 
     function applyPanelSide(): void {
         if (geom.dockParent) geom.dockParent.classList.toggle('ai-left', panelSide() === 'left');
-        if (el.sideBtn) {
-            el.sideBtn.dataset.tip = panelSide() === 'left'
-                ? 'AI 面板在左侧，点击换到右侧'
-                : 'AI 面板在右侧，点击换到左侧';
-        }
     }
 
     function togglePanelSide(): void {
@@ -400,10 +411,14 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         geom.positionOverlays();
     }
 
+    function canAdjustDock(): boolean {
+        return !ports.windowCtl.floatWindow() && geom.mode() === 'dock'
+            && !geom.dockParent?.classList.contains('ai-dock-fill');
+    }
+
     function startResize(e: any, dir: string): void {
-        if (ports.windowCtl.floatWindow() || geom.mode() !== 'dock') return;
+        if (!canAdjustDock()) return;
         if (dir !== 'l' && !(dir === 'r' && panelSide() === 'left')) return;
-        if (geom.dockParent && geom.dockParent.classList.contains('ai-dock-fill')) return;
         // 收起态的竖条：按下时**只做「预开」**——面板以 0 宽、锁宽裁剪的状态挂好（视觉上看不见，
         // 但 open 那串同步重活已经做完），拖动时只更新宽度，不会在第一次 move 才卡一下。
         // 真正展开仍是：① 未位移松手 = 点击 → 展开到最小 / 记忆宽度；② 朝展开侧拖 → 跟手长出来。
@@ -604,6 +619,10 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
     }
 
     function onWindowResize(): void {
+        if (ports.windowCtl.floatWindow()) {
+            ports.window.clearTimeout(fullscreenTimer);
+            fullscreenTimer = ports.window.setTimeout(syncFloatFullscreen, 120);
+        }
         // 拖拽手势进行中不重排：applyMode 会重置面板宽度，而 drag.collapse / squeeze 还是
         // 上一帧的陈值——按陈值松手会误收。手势优先，窗口 resize 等松手后再由下一次触发消化。
         const activeDrag = geom.drag.get();
@@ -616,9 +635,8 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         else geom.refreshRail(); // fullscreen 宽度随窗口变，dock 分支由 applyMode 内部刷新
     }
 
-    // 悬浮窗三个窗口控制入口（头部按钮的接线）：实体已在本文件里，不再经宿主转发。
+    // 悬浮窗头部的全屏与收起控制。
     const sideWindow = {
-        toggleSide: () => togglePanelSide(),
         toggleFullscreen: () => toggleFloatFullscreen(),
         setCollapsed: (collapsed: boolean) => setFloatCollapsed(collapsed),
         isCollapsed: () => geom.floatCollapsed(),
@@ -635,54 +653,22 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         el,
         nodes: ports.nodes,
         toggle: ports.windowCtl.toggle,
+        toggleDockEditor: () => {
+            if (canAdjustDock()) ports.editorCollapse.collapse(!ports.editorCollapse.isCollapsed());
+        },
         open: ports.windowCtl.open,
         ensureOpen: ports.windowCtl.ensureOpen,
-        floatWindow: ports.windowCtl.floatWindow,
-        hasRunningTurn: ports.windowCtl.hasRunningTurn,
-        forceQuitFloatWindow: ports.windowCtl.forceQuitFloatWindow,
+        floatControl: ports.windowCtl,
         dialogs: ports.windowCtl.dialogs,
         sideWindow,
         sessionActions: ports.sessionActions,
         showGitMenu: ports.menus.showGitMenu,
     });
 
-    const chip = createAIPanelChipBindings({
-        el,
-        sessionMoreBtn: ports.nodes.sessionMoreBtn,
-        ensureOpen: ports.windowCtl.ensureOpen,
-        showMoreMenu: ports.menus.showMoreMenu,
-        showAttachMenu: ports.menus.showAttachMenu,
-        openExpandEditor: ports.menus.openExpandEditor,
-        showPermissionMenu: ports.menus.showPermissionMenu,
-        desktopEntry: {
-            toggle: ports.menus.desktopEntry.toggle,
-            openTab: ports.menus.desktopEntry.openTab,
-        },
-        togglePlanMode: ports.menus.togglePlanMode,
-        showModelPicker: ports.menus.showModelPicker,
-        showSessionListMenu: ports.menus.showSessionListMenu,
-        startCompact: ports.menus.startCompact,
-        dismissCtxBanner: ports.menus.dismissCtxBanner,
-        currentSession: ports.currentSession,
-        archiveSession: ports.menus.archiveSession,
-    });
-
-    const popover = createAIPanelPopoverBindings({
-        el,
-        document: ports.document,
-        currentSession: ports.currentSession,
-        sessionModelRef: ports.sessionModelRef,
-        quota: ports.popovers.quota,
-        statsPop: ports.popovers.statsPop,
-        ctxPop: ports.popovers.ctxPop,
-        changesPop: ports.popovers.changesPop,
-        startCompact: ports.menus.startCompact,
-    });
-
     function bind(): void {
         chrome.bind();
-        chip.bind();
-        popover.bind();
+        if (ports.windowCtl.floatWindow()) void syncFloatFullscreen();
+        bindPanelHeader({...ports.menus,el,sessionMoreBtn:ports.nodes.sessionMoreBtn});
         syncRail();
 
         if (el.messages) {
@@ -692,15 +678,13 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
                 handleMessageClick: ports.transcript.handleMessageClick,
                 openTargets: ports.transcript.openTargets,
                 showAIMessageContextMenu: ports.transcript.showAIMessageContextMenu,
-                scrollToBottom: ports.transcript.scrollToBottom,
-                updateScrollButton: ports.transcript.updateScrollButton,
-                loadEarlierMessages: ports.transcript.loadEarlierMessages,
-                scheduleOutlineSync: ports.transcript.scheduleOutlineSync,
-                messagesBottomGap: ports.transcript.messagesBottomGap,
-                scrollGesture: ports.transcript.scrollGesture,
-                shrinkBurst: ports.transcript.shrinkBurst,
-                getScrollLastTop: ports.transcript.getScrollLastTop,
-                setScrollLastTop: ports.transcript.setScrollLastTop,
+                scroll: {
+                    scrollToBottom: ports.transcript.scrollToBottom,
+                    updateScrollButton: ports.transcript.updateScrollButton,
+                    loadEarlierMessages: ports.transcript.loadEarlierMessages,
+                    scheduleOutlineSync: ports.transcript.scheduleOutlineSync,
+                    messagesBottomGap: ports.transcript.messagesBottomGap,
+                },
             }).bind(el.messages);
         }
         ports.panel.addEventListener('contextmenu', (e: any) => {

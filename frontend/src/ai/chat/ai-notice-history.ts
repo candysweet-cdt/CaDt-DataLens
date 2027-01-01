@@ -1,11 +1,12 @@
 // 信箱与内部提醒的模型视图。请求和两条摘要路径共用，原始会话及归档保持不变。
 // 只认宿主元数据，不根据普通用户的正文猜测身份。
+import {maskObjectLocators} from '../../core/ai-settings/composer-objects.ts';
 import {hasTodoWriteCall, hasUnfinishedTodos} from './ai-todos.ts';
 
 const traces = new Set(['changes-summary', 'turn-review-summary', 'model-switch', 'slim-note']);
 const retired = new Set(['scope-warning', 'subagent-round', 'tool-failure']);
 const results = new Set(['bgjob', 'bgterm', 'gen', 'plugin-task', 'timer', 'desktop-credential']);
-const collaborators = new Set(['session', 'sidechat', 'subagent', 'subagent-ask', 'orchestration']);
+const collaborators = new Set(['session', 'sidechat', 'subagent', 'subagent-ask']);
 
 function eventText(kind: string, text: string, consumed: boolean, reported: Set<string>): string {
     if (kind === 'bgjob' && reported.size) {
@@ -69,6 +70,7 @@ export function projectModelHistory(session: any, end: number, summary = false) 
             (summary || i < lastWrite || !hasUnfinishedTodos(session.todos))) return null;
         if (m.systemNote && !m.dedupeKey && (summary || i < answered ||
             String(m.content).startsWith('（系统提示）工具调用轮次已达'))) return null;
+        if(summary && typeof m.content==='string') m={...m,content:maskObjectLocators(m.content)};
         if (!m.app) return m;
         const content = noticeBody(m, i < answered, reported);
         if (!content && m.content && !m.images?.length && !m.videos?.length) return null;

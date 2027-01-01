@@ -14,6 +14,7 @@
 //   ② **新会话落在调用方的仓库**：后台路径把 baseSession 传给建会话入口补根，不用视图根
 //      （caller 与视图可能不同仓库，否则工具根 / AGENTS.md / 记忆全跟着视图跑偏）；
 //   ③ **model 省略时继承调用方**：调用方在后台时不能读 currentSession（那是别人的会话）。
+import {CONTEXT_WINDOW_MAX, CONTEXT_WINDOW_MIN, modelSessionWindow, parseTokenAmount} from '../core/ai-config-model.ts';
 import {makeReasoningOverride} from '../core/ai-session-reasoning.ts';
 import {AI_SCOPES} from '../core/ai-constants.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
@@ -30,14 +31,25 @@ type ModelRef = {account: any; entry: any};
 export type AICrossSessionSource = {fromSessionId: string; fromSessionTitle: string; privacyOrigin?: boolean};
 
 /** 严格度：数值越大越严（与 ai-subagents 的 SCOPE_STRICTNESS 同口径）。
- *  导出供「编排执行会话」复用——两张表必须同源，各自抄一份迟早漂移。 */
+ *  导出供「无头执行会话」复用——两张表必须同源，各自抄一份迟早漂移。 */
 export const SCOPE_RANK: Record<string, number> = {full: 0, auto: 1, edit: 2, read: 3};
 /** 复用的空会话改标题时的上限（与改名的 AI_SESSION_TITLE_MAX 同值，各自独立不许漂移）。 */
 const CREATE_TITLE_MAX = 60;
 
+// 动作入参要能区分省略、显式恢复默认与无效值，不能按旧会话读盘的容错规则把错误吞成 0。
+function parseSessionWindow(raw: unknown): number | undefined {
+    if (raw === undefined) return undefined;
+    if (raw === 0 || (typeof raw === 'string' && raw.trim() === '0')) return 0;
+    const value = typeof raw === 'string' || Number.isInteger(raw) ? parseTokenAmount(raw) : null;
+    if (value == null || value < CONTEXT_WINDOW_MIN || value > CONTEXT_WINDOW_MAX) {
+        throw new Error(`contextWindow 请传 ${CONTEXT_WINDOW_MIN}～${CONTEXT_WINDOW_MAX} tokens（如 65536、"256K"、"1M"），或 0 恢复模型默认窗口`);
+    }
+    return value;
+}
+
 export type AISessionCreateDeps = {
     catalog?: import('../core/ai-config-model.ts').CatalogLookupSource;
-    /** 宿主界面重绘出口（D 类共享端口）：本模块只用 renderSessionList。 */
+    /** 后台只刷新列表，前台还要同步模型和上下文用量。 */
     ui: AIUiPort;
     sessionList: () => SessionLike[];
     currentSession: () => SessionLike | null;
@@ -97,6 +109,13 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
             : null;
     }
 
+    // 目标模型确定后、落盘与首轮之前写入会话上限。回执只报当时实际可用的窗口。
+    function applyWindow(session: SessionLike, ctxLimit: number) {
+        session.ctxLimit = ctxLimit;
+        const entry = deps.modelRefOf(session)?.entry;
+        return modelSessionWindow(entry, ctxLimit);
+    }
+
     // 来源标记：目标会话与调用方会话是同一个时不给——focus 路径会**复用**调用方的空会话，
     // 那种情况消息其实就落在原会话里，标成「从另一个会话发送」是错的（自己发给自己）。
     function crossSourceOf(target: SessionLike, baseSession: SessionLike | null): AICrossSessionSource | null {
@@ -112,7 +131,7 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
 
     async function createSessionCommand(opts?: any): Promise<{
         id: string; title: string; scope: string; group: string; model: ReturnType<typeof modelSummary>;
-        reasoning?: string; sent?: boolean | null; turn?: {ok: boolean; reason: string};
+        reasoning?: string; contextWindow?: number; sent?: boolean | null; turn?: {ok: boolean; reason: string};
     } | null> {
         const title = String((opts && opts.title) || '').trim();
         const message = String((opts && opts.message) || '').trim();
@@ -150,12 +169,14 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
             const ref = deps.modelRefOf(baseSession);
             if (ref && ref.account && ref.entry) resolvedModel = {account: ref.account, entry: ref.entry};
         }
+        if (opts?.reasoning !== undefined) resolvedModel ??= deps.modelRefOf(baseSession);
+        const override = makeReasoningOverride(opts?.reasoning, resolvedModel?.account, resolvedModel?.entry, deps.catalog);
+        const ctxLimit = parseSessionWindow(opts?.contextWindow);
+        const receipt: {reasoning?: string; contextWindow?: number} = override ? {reasoning: override.level} : {};
+
         // 分组：自由填，但大小写/空白近似时归一到调用方工作区已有的分组名。
         // 注意**不排除 baseSession 自己**：调用方已有分组时，原实现会把它算进候选，
         // 新会话据此复用同一个组名（与改分组那条「排除目标自身」的口径不同，别顺手统一）。
-        if (opts?.reasoning !== undefined) resolvedModel ??= deps.modelRefOf(baseSession);
-        const override = makeReasoningOverride(opts?.reasoning, resolvedModel?.account, resolvedModel?.entry, deps.catalog);
-        const receipt: {reasoning?: string} = override ? {reasoning: override.level} : {};
         const baseKey = deps.workspaceKeyOf(baseSession);
         const existingGroups: string[] = [];
         for (const s of deps.sessionList()) {
@@ -182,12 +203,18 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
                 if (resolvedModel) deps.pinModel(session, resolvedModel.account, resolvedModel.entry);
                 // group 省略表示不改分组（复用空会话可能用户已归类），只显式时覆盖。
                 if (hasGroup) session.group = resolvedGroup;
-                const changed = !!(override || session.reasoningOverride);
+                const changed = !!(override || session.reasoningOverride || ctxLimit !== undefined);
                 if (override) session.reasoningOverride = override;
                 else delete session.reasoningOverride;
+                // 省略窗口时保留复用空会话的设置，显式 0 才恢复默认。
+                if (ctxLimit !== undefined) receipt.contextWindow = applyWindow(session, ctxLimit);
                 if (title || scopeChanged || resolvedModel || hasGroup || changed) {
                     deps.persist();
                     deps.ui.renderSessionList();
+                }
+                if (resolvedModel || changed) {
+                    deps.ui.renderModelChip();
+                    deps.ui.updateContextCount();
                 }
             }
             // submitText 发送失败会返回 false（busy / sessions_pending / no_profile 等，
@@ -215,6 +242,7 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
             group: resolvedGroup,
         }, baseSession);
         if (override) session.reasoningOverride = override;
+        if (ctxLimit !== undefined) receipt.contextWindow = applyWindow(session, ctxLimit);
         deps.registerSession(session);
         deps.persist();
         deps.ui.renderSessionList();

@@ -12,7 +12,7 @@ import {inBrowser} from '../../_helpers/ui-browser.ts';
 const css = readAllStyles();
 
 test('子代理详情：隐藏首帧、后台追加、异步增高跟随贴底，上翻及卸载后不再接管', t => {
-    inBrowser(t, ['./src/ai/agent/ai-agent-view.ts'], async (api, check) => {
+    inBrowser(t, ['./src/core/conversation/conversation-scroll.ts'], async (api, check) => {
         // 用真实布局，手动投递尺寸变化，避免无头浏览器的虚拟时钟跳过渲染帧。
         const targets = new Set<Element>();
         let resize: () => void;
@@ -25,45 +25,53 @@ test('子代理详情：隐藏首帧、后台追加、异步增高跟随贴底�
         const root = document.createElement('div');
         root.style.display = 'none';
         document.body.append(root);
-        const blocks = [{kind: 'assistant', key: 'a', text: '正文'}];
-        const agent = api.createAIAgentView({
-            el: {}, ui: {renderMarkdown: text => text}, getSessions: () => [], agentRegistry: new Map(),
-        }, {
-            subAgents: new Map(), subAgentRecords: new Map(), subAgentTranscripts: new Map([['task', blocks]]),
-            agentTranscriptBlocks: items => [...items], agentBlockSig: block => block.text,
-        });
-        const view = agent.mountAgentView(root, {toolCallId: 'task'});
-        const body = view.body;
+        const body=document.createElement('div');
+        body.className='ai-messages';
+        root.append(body);
+        body.append(document.createElement('div'));
+        const scroll=api.observeConversationScroll(body);
+        const button=root.querySelector('button');
+        check(button?.classList.contains('ai-scroll-btn'), '没有主面板时仍创建回到底部按钮');
         const atBottom = () => body.scrollTop > 0 && body.scrollTop === body.scrollHeight - body.clientHeight;
         check(targets.has(body) && targets.has(body.firstElementChild), '观察视口和消息块');
         root.style.display = '';
         resize();
         check(atBottom(), '隐藏时首次挂载，显示后贴底');
         root.style.display = 'none';
-        blocks.push({kind: 'assistant', key: 'b', text: '新消息'});
-        agent.renderAgentView(view);
+        body.append(document.createElement('div'));
+        await Promise.resolve();
         resize();
         root.style.display = '';
         resize();
         check(atBottom() && targets.has(body.lastElementChild), '后台追加后恢复');
-        const last = body.lastElementChild;
+        const last = body.lastElementChild as HTMLElement;
         last.style.height = '600px';
         resize();
         check(atBottom(), '末条消息异步增高');
+        check(api.conversationScrollPosition(body,100)===undefined,'跟随时重新打开应使用最新底部');
         body.dispatchEvent(new WheelEvent('wheel'));
         body.scrollTop -= 150;
         body.dispatchEvent(new Event('scroll'));
         const top = body.scrollTop;
-        view.scrollGesture.reset();
+        check(!button.classList.contains('hidden'),'上翻后显示回到底部');
+        check(api.conversationScrollPosition(body)===top,'保留上翻后的阅读位置');
+        root.style.display='none';
+        check(api.conversationScrollPosition(body,top)===top,'后台零高度不能覆盖阅读位置');
+        root.style.display='';
         last.style.height = '900px';
         resize();
         check(body.scrollTop === top, '上翻阅读不动');
-        blocks.pop();
-        agent.renderAgentView(view);
+        button.click();
+        check(atBottom() && button.classList.contains('hidden'),'点按回到底部');
+        last.style.height='1200px';
+        resize();
+        check(atBottom(),'恢复图表增高跟随');
+        last.remove();
+        await Promise.resolve();
         check(!targets.has(last), '删除块退订');
-        agent.unmountAgentView(root);
+        scroll.dispose();
         check(!targets.size, '卸载退订');
-    }, '.ai-agent-view-body {height:120px;overflow:auto;overflow-anchor:none} .ai-agv-msg {height:350px}');
+    }, '.ai-messages {height:120px;overflow:auto;overflow-anchor:none} .ai-messages > div {height:350px}');
 });
 
 test('贴底态：底部留白变高 / scrollTop 被钳小仍保持贴底，并要求补底', () => {
@@ -162,9 +170,7 @@ test('消息滚动区必须关掉原生 scroll anchoring，避免新卡片顶走
     assert.match(aiMsgs, /overflow-anchor:\s*none/, '.ai-messages 必须 overflow-anchor:none');
     const gcScroll = css.slice(css.indexOf('.gc-scroll {'), css.indexOf('.gc-list {'));
     assert.match(gcScroll, /overflow-anchor:\s*none/, '.gc-scroll（群聊消息区）必须 overflow-anchor:none');
-    // 子代理详情正文同样按块增量渲染，原生 anchoring 会在新消息块插入时把用户阅读位置顶走
-    const agvBody = css.slice(css.indexOf('.ai-agent-view-body {'), css.indexOf('.ai-agv-user {'));
-    assert.match(agvBody, /overflow-anchor:\s*none/, '.ai-agent-view-body（子代理详情正文）必须 overflow-anchor:none');
+    assert.doesNotMatch(css,/\.ai-agent-view-body\s*\{/,'子代理正文共用消息区');
 });
 
 test('连续减小兜底：单发布局钳位不算用户拖动', () => {

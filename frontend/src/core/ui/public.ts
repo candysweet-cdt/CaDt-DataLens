@@ -70,3 +70,4 @@ export type {
 } from './interaction-data.ts';
 
 export {mountKeyPairRecorder, refreshKeyPairRecorder, type KeyPairRecorderPair} from './key-pair-recorder.ts';
+export {createConversationView,syncConversationAction,renderConversationStats,renderConversationMetrics} from './conversation-view.ts';

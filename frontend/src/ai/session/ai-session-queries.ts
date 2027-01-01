@@ -3,7 +3,7 @@
 // 按架构评估第一批拆出（原 ai-panel.js:16372-16462，90 行）。
 //
 // 为什么先拆这三个：
-//   · 调用方稳定且跨域——主窗口商品条（窗口列表）、编排页、工作区面包屑、`get_state` 都在用；
+//   · 调用方稳定且跨域——主窗口商品条（窗口列表）、工作区面包屑、`get_state` 都在用；
 //   · 它们是**纯读视图**：不改会话状态、不碰 DOM，所以拆出来零风险；
 //   · 同一段「会话运行状态」判定在 `bridgeListSessions` 与 `bridgeListSessionsBrief` 里
 //     被逐字复制了两份（`streamOf → compactOf → canAutoStartTurn().ok`），收进本模块后
@@ -30,7 +30,7 @@ type QueryMessage = Pick<SessionLike['messages'][number], 'role'> & {
     usage?: Partial<NonNullable<SessionLike['messages'][number]['usage']>> | null;
 };
 type QuerySession = Pick<SessionLike, 'id' | 'title'> & Partial<Pick<SessionLike,
-    'scope' | 'group' | 'workspace' | 'planMode' | 'orchestration' | 'unread' | 'updatedAt' | 'round' | 'archivedAt'>> & {
+    'scope' | 'group' | 'workspace' | 'planMode' | 'unread' | 'updatedAt' | 'round' | 'archivedAt'>> & {
     messages?: readonly QueryMessage[];
 };
 type QueryProfile = Pick<AIAppProfile, 'id' | 'name' | 'provider' | 'contextWindow'>;
@@ -59,7 +59,7 @@ export type AISessionQueryDeps = {
     /** 本窗口绑定的工作区（只用于标 `current`；多工作区下可能为空，别拿它当会话根）。 */
     windowWorkspace: () => string;
     /**
-     * 视图态（get_state 的 open / mode / scope 字段）。
+     * 视图态（get_ai 的 open / mode / scope 字段）。
      * `mode` 是面板形态（dock / float），随浮窗折叠变化，必须活取。
      */
     view: {
@@ -69,6 +69,7 @@ export type AISessionQueryDeps = {
     };
     /** 模型取值（账号 / 条目 / 展示名）——ref / label / contextWindow 的单一来源。 */
     models: {
+        choices: () => {ref: string; model: string; label: string}[];
         profileOf: (session: QuerySession | null) => QueryProfile | null;
         entryOf: (session: QuerySession | null) => QueryModel | null;
         label: (account: QueryProfile, entry: QueryModel) => string;
@@ -76,7 +77,7 @@ export type AISessionQueryDeps = {
     /**
      * 配置的只读投影。**整份 config 不进本模块**：密钥（apiKey / extraHeaders / 代理
      * userinfo）留在宿主，这里只取五个可对外的字段，避免「顺手 return config」时把密钥
-     * 漏给模型——`get_state` 是模型可见的返回值。
+     * 漏给模型——`get_ai` 是模型可见的返回值。
      */
     config: {
         activeProfileId: () => string;
@@ -108,7 +109,7 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
         return deps.canStartTurn(session.id) ? 'idle' : 'streaming';
     }
 
-    /** 全量会话列表（字段是跨域契约：编排页 / 窗口列表 / 工作区导航都读）。 */
+    /** 全量会话列表（字段是跨域契约：窗口列表 / 工作区导航都读）。 */
     function listSessions(callerSessionId?: string) {
         const caller = String(callerSessionId || '').trim();
         const activeId = deps.activeSessionId();
@@ -119,7 +120,6 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
             group: s.group || '',
             workspace: s.workspace || '',
             planMode: !!s.planMode,
-            orchestration: s.orchestration ? Object.assign({}, s.orchestration) : null,
             messages: deps.messageCount(s),
             state: stateOf(s),
             unread: !!s.unread,
@@ -168,7 +168,7 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
         }));
     }
 
-// ===== 工作区与用量查询（listWorkspaces / sessionModelRef / sessionUsage / getState） =====
+// ===== 工作区与用量查询（listWorkspaces / sessionModelRef / getState） =====
     /**
      * `get_state` 专用工作区聚合：让模型知道「有哪些根可用」而不必背下整张会话表。
      *
@@ -207,10 +207,10 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
     }
 
     /**
-     * 会话当前模型的标识（`app_control` 的 get_session_model 用）。
+     * 会话当前模型的标识（`app_control` 与 CLI 共用）。
      *
      * B23 从 ai-panel.js 的 bridgeSessionModelRef 内联实现迁来，逐字保持
-     * 「无会话 / 未选模型都返回 null」的语义——编排页按 null 判「还没配模型」。
+     * 「无会话 / 未选模型都返回 null」的语义。
      */
     function sessionModelRef(sessionId?: string) {
         const session = deps.sessionById(String(sessionId || ''));
@@ -226,35 +226,7 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
     }
 
     /**
-     * 会话当前上下文占用量（仲裁者预判式交接用）。
-     *
-     * 取**最近一次 API 实际用量**，不是整会话 token 累加：累加 totalTokens 会把历史每轮的
-     * 输入输出再乘一遍（227 条消息很容易算出 1207%，触发假的交接）。取最后一条带 usage 的
-     * prompt+completion 才是当前上下文窗口的近似。无会话返回 `{used:0, window:0}`。
-     */
-    function sessionUsage(sessionId?: string) {
-        const session = deps.sessionById(String(sessionId || ''));
-        if (!session) return {used: 0, window: 0};
-        let used = 0;
-        try {
-            const messages = session.messages || [];
-            for (let i = messages.length - 1; i >= 0; i -= 1) {
-                const usage = messages[i] && messages[i].usage;
-                if (!usage) continue;
-                const prompt = Number(usage.promptTokens) || 0;
-                const completion = Number(usage.completionTokens) || 0;
-                used = prompt + completion > 0 ? prompt + completion : (Number(usage.totalTokens) || 0);
-                break;
-            }
-        } catch (e) { /* 老会话的消息形态异常：按未用量处理，不阻断 get_state */ }
-        const profile = deps.models.profileOf(session);
-        const entry = deps.models.entryOf(session);
-        const window = Number(entry && entry.contextWindow) || Number(profile && profile.contextWindow) || 0;
-        return {used, window};
-    }
-
-    /**
-     * `get_state`（app_control）的完整投影。
+     * `get_ai`（app_control）的完整投影。
      *
      * B23 从 ai-panel.js 迁来，两个语义必须原样保留：
      *   ① **caller 与 viewing 是两个会话**——用户切走后，`session` 块是面板正在看的那个，
@@ -294,6 +266,8 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
             callerSession: callerSession ? {
                 id: callerSession.id,
                 title: callerSession.title,
+                workspace: deps.workspacePathOf(callerSession) || '',
+                model: sessionModelRef(callerSession.id),
                 group: callerSession.group || '',
                 scope: deps.view.scopeOf(callerSession),
                 planMode: !!callerSession.planMode,
@@ -307,12 +281,15 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
             } : null,
             activeProfileId: deps.config.activeProfileId() || '',
             activeModelId: deps.config.activeModelId() || '',
+            // 复用新建会话的实际候选，不能把全部账号的模型当成允许清单。
+            modelChoices: deps.models.choices().map(({ref, model, label}) => ({ref, model, label})),
             profiles: (deps.config.profiles() || []).map((item) => ({
                 id: item.id,
                 name: item.name,
                 provider: item.provider,
                 models: (item.models || []).map((model) => ({
                     id: model.id,
+                    ref: item.id + '|' + model.id,
                     model: model.model,
                 })),
             })),
@@ -332,5 +309,5 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
         };
     }
 
-    return {listSessions, listSessionsBrief, listWorkspaces, stateOf, sessionModelRef, sessionUsage, getState};
+    return {listSessions, listSessionsBrief, listWorkspaces, stateOf, sessionModelRef, getState};
 }

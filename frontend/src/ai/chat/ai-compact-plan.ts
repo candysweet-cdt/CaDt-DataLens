@@ -97,12 +97,56 @@ export type CutPlan = {
     reason: 'under-budget' | 'indivisible' | 'ready';
 };
 const tokensOf = (n: number) => Number.isFinite(n) ? Math.max(0, n) : 0;
+
+// 只给已结束的历史读取留出通道。不能从工具结果推断写入、命令或第三方工具已经停止。
+const interruptedReads = new Set(['read_file', 'read_image', 'read_video', 'list_dir', 'search_text',
+    'glob', 'code_outline', 'memory_read', 'memory_list', 'cognition_read', 'cognition_status']);
+
+// 返回必须保留的最近工具组起点，负数表示整段不可用。发送前的 wire 检查只核对配对。
+export function compactToolBoundary(list: any[], wire = false) {
+    let last = list.length, interrupted = -1;
+    const open = new Map<string, string>();
+    for (const [index, message] of list.entries()) {
+        if (!message || (open.size && message.role !== 'tool')) return -1;
+        if (!wire && (message.status === 'streaming' || message.status === 'running' ||
+            message.status === 'pending' || message.approval?.state === 'pending' ||
+            (message.agent?.state === 'running' && message.role !== 'tool'))) return -1;
+        const calls = message.toolCalls || message.tool_calls || [];
+        if (!Array.isArray(calls)) return -1;
+        if (calls.length) {
+            if (message.role !== 'assistant' || open.size) return -1;
+            last = index;
+            for (const call of calls) {
+                if (!call?.id || open.has(call.id)) return -1;
+                open.set(call.id, call.name || call.function?.name || '');
+            }
+        }
+        const id = message.toolCallId || message.tool_call_id;
+        if (!wire && message.interrupted) {
+            const name = open.get(id) || message.name;
+            if (message.role !== 'tool' || message.status !== 'error' || !name || !interruptedReads.has(name) ||
+                (message.name && message.name !== name) || message.bg?.state === 'running') return -1;
+            interrupted = index;
+        }
+        if (message.role === 'tool' && !open.delete(id)) return -1;
+    }
+    if (open.size) return -1;
+    if (list.slice(last + 1).some(isRealUserTurn)) last = list.length;
+    return interrupted >= last ? -1 : last;
+}
+
 export function planCompactCutoff(list: CompactMessage[] = [], budget = 0, estimate?: (m: CompactMessage) => number, keepTail = 6): CutPlan {
     // 占位只属于渲染层，不能成为唯一保留的尾部。
     if ((list.at(-1) as any)?.status === 'streaming') list = list.slice(0, -1);
     const n = list.length, prefix = [0], changes = new Int32Array(n + 1), owner = new Map<string, number>();
+    // 子代理仍会原地更新派发结果。保留最早的派发组和之后的全部消息。
+    let liveStart = n;
     for (let i = 0; i < n; i++) {
         const m = list[i];
+        if (m?.agent?.state === 'running') {
+            const parent = owner.get(String(m.toolCallId || m.tool_call_id || ''));
+            liveStart = Math.min(liveStart, m.role === 'tool' ? parent ?? 0 : i);
+        }
         prefix.push(prefix[i] + tokensOf(estimate ? estimate(m) : 1));
         for (const call of (m?.toolCalls || m?.tool_calls || []))
             if (call?.id)
@@ -126,28 +170,35 @@ export function planCompactCutoff(list: CompactMessage[] = [], budget = 0, estim
     }
     if (!bc || (counted && total < budget))
         return result(0, 'none', bc, 0, 'under-budget');
-    let uc = bc;
+    let uc = Math.min(bc, liveStart);
     while (uc > 0 && !isRealUserTurn(list[uc]))
         uc--;
     const rollback = prefix[bc] - prefix[uc];
-    let crossing = 0, safeUser = false, fallback = 0;
+    let crossing = 0, safeUser = false, fallback = 0, liveFallback = 0;
     const cap = Math.min(budget * 1.25, total * 0.5);
-    // 最后一组工具不能拆。超过软保留预算时仍允许留下整组，要求至少释放四成历史。
+    // 最新组再大也完整保留。前面另有完整工具组或已结束的用户轮时，交给整包预演判断净收益。
     let group = n - 1;
     while (group >= 0 && !(list[group]?.toolCalls || list[group]?.tool_calls)?.length) group--;
     const protectGroup = group > 0 && list.slice(group + 1).some(m => m.role === 'tool') &&
         !list.slice(group + 1).some(isRealUserTurn);
-    for (let i = 1; i < n; i++) {
+    const hasEarlierWork = protectGroup && list.slice(0, group).some(m => m.role === 'assistant');
+    for (let i = 1; i < n && i <= liveStart; i++) {
         crossing += changes[i];
         if (crossing || list[i]?.role === 'tool')
             continue;
         if (i === uc)
             safeUser = true;
         if (protectGroup && i > group) continue;
-        const limit = protectGroup && i === group ? total * .6 : cap;
-        if (!fallback && total - prefix[i] <= limit && (list[i]?.role !== 'user' || isRealUserTurn(list[i])))
+        // 活动组可能比保留预算更大，净收益仍由提交前的完整请求估算把关。
+        if (liveStart < n && i <= bc && (list[i]?.toolCalls || list[i]?.tool_calls)?.length) liveFallback = i;
+        if (!fallback && (total - prefix[i] <= cap || (i === group && hasEarlierWork)) &&
+            (list[i]?.role !== 'user' || isRealUserTurn(list[i])))
             fallback = i;
     }
+    if (!fallback && counted) fallback = liveFallback;
+    // 没有合适的组间切点时，仍可留住完整的最近用户轮，交给压缩前后的实际请求估算裁决。
+    if (!fallback && counted && safeUser && uc)
+        return result(uc, 'user-turn', bc, rollback, 'ready');
     if ((!counted || rollback <= budget) && (safeUser || !uc)) {
         if (uc)
             return result(uc, 'user-turn', bc, rollback, 'ready');

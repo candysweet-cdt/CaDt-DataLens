@@ -16,20 +16,8 @@ import {aiTextOf, AI_TODO_LIMIT} from '../../core/ai-constants.ts';
 export type TodoBundleDeps = {
     /** 待办模块实例（resetDoneTimer）。 */
     todos: any;
-    /** 会话：落盘与当前查看的会话。 */
-    session: {
-        /** 落盘（会话内容变了）。 */
-        persist: () => void;
-        /** 当前查看的会话（只用于判断「要不要立刻重画」）。 */
-        current: () => any;
-    };
-    /** 面板视图。 */
-    view: {
-        /** 面板是否打开。 */
-        isOpen: () => boolean;
-        /** 重画待办面板。 */
-        render: () => void;
-    };
+    session:{persist:()=>void};
+    view:{render:(session:any)=>void};
 };
 
 export function createTodoToolHandlers(deps: TodoBundleDeps) {
@@ -54,7 +42,7 @@ export function createTodoToolHandlers(deps: TodoBundleDeps) {
             // （口径在模块内，见 ai-todos.ts 的 resetDoneTimer）。
             deps.todos.resetDoneTimer(session.id);
             deps.session.persist();
-            if (deps.view.isOpen() && deps.session.current() === session) deps.view.render();
+            deps.view.render(session);
             // 写入反馈带三分计数（dsh 同款）：模型每次写完都知道清单全貌，及时纠偏；
             // 多个 in_progress 时温和提醒（并行子代理场景合法，不做硬拒）
             const doing = list.filter((todo) => todo.status === 'in_progress').length;

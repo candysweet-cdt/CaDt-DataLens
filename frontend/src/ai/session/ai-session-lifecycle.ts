@@ -1,3 +1,4 @@
+import {conversationKind,conversationPolicy} from '../../core/conversation-policy.ts';
 // ai-session-lifecycle.ts：会话生命周期动作——改名 / 置顶 / 归档 / 删除 / 分组内新建 / 分支
 // （B33 自 ai-panel.js 迁出）。
 //
@@ -10,7 +11,7 @@
 // 候选池 / 排序 / 切换本体不在本模块：切换走 navigation（唯一写入口），本模块只决定
 // 「要不要动这个会话」与「动完之后回到哪个会话」。
 
-import {promoteWorkSide} from './side-work.ts';
+import {sideHistoryLength, promoteWorkSide, setSessionArchiveGroup} from './side-work.ts';
 import {isChatSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey} from './ai-session-scope.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
@@ -26,7 +27,7 @@ import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
  */
 export type AISessionLifecycleDeps = {
     sessions: {
-        sides?:{load:(s:any)=>Promise<unknown>; detach:(id:string)=>void;failed:(id:string)=>boolean};
+        sides?:{load:(s:any)=>Promise<unknown>; detach:(id:string)=>void;failed:(id:string)=>boolean;refresh?:(id:string)=>void};
         draftsOf?: (id:string)=>Array<{id:string;_sending?:boolean}>;
         list: () => SessionLike[];
         current: () => SessionLike | null;
@@ -168,40 +169,48 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
     }
 
 // ===== 归档与删除（archiveSession / deleteSession） =====
-    /**
-     * 归档 / 取消归档。生成中 / 压缩中都不许归档（归档会清队列、改指当前会话）；
-     * compactStarting 不算——它是目标会话的准备窗口，归档不写会话正文。
-     */
+    // 仅工作侧聊参与整组操作，旧问答支线不自动转成可执行的工作会话。
     function childrenOf(id:string) {
         return deps.sessions.list().filter((s:any) => s.sideOf === id && s.sideChatMode === 'work');
     }
-    function sideBusy(id:string) {
-        return childrenOf(id).some((s:any) => deps.busy.isBusy(s.id) || deps.busy.turnStarting(s.id) || deps.busy.compactPreparing(s.id));
+    function busyReason(session:any): string {
+        const id = session.id;
+        if (deps.busy.compactPreparing(id)) return '该会话正在压缩上下文，请先停止';
+        if (session._sending || deps.busy.isBusy(id) || deps.busy.turnStarting(id)) return '请先停止当前会话的生成';
+        if (deps.sessions.draftsOf?.(id)?.some(d => d._sending) ||
+            childrenOf(id).some((s:any) => s._sending || deps.busy.isBusy(s.id) || deps.busy.turnStarting(s.id) || deps.busy.compactPreparing(s.id))) {
+            return '侧聊正在发送、生成或压缩，请稍后再试';
+        }
+        return '';
     }
     function archiveSession(target: any, archived: boolean): void {
         const session = pick(deps, target);
         if (!session) return;
-        if (sideBusy(session.id) || deps.busy.isBusy(session.id) || deps.busy.turnStarting(session.id) || deps.busy.compactPreparing(session.id)) {
-            deps.ui.flash(deps.busy.compactPreparing(session.id)
-                ? '该会话正在压缩上下文，请先停止'
-                : '请先停止当前会话的生成', true);
+        const reason = busyReason(session);
+        if (reason) {
+            deps.ui.flash(reason, true);
             return;
         }
-        session.archivedAt = archived ? Date.now() : 0;
-        if (archived) {
-            deps.goal?.halt(session.id);
-            deps.cleanup.queue(session.id);
-            // 信箱一起清：归档后 deliverAgentNotice 会以 archived 拒收，已入队的通知再也没有
-            // 消费时机（compute 点只服务活跃会话），留着只是内存与角标噪音。
-            deps.cleanup.mailbox(session.id);
-        } else {
-            // 取消归档：归档期间攒下的通知（如果有）立刻投递。
-            deps.notices.flush(session.id);
+        const changed = setSessionArchiveGroup(session, deps.sessions.list(), archived);
+        if (!changed.length) {
+            deps.ui.flash('请先取消主会话归档', true);
+            return;
         }
-        deps.log('ai.session', session.id, {op: archived ? 'archive' : 'unarchive', title: session.title || ''}, {actor: 'user', source: 'user'});
+        for (const item of changed) {
+            if (archived) {
+                deps.goal?.halt(item.id);
+                deps.cleanup.queue(item.id);
+                deps.cleanup.mailbox(item.id);
+            } else {
+                deps.notices.flush(item.id);
+            }
+            deps.sessions.sides?.refresh?.(item.id);
+            deps.log('ai.session', item.id, {op: archived ? 'archive' : 'unarchive', title: item.title || ''}, {actor: 'user', source: 'user'});
+        }
+        for (const draft of deps.sessions.draftsOf?.(session.id) || []) deps.sessions.sides?.refresh?.(draft.id);
         // 读口取一次：原写法调了两次同一个 getter，收窄后两次调用之间没有类型关联（值本来就相同）
         const viewed = deps.sessions.current();
-        const isCurrent = !!(viewed && viewed.id === session.id);
+        const isCurrent = !!viewed && changed.some(item => item.id === viewed.id);
         if (archived && isCurrent) {
             const next = deps.sessions.list()
                 .filter((item: any) => item.id !== session.id && !item.archivedAt && !item.sideOf && item.sideChatMode !== 'unsupported')
@@ -226,19 +235,61 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
         deps.ui.flash((archived ? '已归档会话：' : '已取消归档：') + (session.title || '新会话'));
     }
 
+    function removeSessionData(session:any) {
+        deps.goal?.halt(session.id);
+        deps.registry.removeById(session.id);
+        deps.cleanup.approvalRules(session.id);
+        deps.cleanup.modelNotes(session.id);
+        deps.cleanup.composerDraft(session.id);
+        deps.cleanup.prompt(session.id);
+        deps.cleanup.subAgents(session.id);
+        // 删会话必须释放桌面控制：否则控制模式状态残留在内存表，上游键盘钩子也没人解。
+        deps.cleanup.desktop(session);
+        // cleanup.queue 同时清该会话的排队消息与「插话待发」标记；信箱与子代理记录随会话删除丢弃。
+        deps.cleanup.queue(session.id);
+        deps.cleanup.mailbox(session.id);
+        deps.cleanup.subAgentRecords(session.id);
+        // 会话没了，它的后台浏览器实例（7 个 WebView2 进程）也没有保留的理由。
+        // 尽力而为：释放失败不挡后面的落盘与重绘（Go 侧空闲 2 分钟回收兜底），只记一条日志。
+        void Promise.resolve(deps.cleanup.hiddenBrowser(session.id)).catch((error: unknown) => {
+            deps.log('ai.session', session.id, {op: 'delete', releaseHiddenError: String(error)}, {actor: 'user', source: 'user'});
+        });
+        deps.log('ai.session', session.id, {op: 'delete', title: session.title || ''}, {actor: 'user', source: 'user'});
+    }
+
+    function persistRemoval(session:any) {
+        if (deps.store.useDisk()) {
+            deps.store.remove(session.id).catch(deps.store.onError);
+        }
+        deps.persist.sessions();
+        deps.ui.renderList();
+    }
+
+    function discardEmptySide(session:any) {
+        if (!session?.sideOf || session.sideChatMode !== 'work' || session.archivedAt ||
+            session._stub || session._loadError || session._archivedCount || session.archived?.length ||
+            session._archivedMids?.length || session.archivedUsage || session.summary?.archiveKey ||
+            !Array.isArray(session.messages) || sideHistoryLength(session.messages) !== session.messages.length) return;
+        const id = session.id;
+        const owner:any = deps.sessions.byId(session.sideOf);
+        if (!owner || owner.archivedAt || owner._loadError || deps.sessions.byId(id) !== session ||
+            deps.sessions.activeId() === id || busyReason(session) || deps.sessions.sides?.failed(id) ||
+            childrenOf(id).length || deps.sessions.draftsOf?.(id)?.length) return;
+        removeSessionData(session);
+        persistRemoval(session);
+    }
+
     function deleteSession(target?: any): void {
         const session = pick(deps, target);
         if (!session) return;
-        // 与 archiveSession 同一口径：生成中 / 压缩中都不许删。
-        if (sideBusy(session.id) || deps.busy.isBusy(session.id) || deps.busy.turnStarting(session.id) || deps.busy.compactPreparing(session.id)) {
-            deps.ui.flash(deps.busy.compactPreparing(session.id)
-                ? '该会话正在压缩上下文，请先停止'
-                : '请先停止当前会话的生成', true);
+        const reason = busyReason(session);
+        if (reason) {
+            deps.ui.flash(reason, true);
             return;
         }
         const drafts = () => deps.sessions.draftsOf?.(session.id) || [];
         const pending = drafts().slice();
-        const discard = pending.length ? ' 同时丢弃 ' + pending.length + ' 个尚未发送的侧聊草稿（含附件）。' : '';
+        const discard = pending.length ? ' 同时丢弃 ' + pending.length + ' 个未保存的侧聊草稿（含附件）。' : '';
         const children = childrenOf(session.id);
         const count = children.length;
         const stubs = children.filter((c:any)=>c._stub);
@@ -251,15 +302,16 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
             }).catch(()=>deps.ui.flash('侧聊载入失败，未删除主会话',true));
             return;
         }
-        const note = count ? ' 将保留 ' + count + ' 条侧聊及其历史，并自动转为独立会话。' : '';
+        const note = count ? ' 将保留 ' + count + ' 条侧聊及其历史，并自动转为独立会话。' +
+            (children.some(s => s.archivedAt) ? '已归档的侧聊仍保留在「已归档」。' : '') : '';
         deps.ui.confirm('删除会话「' + (session.title || '新会话') + '」及其全部消息？' + note + discard, () => {
             // 确认框停留期间会话可能开始起轮 / 压缩，落地前必须重新校验。
-            if (sideBusy(session.id) || deps.busy.isBusy(session.id) || deps.busy.turnStarting(session.id) || deps.busy.compactPreparing(session.id)) {
+            if (busyReason(session)) {
                 deps.ui.flash('会话正在运行或准备发送，已取消删除', true);
                 return;
             }
             const latest = drafts();
-            if (latest.some(d=>d._sending || !pending.includes(d)) || deps.sessions.byId(session.id)!==session) {
+            if (latest.length !== pending.length || latest.some(d=>d._sending || !pending.includes(d)) || deps.sessions.byId(session.id)!==session) {
                 deps.ui.flash('会话或侧聊草稿已变化，请重新确认删除',true);
                 return;
             }
@@ -275,25 +327,7 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
                 deps.persist.queueLog(child);
             }
             for (const draft of latest) deps.cleanup.composerDraft(draft.id);
-            deps.goal?.halt(session.id);
-            deps.registry.removeById(session.id);
-            deps.cleanup.approvalRules(session.id);
-            deps.cleanup.modelNotes(session.id);
-            deps.cleanup.composerDraft(session.id);
-            deps.cleanup.prompt(session.id);
-            deps.cleanup.subAgents(session.id);
-            // 删会话必须释放桌面控制：否则控制模式状态残留在内存表，上游键盘钩子也没人解。
-            deps.cleanup.desktop(session);
-            // cleanup.queue 同时清该会话的排队消息与「插话待发」标记；信箱与子代理记录随会话删除丢弃。
-            deps.cleanup.queue(session.id);
-            deps.cleanup.mailbox(session.id);
-            deps.cleanup.subAgentRecords(session.id);
-            // 会话没了，它的后台浏览器实例（7 个 WebView2 进程）也没有保留的理由。
-            // 尽力而为：释放失败不挡后面的落盘与重绘（Go 侧空闲 2 分钟回收兜底），只记一条日志。
-            void Promise.resolve(deps.cleanup.hiddenBrowser(session.id)).catch((error: unknown) => {
-                deps.log('ai.session', session.id, {op: 'delete', releaseHiddenError: String(error)}, {actor: 'user', source: 'user'});
-            });
-            deps.log('ai.session', session.id, {op: 'delete', title: session.title || ''}, {actor: 'user', source: 'user'});
+            removeSessionData(session);
             // 删除的是当前会话：跳到**新建的空白会话**——此前 fallback 到 sessions[0]（数组头 =
             // 最旧的会话，列表里看着像「跳到了最后一个对话」）；删对话的意图通常是「从这里开新的」。
             // 删别的会话时当前选中不变。
@@ -304,11 +338,7 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
                 deps.registry.add(fresh);
                 actionsSetActive(fresh.id);
             }
-            if (deps.store.useDisk()) {
-                deps.store.remove(session.id).catch(deps.store.onError);
-            }
-            deps.persist.sessions();
-            deps.ui.renderList();
+            persistRemoval(session);
             deps.ui.syncActiveUi();
         }, '删除', '删除会话');
     }
@@ -360,7 +390,7 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
      */
     function branchSessionAt(session: any, index: number): void {
         const source = session || deps.sessions.current();
-        if (!source || isChatSession(source)) return;
+        if (!source || !conversationPolicy[conversationKind(source)].branch || isChatSession(source)) return;
         // 生成中 / 压缩中都不许分支（历史快照与在飞的写入会打架）。口径同 isSessionBusy；
         // compactStarting 不算：分支不写原会话，只是读它当下的消息。
         if (deps.busy.isBusy(source.id)) {
@@ -418,7 +448,7 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
     let discardVirgin: ((session: any) => void) | undefined;
 
     return {
-        renameSession, toggleSessionPin, archiveSession, deleteSession, newSessionInGroup, branchSessionAt,
+        renameSession, toggleSessionPin, archiveSession, deleteSession, discardEmptySide, newSessionInGroup, branchSessionAt,
         /** 装配期补齐的窄写口（宿主在构造后立即调用）。 */
         bind(ports: {switch: any; setActive: any; isUnbound: any; saveDraft?: any; loadDraft?: any; discardVirgin?: any}) {
             actionsSwitch = ports.switch;

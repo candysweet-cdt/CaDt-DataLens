@@ -1,0 +1,38 @@
+/* Composer 轻量标注：正文仍为文本，只有悬停时展示实际色值与解释。 */
+.composer-editable::highlight(composer-color) {
+    background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+    text-decoration: underline dotted var(--accent);
+}
+.composer-editable::highlight(composer-timestamp) {
+    color: var(--viz-series-3, var(--accent));
+    text-decoration: underline dotted;
+}
+.composer-editable::highlight(composer-regexp) {
+    color: var(--viz-series-4, var(--accent));
+    text-decoration: underline dotted;
+}
+.composer-range-hint {
+    position: fixed;
+    pointer-events: none;
+    user-select: none;
+    max-width: min(28em, 90vw);
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface, var(--bg));
+    color: var(--text);
+    font-size: var(--fs-12);
+    line-height: 1.5;
+    box-shadow: var(--elev-1);
+}
+.composer-range-hint.has-color::before {
+    content: '';
+    display: inline-block;
+    vertical-align: -.15em;
+    width: 1em;
+    height: 1em;
+    margin-right: .45em;
+    border-radius: var(--r-xs);
+    border: 1px solid var(--border);
+    background: var(--preview-color);
+}

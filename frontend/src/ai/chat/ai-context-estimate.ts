@@ -2,11 +2,14 @@
 // 从 ai-panel.js 的 buildApiMessages 拆出（phase4 P2），函数体逐字搬移。
 // 纯函数直接 import；settings/contextWindowOf 与 4 个输出状态经 deps 注入（getter/setter 活引用）。
 
-import {aiTextOf, aiEstimateTokens, AI_DEFAULT_SYSTEM_PROMPT} from '../core/ai-constants.ts';
+import {aiTextOf, aiEstimateTokens, aiEstimateImageTokens, AI_DEFAULT_SYSTEM_PROMPT} from '../core/ai-constants.ts';
 import {sideReferenceText} from '../session/side-work.ts';
 import {planReferenceBlock} from '../core/ai-plan-file.ts';
 import {todosReferenceBlock} from './ai-todos.ts';
 import {projectModelHistory} from './ai-notice-history.ts';
+import {objectRequestRefs,stageComposerObjects} from './composer-object-access.ts';
+import {projectComposerMessage} from './composer-projection.ts';
+import {rememberRequestSource, requestSourceTargets, type ComposerManifestSpan} from './ai-request-sources.ts';
 import {formatSteerMessage} from './ai-message-queue.ts';
 import {formatCrossSessionSourceHeader} from './ai-cross-session-source.ts';
 import {safeToolArguments} from '../tools/ai-tool-args.ts';
@@ -61,6 +64,20 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
         const visible = new Set<string>();
         let anchor: {index:number; usage:unknown}|null = null;
         const limit = endIndex == null ? session.messages.length : endIndex;
+        const targets = requestSourceTargets(session.messages, limit);
+        // 压力预估和正式组装共用本次投影；回调只标记宿主生成的清单，不解析用户原文。
+        type View={text:string;span?:ComposerManifestSpan;objects?:ReturnType<typeof objectRequestRefs>};
+        const projections = new Map<object, View>();
+        function projected(message: any): View {
+            const prior = projections.get(message);
+            if (prior) return prior;
+            let span: ComposerManifestSpan | undefined;
+            const objects=targets.has(message) && message.composerLayout?.entities?.length?objectRequestRefs():undefined;
+            const text = projectComposerMessage(message, (block, start) => { span = {start, length: block.length}; },objects);
+            const result = {text, span,objects};
+            projections.set(message, result);
+            return result;
+        }
         // 瞬态注入块去重（实时压缩式剔除）：同类 dedupeKey 的注入只保留**最新一条**发
         // 给模型——旧条目已过时（如清单状态早变了），重发既浪费上下文又可能用旧状态
         // 误导模型。会话历史里照常保留（用户可查），只是组装请求时跳过。
@@ -95,7 +112,11 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
                 for (let i = 0; i < limit; i++) {
                     const m = session.messages[i];
                     if (!m) continue;
-                    if (typeof m.content === 'string' && m.content) used += aiEstimateTokens(m.content);
+                    const body = m.role === 'user' && m.composerLayout ? projected(m).text : m.content;
+                    if (typeof body === 'string' && body) used += aiEstimateTokens(body);
+                    if(m.role==='user' && Array.isArray(m.images)) {
+                        for(const image of m.images) if(image?.data) used+=aiEstimateImageTokens(image);
+                    }
                     if (typeof m.reasoning === 'string' && m.reasoning) used += aiEstimateTokens(m.reasoning);
                     if (Array.isArray(m.toolCalls)) {
                         for (const tc of m.toolCalls) used += aiEstimateTokens(String((tc && tc.arguments) || ''));
@@ -174,7 +195,8 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
             const hasCalls = message.role === 'assistant' && Array.isArray(message.toolCalls) && message.toolCalls.length;
             const hasImages = message.role === 'user' && Array.isArray(message.images) && message.images.some((image: any) => image && image.data);
             const hasVideos = message.role === 'user' && Array.isArray(message.videos) && message.videos.some((video: any) => video && video.data);
-            let content = message.content;
+            const view = message.role === 'user' && (message.composerLayout || /cadt-ref:\/\//i.test(message.content)) ? projected(message) : undefined;
+            let content = view ? view.text : message.content;
             if (!content && !hasImages && !hasVideos && message.role === 'user' &&
                 ((Array.isArray(message.images) && message.images.length) || (Array.isArray(message.videos) && message.videos.length))) {
                 content = '（图片/视频已归档，原始内容见对话日志）';
@@ -184,7 +206,7 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
             if (message.role === 'user' && message.steer && String(content || '').trim()) {
                 content = formatSteerMessage(content);
             }
-            // 跨会话来源（ai_new_session / 编排派发从别的会话发来）：只在请求里前置来源头（来源 id + 标题）。
+            // 跨会话来源（ai_new_session 从别的会话发来）：只在请求里前置来源头（来源 id + 标题）。
             // 落盘与气泡仍是用户原文；旧消息带 crossSession 也自动生效（改文案要同步 ai-cross-session-source）。
             if (message.role === 'user' && message.crossSession && String(content || '').trim()) {
                 const sourceHeader = formatCrossSessionSourceHeader(message.crossSession);
@@ -238,6 +260,12 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
                     // 全部无响应且无正文：整条不发，避免模型看到悬空的 calls。
                     continue;
                 }
+            }
+            if (message.role === 'user') {
+                // 两种外层模板都完整包含原投影，定位时保留其前缀与正文中的手写同名标签。
+                const span = view?.span && {...view.span, start: content.indexOf(view.text) + view.span.start};
+                rememberRequestSource(item, session.messages[i], targets, span);
+                if(view?.objects?.refs.length && span && targets.has(session.messages[i])) stageComposerObjects(item,session.messages[i],view.objects.refs);
             }
             messages.push(item);
             // 实测锚点：只认真正发出去的 assistant（错误/空消息已被上面的 continue 跳过）；

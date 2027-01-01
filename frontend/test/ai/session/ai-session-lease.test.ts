@@ -30,7 +30,7 @@ const FLAT_TO_NESTED = {
     showNote: ['ui', 'note'],
 };
 function makeDeps(overrides = {}) {
-    const calls = {release: [], persist: [], note: [], flush: []};
+    const calls = {release: [], persist: [], note: [], cleared: [], flush: []};
     const deps = {
         backend: {
             AISessionLeaseRelease: async (id) => { calls.release.push(id); },
@@ -44,7 +44,8 @@ function makeDeps(overrides = {}) {
             flushNotices: (id) => { calls.flush.push(id); },
         },
         ui: {
-            note: (text, isError) => { calls.note.push({text, isError}); },
+            note: (id, text) => { calls.note.push({id, text}); },
+            clearNote: id => { calls.cleared.push(id); },
         },
     };
     for (const [flat, [group, slot]] of Object.entries(FLAT_TO_NESTED)) {
@@ -114,7 +115,7 @@ test('releaseTurnLease：落盘失败时保持租约、3 秒后重试，提示�
     assert.deepEqual(calls.release, [], '租约仍被持有——宁可暂时不可写，也不交接半成品');
     assert.deepEqual(calls.persist, ['s1'], '失败时先尽力重存一次会话');
     assert.equal(calls.note.length, 1, '提示一次');
-    assert.equal(calls.note[0].isError, true, '是错误级提示');
+    assert.equal(calls.note[0].id, 's1', '携带保存失败的会话');
 
     // 3 秒退避后重排；第二次仍失败，但不重复提示
     t.mock.timers.tick(3000);
@@ -147,6 +148,7 @@ test('releaseTurnLease：重试若干次后落盘恢复，正常释放并清掉�
     await tick();
 
     assert.equal(attempts, 3, '第三次落盘空闲');
+    assert.deepEqual(calls.cleared,['s1'],'重试成功后撤下该会话提示');
     assert.deepEqual(calls.release, ['s1'], '终于释放');
     assert.equal(released, 1, '回调执行');
 });
@@ -309,5 +311,7 @@ test('两个会话的释放互不干扰（按 sessionId 分区）', async (t) =>
 
     assert.deepEqual(calls.release, ['s2'], 's1 卡在重试不影响 s2 释放');
     assert.equal(calls.note.length, 1, '只有 s1 报保存失败');
+    assert.equal(calls.note[0].id,'s1');
+    assert.deepEqual(calls.cleared,[]);
     assert.match(calls.note[0].text, /会话保存失败/);
 });

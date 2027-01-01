@@ -1,3 +1,4 @@
+import {canCreateSideChat,conversationKind,conversationPolicy} from '../../core/conversation-policy.ts';
 // ai-message-actions.ts：消息区操作按钮（渲染 + 点击分发 + 「更多」菜单）。
 //
 // 架构评估提交 8（原 ai-panel.js 的 appendActions 92 行 + handleMessageClick 83 行）。
@@ -38,15 +39,15 @@ type MessageLike = any;
  *  流式中的消息（status='streaming'）不算收尾：它后面本来就没有下一条用户消息，
  *  只看「后面还有没有 user」会把它误判成收尾——流式期间提前挂出复制 / 「由 AI 生成」。
  *  轮次结束后由操作栏重刷（忙闲签名翻转）补画，这里只管「画早了」。 */
-export function isTurnEndAssistant(session: SessionLike | null, index: number): boolean {
+export function isTurnEndAssistant(session: SessionLike | null, index: number, turnRunning = false): boolean {
     const messages = (session && Array.isArray(session.messages)) ? session.messages : [];
     const msg = messages[index];
     if (!msg || msg.role !== 'assistant') return false;
     if (msg.status === 'streaming') return false;
-    // 带工具调用的 assistant 是过程步骤，不是最终回答：工具轮进行中（工具结果还没落 / 正在执行）
-    // 时它后面暂时没有别的 assistant，向后扫描会误判成轮次收尾，在「已深度思考」步骤下方
-    // 冒出复制 / 「由 AI 生成」操作行（作者实测反馈）。工具调用步骤一律不算收尾。
-    if (Array.isArray(msg.toolCalls) && msg.toolCalls.length) return false;
+    // 工具调用默认仍是过程步骤；停止 / 失败或已提交整轮结束时刻才允许承载轮尾操作栏。
+    // finishedAt 只在 finishStream 写入，不把工具请求自身的 done 当成整轮结束。
+    if (Array.isArray(msg.toolCalls) && msg.toolCalls.length &&
+        msg.status !== 'stopped' && msg.status !== 'error' && !(Number(msg.finishedAt) > 0)) return false;
     for (let i = index + 1; i < messages.length; i += 1) {
         const m = messages[i];
         if (!m) continue;
@@ -54,7 +55,8 @@ export function isTurnEndAssistant(session: SessionLike | null, index: number): 
         if (m.systemNote || m.silent || m.kind === 'changes-summary' || m.kind === 'turn-review-summary') continue;
         return m.role === 'user';
     }
-    return true;
+    // 当前轮必须等流释放；旧轮遇到下一条用户消息已在上面返回，不受新轮忙态影响。
+    return !turnRunning;
 }
 
 export type AIMessageActionsDeps = {
@@ -123,13 +125,15 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         // 系统注记（工具轮次提醒 / 模型切换记录）不是用户输入：不给复制、编辑重发。
         if (message && (message.systemNote || message.kind === 'sidechat-context')) return;
         const sessionNow = session || deps.currentSession();
+        const instructionOnly = conversationPolicy[conversationKind(sessionNow)].submit==='agentInstruction';
         const lastAssistant = sessionNow ? deps.lastAssistantIndex(sessionNow) : -1;
         // assistant 操作行（含「由 AI 生成」徽标）只画在每一轮收尾的 assistant 消息上
         // （下一条真实用户消息之前的最后一条 AI 回复 / 停止后的末条）；轮次中间的过渡回复
         // 与流式中的消息整行不出现（流式判定在 isTurnEndAssistant 内，它对流式返回 false，
         // 等价于「轮次进行中不算收尾」）。作者拍板，原「回复操作按钮」三档
         // 设置（aiMsgActions）已删除；轮次结束后由忙闲签名翻转触发重刷补画。
-        if (message && message.role !== 'user' && !isTurnEndAssistant(sessionNow, index)) return;
+        const sessionBusy = !!(sessionNow && deps.streamOf(sessionNow.id));
+        if (message && message.role !== 'user' && !isTurnEndAssistant(sessionNow, index, sessionBusy)) return;
         const host = target || wrap;
         let actions = host.querySelector(':scope > .ai-msg-actions');
         if (!actions) {
@@ -139,7 +143,6 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         }
         actions.innerHTML = '';
         // 只有「这条消息所属会话」在生成时才收起改写类操作：其他会话在跑不影响这里。
-        const sessionBusy = !!(sessionNow && deps.streamOf(sessionNow.id));
         // 归档会话只读：收起所有会改写当前会话的动作（编辑 / 重试 / 重新生成 / 回退 / 分支），
         // 只留复制、投递、支线引用等只读动作；横幅已就地给出「取消归档」出口。
         const archived = !!(sessionNow && sessionNow.archivedAt);
@@ -169,6 +172,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
             button.innerHTML = icons[act] || label;
             button.disabled = !!disabled;
             actions.appendChild(button);
+            return button;
         };
         // 该轮结束时刻（assistant）/ 发送时刻（user）：带具体日期，画在按钮右边。耗时已在回复头显示过，不重复。
         const timeAt = Number(message && (message.finishedAt || message.ts)) || 0;
@@ -179,7 +183,14 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
             time.textContent = aiFormatDateTime(timeAt);
             actions.appendChild(time);
         };
-        if (message.sideInherited) {
+        if (instructionOnly) {
+            // 子代理的投影没有自己的主会话动作委托，直接复制这条记录。
+            add('copy','复制').onclick = event => {
+                event.stopPropagation();
+                deps.actions.copy(message);
+            };
+            addTime();
+        } else if (message.sideInherited) {
             add('copy','复制');
             add('more','更多操作');
             addTime();
@@ -201,7 +212,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
             } else if (isLast && !sessionBusy && !archived) {
                 add('regenerate', '重新生成');
             }
-            if (isLast && !sessionBusy && !archived && !isChatSession(sessionNow)) add('branch', '在新对话中分支');
+            if (conversationPolicy[conversationKind(sessionNow)].branch && isLast && !sessionBusy && !archived && !isChatSession(sessionNow)) add('branch', '在新对话中分支');
             // 更多：把低频动作（回退 / 支线 / 带回 / 投递 / 用量）收进一个菜单
             if (!archived && (!sessionBusy || (!sessionNow?.sideOf && !isChatSession(sessionNow)))) add('more', '更多操作');
             // 结束时刻画在所有按钮右边（badge 用 margin-left:auto 推到最右）
@@ -241,7 +252,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         const items: Array<{act: string; label: string; icon: string; disabled?: boolean}> = [
             {act: 'rewind', label: '回退到此轮（丢弃之后的消息）', icon: 'rewind', disabled: !canRewind},
         ];
-        if (!isChatSession(session) && (!session?.sideOf || session.sideChatMode === 'work')) {
+        if (canCreateSideChat(session)) {
             items.push({act:'sidechat',label:passage ? '用选中文字新建侧聊' : '引用这条消息新建侧聊',icon:'sidechat'});
         }
         if (session && session.sideOf) {
@@ -378,6 +389,10 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
     // 用量与「更多」在 handleClick 里提前 return，不进这里。
     // sessionOverride：标签页路径传非空（regenerate/retry 落到该会话），面板路径传 null。
     function dispatchAction(action: string, sessionOverride: SessionLike | null, session: SessionLike, index: number, message: MessageLike, button: unknown, passage = ''): void {
+        const policy=conversationPolicy[conversationKind(session)];
+        if (policy.submit==='agentInstruction' && action!=='copy') return;
+        if (action==='deliver' && isChatSession(session)) return;
+        if ((action==='branch' && !policy.branch) || (action==='sidechat' && !canCreateSideChat(session))) return;
         if (message.sideInherited && ['edit','rewind','retry','regenerate'].includes(action)) return;
         if (action === 'copy') deps.actions.copy(message);
         // 编辑：由消息宿主就地编辑，保留输入框草稿

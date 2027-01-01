@@ -231,6 +231,38 @@ test('isTurnEndAssistant：带工具调用的 assistant 是过程步骤，不算
     assert.equal(isTurnEndAssistant(withFinal, 3), true, '最终回答照常是轮次收尾');
 });
 
+test('停止轮次：空回复或工具调用收尾仍有操作栏，生成中与旧轮不串操作', () => {
+    withFakeDocument(() => {
+        for (const extra of [
+            {status: 'stopped'},
+            {status: 'stopped', toolCalls: [{id: 'c1'}]},
+            {status: 'done', toolCalls: [{id: 'c1'}], finishedAt: 1700000000000},
+            {status: 'error', toolCalls: [{id: 'c1'}]},
+        ]) {
+            const message = {role: 'assistant', content: '', ...extra};
+            const messages = [{role: 'user', content: 'q'}, message, {role: 'tool', status: 'error', interrupted: true}];
+            const {api, session} = makeEnv({session: {messages}});
+            assert.equal(isTurnEndAssistant(session, 1), true, JSON.stringify(extra));
+            const wrap = fakeEl();
+            api.appendActions(wrap, message, 1, session);
+            assert.ok(actsOf(wrap).includes('copy'));
+            assert.ok(actsOf(wrap).includes('more'));
+            assert.equal(wrap.children[0].children.filter(c => c.className === 'ai-msg-ai-badge').length, 1);
+
+            const busy = makeEnv({session: {messages}, deps: {streamOf: () => ({active: true})}});
+            const liveWrap = fakeEl();
+            busy.api.appendActions(liveWrap, message, 1, busy.session);
+            assert.deepEqual(liveWrap.children, [], '停止收尾尚未释放流时不提前显示');
+
+            messages.push({role: 'user', content: '下一轮'}, {role: 'assistant', content: '新回复', status: 'streaming'});
+            const oldWrap = fakeEl();
+            busy.api.appendActions(oldWrap, message, 1, busy.session);
+            assert.ok(actsOf(oldWrap).includes('copy'), '新轮运行不隐藏旧轮操作');
+            assert.ok(!actsOf(oldWrap).includes('regenerate'));
+        }
+    });
+});
+
 test('appendActions：流式中的 assistant 不画操作行，结束后补画', () => {
     withFakeDocument(() => {
         const streaming = {role: 'assistant', content: 'partial', status: 'streaming'};
@@ -441,4 +473,32 @@ test('「更多」菜单：关闭路径自己拆 DOM，外点 / Esc 与「再点
     assert.match(closeFn, /removeChild\(node\)|node\.remove\(\)/, 'dispose 不移除 DOM，必须自己拆');
     const openMenu = src.slice(src.indexOf('function openMoreMenu'));
     assert.match(openMenu, /onClose:[\s\S]{0,200}closeMoreMenu\(\)/, '外点 / Esc 回调走同一条收口');
+});
+
+test('没有用户提问时，之前打开的引用菜单也不能新建侧聊', () => {
+    const {api,calls,session}=makeEnv();
+    const msgWrap={dataset:{aiIdx:'1'}};
+    session.messages[0]={role:'assistant',content:'欢迎'};
+    api.handleClick(makeEvent(clickEl({aiAct:'sidechat'},{msgWrap})));
+    assert.deepEqual(calls,[]);
+});
+
+test('侧聊的旧消息按钮也不能分支或嵌套侧聊', () => {
+    const {api,calls,session}=makeEnv();
+    const msgWrap={dataset:{aiIdx:'1'}};
+    for (const act of ['branch','sidechat']) {
+        api.handleClick(makeEvent(clickEl({aiAct:act},{msgWrap})),{...session,sideOf:'o',sideChatMode:'work'});
+    }
+    assert.deepEqual(calls,[]);
+});
+
+test('子代理投影仅提供当前记录的复制操作', () => {
+    withFakeDocument(() => {
+        const {api, session, calls} = makeEnv({session: {parentSessionId:'main'}});
+        const wrap = fakeEl('div');
+        api.appendActions(wrap,session.messages[1],1,session);
+        assert.deepEqual(actsOf(wrap), ['copy']);
+        api.handleClick(makeEvent(clickEl({aiAct:'regenerate'},{msgWrap:{dataset:{aiIdx:'1'}}})),session);
+        assert.deepEqual(calls,[]);
+    });
 });

@@ -24,6 +24,14 @@ type DbAppActionsDeps = {
     persistSettingsLight: () => void;
     workspaceFolder: string;
 };
+// 连接列表与保存回执共用可公开字段。即使后端以后扩充结构也不透传连接凭据。
+function connectionSummary(row: Record<string, any>) {
+    return {
+        id: row.id, name: row.name, kind: row.kind, host: row.host, port: row.port,
+        database: row.database, user: row.user, allowEdit: row.allowEdit, updatedAt: row.updatedAt,
+    };
+}
+
 export function createDbAppActions(deps: DbAppActionsDeps) {
     // deps：{backend, settings（活对象）, persistSettingsLight, workspaceFolder（字符串 getter）}
 
@@ -54,7 +62,7 @@ export function createDbAppActions(deps: DbAppActionsDeps) {
         switch (action) {
             case 'db_list_connections': {
                 const list = await deps.backend.DBListConnections() || [];
-                return {connections: list};
+                return {connections: list.map(connectionSummary)};
             }
             case 'db_save_connection': {
                 const name = String(params.name || '').trim();
@@ -90,15 +98,7 @@ export function createDbAppActions(deps: DbAppActionsDeps) {
                 }
                 const {saved, workspace, syncError} = await saveAndSync(cfg, String(params.password || ''), params.addToWorkspace);
                 const result: { saved: Record<string, any>; workspace: string; syncError?: string; } = {
-                    saved: {
-                        id: saved.id,
-                        name: saved.name,
-                        host: saved.host,
-                        port: saved.port,
-                        database: saved.database,
-                        user: saved.user,
-                        allowEdit: saved.allowEdit,
-                    },
+                    saved: connectionSummary(saved),
                     workspace,
                 };
                 if (syncError) result.syncError = syncError;

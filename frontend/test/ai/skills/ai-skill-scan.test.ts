@@ -24,7 +24,7 @@ test('真实内置清单：文件技能独立计费，两项核心能力优先�
     dirs.set('D:/builtin', names.map(name => ({name, path: 'D:/builtin/' + name, isDir: true})));
     deps.readText = async (path: string) => ({text: readFileSync(new URL(normKey(path).slice('D:/builtin/'.length), root), 'utf8')});
     const skills = await scan.listSkillsRaw(true, undefined);
-    assert.equal(skills.length, names.length + 3);
+    assert.equal(skills.length, names.length + 2);
     const {lines, overflow} = buildSkillsIndexEntries(skills, 1);
     assert.equal(overflow, 0);
     assert.match(lines[0], /inline-visual.*Mermaid/);
@@ -42,6 +42,21 @@ test('真实内置清单：文件技能独立计费，两项核心能力优先�
     }
 });
 
+// 交付型任务必须留下可核验的文件名，候选和只读任务不能有写入。
+function validateSkillWrites(id: string, expected: boolean, writes: unknown) {
+    assert.ok(Array.isArray(writes), id);
+    assert.equal(writes.length > 0, expected, id);
+    for (const name of writes) assert.ok(typeof name === 'string' && name.trim(), id);
+}
+
+test('独立技能记录拒绝空交付、无效路径和未授权写入', () => {
+    assert.throws(() => validateSkillWrites('book', true, []));
+    assert.throws(() => validateSkillWrites('image', true, [' ']));
+    assert.throws(() => validateSkillWrites('dlmap-0', false, ['compact.dlmap']));
+    validateSkillWrites('book', true, ['sales.xlsx']);
+    validateSkillWrites('dlmap-0', false, []);
+});
+
 // 日常门禁只检查用例和索引，显式提供独立运行记录时再评测实际选择与交付结果。
 test('技能评测集：正反例覆盖与可选实跑记录核验', async () => {
     const cases = JSON.parse(readFileSync(new URL('./skill-evals.json', import.meta.url), 'utf8'));
@@ -53,6 +68,7 @@ test('技能评测集：正反例覆盖与可选实跑记录核验', async () =>
     const ids = new Set<string>();
     for (const item of cases) {
         assert.ok(item.id && !ids.has(item.id) && item.request && item.check);
+        assert.equal(typeof item.writes, 'boolean', item.id);
         ids.add(item.id);
         assert.ok((!item.want || names.has(item.want)) && names.has(item.avoid) && item.want !== item.avoid);
         if (!path) continue;
@@ -60,7 +76,7 @@ test('技能评测集：正反例覆盖与可选实跑记录核验', async () =>
         assert.ok(result && Array.isArray(result.skills) && Array.isArray(result.writes), item.id);
         assert.ok(item.want ? result.skills.includes(item.want) : !result.skills.length, item.id);
         assert.ok(!result.skills.includes(item.avoid), item.id);
-        if (!item.writes) assert.deepEqual(result.writes, [], item.id);
+        validateSkillWrites(item.id, item.writes, result.writes);
         assert.equal(result.passed, true, item.id);
     }
 });
@@ -167,7 +183,7 @@ test('槽对象身份稳定：skillsCacheFor 两次返回同一对象，置 at=0
 test('合并优先级：工作区技能压过内置同名技能', async () => {
     const {scan, deps, dirs} = makeScan();
     // 内置技能里挑一个真实名字来撞
-    const builtinName = 'orchestrate';
+    const builtinName = 'inline-visual';
     dirs.set(normKey('D:/w/.cadt/skills'), [{name: builtinName, path: 'D:/w/.cadt/skills/' + builtinName, isDir: true}]);
     const list = await scan.listSkillsRaw(true, undefined);
     const hit = list.filter((s) => s.name === builtinName);
@@ -191,12 +207,12 @@ test('app-operations 随应用操作开关隐藏（关掉时技能表里没有�
 test('disabled / hidden 来自配置，且按大小写不敏感匹配', async () => {
     const w = makeScan({
         config: {
-            get: () => ({disabledSkills: ['ORCHESTRATE'], hiddenSkills: ['orchestrate']}),
+            get: () => ({disabledSkills: ['INLINE-VISUAL'], hiddenSkills: ['inline-visual']}),
             appControlOn: () => true,
         },
     });
     const list = await w.scan.listSkillsRaw(true, undefined);
-    const hit = list.find((s) => s.name === 'orchestrate');
+    const hit = list.find((s) => s.name === 'inline-visual');
     assert.equal(hit.disabled, true, '禁用按小写比对');
     assert.equal(hit.hidden, true);
 });
@@ -206,17 +222,17 @@ test('插件技能与文件技能并列合并：插件压内置（rank 300 < 600
     w.deps.pluginSkills = {
         getPluginSkillList: async () => [
             {name: 'plugin-only', description: 'p', content: 'x', rank: 300},
-            {name: 'orchestrate', description: '插件想覆盖', content: 'x', rank: 300},
+            {name: 'inline-visual', description: '插件想覆盖', content: 'x', rank: 300},
         ],
     };
     const list = await w.scan.listSkillsRaw(true, undefined);
     assert.ok(list.some((s) => s.name === 'plugin-only'), '插件技能要进表');
-    const hit = list.find((s) => s.name === 'orchestrate');
+    const hit = list.find((s) => s.name === 'inline-visual');
     assert.equal(hit.description, '插件想覆盖', 'rank 300 的插件技能压过 rank 600 的内置');
 
     // 再挂一个同名的工作区技能：rank 100 应该反压插件
-    w.dirs.set('D:/w/.cadt/skills', [{name: 'orchestrate', path: 'D:/w/.cadt/skills/orchestrate', isDir: true}]);
+    w.dirs.set('D:/w/.cadt/skills', [{name: 'inline-visual', path: 'D:/w/.cadt/skills/inline-visual', isDir: true}]);
     const again = await w.scan.listSkillsRaw(true, undefined);
-    const workspaceWins = again.find((s) => s.name === 'orchestrate');
+    const workspaceWins = again.find((s) => s.name === 'inline-visual');
     assert.equal(workspaceWins.source, 'workspace', '工作区技能始终最优先');
 });

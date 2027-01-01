@@ -76,6 +76,28 @@ test('encodeAgentRun：转录超限时首条必留、其余取尾部', () => {
         'm' + (AI_AGENT_RUN_MSG_MAX + 19));
 });
 
+test('子代理摘要跨重启保留任务和实际文件变更，不保留差异正文',()=>{
+    const sub:any=makeSub();
+    sub.session.todos=[{content:'接线',status:'completed'}];
+    sub.session.changes=[{path:'D:/w/a.ts',relPath:'a.ts',tool:'edit_file',added:4,removed:1,time:42,diff:'private'}];
+    const [saved]=normalizeAgentRuns(JSON.parse(JSON.stringify([encodeAgentRun(sub,'done')])));
+    assert.deepEqual(saved.run.todos,sub.session.todos);
+    assert.deepEqual(saved.run.changes,[{path:'D:/w/a.ts',relPath:'a.ts',tool:'edit_file',added:4,removed:1,time:42}]);
+});
+
+test('旧快照只回填确认成功的写入和补丁，重复归一不重复计数',()=>{
+    const snapshot:any=encodeAgentRun(makeSub(),'done');
+    delete snapshot.run.changes;
+    const write={role:'tool',name:'edit_file',content:'已应用更改：a.ts',status:'done',ts:20,
+        approval:{state:'approved',path:'D:/w/a.ts',added:1}};
+    snapshot.run.messages.push(write,{...write,status:'error'},{...write,content:'拒绝'},
+        {role:'tool',name:'propose_patch',approval:{state:'approved',result:{files:[
+            {status:'applied',relPath:'b.ts'},{status:'failed',relPath:'c.ts'},
+        ]}}});
+    const [saved]=normalizeAgentRuns(normalizeAgentRuns([snapshot]));
+    assert.deepEqual(saved.run.changes.map((c:any)=>c.path),['D:/w/a.ts','D:/w/b.ts']);
+});
+
 test('encodeAgentRun：缺 id 返回 null', () => {
     assert.equal(encodeAgentRun(null), null);
     assert.equal(encodeAgentRun({}), null);

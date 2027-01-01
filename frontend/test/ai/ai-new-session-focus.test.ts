@@ -32,8 +32,6 @@ function sliceFunction(source, marker, nextMarker = '\n        bridge') {
 test('宿主只剩一行转发，实现不许回填主文件', () => {
     const forward = sliceFunction(panel, 'bridgeNewSession: (opts2) => createCommand.createSession(opts2)', '\n        bridgeSwitchSession');
     assert.ok(forward.length > 0, '宿主必须转发到 createCommand.createSession');
-    // 注意：SCOPE_RANK 曾在本文件的编排会话桥里另有一份（提交 4 已随搬迁清掉），
-    // 所以断言只写「focus 支路没回填」而不是「全文不许出现」——后者当时会误伤。
     assert.doesNotMatch(panel, /if \(focus\) \{\n\s+open\(true\);/, 'focus 支路不许回填主文件');
     assert.doesNotMatch(panel, /const focus = !!\(opts2 && opts2\.focus\);/, '参数解析也不许回填');
 });
@@ -120,7 +118,7 @@ test('createSessionData 接受 scope/model/group 覆盖，省略仍走继承', (
 test('ai_new_session bundle 透传全部新参数，note 带生效档位/模型/分组', () => {
     const start = sessionActions.indexOf('ai_new_session: async (p, actx) => {');
     assert.notEqual(start, -1);
-    const body = sessionActions.slice(start, start + 1400);
+    const body = sessionActions.slice(start, sessionActions.indexOf('ai_set_session_group: async', start));
     assert.match(body, /const focus = p\.focus === true;/);
     assert.match(body, /scope: p\.scope, model: p\.model, group: p\.group,/);
     // 调用者会话 id 经 actx 透传（runAppAction bundle 契约），语义与原 case 一致
@@ -142,6 +140,9 @@ test('技能表声明全部参数与继承/更严语义', () => {
     assert.match(line, /只能继承或向下/);
     assert.match(line, /model\?/);
     assert.match(line, /子代理模型/);
+    assert.match(line, /contextWindow\?/);
+    assert.match(line, /created\.contextWindow/);
+    assert.match(line, /reasoning\?/);
     assert.match(line, /group\?/);
     assert.match(line, /归一/);
 });

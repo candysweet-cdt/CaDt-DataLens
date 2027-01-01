@@ -27,7 +27,8 @@ export type BuiltinVoiceDeps = {
     configureSource: (source: VoiceSource) => void;
     openMicrophoneSettings: () => unknown;
 };
-type DraftAnchor = {value: string; start: number; end: number; changed?: boolean};
+import {composerControl} from '../../core/text/composer-editor.ts';
+type DraftAnchor = {value: string; start: number; end: number; changed?: boolean; revision?:number};
 type VoiceJob = {
     anchor: DraftAnchor | null; host: VoicePanel; sessionId: string; prefs: VoicePreferences;
     hold: boolean; controller: AbortController; phase: 'preparing' | 'recording' | 'transcribing';
@@ -59,13 +60,15 @@ export function draftInsertionAnchor(value: string, anchor: DraftAnchor | null, 
     return !anchor.changed && value === anchor.value ? anchor : null;
 }
 
-function insertDraft(input: HTMLTextAreaElement, anchor: DraftAnchor, text: string) {
+function insertDraft(input: HTMLElement, anchor: DraftAnchor, text: string) {
     const insertion = withWordSpacing(text, anchor.value.slice(0, anchor.start), anchor.value.slice(anchor.end));
     input.focus();
-    input.setSelectionRange(anchor.start, anchor.end);
+    const port = composerControl(input);
+    if (port.pastePlain) return port.setRangeText(insertion,anchor.start,anchor.end,'end');
+    port.setSelectionRange(anchor.start, anchor.end);
     // insertText 走浏览器的撤销栈。兼容不支持该操作的 WebView。
     if (document.activeElement !== input || !document.execCommand('insertText', false, insertion)) {
-        input.setRangeText(insertion, anchor.start, anchor.end, 'end');
+        port.setRangeText(insertion, anchor.start, anchor.end, 'end');
         input.dispatchEvent(new Event('input', {bubbles: true}));
     }
 }
@@ -260,10 +263,10 @@ function registerHold(target:HoldTarget, signal:AbortSignal) {
     },{once:true});
 }
 
-export function mountSessionVoice(input:HTMLTextAreaElement, button:HTMLButtonElement, id:string, session:object) {
+export function mountSessionVoice(input:HTMLElement, button:HTMLButtonElement, id:string, session:object) {
     const services = voiceServices.get(input.ownerDocument);
     if (!services) return;
-    const isOpen = () => input.isConnected && !input.disabled && !!input.closest('.sidechat-pane.active');
+    const isOpen = () => input.isConnected && !composerControl(input).disabled && !!input.closest('.sidechat-pane.active');
     const panel:VoicePanel = {
         isOpen, bridgeGetState:()=>({viewingSessionId:id}),
         bridgeComposerExpandState:key=>({ok:key===id && isOpen()}),
@@ -274,12 +277,12 @@ export function mountSessionVoice(input:HTMLTextAreaElement, button:HTMLButtonEl
 
 export function mountBuiltinVoiceInput(deps: BuiltinVoiceDeps) {
     voiceServices.set(document,deps);
-    const input = document.querySelector<HTMLTextAreaElement>('#ai-input');
+    const input = document.querySelector<HTMLElement>('#ai-input');
     const mic = document.querySelector<HTMLButtonElement>('#ai-voice-input');
     if (input && mic?.parentElement) return bindBuiltinVoiceInput(input, mic, deps);
 }
 
-function bindBuiltinVoiceInput(input: HTMLTextAreaElement, mic: HTMLButtonElement, deps: BuiltinVoiceDeps, session?:object) {
+function bindBuiltinVoiceInput(input: HTMLElement, mic: HTMLButtonElement, deps: BuiltinVoiceDeps, session?:object) {
     const panel = input.closest('#ai-panel, .sidechat-pane');
     const controls = createVoiceControls(mic);
     const {button, copy, settings, dialog} = controls;
@@ -325,8 +328,10 @@ function bindBuiltinVoiceInput(input: HTMLTextAreaElement, mic: HTMLButtonElemen
             if (active !== job) return;
             if (!text) throw new Error('没有识别到内容，请再说一次');
             const {host, sessionId} = job;
-            const anchor = draftInsertionAnchor(input.value, job.anchor, document.activeElement === input);
-            if (anchor && !job.sessionChanged && !composing && host.isOpen() && !input.disabled && !input.readOnly
+            const port = composerControl(input);
+            const anchor = job.anchor && port.revision !== job.anchor.revision ? null :
+                draftInsertionAnchor(port.logicalText ?? port.value, job.anchor, document.activeElement === input);
+            if (anchor && !job.sessionChanged && !composing && host.isOpen() && !composerControl(input).disabled && !composerControl(input).readOnly
                 && host.bridgeComposerExpandState(sessionId)?.ok) {
                 insertDraft(input, anchor, text);
             } else {
@@ -339,7 +344,7 @@ function bindBuiltinVoiceInput(input: HTMLTextAreaElement, mic: HTMLButtonElemen
         }
     }
 
-    const canUseVoice = () => !composing && !dialog.open && !input.disabled && !input.readOnly
+    const canUseVoice = () => !composing && !dialog.open && !composerControl(input).disabled && !composerControl(input).readOnly
         && recordingPreferences().enabled !== false && deps.getPanel()?.isOpen() === true;
 
     async function start(hold = false) {
@@ -352,7 +357,8 @@ function bindBuiltinVoiceInput(input: HTMLTextAreaElement, mic: HTMLButtonElemen
             return;
         }
         const anchor = document.activeElement === input
-            ? {value: input.value, start: input.selectionStart, end: input.selectionEnd, changed: false}
+            ? {value: composerControl(input).logicalText ?? composerControl(input).value, start: composerControl(input).selectionStart,
+                end: composerControl(input).selectionEnd, revision: composerControl(input).revision, changed: false}
             : null;
         const job: VoiceJob = {anchor, host, sessionId, prefs, hold, controller: new AbortController(), phase: 'preparing'};
         if (recordingOwner.has(document)) return showVoiceError('另一个会话正在录音或转写');

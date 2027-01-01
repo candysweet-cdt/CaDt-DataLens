@@ -63,11 +63,10 @@ function makeWorld(overrides = {}) {
             // 预检不再完整组装系统提示词，只用这个同步缓存正文估算 token。
             cachedText: () => 'SYS',
         },
-        view: {open: () => true, session: () => session},
+        view: {visible: () => true},
         // R5-2：8 个渲染回调收成一个事件出口，测试只记事件序列。
         ui: {notify: (event) => calls.ui.push(event)},
         startRound: (s): any => calls.rounds.push(s),
-        orchestration: null,
         ...overrides,
     };
     return {turnStart: createAITurnStart(deps), deps, calls, session, stream};
@@ -85,6 +84,16 @@ function contextExperiment(w: ReturnType<typeof makeWorld>, overrides: Record<st
         }},
     });
 }
+
+test('写权跟随原回合流，不进入会话消息或流的可枚举快照', async () => {
+    const w = makeWorld();
+    w.deps.streams.get = () => w.stream;
+    w.deps.backend.AISessionLeaseAcquire = async () => ({acquired:true, writeStamp:'test-stamp', stat:{exists:true}});
+    await w.turnStart.startSessionTurnInner(w.session,'测试写权',{},'tok-1');
+    assert.equal(Reflect.get(w.stream, 'writeStamp'), 'test-stamp');
+    assert.equal(Object.keys(w.stream).includes('writeStamp'), false);
+    assert.equal(JSON.stringify(w.session).includes('test-stamp'), false);
+});
 
 test('3A retains preflight without light and freezes the once-sampled turn before persistence', async () => {
     const w = makeWorld();

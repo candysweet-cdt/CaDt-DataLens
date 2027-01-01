@@ -581,6 +581,15 @@ test('paramKeyOf: 超长指纹走全串哈希，尾部不同即不同桶键', ()
     assert.notEqual(a, b, '前 2000 字符相同、尾部不同不能被截断成同参数');
 });
 
+test('read_reference：默认参数与显式相同，分页、正文和一次性新编号不误并', () => {
+    const ref = 'R0123456789abcdef';
+    const key = (other: object) => canonicalizeToolArgs('read_reference', {ref, ...other});
+    assert.equal(key({}), key({view: 'summary', offset: 0, limit: 2000}));
+    for (const other of [{view: 'content'}, {offset: 1}, {limit: 1}, {ref: 'R0000000000000000'}]) {
+        assert.notEqual(key({}), key(other));
+    }
+});
+
 test('TOOL_PARAM_REGISTERED 覆盖 AI_TOOL_DEFS 全部带参工具（漏登记 = 静默漏检）', () => {
     const defs: any = AI_TOOL_DEFS;
     const withParams = Object.keys(defs).filter((name) => {
@@ -676,7 +685,7 @@ test('观察类工具同参数结果在变，不被参数兜底误杀（且 para
 test('观察类补名单：页面/终端观察口与清单类工具结果在变时参数计数重置', () => {
     for (const name of [
         'browser_snapshot', 'hidden_browser_read', 'terminal', 'browser_wait',
-        'session_list', 'schedule_list', 'orchestration_status', 'cognition_status',
+        'session_list', 'schedule_list', 'cognition_status',
         'memory_list', 'skill_list', 'preference_list', 'reminder_list', 'env_list',
     ]) {
         assert.ok(isObserveTool(name), name + ' 须是观察类（结果随状态变化）');

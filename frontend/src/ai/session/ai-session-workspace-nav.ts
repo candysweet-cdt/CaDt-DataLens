@@ -17,6 +17,7 @@
 // 切换本体仍走 session/ai-session-navigation.ts 的 switchTo（切会话的唯一写入口），
 // 本模块只决定「切到谁」。
 
+import {composerControl} from '../../core/text/composer-editor.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 import {
     isArchived,
@@ -115,12 +116,13 @@ export function createAISessionWorkspaceNav(deps: AISessionWorkspaceNavDeps) {
     function setDraft(text: any): boolean {
         if (!deps.el.input) return false;
         deps.open(true);
-        deps.el.input.value = String(text || '');
+        const editor = composerControl(deps.el.input);
+        editor.value = String(text || '');
         deps.el.input.dispatchEvent(new Event('input', {bubbles: true}));
         try {
             deps.el.input.focus();
-            const end = deps.el.input.value.length;
-            if (typeof deps.el.input.setSelectionRange === 'function') deps.el.input.setSelectionRange(end, end);
+            const end = editor.value.length;
+            editor.setSelectionRange?.(end, end);
         } catch (e) {
             // 焦点不可用时草稿仍已填入。
         }
@@ -224,8 +226,7 @@ export function createAISessionWorkspaceNav(deps: AISessionWorkspaceNavDeps) {
      * 会话沙盒改绑回工作区；仍只认没动过的空会话（isVirgin 同一份判定），忙 / 占位 / 归档 /
      * 支线一律不动。返回是否真的改了（同一根返回 false）。
      */
-    function rebindEmptySessionToRoot(root: any): boolean {
-        const current = deps.sessions.current();
+    function rebindEmptySessionToRoot(root: any,current=deps.sessions.current()): boolean {
         const next = normalizePath(aiTextOf(root).trim()).replace(/\/+$/, '');
         if (!next) return false;
         if (!current || current._stub) return false;
@@ -247,8 +248,7 @@ export function createAISessionWorkspaceNav(deps: AISessionWorkspaceNavDeps) {
      * 作用域行工作区选择器「不设工作区」：把**当前空会话**改绑为会话沙盒（直接改绑，不新建、
      * 保留 id 与草稿）。已是沙盒时返回 false（只收起菜单）。判据与 rebindEmptySessionToRoot 同一份。
      */
-    function rebindEmptySessionToSandbox(): boolean {
-        const current = deps.sessions.current();
+    function rebindEmptySessionToSandbox(current=deps.sessions.current()): boolean {
         if (!current || current._stub) return false;
         if (isArchived(current) || isSideChat(current)) return false;
         if (deps.sessions.isBusy(current.id)) return false;

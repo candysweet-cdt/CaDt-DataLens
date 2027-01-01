@@ -5,6 +5,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIMessageRender, AI_ATTACH_PLACEHOLDER} from '../../../src/ai/chat/ai-message-render.ts';
+import {buildAskNotice} from '../../../src/ai/agent/ai-agent-notices.ts';
+import {createAITranscriptBlocks} from '../../../src/ai/chat/ai-transcript-blocks.ts';
 
 /** 极简 DOM 桩。 */
 function makeDom() {
@@ -102,7 +104,8 @@ function setup(over: any = {}) {
         assistantName: typeof over.assistantName === 'function' ? over.assistantName : undefined,
         openSession: typeof over.openSession === 'function' ? over.openSession : undefined,
         sessionInfo: typeof over.sessionInfo === 'function' ? over.sessionInfo : undefined,
-        settings: {aiShowEveryTurnMeta: over.everyTurnMeta === true},
+        sourceMenu: over.sourceMenu,
+        settings: {aiShowEveryTurnMeta: over.everyTurnMeta === true, aiToolChainStyle: over.aiToolChainStyle},
     };
     // 假 deps 不满足 src 的 deps 契约（桩函数签名刻意宽松）；渲染器按 any 视图使用，
     // 因为返回值是桩节点（带 find/fire 探针），不是真 HTMLElement
@@ -111,6 +114,80 @@ function setup(over: any = {}) {
 }
 
 const SESSION = {id: 's1', messages: []};
+
+test('旁听对话：轮内隐藏重复工具卡，保留真实回答、原文和回放，重绘记住折叠', () => {
+    const {dom, mod, calls} = setup();
+    const {kind, label, content} = buildAskNotice({name:'编辑', agentId:'sub-a', askId:'ask-a',
+        questions:[{text:'按此实现 saveBlock 吗？',options:['确认','其他接口']}]});
+    const reminder = '<system-reminder>\n<time_context>18:09</time_context>\n</system-reminder>';
+    const user = {role:'user', ts:12000, app:{kind,label}, content: reminder + '\n' + content};
+    const text = '确认。\n<img src=x onerror=alert(1)>';
+    const reply = {role:'tool', name:'agent_send', status:'done',
+        arguments:JSON.stringify({agentId:'sub-a', askId:'ask-a', message:text}),
+        content:'已回答子代理「编辑」的提问（askId=ask-a）：它会把这条当作提问结果继续。'};
+    const blocks = createAITranscriptBlocks({blocks:{message:mod.renderMessage}, streamOf:()=>null, msgHost:()=>dom.host,
+        settings:{}, thinkFoldState:new Map()} as any);
+    const session = {id:'qa', messages:[user,reply]};
+    const render = () => {
+        const host = dom.make('div');
+        blocks.renderTurn({startIndex:0,user,items:[{index:1,message:reply}]},session,true,host);
+        return host.find(byClass('ai-agent-dialogue'));
+    };
+    const card = render();
+    assert.equal(card.find(byClass('ai-notice-context')).open, false);
+    assert.equal(card.find(byClass('ai-app-msg-env')).textContent, reminder);
+    assert.equal(card.find(byClass('ai-dialogue-fold')).attrs['aria-expanded'],'true');
+    card.fire('ai-dialogue-style', {detail:true});
+    assert.equal(card.find(byClass('ai-dialogue-thread')).hidden,true);
+    card.fire('ai-dialogue-style', {detail:false});
+    assert.equal(card.find(byClass('ai-dialogue-thread')).hidden,false);
+    assert.equal(calls.tool.length + calls.app.length,0);
+    const body = card.find(byClass('replying'));
+    assert.equal(body.dataset.aiIdx,'1');
+    assert.equal(body.find(byClass('ai-dialogue-text')).textContent,text);
+    assert.equal(body.find(byClass('ai-dialogue-text')).innerHTML,'');
+    assert.ok(card.find(byClass('ai-dialogue-tick')));
+    assert.equal(card.find(byClass('ai-dialogue-original')),null);
+    card.find(byClass('ai-dialogue-source')).fire('click');
+    assert.ok(card.find(byClass('ai-dialogue-original')).find(e => e.textContent === reply.content));
+    assert.ok(card.find(byClass('ai-dialogue-original')).find(e => e.textContent === content));
+    assert.equal(card.find(byClass('ai-dialogue-thread')).hidden,true);
+    const play = card.find(byClass('ai-dialogue-play'));
+    play.fire('click');
+    assert.equal(body.find(byClass('ai-dialogue-text')).textContent,'');
+    play.fire('click');
+    assert.equal(body.find(byClass('ai-dialogue-text')).textContent,text);
+    card.find(byClass('ai-dialogue-fold')).fire('click');
+    assert.equal(render().find(byClass('ai-dialogue-fold')).attrs['aria-expanded'],'false');
+    assert.equal(session.messages.length,2);
+
+    // 截图里的工具轮中途注入。归档与主会话共用渲染器，定位必须用归档下标。
+    const notice = {...user, notice:true};
+    const items = [{message:notice,index:7},{message:reply,index:8}];
+    const archive = dom.make('div');
+    blocks.renderTurn({startIndex:7, user:null, items},session,false,archive,{archived:true,aiIndexBase:100});
+    assert.equal(archive.find(byClass('ai-step-block-label')).textContent,'1 次子代理提问');
+    assert.equal(archive.findAll(byClass('ai-agent-dialogue')).length,1);
+    assert.equal(archive.find(byClass('replying')).dataset.aiArchiveIdx,'108');
+    assert.equal(archive.find(byClass('replying')).dataset.aiIdx,undefined);
+    assert.equal(calls.tool.length,0);
+});
+
+test('引用块问答默认收起，手动展开后切换样式及重绘保留时间线', () => {
+    const {dom, mod} = setup({aiToolChainStyle:'quote'});
+    const reply = {role:'tool', name:'agent_send', status:'done',
+        arguments:JSON.stringify({agentId:'sub-a', askId:'ask-a', message:'确认'}),
+        content:'已回答子代理「编辑」的提问（askId=ask-a）：它会把这条当作提问结果继续。'};
+    const draw = () => mod.renderMessage(reply, 0, SESSION, dom.host).find(byClass('ai-agent-dialogue'));
+    const card = draw();
+    const fold = card.find(byClass('ai-dialogue-fold'));
+    assert.equal(fold.attrs['aria-expanded'], 'false');
+    fold.fire('click');
+    card.fire('ai-dialogue-style', {detail:false});
+    card.fire('ai-dialogue-style', {detail:true});
+    assert.equal(fold.attrs['aria-expanded'], 'true');
+    assert.equal(draw().find(byClass('ai-dialogue-thread')).hidden, false);
+});
 
 test('改动汇总卡：只画卡片并早退，不碰其它分支', () => {
     const {dom, calls, mod} = setup();
@@ -150,6 +227,16 @@ test('助手空回复：轮中且同模型时整条压没（turn-blank），轮�
     assert.equal(sparse.find(byClass('ai-msg-meta')), null, '稀疏态不挂信息行');
 });
 
+test('停止或整轮结束后的空助手消息不能被 turn-blank 隐藏', () => {
+    const {dom, mod} = setup();
+    for (const extra of [{status: 'stopped'}, {status: 'done', finishedAt: 1700000000000}]) {
+        const message = {role: 'assistant', model: 'm1', content: '', ...extra};
+        const session = {id: 's1', messages: [{role: 'assistant', model: 'm1'}, message]};
+        const wrap = mod.renderMessage(message, 1, session, dom.host, {});
+        assert.ok(!String(wrap.className).includes('turn-blank'), '轮尾操作栏的承载节点不能隐藏');
+    }
+});
+
 test('模型切换 / 应急收缩：各自的分隔线与说明', () => {
     const {dom, mod} = setup();
     const sw = mod.renderMessage({role: 'user', kind: 'model-switch', content: '已切到 GPT-5'}, 0, SESSION, dom.host, {});
@@ -162,6 +249,36 @@ test('模型切换 / 应急收缩：各自的分隔线与说明', () => {
     assert.match(info.dataset.tip, /约 93%/);
     assert.match(info.dataset.tip, /最近 3 个工具结果/);
     assert.equal(slim.find(byClass('ai-model-switch-text')).textContent, '上下文应急瘦身已介入');
+});
+
+test('上级代理派单和补充指令直接展示正文、来源和时间',()=>{
+    const {dom,calls,mod}=setup();
+    for(const assignment of [true,false]){
+        const content='第一行\n<img src=x>';
+        const wrap=mod.renderMessage({role:'user',ts:12000,content,app:{kind:'parent-agent',assignment}},2,SESSION,dom.host,{});
+        assert.ok(wrap.find(byClass('ai-parent-instruction')));
+        assert.equal(wrap.find(byClass('ai-dialogue-text')).textContent,content);
+        assert.ok(wrap.find((n:HTMLElement)=>n.textContent===(assignment?'派单':'补充指令')));
+        assert.ok(wrap.find((n:{tag:string})=>n.tag==='time'));
+        assert.equal(wrap.find(byClass('ai-user-bubble')),null);
+    }
+    assert.deepEqual(calls.app,[]);
+});
+
+test('下级代理回报使用独立头像和标签，后台命令保留作业号',()=>{
+    const {dom,calls,mod}=setup();
+    for(const kind of ['bgjob','subagent']){
+        const app={kind,agentReport:true,label:kind==='bgjob'?'后台命令 · bg-72':'下级代理回报'};
+        const wrap=mod.renderMessage({role:'user',content:'已完成',app},3,SESSION,dom.host,{});
+        assert.ok(wrap.find(byClass('ai-agent-report')));
+        assert.ok(wrap.find(byClass(kind === 'bgjob' ? 'ai-notice-job' : 'ai-notice-chat')));
+        assert.equal(wrap.find(byClass('ai-app-msg-body')).classList.contains('hidden'), kind === 'bgjob');
+        assert.ok(wrap.find((n:HTMLElement)=>n.textContent==='下级代理'));
+        assert.ok(wrap.find((n:HTMLElement)=>n.textContent==='回报'));
+        if(kind==='bgjob') assert.ok(wrap.find((n:HTMLElement)=>n.textContent===app.label));
+        assert.equal(wrap.find(byClass('ai-dialogue-text')).textContent,'已完成');
+    }
+    assert.deepEqual(calls.app,[]);
 });
 
 test('应用注入消息：走应用卡片渲染器，不建用户气泡', () => {
@@ -282,8 +399,10 @@ test('跨会话消息：气泡上方画来源标签，文案用当前助手名',
     }, 0, SESSION, dom.host, {});
     const label = wrap.find(byClass('ai-cross-session-label'));
     assert.ok(label, '有 crossSession 就要有来源标签');
-    assert.equal(label.children[1].textContent, '由小澄从另一个会话发送', '改名后文案跟着变');
-    assert.equal(label.dataset.tip, '来源会话：重构对话流', '来源标题只进悬浮提示');
+    assert.equal(label.children[1].textContent, '由 小澄 从');
+    assert.equal(label.children[2].textContent, '重构对话流');
+    assert.equal(label.children[3].textContent, '发来');
+    assert.equal(label.dataset.tip, '来源会话：重构对话流', '悬浮提示保留来源标题');
     // 位置：标签必须在气泡之前（appendChild 顺序即视觉顺序）
     const idxLabel = wrap.children.indexOf(label);
     const idxBubble = wrap.children.indexOf(wrap.find(byClass('ai-user-bubble')));
@@ -293,7 +412,9 @@ test('跨会话消息：气泡上方画来源标签，文案用当前助手名',
 test('跨会话消息：没注入助手名时回落默认名「甜澄」', () => {
     const {dom, mod} = setup();
     const wrap = mod.renderMessage({role: 'user', content: '继续', crossSession: {fromSessionId: 'src'}}, 0, SESSION, dom.host, {});
-    assert.equal(wrap.find(byClass('ai-cross-session-label')).children[1].textContent, '由甜澄从另一个会话发送');
+    const label = wrap.find(byClass('ai-cross-session-label'));
+    assert.equal(label.children[1].textContent, '由 甜澄 从');
+    assert.equal(label.children[2].textContent, '另一个会话');
 });
 
 test('普通用户消息 / 助手消息：不画来源标签', () => {
@@ -306,7 +427,7 @@ test('普通用户消息 / 助手消息：不画来源标签', () => {
     assert.equal(reply.find(byClass('ai-cross-session-label')), null);
 });
 
-test('跨会话来源标签：宿主接线后可点跳回原会话（button + 提示 + 箭头）', () => {
+test('跨会话来源标签：宿主接线后可点跳回原会话（当前标题 + button + 提示）', () => {
     const opened = [];
     const {dom, mod} = setup({
         assistantName: () => '小澄',
@@ -320,11 +441,54 @@ test('跨会话来源标签：宿主接线后可点跳回原会话（button + �
     assert.ok(label);
     assert.equal(label.tag, 'button', '可点态用原生 button（键盘可达）');
     assert.ok(label.classList.contains('clickable'));
-    assert.equal(label.children[1].textContent, '由小澄从另一个会话发送');
-    assert.ok(label.find(byClass('ai-source-chev')), '可点态带箭头（图标由注册表提供）');
+    assert.equal(label.find(byClass('ai-cross-session-title')).textContent, '来源会话新名');
+    assert.equal(label.find(byClass('ai-source-chev')), null);
     assert.equal(label.dataset.tip, '打开来源会话：来源会话新名', '提示用查表后的当前会话标题');
     for (const fn of label.listeners.click || []) fn({stopPropagation() {}});
     assert.deepEqual(opened, ['src']);
+});
+
+test('跨会话来源右键只打开菜单，面板沿用单击，标签页读取最新来源', () => {
+    const opened = [];
+    let items = [];
+    let source = {title: '原名', archivedAt: 0, sideOf: ''};
+    let hasTabs = true;
+    const {dom, mod} = setup({
+        openSession: id => opened.push(id),
+        sessionInfo: () => source,
+        sourceMenu: {
+            show: (rows, x, y, options) => { items = rows; assert.deepEqual([x, y, options], [21, 34, {variant: 'compact'}]); },
+            outlet: () => hasTabs ? spec => opened.push(spec) : null,
+            byId: id => id === 'src' ? source : null,
+        },
+    });
+    const wrap = mod.renderMessage({role: 'user', content: '继续', crossSession: {fromSessionId: 'src'}}, 0, SESSION, dom.host, {});
+    const label = wrap.find(byClass('ai-cross-session-label'));
+    const rightClick = () => {
+        const calls = [];
+        for (const fn of label.listeners.contextmenu || []) fn({
+            clientX: 21, clientY: 34, preventDefault: () => calls.push('prevent'), stopPropagation: () => calls.push('stop'),
+        });
+        assert.deepEqual(calls, ['prevent', 'stop']);
+    };
+    rightClick();
+    assert.deepEqual(opened, []);
+    assert.deepEqual(items.map(item => item.label), ['在面板打开', '在标签页打开']);
+    assert.deepEqual(items.map(item => item.icon), ['sidebar', 'layout-dock']);
+    items[0].action();
+    source.title = '新名';
+    items[1].action();
+    source.archivedAt = 1;
+    items[1].action();
+    assert.deepEqual(opened, ['src', {sessionId: 'src', title: '新名'}]);
+    source.archivedAt = 0;
+    hasTabs = false;
+    rightClick();
+    assert.deepEqual(items.map(item => item.label), ['在面板打开']);
+    hasTabs = true;
+    source.sideOf = 'parent';
+    rightClick();
+    assert.equal(items.length, 1);
 });
 
 test('跨会话来源标签：来源已归档 / 已删除时禁用，不可点只给原因', () => {
@@ -340,6 +504,7 @@ test('跨会话来源标签：来源已归档 / 已删除时禁用，不可点�
         const label = wrap.find(byClass('ai-cross-session-label'));
         assert.ok(label);
         assert.equal(label.tag, 'span');
+        assert.equal(label.find(byClass('ai-cross-session-title')).textContent, '旧会话');
         assert.ok(label.classList.contains('disabled'));
         assert.equal(label.find(byClass('ai-source-chev')), null);
         assert.equal(label.dataset.tip, tip);

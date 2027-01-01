@@ -341,7 +341,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const dynamicControls = [
         ['widgetHtml', 'aiWidgetHtml', 'HTML 卡片交互', '允许 HTML 卡片运行沙箱脚本（按钮、输入可交互）；关闭后显示无脚本的静态卡片'],
         ['widgetModel', 'aiWidgetModel', '模型卡片交互', '允许带交互标记的模型卡片在卡内旋转；关闭后只显示静态封面，独立预览仍可用'],
-        ['widgetChart', 'aiWidgetChart', '图表卡片交互', '允许带交互标记的图表切换图例、缩放区间与悬停提示；关闭后只显示静态图'],
+        ['widgetChart', 'aiWidgetChart', '图表卡片交互', '允许函数图和交互图表缩放、悬停读数、切换曲线或调整参数。关闭后只显示静态图'],
     ] as const;
     let afterRow = opt.inlineWidgets?.closest?.('.set-row');
     for (const [name, key, title, description] of dynamicControls) {
@@ -1200,6 +1200,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             if (!subAgentChoicesControl) {
                 subAgentChoicesControl = createMultiSelect({
                     id: 'ai-opt-subagent-choices-btn',
+                    panelWidth: 360,
                     emptyLabel: '未启用',
                     countLabel: (count: number) => '已勾选 ' + count + ' 个',
                     emptyText: '无匹配模型',
@@ -1341,7 +1342,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         }
         refreshInjectPreview();
         if (opt.agentsBudget) opt.agentsBudget.value = String(clampBudgetKb(settings.aiAgentsBudgetKb));
-        if (opt.threshold) opt.threshold.value = String(aiClamp(Number(getConfig().autoCompactThreshold) || 0.8, 0.5, 0.95));
         if (opt.autoCompact) opt.autoCompact.checked = getConfig().autoCompact !== false;
         permMod.renderApprovedSettings();
         permMod.renderPluginToolSettings();
@@ -1409,6 +1409,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     function updateProfileField<K extends keyof AISettingsProfile>(field: K, value: AISettingsProfile[K]) {
         const profile = activeProfile();
         if (!profile) return;
+        if ((field === 'provider' || field === 'baseURL') && profile[field] !== value) profile.preferWebSocket = false;
         profile[field] = value;
         saveAIConfig();
         if (field === 'name' || field === 'provider') ctx.ui.renderProfileSelect();
@@ -1472,6 +1473,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             const profile = activeProfile();
             if (!profile) return;
             profile.fullUrl = opt.fullUrl.checked === true;
+            profile.preferWebSocket = false;
             saveAIConfig();
             setSettingsStatus(profile.fullUrl ? '完整 URL 已开启（下一轮生效）' : '完整 URL 已关闭（下一轮生效）', 'ok');
         });
@@ -2329,12 +2331,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             saveAIConfig();
             setSettingsStatus('自定义请求头已保存（' + Object.keys(headers).length + ' 条）', 'ok');
             refreshSettingsPane();
-        });
-        if (opt.threshold) opt.threshold.addEventListener('change', () => {
-            getConfig().autoCompactThreshold = aiClamp(Number(opt.threshold.value) || 0.8, 0.5, 0.95);
-            opt.threshold.value = String(getConfig().autoCompactThreshold);
-            saveAIConfig();
-            ctx.ui.updateCtxBanner();
         });
         if (opt.autoCompact) opt.autoCompact.addEventListener('change', () => {
             getConfig().autoCompact = !!opt.autoCompact.checked;

@@ -48,6 +48,23 @@ function fixture() {
     return {handlers,ctx,backend,state,deps,sent,log,hooks,images,askCount:()=>count};
 }
 
+test('快照和差量共用公开字段，分页上限不能伪装成最后一页', async () => {
+    const f = fixture();
+    const ctrl = {tag:'button',label:'OK',selector:'#ok',ref:'r1',disabled:false};
+    const link = {text:'help',href:'https://example.invalid/help'};
+    f.backend.BrowserAction = async () => ({status:'done',value:{ok:true,title:'T',url:f.state.url,text:'abc',
+        controls:[{...ctrl,value:'private'}],links:[{...link,extra:'private'}],more:true}});
+    const read = async (params:any) => JSON.parse(await f.handlers.browser_snapshot(params,f.ctx));
+    const first = await read({});
+    assert.deepEqual(first,{snapshot:first.snapshot,title:'T',url:f.state.url,text:'abc',
+        controls:[ctrl],links:[link],truncated:true,nextCursor:30});
+    assert.ok(first.snapshot);
+    assert.deepEqual(await read({mode:'changes',since:first.snapshot}),{snapshot:first.snapshot,unchanged:true});
+    const last = await read({cursor:1000});
+    assert.equal(last.truncated,true);
+    assert.equal(last.nextCursor,undefined);
+});
+
 test('entry: ordered filter, verified after-state, per-step lifecycle + rule, no value echo or replay',async()=>{
     const f=fixture();
     const raw=await f.handlers.browser_batch(input,f.ctx);

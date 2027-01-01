@@ -234,7 +234,7 @@ test('host.default：followParent 等价旧「默认封顶 auto」，不抛错�
     assert.deepEqual(caps.fs.writableRoots, ['D:/book']);
 });
 
-test('host.read-only：无命令工具、不能再派（编排强制收窄落点）', () => {
+test('host.read-only：无命令工具、不能再派', () => {
     const ro = getAgentPreset(HOST_PRESET_READ_ONLY);
     assert.equal(ro.owner, 'host');
     const caps = compose({preset: ro.preset, owner: 'host', parentScope: 'auto'});
@@ -245,9 +245,7 @@ test('host.read-only：无命令工具、不能再派（编排强制收窄落点
     assert.equal(caps.delegation.canSpawn, false);
 });
 
-test('host.read-only 强制收窄覆盖编排派单参数（阶段零：不信任派单参数）', () => {
-    // 编排会话派单点名写 preset → 宿主侧改用 host.read-only（startSubAgent 侧的实现，
-    // 这里验证合成结果与编排语义一致：只读、无写工具、不能再派）
+test('host.read-only 即使父会话完全访问且允许写入也保持只读', () => {
     const caps = compose({
         preset: getAgentPreset(HOST_PRESET_READ_ONLY).preset,
         owner: 'host',

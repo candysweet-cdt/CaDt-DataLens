@@ -29,7 +29,7 @@ import {decidePermission, writeRuleSubject, webRuleSubject} from '../security/ai
 import {matchCommandRule} from '../security/ai-command-rules.ts';
 import {readRootDirOf} from '../panel/pure-imports.ts';
 import {normalizePath as aiNormalizePath} from '../session/ai-session-scope.ts';
-import {mcpConfigView, mcpServerCommandPreview, mergeMcpServerConfig, planMcpServerDelete} from '../tools/ai-mcp-config.ts';
+import {mcpConfigView, publicToolSettingsView, mcpServerCommandPreview, mergeMcpServerConfig, planMcpServerDelete} from '../tools/ai-mcp-config.ts';
 import {PRESET_CATALOG_URL_DEFAULT, effectiveExternalMode, externalSlotBackends} from '../tools/ai-external-tools.ts';
 import {DESKTOP_MCP_SERVER, DESKTOP_AVAILABILITY} from '../tools/ai-desktop-control.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
@@ -290,7 +290,8 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
             flash('AI 已更新能力「' + capability + '」的后端列表');
             // 忽略原因：MCP 刷新失败由连接状态行体现
             Promise.resolve(mcp().refresh()).catch(() => {});
-            return result;
+            // 写接口还携带供设置页使用的全量配置。模型只需要本次操作的回执。
+            return {saved: true, capability, migrated: !!result?.migrated};
         }
         if (action === 'add_external_preset') {
             const preset = aiTextOf(params && params.preset).trim();
@@ -310,7 +311,7 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
             // 忽略原因：MCP 刷新失败由连接状态行体现
             Promise.resolve(mcp().refresh()).catch(() => {});
             mcpSettings()?.renderAll();
-            return result;
+            return {saved: true, sourceId: result.sourceId, bridgePath: result.bridgePath};
         }
         if (action === 'set_bridge_config') {
             const sourceID = aiTextOf(params && params.sourceId).trim();
@@ -330,7 +331,7 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
             // 忽略原因：MCP 刷新失败由连接状态行体现
             Promise.resolve(mcp().refresh()).catch(() => {});
             mcpSettings()?.renderAll();
-            return result;
+            return {saved: true, sourceId: sourceID, tools: Array.isArray(result.tools) ? result.tools : []};
         }
 
         // 全局选项（当前只有「每次结果条数」）：UI 有步进控件，AI 用这条改同一个值。
@@ -387,7 +388,7 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
                 try {
                     const latest: any = await backend.ToolsConfigGetV2();
                     summary = {
-                        catalog: latest && latest.presetCatalog,
+                        catalog: publicToolSettingsView(latest).presetCatalog,
                         presets: (latest && latest.presets || []).map((preset: any) => ({
                             id: preset.id, name: preset.name, group: preset.group, slots: preset.slots,
                         })),
@@ -417,12 +418,7 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
             if (typeof backend.ToolsConfigGetV2 === 'function') {
                 try {
                     const toolsCfg: any = await backend.ToolsConfigGetV2();
-                    return Object.assign({}, view, {
-                        capabilities: toolsCfg && toolsCfg.config ? toolsCfg.config.capabilities : undefined,
-                        presets: toolsCfg && toolsCfg.presets,
-                        presetCatalog: toolsCfg && toolsCfg.presetCatalog,
-                        bridges: toolsCfg && toolsCfg.bridges,
-                    });
+                    return {...view, ...publicToolSettingsView(toolsCfg)};
                 } catch (e) {
                     // 读能力配置失败不阻塞来源视图
                 }
@@ -871,7 +867,7 @@ export function createToolsFunctionsDomain(ports: ToolsFunctionsPorts): ToolsFun
     // panel 只保留这一个薄分发。各工具在自己阶段才进 AI_TOOL_DEFS，未启用阶段模型调不到。
     function agentToolHandler(name: string, input: any, ctx: any) {
         // 会话间投递（阶段 H）：执行体在 ai-agent-notices.js（信箱的正式化）
-        if (name === 'session_list') return notices().sessionListText(input);
+        if (name === 'session_list') return notices().sessionListText(input, ctx?.session);
         if (name === 'session_send') return notices().sendToSessions(input, ctx);
         return subagents().handleAgentTool(name, input, ctx);
     }

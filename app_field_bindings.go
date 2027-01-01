@@ -201,17 +201,26 @@ func (a *App) AISessionWatch(ctx context.Context, id string) error {
 	return err
 }
 
-// AISessionObserve 只登记目录变化，绝不改变窗口审阅选择。
-func (a *App) AISessionObserve(ctx context.Context, id string) error {
+// AISessionObserve 按窗口独立登记标签页。取消标签监听不能释放主面板的审阅选择。
+func (a *App) AISessionObserve(ctx context.Context, id string, enabled bool) error {
 	owner := watchOwnerName(ctx)
-	if owner == "" || !strings.HasPrefix(id, "side-v1-") || a.sessionStore == nil {
-		return errors.New("侧聊窗口或记录不可用")
+	if owner == "" || a.sessionStore == nil || a.resources == nil {
+		return errors.New("会话窗口或记录不可用")
+	}
+	kind := "ai-session-tab"
+	if strings.HasPrefix(id, "side-v1-") {
+		// 侧聊审阅依赖原有的窗口登记，不改变授权条件。
+		kind = "ai-session"
+	}
+	if !enabled {
+		a.resources.Unwatch(owner, kind, id)
+		return nil
 	}
 	dir, err := a.sessionStore.SessionDir(id)
 	if err != nil {
 		return err
 	}
-	return a.resources.Watch(owner, "ai-session", id, dir)
+	return a.resources.Watch(owner, kind, id, dir)
 }
 
 func (a *App) AISideReviewRead(ctx context.Context, id, turn, workspace string) (turnreview.Review, error) {

@@ -88,6 +88,9 @@ export function createAIToolCardText() {
             if (approval.state === 'pending') return '等待审批…';
             if (approval.state === 'approved') {
                 if (message.interrupted) return '已停止';
+                if (message.name === 'read_reference') {
+                    return message.status === 'running' ? '读取中…' : message.status === 'done' ? '已读取' : '未读取';
+                }
                 if (message.status === 'running') {
                     return command ? '执行中…' : (worktree ? (approval.action === 'discard' ? '丢弃中…' : '创建中…') : '应用中…');
                 }
@@ -116,8 +119,6 @@ export function createAIToolCardText() {
         const isCommand = approval.kind === 'command';
         const isWorktree = approval.kind === 'worktree';
         const isAction = approval.kind === 'action';
-        const isOrchestration = approval.kind === 'orchestration';
-        const isOrchestrationControl = isOrchestration && approval.mode === 'control';
         const dot = document.createElement('span');
         dot.className = 'ai-approval-placeholder-dot';
         const text = document.createElement('span');
@@ -128,11 +129,7 @@ export function createAIToolCardText() {
                 ? '隔离工作区操作待审批，请在下方输入区确认'
                 : isAction
                     ? '操作待审批，请在下方输入区确认'
-                    : (isOrchestration
-                        ? (isOrchestrationControl
-                            ? '编排控制待确认，请在下方输入区确认'
-                            : '编排计划待批准，请在下方输入区确认')
-                        : '更改待审批，请在下方输入区确认应用');
+                        : '更改待审批，请在下方输入区确认应用';
         hint.append(dot, text);
         container.appendChild(hint);
     }

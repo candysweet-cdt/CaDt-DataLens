@@ -6,6 +6,7 @@
 //
 // 文案与优先级是产品语义，原样保留；节点创建走 dom 端口，宿主不在这里被引用。
 
+import {LAYOUT_MOTION_OPTIONS} from './ai-layout-motion.ts';
 import type {SessionLike} from '../core/ai-contract-types.ts';
 
 export type AIChatPlaceholdersDeps = {
@@ -33,6 +34,18 @@ export type AIChatPlaceholders = {
 };
 
 export function createAIChatPlaceholders(deps: AIChatPlaceholdersDeps): AIChatPlaceholders {
+    // 同一窗口在同一时段内重绘时保持问候语稳定。
+    const seeds = [Math.floor(Math.random() * 3), Math.floor(Math.random() * 3)];
+    function greeting(chat: boolean) {
+        const hour = new Date().getHours();
+        const segment = hour < 5 ? 0 : hour < 12 ? 1 : hour < 18 ? 2 : 3;
+        const period = ['今夜', '今天上午', '今天下午', '今晚'][segment];
+        const choice = (seeds[chat ? 1 : 0] + segment) % 3;
+        return chat
+            ? ['今天想聊些什么？', '最近有什么新发现？', period + '想聊点什么？'][choice]
+            : ['今天想构建什么？', '今天想先完成哪件事？', period + '想做点什么？'][choice];
+    }
+
     function emptyState(kind?: string): any {
         const box = deps.dom.create('div');
         box.className = 'ai-empty';
@@ -57,11 +70,15 @@ export function createAIChatPlaceholders(deps: AIChatPlaceholdersDeps): AIChatPl
             mascot.draggable = false;
             mascot.dataset.defaultSrc = mascot.src;
             const title = deps.dom.create('strong');
-            title.textContent = '开始新的对话';
+            const side = kind === 'side';
+            const chat = kind === 'chat';
+            title.textContent = side ? '侧边聊天' : greeting(chat);
+            box.append(mascot, title);
+            if (chat) return box;
             const text = deps.dom.create('span');
-            // 空态副标题带助手名：克制、不随回复风格加梗（默认名时即「甜澄在这儿 · 输入问题开始对话」）
-            text.textContent = deps.ui.assistantName() + '在这儿 · 输入问题开始对话';
-            box.append(mascot, title, text);
+            text.textContent = side ? '随时展开新的讨论，不打断主会话的工作'
+                : deps.ui.assistantName() + '已准备就绪，与你一起完成下一项工作。';
+            box.appendChild(text);
         }
         return box;
     }
@@ -101,4 +118,52 @@ export function createAIChatPlaceholders(deps: AIChatPlaceholdersDeps): AIChatPl
     }
 
     return {emptyState, loadFailureCard};
+}
+
+function chatGreetingSlot(host: HTMLElement) {
+    return host.parentElement?.querySelector<HTMLElement>(':scope > .ai-bottom-stack > .ai-chat-greeting, :scope > .ai-chat-greeting');
+}
+
+// 问候语跟随输入框一起居中，消息区只留一个随首条消息移除的标记。
+export function mountChatGreeting(host: HTMLElement, welcome: HTMLElement) {
+    const slot = chatGreetingSlot(host);
+    if (!slot) {
+        host.appendChild(welcome);
+        return;
+    }
+    slot.replaceChildren(welcome);
+    const marker = document.createElement('div');
+    marker.className = 'ai-empty ai-chat-empty';
+    host.appendChild(marker);
+}
+
+// 首次发送时先记录居中位置。等本轮同步渲染完成再量底部位置，动画只改变视觉位移。
+export function leaveChatGreeting(host: HTMLElement) {
+    const root = host.parentElement;
+    const slot = chatGreetingSlot(host);
+    const composer = slot?.parentElement?.querySelector<HTMLElement>(':scope > .ai-composer');
+    const welcome = slot?.firstElementChild as HTMLElement | null;
+    if (!root || !slot?.offsetHeight || !welcome || !composer?.animate ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const start = composer.getBoundingClientRect().top;
+    const rect = welcome.getBoundingClientRect();
+    const bounds = root.getBoundingClientRect();
+    const {duration, easing} = LAYOUT_MOTION_OPTIONS;
+    Object.assign(welcome.style, {
+        position: 'absolute', top: rect.top - bounds.top + 'px', left: rect.left - bounds.left + 'px',
+        width: rect.width + 'px', boxSizing: 'border-box', paddingBlock: '0', margin: '0', pointerEvents: 'none',
+    });
+    root.appendChild(welcome);
+    const fade = welcome.animate([{opacity: 1}, {opacity: 0}], {duration, easing});
+    fade.onfinish = fade.oncancel = () => welcome.remove();
+    queueMicrotask(() => {
+        if (!composer.isConnected || slot.offsetHeight) return;
+        // 相对会话容器计量，外层滚动不应计入输入框的位移。
+        const delta = (start - bounds.top) - (composer.getBoundingClientRect().top - root.getBoundingClientRect().top);
+        if (delta >= -1) return;
+        const frames = [{translate: '0 ' + delta + 'px'}, {translate: '0 0'}];
+        const options = {duration: duration * 1.6, easing};
+        composer.animate(frames, options);
+        slot.parentElement?.querySelector(':scope > .ai-stats-wrap')?.animate(frames, options);
+    });
 }

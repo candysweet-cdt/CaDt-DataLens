@@ -1,5 +1,6 @@
 // panel-goal-runtime.ts：为持续目标装配会话写权、回合调度与面板视图。
 // 会话选择与写盘由宿主提供，销毁时先解除切换监听。
+import {conversationKind, conversationPolicy} from '../../core/conversation-policy.ts';
 import {createContinuousGoalHost, type ContinuousGoalHostDeps} from '../turn/ai-continuous-goal-host.ts';
 import {createContinuousGoalView} from '../panel/ai-continuous-goal-view.ts';
 
@@ -103,8 +104,9 @@ export function createContinuousGoalDomain(deps: PanelGoalRuntimeDeps) {
         }
     }
     function goalAvailable(session: any): boolean {
-        return !!session && !isSideChat(session) && !session.orchestration && !isArchived(session);
+        return !!session && !isSideChat(session) && !isArchived(session);
     }
+    const views=new Set<{refresh:()=>void;dispose:()=>void}>();
     const continuousGoalHost = createContinuousGoalHost({
         get: (id) => sessionById(id),
         supported: goalAvailable,
@@ -115,25 +117,30 @@ export function createContinuousGoalDomain(deps: PanelGoalRuntimeDeps) {
         stop: (session: any) => { const live = streamOf(session.id); if (live) stopGeneration(live, false); },
         canSubmit: (session: any, stream: any) => streamOf(session.id) === stream && !stream.stopped && !stream.goalFailure && !stream.finished && !goalWaitingReason(session),
         redact: (session: any, text: string) => redactToolText(text, session),
-        changed: (session: any) => { continuousGoalView?.refresh?.(); if (currentSession() === session) updateComposerState?.(); },
+        changed: (session: any) => { for(const view of views) view.refresh(); if (currentSession() === session) updateComposerState?.(); },
     });
-    const continuousGoalView = createContinuousGoalView({
-        button: goalButton,
-        getCurrent: () => currentSession(),
-        available: goalAvailable,
+    function mount(button:HTMLButtonElement|undefined,getCurrent:()=>any,startTarget=getCurrent){
+        const view = createContinuousGoalView({
+        button,
+        getCurrent: () => getCurrent(),
+        available: session => goalAvailable(session) && conversationPolicy[conversationKind(session)].continuousGoal,
         snapshot: (session: any) => continuousGoalHost.snapshot(session),
-        start: (title: string, criteria: string[]) => continuousGoalHost.start(deps.activeSession(), title, criteria),
-        resume: () => continuousGoalHost.resume(currentSession()),
-        pause: () => continuousGoalHost.pause(currentSession()),
-        cancel: () => continuousGoalHost.cancel(currentSession()),
+        start: (title: string, criteria: string[]) => continuousGoalHost.start(startTarget(), title, criteria),
+        resume: () => continuousGoalHost.resume(getCurrent()),
+        pause: () => continuousGoalHost.pause(getCurrent()),
+        cancel: () => continuousGoalHost.cancel(getCurrent()),
         flash: (message: string) => flash(message, true),
     });
+        views.add(view);
+        return {refresh:view.refresh,dispose(){if(views.delete(view)) view.dispose();}};
+    }
+    const continuousGoalView=mount(goalButton,currentSession,deps.activeSession);
     const unsubscribe = selection.subscribe(() => continuousGoalView?.refresh?.());
     return {
-        host: continuousGoalHost,
+        host: continuousGoalHost, mount:(button:HTMLButtonElement,id:string)=>mount(button,()=>sessionById(id)),
         dispose() {
             unsubscribe();
-            try { continuousGoalView.dispose(); } finally { continuousGoalHost.dispose(); }
+            try { for(const view of views) view.dispose(); views.clear(); } finally { continuousGoalHost.dispose(); }
         },
     };
 }

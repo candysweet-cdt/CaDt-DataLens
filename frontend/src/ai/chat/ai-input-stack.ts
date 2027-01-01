@@ -1,26 +1,37 @@
 // 输入区是 composer、队列与信箱的唯一装配点。草稿、流、计划和模型策略由各自所有者注入：
 // 展开页不保留第二份文本/附件，队列也不能直接起模型请求或重写草稿。
+import {mountComposerSurface,type ComposerSurfaceServices} from './composer-surface.ts';
+import {createComposerDelivery} from './composer-delivery.ts';
+import {composerDisplayPolicy} from '../../core/ai-settings/composer-display.ts';
+import {createDraftChannel} from '../session/conversation-drafts.ts';
+import {composerControl} from '../../core/text/composer-editor.ts';
 import {createAIComposer, type AIComposerDeps as Composer} from './ai-composer.ts';
+import {createAIInputBindings,type AIInputBindingsDeps} from './ai-input-bindings.ts';
 import {createInboxWaiters} from './ai-inbox-wait.ts';
 import {createAIMailboxView, type AIMailboxViewDeps as Mailbox} from './ai-mailbox-view.ts';
-import {createAIMessageQueue, type AIMessageQueueDeps as Queue, type QueueItem} from './ai-message-queue.ts';
+import {composerActivityHint,createAIMessageQueue, type AIMessageQueueDeps as Queue} from './ai-message-queue.ts';
+import {objectProof} from './composer-object-access.ts';
 import {isSessionReloading} from '../session/ai-session-inflight.ts';
 import {turnStartFailureText} from '../panel/pure-format.ts';
 import {createAttachmentMenu, createAttachmentPreview} from './ai-input-attachments.ts';
 
+type SurfaceHost=Omit<Parameters<typeof mountComposerSurface>[1],'signal'|'getAttachments'|'input'|'activity'>;
 export type AIInputStackDeps = {
-    view: Pick<Composer, 'ui' | 'el' | 'flash' | 'settings' | 'showNote'> &
+    view: Pick<Composer, 'ui' | 'el' | 'flash' | 'showNote'> &
         Pick<Queue, 'positionOverlays' | 'notifyFailure'> & {
+            settings: Composer['settings'] & {aiTodosDefaultExpanded?: boolean};
             showContextMenu: Composer['showContextMenu'] & Parameters<typeof createAttachmentMenu>[1];
             updateSendState: () => void;
             updateContextCount: () => void;
         };
     files: Pick<Composer, 'backend' | 'getSelection' | 'getWorkspaceContext' | 'listSkills' | 'pickFiles' |
         'readTextFile' | 'readVideoFile' | 'showImagePreview' | 'imageLimits' | 'getScopeRoot' |
-        'nextAttachSeq' | 'openVirtualDoc' | 'openTargets'> & Pick<Parameters<typeof createAttachmentPreview>[0], 'readTextFile'>;
+        'nextAttachSeq' | 'openVirtualDoc' | 'openTargets' | 'navigation'> & Pick<Parameters<typeof createAttachmentPreview>[0], 'readTextFile'>;
     turn: Pick<Composer, 'compactOf' | 'currentSession' | 'syncStreamView' | 'stopGeneration' |
         'entryOf' | 'submitText' | 'dropComposerDraft'> &
         Pick<Queue, 'streams' | 'getStream' | 'startSessionTurn' | 'setSessionUnread' | 'videoSteerAllowed' | 'onQueueOverBudget'> & {
+            drafts?:ReturnType<typeof createDraftChannel>;
+            canSubmit?:()=>boolean;
             isSessionBusy: (id: string, opts: {includeCompactStarting: true}) => boolean;
             sessionById: NonNullable<Queue['sessionById']>;
         };
@@ -42,9 +53,17 @@ export function createAIInputStack(deps: AIInputStackDeps) {
     const {planApprovalMessage, hasPendingAsk, getDismissedPlanApproval, setDismissedPlanApproval} = deps.pending;
     const {openComposerExpandTab, notifyComposerExpandPage} = deps.expand;
     const openAttachmentDoc = createAttachmentPreview({openVirtualDoc, readTextFile, flash});
-    function buildComposer(overrides: Partial<Composer>) {
-        const composerMod = createAIComposer({
-            ui: aiUiPort,
+    // 所有宿主通过这个入口创建编辑器。延迟连接事件，允许面板先完成命令和队列装配。
+    const activities=new Set<(id?:string)=>void>();
+    function refreshActivity(id?:string) {
+        for(const sync of activities) {
+            try { sync(id); } catch(error) { console.warn('会话操作按钮刷新失败',error); }
+        }
+    }
+    const delivery=createComposerDelivery(id=>!!sessionById(id));
+    function createConversationComposer(overrides: Partial<Composer>,allowed:()=>boolean=()=>true,attachmentMenu=deps.menu) {
+        const options:Composer={
+        ui: aiUiPort,
         el,
         backend,
         compactOf,
@@ -75,9 +94,9 @@ export function createAIInputStack(deps: AIInputStackDeps) {
         runSlashCommand,
         handleSlashText,
         // 惰性转发：queueMod 构造于本模块之后（composer 提交流与队列互引）
-        enqueueComposerMessage: (...args: Parameters<typeof queueMod.enqueueComposerMessage>) => queueMod.enqueueComposerMessage(...args),
-        interjectComposerMessage: (...args: Parameters<typeof queueMod.interjectComposerMessage>) => queueMod.interjectComposerMessage(...args),
-        preemptComposerMessage: (...args: Parameters<typeof queueMod.preemptComposerMessage>) => queueMod.preemptComposerMessage(...args),
+        enqueueComposerMessage:o=>outbox.deliver(o?.text,'queue'),
+        interjectComposerMessage:o=>outbox.deliver(o?.text,'steer'),
+        preemptComposerMessage:o=>outbox.deliver(o?.text,'preempt'),
         entryOf,
         imageLimits,
         // 超长粘贴落盘：写到工作区 .cadt/tmp/paste/（无可写会话根时提示重试，不发截断附件）
@@ -99,6 +118,17 @@ export function createAIInputStack(deps: AIInputStackDeps) {
         // 引用卡片点击开全文：复用主窗只读虚拟文档标签
         openVirtualDoc,
         // 路径引用 chip 点击跳源文件行列（主窗 openTargets；浮窗未注入时降级）
+        sessionLinks: {
+            sessionInfo:id=>{
+                const target=sessionById(id);
+                return target?.id===id ? {title:target.title,archived:!!target.archivedAt} : null;
+            },
+            openSession:async id=>{
+                try {await deps.mailbox.switchSession(id,'composer-link');}
+                catch {flash('打开会话失败',true);}
+            },
+        },
+        navigation:deps.files.navigation,
         openTargets: openTargets ? (targets: any) => openTargets(targets) : undefined,
         // 附件 chip 点击开只读预览（与已发送卡片 / 编辑区共用）
         openAttachmentDoc,
@@ -109,12 +139,133 @@ export function createAIInputStack(deps: AIInputStackDeps) {
         // 输入区正文变化：转发给该会话的展开页对账（正文未变时是空操作，不会回声）
         notifyComposerExpandPage,
         ...overrides,
-        });
-        return composerMod;
+        };
+        const editor=createAIComposer({...options,submitText:text=>outbox.deliver(text)});
+        const outbox=delivery.attach(options,editor,()=>queueMod,allowed);
+        function connect(host:Pick<AIInputBindingsDeps,'stop'|'layout'|'invalidateSuggestion'> & {
+            active?:()=>boolean;
+            surface?:{services:ComposerSurfaceServices;host:SurfaceHost};
+        }){
+            const {el}=options;
+            const bindings=createAIInputBindings({
+                el,composer:editor,stop:host.stop,layout:host.layout,
+                invalidateSuggestion:host.invalidateSuggestion,
+            });
+            const lifetime=new AbortController();
+            const {signal}=lifetime;
+            function blockDrop(event:Event){event.preventDefault();event.stopPropagation();}
+            function edit(event:MouseEvent){
+                event.preventDefault();event.stopPropagation();
+                editor.showAIEditMenu(event,el.input,host.active);
+            }
+            const surface=host.surface && el.input ? mountComposerSurface(host.surface.services,{
+                ...host.surface.host,signal,input:el.input,getAttachments:editor.getAttachments,
+                activity:id=>{
+                    const compacting=!!compactOf(id);
+                    return {busy:streams.has(id) || compacting,hint:composerActivityHint(compacting,queueMod.itemsForSession(id))};
+                },
+            }) : undefined;
+            if(surface){
+                activities.add(surface.syncActivity);
+                signal.addEventListener('abort',()=>activities.delete(surface.syncActivity),{once:true});
+            }
+            return {
+                surface,
+                composing:bindings.composing,
+                mount(){
+                    bindings.mount();
+                    outbox.mount(signal);
+                    el.input?.addEventListener('contextmenu',edit,{signal});
+                    if(options.textOnly) for(const event of ['dragover','drop']){
+                        el.input?.addEventListener(event,blockDrop,{signal,capture:true});
+                    }
+                },
+                dispose(){lifetime.abort();bindings.dispose();editor.rich?.dispose();},
+            };
+        }
+        // 附件菜单、展开页、输入事件、停止动作与所有常规控件只在这里装配。
+        // 宿主提供会话解析和布局出口，不决定功能列表。
+        const tools=bindHost(options.el,editor,options.currentSession,{
+            updateSendState:()=>options.ui.updateSendState(),
+            updateContextCount:()=>options.ui.updateContextCount(),
+        },{suggestion:options.suggestion || undefined,menu:attachmentMenu});
+        function connectView(view:{
+            active?:()=>boolean;runningBackgroundCountOf:AIInputBindingsDeps['stop']['runningBackgroundCountOf'];
+            positionOverlays?:()=>void;following?:()=>boolean;scrollToBottom?:(smooth:boolean)=>void;
+            toggleMailbox?:()=>void;sessionId?:()=>string;
+            surface?:ComposerSurfaceServices;refs?:any;panel?:SurfaceHost['panel'];
+            actions?:Omit<SurfaceHost['actions'],'showAttachMenu'|'openExpandEditor'>;
+        }){
+            const noop=()=>{};
+            const {ui,currentSession,stopGeneration}=options;
+            const currentSessionId=view.sessionId || (()=>currentSession()?.id || '');
+            const controls=view.surface && view.actions && !options.textOnly ? {
+                services:view.surface,host:{
+                    refs:view.refs,todos:view.refs.todos,currentSession:()=>sessionById(currentSessionId()) || currentSession(),
+                    panel:view.panel,refresh:()=>ui.updateContextCount(),
+                    actions:{...view.actions,showAttachMenu:tools.showAttachMenu,openExpandEditor:editor.openExpandEditor},
+                },
+            }:undefined;
+            const binding=connect({
+                active:view.active,surface:controls,
+                layout:{positionOverlays:view.positionOverlays || noop,scrollToBottom:view.scrollToBottom || noop,
+                    following:view.following,updateSendState:()=>ui.updateSendState(),updateSlash:()=>ui.updateSlash(),
+                    hideSlash:()=>options.hideSlash?.(),toggleMailbox:view.toggleMailbox || noop},
+                invalidateSuggestion:reason=>options.suggestion?.invalidate(reason),
+                stop:{stopGeneration,currentSessionId,hasLiveStream:()=>!!streams.get(currentSessionId()),
+                    runningBackgroundCountOf:view.runningBackgroundCountOf},
+            });
+            return {...binding,repaint(hooks:{
+                model:()=>void;scope:()=>void;send:()=>void;queue:()=>void;takeover:()=>void;tasks:()=>void;contextUpdated?:boolean;
+            }){
+                outbox.paint();
+                hooks.model();
+                hooks.scope();
+                hooks.send();
+                if(!hooks.contextUpdated) ui.updateContextCount();
+                ui.updateSlash();
+                hooks.takeover();
+                hooks.queue();
+                hooks.tasks();
+            }};
+        }
+        return Object.assign(editor,{connectView,...tools,recover:outbox.recover,refreshRecovery:outbox.paint});
     }
-    const composerMod = buildComposer({});
+    const drafts=deps.turn.drafts || createDraftChannel();
+    let panelDraft:AbortController|undefined, boundId='',publishPanel:(()=>void)|undefined;
+    function bindDraft(id:string,input:HTMLElement,editor:typeof composerMod,signal:AbortSignal,applied=deps.view.updateSendState){
+        if(input!==el.input && currentSession()?.id===id){
+            bindPanelDraft(id);
+            publishPanel?.();
+        }
+        return drafts.bind(id,input,()=>({text:composerControl(input).value,
+            attachments:editor.getAttachments(),links:editor.rich?.sessionSpans()}),draft=>{
+            if(input===el.input && currentSession()?.id!==id) return;
+            editor.setAttachments(draft.attachments.slice());
+            if(editor.rich) editor.rich.reset(draft.text,draft.links || []);
+            else composerControl(input).value=draft.text;
+            editor.resizeInput();
+            editor.renderAttachments();
+            queueMicrotask(()=>{if(!signal.aborted && (input!==el.input || currentSession()?.id===id)) applied();});
+        },signal);
+    }
+    function bindPanelDraft(id:string){
+        if(!el.input || id===boundId) return;
+        panelDraft?.abort();
+        boundId=id;
+        panelDraft=new AbortController();
+        publishPanel=undefined;
+        publishPanel=id ? bindDraft(id,el.input,composerMod,panelDraft.signal) : undefined;
+    }
+    const composerMod = createConversationComposer({notifyComposerExpandPage:id=>{
+        notifyComposerExpandPage?.(id);
+        if(id && currentSession()?.id===id){
+            bindPanelDraft(id);
+            publishPanel?.();
+        }
+    }},deps.turn.canSubmit);
 
-    const {currentQueueItems, editQueuedMessage, captureComposerMessage} = composerMod;
+    const {editQueuedMessage, captureComposerMessage} = composerMod;
     // 等待原语（ai-inbox-wait.js）：wait_agent 等「自己下一步的新输入」，不再指向具体子代理。三个入队方 notify 它——会话信箱
     // （ai-agent-notices）、子代理收件箱（ai-subagents）、用户插话/排队（ai-message-queue）。这里只持有单例，语义与接线分在各域模块内。
     const inboxWaiters = createInboxWaiters();
@@ -122,7 +273,7 @@ export function createAIInputStack(deps: AIInputStackDeps) {
     // 消息排队 / 插话（阶段 3 拆出：ai-message-queue.js；队列状态与所有权都在该模块内部，
     // attachments / dismissedPlanApproval / stream 经访问器读写）
     const queueMod = createAIMessageQueue({
-            ui: aiUiPort,
+        ui: aiUiPort, refreshActivity,
         el,
         inboxWaiters,
         streams,
@@ -132,7 +283,6 @@ export function createAIInputStack(deps: AIInputStackDeps) {
         compactOf,
         currentSession,
         syncStreamView,
-        currentQueueItems: (): QueueItem[] => currentQueueItems() as QueueItem[],
         planApprovalMessage,
         editQueuedMessage,
         captureComposerMessage,
@@ -190,16 +340,18 @@ export function createAIInputStack(deps: AIInputStackDeps) {
         options:{suggestion?: Pick<NonNullable<Composer['suggestion']>,'invalidate'>;menu?:AIInputStackDeps['menu']}) {
         const expanded = {
             currentSession,
-            readComposerText: () => el.input ? String(el.input.value || '') : '',
-            writeComposerText: (text: string) => {
-                if (!el.input) return;
-                el.input.value = text;
-                // 展开编辑页回写不派发 input 事件：先写值再主动同步预测覆盖层，
-                // 否则覆盖层还按旧输入态显示（有字时压住文字 / 清空后不回来）。
-                options.suggestion?.invalidate('input');
-                composerMod.resizeInput();
-                view.updateSendState();
-                view.updateContextCount();
+            document: {
+                editor: composerMod.rich,
+                read: () => el.input ? String(composerControl(el.input).value || '') : '',
+                write: (text: string) => {
+                    if (!el.input) return;
+                    composerControl(el.input).value = text;
+                    // 旧版展开编辑回写不派发 input，主动刷新预测、发送态和上下文。
+                    options.suggestion?.invalidate('input');
+                    composerMod.resizeInput();
+                    view.updateSendState();
+                    view.updateContextCount();
+                },
             },
             getAttachments: composerMod.getAttachments,
             addAttachment: composerMod.addAttachment,
@@ -217,8 +369,16 @@ export function createAIInputStack(deps: AIInputStackDeps) {
         const showAttachMenu = createAttachmentMenu(el, showContextMenu, composerMod, options.menu || deps.menu, currentSession);
         return {expanded,showAttachMenu};
     }
-    const {expanded,showAttachMenu} = bindHost(el,composerMod,currentSession,deps.view,{suggestion:suggestion || undefined});
-    const sessionPorts = {buildComposer,bindHost, compactOf, menu:deps.menu, showContextMenu, streams, stopGeneration, sessionById};
-    return {sessionPorts, composerMod, expanded, showAttachMenu, openAttachmentDoc, inboxWaiters,
+    const {expanded,showAttachMenu} = composerMod;
+    const sessionPorts = {buildComposer:createConversationComposer,bindDraft,drafts, compactOf, menu:deps.menu, showContextMenu, streams, stopGeneration, sessionById,
+        navigation:deps.files.navigation,todoSettings: settings};
+    let displaySignature=composerDisplayPolicy(settings).signature;
+    function applyComposerDisplay(refreshSide:()=>void,refreshMessages:()=>void) {
+        const next=composerDisplayPolicy(settings).signature;
+        if(next===displaySignature) return;
+        displaySignature=next;
+        composerMod.applyDisplay();refreshSide();refreshMessages();
+    }
+    return {refreshActivity,bindPanelDraft,delivery,applyComposerDisplay,sessionPorts, composerMod, expanded, showAttachMenu, openAttachmentDoc, inboxWaiters,
         queueMod, renderMessageQueue, updateMailboxChip, renderMailboxPopInto, mailboxView};
 }

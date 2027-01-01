@@ -12,7 +12,7 @@ import {isValidKeyStyleId, keyStyleName} from '../../core/keybindings.ts';
 import {refreshFileIconElements, setFileIconTheme} from '../../core/fileicons.ts';
 import {keymap} from '../../core/keymap.ts';
 import {themeRegistry} from '../../core/theme/theme-registry.ts';
-import {rememberThemeSnapshot} from '../../core/theme/theme-snapshot.ts';
+import {applyThemeSnapshotStyle, readThemeSnapshot, rememberThemeSnapshot} from '../../core/theme/theme-snapshot.ts';
 
 export type SettingsThemeDeps = {
     settings: () => any;
@@ -41,12 +41,16 @@ export function createSettingsTheme(deps: SettingsThemeDeps) {
     }
 
     function applyTheme(force = false) {
-        const theme = currentTheme();
-        if (!force && appliedTheme === theme.id) return;
+        const selected = deps.settings().theme;
+        const auxiliary = document.body?.classList?.contains('settings-window');
+        // 设置窗不一定加载主题插件。沿用首帧的受控快照，不让内置兜底覆盖主窗的选色。
+        const snapshot = auxiliary && !themeRegistry.hasUiTheme(selected) ? readThemeSnapshot(selected) : null;
+        const theme = snapshot || currentTheme();
+        if (!force && appliedTheme === theme.id && !snapshot) return;
+        if (auxiliary) applyThemeSnapshotStyle(snapshot);
         document.documentElement.dataset.theme = theme.id;
         appliedTheme = theme.id;
-        // 自定义（插件）主题：把解析后的受控变量快照留给不加载插件的独立窗口首帧使用。
-        rememberThemeSnapshot(theme);
+        if (!snapshot && (!auxiliary || theme.id === selected)) rememberThemeSnapshot(theme);
         const backend = deps.backend();
         if (backend && backend.SetWindowBg) {
             const n = parseInt(theme.bg.slice(1), 16);

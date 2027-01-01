@@ -38,9 +38,12 @@ test('提示条序号：每次调用 +1', () => {
 });
 
 test('ctx 弹层世代：新一代产生后，旧回调的结果必须被判为过期', () => {
-    const gen = nextCtxPopGeneration();
-    assert.equal(isCurrentCtxPopGeneration(gen), true, '自己这一代是当前的');
-    const next = nextCtxPopGeneration();
-    assert.equal(isCurrentCtxPopGeneration(gen), false, '被更新的请求取代后，旧结果不能覆盖新画面');
-    assert.equal(isCurrentCtxPopGeneration(next), true);
+    const panel={},tab={};
+    const gen = nextCtxPopGeneration(panel);
+    const other = nextCtxPopGeneration(tab);
+    assert.equal(isCurrentCtxPopGeneration(panel,gen), true, '自己这一代是当前的');
+    const next = nextCtxPopGeneration(panel);
+    assert.equal(isCurrentCtxPopGeneration(tab,other),true,"面板重绘不影响其他弹层");
+    assert.equal(isCurrentCtxPopGeneration(panel,gen), false, '被更新的请求取代后，旧结果不能覆盖新画面');
+    assert.equal(isCurrentCtxPopGeneration(panel,next), true);
 });

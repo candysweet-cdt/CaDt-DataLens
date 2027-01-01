@@ -72,14 +72,14 @@ export function createStreamRecovery(sessions: StreamSessionsPort, ui: Pick<Stre
         }
         turn.cancelLoopGuard(current, 'round-ended');
         turn.persistSessions();
-        if (sessions.isOpen() && sessions.current() === session) {
-            ui.renderMessages(true);
-            ui.showNote(resume
+        if (sessions.visible(session.id)) {
+            ui.renderMessages(session.id);
+            ui.showNote(session.id,resume
                 ? '流式连接被中断，已保留已生成内容，正在从断点续写（' + current.streamRetried + '/' + budget + '）…'
                 : '流式连接被中断，正在自动重试（' + current.streamRetried + '/' + budget + '）…',
                 false, undefined, STREAM_RECOVERY_NOTE_KIND);
         }
-        ui.setStreaming();
+        ui.setStreaming(session.id);
         // startRound 同步增加 roundNo 并重签 roundId；旧 ID 从此无法命中。
         current.retryOfRoundId = payload.id;
         turn.startRound(current);

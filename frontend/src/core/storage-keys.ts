@@ -43,6 +43,8 @@ export const AI_WS_DRAFT_KEY_PREFIX = 'datalens-ai-draft-ws:';
 export const AI_MSG_QUEUE_KEY = 'datalens-ai-msg-queue';
 // 任务清单一轮的「当前条」徽标状态。
 export const AI_TODOS_BADGE_KEY = 'datalens-ai-todos-current-badge';
+// 仅保存陪伴提示的冷却时间与当日提醒次数，不记录输入和活跃轨迹。
+export const AI_MASCOT_RHYTHM_KEY = 'cadt.ai.mascot-rhythm.v1';
 // 沿用离线语音插件的键，已有服务商上传授权随内置入口继续生效。
 export const VOICE_UPLOAD_ORIGIN_KEY = 'cadt.offline-voice-input.upload-origin';
 // 定额查询结果的短缓存（额度查询有网络开销与频率限制）。

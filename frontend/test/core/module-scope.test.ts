@@ -187,7 +187,7 @@ const HOSTS = [
         // 详情视图 / 头部 HUD 与宿主共享同一个 ctx；块模型纯函数与运行态注册表
         // （const Map 活引用）、运行时动作经 extras 注入
         host: 'ai/agent/ai-subagents.ts',
-        modules: ['ai/agent/ai-agent-view.ts', 'ai/agent/ai-head-hud.ts'],
+        modules: ['ai/agent/agent-conversation.ts', 'ai/agent/ai-head-hud.ts'],
     },
     // 注：main.js 是无 export 的顶层脚本，module-scope 的「宿主顶层符号」扫描对它误报
     // （deps 对象的 getter 键如 get flash()/get backend() 会被当成裸用宿主同名符号）。

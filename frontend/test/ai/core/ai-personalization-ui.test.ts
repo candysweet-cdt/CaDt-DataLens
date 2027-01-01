@@ -21,7 +21,7 @@ function makeEl() {
 
 function setup() {
     const ids = [
-        'ai-persona-user-label', 'ai-persona-name', 'ai-persona-name-hint', 'ai-persona-style',
+        'ai-persona-user-label', 'ai-persona-name', 'ai-persona-name-hint', 'ai-persona-style', 'ai-persona-mascot',
         'ai-persona-instructions', 'ai-persona-instructions-count', 'ai-persona-text',
         'ai-persona-text-count', 'ai-persona-text-load', 'ai-persona-text-clear',
         'ai-persona-memory-mode', 'ai-persona-memory-preview', 'ai-persona-memory-open', 'ai-persona-reset',
@@ -131,6 +131,17 @@ test('超长输入按上限截断（不靠 maxlength 兜底）', () => {
     els['ai-persona-instructions'].dispatch('input');
     assert.equal(config.persona.customInstructions.length, PERSONA_INSTRUCTION_MAX);
     assert.equal(els['ai-persona-instructions-count'].textContent, PERSONA_INSTRUCTION_MAX + ' / ' + PERSONA_INSTRUCTION_MAX);
+});
+
+test('陪伴程度仅更新展示偏好，保留回复风格', () => {
+    const {els, config, saved, deps} = setup();
+    const mod = createAIPersonalizationSettings(deps, {setSettingsStatus: () => {}});
+    mod.refreshPersonalizationPane();
+    assert.equal(els['ai-persona-mascot'].value, 'natural');
+    els['ai-persona-mascot'].value = 'quiet';
+    els['ai-persona-mascot'].dispatch('change');
+    assert.equal(JSON.parse(saved.at(-1)).mascotMode, 'quiet');
+    assert.equal(config.persona.replyStyle, 'default');
 });
 
 test('风格切换：写入 replyStyle 并给出「下一条消息起生效」状态', () => {

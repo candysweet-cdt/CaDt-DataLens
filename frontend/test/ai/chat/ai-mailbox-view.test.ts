@@ -222,3 +222,19 @@ test('B30b 接线：面板只留两个薄转发，视图与类别表都在模块
     assert.match(input, /function updateMailboxChip\(\) \{\s*\n\s*return mailboxView\.updateChip\(\);/, '角标只许转发');
     assert.match(input, /function renderMailboxPopInto\(host\) \{\s*\n\s*return mailboxView\.renderInto\(host\);/, '弹层内容只许转发');
 });
+
+test('标签页摘要只读取绑定会话信箱，点击通知不切换主会话', () => {
+    const restore = installDoc();
+    try {
+        const {view,calls} = makeEnv({pending:[{sessionId:'tab',items:[notice()]}]});
+        const host = makeEl();
+        const session = {id:'tab'} as any;
+        let navigated = false;
+        view.renderInto(host,session,()=>{navigated=true;});
+        assert.equal(view.count(),0);
+        assert.equal(view.count(session),1);
+        host.children[0].click();
+        assert.ok(navigated);
+        assert.deepEqual(calls.switches,[]);
+    } finally { restore(); }
+});

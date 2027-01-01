@@ -96,10 +96,12 @@ export function createAISettingsDisplay(deps: AISettingsDisplayDeps) {
         if (!panel) return;
         applyPanelSide();
         const font = aiClampInt(settings.aiChatFont, 10, 32, 14);
-        panel.style.setProperty('--ai-chat-font', font + 'px');
+        // 侧聊位于编辑区，挂到同一窗口根节点才能同步已打开和后续创建的输入框。
+        const fontStyle = panel.ownerDocument?.documentElement?.style ?? panel.style;
+        fontStyle.setProperty('--ai-chat-font', font + 'px');
         const stacks = aiChatFontStacks();
-        panel.style.setProperty('--ai-chat-font-family', stacks.chat);
-        panel.style.setProperty('--ai-chat-code-font', stacks.code);
+        fontStyle.setProperty('--ai-chat-font-family', stacks.chat);
+        fontStyle.setProperty('--ai-chat-code-font', stacks.code);
         const thinking = settings.aiShowThinking !== false;
         const usage = settings.aiShowUsage !== false;
         const widgets = settings.aiInlineWidgets !== false;
@@ -113,6 +115,9 @@ export function createAISettingsDisplay(deps: AISettingsDisplayDeps) {
         if (doc?.documentElement) doc.documentElement.classList.toggle('ai-step-hide-thinking', !thinking);
         if (doc?.documentElement && quote !== doc.documentElement.classList.contains('ai-tool-chain-quote')) {
             doc.documentElement.classList.toggle('ai-tool-chain-quote', quote);
+            for (const card of doc.querySelectorAll('.ai-agent-dialogue')) {
+                card.dispatchEvent(new CustomEvent('ai-dialogue-style', {detail: quote}));
+            }
             // 切换已渲染的历史记录，仅同步没被手动点过的思考项，不重建会话或打断流式动画。
             for (const step of doc.querySelectorAll<HTMLElement>('.ai-think[data-step-default]')) {
                 const closed = quote || step.dataset.stepDefault === 'closed';

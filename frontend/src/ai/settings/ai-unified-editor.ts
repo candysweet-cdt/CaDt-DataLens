@@ -20,17 +20,17 @@ import {iconSvg} from '../../core/icons.ts';
 import {AI_PRESETS, aiClampInt, aiNowId, type AIPreset} from '../core/ai-constants.ts';
 import {
     EDITOR_CONTEXT_MAX, EDITOR_CONTEXT_MIN, EDITOR_OUTPUT_MAX, EDITOR_OUTPUT_MIN,
-    accountAvatarText, accountAvatarTone, baseUrlPlaceholder, clampEditorInt, createDefaultEditorModel,
+    accountAvatarText, accountAvatarTone, accountWebSocketEnabled, baseUrlPlaceholder, clampEditorInt, createDefaultEditorModel,
     editorEffortOptions, editorWindowValue, exactTokenLabel, formatTokenAmount, modelMetaLine, protocolShortLabel,
 } from '../../core/ai-settings/account-editor-model.ts';
 import {
-    createEffortControl, renderModelListRows,
+    createAccountWebSocketSwitch, createEffortControl, renderModelListRows,
 } from '../../core/ai-settings/account-editor-view.ts';
 import {normalizeAccountPrivacy, normalizePrivacyLevel} from '../../core/ai-settings/privacy-policy.ts';
 import {
     normalizeReasoningEffortForMode, normalizeReasoningMode, parseReasoningCustom, REASONING_MODES,
 } from '../../core/reasoning/levels.ts';
-import {normalizeUsageConfig} from '../core/ai-config-model.ts';
+import {ctxLimitTiersFor, normalizeUsageConfig} from '../core/ai-config-model.ts';
 import {canAutoFill} from '../core/model-catalog.ts';
 import {
     applyCatalogFill, autoFillEntryForAccount, catalogHintFor, catalogPlatformChoices,
@@ -86,6 +86,11 @@ function iconNode(name: string, size = 14, cls?: string): HTMLElement {
     span.style.display = 'inline-flex';
     span.innerHTML = iconSvg(name, size);
     return span;
+}
+/** 隐私关闭时把等级下拉压暗（仍可预选，开启后即生效）。 */
+function syncPrivacyCtlState(sw: HTMLInputElement): void {
+    const ctl = sw.closest('.ue-privacy-ctl');
+    if (ctl) ctl.classList.toggle('is-off', !sw.checked);
 }
 function deepClone<T>(value: T): T {
     try { return JSON.parse(JSON.stringify(value)); } catch { return value; }
@@ -181,6 +186,8 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
     let shell: ModalShell | null = null;
     let opened = false;
     let sessionToken = 0;
+    let modelPullId = 0;
+    let modelPicker: ReturnType<typeof openModal> | null = null;
     let saving = false;
 
     // ---------- 会话状态（每次打开重建） ----------
@@ -407,6 +414,8 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
 
     // ---------- 会话初始 / 重置 ----------
     function resetSession() {
+        modelPullId++;
+        closeModelPicker();
         opened = false;
         state = {
             mode: 'account', tab: 'account', selectedAccountId: '', groupId: '', presetId: '__blank__',
@@ -436,6 +445,7 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
             apiKey: '',
             temperature: 0.7,
             fullUrl: false,
+            preferWebSocket: false,
             proxy: 'system',
             extraHeaders: {},
             extraBody: {},
@@ -587,8 +597,9 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
     }
 
     function close() {
-        if (shell) shell.close();
-        else resetSession();
+        // 程序关闭不触发外壳的 onClose。
+        resetSession();
+        shell?.close();
     }
 
     // ---------- 切换 / 选择 ----------
@@ -672,6 +683,8 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
             draft.baseURL = p.baseURL;
             draft.catalogPlatform = '';
         }
+        draft.fullUrl = false;
+        draft.preferWebSocket = false;
         touchAccount();
         state.statusText = '未测试';
         state.statusKind = '';
@@ -1041,7 +1054,12 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
         baseLabelRow.appendChild(fullUrlSwitch.element);
         const baseInput = createInput({className: 'ue-input', placeholder: 'https://api.example.com/v1', spellcheck: false, autocomplete: 'off'});
         baseInput.control.id = 'ue-baseurl';
-        baseField.append(baseLabelRow, baseInput.element);
+        const webSocket = createAccountWebSocketSwitch('unified', enabled => {
+            const d = currentAccountDraft(); if (!d) return;
+            d.preferWebSocket = enabled;
+            touchAccount();
+        });
+        baseField.append(baseLabelRow, baseInput.element, webSocket.row);
 
         const keyField = h('div', 'ue-field');
         const keyLabelRow = h('div', 'ue-label-row');
@@ -1097,20 +1115,19 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
 
         const privacyField = h('div', 'ue-field');
         const privacyRow = h('div', 'ue-privacy-row');
-        const privacyLabelWrap = h('div');
+        const privacyLabelWrap = h('div', 'ue-privacy-label');
         privacyLabelWrap.append(h('label', 'ue-label', '隐私模式'), h('div', 'ue-hint', '发往模型的内容自动脱敏，本地显示原文'));
         const privacyCtl = h('div', 'ue-privacy-ctl');
-        const privacySelect = createSelect({options: PRIVACY_LEVELS, className: 'ue-input'});
+        // 不挂 ue-input：那是输入框外观，落在 .set-select 外壳上会与触发器自身的描边叠成双框
+        const privacySelect = createSelect({options: PRIVACY_LEVELS});
         privacySelect.control.setAttribute('aria-label', '隐私保护等级');
-        const privacyWrap = h('div', 'ue-select-wrap');
-        privacyWrap.appendChild(privacySelect.element);
         const privacySwitch = createSwitch({checked: false, title: '开启：发往该模型的内容自动脱敏'});
         privacySwitch.control.setAttribute('aria-label', '账号隐私模式');
         const rulesBtn = createButton({label: '识别规则…', className: 'ue-test-btn', onClick: () => {
             if (typeof deps.openPrivacySettings === 'function') void deps.openPrivacySettings();
             else deps.flash('请在设置页「隐私」分区配置识别规则');
         }});
-        privacyCtl.append(privacyWrap, privacySwitch.element, rulesBtn);
+        privacyCtl.append(privacySwitch.element, privacySelect.element, rulesBtn);
         privacyRow.append(privacyLabelWrap, privacyCtl);
         privacyField.appendChild(privacyRow);
 
@@ -1156,7 +1173,7 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
         Object.assign(ui, {
             acctHead: head, acctDesc: desc, acctLinkGroup: linkGroup, acctLinkModels: linkModels, assoc, assocText,
             name: nameInput.control, presetTag, nameHint, provider: providerSelect.control,
-            platform: platformSelect.control, platformHint, baseURL: baseInput.control, fullUrl: fullUrlSwitch.control,
+            platform: platformSelect.control, platformHint, baseURL: baseInput.control, fullUrl: fullUrlSwitch.control, webSocket,
             apiKey: keyInput.control, status: statusEl, temp: tempInput.control, tempVal,
             privacySwitch: privacySwitch.control, privacySelect: privacySelect.control,
             proxy: proxySelect.control, proxyUrl: proxyUrlInput.control, headers: headersInput.control,
@@ -1174,6 +1191,7 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
         providerSelect.control.addEventListener('change', () => {
             const d = currentAccountDraft(); if (!d) return;
             d.provider = ['anthropic', 'responses'].includes(providerSelect.control.value) ? providerSelect.control.value : 'openai';
+            d.preferWebSocket = false;
             touchAccount();
             fillAccountForm();
             syncModelView();
@@ -1188,11 +1206,15 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
         baseInput.control.addEventListener('input', () => {
             const d = currentAccountDraft(); if (!d) return;
             d.baseURL = baseInput.control.value;
+            d.preferWebSocket = false;
+            webSocket.sync(d);
             touchAccount();
         });
         fullUrlSwitch.control.addEventListener('change', () => {
             const d = currentAccountDraft(); if (!d) return;
             d.fullUrl = fullUrlSwitch.control.checked === true;
+            d.preferWebSocket = false;
+            webSocket.sync(d);
             baseInput.control.placeholder = baseUrlPlaceholder(d.provider, d.fullUrl);
             touchAccount();
         });
@@ -1209,6 +1231,7 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
             touchAccount();
         });
         privacySwitch.control.addEventListener('change', () => {
+            syncPrivacyCtlState(privacySwitch.control);
             const d = currentAccountDraft(); if (!d) return;
             if (privacySwitch.control.checked) d.privacy = {enabled: true, level: normalizePrivacyLevel(privacySelect.control.value)};
             else delete d.privacy;
@@ -1274,12 +1297,14 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
         ui.baseURL.value = String(d.baseURL || '');
         ui.baseURL.placeholder = baseUrlPlaceholder(String(d.provider || 'openai'), d.fullUrl === true);
         ui.fullUrl.checked = d.fullUrl === true;
+        ui.webSocket.sync(d);
         ui.apiKey.value = String(d.apiKey || '');
         ui.apiKey.type = 'password';
         ui.temp.value = String(Number.isFinite(Number(d.temperature)) ? Number(d.temperature) : 0.7);
         ui.tempVal.textContent = Number(ui.temp.value).toFixed(1);
         const privacy = normalizeAccountPrivacy(d.privacy);
         ui.privacySwitch.checked = privacy.enabled === true;
+        syncPrivacyCtlState(ui.privacySwitch);
         ui.privacySelect.value = privacy.level;
         refreshSelect(ui.privacySelect);
         const proxyVal = String(d.proxy || '');
@@ -1636,7 +1661,20 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
         rpmField.append(h('div', 'ue-label-row', '频率上限'), createInput({className: 'ue-input', placeholder: '不限', spellcheck: false, inputmode: 'numeric'}).element);
         const rpmInput = rpmField.querySelector('input') as HTMLInputElement;
         rpmField.appendChild(h('div', 'ue-exact-line', '次 / 分钟（留空不限）'));
-        grid3.append(ctxField, outField, rpmField);
+        const contextField = h('div', 'ue-field');
+        const contextSelect = createSelect({options: [], className: 'ue-input'});
+        const contextWrap = h('div', 'ue-select-wrap');
+        contextWrap.appendChild(contextSelect.element);
+        const contextHint = h('div', 'ue-exact-line');
+        contextField.append(h('div', 'ue-label-row', '会话上下文'), contextWrap, contextHint);
+        grid3.append(ctxField, outField, contextField);
+
+        const roundField = h('div', 'ue-field');
+        const roundInput = createInput({className: 'ue-input', placeholder: '不限', spellcheck: false, inputmode: 'numeric'});
+        roundField.append(h('div', 'ue-label-row', '轮次上限'), roundInput.element,
+            h('div', 'ue-exact-line', '含工具续轮，接近上限时自动压缩（留空不限）'));
+        const limitsRow = h('div', 'ue-grid2');
+        limitsRow.append(rpmField, roundField);
 
         const modField = h('div', 'ue-field');
         modField.appendChild(h('div', 'ue-label-row', '输入能力'));
@@ -1746,13 +1784,13 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
 
         const grid2 = h('div', 'ue-grid2');
         grid2.append(modeField, noteField);
-        mpScroll.append(emptyHint, modelField, grid3, modField, reasonField, grid2, customField, thinkField);
+        mpScroll.append(emptyHint, modelField, grid3, modField, reasonField, grid2, customField, thinkField, limitsRow);
         mpCol.append(banner, mpHead, mpScroll);
         modelsView.append(mlCol, mpCol);
 
         Object.assign(ui, {
             mlCount, mlList, modelSearch: search.control, banner, bannerText, defBadge, mpDesc,
-            modelInput: modelInput.control, ctxInput, ctxHuman, outInput, outHuman, rpmInput,
+            modelInput: modelInput.control, ctxInput, ctxHuman, outInput, outHuman, rpmInput, roundInput: roundInput.control, contextSelect: contextSelect.control, contextHint,
             modBoxes, reasonField, effortMeta, reasonSelect: reasonSelect.control, effortCtl,
             modeField, modeSelect: modeSelect.control, customField, customHint: customLabel.querySelector('.ue-hint'), customInput: customInput.control,
             thinkField, thinkLabel, thinkSwitch: thinkSwitch.control, budgetLabel, budgetInput: budgetInput.control, thinkHint,
@@ -1777,6 +1815,7 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
             entry.autoFilled = false;
             ctxInput.value = formatTokenAmount(entry.contextWindow);
             ctxHuman.textContent = exactTokenLabel(entry.contextWindow);
+            syncContextChoices(entry);
             touchModelOwner(owner);
             renderModelListOnly();
         });
@@ -1789,6 +1828,21 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
             outHuman.textContent = exactTokenLabel(entry.outputWindow);
             touchModelOwner(owner);
             renderModelListOnly();
+        });
+        contextSelect.control.addEventListener('change', () => {
+            const owner = modelOwner(), entry = activeModelEntry(owner);
+            if (!owner || !entry) return;
+            entry.defaultCtxLimit = Number(contextSelect.control.value);
+            syncContextChoices(entry);
+            touchModelOwner(owner);
+        });
+        roundInput.control.addEventListener('change', () => {
+            const owner = modelOwner(), entry = activeModelEntry(owner);
+            if (!owner || !entry) return;
+            const value = Number(roundInput.control.value);
+            entry.roundLimit = Number.isSafeInteger(value) && value > 0 ? value : 0;
+            roundInput.control.value = String(entry.roundLimit || '');
+            touchModelOwner(owner);
         });
         rpmInput.addEventListener('change', () => {
             const owner = modelOwner(); const entry = activeModelEntry(owner);
@@ -1837,6 +1891,18 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
         syncReasoningControls();
     }
 
+    function syncContextChoices(entry: Entry) {
+        const tiers = ctxLimitTiersFor(entry.contextWindow, Number(entry.defaultCtxLimit) || 0);
+        if (!tiers.includes(entry.defaultCtxLimit)) entry.defaultCtxLimit = 0;
+        setSelectOptions(ui.contextSelect, [
+            {value: '0', label: '跟随窗口'},
+            ...tiers.map(value => ({value: String(value), label: formatTokenAmount(value)})),
+        ]);
+        ui.contextSelect.value = String(entry.defaultCtxLimit);
+        refreshSelect(ui.contextSelect);
+        ui.contextHint.textContent = exactTokenLabel(entry.defaultCtxLimit || entry.contextWindow);
+    }
+
     function syncModelFieldValues() {
         const owner = modelOwner();
         const entry = activeModelEntry(owner);
@@ -1846,6 +1912,8 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
         ui.outInput.value = formatTokenAmount(entry.outputWindow);
         ui.ctxHuman.textContent = exactTokenLabel(entry.contextWindow);
         ui.outHuman.textContent = exactTokenLabel(entry.outputWindow);
+        syncContextChoices(entry);
+        ui.roundInput.value = String(entry.roundLimit || '');
         ui.rpmInput.value = Number(entry.rpm) > 0 ? String(entry.rpm) : '';
         ui.noteInput.value = String(entry.note || '');
         const mods = ueNormalizeModalities(entry.modalities);
@@ -1995,7 +2063,7 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
             : '窗口与能力按模型单独生效';
         const hasEntry = !!active;
         ui.emptyHint.hidden = hasEntry;
-        for (const control of [ui.modelInput, ui.ctxInput, ui.outInput, ui.rpmInput, ui.noteInput, ui.modeSelect, ui.reasonSelect, ui.customInput, ui.thinkSwitch, ui.budgetInput]) {
+        for (const control of [ui.modelInput, ui.ctxInput, ui.outInput, ui.contextSelect, ui.rpmInput, ui.roundInput, ui.noteInput, ui.modeSelect, ui.reasonSelect, ui.customInput, ui.thinkSwitch, ui.budgetInput]) {
             control.disabled = !hasEntry;
         }
         ui.setDefBtn.hidden = !hasEntry;
@@ -2041,13 +2109,13 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
             deps.flash('当前版本不支持拉取模型列表', true);
             return;
         }
-        const prevStatus = state.statusText;
+        const pullId = ++modelPullId;
+        const isCurrent = () => pullId === modelPullId && modelOwner()?.entity === owner.entity;
         state.statusText = '获取中…'; state.statusKind = '';
         if (state.tab === 'account' && ui.status) { ui.status.textContent = state.statusText; ui.status.className = 'ue-status'; }
-        const token = sessionToken;
         try {
             const raw = await deps.backend.AIListModels(deps.configForProfile(profileForRequest(profile)));
-            if (token !== sessionToken) return;
+            if (!isCurrent()) return;
             const list = (Array.isArray(raw) ? raw : [])
                 .map((item: any) => String(typeof item === 'string' ? item : (item && item.id) || '').trim())
                 .filter(Boolean);
@@ -2061,18 +2129,23 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
             updateStatusEl();
             openModelPicker(owner, list);
         } catch (e) {
-            if (token !== sessionToken) return;
+            if (!isCurrent()) return;
             state.statusText = '失败：' + String((e as Error)?.message || e); state.statusKind = 'error';
             updateStatusEl();
-            void prevStatus;
         }
     }
     function updateStatusEl() {
         if (ui.status) { ui.status.textContent = state.statusText; ui.status.className = 'ue-status' + (state.statusKind ? ' ' + state.statusKind : ''); }
     }
 
+    function closeModelPicker() {
+        modelPicker?.close();
+        modelPicker = null;
+    }
+
     function openModelPicker(owner: ReturnType<typeof modelOwner>, list: string[]) {
         if (!owner) return;
+        closeModelPicker();
         const existing = new Set((owner.entity.models || []).map((m: Entry) => String(m.model || '').trim()).filter(Boolean));
         const body = h('div');
         body.style.cssText = 'display:flex;flex-direction:column;gap:6px;';
@@ -2095,15 +2168,14 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
         };
         renderChecks('');
         search.control.addEventListener('input', () => renderChecks(search.control.value));
-        let dialog: {close: () => void} | null = null;
-        const cancel = createButton({label: '取消', onClick: () => dialog?.close()});
+        const cancel = createButton({label: '取消', onClick: closeModelPicker});
         const ok = createButton({
             label: '添加选中', variant: 'primary',
             onClick: () => {
                 const cur = modelOwner();
-                if (!cur) { dialog?.close(); return; }
+                if (!cur || cur.entity !== owner.entity) { closeModelPicker(); return; }
                 const chosen = checks.filter(c => c.control.checked && !existing.has(c.id)).map(c => c.id);
-                dialog?.close();
+                closeModelPicker();
                 if (!chosen.length) return;
                 if (!Array.isArray(cur.entity.models)) cur.entity.models = [];
                 for (const id of chosen) {
@@ -2127,7 +2199,8 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
             },
         });
         ok.id = 'ue-picker-ok';
-        dialog = openModal({id: 'ue-model-picker', mask: 'auto', tier: 'modal', initialFocus: search.control},
+        modelPicker = openModal({id: 'ue-model-picker', mask: 'auto', tier: 'modal', initialFocus: search.control,
+            onClose: () => { modelPicker = null; }},
             {title: '选择要添加的模型', body, footer: [cancel, ok]});
     }
 
@@ -2277,6 +2350,7 @@ export function createAIUnifiedEditor(deps: UnifiedEditorDeps) {
             apiKey: String(draft.apiKey || '').trim(),
             temperature: Math.min(2, Math.max(0, Number(draft.temperature) || 0)),
             fullUrl: draft.fullUrl === true,
+            preferWebSocket: accountWebSocketEnabled(draft),
             proxy: String(draft.proxy || 'system'),
             extraHeaders: headersParsed.value,
             extraBody: bodyParsed.value,

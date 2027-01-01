@@ -38,20 +38,11 @@ export type AIPanelChipBindingsDeps = {
 
 export type AIPanelChipBindings = { bind: () => void };
 
-export function createAIPanelChipBindings(deps: AIPanelChipBindingsDeps): AIPanelChipBindings {
-    function bind(): void {
+export function bindPanelHeader(deps:Pick<AIPanelChipBindingsDeps,'el'|'sessionMoreBtn'|'showSessionListMenu'|'showMoreMenu'|'desktopEntry'>) {
         const el = deps.el;
         if (deps.sessionMoreBtn) deps.sessionMoreBtn.addEventListener('click', () => deps.showSessionListMenu());
         // 头部放大镜按钮已删（标题栏只留更多/关闭等）：搜索入口走会话列表「⋯」→ 搜索会话
         if (el.moreBtn) el.moreBtn.addEventListener('click', () => deps.showMoreMenu());
-        if (el.attachBtn) el.attachBtn.addEventListener('click', () => deps.showAttachMenu());
-        if (el.expandBtn && typeof deps.openExpandEditor === 'function') {
-            el.expandBtn.innerHTML = iconSvg('expand-diagonal', 14);
-            // mousedown 先拦住，免得点按钮时 textarea 失焦（blur 会收起斜杠补全）
-            el.expandBtn.addEventListener('mousedown', (e: Event) => e.preventDefault());
-            el.expandBtn.addEventListener('click', () => deps.openExpandEditor!());
-        }
-        if (el.permission) el.permission.addEventListener('click', () => deps.showPermissionMenu());
         // 桌面控制有两个入口：标题胶囊打开「桌面控制」标签页（看本次操作），
         // 输入区上方的跑马灯保持「点此立即收回」的应急停止语义。
         if (el.chipDesktop) el.chipDesktop.addEventListener('click', () => {
@@ -60,18 +51,28 @@ export function createAIPanelChipBindings(deps: AIPanelChipBindingsDeps): AIPane
             else if (entry) entry.toggle();
         });
         if (el.desktopMarquee) el.desktopMarquee.addEventListener('click', () => deps.desktopEntry.toggle());
-        if (el.plan) el.plan.addEventListener('click', () => deps.togglePlanMode());
-        if (el.modelChip) el.modelChip.addEventListener('click', () => deps.showModelPicker());
-        // 这里原有 promptsBtn / memoryBtn / skillsBtn 三行绑定：对应的 #ai-prompts-btn 等元素
-        // 与 showPromptDialog / showMemoryDialog / showSkillsDialog 三个函数**都不存在**，
-        // `if (el.xxx)` 恒假，从未执行。相关入口早已收进设置页。已删除。
-        if (el.ctxCompact) el.ctxCompact.addEventListener('click', () => deps.startCompact());
-        if (el.ctxBannerClose) el.ctxBannerClose.addEventListener('click', () => deps.dismissCtxBanner());
+}
+
+export function bindComposerControls(deps:Omit<AIPanelChipBindingsDeps,'ensureOpen'|'sessionMoreBtn'|'showSessionListMenu'|'showMoreMenu'|'desktopEntry'>,signal?:AbortSignal){
+        const el=deps.el,opts={signal};
+        if (el.attachBtn) el.attachBtn.addEventListener('click', () => deps.showAttachMenu(),opts);
+        if (el.expandBtn && typeof deps.openExpandEditor === 'function') {
+            el.expandBtn.innerHTML = iconSvg('expand-diagonal', 14);
+            // mousedown 先拦住，免得点按钮时 textarea 失焦（blur 会收起斜杠补全）
+            el.expandBtn.addEventListener('mousedown', (e: Event) => e.preventDefault(),opts);
+            el.expandBtn.addEventListener('click', () => deps.openExpandEditor!(),opts);
+        }
+        if (el.permission) el.permission.addEventListener('click', () => deps.showPermissionMenu(),opts);
+        if (el.plan) el.plan.addEventListener('click', () => deps.togglePlanMode(),opts);
+        if (el.modelChip) el.modelChip.addEventListener('click', () => deps.showModelPicker(),opts);
+        if (el.ctxCompact) el.ctxCompact.addEventListener('click', () => deps.startCompact(),opts);
+        if ((el.ctxBannerClose || el.ctxClose)) (el.ctxBannerClose || el.ctxClose).addEventListener('click', () => deps.dismissCtxBanner(),opts);
         if (el.unarchiveBtn) el.unarchiveBtn.addEventListener('click', () => {
             const session = deps.currentSession();
             if (session && session.archivedAt) deps.archiveSession(session, false);
-        });
-    }
+        },opts);
+}
 
-    return {bind};
+export function createAIPanelChipBindings(deps:AIPanelChipBindingsDeps):AIPanelChipBindings {
+    return {bind(){bindPanelHeader(deps);bindComposerControls(deps);}};
 }

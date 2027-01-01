@@ -436,9 +436,6 @@ export function createAIWorktree(deps: WorktreeDeps) {
     const closeDialog = deps.closeDialog;
     const dialogNode = deps.dialogNode;
     const dialogButton = deps.dialogButton;
-    const chip = deps.chip || null;
-    // 输入区常驻开关（对齐 ZCode 的 worktree 勾选）：勾上=本会话用隔离区，取消=确认丢弃
-    const toggle = deps.toggle || null;
     const isRunning = (sessionId: string) => deps.isRunning ? deps.isRunning(sessionId) : false;
     // 用户手点的创建/丢弃合成 worktree_manage 消息对写进会话历史（AI 路径天然有工具卡）
     const recordToolEvent = (...a: Parameters<NonNullable<WorktreeDeps['recordToolEvent']>>) => deps.recordToolEvent?.(...a);
@@ -615,7 +612,10 @@ export function createAIWorktree(deps: WorktreeDeps) {
 
     // ---------- 会话态与胶囊 / 开关 ----------
 
-    function syncChip(session: any) {
+    function syncChip(session: any,local?:HTMLElement,localToggle?:HTMLElement) {
+        const scoped = !!(local || localToggle);
+        const chip = scoped ? local : deps.chip;
+        const toggle = scoped ? localToggle : deps.toggle;
         const wt = normalizeWorktreeState(session && session.worktree);
         if (chip) {
             if (!wt) {
@@ -641,7 +641,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
                 ? '隔离区已开启：改动只落在 ' + worktreeRelPath(wt.name) + '/（点击关闭 = 丢弃隔离区）'
                 : '隔离工作区：普通文件夹无需 Git，改动只落在 .cadt/worktree/<slug>/，完成后经补丁审阅回灌';
         }
-        deps.onChipSync?.();
+        if (!scoped) deps.onChipSync?.();
     }
 
     // 终端占用检查（对齐 ZCode §3.11「请先关闭在该目录中运行的终端」）：初始 cwd 落在
@@ -721,7 +721,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
                 session._worktreeCleared = true;
                 persistSessions();
             }
-            syncChip(currentSession() === session ? session : null);
+            syncChip(currentSession());
             let note = '已丢弃隔离工作区 ' + wt.name;
             if (snapPath) note += '（未导出改动已存档：' + snapPath + '，可恢复）';
             else if (snapPath === null) note += '（保底快照失败，未导出改动已丢失）';
@@ -765,8 +765,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
 
     // 头部胶囊 / 权限菜单「隔离工作区」行：查看信息（路径 / 分支 / 改动统计 / 回灌指引），
     // 底部两个显式按钮【关闭】【丢弃隔离区】——点击本身不再直接进入丢弃流程。
-    async function openChipDialog() {
-        const session = currentSession();
+    async function openChipDialog(session=currentSession()) {
         const wt = normalizeWorktreeState(session && session.worktree);
         if (!wt) return false;
         const statPromise = statOf(getScopeRoot(session), wt).catch(() => '');
@@ -790,22 +789,13 @@ export function createAIWorktree(deps: WorktreeDeps) {
         if (!session) return;
         if (isRunning(session.id)) {
             flash('当前轮次运行中：结束或停止后再切换隔离区');
-            syncChip(session);
+            syncChip(currentSession());
             return;
         }
         const wt = normalizeWorktreeState(session.worktree);
         if (!wt) await createForSession(session, '');
         else await discardForSession(session);
-        syncChip(currentSession() === session ? session : null);
-    }
-
-    function onToggleClick() {
-        return toggleForSession(currentSession());
-    }
-
-    function mountChip() {
-        if (chip) chip.addEventListener('click', openChipDialog);
-        if (toggle) toggle.addEventListener('click', onToggleClick);
+        syncChip(currentSession());
     }
 
     // 启动 reconcile：清 git 侧失效 worktree 记录（不动现存目录）。尽力而为。
@@ -862,7 +852,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
         // 显式标记：写盘兜底（preserveSuspiciousMeta）据此放行 null，否则旧值会被塞回来
         session._worktreeCleared = true;
         persistSessions();
-        syncChip(currentSession() === session ? session : null);
+        syncChip(currentSession());
         // 破坏性动作必须留痕：以前这里只往系统提示写一句话，不 flash、不记日志、也不进会话历史，
         // 事后完全查不到是「谁在什么时候把隔离区登记清掉的」。
         logPermission('worktree', worktreeRelPath(wt.name), 'auto-cleared', 'blockFor', 'path-not-found');
@@ -996,7 +986,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
         // 新登记成立：撤掉此前「显式丢弃」标记，让写盘兜底重新生效
         session._worktreeCleared = false;
         persistSessions();
-        syncChip(currentSession() === session ? session : null);
+        syncChip(currentSession());
         if (currentScopeOf(session) === 'full') logPermission('worktree', worktreeRelPath(added.name), 'approved', 'full', '全权限自动创建');
         flash('已创建隔离工作区 ' + added.name);
         if (isSnapshot(added)) return snapshotSummary(added, root) + '\n' + snapshotBlock(added, root);
@@ -1120,7 +1110,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
         // 新登记成立：撤掉此前「显式丢弃」标记，让写盘兜底重新生效
         session._worktreeCleared = false;
         persistSessions();
-        syncChip(currentSession() === session ? session : null);
+        syncChip(currentSession());
         flash('已创建隔离工作区 ' + added.name);
         // 会话历史留痕（对齐 ZCode 的「已创建 worktree」timeline part）：重启后可查来龙去脉
         if (isSnapshot(added)) {
@@ -1600,7 +1590,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
             // 显式丢弃：写盘兜底据此放行 null（否则旧登记会被 preserveSuspiciousMeta 塞回来）
             session._worktreeCleared = true;
             persistSessions();
-            syncChip(currentSession() === session ? session : null);
+            syncChip(currentSession());
         }
         if (!manual) logPermission('worktree', worktreeRelPath(wt.name), 'approved', 'full', '全权限自动丢弃（已确认可恢复存档）');
         flash('已丢弃隔离工作区 ' + wt.name);
@@ -1614,5 +1604,5 @@ export function createAIWorktree(deps: WorktreeDeps) {
         return note;
     }
 
-    return {changing:(id:string)=>worktreeBusy.has(id), manageTool, mountChip, syncChip, pruneStartup, blockFor, openChipDialog, createForSession, toggleForSession};
+    return {changing:(id:string)=>worktreeBusy.has(id), manageTool, syncChip, pruneStartup, blockFor, openChipDialog, createForSession, toggleForSession};
 }

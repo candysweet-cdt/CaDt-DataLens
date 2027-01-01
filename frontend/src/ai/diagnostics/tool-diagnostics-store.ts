@@ -60,7 +60,7 @@ export interface DiagnosticFilter {
     onlyFailed?: boolean;
 }
 
-const SENSITIVE_KEY_RE = /(?:token|password|passwd|secret|api[_-]?key|apikey|authorization|cookie|credential|oldstring|newstring|^content$|^contents$|^patch$|^text$|^prompt$|^body$|^data$)/i;
+const SENSITIVE_KEY_RE = /(?:token|password|passwd|secret|api[_-]?key|apikey|authorization|cookie|credential|oldstring|newstring|^ref$|^content$|^contents$|^patch$|^text$|^prompt$|^body$|^data$)/i;
 const SECRET_PATTERN_RE = /\b(token|password|passwd|secret|api[_-]?key|authorization)\b(\s*[:=]\s*)(?:(Bearer|Basic)\s+)?(\S+)/gi;
 const MAX_STRING = 200;
 const MAX_ITEMS = 10;

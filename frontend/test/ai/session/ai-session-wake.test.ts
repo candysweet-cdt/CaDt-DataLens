@@ -69,6 +69,19 @@ test('三路：目标已归档 → 自动取消归档 + 落盘 + 刷列表，然
     assert.equal(env.log.notices[0].notice.kind, 'timer');
 });
 
+test('侧聊不会唤醒归档的主会话，主会话唤醒仅恢复随组归档的侧聊', async () => {
+    const p = sess('p',{archivedAt:1});
+    const s = sess('s',{sideOf:'p',sideChatMode:'work',archivedAt:1,sideArchivedWithParent:true});
+    const old = sess('old',{sideOf:'p',sideChatMode:'work',archivedAt:1});
+    const env = makeEnv({sessions:[p,s,old]});
+    await env.wake.timerFired({sessionId:'s',label:'提醒'});
+    assert.equal(env.log.notices.length,0);
+    assert.ok(s.archivedAt && p.archivedAt);
+    await env.wake.timerFired({sessionId:'p',label:'提醒'});
+    assert.ok(!s.archivedAt && !p.archivedAt && old.archivedAt);
+    assert.equal(env.log.persisted,1);
+});
+
 // ── ③ 跨工作区拦截（单工作区窗口） ──────────────────────────────────────────
 
 test('计时器：目标属于其他工作区 → 拦截，key=timer-cross-ws，不投递', async () => {

@@ -17,7 +17,8 @@
 }
 .ue-dialog.hidden { display: none !important; }
 
-.ue-head {
+/* 公共 .dialog-* 可能在打包后晚加载，编辑器各段的布局不能依赖加载顺序。 */
+.ue-dialog > .ue-head {
     flex: none;
     height: 54px;
     display: flex;
@@ -28,17 +29,19 @@
     border-bottom: 1px solid var(--line-subtle, #edf0f3);
     cursor: grab;
 }
-.ue-head-left { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.ue-head > .ue-head-left { display: flex; align-items: center; gap: 16px; min-width: 0; }
 .ue-title { font-size: var(--fs-14); font-weight: 600; color: var(--text-heading, #1b1f24); white-space: nowrap; }
 .ue-seg-host { display: flex; align-items: center; flex: none; }
 .ue-seg-host .seg-ctl { flex: none; }
 .ue-close { flex: none; }
 
-.ue-body {
+.ue-dialog > .ue-body {
     flex: 1 1 auto;
     min-height: 0;
+    max-height: none;
     display: grid;
     grid-template-columns: 262px minmax(0, 1fr);
+    gap: 0;
     padding: 0;
     overflow: hidden;
 }
@@ -191,10 +194,14 @@
 .ue-status.ok { color: var(--green, #1a7f37); }
 .ue-status.error { color: var(--red, #cf222e); }
 
-.ue-privacy-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.ue-privacy-ctl { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-.ue-privacy-ctl .set-select { width: auto; min-width: 108px; }
-.ue-privacy-ctl .set-select-btn { height: 28px; font-size: var(--fs-12); min-width: 108px; }
+/* 隐私模式行：左说明、右控件组（开关 · 等级 · 识别规则）单行居中对齐，三者同高 29px。
+   等级下拉不套 .ue-select-wrap（它默认 width:100%，会独占一行把开关与按钮挤到第二行）。 */
+.ue-privacy-row { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
+.ue-privacy-label { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ue-privacy-ctl { display: flex; align-items: center; gap: 10px; flex: none; flex-wrap: nowrap; }
+.ue-privacy-ctl .set-select { width: 132px; flex: none; }
+.ue-privacy-ctl .set-select-btn { height: 29px; min-height: 29px; padding: 0 7px 0 10px; gap: 6px; font-size: var(--fs-12); }
+.ue-privacy-ctl.is-off .set-select { opacity: .55; }
 
 .ue-details { font-size: var(--fs-12); }
 .ue-details > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 5px; font-weight: 550; color: #46505f; }
@@ -308,7 +315,7 @@
 .ue-back-link:hover { text-decoration: underline; }
 
 /* ---------- 底栏 ---------- */
-.ue-foot { flex: none; height: 58px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-top: 1px solid #e8ebef; background: var(--bg, #fff); }
+.ue-dialog > .ue-foot { flex: none; height: 58px; display: flex; align-items: center; gap: 8px; margin-top: 0; padding: 0 16px; border-top: 1px solid #e8ebef; background: var(--bg, #fff); }
 .ue-dir-btn { display: inline-flex; align-items: center; gap: 6px; border: none; background: transparent; color: #5b6472; font-size: var(--fs-12); padding: 5px 7px; border-radius: var(--r-md); cursor: pointer; }
 .ue-dir-btn:hover { background: var(--hover, #eef1f5); color: var(--text, #24272d); }
 .ue-foot .dlg-btn { min-width: 78px; height: 32px; }

@@ -389,7 +389,8 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             const tab = await tabs.ensure(ctx.session);
             const raw = await backend.BrowserEval(tab.id, script);
             const result = browserEvalObject(raw);
-            return '脚本结果：' + (typeof result === 'string' ? result : JSON.stringify(result)).slice(0, 4000);
+            const output = typeof result === 'string' ? result : JSON.stringify(result);
+            return '脚本结果：' + (output.length > 4000 ? output.slice(0, 4000) + '…（已截断）' : output);
         },
 
         browser_resize: async (input: any, ctx: any) => {

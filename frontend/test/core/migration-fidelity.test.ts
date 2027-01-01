@@ -10,10 +10,10 @@
 // 最后是靠一个临时脚本用 `git show <搬迁前 rev>` 逐字比对才发现的。
 //
 // 这个文件把那次的临时脚本固化下来：每迁出一个函数，就在 MANIFEST 里登记一行——
-// 函数名、搬迁前的提交、搬迁前所在文件、搬迁后的模块与签名。守卫每次跑都重新比对。
+// 函数名、搬迁前文件的 Git 对象 ID、搬迁后的模块与签名。原文摘自迁移提交的父版本。
 //
 // 已知限制（刻意接受）：
-// · 依赖 git 历史。浅克隆 / 无 .git 的环境会 skip（不是 fail）——那种环境下没有可比对的真源。
+// · 完整克隆还要逐段核验 Git 原文，缺对象直接失败。浅克隆和源码包用同一份历史摘录做比对。
 // · 比对前做归一化（去注释 / 压空白 / 去 TS 注解与泛型实参 / 去非空断言），所以**注释改动
 // 不会让它变红**。这是有意的：注释该随搬迁更新（补「为什么」），代码不该变。
 // · 只核对登记过的函数。新增搬迁没登记 = 没被保护，所以「迁出函数必须在此登记」本身
@@ -22,18 +22,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
+import ts from 'typescript';
 import {fileURLToPath} from 'node:url';
 
 // test/core/ → ../ test/ → ../../ frontend/ → ../../../ 仓库根
 const REPO = fileURLToPath(new URL('../../../', import.meta.url)).replace(/\/$/, '');
 const SRC = REPO + '/frontend/';
 
+// 2026-12-05 filter-repo 改写了提交号。直接固定原文件 blob，后续只改提交历史不影响校验。
+// 右侧为重写后的迁移前版本。前六份来自 frontend/src/ai/ai-panel.js，最后一份来自
+// frontend/src/ai/settings/ai-manage-dialogs.ts。R1 的旧 a821156c 在重写中被裁掉，取 6053836c^。
+const ORIGINAL = {
+    lease: '29f9fd7e623b6c36cce9a465a8c34b70aa5665c7', // 56217539
+    browser: '9154a07e98e257150fd2826ad4da5701fc49bec2', // ae4c9936
+    external: '6540e6bcb79cfa8b38fcf676024daba4f0359f83', // eddd0ec5
+    think: '5e05f58a0aa3acfc19cb8268f0c9c883e92c1d0f', // 2033f732
+    archive: '49d13beb0cbcb3e732411ca32b8e970b28fb8ec8', // 4621873f
+    turn: '9d399fbf7b11bd63987338622fbdfa62291c99f9', // f8493e8a
+    dialogs: '20dfe4e32ea6992fd746349057b8b0225b8b2ff9', // f8493e8a
+};
+
 /**
  * 搬迁登记表。
  * - name：函数名（仅用于报错定位）
- * - rev：**搬迁那个提交的父提交**（原实现最后一次出现在 ai-panel.ts 的版本）
- * - from：搬迁前所在文件（相对仓库根）
+ * - blob：迁移前文件的完整 Git 对象 ID。新登记时从该版本提取原函数到 fixtures/migration-fidelity.txt。
  * - before / after：两边的函数签名，用来在文本里定位函数体
  * - afterFile：搬迁后的模块（相对 frontend/）
  * - adaptation：模块化后必须改写的写法（语义不变），登记后视为通过
@@ -41,21 +54,21 @@ const SRC = REPO + '/frontend/';
 const MANIFEST = [
     // AP-16a：多实例回合租约 → session/ai-session-lease.ts
     {
-        name: 'releaseTurnLease', rev: '8894f750^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'releaseTurnLease', blob: ORIGINAL.lease,
         before: 'function releaseTurnLease(sessionId, onReleased)',
         afterFile: 'src/ai/session/ai-session-lease.ts',
         after: 'function releaseTurnLease(sessionId: string, onReleased?: () => void)',
         adaptation: 'flushAgentNotices(id) → sessions.flushNotices(id)（依赖倒置 E 类：宿主闭包收成 sessions 端口）',
     },
     {
-        name: 'releaseLeaseNow', rev: '8894f750^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'releaseLeaseNow', blob: ORIGINAL.lease,
         before: 'function releaseLeaseNow(sessionId)',
         afterFile: 'src/ai/session/ai-session-lease.ts',
         after: 'function releaseLeaseNow(sessionId: string)',
     },
     // AP-16b：浏览器宿主能力 → tools/ai-browser-host.ts
     {
-        name: 'browserActGate', rev: 'a363c5a0^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'browserActGate', blob: ORIGINAL.browser,
         before: 'async function browserActGate(ctx, toolName, input, tab)',
         afterFile: 'src/ai/tools/ai-browser-host.ts',
         after: 'async function browserActGate(ctx: any, toolName: string, input: any, tab: any)',
@@ -63,34 +76,35 @@ const MANIFEST = [
             + '否则与函数内的同名局部量冲突——那正是本函数曾经的运行时 TypeError）',
     },
     {
-        name: 'ensureBrowserTab', rev: 'a363c5a0^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'ensureBrowserTab', blob: ORIGINAL.browser,
         before: 'async function ensureBrowserTab(session)',
         afterFile: 'src/ai/tools/ai-browser-host.ts',
-        after: 'async function ensureBrowserTab(session: any)',
+        after: "async function ensureBrowserTab(session: any, options?: {mode?: 'tab' | 'background'; persist?: boolean})",
         adaptation: 'browserHost → view（依赖倒置 D 类：端口按宿主语义改名）',
     },
     {
-        name: 'browserEvalObject', rev: 'a363c5a0^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'browserEvalObject', blob: ORIGINAL.browser,
         before: 'function browserEvalObject(raw)',
         afterFile: 'src/ai/tools/ai-browser-host.ts',
         after: 'function browserEvalObject(raw: any)',
     },
     {
-        name: 'browserSnapshotText', rev: 'a363c5a0^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'browserSnapshotText', blob: ORIGINAL.browser,
         before: 'function browserSnapshotText(page)',
         afterFile: 'src/ai/tools/ai-browser-host.ts',
         after: 'function browserSnapshotText(page: any)',
+        expectedBody: snapshotWithoutInputValues,
     },
     // AP-16c：外部工具审批链 → tools/ai-external-tool-exec.ts
     {
-        name: 'desktopDispatchGate', rev: '424a5252^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'desktopDispatchGate', blob: ORIGINAL.external,
         before: 'function desktopDispatchGate(name, session)',
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'function desktopDispatchGate(name: string, session: any)',
         adaptation: 'desktopMod → desktop.mod（依赖倒置 E 类：按域收成 desktop 端口）',
     },
     {
-        name: 'invokeMcpToolWithApproval', rev: '424a5252^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'invokeMcpToolWithApproval', blob: ORIGINAL.external,
         before: 'async function invokeMcpToolWithApproval(name, input, ctx, approvalText)',
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'async function invokeMcpToolWithApproval(name: string, input: any, ctx: any, approvalText?: string)',
@@ -100,32 +114,32 @@ const MANIFEST = [
             + '其余调用仍走 mcp.mod.callTool；行为由 ai-external-tool-exec.test.ts「截图直达」四条钉住）',
     },
     {
-        name: 'executeMcpTool', rev: '424a5252^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'executeMcpTool', blob: ORIGINAL.external,
         before: 'async function executeMcpTool(name, input, ctx)',
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'async function executeMcpTool(name: string, input: any, ctx: any)',
     },
     {
-        name: 'executePluginTool', rev: '424a5252^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'executePluginTool', blob: ORIGINAL.external,
         before: 'async function executePluginTool(name, input, ctx)',
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'async function executePluginTool(name: string, input: any, ctx: any)',
         adaptation: 'pluginToolsMod → plugin.toolsMod（依赖倒置 E 类：插件域收成 plugin 端口）',
     },
     {
-        name: 'notifyPluginTaskDone', rev: '424a5252^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'notifyPluginTaskDone', blob: ORIGINAL.external,
         before: 'function notifyPluginTaskDone(tool, session, text)',
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'function notifyPluginTaskDone(tool: any, session: any, text: any)',
     },
     {
-        name: 'formatPluginToolResult', rev: '424a5252^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'formatPluginToolResult', blob: ORIGINAL.external,
         before: 'function formatPluginToolResult(result)',
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'function formatPluginToolResult(result: any)',
     },
     {
-        name: 'invokeExternalMcp', rev: '424a5252^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'invokeExternalMcp', blob: ORIGINAL.external,
         before: 'async function invokeExternalMcp(capability, input, ctx)',
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'async function invokeExternalMcp(capability: string, input: any, ctx: any)',
@@ -135,14 +149,14 @@ const MANIFEST = [
         adaptation: 'externalToolsConfig.mcpBindings → externalToolsConfig().mcpBindings（getter 活引用）',
     },
     {
-        name: 'approveExternalProviderUpload', rev: '424a5252^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'approveExternalProviderUpload', blob: ORIGINAL.external,
         before: 'async function approveExternalProviderUpload(toolName, ctx, command)',
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'async function approveExternalProviderUpload(toolName: string, ctx: any, command: string)',
         adaptation: 'externalProviderHost() → mcp.providerHost()（依赖倒置 E 类：MCP 域收成 mcp 端口）',
     },
     {
-        name: 'approveExternalWrite', rev: '424a5252^', from: 'frontend/src/ai/ai-panel.js',
+        name: 'approveExternalWrite', blob: ORIGINAL.external,
         before: 'async function approveExternalWrite(toolName, ctx, command)',
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'async function approveExternalWrite(toolName: string, ctx: any, command: string)',
@@ -150,14 +164,14 @@ const MANIFEST = [
     },
     // S0-2：思考链滚动跟随状态随唯一读者整体迁出 → chat/ai-think-scroll.ts
     {
-        name: 'aiThinkScrollState', rev: 'd3cf84d1', from: 'frontend/src/ai/ai-panel.js',
+        name: 'aiThinkScrollState', blob: ORIGINAL.think,
         before: 'function aiThinkScrollState(body)',
         afterFile: 'src/ai/chat/ai-think-scroll.ts',
         after: 'function aiThinkScrollState(body: any): ThinkScrollState',
     },
     // S0-4：归档溢出提示随节流时间戳整体迁出 → session/ai-archive-notice.ts
     {
-        name: 'notifyArchiveOverflow', rev: 'cf93d5f6', from: 'frontend/src/ai/ai-panel.js',
+        name: 'notifyArchiveOverflow', blob: ORIGINAL.archive,
         before: 'function notifyArchiveOverflow(dropped)',
         afterFile: 'src/ai/session/ai-archive-notice.ts',
         after: 'function notifyArchiveOverflow(dropped: number)',
@@ -165,7 +179,7 @@ const MANIFEST = [
     // 依赖倒置 R1：回合执行器的 C 类纯函数下沉（66 键 → 56 键）
     {
         // 权限作用域判定：闭包函数原样搬成模块级纯函数，函数体逐字一致。
-        name: 'currentScopeOf', rev: 'a821156c', from: 'frontend/src/ai/ai-panel.js',
+        name: 'currentScopeOf', blob: ORIGINAL.turn,
         before: 'function currentScopeOf(session)',
         afterFile: 'src/ai/core/ai-constants.ts',
         after: 'function aiScopeOf(session: any)',
@@ -173,16 +187,16 @@ const MANIFEST = [
     {
         // 会话上下文窗口：闭包里的 entryOf/currentSession 换成「纯函数 + 显式 config」，
         // 「session 缺省取当前会话」的分支留在宿主薄转发（contextWindowOf）里。
-        name: 'contextWindowOf', rev: 'a821156c', from: 'frontend/src/ai/ai-panel.js',
+        name: 'contextWindowOf', blob: ORIGINAL.turn,
         before: 'function contextWindowOf(session)',
         afterFile: 'src/ai/session/ai-session-model-ref.ts',
-        after: 'function sessionContextWindow(session: any, config: SessionModelRefConfig)',
+        after: 'function sessionContextWindow(session: SessionModelBinding, config: SessionModelRefConfig)',
         adaptation: 'entryOf(target) → resolveSessionModelRef(session, config).entry（config 由调用方传入）；'
             + 'session===undefined → currentSession() 的默认分支留在宿主 contextWindowOf 薄转发',
     },
     {
         // 回合起点时刻：增加非数组会话的防御（原实现直接读 session.messages.length）。
-        name: 'turnStartAt', rev: 'a821156c', from: 'frontend/src/ai/ai-panel.js',
+        name: 'turnStartAt', blob: ORIGINAL.turn,
         before: 'function turnStartAt(session, assistantIndex)',
         afterFile: 'src/ai/session/ai-session-store.ts',
         after: 'function turnStartAt(session: any, assistantIndex: any)',
@@ -190,35 +204,40 @@ const MANIFEST = [
     },
     {
         // 请求体积估算：从对话框工厂搬到纯模块，函数体逐字一致（含三个辅助函数）。
-        name: 'estimateApiMessagesContext', rev: 'a821156c', from: 'frontend/src/ai/settings/ai-manage-dialogs.ts',
+        name: 'estimateApiMessagesContext', blob: ORIGINAL.dialogs,
         before: 'function estimateApiMessagesContext(messages: any, anchor: any)',
         afterFile: 'src/ai/chat/ai-token-estimate.ts',
         after: 'function estimateApiMessagesContext(messages: any, anchor: any)',
     },
 ];
 
-/** 按花括号配对截出函数体（从签名处开始）。 */
-function extractFn(text, signature) {
-    const start = text.indexOf(signature);
-    if (start < 0) return null;
-    let depth = 0;
-    let seen = false;
-    for (let i = start; i < text.length; i += 1) {
-        const ch = text[i];
-        if (ch === '{') { depth += 1; seen = true; }
-        else if (ch === '}') {
-            depth -= 1;
-            if (seen && depth === 0) return text.slice(start, i + 1);
+// 参数里的对象类型、注释和字符串都可能含有花括号。按声明节点取签名及完整函数体。
+function functionsIn(text: string) {
+    const source = ts.createSourceFile('migration.ts', text, ts.ScriptTarget.Latest, true);
+    const functions = new Map<string, {raw: string; body: string}>();
+    function visit(node: ts.Node) {
+        if (ts.isFunctionDeclaration(node) && node.name && node.body) {
+            const start = node.getStart(source);
+            const signature = text.slice(start, node.body.getStart(source)).replace(/^export\s+/, '').trim();
+            functions.set(signature, {raw: node.getText(source), body: node.body.getText(source)});
         }
+        ts.forEachChild(node, visit);
     }
-    return null;
+    visit(source);
+    return functions;
+}
+
+// 隐私修复只允许从原文移除一次输入值拼接。当前实现仍须与处理后的原文逐字等价。
+function snapshotWithoutInputValues(body: string) {
+    const display = "(el.value ? ' 值=' + el.value : '') + ";
+    const parts = body.split(display);
+    assert.equal(parts.length, 2, '历史快照必须恰有一处输入值拼接');
+    return parts.join('');
 }
 
 /** 归一化：只留语义骨架。注释、排版、TS 注解都不该让守卫变红。 */
 function normalize(body) {
-    const braceAt = body.indexOf('{');
-    const bodyOnly = braceAt >= 0 ? body.slice(braceAt) : body;
-    return bodyOnly
+    return body
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/\/\/[^\n]*/g, '')
         .replace(/new ([A-Za-z_$][\w$]*)<[^<>]*>/g, 'new $1')
@@ -230,57 +249,35 @@ function normalize(body) {
         .trim();
 }
 
-function gitShow(rev, path) {
-    return execFileSync('git', ['show', `${rev}:${path}`], {cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024});
+const originals = functionsIn(readFileSync(new URL('./fixtures/migration-fidelity.txt', import.meta.url), 'utf8'));
+const modules = new Map<string, ReturnType<typeof functionsIn>>();
+function migrated(file: string, signature: string) {
+    if (!modules.has(file)) modules.set(file, functionsIn(readFileSync(SRC + file, 'utf8')));
+    return modules.get(file)!.get(signature);
 }
 
-function revExists(rev) {
-    try {
-        execFileSync('git', ['cat-file', '-e', `${rev}^{commit}`], {cwd: REPO, stdio: 'ignore'});
-        return true;
-    } catch (e) {
-        return false;
-    }
+// 只有确实没有完整历史时才只用摘录。完整仓库中 Git 调用失败或对象缺失必须报错。
+function hasFullHistory() {
+    if (!existsSync(REPO + '/.git')) return false;
+    const shallow = execFileSync('git', ['rev-parse', '--is-shallow-repository'], {cwd: REPO, encoding: 'utf8'}).trim();
+    assert.ok(shallow === 'true' || shallow === 'false', '无法判断 Git 仓库的历史是否完整');
+    return shallow === 'false';
 }
 
-function hasGit() {
-    try {
-        execFileSync('git', ['rev-parse', '--git-dir'], {cwd: REPO, stdio: 'ignore'});
-        return true;
-    } catch (e) {
-        return false;
-    }
+function readOriginal(blob: string) {
+    return execFileSync('git', ['--no-replace-objects', 'cat-file', 'blob', blob],
+        {cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024});
 }
 
-// 同一份历史文件只读一次（ai-panel.ts 有 1.2 MB，15 个函数各读一次太浪费）
-const historyCache = new Map();
-function historyOf(rev, path) {
-    const key = rev + ':' + path;
-    if (!historyCache.has(key)) historyCache.set(key, gitShow(rev, path));
-    return historyCache.get(key);
-}
-
-test('搬迁保真度：登记的迁出函数与原实现逐字等价', (t) => {
-    if (!hasGit()) {
-        t.skip('没有 .git 历史可比对（浅克隆 / 打包环境）');
-        return;
-    }
-    const missingRevs = [...new Set(MANIFEST.map((m) => m.rev))].filter((rev) => !revExists(rev));
-    if (missingRevs.length) {
-        t.skip('缺少历史提交：' + missingRevs.join(', '));
-        return;
-    }
-
+test('搬迁保真度：登记的迁出函数与原实现逐字等价', () => {
     const failures = [];
     for (const entry of MANIFEST) {
-        const oldText = historyOf(entry.rev, entry.from);
-        const newText = readFileSync(SRC + entry.afterFile, 'utf8');
-        const before = extractFn(oldText, entry.before);
-        const after = extractFn(newText, entry.after);
+        const before = originals.get(entry.before);
+        const after = migrated(entry.afterFile, entry.after);
         if (!before) { failures.push(entry.name + '：搬迁前的实现里找不到 ' + entry.before); continue; }
         if (!after) { failures.push(entry.name + '：' + entry.afterFile + ' 里找不到 ' + entry.after); continue; }
-        const a = normalize(before);
-        const b = normalize(after);
+        const a = normalize(entry.expectedBody ? entry.expectedBody(before.body) : before.body);
+        const b = normalize(after.body);
         if (a === b) continue;
         if (entry.adaptation) continue;   // 已人工确认的模块化改写
         // 给出第一处差异，便于定位
@@ -299,21 +296,38 @@ test('搬迁保真度：登记的迁出函数与原实现逐字等价', (t) => {
         + '若是无意改动，把实现改回去，并补一条行为测试锁住它。\n\n' + failures.join('\n'));
 });
 
-test('保真度登记表自身有效：每条都能定位到两边的实现', (t) => {
-    if (!hasGit() || !revExists(MANIFEST[0].rev)) {
-        t.skip('没有 git 历史');
-        return;
-    }
-    // 这条防的是「登记表腐化」：签名改过之后 extractFn 找不到函数，上一测试会静默跳过那一条。
-    const problems = [];
+test('保真度登记表自身有效：每条都能定位到两边的实现', () => {
+    assert.deepEqual([...originals.keys()].sort(), MANIFEST.map(entry => entry.before).sort(),
+        '登记表和历史摘录的函数签名必须一一对应');
+    const full = hasFullHistory();
+    const history = new Map<string, string>();
     for (const entry of MANIFEST) {
-        const newText = readFileSync(SRC + entry.afterFile, 'utf8');
-        if (!extractFn(newText, entry.after)) {
-            problems.push(entry.name + '：' + entry.afterFile + ' 里已找不到签名 ' + entry.after
-                + '——函数改名 / 改签名后必须同步本登记表，否则这条保真度检查会静默失效');
+        const before = originals.get(entry.before);
+        assert.ok(before, entry.name + '：历史摘录缺少 ' + entry.before);
+        assert.ok(migrated(entry.afterFile, entry.after), entry.afterFile + '：缺少 ' + entry.after);
+        if (full) {
+            if (!history.has(entry.blob)) history.set(entry.blob, readOriginal(entry.blob));
+            assert.ok(history.get(entry.blob)!.includes(before.raw),
+                entry.name + '：摘录与迁移前原文件不一致，检查 Git blob ' + entry.blob);
         }
     }
-    assert.deepEqual(problems, [], problems.join('\n'));
+});
+
+test('保真度提取完整函数体，忽略签名中的类型花括号、注释和字符串中的伪边界', () => {
+    const signature = 'async function pick(opts?: {mode: string})';
+    const body = "{ /* } */ const s = '}'; return opts?.mode || s; }";
+    const parsed = functionsIn('// ' + signature + ' {}\nexport ' + signature + ' ' + body);
+    assert.equal(parsed.get(signature)?.body, body);
+    assert.equal(parsed.has('async function pick(opts?: {mode: number})'), false);
+});
+
+test('快照只去掉表单值，正文截断阈值和选择器等改动仍须报错', () => {
+    const old = originals.get('function browserSnapshotText(page)')!.body;
+    const expected = snapshotWithoutInputValues(old);
+    assert.notEqual(normalize(expected), normalize(old), '不得恢复输入值');
+    assert.notEqual(normalize(expected), normalize(expected.replace('1500', '4000')));
+    assert.notEqual(normalize(expected), normalize(expected.replace('el.selector', 'el.value')));
+    assert.throws(() => snapshotWithoutInputValues(expected));
 });
 
 test('新增的搬迁必须登记：新模块里的导出函数要么在名单里，要么显式豁免', () => {

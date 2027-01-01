@@ -1,5 +1,6 @@
 // 标题栏 Git 分支弹层（IDEA 式）：分支树、搜索、切换/新建/推送/拉取/更新项目、固定与键盘导航。
 // 从 titlebar-popovers.js 拆出；定位工具与 SVG 常量由宿主经 deps 注入，关闭项目弹层经 deps.closeProjectPopover。
+import {bindObjectSource} from '../../core/ai-settings/composer-objects.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {isComposingKey} from '../../core/keymap.ts';
@@ -16,6 +17,7 @@ type GitBranchInfo = {
 // Go 侧 GitBranchesResult：分支清单 + 标签 + 最近使用。
 type GitBranchData = {
     available: boolean;
+    root?: string;
     reason?: string;
     local?: GitBranchInfo[];
     remote?: GitBranchInfo[];
@@ -253,6 +255,10 @@ function addGitBranchRowItem(branch: GitBranchInfo, remote: boolean, indent: num
     }
     if (meta.childNodes.length) btn.appendChild(meta);
     btn.dataset.tip = remote ? '签出远程分支 ' + branch.name + '（自动创建本地跟踪分支）' : '签出 ' + branch.name;
+    // 这里的 GitBranchesFor 不含 SHA；仅引用当前分支，固定版本由图谱分支行提供。
+    const root = gitBranchPopState.data?.root;
+    const id = (remote ? 'refs/remotes/' : 'refs/heads/') + branch.name;
+    if (root && branch.name) bindObjectSource(btn, () => [{kind: 'git', id, root, label: branch.name}]);
     addGitBranchRow(btn, () => gitPopCheckout(branch, remote));
 }
 

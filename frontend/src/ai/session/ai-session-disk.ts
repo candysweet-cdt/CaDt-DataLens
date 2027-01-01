@@ -2,6 +2,7 @@
 // 追加式 JSONL 为唯一真源；编码/重放/指纹等纯逻辑在 ai-session-store.js，本模块只做
 // 排队、写入、图片落盘、meta 同步与错误上报（依赖注入 backend，不碰 DOM）。
 import {archiveContinuity} from '../chat/ai-compact-continuity.ts';
+import {normalizeAgentRuns} from '../agent/ai-agent-resume.ts';
 import {setCompactIntent, takeCompactIntent} from './ai-compact-intent.ts';
 import {collectArchiveEvents} from './ai-archive-events.ts';
 import {
@@ -26,6 +27,7 @@ import {
     textOf,
 } from './ai-session-store.ts';
 import {
+    AI_ARCHIVE_LIMIT,
     aiFormatDuration,
     aiImageExt,
     aiImageSrc,
@@ -43,6 +45,25 @@ import {normalizeMessage} from '../chat/ai-message-normalize.ts';
 // 超限错误的稳定前缀契约（internal/sessionstore.Read）——前端据此分流「打开即自动
 // 整理」（方案 §5.2 S2 上限语义反转），不做字符串模糊匹配。
 export const SESSION_TOO_LARGE_PREFIX = 'session-too-large:';
+
+const META_BYTES = 1 << 20;
+const utf8 = new TextEncoder();
+
+// 普通保存与归档前预检共用同一份 UTF-8 预算。新快照统一独立存储，
+// 列表占位改名时也保留关联。槽号由 Go 在锁内决定，两个槽的编码等长。
+function prepareSessionMeta(meta: any, external: boolean, compact = false) {
+    const fits = (text: string) => text.length <= META_BYTES / 3 || utf8.encode(text).length <= META_BYTES;
+    if (!external) {
+        const json = JSON.stringify(meta);
+        if (fits(json)) return {json, external: false};
+    }
+    if (external || meta.agentRuns?.length) {
+        const {agentRuns, ...rest} = meta;
+        const json = JSON.stringify({...rest, agentRunsSlot: 0});
+        if (fits(json)) return {json, external: true};
+    }
+    throw new Error(compact ? '压缩后的会话元数据超过 1 MiB，未归档。' : '会话元数据超过 1 MiB，未覆盖原文件。');
+}
 
 // 超限/整理失败的错误携带的现场标志（宿主按这些字段分流提示，见 readBodyAutoTidy）。
 type SessionTidyError = Error & {
@@ -71,6 +92,22 @@ export type SessionDiskStoreDeps = {
     onError: (...args: any[]) => any;
     onTidy: (...args: any[]) => any;
 };
+
+// 日志和顾问续聊只按需读取归档尾部，不加载媒体。归档缺失或并发整理时沿用内存记录。
+async function loadSidecarArchived(backend: any, id: string, cap: number) {
+    if (!backend.AISessionReadArchive || !id || cap <= 0) return {messages: [], total: 0};
+    try {
+        const head = await backend.AISessionReadArchive(id, 0, 0);
+        const total = Math.max(0, Number(head && head.total) || 0);
+        if (!total) return {messages: [], total: 0};
+        const limit = Math.min(total, cap);
+        const events = await collectArchiveEvents((at, count) => backend.AISessionReadArchive(id, at, count),
+            head, total - limit, total, limit);
+        return {messages: replaySessionLog(events.join('\n') + '\n').archived || [], total};
+    } catch {
+        return {messages: [], total: 0};
+    }
+}
 
 export function createSessionDiskStore(options: SessionDiskStoreDeps) {
     const backend = options.backend || {};
@@ -107,7 +144,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         const receipt = prev.then(run, run);
         const next = receipt.catch((err: any) => {
             lastErrors.set(key, err);
-            onError(err);
+            onError(err,key);
         });
         queues.set(key, next);
         pending.add(next);
@@ -124,9 +161,24 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
     // 每个会话「排队中 / 执行中」的写盘任务数：LRU 淘汰（stubSession）前必须为 0。
     // 清空正文时若还有写盘任务在队里，任务执行时会读到空 messages，把历史抹平。
     const writeInflight = new Map();
+    // 历史与主日志并行写入。窗口退出、LRU 淘汰和租约交接也要等到终态回执，
+    // 同一根会话可以有多名子代理，互不覆盖彼此的等待项。
+    const historyWrites = new Map<string,Set<Promise<void>>>();
+    function trackAgentHistory(id:string,write:Promise<void>) {
+        const writes=historyWrites.get(id) || new Set<Promise<void>>();
+        historyWrites.set(id,writes);
+        writes.add(write);
+        pending.add(write);
+        const finish=()=>{
+            pending.delete(write);
+            writes.delete(write);
+            if (!writes.size) historyWrites.delete(id);
+        };
+        write.then(finish,finish);
+    }
 
     function hasPendingWrite(id: any) {
-        return (writeInflight.get(textOf(id)) || 0) > 0;
+        return historyWrites.has(textOf(id)) || (writeInflight.get(textOf(id)) || 0) > 0;
     }
 
     async function flush() {
@@ -141,12 +193,17 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
     async function whenIdle(id: any) {
         const key = textOf(id);
         for (;;) {
+            const writes=historyWrites.get(key);
+            if (writes?.size) {
+                await Promise.allSettled([...writes]);
+                continue;
+            }
             const tail = queues.get(key);
             if (!tail) break;
             await tail;
             if (queues.get(key) === tail) {
                 queues.delete(key);
-                break;
+                if (!historyWrites.has(key)) break;
             }
         }
         const err = lastErrors.get(key);
@@ -384,15 +441,66 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         });
     }
 
+    // 跟随对象生命周期，避免仅主会话有进展时反复传输和重写整份续跑快照。
+    const savedRuns = new WeakMap<object, string>();
+    function separateAgentRuns(session:any,meta:any) {
+        return session._metaDisk?.agentRunsSlot != null || !!(meta.agentRuns?.length && backend.AISessionWriteMetaWithRuns);
+    }
+
+    async function hydrateAgentRuns(session: any) {
+        // 只读根会话的轻量目录。正文在用户打开具体子代理时再分页取。
+        if (backend.AISessionListAgentHistory) {
+            try {
+                const entries = await backend.AISessionListAgentHistory(session.id);
+                const rows = [];
+                for (const raw of entries || []) {
+                    try {
+                        const row = JSON.parse(raw);
+                        if (row?.rootSessionId===session.id && typeof row.id==='string' && row.id.startsWith('sub-')) rows.push(row);
+                    } catch { continue; } // 单条索引损坏不妨碍其余任务
+                }
+                session._agentHistory = rows;
+            } catch (error) {
+                onError(new Error('子代理执行记录目录读取失败。' + String(error)),session.id);
+            }
+        }
+        if (session._metaDisk?.agentRunsSlot == null || session.agentRuns?.length) return;
+        try {
+            const raw = JSON.parse(await backend.AISessionReadAgentRuns(session.id));
+            if (!Array.isArray(raw)) throw new Error('快照格式无效');
+            session.agentRuns = normalizeAgentRuns(raw);
+            savedRuns.set(session, JSON.stringify(session.agentRuns));
+        } catch (error) {
+            // 快照损坏不应锁死主会话；仅更新主会话时仍保留磁盘引用。
+            onError(new Error('子代理续跑快照读取失败：' + String(error)),session.id);
+        }
+    }
+
     async function writeMetaIfChanged(session: any, force: any) {
         if (session.sideChatMode === 'unsupported') return;
         const meta = metaForWrite(session);
         const signature = metaSignature(meta);
-        if (!force && signature === session._metaSig) return;
+        if (!force && !session._agentRunsCleared && signature === session._metaSig) return;
         session.updatedAt = Date.now();
         meta.updatedAt = session.updatedAt;
-        await backend.AISessionWriteMeta(session.id, JSON.stringify(meta));
+        const {json, external} = prepareSessionMeta(meta,separateAgentRuns(session,meta));
+        if (external) {
+            const runs = meta.agentRuns ? JSON.stringify(meta.agentRuns) : session._agentRunsCleared ? '[]' : '';
+            // 只有成功回执中的槽号才是磁盘现状。保留会话内存中的完整快照。
+            meta.agentRunsSlot = await backend.AISessionWriteMetaWithRuns(session.id, json, savedRuns.get(session) === runs ? '' : runs);
+            delete meta.agentRuns;
+            if (runs) savedRuns.set(session, runs);
+        } else {
+            await backend.AISessionWriteMeta(session.id, json);
+        }
+        if (!meta.agentRuns && !session.agentRuns?.length && (!external || savedRuns.get(session)==='[]')) {
+            delete session._agentRunsCleared;
+        }
         session._metaSig = signature;
+        if (meta.advisorModelRef !== (session._metaDisk?.advisorModelRef || '') ||
+            meta.advisorReasoningLevel !== (session._metaDisk?.advisorReasoningLevel || '')) {
+            session._advisorWrittenAt = Date.now();
+        }
         // 本次写下去的就是磁盘现状：后续兜底以它为旧值（避免二次读盘，也避免读到并发写入）
         session._metaDisk = meta;
         // 本窗口真正写 meta 的时刻：磁盘全量重读（applyLoadedSessions）据此判断
@@ -562,53 +670,75 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
     }
 
     // 压缩专用。写队列只在收到本次追加回执后发布裁剪，保留普通保存的错误通知。
-    function commitCompact(session: any, count: number, summary: any, valid: () => boolean, publish: () => void) {
+    function commitCompact(session: any, selection: number | any[], summary: any, valid: () => boolean, publish: () => void) {
         requireBackend();
         requireBody(session);
         return enqueue(session.id, async () => {
             requireBody(session);
             if (!valid()) throw new Error('压缩目标已变化');
             await runPersistSession(session);
-            const mids = session._mids.slice();
+            const count = typeof selection === 'number' ? selection : selection.length;
+            const originalMids = session._mids.slice();
+            const persisted: any[] = session.messages.slice(0, originalMids.length);
+            const selected = Array.isArray(selection) ? new Set(selection) : null;
+            const messages = selected ? [...selected, ...persisted.filter((m: any) => !selected.has(m))] : persisted;
+            const mids = selected ? messages.map(m => m._mid) : originalMids;
+            if (selected && (selected.size !== count || messages.length !== persisted.length ||
+                persisted.some((m: any, i: number) => m._mid !== originalMids[i])))
+                throw new Error('归档消息与落盘记录不一致');
             const sourceOnly = count === 0 && session.sideSource && !session.summary?.sideSourceCovered &&
                 summary?.sideSourceCovered === true && summary.text?.trim();
             if (!valid() || (count < 1 && !sourceOnly) || count >= mids.length || session._needsRewrite)
                 throw new Error('历史尚未完整保存，已取消压缩');
             const origin = summary.turnOrigin;
             if (origin && !origin.mid) {
-                const index = session.messages.slice(0, count).findLastIndex((m: any) => m.role === 'user' &&
-                    !m.steer && !m.app && !m.notice && !m.systemNote && Number(m.turnStartedAt || m.ts) === origin.startedAt);
-                if (index >= 0) summary.turnOrigin = {...origin, mid: mids[index]};
+                for (let index = count - 1; index >= 0; index--) {
+                    const m = messages[index];
+                    if (m.role !== 'user' || m.steer || m.app || m.notice || m.systemNote ||
+                        Number(m.turnStartedAt || m.ts) !== origin.startedAt) continue;
+                    summary.turnOrigin = {...origin, mid: mids[index]};
+                    break;
+                }
             }
             summary.checkpointId = newMid();
             if (summary.continuity) {
                 // runPersistSession 已为同一前缀的消息分配最终 mid，重建引用并随归档单次提交。
-                summary.continuity = archiveContinuity(session,count,summary.checkpointId);
+                summary.continuity = archiveContinuity({...session, messages},count,summary.checkpointId);
                 if (summary.continuity?.unsafe) throw new Error('未决操作无法安全归档，原记录未变更。');
             }
             const prior = session.archivedUsage ? [] : (session.archived || []);
-            summary.archivedUsage = addArchivedUsage(session.archivedUsage, prior.concat(session.messages.slice(0, count)));
+            summary.archivedUsage = addArchivedUsage(session.archivedUsage, prior.concat(messages.slice(0, count)));
             summary.retainedThrough = mids.at(-1);
             // 与 Go aiSessionMetaLimit 一致，按实际 UTF-8 字节数判断，不能先追加再发现 meta 必然失败。
             const preview = metaForWrite({...session, summary, archivedUsage: summary.archivedUsage,
-                messages: session.messages.slice(count), updatedAt: Date.now()});
-            if (new TextEncoder().encode(JSON.stringify(preview)).length > 1 << 20)
-                throw new Error('压缩后的会话元数据超过 1 MiB，未归档。');
-            const line = encodeSessionLines([encodeArchiveEvent(count, summary)]);
+                archived: (session.archived || []).concat(messages.slice(0, count)).slice(-AI_ARCHIVE_LIMIT),
+                messages: messages.slice(count).concat(session.messages.slice(persisted.length)), updatedAt: Date.now()});
+            const {external} = prepareSessionMeta(preview,separateAgentRuns(session,preview),true);
+            if (external && !backend.AISessionWriteMetaWithRuns)
+                throw new Error('当前版本缺少子代理快照存储接口，未归档。');
+            // 跨活动组时将选中消息排在前面，与 archive 事件一次原子替换。
+            // 仅编码已落盘段，流式占位不写入；旧协议重放和 vacuum 无需理解新事件。
+            const events = selected ? buildRewriteEvents({...session, messages, _mids: mids}) : [];
+            events.push(encodeArchiveEvent(count, summary));
+            const line = encodeSessionLines(events);
+            // 使用发起写盘时的指纹，避免把等待回执期间的子代理回写误判为已保存。
+            const saved = new Map<number, string>();
+            messages.slice(count).forEach((m: any, i: number) => saved.set(i,
+                selected ? messageFingerprint(m) : session._fps.get(i + count)));
             const apply = () => {
                 session._archivedMids = (session._archivedMids || []).concat(mids.slice(0, count));
                 session._mids = mids.slice(count);
                 publish();
-                resetFingerprints(session, session.messages.slice(0, mids.length - count));
+                session._fps = saved;
             };
             const key = textOf(session.id);
-            const original = session.messages.slice(0, count);
+            const original = selected ? persisted : persisted.slice(0, count);
             const reconcile = async () => {
                 const log = await backend.AISessionRead(session.id);
                 const replay = replaySessionLog(log);
                 if (replay.summary?.checkpointId !== summary.checkpointId) {
                     if (replay.messages.length !== mids.length ||
-                        replay.messages.some((m: any, i: number) => m._mid !== mids[i]))
+                        replay.messages.some((m: any, i: number) => m._mid !== originalMids[i]))
                         throw new Error('归档结果不明，请重新加载会话');
                     unresolved.delete(key);
                     return;
@@ -619,7 +749,8 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
                 unresolved.delete(key);
             };
             try {
-                await backend.AISessionAppend(session.id, line, false);
+                if (selected) await backend.AISessionRewrite(session.id, line);
+                else await backend.AISessionAppend(session.id, line, false);
             } catch (error) {
                 unresolved.set(key, reconcile);
                 try {
@@ -667,7 +798,12 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
                 restoreLogState(session, state);
                 throw e;
             }
+            session.agentRuns = [];
+            session._agentHistory = [];
+            savedRuns.delete(session);
+            if (session._metaDisk) delete session._metaDisk.agentRunsSlot;
             await writeMetaIfChanged(session, true);
+            if (backend.AISessionClearAgentHistory) await backend.AISessionClearAgentHistory(session.id);
             await refreshStat(session);
         });
     }
@@ -808,6 +944,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         if (!session) return null;
         // 磁盘 meta 快照：写盘兜底用（缺省兜底值不许覆盖它，见 writeMetaIfChanged）
         session._metaDisk = meta;
+        if (!loadError) await hydrateAgentRuns(session);
         // 载入自愈：重复 mid 改配新 mid（历史脏数据就地收敛），并标记整份重写把磁盘上的
         // 冗余复印行物理清掉——不标记的话日志永远瘦不回来（事故，300 MB 会话）。
         const midDupes = dedupeMessageMids(session.messages, newMid);
@@ -968,7 +1105,13 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         session._turnTs = turnTs;
         session._endTs = endTs;
         session._stub = true;
-        // meta 基线保持不动（_metaDisk / _metaSig 是磁盘现状，回退不改 meta）
+        // 仅释放已保存的快照。若其他字段尚未落盘，不能把它们记成新基线。
+        if (session._metaDisk?.agentRunsSlot != null && savedRuns.has(session) &&
+            session._metaSig === metaSignature(buildSessionMeta(session))) {
+            delete session.agentRuns;
+            savedRuns.delete(session);
+            session._metaSig = metaSignature(buildSessionMeta(session));
+        }
         return true;
     }
 
@@ -1060,6 +1203,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         // 附件也属于正文。预读、重复点击和发送共用重放任务，不能提前暴露半成品。
         const archived = replay.archived || [];
         await hydrateImages({id: session.id, messages, archived});
+        await hydrateAgentRuns(session);
         session.messages = messages;
         session.archived = archived;
         if (replay.summary?.archivedUsage) session.archivedUsage = replay.summary.archivedUsage;
@@ -1233,6 +1377,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
 
     // 重放结果装配（reloadSession / reloadSessionForce / hydrate 的公共尾部）。
     async function applySessionReplay(session: any, replay: any) {
+        await hydrateAgentRuns(session);
         const messages = replay.messages.map(normalizeMessage).filter(Boolean);
         session.messages = messages;
         session.archived = replay.archived || [];
@@ -1392,7 +1537,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
                 await backend.AISessionAppend(id, lines, false);
             } catch (e) {
                 // 审计事件是尽力而为：写不进去不影响对话主流程，只记诊断。
-                onError(e);
+                onError(e,id);
             }
         });
     }
@@ -1419,10 +1564,12 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         reloadSessionForce,
         vacuumSessionArchive,
         readArchivePage,
+        readArchiveTail: async (id: string, cap: number) => (await loadSidecarArchived(backend, id, cap)).messages,
         sameLogStat,
         hydrateImages,
         newMid,
         appendAuditEvent,
+        trackAgentHistory,
     };
 }
 
@@ -1592,25 +1739,6 @@ export function createAIConversationLog(ctx: AIConversationLogDeps) {
     // 紧邻内存归档），更早的留给「导出 Markdown」（导出全量读回）。
     const LOG_SIDECAR_ARCHIVED_CAP = 200;
 
-    // 读回 sidecar 归档的尾部（尽力而为：缺绑定 / 读失败都退化为空）。
-    async function loadSidecarArchived(session: any, cap: any) {
-        if (!backend.AISessionReadArchive || !session || !session.id) {
-            return {messages: [], total: 0};
-        }
-        try {
-            const head = await backend.AISessionReadArchive(session.id, 0, 0);
-            const total = Math.max(0, Number(head && head.total) || 0);
-            if (!total) return {messages: [], total: 0};
-            const limit = Math.min(total, Math.max(0, Number(cap) || 0));
-            const offset = Math.max(0, total - limit);
-            const events = await collectArchiveEvents((at, count) => backend.AISessionReadArchive(session.id, at, count), head, offset, total, limit);
-            const replay = events.length ? replaySessionLog(events.join('\n') + '\n') : replaySessionLog('');
-            return {messages: replay.archived || [], total};
-        } catch (e) {
-            return {messages: [], total: 0};
-        }
-    }
-
     function buildConversationLogMarkdown(session: any, archivedOverride: any, omittedArchived: any) {
         const config = getConfig();
         const lines = ['# ' + (session.title || 'AI 会话'), ''];
@@ -1664,7 +1792,7 @@ export function createAIConversationLog(ctx: AIConversationLogDeps) {
                 session.logFile = aiSafeFileStem(session.title || 'AI 会话') + '-' + String(session.id).slice(-8) + '.md';
             }
             // S1 消费点接线：归档 = 内存 + sidecar 尾部（超过 cap 的部分注明省略）。
-            const sidecar = await loadSidecarArchived(session, LOG_SIDECAR_ARCHIVED_CAP);
+            const sidecar = await loadSidecarArchived(backend, session.id, LOG_SIDECAR_ARCHIVED_CAP);
             const memoryArchived = Array.isArray(session.archived) ? session.archived : [];
             const archived = sidecar.messages.concat(memoryArchived);
             const omitted = Math.max(0, sidecar.total - sidecar.messages.length);

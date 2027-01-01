@@ -1,4 +1,9 @@
-// Turn review refs are application metadata; credentials and file bodies never enter chat.
+// 轮次审阅只提供可选的采集参数、接收回执并异步封存，不再发起工作区写入。
+// 写权、操作标识和审阅凭证只存在运行时，不进入聊天记录。
+import {createLogger} from '../../core/logger.ts';
+import {normalizeTurnReviewPolicy} from '../../core/ai-settings/permissions.ts';
+export {normalizeTurnReviewPolicy} from '../../core/ai-settings/permissions.ts';
+
 export type ReviewPolicy = {capture: boolean; history: boolean; maxTurns: number; days: number};
 export type ReviewRecord = {
     opId: string; relPath: string; kind: string; reason?: string; evidence?: string;
@@ -8,11 +13,7 @@ export type ReviewRecord = {
 export type TurnReviewResult = {
     status: string; turn: string; pinned?: boolean; history?: boolean; generation?: number; sealedAt?: number; records?: ReviewRecord[];
 };
-export type CheckedSave = {ok?: boolean; conflict?: boolean; deleted?: boolean; mtime?: string; version?: string};
 export type TurnReviewBridge = {
-    AITurnReviewBegin?(session: string, turn: string, workspace: string): Promise<string>;
-    AITurnReviewSave?(session: string, turn: string, token: string, opId: string, relPath: string, content: string,
-        eol: string, hasBom: boolean, encoding: string, expectedVersion: string, expectAbsent: boolean): Promise<unknown>;
     AITurnReviewSeal?(session: string, turn: string, token: string, partial: boolean, history: boolean, maxTurns: number, days: number): Promise<unknown>;
     AITurnReviewRead?(session: string, turn: string, workspace: string): Promise<unknown>;
     AISideReviewRead?(session: string, turn: string, workspace: string): Promise<unknown>;
@@ -20,14 +21,19 @@ export type TurnReviewBridge = {
     AITurnReviewPin?(session: string, turn: string, workspace: string, pin: boolean): Promise<void>;
     AITurnReviewClear?(session: string, workspace: string): Promise<void>;
 };
-type ReviewRun = {sessionId: string; stopped?: boolean; assistant?: {status?: string}};
+type ReviewRun = {sessionId: string; leaseHeld?: boolean; writeStamp?: string; stopped?: boolean; assistant?: {status?: string}};
 type ReviewWrite = {
-    tool: string; relPath: string; content: string; eol?: string; hasBom?: boolean; enc?: string;
-    expectedVersion?: string; newFile?: boolean; outOfWorkspace?: boolean; appDataSensitive?: boolean; appInitiated?: boolean;
+    tool: string; relPath: string; expectedVersion?: string; newFile?: boolean;
+    outOfWorkspace?: boolean; appDataSensitive?: boolean; appInitiated?: boolean;
 };
-type Run = {sessionId: string; turn: string; workspace: string; token?: Promise<string>; closed: boolean; partial: boolean; policy?: ReviewPolicy};
+type Run = {sessionId: string; stamp: string; turn: string; workspace: string; token: string; closed: boolean; partial: boolean; captured: boolean};
+export type TurnWriteBinding = {
+    session: string; stamp: string; opId: string; workspace: string; turn: string; rel: string;
+    observe: (token: unknown, captured: boolean) => void;
+};
 const supportedWrites = new Set(['write_file', 'edit_file']);
 const unknownWrites = /^(?:mcp__|plugin__|terminal_|desktop_|run_command$|exec_command$|apply_patch$|propose_patch$|delete_path$|app_control$|spawn_agent$|shell$|worktree_manage$)/;
+const log = createLogger('ai.turn-review');
 export const TURN_REVIEW_KIND = 'turn-review-summary';
 
 export function isChangeSummaryKind(kind: string | null | undefined): boolean {
@@ -37,9 +43,6 @@ export function isChangeSummaryKind(kind: string | null | undefined): boolean {
 export function normalizeTurnReviewRef(value: unknown): string {
     return typeof value === 'string' && /^tr-[a-z0-9-]{16,80}$/.test(value) ? value : '';
 }
-
-import {normalizeTurnReviewPolicy} from '../../core/ai-settings/permissions.ts';
-export {normalizeTurnReviewPolicy} from '../../core/ai-settings/permissions.ts';
 
 function recordOf(value: unknown): Record<string, unknown> | null {
     return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -71,82 +74,65 @@ function relativeWorkspacePath(path: string): boolean {
         path.split('/').every(piece => piece && piece !== '.' && piece !== '..');
 }
 
+// 只有正在封存的卡片等待结果，不阻塞下一轮。重放卡片始终由后端重新鉴权。
+const sealing = new Map<string, Promise<string>>();
+export function reviewSealState(turn: string) { return sealing.get(turn); }
+
 export function createTurnReview(backend: TurnReviewBridge, settings: () => unknown, makeId: () => string = () => crypto.randomUUID()) {
     const active = new WeakMap<object, Run>();
     const bound = new WeakMap<object, {run: Run; opId: string}>();
     function bind(run: ReviewRun | undefined, toolMessage: object | undefined, sessionId: string, workspace: string, tool: string) {
-        if (!run || !toolMessage || run.sessionId !== sessionId || !workspace ||
+        if (!run || !toolMessage || run.sessionId !== sessionId || !run.leaseHeld ||
             !(supportedWrites.has(tool) || unknownWrites.test(tool))) return;
         let state = active.get(run);
         if (!state) {
-            state = {sessionId, workspace, turn: 'tr-' + makeId(), closed: false, partial: false};
+            state = {sessionId, stamp: run.writeStamp || '', workspace, turn: 'tr-' + makeId(), token: '', closed: false, partial: false, captured: false};
             active.set(run, state);
         }
-        // Bind once, before any approval awaits. Never consult the selected session later on.
-        if (state.closed || state.workspace !== workspace) {
-            state.partial = true;
-            return;
-        }
-        if (!supportedWrites.has(tool)) state.partial = true;
+        if (!supportedWrites.has(tool)) { state.partial = true; return; }
         if (!bound.has(toolMessage)) bound.set(toolMessage, {run: state, opId: makeId()});
     }
 
-    async function save(toolMessage: object, info: ReviewWrite, canWrite: () => boolean): Promise<CheckedSave | undefined> {
+    function binding(toolMessage: object, info: ReviewWrite): TurnWriteBinding | undefined {
         const holder = bound.get(toolMessage);
         if (!holder || !supportedWrites.has(info.tool)) return;
-        const state = holder.run;
-        if (state.closed || !canWrite()) throw new Error('原轮次已结束，未执行等待中的写入。');
-        if (!normalizeTurnReviewPolicy(settings()).capture || !backend.AITurnReviewBegin || !backend.AITurnReviewSave || !backend.AITurnReviewSeal ||
-            info.outOfWorkspace || info.appInitiated || info.appDataSensitive ||
-            (!info.newFile && !info.expectedVersion) || !relativeWorkspacePath(info.relPath)) {
-            state.partial = true;
-            return;
-        }
-        if (!state.token) {
-            state.policy = normalizeTurnReviewPolicy(settings());
-            if (!state.policy.capture) { state.partial = true; return; }
-            // Begin does not write the workspace. This is the only binding where rejection
-            // can follow the pre-existing untracked write path after rechecking the run.
-            state.token = backend.AITurnReviewBegin(state.sessionId, state.turn, state.workspace).catch(() => '');
-        }
-        const token = await state.token;
-        if (state.closed || !canWrite()) throw new Error('原轮次已结束，未执行等待中的写入。');
-        if (!token || !normalizeTurnReviewPolicy(settings()).capture) { state.partial = true; return; }
-        // Never retry with the old Save* route on a thrown or ambiguous save response.
-        const result = recordOf(await backend.AITurnReviewSave(state.sessionId, state.turn, token, holder.opId,
-            info.relPath, info.content, info.eol || '', !!info.hasBom, info.enc || 'utf-8', info.expectedVersion || '', !!info.newFile));
-        if (result?.attempted === false) {
-            state.partial = true;
-            if (state.closed || !canWrite()) throw new Error('原轮次已结束，未执行等待中的写入。');
-            return;
-        }
-        const saved = recordOf(result?.saved);
-        if (!saved || !(saved.ok === true || saved.conflict === true || saved.deleted === true)) {
-            state.partial = true;
-            throw new Error('写入状态无法确认，未自动重试。');
-        }
-        if (result?.reason) state.partial = true;
-        return {ok:saved.ok === true, conflict:saved.conflict === true, deleted:saved.deleted === true,
-            mtime:stringOf(saved.mtime), version:stringOf(saved.version)};
+        const {run: state, opId} = holder;
+        if (state.closed) throw new Error('原轮次已结束，未执行等待中的写入。');
+        let capture = false;
+        try {
+            capture = !!state.workspace && !!backend.AITurnReviewSeal && normalizeTurnReviewPolicy(settings()).capture &&
+                !info.outOfWorkspace && !info.appInitiated && !info.appDataSensitive &&
+                !!(info.newFile || info.expectedVersion) && relativeWorkspacePath(info.relPath);
+        } catch { log.warn('审阅设置不可用，本次仅保存文件'); }
+        if (!capture) state.partial = true;
+        return {
+            session: state.sessionId, stamp: state.stamp, opId, workspace: capture ? state.workspace : '',
+            turn: capture ? state.turn : '', rel: capture ? info.relPath : '',
+            observe(token, captured) {
+                if (!capture || state.closed) return;
+                if (typeof token === 'string' && token) state.token = token;
+                if (captured && state.token) state.captured = true;
+                else state.partial = true;
+            },
+        };
     }
 
     function seal(run: ReviewRun): string {
         const state = active.get(run);
         if (!state || state.closed) return '';
         state.closed = true;
-        const command = backend.AITurnReviewSeal;
-        if (!state.token || !command || !state.policy) return '';
-        const policy = normalizeTurnReviewPolicy(settings());
-        void state.token.then(async token => {
-            if (!token) return;
-            await command(state.sessionId, state.turn, token,
-                state.partial || run.stopped === true || run.assistant?.status === 'error',
-                policy.history, policy.maxTurns, policy.days);
+        if (!state.token) return '';
+        const task = Promise.resolve().then(async () => {
+            const policy = normalizeTurnReviewPolicy(settings());
+            const result = parseTurnReviewResult(await backend.AITurnReviewSeal?.(state.sessionId, state.turn, state.token,
+                state.partial || run.stopped === true || run.assistant?.status === 'error', policy.history, policy.maxTurns, policy.days));
+            return result?.turn === state.turn ? result.status : 'unavailable';
         }).catch(() => {
-            // The card resolves the durable status on click; never claim a failed seal as complete.
-            state.partial = true;
-        });
-        return state.turn;
+            log.warn('差异封存失败，文件写入结果不受影响');
+            return 'unavailable';
+        }).finally(() => sealing.delete(state.turn));
+        sealing.set(state.turn, task);
+        return state.captured ? state.turn : '';
     }
-    return {bind, save, seal};
+    return {bind, binding, seal};
 }

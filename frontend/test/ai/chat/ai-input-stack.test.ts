@@ -7,6 +7,19 @@ import {createPendingInput} from '../../../src/ai/chat/ai-input-takeover.ts';
 import {createAttachmentMenu, createAttachmentPreview} from '../../../src/ai/chat/ai-input-attachments.ts';
 import {createAIComposerExpandDomain} from '../../../src/ai/compose/composer-expand-factory.ts';
 
+test('输入框加号按首发和清空状态决定是否展示新建侧边会话', () => {
+    const session:any = {id:'work',draft:'未发送',messages:[]};
+    let items:any[] = [];
+    const show = createAttachmentMenu({attachBtn:{}} as any, list=>{items=list;}, {} as any,
+        {canExpand:()=>false} as any, ()=>session);
+    const visible = () => {show(); return items.some(i=>i?.label==='新建侧边会话');};
+    assert.equal(visible(),false);
+    session.messages.push({role:'user',content:'问题'});
+    assert.equal(visible(),true);
+    session.messages.length=0;
+    assert.equal(visible(),false);
+});
+
 test('聊天 + 菜单保留工作区入口，不重复权限按钮，切会话后旧菜单失效', () => {
     const anchor = {} as HTMLElement;
     let session: any = {id:'chat', mode:'chat', scope:'full', noWorkspace:true};
@@ -76,7 +89,7 @@ test('附件预览：普通附件用快照，粘贴附件用原文，超限不�
     assert.equal(log.length, 5);
 });
 
-function fixture(opts: {backend?: object; settings?: object; root?: string; menu?: (items: any[]) => void; flash?: (msg: string) => void; suggestion?: unknown} = {}) {
+function fixture(opts: {submit?:(text:string)=>Promise<boolean>;backend?: object; settings?: object; root?: string; menu?: (items: any[], x: number, y: number, options: {variant: string}) => void; flash?: (msg: string) => void; suggestion?: unknown} = {}) {
     const noop = () => {};
     let current = {id: 'A'};
     let busy = false;
@@ -95,7 +108,7 @@ function fixture(opts: {backend?: object; settings?: object; root?: string; menu
             currentSession: () => current, sessionById: id => ({id}), compactOf: () => null,
             syncStreamView: () => busy ? {sessionId: current.id} : null, isSessionBusy: () => busy,
             streams: {}, getStream: () => null, dropComposerDraft: id => dropped.push(id),
-            submitText: async text => { sent.push(text); return true; },
+            submitText: async text => { sent.push(text); return opts.submit ? opts.submit(text) : true; },
         },
         expand: {notifyComposerExpandPage: id => notified.push(id)},
     } as any);
@@ -109,7 +122,75 @@ function fixture(opts: {backend?: object; settings?: object; root?: string; menu
         select: (id: string) => { current = {id}; }};
 }
 
-test('组字 Enter/229 不发，挂载两次仍只发送一次，销毁后按钮和按键失效', async () => {
+test('公共提交事务：立即清稿，失败只还原同一会话的空稿，已有新输入可手动取回',async t=>{
+    const global=globalThis as any, original=global.getComputedStyle;
+    global.getComputedStyle=()=>({lineHeight:'20'});
+    t.after(()=>{if(original) global.getComputedStyle=original;else delete global.getComputedStyle;});
+    let finish!:(ok:boolean)=>void;
+    const {stack,input,select}=fixture({submit:()=>new Promise<boolean>(resolve=>{finish=resolve;})});
+    const send=async()=>{
+        const pending=stack.composerMod.sendComposerMessage(input.value);
+        await new Promise(resolve=>setTimeout(resolve,0));
+        assert.equal(input.value,'');
+        return {pending};
+    };
+    const one=await send();
+    finish(false);await one.pending;
+    assert.equal(input.value,'你好');
+    const two=await send();
+    input.value='新草稿';
+    finish(false);await two.pending;
+    assert.equal(input.value,'新草稿');
+    assert.ok(stack.delivery.has('A'));
+    select('B');input.value='';stack.composerMod.recover();
+    assert.equal(input.value,'');
+    select('A');stack.composerMod.recover();
+    assert.equal(input.value,'你好');
+    assert.equal(stack.delivery.has('A'),false);
+});
+
+test('等待发送时第二次 Enter 只能提交当时的草稿，不能带走其他会话或后来修改的输入',async t=>{
+    const global=globalThis as any,original=global.getComputedStyle;
+    global.getComputedStyle=()=>({lineHeight:'20'});
+    t.after(()=>{if(original) global.getComputedStyle=original;else delete global.getComputedStyle;});
+    for(const mode of ['切换','改稿','不变']) {
+        let finish!:(ok:boolean)=>void;
+        const {stack,input,select,sent}=fixture({submit:()=>new Promise<boolean>(resolve=>{finish=resolve;})});
+        const submit=stack.composerMod.submitFromComposer;
+        submit();await new Promise(resolve=>setTimeout(resolve,0));
+        input.value='第二条';submit();
+        if(mode==='切换') select('B');
+        if(mode!=='不变') input.value='未确认的草稿';
+        finish(true);await new Promise(resolve=>setTimeout(resolve,0));
+        assert.deepEqual(sent,mode==='不变'?['你好','第二条']:['你好'],mode);
+        if(mode!=='不变') assert.equal(input.value,'未确认的草稿');
+        else finish(true);
+    }
+});
+
+test('每个输入宿主按自己的贴底状态滚动',async t=>{
+    const global=globalThis as any, original=global.getComputedStyle;
+    global.getComputedStyle=()=>({lineHeight:'20'});
+    t.after(()=>{if(original) global.getComputedStyle=original;else delete global.getComputedStyle;});
+    const {stack,input}=fixture();
+    const noop=()=>{};
+    let follow=false,count=0;
+    const bindings=stack.composerMod.connectView({
+        following:()=>follow,scrollToBottom:()=>{count++;},positionOverlays:noop,runningBackgroundCountOf:()=>0,
+    });
+    bindings.mount();t.after(bindings.dispose);
+    input.dispatchEvent(new Event('input'));
+    await new Promise(resolve=>setTimeout(resolve,5));
+    assert.equal(count,0);
+    follow=true;input.dispatchEvent(new Event('input'));
+    await new Promise(resolve=>setTimeout(resolve,5));
+    assert.equal(count,1);
+});
+
+test('组字 Enter/229 不发，挂载两次仍只发送一次，销毁后按钮和按键失效', async t => {
+    const global = globalThis as any, original = global.getComputedStyle;
+    global.getComputedStyle = () => ({lineHeight:'20'});
+    t.after(()=>{if(original) global.getComputedStyle=original;else delete global.getComputedStyle;});
     const {input, send, key, sent, bindings} = fixture();
     bindings.mount();
     bindings.mount();
@@ -164,9 +245,9 @@ test('展开编辑回写先写值再同步预测覆盖层（有字隐藏 / 清�
     t.after(() => { if (original) global.getComputedStyle = original; else delete global.getComputedStyle; });
     const seen: string[] = [];
     const {stack, input} = fixture({suggestion: {invalidate: () => seen.push(input.value)}});
-    stack.expanded.writeComposerText('展开页里打的字');
+    stack.expanded.document.write('展开页里打的字');
     assert.deepEqual(seen, ['展开页里打的字'], '通知时输入框必须已是新值，否则覆盖层还按旧空值压着');
-    stack.expanded.writeComposerText('');
+    stack.expanded.document.write('');
     assert.deepEqual(seen, ['展开页里打的字', ''], '清空后也要同步一次，建议才能重新显示');
 });
 
@@ -252,13 +333,39 @@ test('落盘：全文只写一次、发送不抢跑，失败/切会话不挂断�
     assert.deepEqual(sent, []);
 });
 
+test('右键四键行后保留去重的图片引用子菜单，切换会话后旧动作失效', () => {
+    const inserted: unknown[][] = [];
+    let items: any[] = [];
+    const {stack, input, select} = fixture({menu: (list, x, y, options) => {
+        assert.deepEqual([x, y, options], [12, 19, {variant: 'command'}]);
+        items = list;
+    }});
+    const target = Object.assign(input, {selectionStart: 1, selectionEnd: 1, setRangeText: (...args: unknown[]) => inserted.push(args)});
+    const pic = {id: 'p1', kind: 'image', name: 'a.png', mime: 'image/png', data: 'YQ=='};
+    stack.composerMod.setAttachments([pic, {...pic, id: 'p2'}]);
+    stack.composerMod.showAIEditMenu({clientX: 12, clientY: 19} as MouseEvent, target);
+    assert.equal(items[0].row.length, 4);
+    assert.ok(items[1].sep);
+    assert.equal(items[2].label, '引用已附图片');
+    const submenu = items[2].submenu;
+    assert.deepEqual(submenu.map(i => [i.label, i.icon]), [['图 1 · a.png', 'image']]);
+    submenu[0].action();
+    select('B');
+    submenu[0].action();
+    assert.deepEqual(inserted, [['图 1', 1, 1, 'end']]);
+});
+
 test('右键、展开编辑和挂起的写入共用转附件规则，失效宿主不再写回', async () => {
     let paste: () => Promise<void>;
     const text = 'x'.repeat(1001);
     const {stack, input} = fixture({
         backend: {GetClipboardText: async () => text, AIEnsureDir: async () => {}, SaveFileAtomic: async () => {}},
         root: 'mock://safe',
-        menu: items => { paste = items.find(i => i.label === '粘贴').action; },
+        menu: (items, x, y, options) => {
+            assert.deepEqual([x, y, options], [0, 0, {variant: 'command'}]);
+            assert.deepEqual(items[0].row.map(i => i.label), ['剪切', '复制', '粘贴', '全选']);
+            paste = items[0].row.find(i => i.label === '粘贴').action;
+        },
     });
     const target = Object.assign(input, {selectionStart: 0, selectionEnd: 1});
     const edit = {clientX: 0, clientY: 0} as MouseEvent;

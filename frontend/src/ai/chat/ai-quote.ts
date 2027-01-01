@@ -1,6 +1,7 @@
 // ai-quote.js：对话引用（把 AI 回复 / 用户消息引用到输入框）的标记与展示纯函数单一来源。
 // 标记拼在 user content 前缀，不进 <attachments>：语义上是「用户在指这段」而不是系统规则，
 // 且随消息落 JSONL，历史可复查、压缩不丢。气泡渲染时由 ai-panel.js 拆出引用块单独展示。
+import {uniqueComposerImages} from './composer-resources.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 
 export const AI_QUOTE_KIND = 'message_quote';
@@ -65,14 +66,15 @@ export function quoteMarkupFromAttachments(attachments?: ReadonlyArray<unknown> 
 // 元素附件的截图并入卡片后以 item.shot 存放（kind=image 的完整图片项），发送时拆进 images 组、
 // 本体仍走 texts——这样模型同时拿到选择器正文与截图，且三条发送路径自动一致。
 // 注意：null 项要滤掉——三处旧实现的 texts 谓词对 null 会读到 undefined.kind 而抛错，这里统一安全处理。
-export function groupAttachmentsForTurn(attachments?: ReadonlyArray<unknown> | null | undefined): { images: AIQuote[]; videos: AIQuote[]; texts: AIQuote[]; } {
+export function groupAttachmentsForTurn(attachments?: ReadonlyArray<unknown> | null | undefined,verify=true): { images: AIQuote[]; videos: AIQuote[]; texts: AIQuote[]; } {
     const list = Array.isArray(attachments) ?  (attachments) as (AIQuote[]) : [];
     const images: AIQuote[] = [];
     const videos: AIQuote[] = [];
     const texts: AIQuote[] = [];
+    const pictures=new Set(uniqueComposerImages(list,verify));
     for (const att of list) {
         if (!att) continue;
-        if (att.kind === 'image') { images.push(att); continue; }
+        if (att.kind === 'image') { if(pictures.delete(att)) images.push(att); continue; }
         if (att.kind === 'video') { videos.push(att); continue; }
         if (att.kind === AI_QUOTE_KIND) continue;
         texts.push(att);

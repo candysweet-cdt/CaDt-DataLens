@@ -8,8 +8,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {createAITranscriptBindings} from '../../../src/ai/chat/ai-transcript-bindings.ts';
-import {setStickBottom, setScrollHeld, stickBottomOn} from '../../../src/ai/chat/ai-scroll-runtime.ts';
+import {createAITranscriptBindings, watchTranscriptEdges} from '../../../src/ai/chat/ai-transcript-bindings.ts';
+import {conversationScrollState} from '../../../src/core/conversation/conversation-scroll-state.ts';
 
 // ---- 最小 DOM / 浏览器 API ----
 // 观察者桩形状对不上完整 ResizeObserver/MutationObserver 接口，且要在实例上挂 cb 回指，
@@ -68,24 +68,74 @@ function makeEnv(options: any = {}) {
         handleMessageClick: (e) => calls.push('messageClick'),
         openTargets: options.noOpenTargets ? undefined : (targets) => calls.push('open:' + JSON.stringify(targets)),
         showAIMessageContextMenu: (e) => calls.push('contextMenu'),
-        scrollToBottom: (smooth) => calls.push('scrollToBottom:' + smooth),
-        updateScrollButton: () => calls.push('updateScrollButton'),
-        loadEarlierMessages: (newer?: boolean) => calls.push(newer ? 'loadNewer' : 'loadEarlier'),
-        scheduleOutlineSync: () => calls.push('outlineSync'),
-        messagesBottomGap: () => (options.gap == null ? 200 : options.gap),
-        scrollGesture: gesture,
-        shrinkBurst: {
-            push: () => { calls.push('shrink:push'); return !!options.burstReady; },
-            reset: () => calls.push('shrink:reset'),
+        scroll: {
+            scrollToBottom: (smooth) => calls.push('scrollToBottom:' + smooth),
+            updateScrollButton: () => calls.push('updateScrollButton'),
+            loadEarlierMessages: (newer?: boolean) => calls.push(newer ? 'loadNewer' : 'loadEarlier'),
+            scheduleOutlineSync: () => calls.push('outlineSync'),
+            messagesBottomGap: () => (options.gap == null ? 200 : options.gap),
+            scrollGesture: gesture,
+            shrinkBurst: {
+                push: () => { calls.push('shrink:push'); return !!options.burstReady; },
+                reset: () => calls.push('shrink:reset'),
+            },
+            getScrollLastTop: () => (options.lastTop == null ? 0 : options.lastTop),
+            setScrollLastTop: (top) => calls.push('lastTop:' + top),
         },
-        getScrollLastTop: () => (options.lastTop == null ? 0 : options.lastTop),
-        setScrollLastTop: (top) => calls.push('lastTop:' + top),
     };
     const host = makeHost(options.hostProps);
-    setStickBottom(!!options.stickBottom);
+    conversationScrollState(host).setStickBottom(!!options.stickBottom);
     createAITranscriptBindings(deps).bind(host);
     return {calls, host, deps};
 }
+
+test('滑轨跳到短页：两端合帧，先接下文，再补上文，填满后停止', () => {
+    const old = globalThis.requestAnimationFrame;
+    const frames: FrameRequestCallback[] = [];
+    globalThis.requestAnimationFrame = cb => frames.push(cb);
+    const calls: boolean[] = [];
+    const host = makeHost({isConnected:true, dataset:{aiRailJump:'1'}, scrollHeight:500, querySelector: () => ({})});
+    const check = watchTranscriptEdges(host, down => {
+        calls.push(down);
+        if (calls.length === 2) host.scrollHeight = 1500;
+        if (!down) { host.scrollHeight += 1000; host.scrollTop += 1000; }
+        check();
+    });
+    try {
+        check(); check();
+        assert.equal(frames.length, 1);
+        for (let i = 0; i < 4; i++) frames.shift()!(i);
+        assert.deepEqual(calls, [true,true,false]);
+        assert.equal(frames.length, 0);
+    } finally { globalThis.requestAnimationFrame = old; }
+});
+
+test('边界复测：支线上翻、窗口放大自动补；隐藏、截图、边界已撤销不补', () => {
+    const old = globalThis.requestAnimationFrame;
+    const frames: FrameRequestCallback[] = [];
+    globalThis.requestAnimationFrame = cb => frames.push(cb);
+    const calls: boolean[] = [];
+    const host = makeHost({isConnected:true, dataset:{}, scrollTop:500,
+        querySelector: (s:string) => s.endsWith('.ai-load-earlier') ? {} : null});
+    const check = watchTranscriptEdges(host, down => calls.push(down));
+    const flush = () => frames.shift()!(0);
+    try {
+        check(); flush();
+        assert.deepEqual(calls, []);
+        host.scrollTop = 90;
+        host.fire('scroll'); flush();
+        assert.deepEqual(calls, [false]);
+        host.scrollTop = 0;
+        host.clientHeight = 1000;
+        observers.at(-1).cb([]); flush();
+        assert.deepEqual(calls, [false,false]);
+        conversationScrollState(host).setScrollHeld(true); check(); flush(); conversationScrollState(host).setScrollHeld(false);
+        host.clientHeight = 0; check(); flush();
+        host.clientHeight = 1000; host.isConnected = false; check(); flush();
+        host.isConnected = true; check(); host.querySelector = () => null; flush();
+        assert.deepEqual(calls, [false,false]);
+    } finally { conversationScrollState(host).setScrollHeld(false); globalThis.requestAnimationFrame = old; }
+});
 
 test('绑定齐全：8 个消息区事件 + window 的两个兜底', () => {
     const {host} = makeEnv();
@@ -160,7 +210,7 @@ test('历史页向下续读不误判为贴底，补偿的同位置事件不连�
     const {host, calls} = makeEnv({gestureActive:true, lastTop:300, hostProps:props});
     host.fire('scroll');
     assert.ok(calls.includes('loadNewer'));
-    assert.equal(stickBottomOn(), false);
+    assert.equal(conversationScrollState(host).stickBottomOn(), false);
     const stationary = makeEnv({gestureActive:true, lastTop:500, hostProps:props});
     stationary.host.fire('scroll');
     assert.ok(!stationary.calls.includes('loadNewer'));
@@ -170,7 +220,7 @@ test('历史页向下续读不误判为贴底，补偿的同位置事件不连�
     rail.host.fire('scroll');
     assert.ok(!rail.calls.includes('loadNewer'));
     calls.length = 0;
-    setScrollHeld(true);
+    conversationScrollState(host).setScrollHeld(true);
     try {
         host.fire('scroll');
         host.fire('wheel', {deltaY:50});
@@ -178,7 +228,7 @@ test('历史页向下续读不误判为贴底，补偿的同位置事件不连�
         host.fire('scroll');
         host.fire('wheel', {deltaY:-50});
         assert.ok(!calls.includes('loadNewer') && !calls.includes('loadEarlier'));
-    } finally { setScrollHeld(false); }
+    } finally { conversationScrollState(host).setScrollHeld(false); }
 });
 
 test('回收旧轮导致内容不足一屏时，程序贴底不自动加载更早消息', () => {

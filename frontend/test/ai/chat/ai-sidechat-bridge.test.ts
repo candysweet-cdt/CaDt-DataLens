@@ -39,9 +39,6 @@ function setup(over: any = {}) {
         sessionUsageTotals: () => ({rounds: 2, steps: 5, speed: 12.5, total: 100, prompt: 200, cached: 50}),
         estimateCurrentTokens: () => ({tokens: 1234, windowSize: 200000, percent: 0.0062}),
         startCompact: (options) => { calls.compact = options; return over.compactOk !== false; },
-        clearCurrentSession: (session) => calls.cleared = session,
-        contextSummaryText: async () => '上下文占用 62%',
-        flash: (message) => calls.flash.push(message),
         ...over.deps,
     };
     const mod = createAISideChatBridge(deps);
@@ -66,6 +63,18 @@ test('sideChatState：会话不存在给 gone；无 sideOf 的转正会话视为
     assert.equal(state.title, '支线 A');
     assert.equal(state.scope, 'read', '缺省读过权限');
     assert.equal(state.count, 2);
+});
+
+test('旧问答创建工作副本需要主会话已有提问，原问答保持可访问', () => {
+    const {mod,sessions}=setup({current:{id:'owner'}});
+    sessions.set('side',session('side',{sideOf:'owner',sideChatMode:'ask'}));
+    sessions.set('owner',{id:'owner',messages:[]});
+    assert.equal(mod.sideChatState('side').canUpgrade,false);
+    assert.equal(mod.sideChatState('side').inPlace,true);
+    sessions.get('owner').messages.push({role:'user',content:'问题'});
+    assert.equal(mod.sideChatState('side').canUpgrade,true);
+    sessions.get('owner').archivedAt=1;
+    assert.equal(mod.sideChatState('side').canUpgrade,false);
 });
 
 test('sideChatState：母会话在/不在场分别判在位与失联', () => {
@@ -204,15 +213,10 @@ test('sideChatStatsOf：缓存命中率与上下文占比按面板同口径算',
 test('sideChatSlash：只放行会话域命令', async () => {
     const {mod, calls, sessions} = setup();
     sessions.set('s1', session('s1'));
-    assert.match(mod.sideChatSlash('s1', '/help').message, /\/compact.*\/clear.*\/context/);
     assert.equal(mod.sideChatSlash('s1', '/compact').ok, true);
     assert.equal(calls.compact.session.id, 's1');
     assert.equal(calls.compact.flashNotify, true);
-    assert.equal(mod.sideChatSlash('s1', '/clear').ok, true);
-    assert.equal(calls.cleared.id, 's1');
-    assert.equal(mod.sideChatSlash('s1', '/context').ok, true);
-    await Promise.resolve();
-    assert.deepEqual(calls.flash, ['上下文占用 62%'], '/context 的统计文本要闪给用户');
+    for (const name of ['/clear','/context','/help']) assert.equal(mod.sideChatSlash('s1',name).ok,false);
     const unknown = mod.sideChatSlash('s1', '/model');
     assert.equal(unknown.ok, false);
     assert.match(unknown.message, /只支持 \/compact/);
@@ -230,4 +234,17 @@ test('支线压缩保留重点的大小写并仅表示受理，不冒报完成',
     assert.equal(calls.compact.session.id,'s1');
     assert.equal(calls.compact.instruction,'保留 ABC.ts');
     assert.match(receipt.message,/已受理/);
+});
+
+test('聊天主会话保留独立模式，关闭工作命令但仍可发送提问', async () => {
+    const {mod,sessions,calls}=setup();
+    sessions.set('chat',session('chat',{mode:'chat',visualMode:'off',workTools:true}));
+    const state=mod.sideChatState('chat');
+    assert.equal(state.kind,'chat');
+    assert.equal(state.visualOff,true);
+    for (const cmd of ['/side','/init','/worktree','/plan']) {
+        assert.equal((await mod.sendSideChatMessage('chat',cmd+' 参数')).ok,false);
+    }
+    assert.equal((await mod.sendSideChatMessage('chat','请解释 /plan')).ok,true);
+    assert.deepEqual(calls.startTurn.map((c:any)=>c.sessionId),['chat']);
 });

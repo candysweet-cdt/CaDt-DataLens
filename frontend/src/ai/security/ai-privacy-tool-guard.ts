@@ -2,6 +2,7 @@
 // 包装 executeTool 句柄一处即可同时覆盖主循环与子代理（ctx.executeTool）。
 
 import {matchPermissionRule} from './ai-permissions.ts';
+import {toolErrorText} from '../chat/ai-tool-failure-guard.ts';
 import {resolveEffectivePrivacy, readPrivacyOwner} from '../../core/ai-settings/privacy-policy.ts';
 
 export const SENSITIVE_FILE_GLOBS: readonly string[] = [
@@ -43,6 +44,10 @@ export function matchL3SensitiveFile(rawPath: unknown): string | null {
 /** 纯函数判定一次工具调用是否被 L3 拦截；拦截时返回给模型看的引导文案，否则返回 null。 */
 export function guardPrivacyToolCall(name: string, args: any, policy: {active?: boolean; level?: string} | null | undefined): string | null {
     if (!policy || !policy.active || policy.level !== 'l3') return null;
+    // 对象编号不含可事先核查的路径，L3 不解析正文，即使用户已在另一档位批准过。
+    if (name === 'read_reference' && args?.view === 'content') {
+        return toolErrorText('DENY', '已按 L3 隐私模式拦截引用正文，只能查询类别和状态。');
+    }
     if (!L3_READ_TOOLS.has(String(name || ''))) return null;
     const candidates: string[] = [];
     if (typeof args?.path === 'string') candidates.push(args.path);

@@ -6,6 +6,7 @@
 // ③ 工作区聚合：按路径规则去重 → 按最近更新排序 → 上限 8，current / active 各自标记。
 // 另加一条状态判定：streaming / compacting / idle 的三段顺序与「不可起轮算忙」兜底。
 import test from 'node:test';
+import {queryAppActions} from '../../../src/ai/core/app-action-catalog.ts';
 import assert from 'node:assert/strict';
 
 import {
@@ -43,6 +44,7 @@ function makeEnv({sessions = [], activeId = '', currentId = '', busy = {}, windo
             scopeOf: (s) => (s && s.scope) || 'read',
         },
         models: {
+            choices: () => [],
             profileOf: (s) => (s && s.account) || null,
             entryOf: (s) => (s && s.modelEntry) || null,
             label: (account, entry) => account.name + ' · ' + entry.model,
@@ -217,11 +219,10 @@ test('探测抛错照样往外抛（零行为变化：查询侧不吞错）', ()
     assert.throws(() => mod.listSessions(), /probe failed/);
 });
 
-test('全量字段形状：跨域契约（编排页 / 窗口列表 / 工作区导航都读它）', () => {
+test('全量字段形状：跨域契约（窗口列表 / 工作区导航都读它）', () => {
     const {mod} = makeEnv({
         sessions: [session('A', {
             scope: 'edit', group: 'g1', workspace: 'D:/ws', planMode: true, unread: true,
-            orchestration: {id: 'o1', state: 'running'},
             messages: [{role: 'user', content: 'x'}, {role: 'assistant', content: 'y'}],
         })],
         activeId: 'A',
@@ -229,11 +230,9 @@ test('全量字段形状：跨域契约（编排页 / 窗口列表 / 工作区�
     const [s] = mod.listSessions('A');
     assert.deepEqual(s, {
         id: 'A', title: '会话 A', scope: 'edit', group: 'g1', workspace: 'D:/ws',
-        planMode: true, orchestration: {id: 'o1', state: 'running'}, messages: 2,
+        planMode: true, messages: 2,
         state: 'idle', unread: true, active: true, caller: true,
     });
-    // orchestration 是浅拷贝：调用方改了不影响会话本身
-    assert.notEqual(s.orchestration, undefined);
 });
 
 test('简表字段瘦身：只给最小集（不含 scope / group / messages / unread）', () => {
@@ -244,14 +243,14 @@ test('简表字段瘦身：只给最小集（不含 scope / group / messages / u
 
 // ---------- B23：三个 bridge 投影（从 ai-panel.ts 内联实现迁入） ----------
 //
-// 这三个是 app_control 的模型可见返回值，语义比行数重要：
-// · sessionModelRef / sessionUsage 的「无会话 / 未选模型」必须是 null / 零值，不能抛；
+// 这些是 app_control 的模型可见返回值，语义比行数重要：
+// · sessionModelRef 的「无会话 / 未选模型」必须是 null，不能抛；
 // · getState 的 caller 与 viewing 是两个会话，配置只出白名单字段（密钥永不出现）。
 
 const account = {id: 'acc-1', name: '账号一', provider: 'deepseek', contextWindow: 0};
 const modelEntry = {id: 'm-1', model: 'deepseek-chat', contextWindow: 128000};
 
-test('sessionModelRef：无会话 / 未选模型都返回 null（编排页按 null 判未配置）', () => {
+test('sessionModelRef：无会话 / 未选模型都返回 null', () => {
     const {mod} = makeEnv({sessions: [session('A'), session('B', {account, modelEntry})], currentId: 'A'});
     assert.equal(mod.sessionModelRef('missing'), null, '查不到会话');
     assert.equal(mod.sessionModelRef('A'), null, '有会话但没配模型');
@@ -263,29 +262,25 @@ test('sessionModelRef：无会话 / 未选模型都返回 null（编排页按 nu
     });
 });
 
-test('sessionUsage：取最后一条带 usage 的实际用量，不累加整会话；窗口回退到账号配置', () => {
-    const withUsage = session('A', {
-        usage: null,
-        messages: [
-            {role: 'user', usage: {promptTokens: 1000, completionTokens: 500}},
-            {role: 'assistant', usage: {promptTokens: 3000, completionTokens: 700}},
-            {role: 'user'},
-        ],
-        modelEntry: {id: 'm-1', model: 'x', contextWindow: 0},
-        account: {id: 'acc-1', name: 'n', contextWindow: 64000},
-    });
-    const env = makeEnv({sessions: [withUsage], currentId: 'A'});
-    assert.deepEqual(env.mod.sessionUsage('A'), {used: 3700, window: 64000},
-        '最后一条 3000+700；累加会得到 5200（错误口径）');
-    assert.deepEqual(env.mod.sessionUsage('missing'), {used: 0, window: 0});
-
-    // totalTokens 兜底：prompt+completion 都为 0 时用 totalTokens
-    const fallback = session('B', {messages: [{usage: {totalTokens: 999}}]});
-    const env2 = makeEnv({sessions: [fallback], currentId: 'B'});
-    assert.equal(env2.mod.sessionUsage('B').used, 999);
+test('get_ai：后台调用者模型、实际候选和面板账号独立，候选只返回白名单字段', () => {
+    const env = makeEnv({sessions:[session('A', {workspace:'D:/ws', account, modelEntry}), session('B')], currentId:'B'});
+    const choice = {ref:'acc-1|m-1', model:'deepseek-chat', label:'示例'};
+    env.deps.models.choices = () => [{...choice, apiKey:'hidden'}];
+    const state = env.mod.getState('A');
+    assert.equal(state.profile, null);
+    assert.equal(state.callerSession.workspace, 'D:/ws');
+    assert.deepEqual(state.callerSession.model, env.mod.sessionModelRef('A'));
+    assert.deepEqual(state.modelChoices, [choice]);
+    const detail = queryAppActions('get_ai')[0].detail;
+    for (const key of ['callerSession','modelChoices','workspace','model','ref','contextWindow']) {
+        assert.match(detail, new RegExp('\\b' + key + '\\b'));
+    }
+    assert.match(queryAppActions('ai_new_session')[0].detail, /get_ai\.modelChoices/);
+    assert.equal(Object.hasOwn(state, 'sessions'), false);
+    assert.deepEqual(env.mod.getState('B').callerSession.model, null);
 });
 
-test('getState：调用者 A 正在看 B——caller 与 viewing 分开，A 不是后台', () => {
+test('getState：调用者 A 正在看 B——caller 与 viewing 分开，A 在后台', () => {
     const env = makeEnv({
         sessions: [session('A', {workspace: 'D:/ws', group: 'alpha'}), session('B', {workspace: 'D:/ws', group: 'beta'})],
         activeId: 'B',
@@ -333,7 +328,7 @@ test('getState：配置只出白名单字段——apiKey / extraHeaders / 模型
     assert.equal(state.activeProfileId, 'acc-1');
     assert.equal(state.activeModelId, 'm-1');
     assert.deepEqual(state.profiles, [
-        {id: 'acc-1', name: '账号一', provider: 'deepseek', models: [{id: 'm-1', model: 'deepseek-chat'}]},
+        {id: 'acc-1', name: '账号一', provider: 'deepseek', models: [{id: 'm-1', ref: 'acc-1|m-1', model: 'deepseek-chat'}]},
     ], '每个账号只投影 id / name / provider / models(id, model)');
     assert.equal(state.memoryMode, 'app');
     assert.equal(state.preferences, 2);

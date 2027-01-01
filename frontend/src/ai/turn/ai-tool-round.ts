@@ -26,13 +26,13 @@ import {toolResultFailure} from '../chat/ai-tool-failure-guard.ts';
 
 // UI 事件（R7）：工具批次对 UI 的全部影响——卡片增删 / 计数 / 通知，宿主分派表落 render 函数。
 export type ToolRoundUiEvent =
-    | {type: 'messages-dirty'; keepScroll?: boolean}
-    | {type: 'streaming-ui'}
+    | {type: 'messages-dirty'; sessionId:string; keepScroll?: boolean}
+    | {type: 'streaming-ui'; sessionId:string}
     | {type: 'tool-card-appended'; session: any; toolMessage: any}
     | {type: 'tool-wrap-refreshed'; session: any; toolMessage: any}
     | {type: 'tool-images-flushed'; session: any}
     | {type: 'think-time-commit'; stream: any}
-    | {type: 'notify'; text: string; isError?: boolean};
+    | {type: 'notify'; sessionId:string; text: string; isError?: boolean};
 
 // —— 同域端口（R7）——
 export type ToolRoundStreamsPort = {
@@ -42,8 +42,7 @@ export type ToolRoundSessionsPort = {
     byId: (id: any) => any;
 };
 export type ToolRoundViewPort = {
-    open: () => boolean;
-    session: () => any;
+    visible:(id:string)=>boolean;
 };
 // 作用域能力：可用工具集 / 路径解析 / 文本脱敏——都由「会话作用域」派生。
 export type ToolRoundScopePort = {
@@ -148,17 +147,20 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
                 ts: Date.now(),
             };
             session.messages.push(toolMessage);
-            if (deps.view.open() && deps.view.session() === session) deps.ui.notify({type: 'tool-card-appended', session, toolMessage});
+            if (deps.view.visible(session.id)) deps.ui.notify({type: 'tool-card-appended', session, toolMessage});
             // 工具调用审计（S5）：start / end 各一条，与 turn 事件共用追加通道。
             deps.audit.toolEvent(session, call.id, call.name, 'start');
+            const privateError = call.name === 'read_reference' ? '引用读取未完成' : call.name === 'consult_advisor' ? '顾问咨询未完成' : '';
+            const auditName = call.name + ' ' + (privateError || call.name.startsWith('browser_') || call.name === 'hidden_browser_read'
+                ? '' : toolArgsSummary(call.arguments));
             // 参数彻底无法修复：不执行工具，把错误作为工具结果回给模型，让它重新发起调用。
             const invalidArgs = blocked ? '本批未执行。先前同一操作的结果未知，请核对后再继续。' : argErrors && argErrors.get(call.id);
             if (invalidArgs) {
                 toolMessage.status = 'error';
                 toolMessage.content = invalidArgs;
-                // 操作留痕：参数非法未执行；顾问问题与背景不进入操作记录。
-                const advisorAudit = call.name === 'consult_advisor';
-                deps.audit.activity('ai.tool', call.name + ' ' + (call.name.startsWith('browser_') || call.name==='hidden_browser_read' || advisorAudit ? '' : toolArgsSummary(call.arguments)), {status: 'error', ms: 0, error: advisorAudit ? '顾问咨询参数无效' : invalidArgs.slice(0, 120)});
+                // 引用凭据与顾问问题不进入操作记录，连无效参数的原始报错也不保留。
+                deps.audit.activity('ai.tool', auditName, {status: 'error', ms: 0,
+                    error: call.name === 'consult_advisor' ? '顾问咨询参数无效' : privateError || invalidArgs.slice(0, 120)});
                 deps.audit.toolEvent(session, call.id, call.name, 'end', false);
                 deps.persistSessions();
                 deps.ui.notify({type: 'tool-wrap-refreshed', session, toolMessage});
@@ -237,11 +239,10 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
             // 作业归属拒绝各自成一种 status，优先于 done / error（否则拒绝会被记成普通成功）。
             const logStatus = toolMessage.activityStatus
                 || (toolMessage.status === 'error' ? 'error' : 'done');
-            const advisorAudit = call.name === 'consult_advisor';
-            deps.audit.activity('ai.tool', call.name + ' ' + (call.name.startsWith('browser_') || call.name==='hidden_browser_read' || advisorAudit ? '' : toolArgsSummary(call.arguments)), {
+            deps.audit.activity('ai.tool', auditName, {
                 status: logStatus,
                 ms: Math.max(0, Date.now() - toolExecStart),
-                error: toolMessage.status === 'error' ? (advisorAudit ? '顾问咨询未完成' : String(toolMessage.content || '').slice(0, 120)) : undefined,
+                error: toolMessage.status === 'error' ? privateError || String(toolMessage.content || '').slice(0, 120) : undefined,
                 ...(toolMessage.sandbox ? {sandbox: toolMessage.sandbox} : {}),
             });
             // 工具 end 事件 + 审批裁定事件：ok 以工具消息终态为准（sandbox 拒绝等覆盖态算失败）。
@@ -288,7 +289,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
             await Promise.all(group.map((call) =>
                 runToolCall(call).catch((e) => {
                     try {
-                        deps.ui.notify({type: 'notify', text: '工具执行收尾异常：' + String(((e as any) && (e as any).message) || e), isError: true});
+                        deps.ui.notify({type: 'notify', sessionId:session.id, text: '工具执行收尾异常：' + String(((e as any) && (e as any).message) || e), isError: true});
                     } catch (e2) {}
                 })));
         }
@@ -350,9 +351,9 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
         session.messages.push(assistant);
         s.assistant = assistant;
         s.thinkStartedAt = 0;
-        if (deps.view.open() && deps.view.session() === session) {
-            deps.ui.notify({type: 'messages-dirty', keepScroll: true});
-            deps.ui.notify({type: 'streaming-ui'});
+        if (deps.view.visible(session.id)) {
+            deps.ui.notify({type: 'messages-dirty', sessionId:session.id, keepScroll: true});
+            deps.ui.notify({type: 'streaming-ui', sessionId:session.id});
         }
         saveToolTiming();
         deps.startRound(s);

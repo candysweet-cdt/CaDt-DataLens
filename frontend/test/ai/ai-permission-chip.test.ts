@@ -33,22 +33,22 @@ test('权限菜单与胶囊共用 scopeIcon，不再各写一套映射', () => {
 test('胶囊插入图标 + 文字 + 箭头三件套', () => {
     assert.match(panel, /icon\.className = 'ai-permission-icon'/);
     assert.match(panel, /label\.className = 'ai-permission-label'/);
-    // B38：渲染搬进 session/ai-session-permission-view.ts，节点表改从 deps 取（nodes.permission）
-    assert.match(panel, /(?:el|nodes)\.permission\.replaceChildren\(icon, label, chev\)/);
+    assert.match(panel, /renderSessionPermissionChip\(nodes\.permission, session, deps\.dom\.el\)/);
+    assert.match(panel, /permission\.replaceChildren\(icon, label, chev\)/);
 });
 
 test('权限图标有显式尺寸，主题只改颜色不改显示', () => {
-    assert.match(css, /#ai-permission \.ai-permission-icon \{[^}]*flex:\s*none;/s);
-    assert.match(css, /#ai-permission \.ai-permission-icon svg \{ width: 12px; height: 12px;/);
-    assert.match(css, /#ai-permission \.ai-permission-label \{[^}]*text-overflow:\s*ellipsis;/s);
+    assert.match(css, /\.ai-permission-pill \.ai-permission-icon \{[^}]*flex:\s*none;/s);
+    assert.match(css, /\.ai-permission-pill \.ai-permission-icon svg \{ width: 12px; height: 12px;/);
+    assert.match(css, /\.ai-permission-pill \.ai-permission-label \{[^}]*text-overflow:\s*ellipsis;/s);
 });
 
 test('权限胶囊 hover 态走 --ai-pill-* 令牌；深浅两主题三档都有可见 hover 反馈', () => {
     // 浅色差异已令牌化（方案 §3.3 / §5.4）：规则只写一遍，主题差异落在 themes.json 的令牌值上。
     assert.match(css, /\.ai-pill:hover \{[^}]*background:\s*var\(--ai-pill-hover-bg\)/s);
     assert.match(css, /\.ai-pill\.active:hover \{[^}]*background:\s*var\(--ai-pill-active-hover-bg\)/s);
-    assert.match(css, /#ai-permission\.ai-pill\.danger:hover \{[^}]*background:\s*var\(--ai-pill-danger-hover-bg\)/s);
-    assert.match(css, /#ai-permission\.ai-pill\.danger:hover \{[^}]*color:\s*var\(--ai-pill-danger-hover-fg\)/s);
+    assert.match(css, /\.ai-permission-pill\.ai-pill\.danger:hover \{[^}]*background:\s*var\(--ai-pill-danger-hover-bg\)/s);
+    assert.match(css, /\.ai-permission-pill\.ai-pill\.danger:hover \{[^}]*color:\s*var\(--ai-pill-danger-hover-fg\)/s);
 
     for (const id of ['dark', 'light']) {
         const theme = BUILTIN_UI_THEMES.find((item) => item.id === id);

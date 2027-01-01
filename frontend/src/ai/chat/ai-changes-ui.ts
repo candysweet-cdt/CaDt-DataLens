@@ -4,10 +4,12 @@
 import {isSnapshot} from '../tools/isolation-provider.ts';
 // 附加目录成员的限定名（api::src/x.json）：变更列表显示它，真实路径仍由 path 承载。
 import {workspaceMemberLabel} from '../core/ai-workspace-paths.ts';
-import {normalizeTurnReviewRef, parseTurnReviewResult, type TurnReviewBridge} from './ai-turn-review.ts';
+import {normalizeTurnReviewRef, parseTurnReviewResult, reviewSealState, type TurnReviewBridge} from './ai-turn-review.ts';
 import {formatTurnReviewFile, groupConfirmedReview} from './ai-turn-review-view.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
+import {el as domEl} from '../../core/dom.ts';
+import {legacyPathKey, toPosixPath} from '../../core/path-key.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createButton, createMarkerButton} from '../../core/ui/public.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
@@ -76,6 +78,24 @@ export function summarizeChangeRecords(changes: any): {count: number; added: num
     return {count: list.length, added, removed};
 }
 
+/** 同一会话在多个摘要中显示时，只更新传入的入口。 */
+export function paintSummaryChanges(button: HTMLElement, records: unknown) {
+    const {count, added, removed} = summarizeChangeRecords(records);
+    const statHost = button.querySelector('.ai-sum-changes-stat');
+    if (statHost) {
+        statHost.textContent = '';
+        if (count > 0) {
+            const addEl = document.createElement('span');
+            addEl.className = 'add';
+            addEl.textContent = '+' + added;
+            const delEl = document.createElement('span');
+            delEl.className = 'del';
+            delEl.textContent = '−' + removed;
+            statHost.append(addEl, delEl);
+        }
+    }
+}
+
 export function createAIChangesUI(ctx: AIChangesUIDeps) {
     // 文件改动汇总卡的「再显示 N 个文件」展开记忆（key = message 标识）。
     // **本模块是唯一所有者**（S0-1 从宿主闭包迁入）：全部读写都在下面的卡片渲染里，
@@ -121,31 +141,19 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         if (!el.changesBtn) return;
         const session = currentSession();
         const records = session && Array.isArray(session.changes) ? session.changes : [];
-        const {count, added, removed} = summarizeChangeRecords(records);
+        const count = records.length;
         if (el.changesCount) el.changesCount.textContent = String(count);
         // 底部入口常显：零条时禁用（不再 hidden），并清空增删汇总。
         el.changesBtn.classList.remove('hidden');
         el.changesBtn.disabled = count === 0;
         el.changesBtn.setAttribute('aria-disabled', String(count === 0));
-        const statHost = el.changesBtn.querySelector('.ai-sum-changes-stat');
-        if (statHost) {
-            statHost.textContent = '';
-            if (count > 0) {
-                const addEl = document.createElement('span');
-                addEl.className = 'add';
-                addEl.textContent = '+' + added;
-                const delEl = document.createElement('span');
-                delEl.className = 'del';
-                delEl.textContent = '−' + removed;
-                statHost.append(addEl, delEl);
-            }
-        }
+        paintSummaryChanges(el.changesBtn, records);
         if (!count) hideChangesPopover();
         else if (el.changesPop && !el.changesPop.classList.contains('hidden')) renderChangesPopover();
         if (changesViewListener) changesViewListener();
     }
 
-    function buildChangeRow(change: any, session: SessionLike | null, afterOpen: () => void): HTMLButtonElement {
+    function buildChangeRow(change: any, session: SessionLike | null, afterOpen: () => void, fileName?: string): HTMLButtonElement {
         const row = createMarkerButton({
             className: 'ai-change-row',
             accessibleName: '打开改动文件：' + String(change.relPath || change.path || ''),
@@ -153,7 +161,7 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         row.dataset.changePath = String(change.path || '');
         const path = document.createElement('span');
         path.className = 'ai-change-path';
-        path.textContent = changeLabel(change, session) || change.relPath || change.path;
+        path.textContent = fileName || changeLabel(change, session) || change.relPath || change.path;
         path.dataset.tip = change.path || '';
         const stat = document.createElement('span');
         stat.className = 'ai-change-stat';
@@ -163,11 +171,10 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         const del = document.createElement('span');
         del.className = 'del';
         del.textContent = '−' + change.removed;
-        stat.append(add, del);
-        const time = document.createElement('span');
-        time.className = 'ai-change-time';
-        time.textContent = aiFormatTime(change.time);
-        row.append(createFileIcon(change.relPath || change.path, 'ai-tool-fileicon'), path, stat, time);
+        if (!fileName || change.added) stat.appendChild(add);
+        if (!fileName || change.removed) stat.appendChild(del);
+        row.append(createFileIcon(change.relPath || change.path, 'ai-tool-fileicon'), path, stat);
+        if (!fileName) row.appendChild(domEl('span', 'ai-change-time', aiFormatTime(change.time)));
         row.addEventListener('click', () => {
             afterOpen();
             try {
@@ -177,15 +184,82 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         return row;
     }
 
-    /** 摘要底部内嵌列表：倒序（最新在前），点击文件保持列表展开便于连续打开。 */
-    function renderChangesListInto(host: HTMLElement) {
+    type ChangedFile = {path: string; relPath: string; name: string; added: number; removed: number};
+
+    // 按真实路径合并，不用显示名做键（附加工作区可能有同名文件）。最新写入的目录排在前面。
+    function groupFiles(records: any[], session: SessionLike) {
+        const files = new Map<string, ChangedFile>();
+        const dirs = new Map<string, {label: string; files: ChangedFile[]}>();
+        const roots: ChangedFile[] = [];
+        for (const change of records) {
+            const key = legacyPathKey(change.path);
+            let file = files.get(key);
+            if (!file) {
+                const label = toPosixPath(changeLabel(change, session) || change.relPath || change.path);
+                const slash = label.lastIndexOf('/');
+                // 附加目录根文件的限定名形如 api::file.ts，别丢掉成员前缀。
+                const prefix = label.includes('::') ? label.indexOf('::') + 2 : 0;
+                const dir = slash >= 0 ? label.slice(0, slash) : label.slice(0, prefix);
+                const name = label.slice(slash >= 0 ? slash + 1 : prefix);
+                file = {path: change.path, relPath: label, name, added: 0, removed: 0};
+                files.set(key, file);
+                if (dir) {
+                    const dirKey = legacyPathKey(dir);
+                    if (!dirs.has(dirKey)) dirs.set(dirKey, {label: dir, files: []});
+                    dirs.get(dirKey)!.files.push(file);
+                } else roots.push(file);
+            }
+            file.added += Math.max(0, Number(change.added) || 0);
+            file.removed += Math.max(0, Number(change.removed) || 0);
+        }
+        return {dirs, roots};
+    }
+
+    /** 目录折叠只切换本组，不拆掉焦点所在的按钮。 */
+    function appendDirectory(host: HTMLElement, key: string, label: string, state: Map<string, boolean>) {
+        const head = createButton({label, appearance: 'plain', className: 'ai-sum-folder', tip: label});
+        const body = domEl('div', 'ai-sum-folder-files');
+        const arrow = domEl('span', 'ai-sum-folder-arrow');
+        const folder = domEl('span', 'ai-sum-folder-icon');
+        folder.innerHTML = iconSvg('folder', 14);
+        head.textContent = '';
+        head.append(arrow, folder, domEl('span', 'ai-change-path', label));
+        const sync = () => {
+            const open = state.get(key);
+            head.setAttribute('aria-expanded', String(open));
+            arrow.innerHTML = iconSvg(open ? 'chevron-down' : 'chevron-right', 12);
+            body.classList.toggle('hidden', !open);
+        };
+        head.addEventListener('click', () => {
+            state.set(key, !state.get(key));
+            sync();
+        });
+        sync();
+        host.append(head, body);
+        return body;
+    }
+
+    /** 活动记录逐次倒序展示；提供目录状态时按文件展示，根目录文件不套空目录。 */
+    function renderChangesListInto(host: HTMLElement, folders?: Map<string, boolean>, expandAll = false, session = currentSession()) {
         if (!host) return;
-        const session = currentSession();
         host.textContent = '';
         if (!session || !Array.isArray(session.changes)) return;
-        for (const change of session.changes.slice().reverse()) {
-            host.appendChild(buildChangeRow(change, session, () => {}));
+        const records = session.changes.slice().reverse();
+        if (!folders) {
+            for (const change of records) host.appendChild(buildChangeRow(change, session, () => {}));
+            return;
         }
+        const {dirs, roots} = groupFiles(records, session);
+        const appendFile = (parent: HTMLElement, file: ChangedFile) => {
+            parent.appendChild(buildChangeRow(file, session, () => {}, file.name));
+        };
+        for (const key of folders.keys()) if (!dirs.has(key)) folders.delete(key);
+        for (const [key, group] of dirs) {
+            if (!folders.has(key)) folders.set(key, expandAll || !folders.size);
+            const body = appendDirectory(host, key, group.label, folders);
+            for (const file of group.files) appendFile(body, file);
+        }
+        for (const file of roots) appendFile(host, file);
     }
 
     function renderChangesPopover() {
@@ -322,9 +396,19 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
             label:isTurnReview ? '审阅本轮差异' : inSnapshot(session) ? '查看已记录的文件'
                 : (crossRootOnly ? '附加目录改动 · 不在主目录审阅范围' : '查看当前 Git 差异'),
         });
+        const pending = isTurnReview && reviewSealState(reviewTurn);
+        if (pending) {
+            reviewBtn.disabled = true;
+            reviewBtn.textContent = '正在保存差异';
+            void pending.then(status => {
+                const available = status === 'ready' || status === 'partial';
+                reviewBtn.disabled = !available;
+                reviewBtn.textContent = available ? '审阅本轮差异' : unavailableReviewLabel(status);
+            });
+        }
         reviewBtn.addEventListener('click', event => {
-            if (session?.sideChatMode === 'work' && !event.isTrusted) return;
-            if (isTurnReview) void openTrackedReview(card, session, reviewTurn);
+            if (reviewBtn.disabled || (session?.sideChatMode === 'work' && !event.isTrusted)) return;
+            if (isTurnReview) void openTrackedReview(card, session, reviewTurn, reviewBtn);
             else void reviewChangesSummary(changes, session);
         });
         actions.appendChild(reviewBtn);
@@ -388,7 +472,17 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
 
     // 只在点击时读取本轮记录，卡片不保存正文，也不展开第二份文件列表。
     const pendingReviews = new WeakSet<HTMLElement>();
-    async function openTrackedReview(card: HTMLElement, session: SessionLike | null, turn: string) {
+    function unavailableReviewLabel(status?: string) {
+        switch (status) {
+            case 'superseded': return '已有更新的差异';
+            case 'expired': return '本轮差异已过期';
+            case 'cleared': return '本轮差异已清除';
+            case 'quota': return '差异超出存储上限';
+            case 'metadata': return '无可读差异';
+            default: return '本轮差异暂不可用';
+        }
+    }
+    async function openTrackedReview(card: HTMLElement, session: SessionLike | null, turn: string, button: HTMLButtonElement) {
         if (pendingReviews.has(card)) return;
         const side = session?.sideChatMode === 'work';
         const root = scopeRootOf?.(session) || '';
@@ -403,7 +497,13 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
                 : await backend.AITurnReviewRead?.(session.id, turn, root));
             if (!active()) return;
             if (!review || review.turn !== turn || !['ready', 'partial'].includes(review.status)) {
-                flash(review?.status === 'expired' ? '本轮差异已过期' : '本轮差异暂不可用');
+                const status = review?.turn === turn ? review.status : '';
+                const label = unavailableReviewLabel(status);
+                if (['expired', 'superseded', 'cleared', 'metadata', 'quota'].includes(status)) {
+                    button.disabled = true;
+                    button.textContent = label;
+                }
+                flash(label);
                 return;
             }
             const {diffs, unavailable, unmerged} = groupConfirmedReview(review);

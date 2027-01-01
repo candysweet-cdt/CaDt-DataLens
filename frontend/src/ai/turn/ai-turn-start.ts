@@ -20,11 +20,14 @@ import {clearCompactPause, readCompactPause} from '../chat/ai-compact-pause.ts';
 import {compactLimitsFor} from '../chat/ai-compact-budget.ts';
 import {resolveSessionModelRef, sessionContextWindow} from '../session/ai-session-model-ref.ts';
 import {estimateApiMessagesContext} from '../chat/ai-token-estimate.ts';
+import {projectComposerMessage} from '../chat/composer-projection.ts';
 import {checkRequestBudget} from '../tools/ai-image-policy.ts';
 import {workSideAllowed} from '../session/side-work.ts';
 import {canStartTurn, isDiscussionSideChat, isNoWorkspaceSession} from '../session/ai-session-scope.ts';
 import type {BridgeModelAnswer} from '../agent/ai-bridge-mailbox.ts';
 import {emptyTurnContext, sameTurnAuthorityStamp, type TurnAuthorityStamp, type TurnContextSnapshot} from '../core/ai-turn-context.ts';
+import {bindObjectTurn} from '../chat/composer-object-access.ts';
+import {normalizeComposerLayout} from '../chat/composer-message.ts';
 import {attachTurnUserPrivacyInfo} from '../security/ai-privacy-gateway.ts';
 
 // 起轮对 UI 的全部影响（R5-2）：模块报事件，宿主分派到具体渲染。
@@ -32,14 +35,14 @@ import {attachTurnUserPrivacyInfo} from '../security/ai-privacy-gateway.ts';
 // （这里 keepScroll 可缺省，收尾时按 preserveScroll 分支），强行合并会把差异藏进参数。
 // 守卫：test/ai/turn/turn-start-ui-events.test.ts 对账两边。
 export type TurnStartUiEvent =
-    | {type: 'messages-dirty'; keepScroll?: boolean}
-    | {type: 'todos-dirty'}
+    | {type: 'messages-dirty'; sessionId:string; keepScroll?: boolean}
+    | {type: 'todos-dirty'; sessionId:string}
     | {type: 'session-list-dirty'}
-    | {type: 'streaming-ui'}
-    | {type: 'stick-bottom'}
-    | {type: 'overlays-position'}
-    | {type: 'context-count-dirty'}
-    | {type: 'context-banner-dirty'};
+    | {type: 'streaming-ui'; sessionId:string}
+    | {type: 'stick-bottom'; sessionId:string}
+    | {type: 'overlays-position'; sessionId:string}
+    | {type: 'context-count-dirty'; sessionId:string}
+    | {type: 'context-banner-dirty'; sessionId:string};
 
 // —— 同域读口合成端口（R5-3）——
 // 判断标准与 R4b 相同：它们回答同一个问题，平铺成多个键不增加信息量。
@@ -169,8 +172,7 @@ export type TurnStartPromptPort = {
 
 // 「用户在不在看、看的是哪个会话」——同一个判断的两半。
 export type TurnStartViewPort = {
-    open: () => boolean;
-    session: () => any;
+    visible:(id:string)=>boolean;
 };
 
 export type AITurnStartDeps = {
@@ -200,7 +202,6 @@ export type AITurnStartDeps = {
     ui: {notify: (event: TurnStartUiEvent) => void};  // D UI 出口（渲染回调收成一个）
     // —— 流与模块句柄 ——
     startRound: (...args: any[]) => any;
-    orchestration: any;
 };
 
 // ===== 起轮主体（createAITurnStart / startSessionTurnInner：起轮门禁 → 编排 → 回合执行器） =====
@@ -229,6 +230,12 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         const imageAttachments = (source.images || []).map(aiNormalizeImage).filter(Boolean);
         const videoAttachments = (source.videos || []).map(aiNormalizeVideo).filter(Boolean);
         const textAttachments = (source.texts || []).slice();
+        const layout=normalizeComposerLayout(opts.composerLayout);
+        if(textAttachments.some((a:any)=>a?.kind==='missing-media') || (layout && (
+            imageAttachments.length!==(source.images||[]).length || imageAttachments.some((img:any)=>!img.data) ||
+            layout.resources?.some(r=>r.kind==='image' && !imageAttachments[r.mediaIndex!]?.data)))) {
+            return {ok:false,reason:'images_too_large',message:'图片未恢复，请重新附加'};
+        }
         if (!value && !imageAttachments.length && !videoAttachments.length && !textAttachments.length) return {ok: false, reason: 'empty'};
         // 请求预算最后一道前端兜底（对齐 dsh：Host 强制前先自检一遍）：
         // 图片编码后单张/合计超限就不发起请求，避免整轮被 Go 校验拒收后用户白等一次往返。
@@ -323,20 +330,20 @@ export function createAITurnStart(deps: AITurnStartDeps) {
                 deps.prompt.cachedText(session.id));
             // 上下文占用用实测 usage 锚点 + 增量估算（与提醒条、auto-compact 同口径）
             const preview = estimateApiMessagesContext(previewMessages, deps.build.anchor());
-            let previewTokens = preview.tokens +
-                aiEstimateTokens(value);
+            const turnBlock = deps.prompt.turnBundle(session, textAttachments).text;
+            const content=turnBlock?turnBlock+'\n\n'+value:value;
+            let previewTokens = preview.tokens + aiEstimateTokens(projectComposerMessage({role:'user',content,
+                images:imageAttachments,attachments:textAttachments,composerLayout:layout}));
             for (const item of imageAttachments) previewTokens += aiEstimateImageTokens(item);
             for (const item of videoAttachments) previewTokens += aiEstimateVideoTokens();
-            // 文本附件已包含在 <system-reminder> 环境块里（随用户消息落盘），不再单独累加。
-            const turnBlock = deps.prompt.turnBundle(session, textAttachments).text;
-            previewTokens += aiEstimateTokens(aiTextOf(turnBlock));
+            // 附件与引用清单已包含在投影正文中，不单独重复累加。
             if (!preview.measured) previewTokens += deps.scope.toolsTokens(session);
             // 分支式侧聊的首轮可能已超窗。交给 round-runner 组装完整请求后压缩，
             // 它在发送前仍会执行硬上限校验，无法压缩时不会发出超窗请求。
             const compactInherited = session.sideChatMode === 'work' && deps.getConfig().autoCompact &&
                 session.messages.some((m:any)=>m.sideInherited);
             if (!compactInherited && windowSize > 0 && previewTokens >= compactLimitsFor(session, deps.getConfig(), windowSize).hard) {
-                deps.ui.notify({type: 'context-banner-dirty'});
+                deps.ui.notify({type: 'context-banner-dirty', sessionId:session.id});
                 return {ok: false, reason: 'over_budget', tokens: previewTokens, windowSize};
             }
         } catch (e) {}
@@ -376,6 +383,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         // 多实例：拿到回合租约才能继续。锁后先做交接检查——另一个窗口在上次回合后
         // 写过日志时，内存里的 _mids 已过期，retry/edit 的 truncate 会截掉对方消息。
         let leaseHeld = false;
+        let writeStamp = '';
         const abortIfCancelled = async () => {
             if (!isCancelled()) return null;
             if (leaseHeld) {
@@ -399,6 +407,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
                 };
             }
             leaseHeld = true;
+            writeStamp = lease.writeStamp || '';
             const cancelledAfterLease = await abortIfCancelled();
             if (cancelledAfterLease) return cancelledAfterLease;
             const leaseStat = lease.stat || null;
@@ -437,7 +446,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
                     }
                     cut = anchorIndex + 1;
                 }
-                if (deps.view.open() && deps.view.session() === session) deps.ui.notify({type: 'messages-dirty', keepScroll: true});
+                if (deps.view.visible(session.id)) deps.ui.notify({type: 'messages-dirty', sessionId:session.id, keepScroll: true});
             }
             if (leaseStat) session._logStat = leaseStat;
         }
@@ -543,7 +552,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         if (Array.isArray(session.todos) && session.todos.length && session.todos.every((t: any) => t.status === 'completed')) {
             session.todos = [];
             deps.persist.sessions();
-            if (deps.view.open() && deps.view.session() === session) deps.ui.notify({type: 'todos-dirty'});
+            if (deps.view.visible(session.id)) deps.ui.notify({type: 'todos-dirty', sessionId:session.id});
         }
         // 每轮环境块随用户消息落盘（不再进系统提示词）：历史字节保持追加式，服务商前缀缓存可
         // 整段命中；块在起轮时冻结一份（与旧 baseSystemPrompt 快照同等新鲜度）。生成失败不阻塞起轮。
@@ -591,6 +600,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         //（媒体与引用由既有字段 / content 前缀承载，这里不重复存）。
         const inlineAttachments = deps.messageKit.snapshotAttachments(textAttachments);
         if (inlineAttachments.length) userMessage.attachments = inlineAttachments;
+        if(layout) userMessage.composerLayout=layout;
         // privacyInfo 在 push 前挂好（含在 JSONL 首写与指纹内），正文原文绝不改写。
         const activeExempt = attachTurnUserPrivacyInfo(userMessage, privacyAttachOpts);
         if (opts.app && typeof opts.app === 'object') {
@@ -659,6 +669,9 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             plan: !!session.planMode,
             leaseHeld,
         });
+        if(layout?.entities?.length && !bridgeAnswer) bindObjectTurn(run,userMessage);
+        // 只绑定原流对象，不进入展开副本、诊断快照或序列化结果。
+        if (writeStamp) Object.defineProperty(run, 'writeStamp', {value: writeStamp, configurable: true});
         } catch (e) {
             // 起轮前半段抛错：把还没挂到 stream 上的租约还回去，避免泄漏到进程退出。
             if (run && run.leaseHeld) run.leaseHeld = false;
@@ -670,19 +683,19 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         }
         // 只渲染「用户正在看的会话」：后台注入不改用户视图、不强开面板，
         // 完成经会话列表未读标记提示（§4.13.2）。
-        const viewed = deps.view.open() && deps.view.session() === session;
+        const viewed = deps.view.visible(session.id);
         if (viewed) {
             if (opts.preserveScroll) {
                 // 后台唤醒（通知冲刷 / 排队消息轮末发送）：用户可能正上翻阅读，不抢滚动位置——
                 // 贴底态照常跟随（stickBottom 为 true 时 keepScroll 渲染仍会贴底），上翻态保持原位，
                 // 底下靠滚动按钮提示有新内容。
-                deps.ui.notify({type: 'messages-dirty', keepScroll: true});
+                deps.ui.notify({type: 'messages-dirty', sessionId:session.id, keepScroll: true});
             } else {
-                deps.ui.notify({type: 'stick-bottom'});
-                deps.ui.notify({type: 'messages-dirty'});
+                deps.ui.notify({type: 'stick-bottom', sessionId:session.id});
+                deps.ui.notify({type: 'messages-dirty', sessionId:session.id});
             }
-            deps.ui.notify({type: 'streaming-ui'});
-            deps.ui.notify({type: 'overlays-position'});
+            deps.ui.notify({type: 'streaming-ui', sessionId:session.id});
+            deps.ui.notify({type: 'overlays-position', sessionId:session.id});
         }
         // 会话列表立刻出现「生成中」标记（按会话独立显示，其他会话的流不受影响）
         deps.ui.notify({type: 'session-list-dirty'});
@@ -732,23 +745,23 @@ export function createAITurnStart(deps: AITurnStartDeps) {
                     if (!isCancelled() && staleContext() && deps.sessions.byId(session.id) === session) {
                         deps.notices.note(session.id, '本轮未发送：工作区、权限或注入设置已变化。', true);
                     }
-                    if (viewed && deps.view.session() === session) {
-                        deps.ui.notify({type: 'messages-dirty'});
-                        deps.ui.notify({type: 'streaming-ui'});
+                    if (deps.view.visible(session.id)) {
+                        deps.ui.notify({type: 'messages-dirty', sessionId:session.id});
+                        deps.ui.notify({type: 'streaming-ui', sessionId:session.id});
                     }
                 }
             }
             return {ok: true, run, ended: true};
         }
         if (!bridgeAnswer) deps.prompt.remember(session.id, bundle);
-        if (viewed) deps.ui.notify({type: 'context-count-dirty'});
+        if (viewed) deps.ui.notify({type: 'context-count-dirty', sessionId:session.id});
         if (deps.streams.get(session.id) !== run || run.stopped) {
             // 兜底不变量：被顶替 / 已停止的轮，占位 assistant 不能留在 'streaming'——
             // 否则消息区的「…」永远转下去（忙复查在位时这条只是保险）。
             if (run.assistant.status === 'streaming') {
                 run.assistant.status = 'stopped';
                 deps.persist.sessions();
-                if (deps.view.open() && deps.view.session() && deps.view.session().id === session.id) deps.ui.notify({type: 'messages-dirty'});
+                if (deps.view.visible(session.id)) deps.ui.notify({type: 'messages-dirty', sessionId:session.id});
             }
             if (run.leaseHeld) {
                 run.leaseHeld = false;
@@ -760,11 +773,6 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         run.baseSystemPrompt = bundle.text;
         run.systemPrompt = bundle.text;
         deps.startRound(run);
-        // 编排宿主：起轮已注册流（不是“等整轮跑完”）。Worker 的 deadline 判定仍以 Go 账本为准，
-        // 这条事实只用于区分“自然结束没回报”和“卡住”。
-        if (deps.orchestration && typeof deps.orchestration.onTurnStarted === 'function') {
-            try { deps.orchestration.onTurnStarted(session); } catch (e) {}
-        }
         return {ok: true, run};
     }
 

@@ -190,9 +190,6 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 宽裕的上限——那等于这几批的守卫失效）。
 // **P6 完成后必须重新评估并把基线压回去**：那时依赖 sessions 的业务逻辑已搬走，
 // 行数才该降。方案与分批见 docs/finished-plans/ai-panel-session-registry.md。
-// **P3 上调 +2（，会话注册表 P3）**：bridgeDiscardOrchestrationSession 处加了
-// 两行注释，说明「查找保持 findIndex、只把删除收口到注册表」的理由（byId 对空 id 短路，
-// 换掉会改变空 id 的语义）。这是最小改动原则的记账，不是新逻辑。
 // 20182 → 19971（状态服务化 S0–S6 收口）：行数不是这批的主指标——六批主要搬
 // 状态（137 → 83），行数只减 199。但基线仍按「只减不增」棘轮：不调下来的话，这 199 行
 // 可以在下一次改动里悄无声息地涨回去，收口就等于没收。
@@ -240,10 +237,6 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 16457 → 16451 → 16377（架构评估提交 2 第二步）：bridgeNewSession（109 行）
 // 搬进 session/ai-session-create-command.ts（17 例行为测试）；宿主一行转发 + 21 键 deps。
 // 净减 74 行：模块侧 193 行，但搬走的是带注释的 109 行实现。
-// 16451 → 16330（提交 3）：编排快照投影（88 行）搬进
-// session/ai-orchestration-projection.ts 的纯函数；宿主留 38 行应用两份清单（21 例测试）。
-// 16377 → 16330 → 16280（提交 4）：编排执行会话生命周期（88 行 / 5 个桥）
-// 搬进 session/ai-orchestration-sessions.ts（15 例测试）；SCOPE_RANK 唯一份也随它出主文件。
 // 16330 → 16280 → 15943（提交 5）：消息原地编辑（364 行）搬进
 // chat/ai-inline-edit-controller.ts（20 例测试，含最小假 DOM 的结构与按键验证）。
 // 这批净减最多，因为搬走的是面板里最长的一段「读 DOM → 改数据 → 起轮」。
@@ -656,7 +649,7 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
         ['openWidgetFullscreen', 'imagePreviewMod.openWidgetFullscreen('],
         ['openMarkdownImage', 'imagePreviewMod.openMarkdownImage('],
         ['closeHostLightbox', 'imagePreviewMod.closeHostLightbox('],
-        ['ensureProcessTicker', 'streamTickerMod.ensureProcessTicker('],
+        // ensureProcessTicker 由 chat-factory 直接绑定各会话状态条，不再经过主面板。
         ['stopProcessTicker', 'streamTickerMod.stopProcessTicker('],
         ['enhanceAIFileRefs', 'fileRefEnhanceMod.enhanceAIFileRefs('],
         ['exportSession', 'sessionExportMod.exportSession('],

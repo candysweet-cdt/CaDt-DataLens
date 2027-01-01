@@ -1,5 +1,6 @@
 // editor-groups.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 // 编辑器分栏（编辑器组 + 二叉分割树，VS Code 式）
+import {conversationScrollPosition} from '../core/conversation/conversation-scroll.ts';
 import {createSideTabState} from './engine/side-tab-state.ts';
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
@@ -93,7 +94,6 @@ interface EditorGroupsDeps {
     createDbTabView: (...args: any[]) => any;
     createGroupMemberView: (...args: any[]) => any;
     createMemoView: (...args: any[]) => any;
-    createOrchestrationView: (...args: any[]) => any;
     createSideChatView: (...args: any[]) => any;
     createComposerExpandView: (...args: any[]) => any;
     /** 桌面控制标签页（段列表 + 操作流水，每会话一个）。 */
@@ -378,14 +378,13 @@ const renderMarkdownPreview = (...a: Parameters<typeof splitPreview.renderMarkdo
 const restorePreviewScroll = (...a: Parameters<typeof splitPreview.restorePreviewScroll>) => splitPreview.restorePreviewScroll(...a);
 const capturePreviewScroll = (...a: Parameters<typeof splitPreview.capturePreviewScroll>) => splitPreview.capturePreviewScroll(...a);
 
-// 应用页面 / 编排页的 pane 内滚动恢复：内层 .apppage-scroll 的位置由各自视图工厂实时
-// 存进 doc（appPageScrollTop / orchestrationScrollTop），切标签（pane 被 display:none
+// 应用页面的 pane 内滚动恢复：内层 .apppage-scroll 的位置由各自视图工厂实时
+// 存进 doc（appPageScrollTop），切标签（pane 被 display:none
 // 隐藏）与整段重建（pane 被摘除插回）都会让 DOM scrollTop 归零，回来时按 doc 上的值
 // 写回。与 Markdown 预览的 previewScrollTop 同一套路、并列互不干扰。
 function restorePaneScroll(doc: any) {
     if (!doc || !doc.pane) return;
     const top = Number.isFinite(doc.appPageScrollTop) ? doc.appPageScrollTop
-        : Number.isFinite(doc.orchestrationScrollTop) ? doc.orchestrationScrollTop
         : null;
     if (top === null) return;
     const scroller = doc.pane.querySelector('.apppage-scroll');
@@ -525,8 +524,6 @@ const VIRTUAL_TAB_VIEWS = {
     sidechat: (doc: any) => deps.createSideChatView(doc),
     composerExpand: (doc: any) => deps.createComposerExpandView(doc),
     groupmember: (doc: any) => deps.createGroupMemberView(doc),
-    // 编排看板（独立业务对象标签页；列表/应用页面入口共用同一挂载器）
-    orchestration: (doc: any) => deps.createOrchestrationView(doc),
     // 应用页面（使用统计 / 定时任务 …）：一个类型装 N 个功能页，按 doc.appPage 分派在工厂内部
     apppage: (doc: any) => deps.createAppPageView(doc),
     // AI 回答里 ```model 围栏的「预览」：只读 3D 视图（可旋转缩放），正文在 doc.modelText
@@ -897,7 +894,7 @@ function renderEditorLayout() {
     // 预览滚动恢复：整段重建后 DOM scrollTop 已归零，用 doc 上存的值还回去。
     // 分屏时 restorePreviewScroll 走 mdSyncScrollFromAce（以 Ace 滚动为真源对齐）。
     if (deps.file) restorePreviewScroll(deps.file);
-    // 应用页面 / 编排页同理：位置由视图工厂实时存进 doc，重建后写回内层 .apppage-scroll。
+    // 应用页面同理：位置由视图工厂实时存进 doc，重建后写回内层 .apppage-scroll。
     if (deps.file) restorePaneScroll(deps.file);
 }
 
@@ -1220,8 +1217,15 @@ function buildGroupTab(g: any, doc: any, strip: any) {
         }
         activateDoc(doc);
     });
-    tab.addEventListener('dblclick', () => {
-        if (deps.settings.dblClickClose) requestCloseDoc(doc);
+    tab.addEventListener('dblclick', (e) => {
+        // 关闭按钮和 Shift+单击已在 click 处理；显式启用的「双击关闭」优先。
+        if (close.contains(e.target as Node) || (e.shiftKey && deps.settings.shiftClickClose !== false)) return;
+        if (deps.settings.dblClickClose) {
+            requestCloseDoc(doc);
+            return;
+        }
+        const panel = deps.aiPanel;
+        if (panel?.getMode() === 'dock') panel.toggle();
     });
     tab.addEventListener('contextmenu', (e: any) => {
         e.preventDefault();
@@ -2051,8 +2055,8 @@ function syncSideTabs(owner:string) {
         else rows.pop();
         doc.sideChatMeta.layout=layout;
         doc.sideChatMeta.generation = (doc.sideChatMeta.generation || 0)+1;
+        doc.sideChatMeta.scroll = conversationScrollPosition(doc.sideChatBody,doc.sideChatMeta.scroll);
         delete doc.sideChatMeta.initialQuestion; // 延迟挂载的提问保留为草稿，切回时不自动发出。
-        doc.sideChatMeta.scroll = doc.sideChatBody?.scrollTop;
         doc.tabUnmount?.();
         doc.pane?.remove();
         doc.editor?.destroy?.();
@@ -2062,7 +2066,10 @@ function syncSideTabs(owner:string) {
     if (lost) { deps.file = deps.editor = null; deps.dirty = false; }
     for (const g of editorGroups) {
         g.docIds = g.docIds.filter((id:string) => !removed.has(id));
-        if (removed.has(g.activeId)) g.activeId = g.docIds[0] || null;
+        if (removed.has(g.activeId)) {
+            const prior = outgoing.find((d:any)=>d.id===g.activeId)?.sideChatMeta.fileId;
+            g.activeId = g.docIds.includes(prior) ? prior : g.docIds[0] || null;
+        }
     }
     hiddenSides.delete(owner);
     // 纯侧聊分组隐藏时从树中移除；其余组未变化时恢复原分屏和比例。
@@ -2072,6 +2079,7 @@ function syncSideTabs(owner:string) {
         for (const id of previous.ids) if (!groupById(id)) createGroup().id=id;
         splitRoot=previous.tree;
     }
+    const restored:typeof incoming = [];
     for (const row of incoming.sort((a,b) => b.index-a.index)) {
         const {doc} = row;
         const state=deps.aiPanel?.bridgeSideChatState?.(doc.sideChat);
@@ -2081,17 +2089,20 @@ function syncSideTabs(owner:string) {
         const before = g.docIds.indexOf(row.before);
         g.docIds.splice(before < 0 ? Math.min(g.docIds.length, Math.max(0,row.index)) : before,0,doc.id);
         deps.docs.push(doc);
+        restored.push(row);
         if (!g.activeId || (row.active && incoming.some(r => r.doc.id === g.activeId))) g.activeId = doc.id;
     }
     for (const g of [...editorGroups]) if (!g.docIds.length) removeGroupIfEmpty(g.id);
     if (!deps.docs.length) { showWelcome(); return; }
     const next = groupById(oldGroup?.id) || focusedGroup() || editorGroups[0];
-    const target = deps.docs.find((d:any) => d.id === next?.activeId) || deps.docs[0];
+    const side = sideTabs.preferred(restored);
+    const target = side || deps.docs.find((d:any) => d.id === next?.activeId) || deps.docs[0];
     for (const g of editorGroups) {
         const d = deps.docs.find((d:any) => d.id === g.activeId);
-        if (d?.sideChat && !d.pane && (deps.file || d !== target)) createDocEditor(d);
+        if (d?.sideChat && !d.pane && d !== target) createDocEditor(d);
     }
-    if (!deps.file) {
+    // 只切换视图。复用文档激活的保存与竞态检查，不走新建侧聊的输入框聚焦路径。
+    if (side || !deps.file) {
         void activateDoc(target);
     }
     renderTabs();
@@ -2107,6 +2118,7 @@ async function activateDoc(doc: any) {
     // 若它被当成了活动文档，直接早退会让「点终端胶囊行打开」毫无反应。
     // 这种情况必须落到完整激活路径：建视图、切到 tabs 层、refreshDockFill 解开占满态。
     if (doc === deps.file && doc.pane) {
+        sideTabs.visited(doc);
         const g0 = groupOfDoc(doc.id);
         if (g0) { g0.activeId = doc.id; focusedGroupId = g0.id; }
         // 同一文档重新激活（单例虚拟文档的入口按钮如活动栏便签 / 点已激活的标签页）：
@@ -2148,6 +2160,7 @@ async function activateDoc(doc: any) {
         if (!g) return;
     }
     if (doc.sideChatMeta?.ownerId) {
+        sideTabs.visited(doc);
         const prior=deps.docs.find((item:any)=>item.id===g.activeId);
         const ref=prior?.path ? prior.id : prior?.sideChatMeta?.fileId;
         if (ref!=null) doc.sideChatMeta.fileId=ref;
@@ -2189,7 +2202,7 @@ async function activateDoc(doc: any) {
             // 预览滚动恢复：此时 DOM 布局已就绪（ace.resize 后），scrollHeight 可读。
             // 纯预览用 doc.previewScrollTop，分屏用 Ace 滚动对齐——解决切回跳到顶部 / 双页不对齐。
             if (deps.file === doc) restorePreviewScroll(doc);
-            // 应用页面 / 编排页同理：切走时 pane 被 display:none 隐藏会把 DOM scrollTop
+            // 应用页面同理：切走时 pane 被 display:none 隐藏会把 DOM scrollTop
             // 钳回 0，回来时按工厂实时存进 doc 的值写回内层 .apppage-scroll。
             if (deps.file === doc) restorePaneScroll(doc);
         }, 0);
@@ -2249,10 +2262,6 @@ function requestCloseDoc(doc: any) {
 function closeDocNow(doc: any, remember: any = true, opts: any = undefined) {
     const idx = deps.docs.indexOf(doc);
     if (idx < 0) return;
-    if (doc.sideChatMeta?.ownerId) {
-        doc.tabUnmount?.();
-        deps.aiPanel?.bridgeSideDraftClosed?.(doc.sideChat);
-    }
     deps.cancelAutoSave(doc);
     // 空白草稿关标签 = 回收站删掉，不弹确认、不留关闭栈（方案 §7.3 第 2 条）
     const blankDraft = isBlankDraft(doc);
@@ -2318,6 +2327,10 @@ function closeDocNow(doc: any, remember: any = true, opts: any = undefined) {
         doc.tabUnmount = null;
     }
     deps.docs.splice(idx, 1);
+    // 真正关闭最后一个标签后再清理，避免解绑回调再次关闭同一文档。
+    if (doc.sideChatMeta?.ownerId && !deps.docs.some((other:any)=>other.sideChat===doc.sideChat)) {
+        deps.aiPanel?.bridgeSideDraftClosed?.(doc.sideChat);
+    }
     externalDocs.syncDirectories();
     doc.markdownLive?.dispose();
     if (doc.editor) {
@@ -2361,7 +2374,11 @@ function closeDocNow(doc: any, remember: any = true, opts: any = undefined) {
         let next: any = null;
         if (g && g.docIds.length) {
             const at = Math.min(idx, g.docIds.length - 1);
-            next = deps.docs.find((d: any) => d.id === g.docIds[at]) || deps.docs.find((d: any) => d.id === g.docIds[0]);
+            const prior = doc.sideChatMeta?.ownerId && doc.sideChatMeta.fileId;
+            if (prior && g.docIds.includes(prior) && !groupDocs(g).some((d:any)=>d.sideChatMeta?.ownerId)) {
+                next = deps.docs.find((d:any)=>d.id===prior);
+            }
+            next ||= deps.docs.find((d: any) => d.id === g.docIds[at]) || deps.docs.find((d: any) => d.id === g.docIds[0]);
         }
         if (!next) {
             const fg = focusedGroup();

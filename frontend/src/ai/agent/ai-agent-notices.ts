@@ -167,7 +167,7 @@ export type AIAgentNoticesDeps = {
     /** 信箱增减回调（头部「信箱」胶囊角标刷新）。 */
     onChanged: () => void;
     /** 上下文超阈时触发一次自动压缩；返回是否已成功起压缩。 */
-    onOverBudget: (session: SessionLike) => boolean;
+    onOverBudget: (session: SessionLike, tokens?: number) => boolean;
     persistSessions: () => void;
     /** 工具 ctx 的键，不由宿主注入（`sendToSessions(input, ctx)` 的形参遮蔽，组合工厂 B6 标注）。 */
     session?: unknown;
@@ -538,7 +538,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
             if (onOverBudget && !record.overBudgetTriggered) {
                 record.overBudgetTriggered = true;
                 let started = false;
-                try { started = !!onOverBudget(session); } catch (e) { started = false; }
+                try { started = !!onOverBudget(session, result.tokens); } catch (e) { started = false; }
                 if (started) {
                     armRetry(sessionId);
                     logDelivery(sessionId, 'pending', 'over_budget_compacting', record);
@@ -874,10 +874,22 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
     // 可投递会话列表：默认只列同工作区（跨工作区标题不进当前上下文，防串味）。排除对象默认是面板当前会话
     // （模型工具面的「不能投给自己」语境）；用户选择器显式传 excludeSessionId 覆盖它——会话发起（消息操作条 / 支线标签页）
     // 传发起方 id，这样面板当前会话仍是合法目标；全局入口（侧栏 / ＋菜单）传 null 表示不排除任何人。
-    function listSessionsForSend(options?: any) {
+    function listSessionsForSend(options?: any, caller?: SessionLike) {
         const opts = options || {};
-        const current = currentSession();
+        const current = caller ?? currentSession();
         const hasExclude = Object.prototype.hasOwnProperty.call(opts, 'excludeSessionId');
+        const relation = opts.relation ?? 'all';
+        if (!['all', 'children', 'parent', 'siblings'].includes(relation)) {
+            throw new Error('relation 仅支持 all / children / parent / siblings');
+        }
+        // 后台调用以实际发起者为准。先匹配关系，再按最近活动截取 50 条。
+        const matchesRelation = (row: SessionLike) => {
+            if (relation === 'all') return true;
+            if (!current?.id || row.id === current.id) return false;
+            if (relation === 'children') return row.sideOf === current.id;
+            if (!current.sideOf) return false;
+            return relation === 'parent' ? row.id === current.sideOf : row.sideOf === current.sideOf;
+        };
         const excludeId = hasExclude
             ? (opts.excludeSessionId == null ? '' : String(opts.excludeSessionId))
             : (current ? current.id : '');
@@ -895,6 +907,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
         return getSessions()
             .filter((session: any) => session && !session.archivedAt)
             .filter((session: any) => !excludeId || session.id !== excludeId)
+            .filter(matchesRelation)
             .filter((session: any) => {
                 if (wantWorkspace) return workspaceKeyOf(session) === wantWorkspace;
                 if (includeAll || !ownKey) return true;
@@ -907,8 +920,9 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
             .slice(0, 50);
     }
 
-    function sessionListText(options?: any) {
-        const rows = listSessionsForSend(options);
+    function sessionListText(options?: any, caller?: SessionLike) {
+        // 工具始终排除真实发起者，只有 UI 选择器可以覆盖排除项。
+        const rows = listSessionsForSend(caller ? {...options, excludeSessionId: caller.id} : options, caller);
         if (!rows.length) {
             return '没有符合条件的会话（默认只列同工作区、未归档、不含当前会话；可传 allWorkspaces=true 跨工作区，或用 workspace 指定某个工作区，或放宽 state / unreadOnly / titleContains 过滤）。';
         }
@@ -918,7 +932,11 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
             const stateText = state === 'streaming' ? '运行中' : (state === 'compacting' ? '压缩中' : '空闲');
             lines.push('- ' + session.id + ' · ' + (session.title || '新会话') + ' · ' + stateText +
                 (session.unread ? ' · 未读' : '') +
-                (session.group ? ' · 分组：' + session.group : ''));
+                (session.group ? ' · 分组：' + session.group : '') +
+                (session.sideOf ? ' · sideOf=' + session.sideOf : '') +
+                (session.sideChatMode ? ' · sideChatMode=' + session.sideChatMode : '') +
+                (session.sideChatMode === 'ask' || session.sideChatMode === 'unsupported'
+                    ? ' · 不可调用工具' : ' · 工具调用受权限限制'));
         }
         lines.push('用 session_send(targetSessionIds=[…], message=…) 投递；能单播不要组播。');
         return lines.join('\n');

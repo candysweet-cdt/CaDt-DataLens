@@ -1,6 +1,8 @@
 // ai-tool-cards.js：工具卡 / 审批卡渲染（命令审批、写审批、Env、Ask 卡、diff 预览、工具消息壳、助手消息更新）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // 折叠状态 Map 与转录 Map 经 ctx 注入（引用稳定）；dismissedPlanApproval 经 setDismissedPlanApproval 写。
+import {conversationOverlayHost,ownConversationPreview} from '../../core/conversation/conversation-lifecycle.ts';
+import {bindAgentObjectSource, bindPlanObjectSource} from '../chat/composer-persistent-objects.ts';
 import {spawnCapabilityText} from './ai-tool-card-text.ts';
 import {blockedToolLabel} from '../chat/ai-tool-failure-guard.ts';
 import {createToolCardParts, planApprovalInstruction, toolIsLive} from './ai-tool-card-parts.ts';
@@ -14,7 +16,7 @@ import {iconSvg} from '../../core/icons.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/render/widget.ts';
 import {createCodeHighlightCache, decodeMermaidSource} from '../../core/render/markdown.ts';
-import {Button, IconButton, createBlockToolbar, bindBlockToolbarSafeHover, createButton, createCopyButton} from '../../core/ui/public.ts';
+import {Button, IconButton, createPreviewLayer, createBlockToolbar, bindBlockToolbarSafeHover, createButton, createCopyButton} from '../../core/ui/public.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
@@ -350,7 +352,7 @@ export type AIToolCardsDeps = {
     /** 对话区异步提问卡点「回答」：把这条待答提问送回底部接管区。 */
     openAsyncAsk: (message: unknown, session: unknown) => void;
     openTargets: (targets: ReadonlyArray<{path: string; line?: number; column?: number}>) => void;
-    openWidgetFullscreen: (node: HTMLElement) => void;
+    openWidgetFullscreen: (svg:unknown,label:string,origin:HTMLElement) => void;
     /** ```model 围栏卡片的「预览」：内容区标签页开只读 3D 视图（可旋转缩放）。可缺省。 */
     openModelPreview?: ((code: string, label: string) => unknown) | null;
     persistSessions: () => void;
@@ -359,7 +361,7 @@ export type AIToolCardsDeps = {
     resolveAIImages: (root: HTMLElement) => void;
     scopeRootOf: (session: unknown) => string;
     /** 计划审批卡的「本轮不再提醒」开关（值是空串/会话键，不是布尔）。 */
-    setDismissedPlanApproval: (value: string) => void;
+    setDismissedPlanApproval: (value:string,id:string) => void;
     settings: {aiShowThinking?: boolean; aiAlwaysCollapse?: boolean} & Record<string, unknown>;
     streamOf: (session: unknown) => unknown;
     /** 子代理转录（subagents 域持有的 Map；按 agent.key / toolCallId 取该卡片的轮次列表）。 */
@@ -476,15 +478,6 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         }
         if (approval.kind === 'action') {
             renderActionApprovalBody(container, message, approval);
-            return;
-        }
-        if (approval.kind === 'orchestration') {
-            const result = document.createElement('div');
-            result.className = 'ai-approval-result ' + approval.state;
-            result.textContent = approval.state === 'approved'
-                ? (message.content || '编排计划已批准')
-                : (approval.state === 'denied' ? '已取消本次编排' : '编排计划已取消');
-            container.appendChild(result);
             return;
         }
         // skipMeta：工具卡头部已带路径与 diff 统计时，正文不再重复
@@ -766,7 +759,8 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         const isCommand = message.name === 'run_command' || message.name === 'background_command';
         // 读取卡：路径名即超链接（点击在标签页打开并跳到读取起始行）。按行读取（startLine/endLine）
         // 额外支持展开折叠——正文显示带行号的内容片段，让用户直接核对 AI 读了哪几行。
-        const isRead = message.name === 'read_file';
+        // 旧转录可能只剩一段结果，仍应允许展开查看。
+        const isRead = message.name === 'read_file' && !message.transcriptOnly;
         let readLineRange = '';
         if (isRead) {
             try {
@@ -804,6 +798,10 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         let statusOnlyBody = false;
         const head = document.createElement('div');
         head.className = 'ai-tool-head';
+        if (!message.sideInherited && message.name === 'spawn_agent' && message.agent) {
+            const {id, name, state, artifactDir} = message.agent;
+            bindAgentObjectSource(head, session, {subId: id, name, state, rootSessionId: artifactDir});
+        }
         const toggle = Button({label: '展开工具输出', appearance: 'plain', className: 'ai-tool-head-toggle'});
         toggle.textContent = '';
         head.appendChild(toggle);
@@ -888,6 +886,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             // 计划的对话区唯一入口：点开虚拟只读预览（未批准）或 .cadt/plan/ 文件（已批准）
             const view = Button({label: '查看计划', appearance: 'plain', className: 'ai-tool-plan-open',
                 tip: '在标签页查看这份计划（未批准为只读预览，批准后是工作区文件）'});
+            if (!message.sideInherited) bindPlanObjectSource(view, session);
             view.addEventListener('click', (e) => {
                 e.stopPropagation(); // 别冒泡到卡头的折叠 toggle
                 openPlan(session || currentSession());
@@ -1444,32 +1443,11 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
     // 不能挂 .ai-md 父层（单条消息气泡只有一屏不到高，查看层会被压成扁条）。
     // Esc/关闭一律走 overlayStack（lightbox 档，与图片灯箱同档）：本层自带遮罩，
     // 点击空白或关闭钮收口到同一条 dispose 路径，不自挂 window 级 Esc 监听。
-    let tableFullscreenHandle: any = null;
-    let tableFullscreenEl: any = null;
-    function closeTableFullscreen() {
-        if (tableFullscreenHandle) {
-            tableFullscreenHandle.dispose();
-            tableFullscreenHandle = null;
-        }
-        if (tableFullscreenEl) {
-            tableFullscreenEl.remove();
-            tableFullscreenEl = null;
-        }
-    }
     function openTableFullscreen(table: any) {
         if (!table) return;
-        closeTableFullscreen();
-        const host = (table.closest && (table.closest('.agentview-pane') || table.closest('#ai-panel'))) || document.body;
-        const layer = document.createElement('div');
-        layer.className = 'ai-table-fullscreen hidden' + (host === document.body ? ' ai-table-fullscreen-fixed' : '');
-        layer.setAttribute('role', 'dialog');
-        layer.setAttribute('aria-modal', 'true');
-        layer.setAttribute('aria-label', '表格全屏查看');
-        const head = document.createElement('div');
-        head.className = 'ai-table-fullscreen-head';
-        const title = document.createElement('span');
-        title.className = 'ai-table-fullscreen-title';
-        title.textContent = '表格';
+        const host = conversationOverlayHost(table) || document.body;
+        const {layer,head} = createPreviewLayer(host,'表格全屏查看','表格');
+        layer.classList.add('hidden');
         const clone = table.cloneNode(true);
         clone.removeAttribute('data-md-table');
         const meta = document.createElement('span');
@@ -1483,23 +1461,27 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         hint.className = 'ai-table-fullscreen-hint';
         hint.textContent = 'Esc 或点击空白处关闭';
         const closeBtn = IconButton({icon: 'close', accessibleName: '关闭表格全屏', appearance: 'plain', className: 'ai-table-fullscreen-close'});
-        head.append(title, meta, hint, closeBtn);
+        head.append(meta, hint, closeBtn);
         const stage = document.createElement('div');
         stage.className = 'ai-table-fullscreen-stage';
         const card = document.createElement('div');
         card.className = 'ai-table-fullscreen-card';
         card.appendChild(clone);
         stage.appendChild(card);
-        layer.append(head, stage);
+        layer.append(stage);
         host.appendChild(layer);
-        tableFullscreenEl = layer;
+        function closeTableFullscreen(){
+            release();
+            handle.dispose();
+            layer.remove();
+        }
+        const release=ownConversationPreview(host,closeTableFullscreen);
         const handle = overlayStack.open({
             id: 'ai-table-fullscreen',
             kind: 'lightbox',
             el: layer,
             onClose: () => { closeTableFullscreen(); return true; },
         });
-        tableFullscreenHandle = handle;
         layer.classList.remove('hidden');
         closeBtn.addEventListener('click', () => closeTableFullscreen());
         layer.addEventListener('click', (e) => {
@@ -1719,11 +1701,12 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         if (meta) {
             // 流式每帧都会走到这里；名字 / 模型 / 时间没变就别清空重建整行
             // （同类「无谓 DOM 重建」，会丢 hover 与选区）。
-            const metaSig = [assistantName(), message.model || '', aiFormatTime(message.ts)].join('\u0001');
+            const speaker = options?.session?.advisorDialogue ? '顾问代理' : assistantName();
+            const metaSig = [speaker, message.model || '', aiFormatTime(message.ts)].join('\u0001');
             if (meta.dataset.renderSig !== metaSig) {
                 meta.innerHTML = '';
                 const who = document.createElement('span');
-                who.textContent = assistantName();
+                who.textContent = speaker;
                 const model = document.createElement('span');
                 model.className = 'ai-model';
                 model.textContent = message.model || '';

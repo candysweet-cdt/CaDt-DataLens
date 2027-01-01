@@ -158,6 +158,7 @@ export function duplicateAccountInConfig(raw: Record<string, unknown>, id: strin
     while (profiles.some((p: any) => p && p.id === newId)) newId = makeId('profile-');
     const copy = JSON.parse(JSON.stringify(profile));
     copy.id = newId;
+    copy.preferWebSocket = false;
     copy.name = (profile.name || '账号') + ' 副本';
     copy.models = JSON.parse(JSON.stringify(effectiveModelsOf(raw, profile)));
     copy.lastModelId = effectiveLastModelIdOf(raw, profile);
@@ -196,13 +197,17 @@ export function syncGroupFromAccountInConfig(raw: Record<string, unknown>, id: s
     const meta = groupOf(raw, source);
     if (!meta) return 0;
     const targets = profilesOf(raw).filter((p: any) => p && p.groupId === meta.id && p.id !== source.id);
-    for (const target of targets) {
-        for (const key of GROUP_SYNC_FIELDS) {
-            target[key] = typeof source[key] === 'object' && source[key] !== null
-                ? JSON.parse(JSON.stringify(source[key])) : source[key];
-        }
-    }
+    for (const target of targets) syncAccountConnectionFields(source, target);
     return targets.length;
+}
+
+/** 两窗统一的组内同步白名单。目标改变时撤销旧端点的 WebSocket 偏好，不从源账号继承。 */
+export function syncAccountConnectionFields(source: Record<string, unknown>, target: Record<string, unknown>) {
+    if (target.provider !== source.provider || target.baseURL !== source.baseURL) target.preferWebSocket = false;
+    for (const key of GROUP_SYNC_FIELDS) {
+        target[key] = typeof source[key] === 'object' && source[key] !== null
+            ? JSON.parse(JSON.stringify(source[key])) : source[key];
+    }
 }
 
 function emptyUsageConfig(): Record<string, unknown> {
@@ -237,6 +242,7 @@ export function duplicateGroupInConfig(raw: Record<string, unknown>, groupId: st
         let id = makeId('profile-');
         while (profiles.some((p: any) => p && p.id === id)) id = makeId('profile-');
         copy.id = id;
+        copy.preferWebSocket = false;
         copy.name = (member.name || '未命名账号') + ' 副本';
         copy.apiKey = '';
         copy.models = [];

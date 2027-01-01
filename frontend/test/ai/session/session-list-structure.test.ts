@@ -38,9 +38,6 @@ const base = (ordered: Session[], over: Record<string, unknown> = {}) => ({
     groupOverrideOf: () => undefined,
     pageCountOf: () => undefined,
     subgroupFoldedOf: () => false,
-    orchParentOf: () => '',
-    isOrchChild: () => false,
-    orchGroupExpanded: () => true,
     ...over,
 });
 
@@ -76,8 +73,8 @@ test('结构键：置顶区在前，分区变化换键', () => {
     assert.notEqual(keyOf(plain), keyOf(pinned), '置顶会搬动节点，必须换键');
     // 置顶徽标（条目标题行的针）也计入条目 token
     assert.notEqual(
-        itemStructureToken({pinned: true, archived: false, sideBadge: false, overLimit: false, schedIds: [], orchParent: null, orchChild: null}),
-        itemStructureToken({pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: [], orchParent: null, orchChild: null}),
+        itemStructureToken({pinned: true, archived: false, sideBadge: false, overLimit: false, schedIds: []}),
+        itemStructureToken({pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: []}),
     );
 });
 
@@ -93,11 +90,15 @@ test('结构键：工作区分组折叠后不产出条目，折叠态计入键',
     assert.notEqual(keyOf(open), keyOf(folded), '折叠必须换键，否则收起不生效');
 });
 
-test('结构键：过滤时命中分组强制展开（折叠态被忽略）', () => {
+test('结构键：筛选结果按当前临时折叠状态更新，包括仅工作区名称命中的会话', () => {
     const list = [session('a', {wsKey: 'ws1', wsPath: 'D:/ws1'}), session('b', {wsKey: 'ws2', wsPath: 'D:/ws2'})];
-    const src = base(list, {groupOverrideOf: (key: string) => (key === 'ws2' ? false : undefined), filterText: 'b'});
+    const src = base(list, {groupOverrideOf: () => true, filterText: '项目', filterHits: new Set(['b'])});
     const items = captureSessionListStructure(src).nodes.filter((n) => n.kind === 'item');
     assert.deepEqual(items.map((n: any) => n.id), ['b'], '命中项必须展开可见');
+    const closed = {...src, groupOverrideOf: () => false};
+    assert.notEqual(keyOf(src), keyOf(closed));
+    assert.ok(!kinds(closed).includes('item'));
+    assert.ok(!kinds({...src, sectionFolded: () => true}).includes('groupHead'));
 });
 
 test('结构键：子分组折叠后不产出条目，折叠态计入键', () => {
@@ -130,27 +131,6 @@ test('结构键：当前会话即使排在分页之外也保持可见（含批�
     const nodes = captureSessionListStructure(base(list, {currentId: last})).nodes;
     assert.ok(nodes.some((n: any) => n.kind === 'item' && n.id === last), '当前会话不能被分页藏掉');
     assert.notEqual(keyOf(base(list)), keyOf(base(list, {currentId: last})), 'current 参与结构，必须换键');
-});
-
-test('结构键：编排批次子项跟随父会话折叠，当前批次会话不被藏', () => {
-    const list = [
-        session('parent'),
-        session('child', {wsKey: 'ws1'}),
-    ];
-    const collapsed = base(list, {
-        isOrchChild: (id: string) => id === 'child',
-        orchParentOf: (id: string) => (id === 'child' ? 'parent' : ''),
-        orchGroupExpanded: () => false,
-    });
-    assert.deepEqual(captureSessionListStructure(collapsed).nodes.filter((n) => n.kind === 'item').map((n: any) => n.id), ['parent']);
-    const viewing = base(list, {
-        currentId: 'child',
-        isOrchChild: (id: string) => id === 'child',
-        orchParentOf: (id: string) => (id === 'child' ? 'parent' : ''),
-        orchGroupExpanded: () => false,
-    });
-    assert.ok(captureSessionListStructure(viewing).nodes.some((n: any) => n.id === 'child'), '正在看的批次会话不能被藏');
-    assert.notEqual(keyOf(collapsed), keyOf(viewing));
 });
 
 test('结构键：归档区开合与条数计入键', () => {
@@ -217,7 +197,7 @@ test('结构键：条目内容（标题）不进键——标题变化走快路�
 });
 
 test('itemStructureToken：每类徽标都计入，无徽标为空串', () => {
-    const none = {pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: [] as string[], orchParent: null, orchChild: null};
+    const none = {pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: [] as string[]};
     assert.equal(itemStructureToken(none), '');
     const once = (patch: Record<string, unknown>) => itemStructureToken({...none, ...patch});
     assert.notEqual(once({pinned: true}), '');
@@ -225,30 +205,18 @@ test('itemStructureToken：每类徽标都计入，无徽标为空串', () => {
     assert.notEqual(once({sideBadge: true}), '');
     assert.notEqual(once({overLimit: true}), '');
     assert.notEqual(once({schedIds: ['t1']}), once({schedIds: ['t1', 't2']}), '定时任务数量影响「定时 N」文案');
-    assert.notEqual(
-        once({orchParent: {done: 1, total: 3, failed: false, attention: false, openable: true}}),
-        once({orchParent: {done: 2, total: 3, failed: false, attention: false, openable: true}}),
-    );
-    assert.notEqual(
-        once({orchChild: {batchId: 'B1', status: 'running'}}),
-        once({orchChild: {batchId: 'B1', status: 'done'}}),
-    );
 });
 
-test('resolveListClickTarget：状态 / 定时 / 编排 / 更多 / 条目 / 背景归属', () => {
+test('resolveListClickTarget：状态 / 定时 / 更多 / 条目 / 背景归属', () => {
     const chain = (hit: string[]) => (selector: string) => (hit.includes(selector) ? ({} as Element) : null);
     assert.equal(resolveListClickTarget(chain(['.ai-session-stop', '.ai-session-item'])), 'stop');
     assert.equal(resolveListClickTarget(chain(['.ai-session-badge.sched', '.ai-session-item'])), 'sched');
-    assert.equal(resolveListClickTarget(chain(['.ai-session-orch-open', '.ai-session-item'])), 'orch-open');
-    assert.equal(resolveListClickTarget(chain(['.ai-session-orch-toggle', '.ai-session-item'])), 'orch-toggle');
     assert.equal(resolveListClickTarget(chain(['.ai-session-more', '.ai-session-item'])), 'more');
     assert.equal(resolveListClickTarget(chain(['.ai-session-tag-badge', '.ai-session-item'])), 'tag');
     assert.equal(resolveListClickTarget(chain(['.ai-session-item'])), 'item');
     assert.equal(resolveListClickTarget(chain([])), 'none');
     // 停止按钮优先于「更多」：两者都是条目内的按钮，点停止不能被当成打开菜单
     assert.equal(resolveListClickTarget(chain(['.ai-session-stop', '.ai-session-more', '.ai-session-item'])), 'stop');
-    // 编排折叠箭头不能被当成「点整条切会话」
-    assert.equal(resolveListClickTarget(chain(['.ai-session-orch-toggle', '.ai-session-item'])), 'orch-toggle');
 });
 
 test('structureKeyOf：序列化可区分各类节点', () => {
@@ -284,7 +252,7 @@ test('最近按运行排序；编辑过的空会话及已归档不会挤进来',
         if (section === 'recent') assert.ok(!folded.nodes.some(n => n.kind === 'recentItem'));
         if (section === 'workspace') assert.ok(!folded.nodes.some(n => n.kind === 'groupHead'));
     }
-    const search = captureSessionListStructure(base(rows, {filterText: 'old', sectionFolded: () => true})).nodes;
+    const search = captureSessionListStructure(base(rows, {filterText: 'old'})).nodes;
     assert.deepEqual(search.filter(n => 'id' in n).map(n => 'id' in n && n.id), ['old']);
 });
 
@@ -312,7 +280,7 @@ test('「标签 ›」分区与条目 tagsToken：骨架节点、折叠、筛选
     assert.notEqual(key({items: [{...baseRow, token: 't2'}]}), key(), '条目 tagsToken 变化改变骨架键');
     assert.notEqual(key({hasMore: true}), key(), '显示更多分页行计入骨架键');
 
-    const noTags = itemStructureToken({pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: [], orchParent: null, orchChild: null});
-    const tagA = itemStructureToken({pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: [], orchParent: null, orchChild: null, tagsToken: 'inline:1:A'});
+    const noTags = itemStructureToken({pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: []});
+    const tagA = itemStructureToken({pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: [], tagsToken: 'inline:1:A'});
     assert.notEqual(tagA, noTags, 'tagsToken 计入条目结构 token');
 });

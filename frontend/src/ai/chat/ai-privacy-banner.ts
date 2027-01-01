@@ -118,8 +118,10 @@ export function evaluatePrivacyBannerView(input: PrivacyBannerViewInput): Privac
     };
 }
 
+import {composerControl} from '../../core/text/composer-editor.ts';
 export type PrivacyBannerHost = {
-    getInputEl: () => HTMLTextAreaElement | null;
+    before?:HTMLElement; signal?:AbortSignal;
+    getInputEl: () => HTMLElement | null;
     getAttachments: () => any[];
     getCurrentSession: () => any;
     getAccountPrivacy: (session: any) => AccountPrivacyConfig;
@@ -136,12 +138,12 @@ const NOOP_BANNER = {
 
 export function createAIPrivacyBanner(deps: PrivacyBannerHost) {
     if (typeof document === 'undefined' || typeof document.createElement !== 'function'
-        || typeof document.querySelector !== 'function' || !document.querySelector('.ai-bottom-stack')) {
+        || typeof document.querySelector !== 'function' || (!deps.before && !document.querySelector('.ai-bottom-stack'))) {
         return NOOP_BANNER;
     }
     const root = document.createElement('div');
     root.className = 'ai-privacy-banner hidden';
-    root.id = 'ai-privacy-banner';
+    if(!deps.before) root.id = 'ai-privacy-banner';
 
     const icon = document.createElement('span');
     icon.className = 'ai-privacy-banner-icon';
@@ -164,17 +166,18 @@ export function createAIPrivacyBanner(deps: PrivacyBannerHost) {
     // 挂载到 .ai-bottom-stack 的 #ai-ctx-banner 与 #ai-todos 之间
     const stack = document.querySelector<HTMLElement>('.ai-bottom-stack');
     const todosEl = document.getElementById('ai-todos');
-    if (stack) stack.insertBefore(root, todosEl && todosEl.parentElement === stack ? todosEl : null);
+    if(deps.before) deps.before.before(root);
+    else if (stack) stack.insertBefore(root, todosEl && todosEl.parentElement === stack ? todosEl : null);
     else root.classList.add('hidden');
 
     const confirmedHighRiskSessions = new Set<string>();
     let boundSessionId = '';
-    let lastInputEl: HTMLTextAreaElement | null = null;
+    let lastInputEl: HTMLElement | null = null;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
     function collectInputs() {
         const inputEl = deps.getInputEl();
-        const text = inputEl ? String(inputEl.value || '') : '';
+        const text = inputEl ? String(composerControl(inputEl).value || '') : '';
         const atts = deps.getAttachments() || [];
         const attTexts: string[] = [];
         let hasMedia = false;
@@ -259,6 +262,7 @@ export function createAIPrivacyBanner(deps: PrivacyBannerHost) {
             session, accountPrivacy: deps.getAccountPrivacy(session), switchChecked: false,
         });
         const doOff = () => {
+            if(deps.signal?.aborted || deps.getCurrentSession()?.id!==sid) return;
             confirmedHighRiskSessions.add(sid);
             setComposerSwitchChecked(sid, false);
             switchBuilt.control.checked = false;
@@ -306,20 +310,25 @@ export function createAIPrivacyBanner(deps: PrivacyBannerHost) {
             pop.remove();
             ac.abort();
         };
+        deps.signal?.addEventListener('abort',close,{once:true,signal:ac.signal});
         attachDismissibleLayer({id: 'ai-privacy-info-pop', kind: 'popover', element: pop, anchor, outside: true, close}, ac.signal);
     }
 
-    onComposerSwitchChange((sid, checked) => {
+    const unsubscribe = onComposerSwitchChange((sid, checked) => {
         const cur = String(deps.getCurrentSession()?.id || '');
         if (sid !== cur) return;
         switchBuilt.control.checked = checked;
         refreshNow();
     });
-    onPrivacyRoundProgress((sid) => {
+    const untrack = onPrivacyRoundProgress((sid) => {
         if (sid === String(deps.getCurrentSession()?.id || '')) scheduleRefresh();
     });
-    onAppEvent('ai-config-changed', () => scheduleRefresh());
-    window.addEventListener('ai-privacy-changed', () => refreshNow());
+    deps.signal?.addEventListener('abort',()=>{
+        unsubscribe(); untrack(); root.remove();
+        if(debounceTimer) clearTimeout(debounceTimer);
+    },{once:true});
+    if(!deps.signal) onAppEvent('ai-config-changed', () => scheduleRefresh());
+    window.addEventListener('ai-privacy-changed', () => refreshNow(),{signal:deps.signal});
 
     return {
         element: root,

@@ -61,7 +61,7 @@ test('聊天分区：会话段排除聊天；聊天段独立渲染并复用会�
 test('列表重建期间逐行生成条目和计算标签布局都不再读取容器宽度', () => {
     const work = list.slice(list.indexOf('const snapshot = incremental.computeStructure('), list.indexOf('function renderChatSection('));
     const chat = list.slice(list.indexOf('function renderChatItem('), list.indexOf('function showSessionMenu('));
-    assert.match(work, /incremental\.computeStructure\(listWidth\)/);
+    assert.match(work, /incremental\.computeStructure\(listWidth, hits\)/);
     assert.match(work, /tagBadgePlan\(session.tags, listWidth,/);
     assert.match(chat, /tagBadgePlan\(session.tags, width,/);
     assert.doesNotMatch(work + chat, /\.clientWidth\b/);

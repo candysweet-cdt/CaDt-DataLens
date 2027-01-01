@@ -7,7 +7,7 @@ export type ContentLayerName = 'tabs' | 'welcome' | 'reading' | 'home' | 'onboar
 export type ContentLayerCommand = Exclude<ContentLayerName, 'onboarding'> | 'restore';
 
 export type ContentLayerDeps = {
-    /** #tabs-host：标签页宿主，装的是所有标签页（浏览器 / 终端 / 数据库表格 / 编排…），不只是文本编辑器 */
+    /** #tabs-host：标签页宿主，装的是所有标签页（浏览器 / 终端 / 数据库表格…），不只是文本编辑器 */
     tabs: HTMLElement | null;
     welcome: HTMLElement | null;
     reading?: HTMLElement | null;

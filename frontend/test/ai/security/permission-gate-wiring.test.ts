@@ -2,7 +2,7 @@
 //
 // 表本身的行为在 permission-policy.test.ts 里；这里钉「真的接上了、且没接漏」：
 // ① 执行侧 deny-only 兜底存在（executeToolInner 入口，读目录 group → 查表 → 只拦 deny）；
-// ② 工具表末端按表过滤（toolsForScope 的两个返回点都过 filterByScopePolicy）；
+// ② 工具表末端按表过滤（toolsForScope 的完整工具表经过 filterByScopePolicy）；
 // ③ 六个页面交互分支都调用 browserActGate（漏一个 = 该工具在 read 档能直接执行）；
 // ④ 动作审批卡支持通用 rememberLabel，decideApproval 会把站点记进会话。
 
@@ -27,11 +27,9 @@ test('执行侧 deny-only 兜底：入口按能力表判定，只拦 deny', () =
     assert.ok(panel.includes('if (policyDenied) return policyDenied;'));
 });
 
-test('工具表末端过滤：两个返回点都过 filterByScopePolicy', () => {
+test('工具表末端过滤：完整工具表经过 filterByScopePolicy', () => {
     assert.ok(toolDefs.includes("import {capabilityOfTool, resolveScopePolicy} from '../security/permission-policy.ts';"));
     assert.ok(toolDefs.includes('function filterByScopePolicy(list: any, scope: any, planMode: any)'));
-    assert.ok(toolDefs.includes('return filterByScopePolicy(list.filter((def: any) => def && allowed.has(def.name)), scope, planMode);'),
-        '编排角色分支的返回也要过滤');
     assert.ok(toolDefs.includes('return filterByScopePolicy(list, scope, planMode);'), '完整工具表的返回要过滤');
 });
 

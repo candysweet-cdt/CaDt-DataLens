@@ -96,7 +96,7 @@ export function browserSnapshotText(page: any) {
         for (const el of page.inputs.slice(0, 30)) {
             lines.push('- ' + el.tag + (el.type ? '[' + el.type + ']' : '') +
                 (el.id ? '#' + el.id : '') + (el.name ? '[name=' + el.name + ']' : '') +
-                (el.value ? ' 值=' + el.value : '') + (el.selector ? ' 选择器=' + el.selector : ''));
+                (el.selector ? ' 选择器=' + el.selector : ''));
         }
     }
     if (Array.isArray(page.links) && page.links.length) {

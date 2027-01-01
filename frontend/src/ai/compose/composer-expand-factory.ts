@@ -8,21 +8,25 @@
 // 面板（ai-panel.ts）只保留接线：构造本工厂 + 把 bridge* 方法转发出去。
 import { createAIComposerExpandBridge } from '../chat/ai-composer-expand-bridge.ts';
 import { quoteFullDoc } from '../chat/ai-quote.ts';
+import {openComposerReference} from '../chat/composer-entity-open.ts';
+import type {ComposerAtom} from '../chat/composer-document.ts';
 
 type ExpandHost = { refresh: () => void };
 
+import {composerControl} from '../../core/text/composer-editor.ts';
+import type {ComposerEditable} from '../chat/composer-editable.ts';
 export type ComposerExpandFactoryDeps = {
+    textOnly?:boolean;
+    document: {editor?: ComposerEditable | null; read: () => string; write: (text:string) => void};
     currentSession: () => { id?: string; title?: string } | null;
-    readComposerText: () => string;
-    writeComposerText: (text: string) => void;
     getAttachments: () => unknown[];
     addAttachment: (item: unknown) => boolean;
     removeAttachmentById: (id: unknown) => void;
     attachmentsFromDataTransfer: (data: unknown) => Promise<unknown[]>;
     clipboard: {
         files: (opts?: { currentImages?: unknown[] }) => Promise<unknown[]>;
-        menu: (e: MouseEvent, input: HTMLTextAreaElement, isCurrent: () => boolean) => void;
-        text: (text: string, input: HTMLTextAreaElement, isCurrent: () => boolean) => Promise<boolean> | null;
+        menu: (e: MouseEvent, input: HTMLElement, isCurrent: () => boolean) => void;
+        text: (text: string, input: HTMLElement, isCurrent: () => boolean) => Promise<boolean> | null;
     };
     pickAttachmentFiles: (opts?: { currentImages?: unknown[] }) => Promise<unknown[]>;
     openAttachmentDoc: (item: unknown) => void;
@@ -71,8 +75,8 @@ export function createAIComposerExpandDomain(deps: ComposerExpandFactoryDeps) {
 
     const bridge = createAIComposerExpandBridge({
         currentSession: deps.currentSession,
-        readComposerText: deps.readComposerText,
-        writeComposerText: deps.writeComposerText,
+        readComposerText: deps.document.read,
+        writeComposerText: deps.document.write,
         getAttachments: deps.getAttachments,
         addAttachment: deps.addAttachment,
         removeAttachmentById: deps.removeAttachmentById,
@@ -85,17 +89,7 @@ export function createAIComposerExpandDomain(deps: ComposerExpandFactoryDeps) {
             const doc = quoteFullDoc(item as any);
             deps.openVirtualDoc(doc.name, doc.content, { readOnlyFixed: true, viewKind: 'document' });
         },
-        openRefAt: (item: unknown) => {
-            if (typeof deps.openTargets !== 'function') return;
-            const it = item as any;
-            if (!it || !it.path) return;
-            const start = (it.range && it.range.start) || it.start || {};
-            deps.openTargets([{
-                path: it.path,
-                line: Number(start.line) || 0,
-                column: Number(start.column) || 0,
-            }]);
-        },
+        openRefAt: item => openComposerReference(deps.openTargets,item as ComposerAtom),
         notifyExpandHosts: notifyHosts,
         // 输入区正文变化：正文对账走宿主表（附件通知同一张表，语义不同只按 host 刷新）
         onComposerTextChanged: notifyHosts,
@@ -104,12 +98,12 @@ export function createAIComposerExpandDomain(deps: ComposerExpandFactoryDeps) {
 
     // 面板 bridge* 方法的薄转发表（主文件只展开这一行，不逐个写转发）
     // 展开页始终按目标 ID 取输入实例；卸载后旧实例立即失效。
-    const main = {bridge, clipboard:deps.clipboard};
+    const main = {textOnly:deps.textOnly,bridge, clipboard:deps.clipboard,editor:deps.document.editor};
     const mounted = new Map<string, typeof main>();
     const target = (id:string) => mounted.get(id) || main;
     function registerComposer(id:string, source:ComposerExpandFactoryDeps) {
         const instance = createAIComposerExpandDomain(source);
-        const entry = {bridge:instance.bridge, clipboard:source.clipboard};
+        const entry = {textOnly:source.textOnly,bridge:instance.bridge, clipboard:source.clipboard,editor:source.document.editor};
         mounted.set(id,entry);
         notifyHosts(id);
         return () => {
@@ -119,18 +113,28 @@ export function createAIComposerExpandDomain(deps: ComposerExpandFactoryDeps) {
         };
     }
     const bridgeMethods = {
-        bridgeComposerExpandState: (id: string) => target(id).bridge.state(id),
+        bridgeComposerExpandMount: (id:string,host:HTMLElement) => {
+            const source=target(id);
+            const current=()=>source===target(id) && source.bridge.state(id).ok;
+            if (!source.editor || !current()) return null;
+            return {current,dispose:source.editor.mount(host,current)};
+        },
+        bridgeComposerExpandState: (id: string) => {
+            const source=target(id);
+            const state=source.bridge.state(id);
+            return source.textOnly ? {...state,textOnly:true} : state;
+        },
         bridgeComposerExpandRead: (id: string) => target(id).bridge.readText(id),
         bridgeComposerExpandWrite: (id: string, text: string) => target(id).bridge.writeText(id, text),
         bridgeComposerExpandAttachments: (id: string) => target(id).bridge.attachmentsOf(id),
         bridgeComposerExpandRenderAttachments: (id: string, container: HTMLElement) => target(id).bridge.renderAttachmentsInto(id, container),
         bridgeComposerExpandAttachFromDataTransfer: (id: string, data: unknown) => target(id).bridge.attachFromDataTransfer(id, data),
         bridgeComposerExpandAttachClipboard: (id: string) => target(id).bridge.attachFromClipboard(id),
-        bridgeComposerExpandEditMenu: (id: string, e: MouseEvent, input: HTMLTextAreaElement) => {
-            const isCurrent = () => target(id).bridge.state(id).ok && input.isConnected && !input.disabled;
+        bridgeComposerExpandEditMenu: (id: string, e: MouseEvent, input: HTMLElement) => {
+            const isCurrent = () => target(id).bridge.state(id).ok && input.isConnected && !composerControl(input).disabled;
             if (isCurrent()) target(id).clipboard.menu(e, input, isCurrent);
         },
-        bridgeComposerExpandPasteText: (id: string, text: string, input: HTMLTextAreaElement) => {
+        bridgeComposerExpandPasteText: (id: string, text: string, input: HTMLElement) => {
             const isCurrent = () => target(id).bridge.state(id).ok;
             return isCurrent() ? target(id).clipboard.text(text, input, isCurrent) : Promise.resolve(false);
         },

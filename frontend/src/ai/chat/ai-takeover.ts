@@ -8,7 +8,6 @@ import {createSwitch, createCheckbox} from '../../core/ui/form-controls.ts';
 import {createMarkerButton} from '../../core/ui/public.ts';
 import {humanSizeBytes} from '../tools/ai-file-tools.ts';
 import {AI_WRITE_SCOPES, AI_DELETE_BULK_WARN, AI_DELETE_SIZE_ASK} from '../core/ai-constants.ts';
-import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
 import type {TakeoverEntry} from '../core/ai-system-takeover.ts';
 import {isWebApproval} from '../security/ai-permissions.ts';
 import {collectCommandFamilies, commandFamilySignature, mergePlanGrantItems, deletionHintFor} from '../security/ai-command-rules.ts';
@@ -16,12 +15,12 @@ import {planDigest, planPreviewSlice, PLAN_PREVIEW_CHARS} from '../core/ai-plan-
 import {worktreeRelPath, worktreeStatNode} from '../tools/ai-worktree.ts';
 import {createAIAskCards} from './ai-ask-cards.ts';
 import {createAIPatchCard} from './ai-patch-card.ts';
+import {bindPlanObjectSource} from './composer-persistent-objects.ts';
 import {pendingPlanOf, planApprovalKey} from './ai-plan-approval.ts';
 import {createAIActionApprovalCard} from '../security/ai-action-approval-card.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {lastAssistantIndex} from '../panel/pure-metrics.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
-import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
 // 审批卡判定区的行描述（纯函数，ai-takeover.test.ts 覆盖）：
@@ -152,13 +151,11 @@ type AISystemTakeoverHostRef = {
 };
 
 /**
- * 宿主审批表的一个引用（实参是 `{set, get}` 适配器，**不是**真 Map ——
- * 宿主持的是 `pendingRegistry`，本模块只借这两个口）。
+ * 宿主审批表的一个引用（实参是 `{set}` 适配器，**不是**真 Map ——
+ * 宿主持的是 `pendingRegistry`，这里只登记审批）。
  */
 type AIPendingApprovalTableRef = {
     set: (key: string, entry: unknown) => void;
-    /** 本模块只读 `approval.continue` 一个字段（编排卡「继续规划」）。 */
-    get: (key: string) => {approval?: {continue?: boolean}} | null | undefined;
 };
 
 /**
@@ -169,23 +166,11 @@ type AIPendingApprovalTableRef = {
  * ——卡片体是逐字段读写的老代码，不在 deps 契约这一轮的范围内。
  */
 export type AITakeoverEntry = {
+    ask?: {paused?: boolean};
     /** 卡片的稳定标识（系统接管 / 提问直接用它做 takeoverKey）。 */
     key?: string;
     /** 对应的工具消息（审批 / 环境变量要读 toolCallId）。 */
     toolMessage?: {toolCallId?: string} | null;
-};
-
-/** 编排计划 / 控制审批的记录（`orchestration/orchestration-ui.ts` 构造，宿主按 toolCallId 存）。 */
-type AIOrchestrationApprovalRecord = {
-    title?: string;
-    subtitle?: string;
-    pendingText?: string;
-    mode?: string;
-    mount: (
-        body: HTMLElement,
-        foot: HTMLElement,
-        api: {finish: (approved: boolean) => void; continue?: () => void},
-    ) => void;
 };
 
 /**
@@ -201,14 +186,16 @@ type AIOrchestrationApprovalRecord = {
  *   由消费处自己收窄——`any` 会让拼错字段名一路静默到运行时。
  */
 export type AITakeoverDeps = {
+    /** 同步各标签页的接管区，审批和提问仍按会话从同一份服务读取。 */
+    refreshTabTakeovers?: () => void;
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
     /** 折叠态箭头 SVG 字面量（直接赋 `innerHTML`）。 */
     AI_CHEVRON_SVG: string;
     /** 计划卡「执行计划」：落盘 →（可选）建隔离区 → 起执行轮。 */
     acceptPlan: (session: SessionLike, grants: unknown[], opts?: {inWorktree?: boolean}) => unknown;
-    /** 会话 id → 压缩中的 oneShot（null = 没在压缩）；只喂忙探针。 */
-    compactOf: (sessionId: unknown) => unknown;
+    /** 只查询是否在生成或压缩，流与压缩槽由宿主的忙探针统一解释。 */
+    isSessionBusy: (sessionId: string) => boolean;
     /** 异步提问卡右上角「×」：让出接管区，问题仍待答（提问卡经原样 ctx 读它）。 */
     closeAsk: (entry: unknown) => unknown;
     /** 某会话正占着接管区的非阻塞提问（到达即弹出、「×」收起后为 null）；省略 = 面板当前会话。 */
@@ -238,16 +225,13 @@ export type AITakeoverDeps = {
     ) => unknown;
     /** 未提交草稿（B21 起归窗口提问服务，提问卡经它读活引用）。 */
     draftOf: (entry: unknown) => unknown[];
-    el: AIDomRefs;
+    el: {takeover:HTMLElement;composer:HTMLElement|null;input:HTMLElement|null};
     flash: AIFlash;
     getApprovalTakeoverCollapsed: () => boolean;
     /** 当前接管卡的 key（换卡时据此复位收起态）。 */
     getApprovalTakeoverKey: () => string;
     /** 被「继续规划」忽略掉的计划 key（同一条计划不再弹卡）。 */
-    getDismissedPlanApproval: () => string;
-    /** 编排计划审批记录（toolCallId → record）；没有则 null。 */
-    getOrchestrationApproval: (toolMessage: unknown) => AIOrchestrationApprovalRecord | null;
-    getStickBottom: () => boolean;
+    getDismissedPlanApproval: (key:string) => string;
     /** 计划卡「查看完整计划」：已批准开真文件，未批准开虚拟只读预览。 */
     openPlan: (session: SessionLike) => void;
     pendingApprovals: AIPendingApprovalTableRef;
@@ -257,14 +241,13 @@ export type AITakeoverDeps = {
     projectRulesPath: () => string;
     /** 当前会话是否有项目作用域（与规则文件路径无关：数据目录未确认时作用域仍在）。 */
     hasProjectScope: () => boolean;
+    following?:()=>boolean;
     scrollToBottom: (smooth?: boolean) => void;
     setApprovalTakeoverCollapsed: (collapsed: boolean) => void;
     setApprovalTakeoverKey: (key: string) => void;
     setDismissedPlanApproval: (key: string) => void;
     /** 切权限档（计划批准后回落到写档）。 */
     setScope: (scope: string, session?: any) => void;
-    /** 会话 id → 在跑的流（null = 空闲）；只喂忙探针。 */
-    streamOf: (sessionId: unknown) => unknown;
     systemTakeoverHost: AISystemTakeoverHostRef;
     /** 工具名 → 卡头「动词 + 图标名」（图标名必须在 core/icons 注册过）。 */
     toolMeta: (name: unknown, approval?: unknown) => {verb: string; icon: string};
@@ -320,16 +303,43 @@ type AISiblingHostActions = {
     toggleAskPause: (entry: unknown) => unknown;
 };
 
-export function createAITakeover(ctx: AITakeoverDeps) {
+function tabTakeovers(ctx: AITakeoverDeps) {
+    // 卡片里的换题、折叠、继续规划等回调会在初次渲染之后执行，必须一直绑定自己的宿主。
+    const tabs = new WeakMap<HTMLElement, {session: {id:string}; update: (force: boolean) => void}>();
+    return (force: boolean, session: {id:string}, host: HTMLElement) => {
+        let tab = tabs.get(host);
+        if (!tab || tab.session !== session) {
+            let approvalKey = '', collapsed = false;
+            const composer = host.closest<HTMLElement>('.ai-composer');
+            const renderer = createAITakeover({
+                ...ctx,
+                el:{takeover:host,composer,input:composer?.querySelector<HTMLElement>('.ai-input') ?? null},
+                // 标签页由自己的 ResizeObserver 追踪卡片高度，禁止操作主面板的浮层和滚动。
+                positionOverlays:()=>{},scrollToBottom:()=>{},
+                getApprovalTakeoverKey: () => approvalKey,
+                setApprovalTakeoverKey: key => { approvalKey = key; },
+                getApprovalTakeoverCollapsed: () => collapsed,
+                setApprovalTakeoverCollapsed: value => { collapsed = value; },
+            }, session);
+            tab = {session, update: renderer.updateComposerTakeover};
+            tabs.set(host, tab);
+            force = true;
+        }
+        tab.update(force);
+    };
+}
+
+export function createAITakeover(ctx: AITakeoverDeps, tabSession?: {id:string}) {
+    const updateTab = tabSession ? null : tabTakeovers(ctx);
     const el = ctx.el;
     const flash = ctx.flash;
-    const compactOf = ctx.compactOf;
+    const isSessionBusy = ctx.isSessionBusy;
     const currentSession = ctx.currentSession;
     const currentScopeOf = ctx.currentScopeOf;
     const decideApproval = ctx.decideApproval;
     const pendingApprovals = ctx.pendingApprovals;
     // 补丁卡只借「登记一条」这个写口，不拿整张审批表（收编）：
-    // 表是宿主审批通道（写 / 命令 / 动作 / worktree / 编排共用），本模块只用 .get 查一条。
+    // 表是宿主审批通道（写 / 命令 / 动作 / worktree 共用），本模块只登记待批项。
     const registerPendingApproval = (key: any, entry: any) => { pendingApprovals.set(key, entry); };
     const currentPendingApprovalEntry = ctx.currentPendingApprovalEntry;
     const currentPendingAskEntry = ctx.currentPendingAskEntry;
@@ -343,9 +353,6 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     const hasProjectScope = ctx.hasProjectScope;
     const scrollToBottom = ctx.scrollToBottom;
     const setScope = ctx.setScope;
-    const streamOf = ctx.streamOf;
-    // 会话「忙」判定与面板同源（ai-session-scope.js 的探针），供「回退到此轮」等入口共用。
-    const isSessionBusy = createSessionBusyProbe({streamOf, compactOf});
     const positionOverlays = ctx.positionOverlays;
     const AI_CHEVRON_SVG = ctx.AI_CHEVRON_SVG;
     const getApprovalTakeoverKey = ctx.getApprovalTakeoverKey;
@@ -354,7 +361,6 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     const setApprovalTakeoverCollapsed = ctx.setApprovalTakeoverCollapsed;
     const getDismissedPlanApproval = ctx.getDismissedPlanApproval;
     const setDismissedPlanApproval = ctx.setDismissedPlanApproval;
-    const getStickBottom = ctx.getStickBottom;
     const toolMeta = ctx.toolMeta;
     const acceptPlan = ctx.acceptPlan;
     // 计划卡「查看完整计划」（ai-panel 注入）：已批准开 .cadt/plan/ 的真文件，未批准开虚拟只读预览
@@ -381,13 +387,6 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         updateComposerTakeover: (...args: any[]) => updateComposerTakeover(...args),
     });
     const renderActionTakeover: typeof actionApprovalCard.renderActionTakeover = (...args) => actionApprovalCard.renderActionTakeover(...args);
-    // 编排计划审批：卡片主体由 orchestration 域注入（record.mount），这里只提供
-    // 与 submit_plan 同款的接管外壳、折叠细条与结算通道。
-    const getOrchestrationApproval = typeof ctx.getOrchestrationApproval === 'function'
-        ? ctx.getOrchestrationApproval
-        : () => null;
-    let orchestrationTakeoverKey = '';
-    let orchestrationTakeoverCollapsed = false;
     const requestPatchApproval = (...args: any[]) => patchCards.requestPatchApproval(...args);
     const renderPatchTakeover = (...args: any[]) => patchCards.renderPatchTakeover(...args);
     const renderPatchApprovalBody = (...args: any[]) => patchCards.renderPatchApprovalBody(...args);
@@ -396,10 +395,6 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     const renderAskTakeover: typeof askCards.renderAskTakeover = (...args) => askCards.renderAskTakeover(...args);
 
     function renderApprovalTakeover(entry: any) {
-        if (entry && entry.approval && entry.approval.kind === 'orchestration') {
-            renderOrchestrationTakeover(entry);
-            return;
-        }
         if (entry && entry.approval && entry.approval.kind === 'patch') {
             renderPatchTakeover(entry);
             return;
@@ -905,85 +900,6 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         el.takeover.appendChild(card);
     }
 
-    // 编排计划审批：复用 composer 接管卡，正文由 orchestration 域的编辑器挂载；
-    // 折叠只影响显示，审批/提交状态仍在编辑器内，收起再展开不会丢失已填内容。
-    function renderOrchestrationTakeover(entry: any) {
-        const toolMessage = entry.toolMessage;
-        const record = getOrchestrationApproval(toolMessage);
-        const takeoverKey = 'approval:' + (toolMessage.toolCallId || '');
-        el.takeover.dataset.takeoverKey = takeoverKey;
-        el.takeover.textContent = '';
-        if (orchestrationTakeoverKey !== takeoverKey) {
-            orchestrationTakeoverKey = takeoverKey;
-            orchestrationTakeoverCollapsed = false;
-        }
-        if (!record) {
-            const card = document.createElement('div');
-            card.className = 'ai-takeover-card ai-orchestration-takeover';
-            const body = document.createElement('div');
-            body.className = 'ai-takeover-body';
-            body.textContent = '编排计划审批状态已丢失，请重新发起（orchestration_plan）。';
-            card.appendChild(body);
-            el.takeover.appendChild(card);
-            return;
-        }
-        if (orchestrationTakeoverCollapsed) {
-            const bar = document.createElement('button');
-            bar.type = 'button';
-            bar.className = 'ai-takeover-bar';
-            const barIcon = document.createElement('span');
-            barIcon.className = 'ai-takeover-icon';
-            barIcon.innerHTML = iconSvg('branch', 14);
-            const barText = document.createElement('span');
-            barText.className = 'ai-takeover-bar-text';
-            barText.textContent = (record.pendingText || '编排计划待批准') + (record.subtitle ? ' · ' + record.subtitle : '');
-            const chev = document.createElement('span');
-            chev.className = 'ai-takeover-collapse';
-            chev.innerHTML = AI_CHEVRON_SVG;
-            bar.append(barIcon, barText, chev);
-            bar.addEventListener('click', () => {
-                orchestrationTakeoverCollapsed = false;
-                updateComposerTakeover(true);
-            });
-            el.takeover.appendChild(bar);
-            return;
-        }
-        const card = document.createElement('div');
-        card.className = 'ai-takeover-card ai-orchestration-takeover';
-        const head = document.createElement('div');
-        head.className = 'ai-takeover-head';
-        const icon = document.createElement('span');
-        icon.className = 'ai-takeover-icon';
-        icon.innerHTML = iconSvg('branch', 14);
-        const title = document.createElement('span');
-        title.className = 'ai-takeover-title';
-        title.textContent = record.title || '编排计划审批';
-        const collapse = document.createElement('button');
-        collapse.type = 'button';
-        collapse.className = 'ai-takeover-collapse';
-        collapse.innerHTML = AI_CHEVRON_SVG;
-        collapse.setAttribute('aria-label', '收起编排计划审批卡');
-        collapse.addEventListener('click', () => {
-            orchestrationTakeoverCollapsed = true;
-            updateComposerTakeover(true);
-        });
-        head.append(icon, title, collapse);
-        const body = document.createElement('div');
-        body.className = 'ai-takeover-body ai-orchestration-takeover-body';
-        const foot = document.createElement('div');
-        foot.className = 'ai-takeover-foot ai-orchestration-takeover-foot';
-        record.mount(body, foot, {
-            finish: (approved) => decideApproval(toolMessage, approved),
-            // 与 submit_plan 的「继续规划」同义：不是拒绝，而是把计划退回给母会话修订。
-            continue: () => {
-                if (entry.approval) entry.approval.continue = true;
-                decideApproval(toolMessage, false);
-            },
-        });
-        card.append(head, body, foot);
-        el.takeover.appendChild(card);
-    }
-
     // 计划审批卡的可见性 = 「本会话空闲」+ 纯判定（判定本体在 ai-plan-approval.ts，
     // 依赖倒置 R1 抽出：回合执行器收尾也要用它，不该为此依赖整块接管域）。
     function planApprovalMessage(session: any) {
@@ -1020,15 +936,16 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         if (!entry.deadline) return;
         const tick = () => {
             const live = systemTakeoverHost.get(entry.key);
-            if (!live || node.isConnected === false && !node.parentElement) {
+            if (!live || node.isConnected === false) {
                 stopSystemCountdown(entry.key);
                 return;
             }
             node.textContent = systemRemainingText(live);
         };
+        // 首次绘制时卡片还未挂入文档，下一次 tick 起才检查宿主是否卸载。
+        node.textContent = systemRemainingText(entry);
         const timer = setInterval(tick, 1000);
         systemCountdownTimers.set(entry.key, {timer, node});
-        tick();
     }
 
     // 通用外壳：标题 + 倒计时 + 说明 + 底部动作。body 只吃纯数据，专属渲染由调用方
@@ -1118,6 +1035,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             barText.className = 'ai-takeover-bar-text';
             const digest = planDigest(String(plan.markdown || '').trim());
             barText.textContent = '计划等待批准' + (digest.title ? ' · ' + digest.title : '');
+            bindPlanObjectSource(bar, session);
             const chev = document.createElement('span');
             chev.className = 'ai-takeover-collapse';
             chev.innerHTML = AI_CHEVRON_SVG;
@@ -1139,6 +1057,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         const title = document.createElement('span');
         title.className = 'ai-takeover-title';
         title.textContent = '计划等待批准';
+        bindPlanObjectSource(head, session);
         const mode = document.createElement('span');
         mode.className = 'ai-takeover-mode';
         mode.textContent = '计划模式';
@@ -1177,6 +1096,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         openFull.type = 'button';
         openFull.className = 'dlg-btn ai-plan-file-open';
         openFull.textContent = '查看完整计划';
+        bindPlanObjectSource(openFull, session);
         openFull.addEventListener('click', () => {
             if (openPlan) openPlan(session);
         });
@@ -1349,24 +1269,23 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         el.takeover.appendChild(card);
     }
 
-    // takeoverHost / sessionOverride：内容区支线对话标签页的接管区（宿主不是面板）。
-    // 面板调用保持无参，行为不变；外部宿主时不碰 composer 类名与浮层定位。
-    function updateComposerTakeover(force?: any, sessionOverride?: any, takeoverHost?: any) {
-        const host = takeoverHost || el.takeover;
-        if (!host) return;
-        if (!takeoverHost && !el.composer) return;
-        const sessionId = sessionOverride ? sessionOverride.id : '';
+    function updateComposerTakeover(force = false, target?: {id:string}, root?: HTMLElement): void {
+        if (root && target && updateTab) return updateTab(force, target, root);
+        if (!tabSession) ctx.refreshTabTakeovers?.();
+        const host = el.takeover;
+        if (!host || (!tabSession && !el.composer)) return;
+        const sessionId = tabSession?.id || '';
         // 系统接管优先：守卫发生在流式思考中，与模型可见的 ask / 审批天然互斥。
         const systemEntry = currentSystemTakeoverEntry(sessionId);
         const ask = systemEntry ? null : currentPendingAskEntry(sessionId);
         const env = (systemEntry || ask) ? null : currentPendingEnvEntry(sessionId);
         const approvalEntry = (systemEntry || ask || env) ? null : currentPendingApprovalEntry(sessionId);
-        const session = sessionOverride || currentSession();
+        const session = tabSession || currentSession();
         const plan = (systemEntry || ask || env || approvalEntry) ? null : planApprovalMessage(session);
         const planKey = plan ? planApprovalKey(session, plan) : '';
         // 非阻塞提问优先级最低：模型还在干活，审批 / 环境变量 / 计划卡任一在场都得先让路，
         // 结束后它自己回来（记录上的 open 标记不变）。
-        const planActive = !!plan && getDismissedPlanApproval() !== planKey;
+        const planActive = !!plan && getDismissedPlanApproval(planKey) !== planKey;
         const asyncAsk = (systemEntry || ask || env || approvalEntry || planActive) ? null
             : (typeof currentOpenAsyncAskEntry === 'function' ? currentOpenAsyncAskEntry(sessionId) : null);
         if (!systemEntry) {
@@ -1381,34 +1300,30 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         else if (approvalEntry) key = 'approval:' + ((approvalEntry.toolMessage && approvalEntry.toolMessage.toolCallId) || '');
         else if (planActive) key = 'plan:' + planKey;
         else if (asyncAsk) key = 'ask-async:' + askTakeoverKey(asyncAsk);
-        if (!force && key && host.dataset.takeoverKey === key) return;
+        // 同一张表单在其他标签页更新时保留现有输入、焦点和选择区。
+        const paused = ask?.ask?.paused ? '1' : '';
+        if (!force && (tabSession || key) && host.dataset.takeoverKey === key && host.dataset.askPaused === paused) return;
+        host.dataset.askPaused = paused;
         if (!key) {
             host.dataset.takeoverKey = '';
             host.classList.add('hidden');
             host.textContent = '';
-            if (!takeoverHost && el.composer) el.composer.classList.remove('ai-takeover-active');
-            if (!takeoverHost) positionOverlays();
+            el.composer?.classList.remove('ai-takeover-active');
+            if (!tabSession) positionOverlays();
             return;
         }
-        host.dataset.takeoverKey = key;
         host.classList.remove('hidden');
-        if (!takeoverHost && el.composer) el.composer.classList.add('ai-takeover-active');
-        // 三个渲染函数都写 el.takeover：外部宿主时临时换引用，try/finally 复位
-        const prevTakeover = el.takeover;
-        if (takeoverHost) el.takeover = host;
-        try {
-            if (systemEntry) renderSystemTakeover(systemEntry);
-            else if (ask) renderAskTakeover(ask);
-            else if (env) renderEnvAskTakeover(env);
-            else if (approvalEntry) renderApprovalTakeover(approvalEntry);
-            else if (planActive) renderPlanTakeover(session, plan);
-            else if (asyncAsk) renderAskTakeover(asyncAsk);
-        } finally {
-            if (takeoverHost) el.takeover = prevTakeover;
-        }
-        if (takeoverHost) return;
+        el.composer?.classList.add('ai-takeover-active');
+        if (systemEntry) renderSystemTakeover(systemEntry);
+        else if (ask) renderAskTakeover(ask);
+        else if (env) renderEnvAskTakeover(env);
+        else if (approvalEntry) renderApprovalTakeover(approvalEntry);
+        else if (planActive) renderPlanTakeover(session, plan);
+        else if (asyncAsk) renderAskTakeover(asyncAsk);
+        host.dataset.takeoverKey = key;
+        if (tabSession) return;
         positionOverlays();
-        if (getStickBottom()) scrollToBottom(false);
+        if (ctx.following?.()!==false) scrollToBottom(false);
     }
     return {
         requestPatchApproval,

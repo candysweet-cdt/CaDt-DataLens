@@ -169,6 +169,15 @@ test('evaluate：会话后台授权已生效时脚本直通（不弹任何卡）
     assert.equal(calls.eval.length, 1);
 });
 
+test('evaluate：仅超出上限时显式标记结果截断', async () => {
+    const {deps} = makeDeps({gate: {act: async () => '', backgroundAccess: async () => '', scopeOf: () => 'full'}});
+    for (const size of [4000,4001]) {
+        deps.backend.BrowserEval = async () => JSON.stringify('x'.repeat(size));
+        const output = await createBrowserToolHandlers(deps).browser_evaluate({script:'1'}, {session:{}});
+        assert.equal(output, '脚本结果：' + 'x'.repeat(4000) + (size > 4000 ? '…（已截断）' : ''));
+    }
+});
+
 test('evaluate：完全权限直通，不弹卡', async () => {
     const {deps, calls} = makeDeps({gate: {act: async () => '', backgroundAccess: async () => '', scopeOf: () => 'full'}});
     const h = createBrowserToolHandlers(deps);

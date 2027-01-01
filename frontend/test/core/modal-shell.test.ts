@@ -434,7 +434,7 @@ test('复用 open 清掉上次拖拽留下的内联 left/top/transform', () => {
 });
 
 // ---------- showClose: false（调用方自带关闭按钮） ----------
-test('showClose:false 不建 .dialog-close（orchestration 自带 .orch-icon-btn）', () => {
+test('showClose:false 不建 .dialog-close', () => {
     const m = openModal({id: 't-noclose', mask: 'auto'}, {title: 'x', showClose: false, body: []});
     const hasClose = anyEl(m.el.head!.children).some((c: any) => c.classList.contains('dialog-close'));
     assert.equal(hasClose, false);

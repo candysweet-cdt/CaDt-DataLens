@@ -54,6 +54,7 @@ export function appendCompactPause(host: HTMLElement, session: any, controls: Co
     // 只保留本轮目标和插话。旧回合的目标已由摘要承接。
     let origin = session.messages.length - 1;
     while (origin >= 0 && !isRealUserTurn(session.messages[origin])) origin--;
+    const currentTurn = new Set(session.messages.slice(Math.max(0, origin)));
     const pinnedAt = (cut: number) => [...ticket.pins, ...session.messages.slice(Math.max(0, origin), cut)
         .filter((m: any) => isRealUserTurn(m) || m.steer)];
     let starting = false;
@@ -76,7 +77,7 @@ export function appendCompactPause(host: HTMLElement, session: any, controls: Co
             session, stayPaused: true, validate: ticket.valid,
             pinnedAt,
             onPublish(archived: any[]) {
-                const goals = archived.slice(Math.max(0, origin)).filter(m => isRealUserTurn(m) || m.steer);
+                const goals = archived.filter(m => currentTurn.has(m) && (isRealUserTurn(m) || m.steer));
                 proof = storeCompactPause(session, [...ticket.pins, ...goals]);
             },
             onReleased() { if (proof) void proceed(proof); },

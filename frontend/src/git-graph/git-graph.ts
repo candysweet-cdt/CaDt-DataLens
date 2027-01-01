@@ -5,6 +5,7 @@
 // 详情面板（IDEA 式：正文 + 作者行 + ref 徽章 + 分支计数 + 本次变动文件树）与
 // 写操作（签出 / cherry-pick / 重置 / 新建分支，右键菜单入口，对话框在 git-graph-dialogs.js）。
 // 写操作是用户主动 UI 动作：走只读锁 + 确认弹窗，不涉 AI 审批链。
+import {bindObjectSource, type ObjectTarget} from '../core/ai-settings/composer-objects.ts';
 import {iconSvg} from '../core/icons.ts';
 import {createInput, createSelect} from '../core/ui/form-controls.ts';
 import {createFileIcon} from '../core/fileicons.ts';
@@ -40,6 +41,7 @@ type GitGraphRef = {
 // Go 侧 GitGraphRefsResult：四组 ref + 当前分支（数组由 Go marshal 恒存在）。
 type GitGraphRefsInfo = {
     available: boolean;
+    root?: string;
     reason?: string;
     current?: string;
     headSha?: string;
@@ -64,7 +66,7 @@ type GitGraphDirNode = { type: 'dir'; name: string; path: string; root?: boolean
 type GitGraphFileLeafNode = { type: 'file'; name: string; path: string; status: string; oldPath: string; };
 type GitGraphFileNode = GitGraphDirNode | GitGraphFileLeafNode;
 // 右键菜单条目（真实菜单在 shell/contextmenu.js，本层只下发）。
-type GitGraphCtxMenuItem = { label?: string; icon?: string; action?: () => void; sep?: boolean; };
+type GitGraphCtxMenuItem = { label?: string; icon?: string; action?: () => void; sep?: boolean; danger?: boolean; };
 // 宿主上下文（terminal-ui 构造 dock 图谱视图时下发）。
 type GitGraphCtx = {
     backend: import('../types/backend').Backend;
@@ -73,7 +75,7 @@ type GitGraphCtx = {
     toggleTerminalPanel: (show?: boolean) => void;
     setDragCursor?: ((cursor: string | null) => void) | undefined;
     refreshGitStatus?: (() => void) | undefined;
-    ctxMenu?: { open: (items: ReadonlyArray<GitGraphCtxMenuItem>, x: number, y: number) => void; } | undefined;
+    ctxMenu?: { open: (items: ReadonlyArray<GitGraphCtxMenuItem>, x: number, y: number, options?: {variant: 'command'}) => void; } | undefined;
     copyText?: ((text: string, tip?: string) => unknown) | undefined;
     flash: (msg: string, isErr?: boolean) => void;
     openConfirmDialog: (message: string, action: () => unknown, okLabel?: string, title?: string, variant?: string) => void;
@@ -917,7 +919,7 @@ export function createGitGraph(ctx: GitGraphCtx) {
             if (!q || hit(headName)) {
                 const headGroup = document.createElement('div');
                 headGroup.className = 'gg-ref-group';
-                headGroup.appendChild(mkRefRow({name: headName, sha: refs.headSha, current: true}, 'HEAD'));
+                headGroup.appendChild(mkRefRow({name: headName, sha: refs.headSha, current: true}, 'HEAD', refs.current ? 'local' : undefined));
                 tree.appendChild(headGroup);
             }
         }
@@ -955,7 +957,7 @@ export function createGitGraph(ctx: GitGraphCtx) {
         head.append(chev, label);
         group.appendChild(head);
         if (expanded) {
-            for (const r of items) group.appendChild(mkRefRow(r, r.name));
+            for (const r of items) group.appendChild(mkRefRow(r, r.name, key));
         }
         head.addEventListener('click', () => {
             state.expandedGroups[key] = !state.expandedGroups[key];
@@ -964,10 +966,16 @@ export function createGitGraph(ctx: GitGraphCtx) {
         tree.appendChild(group);
     }
 
-    /** @param {GitGraphRef} ref @param {string} displayName @returns {HTMLElement} */
-    function mkRefRow(ref: GitGraphRef, displayName: string): HTMLElement {
+    function mkRefRow(ref: GitGraphRef, displayName: string, group?: 'local' | 'remote' | 'tags' | 'worktrees'): HTMLElement {
         const row = document.createElement('div');
         row.className = 'gg-ref-row' + (ref.current ? ' current' : '');
+        // 按本次取数的仓库和提交绑定，不在右键时重新套用已切换的工作区。
+        const root = state.refs?.root;
+        if (root && (group === 'local' || group === 'remote') && ref.name && ref.sha) {
+            const id = (group === 'local' ? 'refs/heads/' : 'refs/remotes/') + ref.name;
+            const branch: ObjectTarget = {kind: 'git', id, root, label: ref.name};
+            bindObjectSource(row, () => [branch, {...branch, version: ref.sha}]);
+        }
         const name = document.createElement('span');
         name.className = 'gg-ref-name';
         name.textContent = displayName;
@@ -1163,12 +1171,12 @@ export function createGitGraph(ctx: GitGraphCtx) {
             },
             {sep: true},
             {
-                label: '将当前分支重置到此处…',
+                label: '将当前分支重置到此处…', danger: true,
                 icon: 'undo',
                 action: () => dialogs.openResetDialog(c, afterGraphWrite),
             },
         ];
-        if (ctx.ctxMenu) ctx.ctxMenu.open(items, ev.clientX, ev.clientY);
+        if (ctx.ctxMenu) ctx.ctxMenu.open(items, ev.clientX, ev.clientY, {variant: 'command'});
     }
 
     function onScroll() {

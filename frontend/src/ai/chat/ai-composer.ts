@@ -3,7 +3,19 @@
 // attachments 为本域私有 let（经 getAttachments/setAttachments 供面板与消息队列访问）；
 // 排队 item 的 id 由队列模型生成（ai-message-queue.js）；attachSeq 留在面板（executeTool /clear 会重置），
 // 经 nextAttachSeq() 取号。
-import {aiTextOf, aiImageSrc, AI_IMAGE_MAX_BASE64, AI_IMAGE_MAX_INPUT_BYTES, isBridgeSendCommand,
+import {newId} from '../../core/id.ts';
+import {composerControl} from '../../core/text/composer-editor.ts';
+import {showPredictionMenu} from './ai-prediction-menu.ts';
+import {ComposerEditable} from './composer-editable.ts';
+import {navigateComposerTarget,openComposerEntity,openComposerReference} from './composer-entity-open.ts';
+import {detectComposerEntity,type ComposerFileTarget} from './composer-entities.ts';
+import type {ComposerDisplaySettings} from '../../core/ai-settings/composer-display.ts';
+import {resolveSourceLink,type AISourceLinkDeps} from './ai-source-session-link.ts';
+import type {ComposerAtom} from './composer-document.ts';
+import {composerImageEqual,numberComposerImages,reuseComposerImage,uniqueComposerImages} from './composer-resources.ts';
+import {composerEntitySpans,composerMessageLayout,type ComposerMessageLayout} from './composer-message.ts';
+import {composerTokenKind,trimComposerPayload} from './composer-serialization.ts';
+import {composerCommandOf, aiTextOf, aiImageSrc, AI_IMAGE_MAX_BASE64, AI_IMAGE_MAX_INPUT_BYTES, isBridgeSendCommand,
     AI_VIDEO_LIMIT, AI_VIDEO_MAX_INPUT_BYTES, AI_VIDEO_MAX_BASE64, AI_VIDEO_MIMES, aiVideoFromSrc, bufferToBase64, isReadableVideoPath} from '../core/ai-constants.ts';
 import {prepareImagePayload, isReadableImagePath} from '../tools/ai-image-encode.ts';
 import {attachmentPathHint} from '../tools/ai-file-tools.ts';
@@ -135,17 +147,44 @@ export function renderAttachmentChips(container: any, items: any, handlers: any)
             }
         });
     };
+    const numbers=numberComposerImages(opts.allItems || list);
+    const drawn=new Set<number>();
     for (const item of list) {
         if (!item || typeof item !== 'object') continue;
         const chip = document.createElement('span');
+        if(item.kind==='missing-media') {
+            chip.className='ai-chip ai-file-card';
+            chip.textContent=item.label;
+            if(opts.onRemove) chip.appendChild(makeRemove(item,'移除缺失图片提示'));
+            container.appendChild(chip);continue;
+        }
+        if (item.kind === 'pending-image') {
+            chip.className = 'ai-chip ai-chip-image ai-image-pending';
+            chip.setAttribute('role','status');
+            chip.setAttribute('aria-label','正在处理图片：' + item.label);
+            chip.dataset.tip = item.label;
+            const spinner = document.createElement('span');
+            spinner.className = 'ai-tool-spinner';
+            chip.appendChild(spinner);
+            container.appendChild(chip);
+            continue;
+        }
         if (item.kind === 'image') {
+            const info=numbers.get(item) || numberComposerImages(list).get(item)!;
+            if(drawn.has(info.number)) continue;
+            drawn.add(info.number);
             chip.className = 'ai-chip ai-chip-image';
+            chip.tabIndex=0;chip.dataset.imageNumber=String(info.number);
+            chip.dataset.tip=`图 ${info.number} · ${item.name || item.label || '图片'}${item.width && item.height?' · '+item.width+'×'+item.height:''}`;
+            chip.setAttribute('aria-label',chip.dataset.tip);
+            const badge=document.createElement('span');badge.className='composer-image-number';badge.textContent='图 '+info.number;
+            chip.appendChild(badge);
             const img = document.createElement('img');
             img.className = 'ai-chip-img';
             img.src = aiImageSrc(item);
             img.alt = item.name || item.label || '图片';
             img.draggable = false;
-            if (opts.onImageClick) img.addEventListener('click', () => opts.onImageClick(item));
+            if (opts.onImageClick) makeClickable(chip,()=>opts.onImageClick(item));
             chip.appendChild(img);
         } else if (item.kind === AI_QUOTE_KIND) {
             // 对话引用卡：只展示正文摘要（保留换行，两行 clamp）——「引用 · 助手回复 #N」
@@ -255,7 +294,7 @@ type ComposerWorkspaceContextRef = {
 /** 排队消息的读写口（实参是 `ai-message-queue` 的四个函数；id / ts / delivery 由队列模型生成）。 */
 type ComposerQueuePort = {
     /** 排到该会话队列尾；输入区内容已被取走，故只传 payload。 */
-    enqueue: (item: {sessionId: string; text: string; attachments: unknown[]}) => unknown;
+    enqueue: (item: {sessionId: string; text: string; attachments: unknown[];composerLayout?:ComposerMessageLayout}) => unknown;
     /** 该会话的排队项（队列顺序）。 */
     itemsForSession: (sessionId: string) => unknown[];
     /** 某项在队列里的下标；不在队列时 -1。 */
@@ -266,7 +305,7 @@ type ComposerQueuePort = {
 
 /**
  * 斜杠补全的共享状态（与 `ai/chat/ai-slash.ts` 是**同一只可变对象**：补全域写、输入区读，
- * 用 Tab / 方向键在补全列表里走位）。`items` 只按 name 补齐输入框，其余字段输入区不看。
+ * 用 Tab / 方向键在补全列表里走位）。只有命令按 name 补齐，其余候选交回补全域原位插入。
  */
 type ComposerSlashStateRef = {
     filePending?: boolean;
@@ -279,7 +318,7 @@ type ComposerSlashStateRef = {
 };
 
 /** 输入区只读的两项设置（写侧与其他键归设置域；脏值在各自消费处归一）。 */
-type ComposerSettingsRef = {
+type ComposerSettingsRef = ComposerDisplaySettings & {
     /** 长文本粘贴策略（`normalizePasteMode` 把脏值归成 attachment）。 */
     aiLongPaste?: unknown;
     /** 发送键：`'ctrl-enter'` 时 Ctrl/Cmd+Enter 才发送。 */
@@ -362,7 +401,16 @@ export type AIComposerDeps = {
     /** 开只读虚拟文档标签（引用卡片点开全文）。 */
     openVirtualDoc: (name: string, content: string, opts: {readOnlyFixed?: boolean; viewKind?: string}) => void;
     /** 打开文件并跳行（主窗 openTargets；路径引用 chip 点击用，浮窗未注入时降级为只显示悬浮信息）。 */
-    openTargets?: (targets: Array<{path: string; line: number; column: number}>) => void;
+    openTargets?: (targets: ComposerFileTarget[]) => void;
+    sessionLinks?: AISourceLinkDeps;
+    textOnly?:boolean;
+    submitInstruction?:()=>void;
+    navigation?: {
+        jumpQuote?: (index:number)=>boolean;
+        openComposerLink?: (url:string)=>void;
+        openComposerObject?: {memo?:(locator:string)=>unknown;page?:(page:string)=>unknown;message?:(id:string,index:number)=>Promise<boolean>};
+        resolveComposerPath?: (path:string,session:unknown)=>string;
+    };
     /** 弹系统文件对话框，返回选中的路径（取消时 null / 空）。 */
     pickFiles: () => Promise<string[] | null | undefined>;
     /** 抢占（生成中 Ctrl+Shift+Enter）：停掉当前轮重来。 */
@@ -377,7 +425,7 @@ export type AIComposerDeps = {
     runSlashCommand: (item: unknown) => unknown;
     settings: ComposerSettingsRef;
     /** 上下文菜单出口（右键编辑菜单由 core/edit-menu 统一构造 items）。 */
-    showContextMenu: (items: unknown[], x: number, y: number) => void;
+    showContextMenu: (items: unknown[], x: number, y: number, options?: {variant: 'command'}) => void;
     /** 附件图片的只读预览。 */
     showImagePreview: (item: unknown) => void;
     /** 输入区上方的提示条（第二参 true = 错误态）。 */
@@ -405,6 +453,7 @@ export type AIComposerDeps = {
     suggestion?: {
         adopt: () => string | null;
         dismiss?: () => boolean;
+        review?: () => Parameters<typeof showPredictionMenu>[1];
         prepareSend?: (text: string) => (() => void) | undefined;
         invalidate: (reason?: string) => void;
     } | null;
@@ -422,16 +471,19 @@ export type AIComposerDeps = {
 };
 
 export function createComposerSubmission(ports:{
-    el:{input?:HTMLTextAreaElement|null}; currentSession:()=>{id?:string}|null;
+    el:{input?:HTMLElement|null}; currentSession:()=>{id?:string}|null;
     getAttachments:()=>unknown[];setAttachments:(items:unknown[])=>void;
     renderAttachments:()=>void;resizeInput:()=>void;hideSlash:()=>void;dropComposerDraft:(id:string)=>void;
 }) {
     const {el,currentSession,getAttachments,setAttachments,renderAttachments,resizeInput,hideSlash,dropComposerDraft}=ports;
     // 提交瞬间清空输入区正文与本次要发的那批附件（Enter 即消失）。
     // 附件按 id 摘除而不是整表清空：起轮是异步的，这段窗口里用户新加的附件不能被吞。
+    const submittedLinks=new WeakMap<any[],{start:number;id:string}[]>();
     function clearComposerOnSubmit(sessionId: any, snapshot: any[]): void {
         if (el.input) {
-            el.input.value = '';
+            const links=composerControl(el.input).sessionSpans?.();
+            if(links?.length) submittedLinks.set(snapshot,links);
+            composerControl(el.input).value = '';
             resizeInput();
         }
         hideSlash();
@@ -449,14 +501,15 @@ export function createComposerSubmission(ports:{
     // 只在用户没动过输入区时还原——仍空、没有新附件、还在同一会话；绝不覆盖新写的内容。
     function restoreComposerAfterFailure(sessionId: any, text: string, snapshot: any[]): void {
         if (!sessionId || String((currentSession() || {}).id || '') !== String(sessionId)) return;
-        if (el.input && String(el.input.value || '') !== '') return;
+        if (el.input && String(composerControl(el.input).value || '') !== '') return;
         if ((getAttachments() || []).length) return;
-        if (el.input && text) {
-            el.input.value = text;
-            resizeInput();
-            try { el.input.setSelectionRange(text.length, text.length); } catch (e) { /* 尽力而为：光标定位失败不影响回填 */ }
-        }
         if (snapshot.length) setAttachments(snapshot.slice());
+        if (el.input && text) {
+            const port=composerControl(el.input);
+            if(port.resetDocument) port.resetDocument(text,submittedLinks.get(snapshot));
+            else port.value=text;
+            resizeInput();
+        }
         renderAttachments();
     }
 
@@ -536,6 +589,110 @@ export function createAIComposer(ctx: AIComposerDeps) {
 
     // —— 随域迁入的输入区状态（原 ai-panel.js 闭包级）——
     let attachments: any[] = [];
+    const navigate=(target:ComposerFileTarget|{url:string},session:unknown)=>navigateComposerTarget(ctx,target,session);
+    const entityActions=showContextMenu?{
+        menu:showContextMenu,flash,jump:ctx.navigation?.jumpQuote,
+        file:openTargets?(path:string)=>openTargets([{path,line:0,column:0}]):undefined,
+        read:async (path:string)=>(await readTextFile(path,10<<20,true)).text,
+        openPath:openTargets?(path:string)=>navigate({path,line:0,column:0},currentSession()):undefined,
+        fetchPage:backend.WebFetch?async(url:string)=>{
+            const result=await backend.WebFetch(url,32768,12000);
+            return [result.title,result.finalUrl,result.text].filter(x=>typeof x==='string').join('\n\n');
+        }:undefined,
+    }:undefined;
+    const openEntity=(item:ComposerAtom,session?:unknown)=>openComposerEntity(ctx,item,session);
+    const rich = el.input?.classList?.contains?.('composer-editable') ? new ComposerEditable(el.input, {
+        root: () => ctx.getScopeRoot?.() || '', session: composerSessionId, items: () => attachments,
+        settings,layout:items=>{attachments=items;},
+        sessionLinks:ctx.sessionLinks,
+        tip: item => item.kind==='session' ? `${item.label}\n${item.sessionId}` : item.kind === AI_QUOTE_KIND ? quoteTipText(item) : attachmentTipText(item),
+        open: item => {
+            if(item.kind==='session') {
+                const target=resolveSourceLink(ctx.sessionLinks,item.sessionId);
+                if(target?.state!=='open') return flash(target?.state==='archived'?'该会话已归档':'未找到该会话',true);
+                if(target.id===composerSessionId()) return flash('已在当前会话');
+                return ctx.sessionLinks?.openSession?.(target.id);
+            }
+            if(item.raw || item.kind==='video') return openEntity(item);
+            if (item.kind === 'image') return showImagePreview(item);
+            if (item.kind === 'file' || item.kind === 'skill' || item.kind==='element') return openAttachmentDoc?.(item);
+            if (item.kind === AI_QUOTE_KIND) {
+                const doc = quoteFullDoc(item);
+                openVirtualDoc?.(doc.name, doc.content, {readOnlyFixed:true,viewKind:'document'});
+            } else if (item.path) openComposerReference(openTargets,item);
+        },
+        navigate:target=>navigate(target,currentSession()),
+        actions:entityActions,
+        sync: (items, removed) => {
+            const next = new Set(items.map(i=>i.id));
+            const rest = attachments.filter(i=>!removed.has(i.id) && !next.has(i.id));
+            const reordered=rest.some(i=>i.kind==='image') && items.some((i,n)=>attachments[n]?.id!==i.id);
+            attachments = [...items, ...rest];
+            if (reordered || removed.size!==next.size || items.some(i=>!removed.has(i.id))) renderAttachments();
+        },
+    }) : null;
+    function applyDisplay() {
+        if(!rich?.applyDisplay()) return false;
+        renderAttachments();resizeInput();
+        return true;
+    }
+    // 加载项只存在于视图，绝不进入草稿、排队消息或模型载荷。不同会话和并发拖入独立计数。
+    const pendingImages = new Map<string, Set<string>>();
+    function tray() {
+        const visible = rich ? attachments.filter(i=>!rich.isInline(i)) : attachments;
+        if (rich?.inline({kind:'image'}) || !pendingImages.size) return visible;
+        const paths = pendingImages.get(composerSessionId());
+        if (!paths?.size) return visible;
+        const max = (imageLimits() || FALLBACK_IMAGE_LIMITS).maxImagesPerMessage;
+        const slots = Math.max(1, max - attachments.filter(i=>i.kind==='image').length);
+        return visible.concat(Array.from(paths).slice(0,slots).map(path=>({kind:'pending-image',label:path.split(/[\\/]/).pop()})));
+    }
+    function waitingForImages() {
+        const id=composerSessionId();
+        if(attachments.some(i=>i.kind==='missing-media')) {
+            flash('图片未恢复，请移除缺失项并重新附加',true);return true;
+        }
+        if (!rich?.pending && !pendingImages.get(id)?.size && !pendingPastes.has(id)) return false;
+        flash('附件处理中，请稍后发送');
+        return true;
+    }
+    function reservePaths(paths:string[],point?:{x:number;y:number},pasted:ComposerAtom[]=[]) {
+        const slots=new Map<string,ComposerAtom>();
+        if(!rich) return slots;
+        const fresh:ComposerAtom[]=[];
+        let imageIndex=0;
+        let available=(imageLimits()||FALLBACK_IMAGE_LIMITS).maxImagesPerMessage;
+        for(const path of paths) {
+            if(isReadableVideoPath(path)) continue;
+            const image=isReadableImagePath(path);
+            if(!rich.inline({kind:image?'image':'file'})) continue;
+            if(image && --available<0) continue;
+            const existing=image?pasted[imageIndex++]:undefined;
+            const slot=existing || {id:newId('loading-'),kind:image?'pending-image':'pending-file',label:path.split(/[\\/]/).pop()||path};
+            if(!existing) fresh.push(slot);
+            slots.set(path,slot);
+        }
+        if(fresh.length && !rich.reserve(fresh,point)) slots.clear();
+        return slots;
+    }
+    function attachValidated(item:any,keepFocus=true) {
+        item.id = 'att-' + nextAttachSeq();
+        if (attachments.some(i=>i.id===item.id)) item.id = newId('att-');
+        const {inlineRange,inlineSlot,...clean} = item;
+        if (rich && composerTokenKind(item.kind) && rich.inline(clean)) {
+            if (inlineSlot ? !rich.settle(inlineSlot,clean) : !rich.insert(clean,inlineRange)) {
+                flash(inlineSlot?'附件插入位置已失效，请重新添加':'输入框暂不可编辑，请结束组字后重试',true);
+                return false;
+            }
+        } else {
+            if(inlineSlot) rich?.settle(inlineSlot);
+            if(rich && inlineRange && el.input) composerControl(el.input).setRangeText('',inlineRange.anchor,inlineRange.focus,'end');
+            attachments.push(clean);
+            renderAttachments();
+        }
+        if (keepFocus) el.input?.focus();
+        return true;
+    }
 
     function composerSessionId() {
         const session = typeof currentSession === 'function' ? currentSession() : null;
@@ -607,9 +764,10 @@ export function createAIComposer(ctx: AIComposerDeps) {
         const value = String(text == null ? '' : text);
         if (!value) return false;
         const label = (opts && opts.label) || '粘贴文本.txt';
+        const textStats={lines:countPasteLines(value),chars:value.length,bytes:new Blob([value]).size};
         if (value.length <= PASTE_ATTACH_MAX_CHARS) {
             return sameComposerSession(sessionId) && addAttachment({
-                kind: 'file', label, content: value, source: 'paste', previewKind: 'text',
+                kind: 'file', label, content: value, source: 'paste', previewKind: 'text',textStats,
             }, opts);
         }
         let path = '';
@@ -628,7 +786,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 kind: 'file',
                 label: name,
                 path,
-                content: pasteFileAttachmentText(path, value.length, countPasteLines(value)),
+                textStats,inlineSlot:opts?.inlineSlot,content: pasteFileAttachmentText(path, value.length, textStats.lines),
                 source: 'paste',
                 previewKind: 'text',
                 // 真实正文在 path 指向的文件里，content 只是给模型的说明文本；
@@ -642,17 +800,21 @@ export function createAIComposer(ctx: AIComposerDeps) {
     // 同步返回 null = 原生插入（保留选区、撤销和输入法）；Promise = 必须在 paste 同步阶段
     // 阻止浏览器插入。主输入、右键菜单和展开编辑共享此口，附件不回填 textarea 或抢焦点。
     const pendingPastes = new Map<string, number>();
-    function routePastedText(text: string, target: HTMLTextAreaElement, isCurrent?: () => boolean): Promise<boolean> | null {
+    function routePastedText(text: string, target: HTMLElement, isCurrent?: () => boolean): Promise<boolean> | null {
         if (!text) return null;
-        const selected = Math.max(0, (target.selectionEnd || 0) - (target.selectionStart || 0));
-        const retainedChars = (target.textLength ?? target.value?.length ?? 0) - selected;
+        const control = composerControl(target);
+        const selected = control.selectedLength ?? Math.max(0, (control.selectionEnd || 0) - (control.selectionStart || 0));
+        const retainedChars = (control.value?.length ?? 0) - selected;
         const action = decidePasteAction(text, {mode: pasteMode(), retainedChars});
         if (action === 'inline') return null;
         const id = composerSessionId();
-        const pending = attachPastedText(text, {keepFocus: false, isCurrent});
+        const slot=action==='file' && rich?.inline({kind:'file',source:'paste'})?{kind:'pending-file',id:newId('loading-'),label:'粘贴文本'}:undefined;
+        const inlineSlot=slot && rich?.reserve([slot])?slot:undefined;
+        const pending = attachPastedText(text, {keepFocus: false, isCurrent,inlineSlot});
         if (action !== 'file') return pending;
         pendingPastes.set(id, (pendingPastes.get(id) || 0) + 1);
         return pending.finally(() => {
+            if(inlineSlot) rich?.settle(inlineSlot);
             const remaining = (pendingPastes.get(id) || 1) - 1;
             if (remaining) pendingPastes.set(id, remaining);
             else pendingPastes.delete(id);
@@ -662,21 +824,30 @@ export function createAIComposer(ctx: AIComposerDeps) {
     // 发送前兜底：正文超过单条消息上限（手打过长等）时整段转附件，
     // 正文换成一句占位——比内核直接「消息过长」拒发更能保住内容。
     // 返回替换后的正文；无需处理时返回 null（调用方零成本）。
-    async function absorbOverflowText(rawText: any) {
+    async function absorbOverflowText(rawText: any,isCurrent:()=>boolean) {
         const value = String(rawText == null ? '' : rawText);
         if (value.length <= PASTE_INLINE_MAX_CHARS) return null;
-        const ok = await attachPastedText(value, {label: '长文本.txt'});
+        if(ctx.textOnly){
+            flash('当前输入区仅支持文本，请分段发送。',true);
+            return null;
+        }
+        const ok = await attachPastedText(value, {label: '长文本.txt',isCurrent});
         if (!ok) return null;
         return pasteOverflowPlaceholder(value.length);
     }
 
+    function removeAttachmentById(id:unknown) {
+        const item=attachments.find(i=>i.id===id);
+        attachments=attachments.filter(i=>i.id!==id && !(item?.resourceId && i.resourceId===item.resourceId && !rich?.isInline(i)));
+        renderAttachments();
+        ctx.ui.updateContextCount();
+    }
     function renderAttachments() {
         if (!el.attach) return;
-        renderAttachmentChips(el.attach, attachments, {
+        renderAttachmentChips(el.attach, tray(), {
+            allItems:attachments,
             onRemove: (item: any) => {
-                attachments = attachments.filter((current: any) => current.id !== item.id);
-                renderAttachments();
-                ctx.ui.updateContextCount();
+                removeAttachmentById(item.id);
             },
             onImageClick: (item: any) => showImagePreview(item),
             onQuoteClick: (item: any) => {
@@ -689,15 +860,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             // 路径引用点击跳源文件行列（宿主 openTargets 出口；浮窗未注入时不传，
             // chip 只显示悬浮信息、不做成可聚焦的假按钮——与气泡卡同一降级口径）
             ...(typeof openTargets === 'function' ? {
-                onRefClick: (item: any) => {
-                    if (!item.path) return;
-                    const start = (item.range && item.range.start) || item.start || {};
-                    openTargets([{
-                        path: item.path,
-                        line: Number(start.line) || 0,
-                        column: Number(start.column) || 0,
-                    }]);
-                },
+                onRefClick: (item: ComposerAtom) => openComposerReference(openTargets,item),
             } : {}),
         });
         ctx.ui.updateContextCount();
@@ -713,6 +876,11 @@ export function createAIComposer(ctx: AIComposerDeps) {
     function addAttachment(item: any, opts?: { keepFocus?: boolean }) {
         // 预测建议的重画在 renderAttachments 末尾（那时数组已改完）；这里不能提前 invalidate。
         if (!item) return false;
+        if (item.kind==='directory' && item.raw) {
+            const {inlineSlot,...dir}=item;
+            if(!rich?.inline(dir)) return false;
+            return inlineSlot?rich.settle(inlineSlot,dir):rich.insert(dir);
+        }
         if (item.kind === 'element') {
             // 内置浏览器拾取到的元素：正文自解释（选择器/尺寸/样式/组件），没有本地源码 path。
             const picks = Array.isArray(item.picks) ? item.picks : [];
@@ -729,11 +897,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 flash('每条消息最多附加 ' + ELEMENT_MAX_ATTACHMENTS + ' 组页面元素，请先移除一些', true);
                 return false;
             }
-            item.id = 'att-' + (nextAttachSeq());
-            attachments.push(item);
-            renderAttachments();
-            if (opts?.keepFocus !== false) el.input && el.input.focus();
-            return true;
+            return attachValidated(item, opts?.keepFocus !== false);
         }
         if (item.kind === 'image') {
             // 模型条目未勾选图像输入时拒绝附加（粘贴 / 拖拽 / 文件对话框统一走这里）
@@ -742,10 +906,18 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 flash('当前模型（' + (entry.model || '未命名') + '）未勾选图像输入，可在模型设置中开启', true);
                 return false;
             }
-            if (!item.data) return false;
+            if (!item.data) {flash('图片编码结果为空，请重新添加',true);return false;}
             // 张数 + 请求预算走 ai-image-policy（单一真源经 ctx 投影，未注入时回落内置快照）。
             const limits = imageLimits() || FALLBACK_IMAGE_LIMITS;
-            const currentImages = attachments.filter((current: any) => current.kind === 'image');
+            const existing=uniqueComposerImages(attachments,false);
+            const prior=existing.find(p=>composerImageEqual(p,item));
+            if(prior) {
+                if(rich?.inline(item)) return attachValidated(reuseComposerImage(item,[prior]),opts?.keepFocus!==false);
+                const n=existing.indexOf(prior)+1;
+                el.attach?.querySelector<HTMLElement>(`[data-image-number="${n}"]`)?.focus();
+                return true;
+            }
+            const currentImages=existing.concat(attachments.flatMap(a=>a.kind==='element' && a.shot?.data?[a.shot]:[]));
             if (currentImages.length >= limits.maxImagesPerMessage) {
                 flash('每条消息最多附加 ' + limits.maxImagesPerMessage + ' 张图片', true);
                 return false;
@@ -755,11 +927,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 flash(budget.reason!, true);
                 return false;
             }
-            item.id = 'att-' + (nextAttachSeq());
-            attachments.push(item);
-            renderAttachments();
-            if (opts?.keepFocus !== false) el.input && el.input.focus();
-            return true;
+            return attachValidated({...reuseComposerImage(item,[]),trayOwner:!rich?.inline(item)}, opts?.keepFocus !== false);
         }
         if (item.kind === 'video') {
             // 模型条目未勾选视频输入时拒绝附加（粘贴 / 文件对话框统一走这里）
@@ -773,11 +941,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 flash('每条消息最多附加 ' + AI_VIDEO_LIMIT + ' 个视频', true);
                 return false;
             }
-            item.id = 'att-' + (nextAttachSeq());
-            attachments.push(item);
-            renderAttachments();
-            if (opts?.keepFocus !== false) el.input && el.input.focus();
-            return true;
+            return attachValidated(item, opts?.keepFocus !== false);
         }
         const isReference = item.kind === 'reference' || item.kind === 'selection_reference';
         if (isReference) {
@@ -795,14 +959,11 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 flash('该引用已在输入区');
                 return false;
             }
-            item.id = 'att-' + (nextAttachSeq());
-            attachments.push(item);
-            renderAttachments();
-            if (opts?.keepFocus !== false) el.input && el.input.focus();
-            return true;
+            return attachValidated(item, opts?.keepFocus !== false);
         }
         if (!item.content) return false;
         if (item.content.length > 64 << 10) {
+            if(item.kind==='file') item.delivery='truncated';
             item.content = item.content.slice(0, 64 << 10) + '\n…（已截断到 64KB）';
         }
         const total = attachments.reduce((sum: any, current: any) => sum + aiTextOf(current.content).length, 0);
@@ -830,11 +991,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             flash('该内容已经附加');
             return false;
         }
-        item.id = 'att-' + (nextAttachSeq());
-        attachments.push(item);
-        renderAttachments();
-        if (opts?.keepFocus !== false) el.input && el.input.focus();
-        return true;
+        return attachValidated(item, opts?.keepFocus !== false);
     }
 
     // 降采样 / 压缩链在 ai-image-encode.js（与 read_image 工具共用单一实现），这里只补「输入框口径」：体积上限、尺寸上限、
@@ -909,7 +1066,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 : attachments.filter((item: any) => item.kind === 'image');
             // 源准入层（对齐 dsh 语义）：整批不合规就整批拒收，不留到提交时回滚。
             // 注意只跳过图片循环——同一次粘贴里的视频不该被图片的问题连累。
-            const sourceCheck = checkSourceBatch(limits, currentImages, files);
+            const sourceCheck = checkSourceBatch(limits, currentImages, files,true);
             if (!sourceCheck.ok) {
                 flash(sourceCheck.reason!, true);
             } else {
@@ -943,7 +1100,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
     // 于是非图片 / 非视频文件在 attachmentsFromDataTransfer 里被整批静默丢掉（只能拖进来）；
     // 右键菜单的「粘贴」更拿不到 paste 事件，而 GetClipboardImage 只认位图（CF_DIB / PNG），
     // 复制一个图片文件时它读到空串 —— 三条入口（输入区 / 展开编辑 / 消息原地编辑）都只能
-    // 请后端回读 CF_HDROP 的文件列表。目录不能当附件，读到时给一句明确提示。
+    // 请后端回读 CF_HDROP 的文件列表。目录只产生路径引用，不读取目录内容。
     async function clipboardFilePaths(): Promise<string[]> {
         if (!backend.ReadClipboardFiles) return [];
         let files: any = null;
@@ -954,6 +1111,12 @@ export function createAIComposer(ctx: AIComposerDeps) {
             return [];
         }
         const picked = clipboardAttachPaths(files);
+        if(picked.dirs && rich?.inline({kind:'directory'})) {
+            return files.entries.flatMap((entry:any)=>{
+                const path=String(entry?.path || '').trim();
+                return path?[entry.isDir?path.replace(/[\\/]*$/,'/'):path]:[];
+            });
+        }
         if (!picked.paths.length) {
             if (picked.dirs) flash('文件夹不能作为附件', true);
             else if (picked.missing) flash('剪贴板里的文件已不存在', true);
@@ -967,7 +1130,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
     async function attachmentItemsFromClipboard(opts?: any): Promise<unknown[]> {
         const paths = await clipboardFilePaths();
         const out: unknown[] = [];
-        for (const path of paths) {
+        opts={...opts,sourceBatch:[]};
+        for (const path of boundedPaths(paths)) {
             try {
                 const item = await attachmentFromPath(path, opts);
                 if (item) out.push(item);
@@ -982,12 +1146,12 @@ export function createAIComposer(ctx: AIComposerDeps) {
     // 文件对话框同一条 attachPaths——图片降采样、文本读正文、视频原样通道、张数与体积预算
     // 全部一致（长文本粘贴的两档设置只管文本，不涉及文件附件）。
     // 返回 true = 剪贴板里的文件已被本函数接管（调用方不要再走 DataTransfer 分支）。
-    async function attachClipboardFiles(): Promise<boolean> {
+    async function attachClipboardFiles(pastedSlots?:ComposerAtom[]): Promise<boolean> {
         const sessionId = composerSessionId();
         const paths = await clipboardFilePaths();
         if (!sameComposerSession(sessionId)) return true;
         if (!paths.length) return false;
-        await attachPaths(paths);
+        await attachPaths(paths,{pastedSlots});
         return true;
     }
 
@@ -996,17 +1160,36 @@ export function createAIComposer(ctx: AIComposerDeps) {
         if (!data || !el.input) return;
         const sessionId = composerSessionId();
         const text = data.getData('text/plain');
+        if(ctx.textOnly){
+            e.preventDefault();
+            if(text && !rich?.composing) composerControl(el.input).pastePlain?.(text);
+            return;
+        }
         const hasFile = Array.from(data.items || []).some((item: any) => item && item.kind === 'file');
         const pasted = hasFile ? snapshotPasteFiles(data) : null;
+        if (e.clipboardData && rich) e.preventDefault();
+        if (rich?.composing) return;
         const pending = routePastedText(text, el.input);
+        if (!pending && rich && text) composerControl(el.input).pastePlain?.(text,data.getData('application/x-cadt-composer-cut'));
         if (pending || (hasFile && !text)) e.preventDefault();
         // 图文混贴分别处理；短文本仍走原生插入，长文本不能因为还带文件就绕过上限。
         if (pasted) {
             // 先同步取快照，再回读文件列表。纯贴图没有文件路径，需要保留 DataTransfer 的 File。
-            if (await attachClipboardFiles()) return;
-            const added = await attachmentsFromFiles(pasted);
-            if (!sameComposerSession(sessionId)) return;
-            for (const item of added) addAttachment(item);
+            const slots:ComposerAtom[]=rich?.inline({kind:'image'})?pasted.images.slice(0,(imageLimits()||FALLBACK_IMAGE_LIMITS).maxImagesPerMessage)
+                .map(file=>({kind:'pending-image',id:newId('loading-'),label:file.name||'图片'})):[];
+            if(!rich?.reserve(slots)) slots.length=0;
+            try {
+                if (await attachClipboardFiles(slots)) return;
+                const added = await attachmentsFromFiles(pasted);
+                if (!sameComposerSession(sessionId)) return;
+                let n=0;
+                for (const item of added) {
+                    const slot=item.kind==='image'?slots[n++]:undefined;
+                    addAttachment(slot?{...item,inlineSlot:slot}:item,{keepFocus:false});
+                }
+            } finally {
+                for (const slot of slots) rich?.settle(slot);
+            }
         }
         if (pending) await pending;
     }
@@ -1017,7 +1200,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
         try {
             const read = await readTextFile(path, 64 << 10);
             const label = (read.data && read.data.name) || name;
-            return {kind: 'file', label, path, content: read.text};
+            return {kind: 'file', label, path, content: read.text,
+                textStats:{chars:read.text.length,lines:countPasteLines(read.text),bytes:new Blob([read.text]).size}};
         } catch (e: any) {
             // 二进制 / 超过文本读取上限：路径本身是有效的，降级为「路径引用」——
             // 不读正文（会炸上下文），也不静默丢弃（用户以为发过去了）。
@@ -1025,7 +1209,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             const code = e && e.code;
             const reason = code === 'large' || code === 'binary' ? code : '';
             if (!reason) throw e;
-            return {kind: 'file', label: name, path, content: attachmentPathHint(path, reason)};
+            return {kind: 'file', label: name, path, delivery:'path', content: attachmentPathHint(path, reason)};
         }
     }
 
@@ -1056,7 +1240,11 @@ export function createAIComposer(ctx: AIComposerDeps) {
         const current = (opts && Array.isArray(opts.currentImages))
             ? opts.currentImages
             : attachments.filter((item: any) => item.kind === 'image');
-        const sourceCheck = checkSourceBatch(limits, current, [file]);
+        // 各入口共享同一批的源字节上限，逐个读取时只保留大小，不保留原始文件。
+        const batch=opts?.sourceBatch;
+        if(batch && batch.length>=limits.maxImagesPerMessage) throw Object.assign(new Error('一次最多处理 '+limits.maxImagesPerMessage+' 张图片'),{sourceCheck:true});
+        const sourceCheck = checkSourceBatch(limits, current, batch?[...batch,file]:[file],true);
+        if(batch) batch.push({size:file.size});
         if (!sourceCheck.ok) {
             const err: any = new Error(sourceCheck.reason!);
             err.sourceCheck = true;
@@ -1122,10 +1310,10 @@ export function createAIComposer(ctx: AIComposerDeps) {
             if (!file) throw new Error('图片数据无法解析');
             const limits = imageLimits() || FALLBACK_IMAGE_LIMITS;
             // 已并入元素卡的截图同样占图片预算（张数 + 请求体积），不能只数独立图片项
-            const current = attachments.filter((item: any) => item.kind === 'image')
+            const current = uniqueComposerImages(attachments,false)
                 .concat(attachments.filter((item: any) => item.kind === 'element' && item.shot && item.shot.data)
                     .map((item: any) => item.shot));
-            const sourceCheck = checkSourceBatch(limits, current, [file]);
+            const sourceCheck = checkSourceBatch(limits, current, [file],!target);
             if (!sourceCheck.ok) throw new Error(sourceCheck.reason!);
             const prepared = await prepareImageAttachment(file);
             prepared.kind = 'image';
@@ -1133,7 +1321,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
             if (!sameComposerSession(sessionId)) return false;
             if (target) {
                 // 目标仍在输入区且还没被别的截图占位才认领；已被删/已发送/已被占则丢弃
-                if (!attachments.includes(target) || target.shot) {
+                const live=attachments.find(item=>item.kind==='element' && item.id===target.id);
+                if (!live || live.shot) {
                     flash('元素截图到达时对应元素已不在输入区，已丢弃截图（元素文本不受影响）', true);
                     return false;
                 }
@@ -1142,7 +1331,9 @@ export function createAIComposer(ctx: AIComposerDeps) {
                     flash(budget.reason!, true);
                     return false;
                 }
-                target.shot = prepared;
+                if(rich?.isInline(live)) {
+                    if(!rich.attachShot(live.id,prepared)) {flash('元素截图未能附加，请结束组字后重试',true);return false;}
+                } else live.shot=prepared;
                 renderAttachments();
                 return true;
             }
@@ -1242,20 +1433,25 @@ export function createAIComposer(ctx: AIComposerDeps) {
             return;
         }
         if (!paths || !paths.length || !sameComposerSession(sessionId)) return;
-        for (const path of paths) {
-            if (!sameComposerSession(sessionId)) break;
-            // 按类型分派：视频走 base64 视频通道，图片走降采样图片通道，
-            // 其余走文本读取（读不了正文的自动降级为路径引用）。
-            if (isReadableVideoPath(path)) await attachVideoPath(path);
-            else if (isReadableImagePath(path)) await attachImagePath(path);
-            else await attachPath(path);
-            if (!sameComposerSession(sessionId)) break;
-        }
+        await attachPaths(paths);
+    }
+
+    function boundedPaths(paths:string[]) {
+        const max=(imageLimits()||FALLBACK_IMAGE_LIMITS).maxImagesPerMessage;
+        let n=0;
+        const accepted=paths.filter(path=>!isReadableImagePath(path) || ++n<=max);
+        if(n>max) flash(`一次最多处理 ${max} 张图片，已跳过 ${n-max} 张`,true);
+        return accepted;
     }
 
     // 按路径构造附件（不写进输入区）：编辑区「＋ 添加」与输入区共用同一条链路。
     async function attachmentFromPath(path: any, opts: any) {
         if (!path) return null;
+        if(rich?.inline({kind:'directory'})) {
+            const dir=/[\\/]$/.test(path) || (!isReadableImagePath(path) && !isReadableVideoPath(path) &&
+                backend.GetPathInfo && (await backend.GetPathInfo(path) as {isDir?:boolean}|null)?.isDir);
+            if(dir) return detectComposerEntity(String(path).replace(/[\\/]*$/,'/'),kind=>kind==='directory');
+        }
         if (isReadableVideoPath(path)) return attachmentVideoFromPath(path);
         if (isReadableImagePath(path)) return attachmentImageFromPath(path, opts);
         return attachmentTextFromPath(path);
@@ -1266,11 +1462,40 @@ export function createAIComposer(ctx: AIComposerDeps) {
     // 结束只汇总一次提示（20 张图刷 20 条红字比不看提示更糟）。
     async function attachPaths(paths: any, opts?: any) {
         const sessionId = composerSessionId();
-        const existing = attachments.filter((item: any) => item && item.path).map((item: any) => item.path);
+        const existing = attachments.filter((item: any) => item && item.path && item.kind!=='image').map((item: any) => item.path);
+        const pending = pendingImages.get(sessionId) || new Set<string>();
+        existing.push(...pending);
         const batch = dedupeAttachPaths(paths, existing);
+        const bounded=boundedPaths(batch.paths);
+        batch.skipped+=batch.paths.length-bounded.length;
+        batch.paths=bounded;
+        opts={...opts,sourceBatch:[]};
+        const images = new Set(batch.paths.filter(path=>isReadableImagePath(path)));
+        if (images.size) {
+            for (const path of images) pending.add(path);
+            pendingImages.set(sessionId,pending);
+        }
+        if (el.input && rich && opts?.dropPoint) el.input.focus();
+        const slots=reservePaths(batch.paths,opts?.dropPoint,opts?.pastedSlots);
+        try {
+            if (images.size) renderAttachments();
+            return await processAttachmentBatch(batch,sessionId,opts,path=>{
+                if (images.delete(path)) pending.delete(path);
+                return slots.get(path);
+            });
+        } finally {
+            for (const slot of slots.values()) rich?.settle(slot);
+            for (const path of images) pending.delete(path);
+            if (!pending.size && pendingImages.get(sessionId)===pending) pendingImages.delete(sessionId);
+            if (images.size && sameComposerSession(sessionId)) renderAttachments();
+        }
+    }
+
+    async function processAttachmentBatch(batch:ReturnType<typeof dedupeAttachPaths>,sessionId:string,opts:any,ready:(path:string)=>ComposerAtom|undefined) {
         const blocked = new Set(); // 'image' | 'video' | 'other'：已触上限，后续同类不再尝试
         let attached = 0;
         let skipped = batch.skipped;
+        let reported=false;
         for (const path of batch.paths) {
             if (!sameComposerSession(sessionId)) break;
             const kind = isReadableVideoPath(path) ? 'video' : (isReadableImagePath(path) ? 'image' : 'other');
@@ -1281,7 +1506,11 @@ export function createAIComposer(ctx: AIComposerDeps) {
             try {
                 const item = await attachmentFromPath(path, opts);
                 if (!sameComposerSession(sessionId)) break;
-                if (!item || !addAttachment(item)) {
+                const slot=ready(path);
+                if (!item || !addAttachment(slot?{...item,inlineSlot:slot}:item,{keepFocus:false})) {
+                    if(!item) flash('未能读取附件：'+path.split(/[\\/]/).pop(),true);
+                    reported=true;
+                    if (kind === 'image') renderAttachments();
                     // 图片/视频的上限是「每条消息的张数/体积」，一旦触顶后续同类必然也失败，
                     // 记下来静默跳过；文本类是逐条判断（总量上限 / 重复），不封锁整类。
                     if (kind === 'image' || kind === 'video') blocked.add(kind);
@@ -1290,14 +1519,18 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 }
                 attached++;
             } catch (e: any) {
+                if (!sameComposerSession(sessionId)) break;
                 skipped++;
-                if (kind === 'image' || kind === 'video') blocked.add(kind);
+                if (e?.sourceCheck && (kind === 'image' || kind === 'video')) blocked.add(kind);
+                reported=true;
                 flash(e && e.sourceCheck ? e.message : '附加失败：' + ((e && e.message) || e), true);
             }
         }
         const summary = attachSummary(attached, skipped);
-        if (summary) flash(summary, !attached);
-        if (attached) {
+        if (summary && !reported && sameComposerSession(sessionId)) {
+            flash(batch.skipped && !attached?'文件已附加或正在处理，请勿重复添加':summary, !attached);
+        }
+        if (attached && sameComposerSession(sessionId)) {
             renderAttachments();
             el.input && el.input.focus();
         }
@@ -1319,7 +1552,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
             return [];
         }
         const out: any[] = [];
-        for (const path of paths || []) {
+        opts={...opts,sourceBatch:[]};
+        for (const path of boundedPaths(paths || [])) {
             try {
                 const item = await attachmentFromPath(path, opts);
                 if (item) out.push(item);
@@ -1352,8 +1586,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             label: skill.name + ' — ' + skill.description,
             action: () => {
                 if (!sameComposerSession(sessionId)) return;
-                if (!addAttachment({kind: 'skill', label: skill.name, path: skill.path, content: skill.content})) return;
-                showNote('已附加技能：' + skill.name + '，可直接点发送（只发 skill），或继续输入需求。');
+                addAttachment({kind: 'skill', label: skill.name, path: skill.path, content: skill.content});
             },
         })), rect.right + 4, rect.bottom + 4);
     }
@@ -1374,7 +1607,6 @@ export function createAIComposer(ctx: AIComposerDeps) {
         }
         if (!sameComposerSession(sessionId)) return;
         addAttachment({kind: 'skill', label: target.name, path: target.path, content: target.content});
-        showNote('已附加技能：' + target.name + '，可直接点发送（只发 skill），或继续输入需求。');
     }
 
     // 输入框随内容长高，上限 8 行：按当前字号行高与上下内边距动态算上限（字号可自定义），
@@ -1388,10 +1620,11 @@ export function createAIComposer(ctx: AIComposerDeps) {
         const max = Math.round(line * 8 + padding);
         // 主动换行立即分排。自动折行到第三行再分排，回到单行才收起，避免变宽后反复切换。
         const input = el.input;
+        const value = composerControl(input).value;
         const rows = Math.round((input.scrollHeight - padding) / line);
-        const multiline = input.value.includes('\n') || rows >= 3
+        const multiline = value.includes('\n') || rows >= 3
             || (rows === 2 && input.classList?.contains('is-multiline'));
-        input.classList?.toggle('is-multiline', !!input.value && multiline);
+        input.classList?.toggle('is-multiline', !!value && multiline);
         el.input.style.height = Math.min(max, Math.max(44, el.input.scrollHeight)) + 'px';
         updateExpandButton(line);
         // 正文统一出口：打字 / 草稿回填 / 建议采纳都汇到这里，展开页对账也挂这一处
@@ -1407,7 +1640,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             btn.classList.add('hidden');
             return;
         }
-        const text = String(el.input.value || '');
+        const text = String(composerControl(el.input).value || '');
         if (!text.trim()) {
             btn.classList.add('hidden');
             return;
@@ -1431,19 +1664,28 @@ export function createAIComposer(ctx: AIComposerDeps) {
     // 锁必须覆盖异步提交全程，不能只挡同步重入。
     // （输入区正文与附件已在提交瞬间同步清空，锁挡的是「文本被重新填回来 / 输入法重复事件」这类第二次提交。）
     let submitInFlight = false;
-    // 锁在飞期间用户又写了新内容并回车：不能静默丢掉——记一笔，等这次提交落定后补发。
-    // 早清之后输入区看起来随时可用，静默吞掉一次回车比多发一条更难被发现。
-    let submitQueued = false;
+    // 锁期间再次按发送，只能补发当时明确确认的那一稿，不能事后读取另一会话或后续输入。
+    let submitQueued: {current:()=>boolean; event:{ctrlKey:boolean;metaKey:boolean;shiftKey:boolean}} | undefined;
+    function draftGuard() {
+        const session=composerSessionId(),input=composerControl(el.input!);
+        const revision=input.revision,text=input.value,items=attachments.slice();
+        return ()=>session===composerSessionId() && !rich?.composing && !input.readOnly &&
+            revision===input.revision && input.value===text && items.length===attachments.length &&
+            items.every((item,i)=>item===attachments[i]);
+    }
 
     // ev：点击事件可带 Ctrl/Meta——生成中点发送按钮 = 排队，按住 Ctrl 点 = 插话（与 Ctrl+Enter 同路），
     // Ctrl+Shift 点 = 抢占（停掉当前轮，与 Ctrl+Shift+Enter 同路）。
     function submitFromComposer(ev?: any) {
-        if (!el.input) return;
+        if (!el.input || rich?.composing || composerControl(el.input).readOnly || waitingForImages()) return;
+        if(ctx.submitInstruction) return ctx.submitInstruction();
         if (submitInFlight) {
-            if (String(el.input.value || '').trim() || attachments.length) submitQueued = true;
+            if (String(composerControl(el.input).value || '').trim() || attachments.length) {
+                submitQueued = {current:draftGuard(),event:{ctrlKey:!!ev?.ctrlKey,metaKey:!!ev?.metaKey,shiftKey:!!ev?.shiftKey}};
+            }
             return;
         }
-        const text = el.input.value;
+        const text = composerControl(el.input).value;
         const trimmed = text.trim();
         if (!trimmed && !attachments.length) return;
         const sessionId = composerSessionId();
@@ -1453,9 +1695,9 @@ export function createAIComposer(ctx: AIComposerDeps) {
         // try/finally 兜住同步抛错：否则一次异常会把锁永久卡在 true，输入区再也发不出消息。
         (async () => {
             try {
-                if (trimmed.startsWith('/')) {
+                if (composerCommandOf(trimmed)) {
                     if (await handleSlashText(trimmed)) return;
-                    if (!sameComposerSession(sessionId) || el.input.value !== text) return;
+                    if (!sameComposerSession(sessionId) || composerControl(el.input).value !== text) return;
                 }
                 await sendComposerMessage(text, ev);
             } catch (e: any) {
@@ -1463,35 +1705,31 @@ export function createAIComposer(ctx: AIComposerDeps) {
             } finally {
                 submitInFlight = false;
                 if (submitQueued) {
-                    submitQueued = false;
-                    // 只有本次收尾后输入区确实还有内容才补发（失败回填的原文也算，用户按过回车就是要发）。
-                    if (String(el.input.value || '').trim() || attachments.length) submitFromComposer(ev);
+                    const queued = submitQueued;
+                    submitQueued = undefined;
+                    if (queued.current()) submitFromComposer(queued.event);
                 }
             }
         })();
     }
 
-    // 直发/排队统一出口：submitFromComposer 与斜杠技能调用（ai-slash.js）共用。ev：来自输入区手势（Enter/发送按钮）时
-    // 用于生成中的排队/插话/抢占分流；斜杠技能调用传 null（只排队不抢占）。排队一律 plain: true——技能调用文本以 / 开头
-    // 但已是待发消息，不能再转回 handleSlashText（会死循环）。
+    // 直发与排队统一出口。正文已完成命令判定，队列按 plain 消费，不再重复分派。
     async function sendComposerMessage(text: any, ev?: any) {
         if (!el.input) return false;
         const sessionId = composerSessionId();
-        if (pendingPastes.has(sessionId)) {
-            flash('正在保存粘贴的长文本，请在附件出现后再发送。', true);
-            return false;
-        }
+        if (rich?.composing || composerControl(el.input).readOnly || waitingForImages()) return false;
+        const current=draftGuard();
         // 发送开始时建议就该消失：空输入框上的预览不能跟着这条消息一起发出去。
         const reportSent = suggestion?.prepareSend?.(text);
         if (suggestion) suggestion.invalidate('send');
         // 超长兜底：正文超过单条消息上限（手打过长）时整段转附件，正文换成一句占位。
         // 放在排队分派之前，排队路径也不会带着超长正文入队。
-        const absorbed = await absorbOverflowText(text);
+        const absorbed = await absorbOverflowText(text,current);
         if (!sameComposerSession(sessionId)) return false;
-        if (absorbed == null && String(text || '').length > PASTE_INLINE_MAX_CHARS) return false;
+        if (absorbed == null && (!current() || String(text || '').length>PASTE_INLINE_MAX_CHARS || waitingForImages())) return false;
         if (absorbed != null) {
             text = absorbed;
-            el.input.value = text;
+            composerControl(el.input).value = text;
             resizeInput();
             ctx.ui.updateSendState();
         }
@@ -1515,7 +1753,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         // 才放行下一次提交，否则同一次 Enter 的双事件仍能在 await 窗口里各起一轮。
         // composerSubmit：这是输入区提交，submitText 会在发起起轮**之前**同步清空正文与附件
         // （Enter 即消失），起轮失败再按快照回填。其他来源（计划卡 / 编辑重发 / 排队冲刷）不传。
-        const sent = await submitText(text, null, {composerSubmit: true});
+        const sent = await submitText(text, null, {composerSubmit: true,...messageLayout()});
         // 直发成功起轮 = 用户已用新输入接管会话，解除停止后暂停态（否则该会话排队消息
         // 会一直停着，等不到自动冲刷）。
         if (sent) reportSent?.();
@@ -1531,10 +1769,10 @@ export function createAIComposer(ctx: AIComposerDeps) {
         // 先把文字写进输入框，再通知预测覆盖层重画：sync() 的显示判定读的是输入框当前值。
         // 顺序反了（2026-12-25 实测）：↑ 召回后输入框已有字，覆盖层仍判定为空而压在文字上；
         // ↓ 翻回空草稿时判定有字而藏起来，之后没有新事件把它叫回来——表现为「切一下建议就没了」。
-        el.input.value = text;
+        composerControl(el.input).value = text;
         if (suggestion) suggestion.invalidate('history');
         const end = text.length;
-        if (typeof el.input.setSelectionRange === 'function') el.input.setSelectionRange(end, end);
+        if (typeof composerControl(el.input).setSelectionRange === 'function') composerControl(el.input).setSelectionRange(end, end);
         resizeInput();
         ctx.ui.updateSendState();
         ctx.ui.updateContextCount();
@@ -1554,7 +1792,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         if (!combo) return false;
         const direction = matchComposerHistoryCombo(combo, DEFAULT_HISTORY_PREV_KEY, DEFAULT_HISTORY_NEXT_KEY);
         if (!direction) return false;
-        const currentText = String((el.input && el.input.value) || '');
+        const currentText = String((el.input && composerControl(el.input).value) || '');
         const text = direction === 'prev'
             ? historyNav.prev(currentSession(), currentText, false)
             : historyNav.next(currentText);
@@ -1565,18 +1803,37 @@ export function createAIComposer(ctx: AIComposerDeps) {
         return true;
     }
 
+    function adoptSuggestion() {
+        if (!el.input || !suggestion || rich?.composing || slashState.open || slashState.filePending || attachments.length || rich?.pending) return false;
+        const input=composerControl(el.input);
+        if (input.disabled || input.readOnly || String(input.value || '').trim()) return false;
+        const text=suggestion.adopt();
+        if (!text) return false;
+        input.value=text;
+        input.setSelectionRange(text.length,text.length);
+        resizeInput();
+        ctx.ui.updateSendState();
+        ctx.ui.updateContextCount();
+        ctx.ui.updateSlash();
+        el.input.focus();
+        return true;
+    }
+
     function handleComposerKey(e: any) {
         // 双击 Esc 判定：每个 keydown 都喂给状态机（中间按任意键 / 输入法组字清零配对），
         // 真正触发在 keyup 结算（handleComposerKeyUp）。放在 isComposing 早退之前，
         // 让组字中的按键也能重置配对。
         escDoubleTap.onKeyDown(e);
         if (e.isComposing || e.keyCode === 229) return;
+        if (rich?.composing) return;
         if (e.key === 'Escape' && slashState.filePending) {
             e.preventDefault();
             hideSlash();
             return;
         }
         if (slashState.open) {
+            const selected = slashState.items[slashState.index];
+            const insertable = !!selected?.type && selected.type !== 'command';
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 e.preventDefault();
                 const delta = e.key === 'ArrowDown' ? 1 : -1;
@@ -1591,21 +1848,21 @@ export function createAIComposer(ctx: AIComposerDeps) {
             }
             if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
                 e.preventDefault();
-                const command = slashState.items[slashState.index];
-                if (command?.type === 'file') {
-                    runSlashCommand(command);
+                const command = selected;
+                if (insertable) {
+                    if (!e.repeat) runSlashCommand(command);
                     return;
                 }
                 if (command && el.input) {
-                    el.input.value = command.name;
+                    composerControl(el.input).value = command.name;
                     el.input.dispatchEvent(new Event('input', {bubbles:true}));
-                    const end = el.input.value.length;
-                    el.input.setSelectionRange(end, end);
+                    const end = composerControl(el.input).value.length;
+                    composerControl(el.input).setSelectionRange(end, end);
                 }
                 return;
             }
             if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey &&
-                (slashState.navigated || slashState.items[slashState.index]?.type === 'file')) {
+                (slashState.navigated || insertable)) {
                 e.preventDefault();
                 if (!e.repeat) runSlashCommand(slashState.items[slashState.index]);
                 return;
@@ -1625,21 +1882,9 @@ export function createAIComposer(ctx: AIComposerDeps) {
         }
         // 预测下一句：无修饰 Tab 采纳。只在输入框为空、无附件、且协调器终检通过时拦截；
         // 采纳失败（已失效 / 过期 / 会话被切走）不 preventDefault，保留正常 Tab 焦点导航。
-        if (e.key === 'Tab' && suggestion && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
-            el.input && !String(el.input.value || '').trim() && !attachments.length) {
-            const text = suggestion.adopt();
-            if (text) {
-                e.preventDefault();
-                el.input.value = text;
-                const end = text.length;
-                el.input.setSelectionRange(end, end);
-                resizeInput();
-                ctx.ui.updateSendState();
-                ctx.ui.updateContextCount();
-                ctx.ui.updateSlash();
-                el.input.focus();
-                return;
-            }
+        if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && adoptSuggestion()) {
+            e.preventDefault();
+            return;
         }
         // Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z 走 textarea 自己的撤销栈（原生行为，不 preventDefault）。
         // 只挡冒泡：main.js 的全局快捷键会把这三个键抢去做编辑器 undo/redo。
@@ -1655,11 +1900,15 @@ export function createAIComposer(ctx: AIComposerDeps) {
         if (e.repeat) return;
         const ctrlEnter = settings.aiSendKey === 'ctrl-enter';
         const shouldSend = ctrlEnter ? (e.ctrlKey || e.metaKey) : (!e.shiftKey && !e.altKey);
-        if (/^\/side(?:\s|$)/.test(String(el.input?.value || '').trim())) {
+        if(ctx.submitInstruction){
+            if(shouldSend){e.preventDefault();submitFromComposer(e);}
+            return;
+        }
+        if (/^\/side(?:\s|$)/.test(String((el.input && composerControl(el.input).value) || '').trim())) {
             if (shouldSend) { e.preventDefault(); submitFromComposer(); }
             return;
         }
-        if (shouldSend && isBridgeSendCommand(el.input?.value || '')) {
+        if (shouldSend && isBridgeSendCommand((el.input && composerControl(el.input).value) || '')) {
             e.preventDefault();
             submitFromComposer();
             return;
@@ -1673,7 +1922,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
             const ctrl = e.ctrlKey || e.metaKey;
             if (!ctrl && e.shiftKey) return;   // Shift+Enter 换行
             e.preventDefault();
-            if (el.input.value.trim().startsWith('/')) return submitFromComposer(e);
+            if (waitingForImages()) return;
+            if (composerCommandOf(composerControl(el.input).value)) return submitFromComposer(e);
             if (ctrl && e.shiftKey) {
                 preemptComposerMessage();
             } else if (ctrl) {
@@ -1701,11 +1951,13 @@ export function createAIComposer(ctx: AIComposerDeps) {
         return session ? queue.itemsForSession(session.id) : [];
     }
 
+    function messageLayout() {
+        return el.input?composerMessageLayout(composerControl(el.input).value,attachments,rich?.sessionSpans()):{};
+    }
     function captureComposerMessage() {
-        if (!el.input) return null;
+        if (!el.input || rich?.composing || composerControl(el.input).readOnly || waitingForImages()) return null;
         if (suggestion) suggestion.invalidate('capture');
-        const text = String(el.input.value || '').trim();
-        const items = attachments.slice();
+        const {text,attachments:items} = trimComposerPayload(String(composerControl(el.input).value || ''),attachments);
         if (!text && !items.length) return null;
         const session = currentSession();
         if (!session) return null;
@@ -1713,9 +1965,9 @@ export function createAIComposer(ctx: AIComposerDeps) {
         const payload = {
             sessionId: session.id,
             text,
-            attachments: items,
+            attachments: items,...messageLayout(),
         };
-        el.input.value = '';
+        composerControl(el.input).value = '';
         resizeInput();
         attachments = [];
         renderAttachments();
@@ -1727,22 +1979,21 @@ export function createAIComposer(ctx: AIComposerDeps) {
     }
 
     function editQueuedMessage(item: any) {
-        if (!item || !el.input) return;
+        if (!item || !el.input || rich?.composing || composerControl(el.input).readOnly || waitingForImages()) return;
         if (suggestion) suggestion.invalidate('edit-queued');
         const index = queue.indexOfItem(item);
         if (index < 0) return;
         const session = currentSession();
         if (!session) return;
-        const draftText = String(el.input.value || '').trim();
-        const draftAttachments = attachments.slice();
+        const {text:draftText,attachments:draftAttachments} = trimComposerPayload(String(composerControl(el.input).value || ''),attachments);
         let queuedDraft = false;
         if (draftText || draftAttachments.length) {
             queue.enqueue({
                 sessionId: session.id,
                 text: draftText,
-                attachments: draftAttachments,
+                attachments: draftAttachments,...messageLayout(),
             });
-            el.input.value = '';
+            composerControl(el.input).value = '';
             attachments = [];
             renderAttachments();
             // 原输入内容已挪进队列：作废草稿，防止切回会话时复活出已排队的文本
@@ -1750,8 +2001,9 @@ export function createAIComposer(ctx: AIComposerDeps) {
             queuedDraft = true;
         }
         queue.removeItem(item);
-        el.input.value = item.text || '';
         attachments = (item.attachments || []).map((att: any) => ({...att}));
+        if(rich && Array.isArray(item.composerLayout?.slots)) rich.reset(item.text || '',composerEntitySpans(item.text || '',item.composerLayout));
+        else composerControl(el.input).value = item.text || '';
         renderAttachments();
         resizeInput();
         ctx.ui.updateSendState();
@@ -1802,7 +2054,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         }
         if (!sameComposerSession(sessionId) || (isCurrent && !isCurrent())) return;
         if (!text) {
-            if (target !== el.input) return;
+            if (ctx.textOnly || target !== el.input) return;
             // 剪贴板里是文件（资源管理器复制 / 剪切）→ 先按路径附加，与 Ctrl+V 同一条链路。
             // 只对输入区 textarea 生效：面板里其它输入框（搜索 / 过滤）不该长出附件。
             // 复制「图片文件」时 GetClipboardImage 读不到东西（剪贴板里只有 CF_HDROP，没有位图），
@@ -1813,11 +2065,13 @@ export function createAIComposer(ctx: AIComposerDeps) {
             return;
         }
         target.focus();
-        const pending = target === el.input || isCurrent ? routePastedText(text, target, isCurrent) : null;
+        const pending = !ctx.textOnly && (target === el.input || isCurrent) ? routePastedText(text, target, isCurrent) : null;
         if (pending) {
             await pending;
             return;
         }
+        const port = composerControl(target);
+        if (port.pastePlain) return port.pastePlain(text);
         // execCommand('insertText') 会进 undo 栈（菜单粘贴也能 Ctrl+Z 撤销）；不可用时回退 setRangeText
         let ok = false;
         try {
@@ -1836,11 +2090,26 @@ export function createAIComposer(ctx: AIComposerDeps) {
     function showAIEditMenu(event: any, target: any, isCurrent?: () => boolean) {
         // 菜单结构在 shell/edit-menu.js（全局兜底共用）；粘贴走 composer 专属流程
         //（无文字时按图片粘贴进附件），覆盖共享版默认粘贴。
-        openEditMenu(showContextMenu, event, target, {paste: () => pasteIntoEditable(target, isCurrent)});
+        const port=composerControl(target);
+        const session=composerSessionId(),rev=port.revision,point=port.selectionEnd;
+        const images=target===el.input || isCurrent ? uniqueComposerImages(attachments,false) : [];
+        openEditMenu((items,x,y,options)=>{
+            const submenu=images.map((item,i)=>({label:`图 ${i+1} · ${item.name || item.label || '图片'}`,icon:'image',action:()=>{
+                if(!sameComposerSession(session) || (isCurrent && !isCurrent()) || rev!==port.revision ||
+                    !attachments.includes(item) || port.readOnly || port.disabled) return;
+                target.focus();
+                if(rich) rich.referenceImage(item,i+1,{anchor:point,focus:point});
+                else {
+                    port.setRangeText(`图 ${i+1}`,point,point,'end');
+                    target.dispatchEvent(new Event('input',{bubbles:true}));
+                }
+            }}));
+            showContextMenu(submenu.length?[...items,{sep:true},{label:'引用已附图片',icon:'image',submenu}]:items,x,y,options);
+        }, event, target, {paste: () => pasteIntoEditable(target, isCurrent)});
     }
 
     return {
-        renderAttachments,
+        renderAttachments,openEntity,entityActions,navigate,
         addAttachment,
         prepareImageAttachment,
         prepareVideoAttachment,
@@ -1860,6 +2129,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
         resizeInput,
         submitFromComposer,
         sendComposerMessage,
+        adoptSuggestion,
+        reviewSuggestion: (anchor:HTMLElement) => showPredictionMenu(anchor,suggestion?.review?.(),flash),
         handleComposerKey,
         handleComposerKeyUp,
         resetHistoryNavigation: () => historyNav.reset(),
@@ -1874,19 +2145,16 @@ export function createAIComposer(ctx: AIComposerDeps) {
         pickAttachmentFiles,
         showAIEditMenu,
         openExpandEditor,
-        removeAttachmentById: (id: unknown) => {
-            attachments = attachments.filter((current: any) => current.id !== id);
-            renderAttachments();
-            ctx.ui.updateContextCount();
-        },
+        removeAttachmentById,
         renderAttachmentsInto: (container: HTMLElement, handlers: {
             onRemove: (item: unknown) => void;
             onImageClick: (item: unknown) => void;
             onQuoteClick: (item: unknown) => void;
             onFileClick: (item: unknown) => void;
         }) => {
-            renderAttachmentChips(container, attachments, handlers);
+            renderAttachmentChips(container, tray(), {...handlers,allItems:attachments});
         },
+        rich,applyDisplay,messageLayout,
         getAttachments: () => attachments,
         setAttachments: (value: any) => {
             attachments = value;

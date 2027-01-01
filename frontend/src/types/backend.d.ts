@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，624 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，615 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 386 / 含 unknown 238 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 386 / 含 unknown 229 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -183,6 +183,8 @@ export interface Backend {
     AIRunShellCommand(command: string, cwd: string, timeoutMs: number, runId: string, shell: string): Promise<unknown>;
     /** @go AIRunShellCommandConfined(command string, cwd string, timeoutMs int, runId string, mode string, workspaceRoot string, shell string) → (*AIShellCommandResult, error) // 待补: AIShellCommandResult */
     AIRunShellCommandConfined(command: string, cwd: string, timeoutMs: number, runId: string, mode: string, workspaceRoot: string, shell: string): Promise<unknown>;
+    /** @go AISaveFileChecked(ctx context.Context, w TurnFileWrite) → (TurnFileResult, error) // 待补: TurnFileWrite, TurnFileResult */
+    AISaveFileChecked(w: unknown): Promise<unknown>;
     /** @go AIScheduleCreate(input AIScheduleInput) → (*AISchedule, error) // 待补: AIScheduleInput */
     AIScheduleCreate(input: unknown): Promise<AISchedule | null>;
     AIScheduleDelete(id: string): Promise<void>;
@@ -194,7 +196,9 @@ export interface Backend {
     /** @go AISendChat(sessionId string, cfg aitransport.Config, messages []aitransport.Message, tools []aitransport.ToolDef, retryMax int) → (error) // 待补: Config, Message, ToolDef */
     AISendChat(sessionId: string, cfg: unknown, messages: unknown[], tools: unknown[], retryMax: number): Promise<void>;
     AISessionAppend(id: string, lines: string, allowCreate: boolean): Promise<void>;
+    AISessionAppendAgentHistory(id: string, agent: string, payload: string): Promise<void>;
     AISessionArchiveClear(id: string): Promise<void>;
+    AISessionClearAgentHistory(id: string): Promise<void>;
     AISessionDelete(id: string): Promise<void>;
     AISessionDeleteAll(): Promise<void>;
     /** @go AISessionHistory(ctx context.Context, id string, generation string, offset int, limit int) → (HistoryPage, error) // 待补: HistoryPage */
@@ -209,11 +213,14 @@ export interface Backend {
     /** @go AISessionLeaseStatus(id string) → (LeaseStatus, error) // 待补: LeaseStatus */
     AISessionLeaseStatus(id: string): Promise<unknown>;
     AISessionList(): Promise<string[]>;
+    AISessionListAgentHistory(id: string): Promise<string[]>;
     AISessionMarkPlanCleared(ids: string[]): Promise<number>;
-    AISessionObserve(id: string): Promise<void>;
+    AISessionObserve(id: string, enabled: boolean): Promise<void>;
     AISessionPath(id: string): Promise<string>;
     AISessionPlanClearedAt(id: string): Promise<number>;
     AISessionRead(id: string): Promise<string>;
+    AISessionReadAgentHistory(id: string, agent: string, before: number): Promise<string>;
+    AISessionReadAgentRuns(id: string): Promise<string>;
     /** @go AISessionReadArchive(id string, offset int, limit int) → (ArchivePage, error) // 待补: ArchivePage */
     AISessionReadArchive(id: string, offset: number, limit: number): Promise<unknown>;
     AISessionReadForce(id: string): Promise<string>;
@@ -235,6 +242,7 @@ export interface Backend {
     AISessionVacuum(id: string, force: boolean): Promise<unknown>;
     AISessionWatch(id: string): Promise<void>;
     AISessionWriteMeta(id: string, data: string): Promise<void>;
+    AISessionWriteMetaWithRuns(id: string, data: string, runs: string): Promise<number>;
     /** @go AISettingsClassifierStatus(ctx context.Context, generation string) → (SettingsClassifierStatus, error) // 待补: SettingsClassifierStatus */
     AISettingsClassifierStatus(generation: string): Promise<unknown>;
     /** @go AISideReviewRead(ctx context.Context, id string, turn string, workspace string) → (turnreview.Review, error) // 待补: Review */
@@ -244,14 +252,11 @@ export interface Backend {
     /** @go AITestConnection(cfg aitransport.Config) → (string, error) // 待补: Config */
     AITestConnection(cfg: unknown): Promise<string>;
     AITouchStream(sessionId: string): Promise<void>;
-    AITurnReviewBegin(session: string, turn: string, workspace: string): Promise<string>;
     AITurnReviewClear(session: string, workspace: string): Promise<void>;
     AITurnReviewPin(session: string, turn: string, workspace: string, pin: boolean): Promise<void>;
     AITurnReviewPolicy(session: string, workspace: string, history: boolean, n: number, days: number): Promise<void>;
     /** @go AITurnReviewRead(ctx context.Context, session string, turn string, workspace string) → (turnreview.Review, error) // 待补: Review */
     AITurnReviewRead(session: string, turn: string, workspace: string): Promise<unknown>;
-    /** @go AITurnReviewSave(ctx context.Context, session string, turn string, token string, opID string, rel string, content string, eol string, bom bool, encoding string, expected string, absent bool) → (ReviewSaveResult, error) // 待补: ReviewSaveResult */
-    AITurnReviewSave(session: string, turn: string, token: string, opID: string, rel: string, content: string, eol: string, bom: boolean, encoding: string, expected: string, absent: boolean): Promise<unknown>;
     /** @go AITurnReviewSeal(ctx context.Context, session string, turn string, token string, partial bool, history bool, n int, days int) → (turnreview.Review, error) // 待补: Review */
     AITurnReviewSeal(session: string, turn: string, token: string, partial: boolean, history: boolean, n: number, days: number): Promise<unknown>;
     /** @go AIUsageHTTPRequest(specJSON string) → (aigen.HTTPResult) // 待补: HTTPResult */
@@ -651,31 +656,6 @@ export interface Backend {
     OpenSettingsWindow(pane: string, row: string): Promise<void>;
     OpenWithDefaultApp(path: string): Promise<void>;
     OpenWorkspaceForConversation(dir: string, sessionID: string): Promise<void>;
-    OrchestrationAbortStart(reqJSON: string): Promise<void>;
-    /** @go OrchestrationAuthorizeWrite(token string, path string) → (WriteResult, error) // 待补: WriteResult */
-    OrchestrationAuthorizeWrite(token: string, path: string): Promise<unknown>;
-    /** @go OrchestrationClaimBatch(ctx context.Context, reqJSON string) → (ClaimResponse, error) // 待补: ClaimResponse */
-    OrchestrationClaimBatch(reqJSON: string): Promise<unknown>;
-    /** @go OrchestrationControl(ctx context.Context, reqJSON string) → (ControlResult, error) // 待补: ControlResult */
-    OrchestrationControl(reqJSON: string): Promise<unknown>;
-    /** @go OrchestrationCreate(ctx context.Context, reqJSON string) → (CreateResult, error) // 待补: CreateResult */
-    OrchestrationCreate(reqJSON: string): Promise<unknown>;
-    OrchestrationDelete(id: string): Promise<void>;
-    /** @go OrchestrationGet(ctx context.Context, id string) → (*StatusView, error) // 待补: StatusView */
-    OrchestrationGet(id: string): Promise<unknown>;
-    /** @go OrchestrationList(ctx context.Context) → ([]Summary, error) // 待补: Summary */
-    OrchestrationList(): Promise<unknown[]>;
-    /** @go OrchestrationPlanPreview(ctx context.Context, reqJSON string) → (PlanPreview, error) // 待补: PlanPreview */
-    OrchestrationPlanPreview(reqJSON: string): Promise<unknown>;
-    /** @go OrchestrationReport(token string, payloadJSON string) → (ReportResult, error) // 待补: ReportResult */
-    OrchestrationReport(token: string, payloadJSON: string): Promise<unknown>;
-    OrchestrationReportArbiterUsage(id: string, sessionID: string, generation: number, used: number, window: number): Promise<void>;
-    OrchestrationSetArbiter(id: string, sessionID: string, reason: string): Promise<void>;
-    /** @go OrchestrationStartBatch(ctx context.Context, reqJSON string) → (StartResponse, error) // 待补: StartResponse */
-    OrchestrationStartBatch(reqJSON: string): Promise<unknown>;
-    OrchestrationTurnEvent(reqJSON: string): Promise<void>;
-    /** @go OrchestrationUserControl(ctx context.Context, reqJSON string) → (ControlResult, error) // 待补: ControlResult */
-    OrchestrationUserControl(reqJSON: string): Promise<unknown>;
     /** @go ParseReadingDocx(path string) → (*ReadingDocx, error) // 待补: ReadingDocx */
     ParseReadingDocx(path: string): Promise<unknown>;
     /** @go PatchApply(planID string, files []string, hunks map[string][]int, mode string) → (*PatchApplyResult, error) // 待补: PatchApplyResult */

@@ -205,7 +205,7 @@ export function createAISessionPersistence(deps: AISessionPersistenceDeps) {
     /** 上次磁盘列表读取时刻（打开面板的节流依据）。 */
     let lastDiskLoadAt = 0;
     /** 会话写盘失败提示的节流（另一个节流位 storageFailAt 给旧缓存写失败）。 */
-    let sessionStoreErrorAt = 0;
+    const sessionStoreErrorAt = new Map<string,number>();
     let storageFailAt = 0;
     /** 读盘世代：两次打开重叠时，旧结果不得回盖新提交。 */
     let reloadSeq = 0;
@@ -356,17 +356,19 @@ export function createAISessionPersistence(deps: AISessionPersistenceDeps) {
      * 会话写盘失败：session-busy / session-gone 是预期的跳过（另一窗口持有回合锁 /
      * 会话已删），不提示；其余按 30s 节流送 flash + 消息中心。
      */
-    function notifyStoreError(error: unknown): void {
+    function notifyStoreError(error: unknown, sessionId=''): void {
         const text = errorTextOf(error);
         if (text.includes('session-busy') || text.includes('session-gone')) return;
         const now = Date.now();
-        if (now - sessionStoreErrorAt < AI_FAILURE_NOTICE_COOLDOWN_MS) return;
-        sessionStoreErrorAt = now;
+        if (now - (sessionStoreErrorAt.get(sessionId) || 0) < AI_FAILURE_NOTICE_COOLDOWN_MS) return;
+        for (const [id,at] of sessionStoreErrorAt) if (now-at>=AI_FAILURE_NOTICE_COOLDOWN_MS) sessionStoreErrorAt.delete(id);
+        sessionStoreErrorAt.set(sessionId,now);
         try {
-            const detail = errorTextOf(error) || '未知错误';
-            deps.ui.flash('会话保存失败：' + detail, true);
+            const owner = sessionId && deps.sessions.byId(sessionId);
+            const detail = (sessionId ? '「' + (owner && owner.title || sessionId) + '」' : '') + (text || '未知错误');
+            if (!sessionId || deps.sessions.activeId()===sessionId) deps.ui.flash('会话保存失败：' + detail, true);
             // A 级：会话保存失败是数据风险，用户可能没盯着状态栏——送消息中心 + toast。
-            deps.ui.failure('会话保存失败', detail, {key: 'session-save', kind: 'error'});
+            deps.ui.failure('会话保存失败', detail, {kind:'error',...(sessionId ? {key:'session-save:'+sessionId,sessionId} : {key:'session-save'})});
         } catch (e) {}
     }
 
@@ -409,7 +411,7 @@ export function createAISessionPersistence(deps: AISessionPersistenceDeps) {
         const targets = target ? [deps.sessions.byId(target.id)] : deps.registry.list();
         for (const session of targets) {
             if (!session || !session.id || (target && session !== target)) continue;
-            deps.store.persistSession(session).catch(notifyStoreError);
+            deps.store.persistSession(session).catch(error=>notifyStoreError(error,session.id));
         }
         deps.config.save();
     }

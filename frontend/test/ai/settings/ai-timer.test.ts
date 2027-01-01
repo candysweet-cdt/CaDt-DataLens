@@ -124,6 +124,8 @@ test('createAITimer.start：显式归属优先于面板当前会话（后台会�
     const created = await api.start('countdown', 30, '后台会话的等待', 'sess-background');
     assert.deepEqual(api.snapshot(['sess-background']).map((t) => t.id), [created.id]);
     assert.equal(api.snapshot(['sess-visible']).length, 0, '不能记到面板当前会话上');
+    assert.equal(api.summaryState('sess-background').count, 1);
+    assert.equal(api.summaryState().count, 0);
     api.onFired({id: created.id, label: created.label});
     assert.equal(fired.length, 1);
     assert.equal(fired[0].sessionId, 'sess-background', '到点唤醒的目标是发起会话');

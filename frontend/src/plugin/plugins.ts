@@ -2,6 +2,7 @@
 // 与 main.js 通过 initPluginRuntime(hooks) 单向注入，避免循环依赖。
 import {registerPluginFormat, unregisterAllPluginFormats} from '../core/formats.ts';
 import {themeRegistry} from '../core/theme/theme-registry.ts';
+import {registerComposerPlugin} from '../core/ai-settings/composer-plugins.ts';
 import {createHookBus} from '../core/hook-bus.ts';
 import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './context/plugin-ctx.ts';
 import {createPluginContainer} from './plugin-container.ts';
@@ -300,6 +301,20 @@ function apiFor(plugin: any, stage: ClassifierStage) {
                 return registerPluginSkill(plugin.id, plugin.name, spec);
             } catch (e: any) {
                 throw pluginError(plugin, (e && e.message) || e);
+            }
+        },
+        // 仅在本次加载期间接受声明；由容器在失败、禁用、重放时按 owner 撤销。
+        registerComposerToken(spec: unknown) {
+            if (!stage.open || stage.generation !== classifierGeneration || stage.unavailable.has(plugin.id)) {
+                throw pluginError(plugin, '输入标记只能在本轮插件加载时注册');
+            }
+            try {
+                // effect 会捕获回调异常，校验和冲突检查须在它外面进行。
+                const container = requireContainer();
+                const dispose = registerComposerPlugin(plugin.id, spec);
+                return container.effect(() => dispose, {owner: plugin.id});
+            } catch (e: any) {
+                throw pluginError(plugin, e?.message || e);
             }
         },
         // 平台扩展接口（ContextProvider / Page / 文件树 / 编辑器 / 任务）：实现与包错在统一模块

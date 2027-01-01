@@ -37,7 +37,7 @@ function make(slim = true) {
                 calls.push(['assemble', session.id, ...items]);
                 return {text: items.join('/')};
             },
-            refresh: () => { calls.push(['refresh', state.current.id]); },
+            refresh: id => { calls.push(['refresh', id]); },
         },
     });
     return {a, b, budget, state, jobs, times, calls, cache};
@@ -207,4 +207,12 @@ test('预算：用真实组装器的实测锚点和增量，忽略压缩前 usag
     assert.equal(budget.anchor.get(), saved);
     assert.equal(budget.toolsTokenEstimate({...session, planMode: true}), aiEstimateToolsTokens([{name: 'plan'}]));
     assert.equal(JSON.stringify(session), original);
+});
+
+test('面板还在 A，标签页 B 的刷新请求只估算 B',async()=>{
+    const {budget,state,calls,cache}=make();
+    await budget.refreshSystemPromptEstimate(true,'B');
+    assert.equal(state.current.id,'A');
+    assert.deepEqual(calls,[['assemble','B','a'],['refresh','B']]);
+    assert.equal(cache.has('A'),false);
 });

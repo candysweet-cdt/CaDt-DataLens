@@ -2,12 +2,13 @@
 // 两个有后续副作用的动作只在得到肯定裁定后调用相应端口。
 import {buildActionApprovalSpec} from '../../core/action-approval-spec.ts';
 import {normalizeActionApprovalSpec} from '../security/ai-app-approval.ts';
-import {aiTextOf} from '../core/ai-constants.ts';
+import {aiScopeOf, aiTextOf} from '../core/ai-constants.ts';
 import type {AIPendingRegistry} from './pending-registry.ts';
 
 export type ActionRequestsDeps = {
     hold: AIPendingRegistry['hold'];
     desktop: {
+        hasFullAccess: (id: string) => boolean;
         enabled: (session: any) => boolean;
         unavailableReason: () => Promise<string | null>;
         activate: (session: any) => boolean;
@@ -51,8 +52,7 @@ export function createActionRequests(deps: ActionRequestsDeps) {
             (session.title || '会话') + ' · ' + normalized.spec.title + ' 需要你确认');
     }
 
-    // AI 申请启用桌面控制（app_control 的 request_desktop_control）：走动作审批卡（危险卡），**全档必弹**（含完全权限）
-    // ——桌面控制等于让 AI 接管键鼠，逐写档位不能静默放行。批准后只置本会话的 session.desktopEnabled；AI 仍需 windows_control_mode 才能动手。
+    // Full 可直接授权本会话，实际操作仍需进入控制模式。
     async function runRequestDesktopControl(ctx: any, params: any) {
         const session = ctx && ctx.session;
         if (!session) throw new Error('request_desktop_control 缺少会话上下文');
@@ -61,23 +61,27 @@ export function createActionRequests(deps: ActionRequestsDeps) {
         }
         const reasonUnavailable = await deps.desktop.unavailableReason();
         if (reasonUnavailable !== null) return reasonUnavailable;
-        const reason = aiTextOf(params && params.reason).slice(0, 300);
-        // 文案与风险在 ai/security/ai-action-specs.js（P4 第 4 步）
-        const answer = await requestActionApproval(session, ctx.toolMessage, buildActionApprovalSpec('request_desktop_control', {
-            sessionTitle: session.title || '',
-            reason,
-        }));
-        if (answer.error) return '桌面控制申请失败：' + answer.error;
-        if (!answer.approved) {
-            return answer.cancelled ? '用户已停止生成，桌面控制未开启。' : '用户拒绝了桌面控制授权：本会话不会操作桌面。';
+        // 可用性检查期间权限可能变化，不能只信工具上下文中的会话副本。
+        const direct = aiScopeOf(session) === 'full' && deps.desktop.hasFullAccess(session.id);
+        if (!direct) {
+            const reason = aiTextOf(params && params.reason).slice(0, 300);
+            // 文案与风险在 ai/security/ai-action-specs.js（P4 第 4 步）
+            const answer = await requestActionApproval(session, ctx.toolMessage, buildActionApprovalSpec('request_desktop_control', {
+                sessionTitle: session.title || '',
+                reason,
+            }));
+            if (answer.error) return '桌面控制申请失败：' + answer.error;
+            if (!answer.approved) {
+                return answer.cancelled ? '用户已停止生成，桌面控制未开启。' : '用户拒绝了桌面控制授权：本会话不会操作桌面。';
+            }
         }
         // 走唯一写口（B46）：它内部按 id 取「内存里的真身」（ctx.session 可能是本轮开始时的副本，
         // 直接改它会让 windows_control_mode 按 id 重查时看到旧值），并统一落盘 / 跨窗广播 / 刷新胶囊。
-        // skipConfirm：审批卡本身已是一次确认；announce:false：结果由本工具回给模型，不再弹用户提示。
+        // skipConfirm：完全权限或审批卡已授权；announce:false：结果由本工具回给模型，不再弹用户提示。
         if (!deps.desktop.activate(session)) {
             return '桌面控制当前不可用，未开启（可到 应用页面 → 外部工具 → 桌面控制 检查）。';
         }
-        return '用户已批准本会话的桌面控制。调用 windows_control_mode（action=enter）进入控制模式后即可使用桌面工具；任务结束请 action=exit。';
+        return (direct ? '完全权限下已为本会话启用桌面控制。' : '用户已批准本会话的桌面控制。') + '调用 windows_control_mode（action=enter）进入控制模式后即可使用桌面工具；任务结束请 action=exit。';
     }
 
     // 跨 harness 消息信箱开关（app_control）：全档必弹，含完全权限。开关真源在 Go 侧

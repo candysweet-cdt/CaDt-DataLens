@@ -46,7 +46,6 @@ import (
 	"datalens/internal/gitinfo"
 	"datalens/internal/mcp"
 	"datalens/internal/mcpsamples"
-	"datalens/internal/orchestration"
 	"datalens/internal/plugins"
 	"datalens/internal/run"
 	"datalens/internal/sessionstore"
@@ -389,76 +388,6 @@ func (a *App) applyPendingStorageCleanup() {
 // 原 wipeguard_app.go：引擎在 internal/wipeguard，十二条 WipeGuard* 绑定在
 // internal/wipeguard/bindings.go（随 Service 嵌入 App）。这里只剩宿主注入与两处
 // 跨域钩子（存储清理门闩在 storage 的 BeforeClear 里）。
-
-// ---- 组合根：需要 App 实例才能接的钩子 ----
-//
-// 为什么这些不在 init() 里：init 运行时不存在的 App，闭包只能抓包级变量，
-// 于是 storage / wipe-guard 被迫做成包级单例，跨域钩子也只能指向全局。
-// 在 NewApp 里显式装配（composition root），闭包直接抓 a.<服务>。
-
-// wireServiceHooks 接需要 App 实例的跨域钩子：编排引擎的宿主能力、补丁写前备份。
-func (a *App) wireServiceHooks() {
-	// ---- 多会话编排（internal/orchestration）----
-	// 状态真源落 <appdata>/orchestrations；事件经应用广播、前端按 payload.root 过滤。
-	// supervisor 的 session_gone 只查会话目录是否存在，不向 UI 询问“还在跑吗”。
-	notifier := a.Notifier
-	// 引擎随 App 实例持有（不再有包级 Default）；启停经 orchestration.StartService/
-	// StopService 的包级函数，避免 Service 的导出方法变成额外 Wails 绑定。
-	a.orchestrationService = orchestration.NewService(appDataRoot(), orchestration.Deps{
-		Emit: func(event string, payload any) { emitAppEvent(event, payload) },
-		Notify: func(title, body, payload string) {
-			_ = notifier.NotifySystemToast(title, body, payload, false)
-		},
-		SessionExists: func(id string) bool {
-			return a.sessionStore != nil && a.sessionStore.SessionExists(id)
-		},
-		WorkspaceAvailable: func(workspace string) bool {
-			key := pathKeyForCompare(workspace)
-			if key == "" {
-				return false
-			}
-			for _, st := range a.winReg.List() {
-				if st.Startup().Mode != windowModeMain || st.Window() == nil {
-					continue
-				}
-				// 多工作区 harness 主窗口按设计不绑定单一目录（Workspace 恒空），
-				// 但会话可以在任一已打开仓库里发起编排；派发事件按当前聚焦根投递。
-				if st.Workspace() == "" || pathKeyForCompare(st.Workspace()) == key {
-					return true
-				}
-			}
-			return false
-		},
-		Snapshot: func(workspace string) (orchestration.SnapshotResult, error) {
-			res, err := a.wipeGuard.Snapshot(workspace)
-			if err != nil {
-				return orchestration.SnapshotResult{}, err
-			}
-			return orchestration.SnapshotResult{
-				Mode: string(res.Mode), Name: res.Name, Path: res.Path, Files: res.Files,
-				Bytes: res.Bytes, Skipped: res.Skipped, Excluded: res.Excluded,
-			}, nil
-		},
-		SessionTokens: func(sessionID string) int64 {
-			tokens, _ := usagestats.SessionTokens(sessionID)
-			return tokens
-		},
-		Logf: writeAppLog,
-	}, orchestration.CallDeps{
-		WorkspaceForCall: func(ctx context.Context) string {
-			st := stateForCaller(a.winReg, ctx)
-			if st == nil {
-				return ""
-			}
-			return st.Workspace()
-		},
-		WindowForCall: callerWindowName,
-		MainWindowForCall: func(ctx context.Context) bool {
-			st := stateForCaller(a.winReg, ctx)
-			return st != nil && st.Startup().Mode == windowModeMain
-		},
-	})
-}
 
 // pluginsConfigStore 把 config.json 适配成 plugins.ConfigStore：只投影插件关心的三项，
 // 在与其他 config.json 写入者共用的 Update 中取投影并修改，禁用列表不能先在锁外合成。

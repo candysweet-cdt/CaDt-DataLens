@@ -50,7 +50,7 @@ type HostState = {
 };
 
 export type TranscriptIncremental = {
-    visibleTurns: (host: HTMLElement) => {start: number; end: number; anchor: HTMLElement; top: number} | null;
+    visibleTurns: (host: HTMLElement, bufferScreens?: number) => {start: number; end: number; anchor: HTMLElement; top: number} | null;
     archiveSignature: (session: SessionLike) => string;
     shellSignature: (session: SessionLike, start: number) => string;
     tryApply: (host: HostLike, session: SessionLike, groups: unknown[], ctx: TranscriptIncrementalContext) => boolean;
@@ -339,22 +339,27 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         return true;
     }
 
-    // 翻页前一次性读取几何信息。只看轮次顶层节点，折叠体内部无需遍历。
-    function visibleTurns(host: HTMLElement) {
+    // 保留范围按实际高度向两侧扩展，但补偿位置的锚点必须仍是屏内第一个可见节点。
+    function visibleTurns(host: HTMLElement, bufferScreens = 0) {
         const state = states.get(host);
         if (!state) return null;
         const box = host.getBoundingClientRect();
+        const buffer = host.clientHeight * bufferScreens;
         let pos = state.start;
+        let first: number | undefined;
         let hit: {start: number; end: number; anchor: HTMLElement; top: number} | null = null;
         for (const turn of state.turns) {
             const end = pos + turn.desc.messages.length;
             for (const node of turn.nodes) {
                 if (node.parentNode !== host || !node.getBoundingClientRect) continue;
                 const rect = node.getBoundingClientRect();
-                if (rect.bottom <= box.top || rect.height <= 0) continue;
-                if (rect.top >= box.bottom) return hit;
-                if (!hit) hit = {start: pos, end, anchor: node, top: rect.top};
-                hit.end = end;
+                if (rect.bottom <= box.top - buffer || rect.height <= 0) continue;
+                if (rect.top >= box.bottom + buffer) return hit;
+                first ??= pos;
+                if (!hit && rect.bottom > box.top && rect.top < box.bottom) {
+                    hit = {start: first, end, anchor: node, top: rect.top};
+                }
+                if (hit) hit.end = end;
             }
             pos = end;
         }

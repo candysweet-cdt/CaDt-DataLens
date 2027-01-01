@@ -10,7 +10,6 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 import {createAISessionNavigation} from '../../../src/ai/session/ai-session-navigation.ts';
-import {setStickBottom} from '../../../src/ai/chat/ai-scroll-runtime.ts';
 
 test('长日志列表与工具桥都用完整会话，已补水的只读一次', async () => {
     const b = makeSession('b', {_stub:true,_msgCount:121});
@@ -217,7 +216,6 @@ test('跨会话切换：存旧草稿 → 切模型/活动 → 载新草稿 → �
     assert.ok(at('renderList') < at('syncUI'));
     assert.ok(calls.includes('clearUnread:b'));
     assert.ok(!calls.includes('persist'), '工作区没变更（current）时不落盘');
-    setStickBottom(false); // 复位模块级状态，避免影响后续用例
 });
 
 test('同 id 重复切换：输入区保持现场（不存草稿、不用草稿覆盖）', async () => {
@@ -553,7 +551,6 @@ test('进入会话：有待答的提问就弹回接管区；带目标的启动�
     await env.nav.switchTo('b', 'list-click');
     assert.deepEqual(env.calls.slice(before).filter((c) => c.startsWith('reopenAsk')), ['reopenAsk:a', 'reopenAsk:b'],
         '同 id 的两次没弹，之后两次真正的进入各弹一次');
-    setStickBottom(false); // 复位模块级状态，避免影响后续用例
 });
 
 test('没真正进入就不弹：正文读不上来、被更新的切换取代、目标是支线时只弹母会话的', async () => {
@@ -583,7 +580,6 @@ test('没真正进入就不弹：正文读不上来、被更新的切换取代�
     redirect.deps.ui.reopenPendingAsk = (session) => redirect.calls.push('reopenAsk:' + session.id);
     assert.equal((await redirect.nav.switchTo('side')).outcome, 'local');
     assert.deepEqual(redirect.calls.filter((c) => c.startsWith('reopenAsk')), ['reopenAsk:owner']);
-    setStickBottom(false);
 });
 
 test('接线：切换收尾与启动恢复的重开钩子都经组合工厂的 view 端口落到提问适配器', () => {
@@ -607,7 +603,7 @@ test('接线：切换收尾与启动恢复的重开钩子都经组合工厂的 v
     // 调用条件：只对「真正进入」生效，且排在按新会话刷新接管区之后
     assert.match(
         read('../../../src/ai/session/ai-session-navigation.ts'),
-        /deps\.ui\.syncActiveUi\(\);[\s\S]{0,500}if \(!sameSession && deps\.ui\.reopenPendingAsk\) deps\.ui\.reopenPendingAsk\(target\);/,
+        /deps\.ui\.syncActiveUi\(previous\?\.id===id\);[\s\S]{0,200}enter:\(\)=>deps\.ui\.reopenPendingAsk\?\.\(target\)/,
     );
     // 启动恢复不经过切换：onBootLoaded 在刷新完当前会话之后单独弹一次，且不挑启动来源
     assert.match(
@@ -633,4 +629,38 @@ test('同步工作区期间保持目标会话保护，提交或失败后释放',
         assert.equal(protectedId, 'b');
         assert.equal(state.pendingSwitchId, '');
     }
+});
+
+import {createConversationLifecycle} from '../../../src/core/conversation/conversation-lifecycle.ts';
+import {conversationScrollState} from '../../../src/core/conversation/conversation-scroll-state.ts';
+
+test('公共视图切换按序保存和回填，同会话保持现场，释放时丢弃迟到的请求',async()=>{
+    const log:string[]=[];
+    const body={clientHeight:500,scrollTop:0} as HTMLElement;
+    const view=createConversationLifecycle(body);
+    const hooks=(id:string)=>({
+        save:()=>log.push('save'),select:()=>log.push('select:'+id),restore:()=>log.push('restore:'+id),
+        refresh:()=>log.push('paint:'+id),enter:()=>log.push('enter:'+id),
+    });
+    view.mount(()=>log.push('dispose'),()=>log.push('unsubscribe'));
+    view.switchSession('a',hooks('a'));
+    view.switchSession('a',hooks('a'));
+    assert.deepEqual(log,['select:a','restore:a','paint:a','enter:a','select:a','paint:a']);
+    log.length=0;
+    body.scrollTop=120;
+    conversationScrollState(body).setStickBottom(false);
+    let finishLoad!:()=>void;
+    view.switchSession('b',{...hooks('b'),hydrate:()=>new Promise<void>(resolve=>{finishLoad=resolve;})});
+    await Promise.resolve();
+    body.scrollTop=400;
+    view.switchSession('a',hooks('a'));
+    finishLoad();
+    await new Promise(resolve=>setTimeout(resolve,0));
+    assert.equal(body.scrollTop,120);
+    assert.deepEqual(log,['save','select:b','restore:b','paint:b','save','select:a','restore:a','paint:a','enter:a']);
+    view.switchSession('c',{...hooks('c'),hydrate:async()=>{}});
+    view.schedule();
+    view.dispose();view.dispose();
+    await new Promise(resolve=>setTimeout(resolve,5));
+    assert.deepEqual(log.slice(-3),['paint:c','unsubscribe','dispose']);
 });

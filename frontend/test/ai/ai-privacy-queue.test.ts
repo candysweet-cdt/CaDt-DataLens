@@ -73,6 +73,14 @@ test('L3 源头门禁：.env 拦截、.env.example 放行、密钥/云凭据/应
     assert.equal(guardPrivacyToolCall('run_command', {command: 'cat .env'}, {active: true, level: 'l3'}), null);
 });
 
+test('read_reference：L3 在请求审批和对象解析之前拒绝正文，摘要仍由访问层审批', () => {
+    const guard = (args, level = 'l3') => guardPrivacyToolCall('read_reference', args, {active: true, level});
+    assert.match(guard({view: 'content'}), /code=DENY.*\n.*L3/);
+    assert.equal(guard({}), null);
+    assert.equal(guard({view: 'summary'}), null);
+    assert.equal(guard({view: 'content'}, 'l2'), null);
+});
+
 test('withPrivacyToolGuard 包装器：L3 命中不执行内层工具、返回字符串，非 L3 原样透传，幂等包装不叠加', async () => {
     let called = 0;
     const inner = async (_name: string, _args: any, _ctx: any) => { called++; return 'inner-result'; };

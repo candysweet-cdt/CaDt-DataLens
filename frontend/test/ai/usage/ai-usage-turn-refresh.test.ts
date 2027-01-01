@@ -31,8 +31,8 @@ test('finishStream：轮次完成后自动补查当前会话账号用量，静�
     assert.notEqual(start, -1, 'finishStream 里找不到轮末自动补查接线');
     const block = finish.slice(start);
 
-    // 只在「正在查看 + 面板打开 + 自然完成（非停止/报错）」时触发
-    assert.match(block, /session && wasViewed && (?:deps\.)?isOpen\(\) && !current\.stopped && current\.assistant\.status === 'done'/);
+    // 当前会话可以展示在面板或标签页，后台挂载但隐藏的视图不算正在查看。
+    assert.match(block, /session && !current\.stopped && current\.assistant\.status === 'done' && deps\.reading\(session\.id\)/);
     // 只补查当前会话绑定的账号，且账号开启了用量查询
     // （R1 起 modelRef 解析走纯函数 + getConfig 活引用，不再把 sessionModelRef 当依赖传）
     assert.match(block, /resolveSessionModelRef\(session, (?:deps\.)?getConfig\(\)\)\.profile/);
@@ -47,6 +47,5 @@ test('finishStream：轮次完成后自动补查当前会话账号用量，静�
     assert.doesNotMatch(block, /showUsagePopover\(/);
     // 补查期间可能切会话：只刷新仍属于该会话的胶囊
     // （R2 起 UI 通知走 deps.ui.notify(event)，宿主分派表把 quota-pill-dirty 落到 renderQuotaPill）
-    assert.match(block, /(?:deps\.)?currentSession\(\) === session/);
-    assert.match(block, /deps\.ui\.notify\(\{type: 'quota-pill-dirty'\}\)/);
+    assert.match(block, /if \(deps\.reading\(session\.id\)\) deps\.ui\.notify\(\{type: 'quota-pill-dirty', sessionId:\s*current\.sessionId\}\)/);
 });

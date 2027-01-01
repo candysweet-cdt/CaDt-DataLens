@@ -1,6 +1,6 @@
 // 每个面板一套审批生命周期。登记和结算只走原 pending-registry；审批 UI、
 // 存储与账号配置仍由原端口提供。查询按存活会话对象隔离，不将 pending 表交给视图改写。
-import {aiNowId, aiTextOf} from '../core/ai-constants.ts';
+import {aiNowId, aiScopeOf, aiTextOf} from '../core/ai-constants.ts';
 import {toolHalted} from '../panel/pure-metrics.ts';
 import {addReadRoot} from '../security/ai-read-roots.ts';
 import {permissionAuditActor} from '../security/ai-permissions.ts';
@@ -14,12 +14,12 @@ export type ApprovalWorkflowDeps = {
     effects: Pick<AIPendingRegistryDeps, 'config' | 'saveConfig' | 'persistSessions' | 'persistApprovalMutation' |
         'refreshToolWrap' | 'renderSessionList' | 'updateComposerTakeover' | 'renderApprovedSettings' |
         'flash' | 'clearSessionUnread' | 'addCommandApprovalRule' | 'aiAddUnique' | 'addProjectRule' |
-        'onTurnWaiting' | 'invalidateMessage' | 'localClassifier'>;
+        'invalidateMessage' | 'localClassifier'>;
     audit: Pick<ApprovalObserveDeps, 'logActivity' | 'renderPermissionSettings' | 'setSessionUnread' |
         'notifyDesktop' | 'appForeground' | 'isOpen' | 'currentSession' | 'schedule'>;
     gate: CommandReviewDeps['gate'];
     classifier: CommandReviewDeps['classifier'];
-    desktop: ActionRequestsDeps['desktop'];
+    desktop: Omit<ActionRequestsDeps['desktop'], 'hasFullAccess'>;
     mailbox: ActionRequestsDeps['mailbox'];
     sessionById: (id: string) => unknown;
     isFileDirty: (path: string) => boolean;
@@ -34,15 +34,12 @@ export function createApprovalWorkflow(deps: ApprovalWorkflowDeps) {
         notifyApproveEnabled: () => deps.effects.config().notifyApprove !== false,
     });
     const {log: logPermission, waiting: markWaitingOnUser} = approvalObserve;
-    const orchestrationApprovals = new Map<string, any>();
     const pendingRequests = createAIPendingRequests();
     let approvalTakeoverKey = '';
     let approvalTakeoverCollapsed = false;
     const pendingRegistry = createAIPendingRegistry({
         ...deps.effects, logPermission, markWaitingOnUser, toolHalted, addReadRoot, newKey: aiNowId,
         resetTakeoverState: () => { approvalTakeoverKey = ''; approvalTakeoverCollapsed = false; },
-        orchestrationEditorOf: (key) => orchestrationApprovals.get(key),
-        dropOrchestrationEditor: (key) => { orchestrationApprovals.delete(key); },
     });
     function registerPendingApproval(session: any, toolMessage: any, approval: any, notifyBody: any) {
         return pendingRegistry.hold(session, toolMessage, approval, notifyBody);
@@ -62,7 +59,8 @@ export function createApprovalWorkflow(deps: ApprovalWorkflowDeps) {
         gate: deps.gate, classifier: deps.classifier, register: pendingRegistry.register,
     });
     const actions = createActionRequests({
-        hold: registerPendingApproval, desktop: deps.desktop, mailbox: deps.mailbox,
+        hold: registerPendingApproval, mailbox: deps.mailbox,
+        desktop: {...deps.desktop, hasFullAccess: (id) => aiScopeOf(sessionById(id)) === 'full'},
     });
 
     // 隔离工作区动作审批（AI 主动 create / discard）：接管 composer 的审批卡，而不是居中二次确认弹窗。与写/命令审批共用
@@ -110,28 +108,6 @@ export function createApprovalWorkflow(deps: ApprovalWorkflowDeps) {
         };
         return registerPendingApproval(session, toolMessage, approval,
             (session.title || '会话') + ' · ' + (info.relPath || info.tool || '操作') + ' 需要你确认');
-    }
-
-    // 编排审批（计划 / 控制）共用 composer 接管通道；editor 由 orchestration 域提供。
-    function requestOrchestrationApproval(session: any, toolMessage: any, editor: any, mode: any) {
-        if (!session || !toolMessage || !editor) {
-            return Promise.resolve({approved: false, error: '缺少编排审批上下文'});
-        }
-        if (toolHalted(toolMessage)) return Promise.resolve({approved: false, cancelled: true});
-        const isControl = mode === 'control';
-        const approval = {
-            state: 'pending',
-            kind: 'orchestration',
-            mode: isControl ? 'control' : 'plan',
-            tool: isControl ? 'orchestration_control' : 'orchestration_plan',
-            title: editor.title || (isControl ? '编排控制' : '编排计划审批'),
-            summary: editor.subtitle || '',
-            sessionId: session.id,
-        };
-        orchestrationApprovals.set(toolMessage.toolCallId, editor);
-        return registerPendingApproval(session, toolMessage, approval,
-            (session.title || '会话') + ' · ' + (isControl ? '编排控制待确认' : '编排计划待批准')
-            + (editor.subtitle ? '：' + editor.subtitle : ''));
     }
 
     // ---- env_create：AI 提供名称与描述，值由用户在卡片里亲自填写（值不进对话） ----
@@ -236,7 +212,7 @@ export function createApprovalWorkflow(deps: ApprovalWorkflowDeps) {
 
     return {
         commands, actions, logPermission, markWaitingOnUser, permissionAudit: approvalObserve.snapshot,
-        registerPendingApproval, requestWorktreeApproval, requestApproval, requestOrchestrationApproval,
+        registerPendingApproval, requestWorktreeApproval, requestApproval,
         decideApproval, cancelPendingApprovals,
         requestEnvCreation, decideEnvCreation, cancelPendingEnvCreations,
         pending: {
@@ -249,7 +225,6 @@ export function createApprovalWorkflow(deps: ApprovalWorkflowDeps) {
                 set: (key: string, entry: unknown) => pendingRegistry.register(key, entry as AIPendingApprovalEntry),
                 get: pendingRegistry.get,
             },
-            getOrchestrationApproval: (toolMessage: any) => (toolMessage && orchestrationApprovals.get(toolMessage.toolCallId)) || null,
             getApprovalTakeoverKey: () => approvalTakeoverKey,
             setApprovalTakeoverKey: (value: string) => { approvalTakeoverKey = value; },
             getApprovalTakeoverCollapsed: () => approvalTakeoverCollapsed,

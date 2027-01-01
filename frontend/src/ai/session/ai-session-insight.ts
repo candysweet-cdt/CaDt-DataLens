@@ -245,7 +245,7 @@ export type AISessionInsightDeps = {
     estimateCurrentTokens: (session: SessionLike) => {tokens: number; windowSize: number; percent: number};
     flash: AIFlash;
     getBuildAnchor: () => unknown;
-    /** 读 AI 配置（ai-config.json 归一后的全量形状）：本模块只读 `autoCompactThreshold`。 */
+    /** 读 AI 配置（ai-config.json 归一后的全量形状）：用于计算当前模型的压缩预算。 */
     getConfig: () => AIAppConfig;
     /**
      * 读界面 / 格式设置（`core/format-settings.ts` 那份活对象，宿主 `settings`）。

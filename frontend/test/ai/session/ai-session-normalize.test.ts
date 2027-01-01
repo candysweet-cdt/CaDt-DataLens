@@ -19,7 +19,7 @@ export type SessionAndPanelTypeRegression = [
     Assert<Equal<NonNullable<SessionTranscriptMessage['toolCalls']>[number]['arguments'], string>>,
     Assert<Equal<NonNullable<SessionTranscriptMessage['images']>[number]['width'], number>>,
     Assert<Equal<SessionLike['approvedPaths'], string[]>>,
-    Assert<Equal<AIDomRefs['input'], HTMLTextAreaElement>>,
+    Assert<Equal<AIDomRefs['input'], HTMLElement>>,
     Assert<Equal<AIDomRefs['messages'], HTMLDivElement>>,
     Assert<Equal<AIDomRefs['modelChip'], HTMLButtonElement | null>>,
 ];
@@ -137,4 +137,14 @@ test('归档已提交而元数据仍保留旧意图时，按日志消费版本',
     const later = normalizeSession(base({pendingCompact:{...pendingCompact,version:3},summary}),0).pendingCompact;
     assert.equal(later.version,3);
     assert.equal(later.needsConfirmation,true);
+});
+
+
+test('旧执行和审查会话按只读历史载入，发起者仍是普通会话', () => {
+    for (const role of ['work', 'review', 'arbiter']) {
+        const s = normalizeSession({id: 'old', scope: 'full', createdAt: 42, orchestration: {id: 'a', role}});
+        assert.equal(s.scope, role === 'arbiter' ? 'full' : 'read');
+        assert.equal(s.archivedAt, role === 'arbiter' ? 0 : 42);
+        assert.equal(Object.hasOwn(s, 'orchestration'), false);
+    }
 });

@@ -36,13 +36,10 @@ export type SessionCreatePorts = {
     ui: {flash: (...args: any[]) => void};
     /** 后端（「打开文件夹…」的系统目录对话框）。 */
     backend: any;
-    /** 宿主上下文菜单（未注入时为 null：菜单静默退化成直接新建）。 */
-    showContextMenu: any;
     /** 内容视图与面板开合：新建会话即回到会话视图。 */
     view: {
         kind: () => string;
         set: (kind: string, payload?: any) => void;
-        ensureOpen: () => void;
     };
     /** 会话状态读写（数组本体只读；写口是 active / 登记 / 落盘 / 操作留痕）。 */
     sessions: {
@@ -86,9 +83,8 @@ export type SessionCreatePorts = {
         switchSession: (...args: any[]) => any;
         saveConfig: () => void;
     };
-    /** 三个「新建」按钮节点（部分窗口形态下不存在）。 */
+    /** 选择器的备用锚点（部分窗口形态下不存在）。 */
     nodes: {
-        newMore: any;
         newBtn: any;
         moreBtn: any;
     };
@@ -97,7 +93,6 @@ export type SessionCreatePorts = {
 export type SessionCreateDomain = {
     newNoWorkspaceSession: () => void;
     newChatSession: () => void;
-    showNewSessionMenu: () => void;
     newSessionInWorkspace: (group: any) => void;
     requestNewSession: () => void;
     requestNewSessionHere: (anchor?: any) => void;
@@ -109,7 +104,6 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
     const el = ports.el;
     const flash = (...args: any[]) => ports.ui.flash(...args);
     const setPanelView = (kind: string, payload?: any) => ports.view.set(kind, payload);
-    const ensureOpen = () => ports.view.ensureOpen();
     const currentSession = () => ports.sessions.current();
     const sessionList = () => ports.sessions.list();
     const revealSession = (id: string, session?: any) => ports.sessions.reveal(id, session);
@@ -198,21 +192,6 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
         syncActiveSessionUI();
         sessionBackingWorkspace(session);
         if (el.input) el.input.focus();
-    }
-
-    // 侧栏「新建会话」右侧的「⋯」：新建方式的菜单（常规 / 会话沙盒）
-    function showNewSessionMenu(): void {
-        if (!ports.showContextMenu) {
-            newSession();
-            return;
-        }
-        const anchor = ports.nodes.newMore || ports.nodes.newBtn;
-        if (!anchor) return;
-        const rect = anchor.getBoundingClientRect();
-        ports.showContextMenu([
-            {label: '新建会话', icon: 'plus', description: '绑定当前工作区，权限取「新会话默认读写权限」', action: () => { ensureOpen(); requestNewSession(); }},
-            {label: '新建会话沙盒', icon: 'circle', description: '不绑工作区 · 根是应用数据下的会话沙盒 · 不注入 AGENTS.md 与记忆，重启后仍保留在会话列表', action: () => { ensureOpen(); newNoWorkspaceSession(); }},
-        ], rect.left - 120, rect.bottom + 4);
     }
 
     // 分组头「+」：在当前工作区直接新建；别的工作区把会话建在它的名下，
@@ -376,7 +355,6 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
     return {
         newNoWorkspaceSession,
         newChatSession,
-        showNewSessionMenu,
         newSessionInWorkspace,
         requestNewSession,
         requestNewSessionHere,

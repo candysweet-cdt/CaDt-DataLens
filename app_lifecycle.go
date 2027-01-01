@@ -15,7 +15,6 @@ import (
 	"errors"
 
 	"datalens/internal/mcp"
-	"datalens/internal/orchestration"
 	"datalens/internal/peerchat"
 	"datalens/internal/usagestats"
 )
@@ -32,13 +31,6 @@ type appService struct {
 // appServiceTable 是应用级服务的唯一登记处。新增服务只改这里。
 func (a *App) appServiceTable() []appService {
 	return []appService{
-		{
-			// 多会话编排：加载磁盘真源并做冷启动恢复，随后 supervisor/auditor 各自起循环。
-			// 引擎随 App 实例走（不再有包级 Default），启停经包级函数避免新增 Wails 绑定。
-			name:  "orchestration",
-			start: func() error { return orchestration.StartService(a.orchestrationService) },
-			stop:  func() { orchestration.StopService(a.orchestrationService) },
-		},
 		{
 			// AI 定时任务调度器：主窗口与 AI 悬浮窗各自扫描，执行去重由前端裁决。
 			// 启停分离：Shutdown 停 ticker 并等 goroutine 退出；CloseForWipe 只放库，
@@ -102,7 +94,7 @@ func (a *App) startAppServices() {
 }
 
 // stopAppServices 按启动的逆序收口。停止顺序有意义：MCP 子进程要先关（否则插件
-// 后台服务停掉时它可能还在往 stdout 写），编排引擎最后停（它依赖会话目录与快照）。
+// 后台服务停掉时它可能还在往 stdout 写）。
 func (a *App) stopAppServices() {
 	if !a.servicesStarted.CompareAndSwap(true, false) {
 		return

@@ -17,7 +17,6 @@
 // 宿主状态（pendingSwitchId / pendingEdit / chipsPopKind）走 getter/setter，模块内不自持副本：
 // 它们还有别的读者，各自搬一份就是两份真相。世代令牌由宿主 `seq` 持有，本模块只持有本次调用的编号。
 import {aiTextOf} from '../core/ai-constants.ts';
-import {setStickBottom} from '../chat/ai-scroll-runtime.ts';
 
 type SessionLike = any;
 
@@ -36,9 +35,11 @@ export type AISessionSwitchPort = {
 
 /** 面板视图刷新口：切换后要跟着变的那批 UI。 */
 export type AISessionUiPort = {
+    body?: HTMLElement;
+    followTail?:()=>void;
     renderList: () => void;
     /** 会话级 chrome 的统一刷新入口（消息区 / 输入区 / 各胶囊）。 */
-    syncActiveUi: () => void;
+    syncActiveUi: (keep?:boolean) => void;
     refreshUi: () => void;
     hideChipsPop: () => void;
     viewOf: () => string;
@@ -49,6 +50,7 @@ export type AISessionUiPort = {
     reopenPendingAsk?: (session: SessionLike) => void;
 };
 
+import {createConversationLifecycle} from '../../core/conversation/conversation-lifecycle.ts';
 export type AISessionNavigationDeps = {
     seq: {next: () => number; isCurrent: (seq: number) => boolean; disposed?: () => boolean};
     sessions: {list: () => SessionLike[]; byId: (id: string) => SessionLike | null; current: () => SessionLike | null};
@@ -99,6 +101,7 @@ export type AISessionSwitchResult =
     | {outcome: 'error'; id: string; reason: string};
 
 export type AISessionNavigation = {
+    view:ReturnType<typeof createConversationLifecycle>;
     switchTo: (id: string, origin?: string) => Promise<AISessionSwitchResult>;
 };
 
@@ -111,6 +114,7 @@ type HydrateOutcome =
 
 // ===== 导航工厂与切换意图（createAISessionNavigation / hydrateIntent） =====
 export function createAISessionNavigation(deps: AISessionNavigationDeps): AISessionNavigation {
+    const view = createConversationLifecycle(deps.ui.body);
     /**
      * 补一次正文，并在每次 await 后重取对象。
      *
@@ -260,34 +264,32 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
             deps.persistSessions();
         }
         const previous = deps.sessions.current();
-        // 同 id 重复切换（信箱行 / 失联返回 / 桥跳转打在当前会话上）：输入区保持现场——
-        // 不保存（当前输入就是草稿真相），也不用草稿覆盖（草稿可能落后于用户正在敲的内容；
-        // 历史遗留草稿还会把已发出 / 已排队的文本复活回输入框，排队消息回流实测）。
-        const sameSession = !!(previous && previous.id === id);
-        if (previous && !sameSession) {
-            deps.drafts.save(previous.id);
-            // 没发过消息的空会话：切走就删（草稿已转存到工作区槽），列表里不留占位
-            deps.drafts.discardVirgin(previous);
-        }
-        deps.session.setActive(id, 'switch-session');
-        deps.session.syncWatch(id);
-        // 切会话即「我改用这个模型了」：窗口默认同步成该会话的账号+条目，新会话才继承得对
-        deps.session.syncModel(target);
-        deps.saveConfig();
-        deps.session.clearUnread(target);
-        deps.logActivity('ai.session', id, {op: 'switch', via: origin || 'user', title: target.title || ''}, {actor: 'user', source: 'user'});
-        setStickBottom(true);
-        deps.pendingEdit.set(null);
-        // 输入框 / 附件换成目标会话自己的草稿（各会话互不夹带）；目标若是新建的空会话，
-        // loadComposerDraft 会把它所属工作区暂存的草稿接过来。同 id 重复切换不动输入区。
-        if (!sameSession) deps.drafts.load(id, target);
-        deps.ui.renderList();
-        deps.ui.syncActiveUi();
-        // 真正「进入」一个会话（从别的会话切过来 / 启动参数直接落到它）：有待答的非阻塞提问就弹回接管区，
-        // 点过 × 收起的也算——「稍后再答」要等用户回到这个会话时再提醒一次。同 id 重复切换
-        // （信箱行 / 通知唤醒打在当前会话上）不算进入：停留期间点 × 收起后不再自己弹回。
-        // 启动时默认恢复上次会话不经过这里，由 ai-session-presentation 的 onBootLoaded 另行弹回。
-        if (!sameSession && deps.ui.reopenPendingAsk) deps.ui.reopenPendingAsk(target);
+        view.switchSession(id,{
+            previousId:previous?.id || '',
+            save:()=>{
+                deps.drafts.save(previous.id);
+                deps.drafts.discardVirgin(previous);
+            },
+            select:()=>{
+                deps.session.setActive(id, 'switch-session');
+                deps.session.syncWatch(id);
+                // 切会话即「我改用这个模型了」：窗口默认同步成该会话的账号+条目，新会话才继承得对
+                deps.session.syncModel(target);
+                deps.saveConfig();
+                deps.session.clearUnread(target);
+                deps.logActivity('ai.session', id, {op: 'switch', via: origin || 'user', title: target.title || ''}, {actor: 'user', source: 'user'});
+                deps.pendingEdit.set(null);
+            },
+            restore:()=>{
+                deps.ui.followTail?.();
+                deps.drafts.load(id, target);
+            },
+            refresh:()=>{
+                deps.ui.renderList();
+                deps.ui.syncActiveUi(previous?.id===id);
+            },
+            enter:()=>deps.ui.reopenPendingAsk?.(target),
+        });
         // 头部弹层（智能体团队 / 后台终端）是「上个会话的」列表：切会话就收起来
         if (deps.chipsPop.kind()) deps.ui.hideChipsPop();
         setTimeout(() => deps.flushMessageQueue(id), 0);
@@ -321,5 +323,5 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         return runSwitch(id, origin, seq);
     }
 
-    return {switchTo};
+    return {switchTo,view};
 }

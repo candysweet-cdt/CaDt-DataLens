@@ -31,10 +31,10 @@ test('ai-composer.js：submitFromComposer 有 submitInFlight 防重入锁，且�
     assert.ok(sendAt > 0, '直发分支应调用 sendComposerMessage');
     assert.ok(guardAt < sendAt, '锁检查必须先于提交调用');
     // 早清之后输入区看起来随时可用：锁在飞期间的新内容不能被静默吞掉，要记一笔等收尾补发。
-    assert.match(fn[0], /if \(submitInFlight\) \{[\s\S]{0,220}submitQueued = true;[\s\S]{0,220}return;/,
-        '锁在飞时若输入区已有新内容，必须排队补发而不是静默丢弃');
-    assert.match(fn[0], /finally \{[\s\S]{0,320}if \(submitQueued\) \{[\s\S]{0,220}submitFromComposer\(ev\);/,
-        '补发发生在锁释放之后');
+    assert.match(fn[0], /if \(submitInFlight\) \{[\s\S]{0,220}submitQueued = \{current:draftGuard\(\),event:[\s\S]{0,220}return;/,
+        '锁在飞时若输入区已有新内容，补发必须绑定当时的会话、草稿及提交方式');
+    assert.match(fn[0], /finally \{[\s\S]{0,320}if \(submitQueued\) \{[\s\S]{0,220}if \(queued.current\(\)\) submitFromComposer\(queued.event\);/,
+        '补发发生在锁释放之后，且仅限未变的草稿');
 });
 
 test('ai-composer.js：锁在 finally 里释放，同步抛错也不能把输入区永久卡死', () => {
@@ -81,9 +81,12 @@ test('ai-composer.js：异步附件准备与提交带会话亲和性，切会话
     assert.match(src, /async function sendComposerMessage\(text: any, ev\?: any\) \{\s*if \(!el\.input\) return false;\s*const sessionId = composerSessionId\(\);[\s\S]{0,700}if \(!sameComposerSession\(sessionId\)\) return false;/);
     assert.match(src, /async function attachPastedText\(text: any, opts\?: any\) \{\s*const sessionId = composerSessionId\(\);[\s\S]{0,900}if \(!sameComposerSession\(sessionId\)\) return false;/);
     assert.match(src, /async function attachFilesDialog\(\) \{\s*const sessionId = composerSessionId\(\);[\s\S]{0,900}!sameComposerSession\(sessionId\)/);
-    assert.match(src, /async function attachPaths\(paths: any, opts\?: any\) \{\s*const sessionId = composerSessionId\(\);[\s\S]{0,1200}if \(!sameComposerSession\(sessionId\)\) break;/);
+    assert.match(src, /async function attachPaths\(paths: any, opts\?: any\) \{\s*const sessionId = composerSessionId\(\);[\s\S]{0,1200}await processAttachmentBatch\(batch,sessionId,/);
+    assert.match(src, /async function processAttachmentBatch\([\s\S]{0,700}for \(const path of batch\.paths\) \{\s*if \(!sameComposerSession\(sessionId\)\) break;/);
     assert.match(src, /const item = await attachmentFromPath\(path, opts\);\s*if \(!sameComposerSession\(sessionId\)\) break;/);
-    assert.match(src, /for \(const path of paths\) \{[\s\S]{0,700}if \(!sameComposerSession\(sessionId\)\) break;/);
+    // 原生与富文本文件对话框现在共用上面验证过的批处理器，不能绕过源预算。
+    assert.match(src,/if \(!paths \|\| !paths\.length \|\| !sameComposerSession\(sessionId\)\) return;\s*await attachPaths\(paths\);/);
+    assert.match(src,/const bounded=boundedPaths\(batch\.paths\);[\s\S]{0,180}sourceBatch:\[\]/);
 });
 
 test('ai-panel.ts：异步提交只清理提交时的输入与附件快照', () => {
@@ -130,7 +133,7 @@ test('输入区提交：起轮失败/抛错把正文与附件按快照还回去'
     assert.match(fn[0], /if \(!result\.ok\) \{[\s\S]{0,200}restoreComposerAfterFailure\(/,
         '返回失败路径必须回填输入区');
     // 回填不覆盖用户新写的内容 / 新加的附件。
-    assert.match(src, /function restoreComposerAfterFailure\(sessionId: any, text: string, snapshot: any\[\]\)[\s\S]{0,500}String\(el\.input\.value \|\| ''\) !== ''\) return;/,
+    assert.match(src, /function restoreComposerAfterFailure\(sessionId: any, text: string, snapshot: any\[\]\)[\s\S]{0,500}String\(composerControl\(el\.input\)\.value \|\| ''\) !== ''\) return;/,
         '输入区已有新内容时不回填');
     assert.match(src, /function restoreComposerAfterFailure\([\s\S]{0,700}\(getAttachments\(\) \|\| \[\]\)\.length\) return;/,
         '已有新附件时不回填');
@@ -138,8 +141,8 @@ test('输入区提交：起轮失败/抛错把正文与附件按快照还回去'
 
 test('composer：直发分支标记 composerSubmit（非输入区来源不动输入区）', () => {
     const src = read('ai/chat/ai-composer.ts');
-    assert.match(src, /await submitText\(text, null, \{composerSubmit: true\}\)/,
-        '输入区提交必须打 composerSubmit 标记');
+    assert.match(src, /await submitText\(text, null, \{composerSubmit: true,\.\.\.messageLayout\(\)\}\)/,
+        '输入区提交必须打 composerSubmit 标记并带上定位信息');
 });
 
 test('起轮预算预检不再完整组装系统提示词（曾每次发送跑两遍 assemble）', () => {

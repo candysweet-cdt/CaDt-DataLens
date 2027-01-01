@@ -704,6 +704,32 @@ test('clearMailbox / dropSession：清空与删除都不留残影', () => {
 
 // ---- 会话间投递（阶段 H）----
 
+test('session_list 按实际调用者查父子和同级，过滤先于上限，复用投递信箱', () => {
+    const main = {id: 'main', title: '主线'};
+    const work = {id: 'work', sideOf: main.id, sideChatMode: 'work'};
+    const ask = {id: 'ask', sideOf: main.id, sideChatMode: 'ask', unread: true};
+    const rows = [...Array.from({length: 51}, (_, i) => ({id: 'other' + i, updatedAt: i + 1})),
+        main, work, ask, {...ask, id: 'old', archivedAt: 1}, {...work, id: 'foreign', sideOf: 'other1'}];
+    const h = makeHarness({sessions: () => rows, busy: true});
+    for (const row of rows) h.sessions.set(row.id, row);
+    const ids = (relation, caller, filters = {}) => Array.from(
+        h.notices.sessionListText({relation, ...filters}, caller).matchAll(/^- (\w+) ·/gm), m => m[1]);
+    assert.deepEqual(ids('all', main), ids(undefined, main));
+    assert.deepEqual(ids('children', main), ['work', 'ask']);
+    assert.deepEqual(ids('children', main, {unreadOnly: true}), ['ask']);
+    assert.deepEqual(ids('parent', work), ['main']);
+    assert.deepEqual(ids('siblings', work), ['ask']);
+    assert.deepEqual(ids('siblings', main), []);
+    assert.deepEqual(ids('parent', main), []);
+    assert.throws(() => ids('invalid', work), /relation/);
+    assert.match(h.notices.sessionListText({relation: 'siblings'}, work), /sideOf=main · sideChatMode=ask · 不可调用工具/);
+    for (const [session, relation] of [[main, 'children'], [work, 'parent']]) {
+        const [id] = ids(relation, session);
+        h.notices.sendToSessions({targetSessionIds: [id], message: '进度'}, {session});
+        assert.equal(h.notices.pendingCount(id), 1);
+    }
+});
+
 function pairHarness() {
     const a = {id: 's1', title: '会话一', messages: [], archivedAt: 0};
     const b = {id: 's2', title: '会话二', messages: [], archivedAt: 0};
@@ -1000,8 +1026,9 @@ test('接线：起轮单飞、准备态破坏性操作与异步输入快照保�
     assert.match(virginSrc, /function discardIfVirgin\(session: any\)[\s\S]{0,900}deps\.busy\.turnStarting\(session\.id\)/);
     // B33：生命周期动作迁 session/ai-session-lifecycle.ts，忙判定经 busy 端口（含压缩准备）
     const lc = readFileSync(new URL('../../../src/ai/session/ai-session-lifecycle.ts', import.meta.url), 'utf8');
-    assert.match(lc, /function archiveSession\(target: any, archived: boolean\)[\s\S]{0,500}deps\.busy\.compactPreparing\(session\.id\)/);
-    assert.match(lc, /function deleteSession\(target\?: any\)[\s\S]{0,500}deps\.busy\.compactPreparing\(session\.id\)/);
+    assert.match(lc, /function busyReason\([^)]*\)[\s\S]{0,500}deps\.busy\.compactPreparing\(id\)/);
+    assert.match(lc, /function archiveSession\([^)]*\)[\s\S]{0,300}busyReason\(session\)/);
+    assert.match(lc, /function deleteSession\([^)]*\)[\s\S]{0,300}busyReason\(session\)/);
     assert.match(src, /const inputSnapshot = el\.input[\s\S]{0,2200}canClearComposer\(\)/);
     // 会话身份判定用字符串比较（异步起轮期间对象可能被重读替换）；attachSeq 快照守卫仍在
     assert.match(src, /String\(\(currentSession\(\) \|\| \{\}\)\.id \|\| ''\) === String\(sessionId \|\| ''\)[\s\S]{0,160}attachSeq\(\) === attachmentSeq/);
@@ -1050,6 +1077,16 @@ test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身�
     // 分区状态与「已有循环只登记回调」的守卫：Map 现在带泛型注解，断言不绑具体写法
     assert.match(lease, /const leaseReleaseStates = new Map/);
     assert.match(lease, /if \(state\.running \|\| state\.timer\) return;/);
+});
+
+test('session_list：后台发起者决定工作区和排除项，面板选中项仍可投递', () => {
+    const rows = ['A1','A2','B2','s1'].map(id => ({id, title:id, workspace:id[0] === 'A' ? 'A' : 'B'}));
+    const h = makeHarness({sessions: () => rows, sessionWorkspace:'B',
+        workspaceKey: (v:any) => typeof v === 'string' ? v : v.workspace});
+    const ids = (opts:any) => Array.from(h.notices.sessionListText(opts, rows[0]).matchAll(/^- (\w+) ·/gm), m => m[1]);
+    assert.deepEqual(ids({}), ['A2']);
+    assert.deepEqual(ids({workspace:'current', allWorkspaces:true}), ['A2']);
+    assert.deepEqual(ids({allWorkspaces:true, excludeSessionId:null}), ['A2','B2','s1']);
 });
 
 test('listSessionsForSend：workspace 参数按归一化 key 精确筛，优先于 allWorkspaces', () => {

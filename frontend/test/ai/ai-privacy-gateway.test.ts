@@ -8,6 +8,8 @@ import {hasCompleteToolPairs} from '../../src/ai/turn/ai-round-compact.ts';
 import {createAIContextEstimate} from '../../src/ai/chat/ai-context-estimate.ts';
 import {readPrivacyOwner} from '../../src/core/ai-settings/privacy-policy.ts';
 import {configForModel} from '../../src/ai/core/ai-config-model.ts';
+import {aiEstimateTokens,aiEstimateImageTokens} from '../../src/ai/core/ai-constants.ts';
+import {composerMessageLayout} from '../../src/ai/chat/composer-message.ts';
 
 const ACCOUNT_L2 = {enabled: true, level: 'l2' as const};
 const ACCOUNT_L1 = {enabled: true, level: 'l1' as const};
@@ -210,4 +212,30 @@ test('换号降级 redactValuesOnRotate：新账号未开隐私也不漏原文�
     const after = redactValuesOnRotate([{role: 'user', content: `${keyA} 与 ${keyB}`}], [keyA, keyB], {session: {id: 'rot-s2'}}, {enabled: false, level: 'l2'});
     const parts = after[0].content.split(' 与 ');
     assert.notEqual(parts[0], parts[1]);
+});
+
+test('投影后估算、同文 L1 与换号禁图使用相同来源，不能复原 ID 或媒体', () => {
+    let ratio = 0;
+    const {buildApiMessages} = createAIContextEstimate({
+        getSettings: () => ({aiContextSlim: true}), contextWindowOf: () => 1000,
+        setAnchor() {}, setSavedTokens() {}, setShrinkPressure() {}, setShrinkRatio(value) { ratio = value; },
+    });
+    const id = 'session-private';
+    const content = id + ' [图片1] 13838385438';
+    const image = {id: 'img', kind: 'image', label: '', mime: 'image/png', data: 'YQ==',
+        composerSpan: {v: 1, start: id.length + 1, end: id.length + 6, mark: '[图片1]'}};
+    const user = {role: 'user', content, images: [image], ...composerMessageLayout(content, [image] as any, [{id, start: 0}])};
+    const session = {id: 'projection-privacy', messages: [{...user}, user]};
+    const packet = buildApiMessages(session, null, 'sys');
+    assert.equal(packet[1].content, packet[2].content);
+    assert.match(packet[1].content, /<composer_refs/);
+    assert.equal(ratio, Math.round(((aiEstimateTokens(packet[1].content)+aiEstimateImageTokens(image)) * 2 + aiEstimateTokens('sys')) / 1000 * 100));
+    const result = applyOutboundPrivacy(packet, {session, customWords: [id], exemptValues: new Set(['13838385438'])}, ACCOUNT_L1);
+    assert.match(result.messages[1].content, /session-private/);
+    assert.doesNotMatch(result.messages[2].content, /session-private/);
+    assert.match(result.messages[2].content, /13838385438/);
+    const retry = redactValuesOnRotate(result.messages, ['13838385438'], {session, customWords: [id]}, {enabled: true, level: 'l3'});
+    assert.doesNotMatch(JSON.stringify(retry), /session-private|13838385438|YQ==/);
+    for (const m of retry.slice(1)) assert.match(m.content, /<image ref="图1" available="false"\/>/);
+    assert.equal(user.content, content);
 });

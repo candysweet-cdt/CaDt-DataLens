@@ -150,7 +150,7 @@ func TestSecurityAndPartialScopes(t *testing.T) {
 	if e := s.Configure("w", "s", Policy{}); e != nil {
 		t.Fatal(e)
 	}
-	read(t, s, "w", "s", "mixed", "superseded")
+	read(t, s, "w", "s", "mixed", "partial")
 	add := created("o", "")
 	r = pub(t, s, "w", "s", "empty-file", 3, Policy{}, add)
 	if r.Status != "ready" {

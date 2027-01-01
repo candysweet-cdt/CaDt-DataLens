@@ -46,6 +46,30 @@ export function mcpConfigView(config: any, snapshot: any, bindings: any) {
     };
 }
 
+// 设置页需要桥文件正文，模型只读取元数据。能力槽中的 extra 也可能含用户输入。
+export function publicToolSettingsView(data: any) {
+    const capabilities = Object.fromEntries(Object.entries(data?.config?.capabilities || {}).map(([id, raw]) => {
+        const slot = raw as any;
+        return [id, {
+            autoFallback: !!slot.autoFallback, timeoutMs: slot.timeoutMs,
+            backends: (slot.backends || []).map(({name, source, tool, builtin, rename, systemProxy}: any) =>
+                ({name, source, tool, builtin, rename, systemProxy})),
+        }];
+    }));
+    const bridges = Object.fromEntries(Object.entries(data?.bridges || {}).map(([id, raw]) => {
+        const bridge = raw as any;
+        return [id, {path: bridge.path, tools: bridge.tools, unavailable: !!bridge.error}];
+    }));
+    const presets = (data?.presets || []).map(({id, name, group, description, baseUrl, authEnv, tools, slots}: any) =>
+        ({id, name, group, description, baseUrl, authEnv, tools, slots}));
+    const catalog = data?.presetCatalog;
+    const presetCatalog = catalog && {
+        version: catalog.version, source: catalog.source, fetchedAt: catalog.fetchedAt,
+        builtinVersion: catalog.builtinVersion, path: catalog.path, count: catalog.count,
+    };
+    return {capabilities, bridges, presets, presetCatalog};
+}
+
 function normalizeEnvKeys(raw: any) {
     if (!Array.isArray(raw)) throw new Error('envKeys 必须是字符串数组（只登记键名，值由用户填写）');
     const out = [];

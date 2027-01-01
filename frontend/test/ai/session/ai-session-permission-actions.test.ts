@@ -135,6 +135,16 @@ test('开启桌面控制：可用时先弹二次确认，确认后才写状态�
     assert.equal(calls.refreshScope, 1);
 });
 
+test('完全权限手动开启桌面控制直接落盘并广播', () => {
+    const {actions, calls, sessions} = makeEnv();
+    sessions.viewed.scope = 'full';
+    assert.equal(actions.setDesktopControlEnabled(sessions.viewed, true), true);
+    assert.equal(calls.dialogs.length, 0);
+    assert.equal(sessions.viewed.desktopEnabled, true);
+    assert.equal(calls.persist, 1);
+    assert.deepEqual(calls.broadcast, [{id: 's1', enabled: true}]);
+});
+
 test('开启桌面控制：skipConfirm 直接写（内部恢复 / 测试路径）', () => {
     const {actions, calls, sessions} = makeEnv();
     actions.setDesktopControlEnabled(sessions.viewed, true, {skipConfirm: true});
@@ -426,6 +436,13 @@ test('开启桌面控制：announce=false 不弹用户提示（工具通道自�
 
 test('配图档位：只改当前查看的聊天会话，写内存里的真身并刷新提示、重画；生成中拒绝；非聊天会话不动作', () => {
     const env = makeEnv();
+    const other = makeEnv();
+    const tab = {...other.sessions.viewed,id:'tab',mode:'chat'};
+    other.sessions.byId=tab;
+    assert.equal(other.actions.setVisualMode('off',tab),true);
+    assert.equal(other.calls.setVisualMode[0].session,tab);
+    assert.equal(other.calls.refreshScope,0);
+    assert.deepEqual(other.calls.renderMessages,[]);
     // currentSession() 可能是副本：byId 给出真身，写口必须拿到后者
     env.sessions.byId = {id: 'c1', mode: 'chat', scope: 'edit', planMode: false, visualMode: 'rich'};
     env.sessions.viewed = {...env.sessions.byId};

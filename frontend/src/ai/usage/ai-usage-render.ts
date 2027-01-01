@@ -154,11 +154,11 @@ export function paintUsageBody(body: HTMLElement, snapshot: UsageQuotaSnapshot |
 // 百分比型（label 非空）画圆环，余额型（label 空）画中性小点、不画进度。
 // deps：pillEl/pillTextEl（胶囊 DOM，可空）、currentSession、sessionModelRef、getSettings、usageQuota。
 export function createAIUsageRender(deps: AIUsageRenderDeps) {
-    function renderQuotaPill() {
-        const pill = deps.pillEl();
-        const pillText = deps.pillTextEl();
+    function renderQuotaPill(view?:{el:any;session:any}) {
+        const pill = view ? view.el.quotaPill : deps.pillEl();
+        const pillText = view ? view.el.quotaPillText : deps.pillTextEl();
         if (!pill) return;
-        const session = deps.currentSession();
+        const session = view ? view.session : deps.currentSession();
         const profile = session ? deps.sessionModelRef(session).profile : null;
         const usage = profile && normalizeUsageConfig(profile.usage);
         if (!deps.getSettings().aiShowQuotaPill || !profile || !usage || !usage.enabled) {

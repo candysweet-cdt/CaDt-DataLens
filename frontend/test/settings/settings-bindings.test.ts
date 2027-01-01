@@ -9,6 +9,49 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {bindSettingsControls} from '../../src/settings/runtime/settings-bindings.ts';
+import {inBrowser} from '../_helpers/ui-browser.ts';
+
+test('输入框：设置树按组发现所有控件，修改逐项应用，跨窗口同步时不回写',t=>inBrowser(t,[
+    './src/settings/panes/composer-preferences.ts','./src/core/ai-settings/composer-display.ts',
+    './src/settings/runtime/settings-tree.ts','./src/settings/runtime/settings-sync.ts',
+], async (api,check)=>{
+    const host=document.querySelector('.settings-pane');
+    const settings:Record<string,unknown>={};
+    let applies=0;
+    const refresh=api.mountComposerPreferences(host,()=>settings,()=>{applies++;refresh();});
+    const rows=()=>api.buildSettingsTree().panes[0].rows;
+    const [master,...controls]=rows();
+    check(master.id==='ai-opt-rich-composer' && master.control.checked,'总开关');
+    check(controls.length===api.COMPOSER_ENTITY_SPECS.length+1,'一项一个控件，另有对象组开关');
+    const objects=controls.find(r=>r.id==='ai-opt-composer-objects').control;
+    objects.click();
+    check(!settings.aiComposerObjects && controls.filter(r=>r.group==='应用对象引用' && r.control!==objects && r.control.disabled).length===7,'对象开关只禁用同组七项');
+    objects.click();applies=0;
+    for(const {kind,key,group,label} of api.COMPOSER_ENTITY_SPECS) {
+        const row=controls.find(r=>r.title===label);
+        check(row?.group===group && row.settable,label+' 可在对应分组定位');
+        if(kind==='image') {
+            check(row.id==='ai-opt-composer-image' && row.options.length===3,'三档图片');
+            row.control.value='chip';row.control.dispatchEvent(new Event('change'));
+            check(settings[key]==='chip','图片回写');
+        } else {
+            check(row.kind==='switch' && row.control.checked===(kind!=='plugin'),label+' 缺省状态');
+            row.control.click();
+            check(settings[key]===(kind==='plugin'),label+' 单项回写');
+        }
+    }
+    check(applies===controls.length-1,'每次应用一次');
+    const sync=api.createRemoteSettingsSync(()=>settings,refresh);
+    const remote=api.normalizeComposerDisplay({aiRichComposer:false,aiComposerImageMode:'tray'});
+    sync.applyRemoteSettings(remote);
+    check(!master.control.checked && rows().slice(1).every(r=>!r.settable && r.control.disabled),'总开关禁用所有分组');
+    check(applies===controls.length-1,'跨窗无回声');
+    master.control.click();
+    for(const {kind,key,label} of api.COMPOSER_ENTITY_SPECS) {
+        const row=controls.find(r=>r.title===label);
+        check(!row.control.disabled && (kind==='image'?row.control.value:row.control.checked)===remote[key],label+' 保留远端值');
+    }
+},'','<div class="snav-item" data-pane="ai-composer">输入框</div><div class="settings-pane" data-pane="ai-composer"></div>',{strict:true}));
 
 function fakeEl(init = {}) {
     return {

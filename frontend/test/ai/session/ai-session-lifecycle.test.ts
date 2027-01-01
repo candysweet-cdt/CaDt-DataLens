@@ -6,6 +6,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAISessionLifecycle} from '../../../src/ai/session/ai-session-lifecycle.ts';
+import {normalizeSession} from '../../../src/ai/session/ai-session-normalize.ts';
+import {buildSessionMeta} from '../../../src/ai/session/ai-session-store.ts';
+import {groupWorkSides} from '../../../src/ai/session/side-work.ts';
+import {sessionMetaMatches} from '../../../src/ai/panel/pure-imports.ts';
 import {stripTypes} from '../../_helpers/source-normalize.ts';
 
 // over 按 any：用例覆盖的键（sessions/current/busy/compact/useDisk/noNameDialog/promptResult/
@@ -26,6 +30,7 @@ function makeEnv(over: any = {}) {
     const compactSet = over.compact || new Set();
     const lifecycle = createAISessionLifecycle({
         sessions: {
+            sides: over.sides,
             draftsOf:()=>over.drafts,
             list: () => sessions,
             current: () => over.current || null,
@@ -210,6 +215,82 @@ test('归档非当前会话：不切换，只落盘 + 刷列表 + 刷 composer',
 
 // ── deleteSession ──────────────────────────────────────────────────────────
 
+test('整组归档只改元数据，重启后仅恢复跟随主会话归档的侧聊', () => {
+    const p = session('p'), s = session('s',{sideOf:'p',sideChatMode:'work',_stub:true});
+    const old = session('old',{sideOf:'p',sideChatMode:'work',archivedAt:123});
+    const other = session('other',{sideOf:'q',sideChatMode:'work'});
+    const refreshed:string[] = [];
+    const env = makeEnv({sessions:[p,s,old,other],drafts:[{id:'draft'}],sides:{refresh:id=>refreshed.push(id)}});
+    env.busySet.add('s');
+    env.lifecycle.archiveSession(p,true);
+    assert.ok(!p.archivedAt && !s.archivedAt);
+    env.busySet.clear();
+    env.lifecycle.archiveSession(p,true);
+    assert.ok(p.archivedAt && p.archivedAt === s.archivedAt && s._stub);
+    assert.equal(old.archivedAt,123);
+    assert.ok(sessionMetaMatches(buildSessionMeta(old),old));
+    assert.ok(!sessionMetaMatches({...buildSessionMeta(old),sideArchivedWithParent:true},old));
+    assert.ok(!other.archivedAt);
+    assert.deepEqual(env.calls.queue,['p','s']);
+    assert.deepEqual(env.calls.mailbox,['p','s']);
+    assert.deepEqual(env.calls.queueLog,[]);
+    assert.deepEqual(refreshed,['p','s','draft']);
+    assert.equal(groupWorkSides(env.sessions).get('p')?.length,2);
+    old.archivedAt = p.archivedAt; // 即使时间完全相同，来源仍可区分
+    const rows = env.sessions.map(row=>normalizeSession(buildSessionMeta(row)));
+    const restored = makeEnv({sessions:rows});
+    restored.lifecycle.archiveSession(rows[1],false);
+    assert.ok(rows[1].archivedAt);
+    assert.equal(restored.calls.persist,0);
+    restored.lifecycle.archiveSession(rows[0],false);
+    assert.deepEqual(restored.calls.flush,['p','s']);
+    assert.ok(!rows[0].archivedAt && !rows[1].archivedAt && rows[2].archivedAt);
+    assert.equal(buildSessionMeta(rows[1]).sideArchivedWithParent,false);
+    assert.deepEqual(groupWorkSides(rows).get('p'),[rows[1]]);
+});
+
+test('独立归档、恢复或删除侧聊不改变主会话和其他侧聊', () => {
+    const p = session('p'), s = session('s',{sideOf:'p',sideChatMode:'work'});
+    const sibling = session('s2',{sideOf:'p',sideChatMode:'work'});
+    const env = makeEnv({sessions:[p,s,sibling],current:p,activeId:'p'});
+    env.lifecycle.archiveSession(s,true);
+    assert.deepEqual(env.calls.queue,['s']);
+    assert.ok(s.archivedAt && !p.archivedAt && !sibling.archivedAt);
+    env.lifecycle.archiveSession(s,false);
+    assert.deepEqual(env.calls.flush,['s']);
+    env.lifecycle.deleteSession(s);
+    env.calls.confirm[0].onOk();
+    assert.deepEqual(env.sessions,[p,sibling]);
+    assert.equal(sibling.sideOf,'p');
+    assert.deepEqual(env.calls.switch,[]);
+});
+
+test('删除已归档的主会话只解除侧聊归属，保留正文和归档状态', () => {
+    const p = session('p'), s = session('s',{sideOf:'p',sideChatMode:'work',messages:[{content:'记录'}]});
+    const env = makeEnv({sessions:[p,s],activeId:'p'});
+    env.lifecycle.archiveSession(p,true);
+    env.lifecycle.deleteSession(p);
+    assert.match(env.calls.confirm[0].text,/保留 1 条侧聊/);
+    env.calls.confirm[0].onOk();
+    assert.ok(s.archivedAt && !s.sideOf && !s.sideArchivedWithParent);
+    assert.deepEqual(s.messages,[{content:'记录'}]);
+    assert.deepEqual(env.calls.queueLog,['s']);
+});
+
+test('侧聊首发期间不归档或删除主会话，确认期间减少草稿也需复核', () => {
+    const p = session('p'), drafts = [{id:'d1',_sending:true}];
+    const env = makeEnv({sessions:[p],current:p,activeId:'p',drafts});
+    env.lifecycle.archiveSession(p,true);
+    env.lifecycle.deleteSession(p);
+    assert.ok(!p.archivedAt && !env.calls.confirm.length);
+    drafts[0]._sending = false;
+    env.lifecycle.deleteSession(p);
+    drafts.pop();
+    env.calls.confirm[0].onOk();
+    assert.deepEqual(env.sessions,[p]);
+    assert.deepEqual(env.calls.removeById,[]);
+});
+
 test('删除主会话需明确丢弃未发侧聊，确认期间新增草稿则中止',()=>{
     const s=session('s1'), drafts=[{id:'d1'}];
     const env=makeEnv({sessions:[s],current:s,activeId:s.id,drafts});
@@ -251,6 +332,36 @@ test('删除当前会话：作废在飞切换并跳到新建的空白会话', ()
     env.calls.confirm[0].onOk();
     assert.equal(env.calls.invalidate, 1);
     assert.deepEqual(env.calls.set, ['fresh-1']);
+});
+
+test('关闭空工作侧聊仅回收继承快照，保留有新增记录、运行中、归档和未加载的侧聊', () => {
+    const p = session('p');
+    const inherited = Array.from({length:428},()=>({role:'user',sideInherited:true}));
+    const s = session('s',{sideOf:'p',sideChatMode:'work',messages:inherited});
+    const env = makeEnv({sessions:[p,s],current:p,activeId:'p'});
+    const close = () => env.lifecycle.discardEmptySide(s);
+    env.lifecycle.discardEmptySide(p);
+    s.archived = [{role:'user',content:'已压缩的提问'}];
+    close();
+    s.archived = [];
+    for (const flag of ['_stub','_loadError','archivedAt','_sending']) {
+        s[flag] = true;
+        close();
+        delete s[flag];
+    }
+    env.busySet.add('s');
+    close();
+    env.busySet.delete('s');
+    s.messages.push({role:'user',content:'新消息'});
+    close();
+    assert.deepEqual(env.calls.removeById,[]);
+    s.messages.pop();
+    close();
+    close();
+    assert.deepEqual(env.calls.removeById,['s']);
+    assert.deepEqual(env.calls.remove,['s']);
+    assert.deepEqual(env.calls.confirm,[]);
+    assert.deepEqual(env.calls.set,[]);
 });
 
 test('删除别的会话：当前选中不变', () => {

@@ -8,7 +8,7 @@
 //      生命周期钩子 / 认知开关 / 桌面控制申请 / 浏览器接管，外加旧别名 —— 别名不能成为
 //      计划模式的绕行通道）
 //   ③ 只读动作直通（会话统计 / 用量 / 健康 / 权限概览 / 压缩请求）
-//   ④ 桌面控制申请必须弹审批卡（全档必弹，含完全权限）
+//   ④ 桌面控制申请仅完全权限免确认
 //   ⑤ open_browser_tab 的 file:// 与 browser_navigate 同一条读权限链
 //      —— 这条 UI 动作不能成为绕过工作区外读取审批的旁路
 //   ⑥ 接管态的标签禁止 AI 关闭（宿主按 protectedId 拒绝，防模型用 name/url 定位绕过）
@@ -161,7 +161,7 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
                 return deps.reports.permissions.permissionsText(ctx && ctx.session,
                     (input.params && typeof input.params === 'object') ? input.params : {}, rules);
             }
-            // 桌面控制申请必须由用户在审批卡上批准（全档必弹，含完全权限）；执行体在本闭包内
+            // 桌面控制申请由审批工作流按会话权限处理
             // （要 session 与 pendingApprovals 通道），故不进 runAppAction 的 switch。
             if (action === 'request_desktop_control') {
                 return await deps.requestDesktopControl(ctx, input.params || {});

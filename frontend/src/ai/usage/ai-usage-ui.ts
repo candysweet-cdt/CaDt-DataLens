@@ -11,15 +11,20 @@ import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {iconSvg} from '../../core/icons.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 
-export function aiFormatCompactTokens(value: any) {
-    const num = Math.max(0, Math.round(Number(value) || 0));
-    if (num < 1000) return String(num);
-    if (num < 1000000) {
-        const k = num / 1000;
-        return (k < 100 ? k.toFixed(1) : k.toFixed(0)).replace(/\.0$/, '') + 'K';
-    }
-    const m = num / 1000000;
-    return (m < 10 ? m.toFixed(1) : m.toFixed(0)).replace(/\.0$/, '') + 'M';
+import {aiFormatCompactTokens} from '../../core/conversation-policy.ts';
+export {aiFormatCompactTokens};
+
+// 面板与标签页共用统计行的数值口径，弹层仍读取原始用量。
+export function conversationUsageStats(
+    totals:{rounds:number;steps:number;speed:number;total:number;prompt:number;cached:number},
+    estimate:{percent:number;tokens?:number;windowSize?:number},
+){
+    const {rounds,steps,speed,total,prompt,cached}=totals;
+    return {rounds,steps,speed,total,
+        cacheRate:prompt>0 && cached>0 ? Math.round(cached/prompt*100) : 0,
+        ctxTokens:estimate.tokens ?? 0,windowSize:estimate.windowSize ?? 0,
+        ctxPct:estimate.windowSize===0 ? 0 : Math.max(0,Math.round(estimate.percent*100)),
+    };
 }
 
 export function aiFormatExactCount(value: any) {
@@ -80,16 +85,17 @@ export function sessionUsageTotals(session: any) {
     };
 }
 
-/**
- * createAIUsageUI 的依赖（由模块内实际用法反推，值类型暂标 any）。
- *
- * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
- */
+// 打开弹层时再取当前会话。子代理可以按自己的运行记录补齐统计，视图只消费合计值。
+export function currentUsageReader(currentSession: () => any, totals = sessionUsageTotals) {
+    return () => {
+        const session = currentSession();
+        return session ? totals(session) : null;
+    };
+}
+
 export type AIUsageUIDeps = {
-    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
-    ui: AIUiPort;
-    /** 当前查看的会话（活引用：面板切会话后要跟着变）。 */
-    currentSession: () => any;
+    ui: Pick<AIUiPort, 'renderCtxPopover'>;
+    currentTotals: ReturnType<typeof currentUsageReader>;
     /** 面板的元素引用集合（不是单个元素：带 sessionPop / tokenPop / ctxPop / statsSessionBtn …）。
      *  各模块用到的属性不同，且是宿主与模块间的内部约定，保持 any。 */
     el: any;
@@ -97,8 +103,6 @@ export type AIUsageUIDeps = {
 
 export function createAIUsageUI(ctx: AIUsageUIDeps) {
     const el = ctx.el;
-    const currentSession = ctx.currentSession;
-    // 惰性转发：ctx.ui.renderCtxPopover 是面板闭包里的函数声明（构造早于定义，运行期才调用）
 
     // ---------- 本轮用量浮层 ----------
 
@@ -262,9 +266,8 @@ export function createAIUsageUI(ctx: AIUsageUIDeps) {
 
     function renderSessionPopover() {
         if (!el.sessionPop) return;
-        const session = currentSession();
-        if (!session) return;
-        const totals = sessionUsageTotals(session);
+        const totals = ctx.currentTotals();
+        if (!totals) return;
         if (el.sessionPopTurns) el.sessionPopTurns.textContent = totals.rounds + ' 轮 ' + totals.steps + ' 步';
         if (el.sessionModel) el.sessionModel.textContent = totals.modelMs > 0 ? aiFormatCompactDuration(totals.modelMs) : '—';
         if (el.sessionTools) el.sessionTools.textContent = totals.hasTools ? aiFormatCompactDuration(totals.toolMs) : '—';
@@ -286,9 +289,8 @@ export function createAIUsageUI(ctx: AIUsageUIDeps) {
 
     function renderTokenPopover() {
         if (!el.tokenPop) return;
-        const session = currentSession();
-        if (!session) return;
-        const totals = sessionUsageTotals(session);
+        const totals = ctx.currentTotals();
+        if (!totals) return;
         const total = totals.total || (totals.prompt + totals.completion);
         const uncached = Math.max(0, totals.prompt - totals.cached);
         const hitRate = totals.prompt > 0 && totals.cached > 0 ? Math.round(totals.cached / totals.prompt * 100) : -1;

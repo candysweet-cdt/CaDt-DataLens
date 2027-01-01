@@ -52,7 +52,7 @@ const LISTENER_INLINE = /(?:^|[^\w$.])((?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*)\
 // ① 手抄 .dialog 外壳：A/B 组 8 处全部迁完，基线清空 —— 再有新增直接红
 const HAND_ROLLED_BASELINE: string[] = [];
 // ② 自建非 .dialog 外壳 1：只剩全屏检索面板（gs-mask 族）。其余四族（db-preview /
-//    devtools-dialog / orch-dialog / lifecycle-modal）已迁到 modal-shell + 家族别名。
+//    devtools-dialog / lifecycle-modal）已迁到 modal-shell + 家族别名。
 //    面板族（diff / js / jp）按方案 §十三 判「不迁」，见第三条的点遮罩登记。
 const SELF_BUILT_BASELINE = [
     'explorer/global-search.ts',

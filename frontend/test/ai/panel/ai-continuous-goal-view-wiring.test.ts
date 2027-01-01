@@ -26,7 +26,7 @@ test('面板接线按钮绑定与切换会话刷新存在，生命周期释放�
     const panel = read('ai/compose/panel-goal-runtime.ts');
     assert.match(panel, /createContinuousGoalView\(\{/);
     assert.match(panel, /selection\.subscribe\(\(\) => continuousGoalView\?\.refresh\?\.\(\)\)/);
-    assert.match(panel, /unsubscribe\(\);\s*try \{ continuousGoalView\.dispose\(\); \} finally \{ continuousGoalHost\.dispose\(\); \}/);
+    assert.match(panel, /unsubscribe\(\);\s*try \{ for\(const view of views\) view\.dispose\(\); views\.clear\(\); \} finally \{ continuousGoalHost\.dispose\(\); \}/);
     assert.match(view, /if \(layer && layer\.sessionId !== session\?\.id\) close\(\)/);
     assert.match(view, /for \(const control of el\.querySelectorAll<[^>]+>\('\.goal-action, textarea'\)\) control\.disabled = busy/);
     assert.match(panel, /!goalWaitingReason\(session\)/, '审批或提问未决时不得提交完成');

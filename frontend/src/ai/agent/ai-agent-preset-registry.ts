@@ -64,8 +64,6 @@ const HOST_PRESETS = [
         tools: [...HOST_READONLY_TOOLS],
         fs: {mode: 'read-only'},
         execution: {command: 'denied'},
-        // 只读面不再派下层：编排强制收窄（阶段零）落在这个 preset 上，再派会让孙代理
-        // 绕开「强制只读」的收窄范围；显式点名它做纯调查的派单同样不需要下级。
         delegation: {canSpawn: false},
         interaction: {askParent: true},
     },

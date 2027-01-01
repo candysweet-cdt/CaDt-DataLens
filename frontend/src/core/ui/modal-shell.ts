@@ -90,7 +90,6 @@ export type ModalOpenArgs = {
     title?: string;
     /**
      * head 的 close 位（默认 true = 外壳建 .dialog-close）。false = 调用方自带关闭按钮
-     * （orchestration 的 .orch-icon-btn 就是这种：视觉归它自己管）。
      */
     showClose?: boolean;
     /** 标题前图标（iconSvg 注册表名）。 */

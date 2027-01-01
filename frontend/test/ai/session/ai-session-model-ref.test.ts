@@ -90,6 +90,15 @@ const wide = {
     models: [{id: 'mw', model: 'w', contextWindow: 64000}],
 };
 
+test('模型默认档随条目生效，会话可单独调高但不突破窗口', () => {
+    const entry = {...wide.models[0], defaultCtxLimit: 32000};
+    const config = cfg([{...wide, models: [entry]}], 'pw', 'mw');
+    for (const [ctxLimit, expected] of [[0, 32000], [16000, 16000], [48000, 48000], [90000, 64000]]) {
+        assert.equal(sessionContextWindow({ctxLimit}, config), expected);
+    }
+    assert.equal(entry.contextWindow, 64000);
+});
+
 test('sessionContextWindow：取模型条目窗口；会话上限更低时收窄', () => {
     const config = cfg([wide], 'pw', 'mw');
     assert.equal(sessionContextWindow({id: 's1', profileId: 'pw', modelId: 'mw'}, config), 64000);

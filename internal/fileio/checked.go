@@ -34,22 +34,22 @@ func saveCheckedReceipt(path string, raw []byte, expect string, capture *receipt
 	if latest, e := physicalPath(path); e != nil || pathID(latest) != pathID(target) {
 		return saveFailure(ErrFileChanged)
 	}
-	if capture != nil && (pathID(target) != pathID(path) || !capture.allowed()) {
-		return nil, ErrReceiptUnavailable
-	}
+	observe := capture != nil && capture.observe && pathID(target) == pathID(path)
 	var before *diskSnapshot
-	if capture == nil {
-		before, err = snapshot(target, false)
-	} else {
+	if observe {
 		before, err = snapshotLimit(target, true, receiptLimit)
+		if errors.Is(err, ErrReceiptUnavailable) {
+			// 前态过大时只流式计算版本，不放宽冲突检查，也不重试写入。
+			observe = false
+		} else if err == nil && !receiptText(before.raw) {
+			observe = false
+		}
 	}
-	if capture != nil && err == nil {
-		if capture.absent {
-			return &SaveFileResult{Conflict: true}, nil
-		}
-		if !receiptText(before.raw) {
-			return nil, ErrReceiptUnavailable
-		}
+	if before == nil && !observe {
+		before, err = snapshot(target, false)
+	}
+	if capture != nil && capture.absent && err == nil {
+		return &SaveFileResult{Conflict: true}, nil
 	}
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) || expect != "" {
@@ -57,11 +57,8 @@ func saveCheckedReceipt(path string, raw []byte, expect string, capture *receipt
 		}
 		// Only a force/new save may create. Do not overwrite a file which
 		// appeared after the stat; atomfile checks again at publication.
-		if capture != nil {
-			if !capture.allowed() {
-				return nil, ErrReceiptUnavailable
-			}
-			capture.attempted = true
+		if capture != nil && !capture.valid() {
+			return nil, errors.New("会话写权已失效，未写入")
 		}
 		if err := atomfile.CreateFileAtomic(target, raw); err != nil {
 			return nil, err
@@ -74,11 +71,8 @@ func saveCheckedReceipt(path string, raw []byte, expect string, capture *receipt
 		if !before.single || before.info.Mode().Perm()&0222 == 0 {
 			return nil, errors.New("只读文件或多重硬链接不能安全替换，请另存为")
 		}
-		if capture != nil {
-			if !capture.allowed() {
-				return nil, ErrReceiptUnavailable
-			}
-			capture.attempted = true
+		if capture != nil && !capture.valid() {
+			return nil, errors.New("会话写权已失效，未写入")
 		}
 		if err := replaceChecked(path, target, raw, before); err != nil {
 			return saveFailure(err)
@@ -89,7 +83,7 @@ func saveCheckedReceipt(path string, raw []byte, expect string, capture *receipt
 	if err != nil || after.hash != sha256.Sum256(raw) {
 		return nil, errors.New("写入后磁盘版本无法确认，请保留编辑内容并检查原文件")
 	}
-	if capture != nil && capture.allowed() {
+	if observe && capture.valid() {
 		capture.receipt = &WriteReceipt{After: string(raw), AfterVersion: after.version, BeforeExists: before != nil}
 		if before != nil {
 			capture.receipt.Before = string(before.raw)

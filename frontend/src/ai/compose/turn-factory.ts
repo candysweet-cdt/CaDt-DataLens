@@ -1,3 +1,4 @@
+import {syncConversationAction} from '../../core/ui/public.ts';
 // turn-factory.ts：turn 域的组合工厂（组合工厂改造 B17）。
 //
 // 承接「流式对话 / 起轮门禁 / 回合善后 / 思考循环守卫」这批函数体（34 个）：
@@ -16,30 +17,32 @@
 //      容器与 const 对象（streams / gate / turnStart 生命周期接口 / takeover / backend）引用稳定，直传。
 //   ③ 不 import 其他 compose 工厂（compose-boundary 守卫 ①）；noteForSession 这类
 //      别域能力由主文件经端口传入。
+import {composerContextWarning} from '../chat/composer-surface.ts';
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 import {loopGuardStatsText, loopGuardRecord} from '../panel/pure-metrics.ts';
 import {aiTextOf, isBridgeSendCommand} from '../core/ai-constants.ts';
 import {normalizeAppMessage} from '../security/ai-app-message.ts';
+import {composerControl} from '../../core/text/composer-editor.ts';
 import {createComposerSubmission} from '../chat/ai-composer.ts';
 import {quoteMarkupFromAttachments, groupAttachmentsForTurn} from '../chat/ai-quote.ts';
 import type {TakeoverSpec} from '../core/ai-system-takeover.ts';
 import {compactRunOf} from '../session/ai-compact-run.ts';
 import {sessionList} from '../session/ai-session-list-state.ts';
 import {sessionsPending} from '../panel/pure-imports.ts';
-import {stickBottomOn} from '../chat/ai-scroll-runtime.ts';
 import {getComposerSwitchChecked, setComposerSwitchChecked, computeRawValuesForText} from '../chat/ai-privacy-queue.ts';
 import {createAIPrivacyBanner} from '../chat/ai-privacy-banner.ts';
 import {normalizeAccountPrivacy} from '../../core/ai-settings/privacy-policy.ts';
+import {chatInputHint} from '../../core/conversation-policy.ts';
 import {canSendMessage, isChatSession} from '../session/ai-session-scope.ts';
-import {composerGenerationHint} from '../chat/ai-message-queue.ts';
 import type {createAITurnRuntime} from '../turn/ai-turn-runtime.ts';
 import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from '../chat/ai-layout-motion.ts';
 import {shouldRebuildBeforeToolCard} from '../chat/ai-transcript-incremental.ts';
+import {parseAgentReply} from '../chat/ai-agent-dialogue.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {Backend} from '../../types/backend.d.ts';
 
-/** 宿主流的形状：本文件读 sessionId / profileCfg / renderTimer / assistant / toolCalls，写 stopped。 */
+/** 宿主流的形状：本文件读 sessionId / renderTimer / assistant / toolCalls，写 stopped。 */
 type TurnStreamRef = {
     /** 这条流属于哪个会话（停止时按它清各域在飞的副作用）。 */
     sessionId: string;
@@ -55,8 +58,6 @@ type TurnStreamRef = {
     toolCalls: Map<string, {name?: string; arguments?: unknown}>;
     /** 本轮 id（思考循环守卫的接管 key 用它）。 */
     roundId?: string;
-    /** 本轮实际生效的模型（提示行显示「生成中 · 模型名」）。 */
-    profileCfg?: {model?: string} | null;
 };
 
 /**
@@ -65,16 +66,8 @@ type TurnStreamRef = {
  * 混进运行期标记会让「读盘能不能有这字段」失去判据。
  */
 type TurnSessionRuntimeFields = {
-    /**
-     * 编排执行票据：`session/ai-orchestration-sessions.ts` 写入，ai-panel 的
-     * `bridgeOrchestrationTokenOf` 读出。`sessionById` 的返回值会在面板里一路带下去，
-     * 不在这里声明就会让那道「未定义标识符」门把 `session._orchestrationToken` 报成疑似拼错。
-     */
-    _orchestrationToken?: string;
     /** 会话日志已建（ai/session/ai-session-disk.ts 写入；审计事件据此判断能否 append）。 */
     _logCreated?: boolean;
-    /** 会话被编排取代（归档路径写入，抑制后续落盘）。 */
-    _orchestrationSuperseded?: boolean;
 };
 
 /**
@@ -123,12 +116,12 @@ type TurnSystemTakeoverHostRef = {
 
 /** 上下文门禁的两档状态（ai-manage-dialogs 的 ctxGate，宿主 const 引用稳定）。 */
 type TurnCtxGateRef = {
-    /** 估算超窗（>100%）：发送按钮禁用、起轮预检拒绝。 */
-    blocked?: unknown;
+    /** 估算超窗（>100%）：只允许尝试压缩，起轮预检仍拒绝。 */
+    blocked?: boolean;
     /** 估算 >100%：压缩请求也发不出去。 */
-    compactBlocked?: unknown;
-    /** 当前上下文占比（0–100，展示用）。 */
-    percent?: unknown;
+    compactBlocked?: boolean;
+    /** 当前上下文占比，1 表示窗口已满。 */
+    percent?: number;
 };
 
 /** 信箱等待者（wait_agent 的调用方）：停止时放行它们，别等 250ms 心跳兜底。 */
@@ -187,8 +180,6 @@ export type TurnPorts = {
         /** 就地更新一条 assistant 卡片（extra 目前只有 {session} 与 {liveTools, session}）。 */
         assistant: (wrap: Element, message: unknown, streaming: boolean, extra: {liveTools?: unknown[]; session: SessionLike}) => void;
         overlays: () => void;
-        scrollBottom: (smooth: boolean) => void;
-        scrollBtn: () => void;
         structure: () => void;
         outline: () => void;
         hostScroll: (host: Element) => void;
@@ -205,7 +196,8 @@ export type TurnPorts = {
     /** oneShot 压缩流（compactRun / compactRunOf 是纯函数，工厂直接 import，不占端口）。 */
     compact: {
         cancelOneShot: () => void;
-        autoOnGateBlocked: () => void;
+        autoEnabled?: () => boolean;
+        autoOnGateBlocked: (session: any, tokens?: number, percent?: number) => boolean;
         /** 读会话上待执行的压缩意图（纯读，不清除；insight 域的 queuedCompactOf）。 */
         queuedOf: (session: SessionLike | null) => {needsConfirmation?: boolean} | null;
         /** 登记排队（insight 域 queueCompact）：{ok, merged, message}。 */
@@ -227,7 +219,7 @@ export type TurnPorts = {
         clear: () => void;
         attachSeq: () => number;
         setAttachSeq: (value: number) => void;
-        planApproval: () => string;
+        planApproval: (key:string) => string;
         setPlanApproval: (key: string) => void;
     };
     /** 停止链：一轮被打断时要撤掉的所有在飞副作用。 */
@@ -277,7 +269,7 @@ export type TurnPorts = {
     cards: {
         toolMessage: (host: Element, message: unknown, options: unknown, session: SessionLike) => void;
         sideChatInto: (root: Element, sessionId: string, keepScroll: boolean) => void;
-        hostOf: (sessionId: string) => Element | null;
+        eachBody: (sessionId: string, visit:(host:HTMLElement)=>void) => void;
         hasHost: (sessionId: string) => boolean;
         /** 增量渲染的落点接管：挂进活跃轮区间内返回 true；关闭 / 无登记时返回 false。 */
         placeToolCard: (host: Element, session: SessionLike, wrap: Element, messageIndex: number) => boolean;
@@ -295,8 +287,8 @@ export type TurnDomain = {
     streamOf: (sessionId?: string) => TurnStreamRef | null;
     compactOf: (sessionId?: string) => unknown;
     sessionById: (id?: string) => TurnSessionRef | null;
-    syncSendStopButtons: (busy: boolean) => void;
-    syncCtxCompactButton: () => void;
+    syncSendStopButtons: (busy:boolean,refs?:any,items?:()=>any[]) => void;
+    syncCtxCompactButton: (refs?:any,session?:any) => void;
     /**
      * 手动压缩的统一入口（按钮 / 右键菜单 / /compact / 支线）。
      * 已排队再点 = 取消（toggle 默认 true）；生成中 = 登记排队；空闲 = 立即压缩。
@@ -331,6 +323,11 @@ export type TurnDomain = {
      */
     startSessionTurn: (session: SessionLike, text: string, options?: unknown) => Promise<TurnStartOutcome>;
     clearPendingEdit: () => void;
+    setPanelRefresh:(refresh:()=>boolean)=>void;
+    mountPrivacy:(opts:Pick<import('../chat/ai-privacy-banner.ts').PrivacyBannerHost,'before'|'signal'|'getInputEl'|'getAttachments'|'getCurrentSession'>)=>ReturnType<typeof createAIPrivacyBanner>;
+    checkPanelContext:()=>boolean;
+    autoCompactOnGateBlocked: TurnPorts['compact']['autoOnGateBlocked'];
+    syncComposerGate:(session:any,el:any,getAttachments:()=>any[],ctxGate:any,busy:boolean)=>boolean;
     submitText: (text: string, truncateAt?: number | null, extra?: unknown) => Promise<boolean>;
     patchAssistantCard: (session: SessionLike, assistant: unknown, streaming: boolean) => void;
     isPlanApprovalDismissed: (key: string) => boolean;
@@ -364,8 +361,6 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     const renderMessages = ports.ui.renderMessages;
     const updateAssistantElement = ports.ui.assistant;
     const positionOverlays = ports.ui.overlays;
-    const scrollToBottom = ports.ui.scrollBottom;
-    const updateScrollButton = ports.ui.scrollBtn;
     const notifyStructure = ports.ui.structure;
     const scheduleOutlineSync = ports.ui.outline;
     const stickHostScroll = ports.ui.hostScroll;
@@ -396,7 +391,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     const notifyDesktop = ports.round.notifyDesktop;
     const markSessionFailed = ports.round.markSessionFailed;
     const finishStream = ports.round.finishStream;
-    const hostContainer = ports.cards.hostOf;
+    const eachBody = ports.cards.eachBody;
     const hasHost = ports.cards.hasHost;
     const renderSideChatInto = ports.cards.sideChatInto;
     const renderToolMessage = ports.cards.toolMessage;
@@ -426,22 +421,20 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     // ---------- 流式对话（发送 / 停止 UI 与门禁） ----------
 
     // 「发送 / 停止」按钮显隐：空闲显示发送；生成中若输入区已有内容（文字 / 图片），保持「发送」；输入区为空才切回「停止」。
-    function syncSendStopButtons(busy: boolean): void {
+    function syncSendStopButtons(busy: boolean,el=ports.el,getAttachments=ports.composer.attachments): void {
         // 生成中有内容时按钮仍叫「发送」，三手势保持可用：点击 = 排队、Ctrl+点击 = 插话、Ctrl+Shift+点击 = 抢占（tooltip 同步展示）。
-        const hasContent = !!(el.input && el.input.value.trim())
+        const hasContent = !!(el.input && composerControl(el.input).value.trim())
             || getAttachments().some((item: any) => item.kind === 'image');
-        const showStop = busy && !hasContent;
-        if (el.stop) el.stop.classList.toggle('hidden', !showStop);
-        if (el.send) el.send.classList.toggle('hidden', showStop);
+        syncConversationAction(el,busy,hasContent);
+        el.send?.setAttribute?.('aria-label',busy && hasContent?'排队':'发送');
         if (el.send) el.send.dataset.tip = (busy && hasContent)
             ? '发送消息 Enter\n插话 Ctrl + Enter\n抢占 Ctrl + Shift + Enter'
             : '发送';
     }
 
     // 只显示当前会话的执行态，其他会话占用摘要槽时允许排队。
-    function syncCtxCompactButton(): void {
+    function syncCtxCompactButton(el=ports.el,viewing=currentSession()): void {
         if (!el.ctxPopCompact) return;
-        const viewing = currentSession();
         const oneShot = compactOf(viewing?.id);
         const queued = !oneShot && queuedCompactOf(viewing);
         el.ctxPopCompact.disabled = !!oneShot?.committing;
@@ -541,27 +534,9 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         syncStreamView();
         syncCtxCompactButton();
         syncModeTogglesRunning();
-        const viewing = currentSession();
-        const compact = compactOf(viewing && viewing.id);
-        const mirrorStream = ports.mirror.stream();
-        const busy = !!mirrorStream || !!compact;
-        syncSendStopButtons(busy);
-        if (el.input) {
-            el.input.placeholder = compact
-                ? '正在压缩上下文：消息将排队'
-                : busy
-                    ? '输入消息：Enter 排队 · Ctrl+Enter 插话 · Ctrl+Shift+Enter 抢占'
-                    : idlePlaceholder(viewing);
-        }
+        // 占位文案由 updateSendState 按会话模式和归档状态统一刷新。
         updateSendState();
         updateComposerTakeover();
-        if (mirrorStream) {
-            // 提示本轮实际使用的模型；对话中切换模型要到下一条消息才生效
-            const running = (mirrorStream.profileCfg && mirrorStream.profileCfg.model) || (entryOf(currentSession()) || {}).model || '';
-            if (el.hint) el.hint.textContent = composerGenerationHint(viewing, running);
-        } else if (compact) {
-            if (el.hint) el.hint.textContent = '正在压缩上下文…';
-        }
         renderMessageQueue();
     }
 
@@ -583,25 +558,24 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     // 归档会话只读态：横幅 + composer 置灰 + 输入框只读，由 updateSendState 统一驱动
     // （切会话 / 归档 / 取消归档都会走它）。横幅自带「取消归档」出口，不必去会话菜单翻。
     function idlePlaceholder(session: unknown) {
-        return isChatSession(session) ? '随便问点什么' : '发消息或粘贴图片；/ 调用指令，@ 提及文件';
+        return isChatSession(session) ? chatInputHint : '发消息或粘贴图片；/ 调用指令，@ 引用对象';
     }
 
-    function syncArchivedBanner(archived: any): void {
+    function syncArchivedBanner(archived: any,refs:any=ports.el,session=currentSession()): void {
+        const el=refs;
         const on = !!archived;
         if (el.archivedBanner) el.archivedBanner.classList.toggle('hidden', !on);
         if (el.composer) el.composer.classList.toggle('is-archived', on);
         if (el.input) {
-            el.input.readOnly = on;
-            el.input.placeholder = on
+            composerControl(el.input).readOnly = on;
+            composerControl(el.input).placeholder = on
                 ? '此会话已归档，不能发送消息'
-                : idlePlaceholder(currentSession());
+                : idlePlaceholder(session);
         }
     }
 
-    const privacyBanner = createAIPrivacyBanner({
-        getInputEl: () => el.input,
-        getAttachments: () => getAttachments(),
-        getCurrentSession: () => currentSession(),
+    const mountPrivacy:TurnDomain['mountPrivacy'] = host => createAIPrivacyBanner({
+        ...host,
         getAccountPrivacy: (session) => normalizeAccountPrivacy((profileOf(session) as any)?.privacy),
         persistSession: () => persistSessions(),
         renderMessages: () => ports.ui.renderMessages(),
@@ -611,8 +585,51 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         },
     });
 
+    let panelRefresh:(()=>boolean)|undefined;
+    function syncComposerGate(session:any,el:any,getAttachments:()=>any[],ctxGate:any,busy:boolean) {
+        const hasProfile = !!profileOf(session);
+        const gate = canSendMessage(session, {busy});
+        const archived = gate.reason === 'archived';
+        const loadFailed = gate.reason === 'load_failed';
+        const hasText = !!(el.input && composerControl(el.input).value.trim());
+        const attachedItems = getAttachments();
+        const hasImages = attachedItems.some((item: any) => item.kind === 'image');
+        const hasVideos = attachedItems.some((item: any) => item.kind === 'video');
+        const hasTextAttachments = attachedItems.some((item: any) => item.kind !== 'image' && item.kind !== 'video');
+        const imageEntry = (hasImages || hasVideos) ? entryOf(session) : null;
+        const imageBlocked = !!imageEntry && imageEntry.modalities && imageEntry.modalities.image === false;
+        // 视频与图像共用发送门禁：附加后模型条目被改掉能力位时在这里兜底拦下
+        const videoBlocked = hasVideos && !!imageEntry && imageEntry.modalities && imageEntry.modalities.video === false;
+        // 上下文门禁与发送共用一个口径（AI_CTX_SEND_BLOCK_RATIO，判定回写在 setCtxGate）：
+        // 自动压缩已开启时，空闲会话允许点击尝试腾出空间。预检仍阻止超窗发送。
+        // /compact is dispatched as a local command, not a new conversation turn.
+        const localCompact = /^\/compact(?:\s|$)/i.test(((el.input && composerControl(el.input).value) || '').trim());
+        const ctxOverLimit = ctxGate.blocked && !localCompact;
+        const canRecover = ctxOverLimit && !busy && ports.compact.autoEnabled?.();
+
+        const bridgeCommand = isBridgeSendCommand((el.input && composerControl(el.input).value) || '');
+        el.send.disabled = Boolean(!gate.ok || (!bridgeCommand && (!hasProfile || imageBlocked || videoBlocked || (ctxOverLimit && !canRecover) ||
+            (!hasText && !hasImages && !hasVideos && !hasTextAttachments))));
+
+        if (!busy && el.hint) {
+            // 归档态由上面的横幅统一说明（含取消归档出口），这里不再重复那行小灰字
+            el.hint.textContent = archived
+                ? ''
+                : (loadFailed
+                    ? '会话正文读取失败，已禁止追加；可清空该会话或检查 ai-sessions 目录'
+                    : (imageBlocked ? '当前模型未勾选图像输入：请移除图片或在模型设置中开启'
+                        : (videoBlocked ? '当前模型未勾选视频输入：请移除视频或在模型设置中开启'
+                            : (ctxOverLimit ? (canRecover ? '上下文超限，点击发送可尝试自动压缩，草稿会保留' : ctxGate.compactBlocked
+                                    ? '上下文超过模型上限：可压缩（/compact，摘要略粗）或切换更大上下文的模型'
+                                    : '上下文超过发送上限：请先压缩上下文（/compact）')
+                                : (hasProfile ? '' : '未配置 AI')))));
+        }
+        syncArchivedBanner(archived,el,session);
+        syncSendStopButtons(busy,el,getAttachments);
+        return archived;
+    }
+
     function updateSendState(): void {
-        privacyBanner.scheduleRefresh();
         if (!el.send) return;
         if (sessionsPending()) {
             // 会话列表还没读回来：此时发送会落到占位会话上，读盘一完成就被替换掉（消息丢失）。
@@ -627,47 +644,8 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         }
         syncStreamView();
         const session = currentSession();
-        const hasProfile = !!profileOf(session);
-        const viewingId = (session || {}).id;
-        const busy = isSessionBusy(viewingId);
-        // 会话维度的门禁与起轮内核同源（ai-session-scope.js 的 canSendMessage）：
-        // 忙**不禁用**——生成中点发送是排队 / 插话 / 抢占三手势（见 syncSendStopButtons）；
-        // 归档 / 正文读取失败两处必须与内核一致，否则用户会先被问「将丢弃之后的 N 条对话」再失败。
-        const gate = canSendMessage(session, {busy});
-        const archived = gate.reason === 'archived';
-        const loadFailed = gate.reason === 'load_failed';
-        const hasText = !!(el.input && el.input.value.trim());
-        const attachedItems = getAttachments();
-        const hasImages = attachedItems.some((item: any) => item.kind === 'image');
-        const hasVideos = attachedItems.some((item: any) => item.kind === 'video');
-        const hasTextAttachments = attachedItems.some((item: any) => item.kind !== 'image' && item.kind !== 'video');
-        const imageEntry = (hasImages || hasVideos) ? entryOf(currentSession()) : null;
-        const imageBlocked = !!imageEntry && imageEntry.modalities && imageEntry.modalities.image === false;
-        // 视频与图像共用发送门禁：附加后模型条目被改掉能力位时在这里兜底拦下
-        const videoBlocked = hasVideos && !!imageEntry && imageEntry.modalities && imageEntry.modalities.video === false;
-        // 上下文门禁与发送共用一个口径（AI_CTX_SEND_BLOCK_RATIO，判定回写在 setCtxGate）：
-        // 超限时任何发送（含排队/插话/抢占手势）都会被预检拒绝，按钮直接禁用并说明原因
-        // /compact is dispatched as a local command, not a new conversation turn.
-        const localCompact = /^\/compact(?:\s|$)/i.test((el.input?.value || '').trim());
-        const ctxOverLimit = ctxGate.blocked && !localCompact;
-        syncArchivedBanner(archived);
-        const bridgeCommand = isBridgeSendCommand(el.input?.value || '');
-        el.send.disabled = Boolean(!gate.ok || (!bridgeCommand && (!hasProfile || imageBlocked || videoBlocked || ctxOverLimit ||
-            (!hasText && !hasImages && !hasVideos && !hasTextAttachments))));
-        syncSendStopButtons(busy);
-        if (!busy && el.hint) {
-            // 归档态由上面的横幅统一说明（含取消归档出口），这里不再重复那行小灰字
-            el.hint.textContent = archived
-                ? ''
-                : (loadFailed
-                    ? '会话正文读取失败，已禁止追加；可清空该会话或检查 ai-sessions 目录'
-                    : (imageBlocked ? '当前模型未勾选图像输入：请移除图片或在模型设置中开启'
-                        : (videoBlocked ? '当前模型未勾选视频输入：请移除视频或在模型设置中开启'
-                            : (ctxOverLimit ? (ctxGate.compactBlocked
-                                    ? '上下文超过模型上限：可压缩（/compact，摘要略粗）或切换更大上下文的模型'
-                                    : '上下文超过发送上限：请先压缩上下文（/compact）')
-                                : (hasProfile ? '' : '未配置 AI')))));
-        }
+        const busy=isSessionBusy(session?.id);
+        const archived=panelRefresh ? panelRefresh() : syncComposerGate(session,el,getAttachments,ctxGate,busy);
         ports.streams.syncContext(!busy && !archived && !el.hint?.textContent);
     }
 
@@ -678,32 +656,27 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             s.renderTimer = 0;
             if (!ports.turnStart.owns(s)) return;
             // 在帧执行时再查宿主，切页或卸载后不能写入另一页的同下标消息。
-            const host = hostContainer(s.sessionId);
-            if (!host) return;
-            const forPanel = host === el.messages;
-            const session = forPanel ? currentSession() : sessionById(s.sessionId);
-            if (!session || session.id !== s.sessionId) return;
-            const index = session.messages.indexOf(s.assistant);
-            if (index < 0) return;
-            const wrap = host.querySelector('.ai-msg.assistant[data-ai-idx="' + index + '"]');
-            if (!wrap) {
-                if (!forPanel) renderSideChatInto(host,session.id,true);
-                return;
-            }
-            // 流式中的工具调用占位（name 已到、参数还在增量接收）随帧一起更新；
-            // key = toolCalls 的序号，供占位行缓存 ± 统计与旧文件基线
-            const liveTools: any[] = [];
-            for (const [key, call] of s.toolCalls.entries()) {
-                if (call.name) liveTools.push({key, name: call.name, arguments: call.arguments});
-            }
-            updateAssistantElement(wrap, s.assistant, true, liveTools.length ? {liveTools, session} : {session});
-            if (!forPanel) {
+            eachBody(s.sessionId, host => {
+                const forPanel = host === el.messages;
+                const session = forPanel ? currentSession() : sessionById(s.sessionId);
+                if (!session || session.id !== s.sessionId) return;
+                const index = session.messages.indexOf(s.assistant);
+                if (index < 0) return;
+                const wrap = host.querySelector('.ai-msg.assistant[data-ai-idx="' + index + '"]');
+                if (!wrap) {
+                    if (!forPanel) renderSideChatInto(host,session.id,true);
+                    return;
+                }
+                // 流式中的工具调用占位（name 已到、参数还在增量接收）随帧一起更新；
+                // key = toolCalls 的序号，供占位行缓存 ± 统计与旧文件基线
+                const liveTools: any[] = [];
+                for (const [key, call] of s.toolCalls.entries()) {
+                    if (call.name) liveTools.push({key, name: call.name, arguments: call.arguments});
+                }
+                updateAssistantElement(wrap, s.assistant, true, liveTools.length ? {liveTools, session} : {session});
+                if(forPanel) positionOverlays();
                 stickHostScroll(host);
-                return;
-            }
-            positionOverlays();
-            if (stickBottomOn()) scrollToBottom(false);
-            else updateScrollButton();
+            });
         }, 80);
     }
 
@@ -735,92 +708,80 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     // 工具循环增量挂卡：新工具消息只 append 自己的卡，不全量重建消息区——
     // renderMessages 的全量重建会把前面所有工具卡的 spinner 动画重启
     // （AI 连续跑工具时当前执行中的卡疯狂闪烁）。
-    // 多宿主：落点由 hostContainer 决定——面板正在看落面板，否则落支线标签页容器
-    // （流式中的标签页轮询全量重绘仍会跑，增量挂卡只是把两次轮询之间的空窗补上）。
     function appendToolCard(session: any, toolMessage: any): void {
-        const host = hostContainer(session && session.id);
-        if (!host) return;
-        const forPanel = host === el.messages;
-        const index = session.messages.indexOf(toolMessage);
-        if (index < 0) return;
-        // 上一句 assistant 还停在「最终回答」形态（流式期间画在折叠体外）：工具续轮不走
-        // finishStream 重绘，直接挂卡会让它排到该回复的思考条前面（顺序倒挂）。整轮重绘
-        // 让 renderTurn 把这条 assistant 归回过程项，思考回到链内、工具卡排在其后。
-        if (shouldRebuildBeforeToolCard(host, index - 1, session.messages[index - 1])) {
-            if (forPanel) renderMessages(true);
-            else renderSideChatInto(host, session.id, true);
-            return;
-        }
-        const wrap = document.createElement('div');
-        wrap.className = 'ai-msg tool';
-        wrap.dataset.aiIdx = String(index);
-        renderToolMessage(wrap, toolMessage, undefined, session);
-        // 增量渲染开启时由执行器把卡挂进所属活跃轮的折叠体（S1：与整轮渲染的归属一致，
-        // 下一次重绘不会出现「卡从顶层跳进折叠体」的重复或跳变）；关闭时走原来的落点。
-        const placed = ports.cards.placeToolCard(host, session, wrap, index);
-        if (!placed) {
-            // 流式状态条（看板娘条）钉在消息区最底：新工具卡插到它之前，别把它顶上去
-            const bar = host.querySelector('.ai-streaming-bar');
-            if (bar) host.insertBefore(wrap, bar);
-            else host.appendChild(wrap);
-        }
-        if (forPanel) {
-            notifyStructure();
-            scheduleOutlineSync();
-            if (stickBottomOn()) scrollToBottom(false);
-            else updateScrollButton();
-        } else {
+        eachBody(session && session.id, host => {
+            const forPanel = host === el.messages;
+            const index = session.messages.indexOf(toolMessage);
+            if (index < 0) return;
+            // 上一句 assistant 还停在「最终回答」形态（流式期间画在折叠体外）：工具续轮不走
+            // finishStream 重绘，直接挂卡会让它排到该回复的思考条前面（顺序倒挂）。整轮重绘
+            // 让 renderTurn 把这条 assistant 归回过程项，思考回到链内、工具卡排在其后。
+            if (shouldRebuildBeforeToolCard(host, index - 1, session.messages[index - 1])) {
+                if (forPanel) renderMessages(true);
+                else renderSideChatInto(host, session.id, true);
+                return;
+            }
+            const wrap = document.createElement('div');
+            wrap.className = 'ai-msg tool';
+            wrap.dataset.aiIdx = String(index);
+            renderToolMessage(wrap, toolMessage, undefined, session);
+            // 增量渲染开启时由执行器把卡挂进所属活跃轮的折叠体（S1：与整轮渲染的归属一致，
+            // 下一次重绘不会出现「卡从顶层跳进折叠体」的重复或跳变）；关闭时走原来的落点。
+            const placed = ports.cards.placeToolCard(host, session, wrap, index);
+            if (!placed) {
+                // 流式状态条（看板娘条）钉在消息区最底：新工具卡插到它之前，别把它顶上去
+                const bar = host.querySelector('.ai-streaming-bar');
+                if (bar) host.insertBefore(wrap, bar);
+                else host.appendChild(wrap);
+            }
+            if (forPanel) {
+                notifyStructure();
+                scheduleOutlineSync();
+            }
             stickHostScroll(host);
-        }
+        });
     }
 
     function refreshToolWrap(session: any, toolMessage: any): void {
         const sessionId = session && session.id;
         if (!hasHost(sessionId)) return;
-        const host = hostContainer(sessionId);
-        if (!host) return;
-        const forPanel = host === el.messages;
-        const index = session.messages.indexOf(toolMessage);
-        const wrap = host.querySelector('.ai-msg.tool[data-ai-idx="' + index + '"]');
-        if (!wrap) {
-            if (forPanel) renderMessages(true);
-            else renderSideChatInto(host, sessionId, true);
-            return;
-        }
-        // 展开→折叠的状态翻转：整卡重建后新节点一出生就折叠，纯 CSS transition 不会触发。
-        // 用 Web Animations 从旧高度补一段收缩（工具卡跑完自动折起时消息区不再瞬间跳一截）。
-        const oldCard = wrap.querySelector('.ai-tool-card');
-        const wasExpanded = !!(oldCard && !oldCard.classList.contains('collapsed') && oldCard.querySelector('.ai-tool-body'));
-        const oldHeight = wasExpanded ? oldCard.getBoundingClientRect().height : 0;
-        wrap.innerHTML = '';
-        renderToolMessage(wrap, toolMessage, undefined, session);
-        const newCard = wrap.querySelector('.ai-tool-card');
-        let foldAnim: any = null;
-        if (wasExpanded && newCard && newCard.classList.contains('collapsed') && oldHeight > 0) {
-            const newHeight = newCard.getBoundingClientRect().height;
-            const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-            // height 动画参与布局、逐帧改变 scrollHeight：下方要逐帧补底（见 follow）。
-            if (shouldAnimateLayout(oldHeight, newHeight, reduce, typeof newCard.animate === 'function')) {
-                foldAnim = newCard.animate(heightKeyframes(oldHeight, newHeight), LAYOUT_MOTION_OPTIONS);
+        eachBody(sessionId, host => {
+            const forPanel = host === el.messages;
+            const index = session.messages.indexOf(toolMessage);
+            const wrap = host.querySelector('.ai-msg.tool[data-ai-idx="' + index + '"]');
+            // 回答落定时需同步更新前面的提问卡，由轮次增量渲染重算配对，避免单刷回执留下重复行。
+            if (!wrap || parseAgentReply(toolMessage)) {
+                if (forPanel) renderMessages(true);
+                else renderSideChatInto(host, sessionId, true);
+                return;
             }
-        }
-        // 卡片原位更新后高度可能变化（如 diff 展开）：跟随底部，避免把文档末尾的流式状态条顶出视口
-        if (forPanel) {
-            if (stickBottomOn()) scrollToBottom(false);
-            else updateScrollButton();
-            // 折叠动画期间卡片布局高度持续变小：贴底态逐帧跟，否则动画结束停在离底部一截的位置。
-            // 用户上滚会解除 stickBottom，跟随自然停止，不夺滚动权。
-            if (foldAnim) {
-                const follow = () => {
-                    if (foldAnim.playState === 'finished') return;
-                    if (stickBottomOn()) scrollToBottom(false);
+            // 展开→折叠的状态翻转：整卡重建后新节点一出生就折叠，纯 CSS transition 不会触发。
+            // 用 Web Animations 从旧高度补一段收缩（工具卡跑完自动折起时消息区不再瞬间跳一截）。
+            const oldCard = wrap.querySelector('.ai-tool-card');
+            const wasExpanded = !!(oldCard && !oldCard.classList.contains('collapsed') && oldCard.querySelector('.ai-tool-body'));
+            const oldHeight = wasExpanded ? oldCard.getBoundingClientRect().height : 0;
+            wrap.innerHTML = '';
+            renderToolMessage(wrap, toolMessage, undefined, session);
+            const newCard = wrap.querySelector('.ai-tool-card');
+            let foldAnim: any = null;
+            if (wasExpanded && newCard && newCard.classList.contains('collapsed') && oldHeight > 0) {
+                const newHeight = newCard.getBoundingClientRect().height;
+                const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+                // height 动画参与布局、逐帧改变 scrollHeight：下方要逐帧补底（见 follow）。
+                if (shouldAnimateLayout(oldHeight, newHeight, reduce, typeof newCard.animate === 'function')) {
+                    foldAnim = newCard.animate(heightKeyframes(oldHeight, newHeight), LAYOUT_MOTION_OPTIONS);
+                }
+            }
+            stickHostScroll(host);
+            if(foldAnim){
+                const follow=()=>{
+                    if(!host.isConnected || foldAnim.playState==='finished' || foldAnim.playState==='idle') return;
+                    stickHostScroll(host);
                     requestAnimationFrame(follow);
                 };
                 requestAnimationFrame(follow);
             }
-        } else {
-            stickHostScroll(host);
-        }
+        });
     }
 
     // 通用应用消息：任意功能向当前会话注入一条带来源标识的「应用消息」卡片，交给 AI 执行。
@@ -863,6 +824,11 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     // extra.composerSubmit = 本次提交来自输入区（Enter / 发送按钮）：正文与附件**当场**清空，
     // 起轮失败再按快照回填（见上面两个函数）；其他来源（计划卡 / 编辑重发 / 排队冲刷 / 后台唤醒）
     // 不动输入区，只有非输入区来源沿用「落盘后清输入区」的旧口径。
+    function checkPanelContext(){
+        const warning=composerContextWarning(ctxGate,()=>autoCompactOnGateBlocked(currentSession(),undefined,ctxGate.percent));
+        if (warning) flash(warning.message,warning.error);
+        return !warning;
+    }
     const pendingSubmits = new Map<string | null, symbol>();
     async function submitText(text: any, truncateAt?: any, extra?: any): Promise<boolean> {
         let value = String(text == null ? '' : text).trim();
@@ -874,29 +840,29 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         const directAttachments = extra && Array.isArray(extra.attachments) ? extra.attachments.slice() : null;
         // 数组本身先复制：早清会整体替换 composer 的附件容器，后续分组必须用提交时的快照。
         const attached = directAttachments || (getAttachments() || []).slice();
+        if(attached.some((i:any)=>i?.kind==='missing-media')) {
+            flash('图片未恢复，请移除缺失项并重新附加',true);return false;
+        }
         // 对话引用拼进 user content 前缀：随消息落盘、压缩不丢，且不重复注入 <attachments>。
+        // 重试的 images 已是冻结后的实际媒体序列，含独立认领的网页截图，不再二次去重。
+        const grouped=groupAttachmentsForTurn(attached);
+        if(extra?.replayMedia && directAttachments) grouped.images=directAttachments.filter((a:any)=>a?.kind==='image');
         const quoteMarkup = quoteMarkupFromAttachments(attached);
         if (quoteMarkup) value = value ? quoteMarkup + '\n\n' + value : quoteMarkup;
         // 上下文门禁（斜杠命令不经过这里，/compact 出路不受影响）：提醒条同一口径的快速拒绝，
         // 权威预检仍在 startSessionTurn（按新消息重新估算）
-        if (!target && ctxGate.blocked) {
-            flash(ctxGate.compactBlocked
-                ? '上下文已超过模型上限：可压缩上下文（/compact，摘要略粗），或切换更大上下文的模型'
-                : '上下文已超过发送上限，请先压缩上下文（/compact）或减少附件', true);
-            autoCompactOnGateBlocked();
-            return false;
-        }
+        if (!target && !checkPanelContext()) return false;
         const session = target || currentSession();
         const sessionId = session && session.id;
-        const fromComposer = !target && !!(extra && extra.composerSubmit);
+        const fromComposer = !target && !!extra?.composerSubmit && !extra.composerConsumed;
         const attachedSnapshot = fromComposer ? attached.slice() : [];
         const switchSessionId = sessionId ? String(sessionId) : ''; // 单次放行：提交受理即复位 Switch 开；预检失败恢复关
-        const rawPassRequested = !target && !!switchSessionId && !getComposerSwitchChecked(switchSessionId), rawValuesList = rawPassRequested ? Array.from(computeRawValuesForText(value, attached)) : undefined;
-        const inputSnapshot = el.input && !target ? String(el.input.value || '') : '';
+        const rawPassRequested = (!target || extra?.composerSubmit) && !!switchSessionId && !getComposerSwitchChecked(switchSessionId), rawValuesList = rawPassRequested ? Array.from(computeRawValuesForText(value, attached)) : undefined;
+        const inputSnapshot = el.input && !target ? String(composerControl(el.input).value || '') : '';
         const attachmentSeq = target ? 0 : ports.editState.attachSeq();
         // 「输入区还停在提交那一刻」的判定：会话没切、正文没被改、附件序号没动。
         const canClearComposer = () => !!sessionId && String((currentSession() || {}).id || '') === String(sessionId) &&
-            (!el.input || String(el.input.value || '') === inputSnapshot) && ports.editState.attachSeq() === attachmentSeq;
+            (!el.input || String(composerControl(el.input).value || '') === inputSnapshot) && ports.editState.attachSeq() === attachmentSeq;
         // 输入区提交：正文与附件在这里同步清空，不再等 onStarted。onStarted 排在整段起轮前置
         // （上下文组装 / 写盘排空 / 租约 / 钩子）与一次全量消息区重绘之后，用户看到的是
         // 「按了回车没反应」；附件原先还要再等第二次上下文组装，于是两者消失时间还对不上。
@@ -914,19 +880,20 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                 app: extra && extra.app,
                 // 跨会话来源（ai_new_session 从别的会话发来的消息）：只做标记，不改发送语义
                 crossSession: extra && extra.crossSession,
+                composerLayout:extra?.composerLayout,
                 // 排队消息轮末冲刷等代发路径：用户可能正上翻阅读，不抢滚动位置（贴底态照常跟随）
                 preserveScroll: !!(extra && extra.preserveScroll),
                 // 附件分组与排队冲刷 / 原地编辑共用 ai-quote.js 的 groupAttachmentsForTurn
-                attachments: groupAttachmentsForTurn(attached),
+                attachments: grouped,
                 // 落盘之后：输入区提交只作废草稿（正文已在提交时清空，防切会话时草稿复活）；
                 // 非输入区来源沿用旧口径，在这里清输入区。
                 onStarted: () => {
                     // 输入区来源已在提交瞬间消费草稿。此时可能已经切到了别处，旧 id 下是用户的新草稿。
-                    if (target || fromComposer || !ownsSubmission()) return;
+                    if (target || fromComposer || extra?.composerConsumed || !ownsSubmission()) return;
                     // 只清理提交时的会话与输入快照；异步起轮期间用户切会话或继续输入时不能误清。
                     if (!canClearComposer()) return;
                     if (el.input) {
-                        el.input.value = '';
+                        composerControl(el.input).value = '';
                         resizeInput();
                     }
                     hideSlash();
@@ -957,7 +924,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             } else {
                 flashTurnStartFailure(result);
                 // 权威预检拦下的也是「轮永远完不成」的场景，同样触发一次兜底压缩
-                if (result.reason === 'over_budget') autoCompactOnGateBlocked();
+                if (result.reason === 'over_budget') autoCompactOnGateBlocked(session, result.tokens);
             }
             return false;
         }
@@ -973,17 +940,18 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
 
     // 按 assistant 消息在当前会话里的下标找卡片并刷新：DOM 细节不进回合模块（TE1）。
     function patchAssistantCard(session: any, assistant: any, streaming: any): void {
-        const host = hostContainer(session.id);
-        if (!host || sessionById(session.id) !== session) return;
-        const index = session.messages.indexOf(assistant);
-        if (index < 0) return;
-        const wrap = host.querySelector('.ai-msg.assistant[data-ai-idx="' + index + '"]');
-        if (wrap) updateAssistantElement(wrap, assistant, streaming, {session});
+        eachBody(session.id, host => {
+            if (sessionById(session.id) !== session) return;
+            const index = session.messages.indexOf(assistant);
+            if (index < 0) return;
+            const wrap = host.querySelector('.ai-msg.assistant[data-ai-idx="' + index + '"]');
+            if (wrap) updateAssistantElement(wrap, assistant, streaming, {session});
+        });
     }
 
     // 计划卡的「已收起」显示态（宿主 let）：回合模块只判断/设置，不持有。
     function isPlanApprovalDismissed(key: string): boolean {
-        return ports.editState.planApproval() === key;
+        return ports.editState.planApproval(key) === key;
     }
     function dismissPlanApproval(key: string): void {
         ports.editState.setPlanApproval(key);
@@ -1045,8 +1013,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                 answeredAt,
             });
             persistSessions();
-            const curCancelled = currentSession();
-            if (isOpen() && curCancelled && curCancelled.id === s.sessionId) scheduleStreamRender(s);
+            scheduleStreamRender(s);
             return;
         }
         if (outcome.value === 'continue') {
@@ -1060,8 +1027,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             });
             persistSessions();
             noteForSession(s.sessionId, '已继续观察；若仍陷入重复思考，可随时手动停止本轮');
-            const curContinued = currentSession();
-            if (isOpen() && curContinued && curContinued.id === s.sessionId) scheduleStreamRender(s);
+            scheduleStreamRender(s);
             return;
         }
         assistant.guard = Object.assign({}, guard, {
@@ -1247,7 +1213,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                 }
             }
             if (current.assistant.status === 'streaming') current.assistant.status = 'stopped';
-            if (session && currentSession() === session) renderMessages(true);
+            if (session) patchAssistantCard(session,current.assistant,false);
             finishStream(current);
         });
     }
@@ -1259,8 +1225,8 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     return {
         streamOf, compactOf, sessionById,
         syncSendStopButtons, syncCtxCompactButton, syncModeTogglesRunning,
-        requestCompactSmart, queueManualCompact, cancelManualCompact,
-        setStreamingUI, setCtxGate, syncArchivedBanner, updateSendState,
+        requestCompactSmart, queueManualCompact, cancelManualCompact, autoCompactOnGateBlocked,
+        setStreamingUI, setCtxGate, syncArchivedBanner, updateSendState, setPanelRefresh:refresh=>{panelRefresh=refresh;}, mountPrivacy, checkPanelContext, syncComposerGate,
         scheduleStreamRender, newAssistantMessage, appendToolCard, refreshToolWrap,
         sendAppMessage,
         beginStartingTurn, endStartingTurn, cancelStartingTurn,

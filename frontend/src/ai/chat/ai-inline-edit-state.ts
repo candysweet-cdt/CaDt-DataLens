@@ -18,5 +18,6 @@ export function inlineEditOf(): any {
 
 /** 替换当前编辑会话；传 null 表示收掉。 */
 export function setInlineEdit(next: any): void {
+    if(editing!==next) editing?.rich?.dispose();
     editing = next;
 }

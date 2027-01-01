@@ -126,9 +126,7 @@ func UnselectReviewSession(s *Service, owner, id string) {
 	}
 }
 
-// CloseReviewOwner drops any plaintext pending receipts as the window leaves;
-// it cannot grant or replay a mutation. Serialize against any checked write
-// already in flight and leave durable metadata-only intent as uncertain.
+// 窗口关闭只撤销采集。写权由会话租约独立回收；迟到回执不能重新建档。
 func CloseReviewOwner(s *Service, owner string) {
 	if s == nil || owner == "" {
 		return
@@ -142,7 +140,6 @@ func CloseReviewOwner(s *Service, owner string) {
 		if p.owner == owner {
 			p.timer.Stop()
 			p.records = nil
-			p.ops = nil
 			delete(s.reviewPending, token)
 		}
 	}

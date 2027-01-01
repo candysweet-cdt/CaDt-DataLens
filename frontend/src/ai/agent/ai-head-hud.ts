@@ -4,9 +4,12 @@
 // 构造期即绑定 chip 点击 / 面板点击关弹层 / 标题行 ResizeObserver（时机与拆分前一致）。
 import {iconSvg} from '../../core/icons.ts';
 import {createButton} from '../../core/ui/public.ts';
+import {el as domEl} from '../../core/dom.ts';
 import {sandboxModeLabel} from '../security/ai-sandbox-grant.ts';
+import {bindAgentObjectSource} from '../chat/composer-persistent-objects.ts';
+import {bindBrowserObjectSource, bindJobObjectSource} from '../chat/composer-runtime-objects.ts';
 import {buildAgentTree, flattenAgentTree} from './ai-agent-tree.ts';
-import {agentLevelText} from '../group/ai-team-model.ts';
+import {agentLevelText, makeAdvisorTeamNode} from '../group/ai-team-model.ts';
 import type {AIFlash} from '../core/ai-contract-types.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
@@ -17,8 +20,9 @@ import type {SessionLike} from '../session/ai-session-normalize.ts';
  */
 type BgJobEntry = {
     rootSessionId?: string;
-    session?: {id?: string; title?: string};
-    message?: {bg?: {state?: string; code?: number; jobId?: string}};
+    session?: {id?: string; title?: string; workspace?: string; rootSessionId?: string; parentSessionId?: string};
+    message?: {role?: string; name?: string; ts?: number; bgLog?: string;
+        bg?: {state?: string; code?: number | null; jobId?: string; instance?: string}};
     command?: string;
     cwd?: string;
     startedAt?: number;
@@ -50,6 +54,7 @@ export type HiddenBrowserStatus = {
  */
 export type AIBrowserStatus = {
     id?: string;
+    pageEpoch?: string;
     url?: string;
     title?: string;
     loading?: boolean;
@@ -195,6 +200,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
         const session = currentSession();
         const title = session ? String(session.title || '').trim() : '';
         el.headTitle.textContent = title || 'AI 助手';
+        el.headTitleEdit?.classList.toggle('hidden', !session || ('_stub' in session && !!session._stub));
     }
 
     function bgJobStateOf(entry?: any) {
@@ -206,6 +212,8 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     // 子代理的会话对象带 rootSessionId，因此子代理里启动的后台命令归到根会话名下。
     function rootSessionIdOf(session?: any) {
         if (!session) return '';
+        // 侧聊的继承历史不授予主会话任务树的管理权。
+        if(session.sideOf && !session.parentSessionId) return session.id || '';
         return session.rootSessionId || session.parentSessionId || session.id || '';
     }
 
@@ -247,16 +255,16 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     }
 
     // ownerOverride：团队详情标签页按「打开时的会话」取数（用户切走后它仍显示原会话的团队）
-    function listAgentsForHud(ownerOverride?: any) {
+    function listAgentsForHud(ownerOverride?: any, recentOnly=false) {
         const out: any[] = [];
         const seen = makeHudDeduper();
         const ownerId = String(ownerOverride || '') || hudSessionId();
-        const belongs = (owner?: any) => !ownerId || !owner || owner === ownerId;
+        const belongs = (owner?: any) => !ownerId || (!owner && !ownerOverride) || owner === ownerId;
         for (const sub of subAgents.values()) {
             if (seen(sub.key, sub.toolCallId)) continue;
             if (!belongs(sub.rootSessionId || sub.parentSessionId)) continue;
             out.push({toolCallId: sub.toolCallId || sub.key, key: sub.key, subId: sub.id, parentSessionId: sub.parentSessionId,
-                name: sub.name, task: sub.task,
+                rootSessionId: sub.rootSessionId, name: sub.name, task: sub.task, rounds: sub.flow?.roundNo,
                 // 状态读活对象（收尾时 sub.state 已置终态、尚未摘表的那一小段不能报成运行中）
                 depth: sub.depth, state: sub.state || 'running', startedAt: sub.startedAt,
                 mode: sub.mode || 'blocking', continuable: true,
@@ -276,7 +284,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
             if (!belongs(rec.rootSessionId || rec.parentSessionId)) continue;
             out.push({
                 toolCallId: rec.toolCallId || rec.key, key: rec.key, subId: rec.id,
-                parentSessionId: rec.parentSessionId, name: rec.name,
+                rootSessionId: rec.rootSessionId, parentSessionId: rec.parentSessionId, name: rec.name,
                 task: rec.task, depth: rec.depth, state: rec.state, startedAt: rec.startedAt,
                 rounds: rec.rounds, ms: rec.ms, tokens: rec.tokens, summary: rec.summary,
                 mode: rec.mode, continuable: rec.continuable,
@@ -287,8 +295,20 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
         // 重启后兜底：该会话持久化的 spawn_agent meta（转录已不在内存）。
         // 指定 ownerOverride 时只查它自己的会话，找不到就不兜底（不能拿当前会话的记录串台）。
         const session = ownerOverride && ownerId ? sessionById(ownerId) : currentSession();
+        // 根对话压缩后派单卡可能已归档，仍能从执行记录目录进入每一层子代理。
+        const history=(session as any)?._agentHistory || [];
+        for (const info of recentOnly?history.slice(-256):history) {
+            if (!belongs(info.rootSessionId) || seen(info.key,info.toolCallId)) continue;
+            out.push({...info,subId:info.id,historical:true,continuable:false,sessionTitle:session?.title || '',
+                state:info.state==='running' ? 'interrupted' : info.state});
+        }
         if (session) {
-            for (const m of session.messages) {
+            const model = session.advisorModelRef ? extras.advisorModel?.(session) : '';
+            const advisor = makeAdvisorTeamNode(session, model || '');
+            if (advisor) out.push(advisor);
+        }
+        if (Array.isArray(session?.messages)) {
+            for (const m of recentOnly?session.messages.slice(-256):session.messages) {
                 if (m.role !== 'tool' || m.name !== 'spawn_agent' || !m.agent) continue;
                 // 新数据 agent.key 有值；历史数据缺 key，回退到 m.toolCallId（与运行期 Map 的 toolCallId 同源）
                 const key = m.agent.key || '';
@@ -298,6 +318,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                     // 身份字段：新数据由 normalizeMessage 保留；历史会话（agent.key 已被剥）仍可能缺，
                     // 补 subId/parentSessionId/startedAt 让兜底条目能参与父子挂靠与排序。
                     subId: m.agent.id || '', parentSessionId: m.agent.artifactDir || '',
+                    historical: true, sideInherited: m.sideInherited,
                     startedAt: m.agent.startedAt || 0,
                     depth: m.agent.depth || 1, name: m.agent.name || '子代理',
                     task: m.agent.task || '', state: m.agent.state || 'done', summary: m.agent.summary || '',
@@ -632,19 +653,48 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     }
 
     // 头部角标与摘要分区共用的同一份业务统计（不从胶囊 DOM 反推，避免清零残留旧数字）。
-    function hudSummaryStats() {
-        const agents = listAgentsForHud();
+    // 标签页固定归属。子代理只看自己派出的后代，不能看到同一根会话的兄弟任务。
+    function summaryAgents(session?: any) {
+        if (session === undefined) return listAgentsForHud();
+        if (!session?.id) return [];
+        const agents = listAgentsForHud(session.parentSessionId ? session.rootSessionId || session.parentSessionId : session.id);
+        if (!session.parentSessionId) return agents;
+        const parents = new Set([session.id]);
+        const descendants = new Set();
+        for (const parent of parents) {
+            for (const agent of agents) {
+                if (agent.parentSessionId !== parent || agent.subId === session.id) continue;
+                descendants.add(agent);
+                if (agent.subId) parents.add(agent.subId);
+            }
+        }
+        return agents.filter(agent => descendants.has(agent));
+    }
+
+    function summaryJobs(session?: any) {
+        if (session === undefined) return hudBgEntries();
+        if (!session?.id) return [];
+        return bgJobEntries().filter(entry => session.parentSessionId
+            ? entry.session?.id === session.id : bgEntryOwnerId(entry) === session.id);
+    }
+
+    function hudSummaryStats(session?: any) {
+        const agents = summaryAgents(session);
+        const advisor = agents.find(a => a.advisor)?.advisor;
         const runningAgents = agents.filter((a?: any) => a.state === 'running').length;
-        const jobs = hudBgEntries();
-        const hidden = hiddenForHud();
-        const aiBrowser = aiBrowserForHud();
+        const jobs = summaryJobs(session);
+        const local = session === undefined || session?.id === hudSessionId();
+        const hidden = local && hiddenForHud();
+        const aiBrowser = local ? aiBrowserForHud() : null;
         return {
             agentsTotal: agents.length,
             agentsRunning: runningAgents,
+            agentsDone: agents.filter(a => a.state === 'done' && !a.advisor).length,
+            ...(advisor && {advisor: {label: advisor.label, count: advisor.count}}),
             termsTotal: jobs.length + (hidden ? 1 : 0) + (aiBrowser ? 1 : 0),
             // 会话浏览器实例活着本身就是「运行中」（离屏渲染的 WebView2 一直在跑）；
             // 隐藏读取仍是读取中才算。
-            termsRunning: runningBgCount() + (hidden && hidden.reading ? 1 : 0) + (aiBrowserLive(aiBrowser) ? 1 : 0),
+            termsRunning: jobs.filter(job => bgJobStateOf(job) === 'running').length + (hidden && hidden.reading ? 1 : 0) + (aiBrowserLive(aiBrowser) ? 1 : 0),
         };
     }
 
@@ -662,9 +712,11 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     }
 
     // 摘要「后台终端」展开前与原弹层同一套准备：后台隐藏浏览器状态 + 会话浏览器状态 + 后台作业对账。
-    async function prepareSummaryTerms(): Promise<boolean> {
-        fetchHiddenStatus();
-        fetchAIBrowserStatus();
+    async function prepareSummaryTerms(session?: any): Promise<boolean> {
+        if (session === undefined || session?.id === hudSessionId()) {
+            fetchHiddenStatus();
+            fetchAIBrowserStatus();
+        }
         try {
             const result: any = await reconcileBgJobs();
             return !result || result.ok !== false;
@@ -713,10 +765,10 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
         el.chipsPop.style.left = Math.max(8, left) + 'px';
     }
 
-    function agentStateBadge(state?: any) {
+    function agentStateBadge(state?: any, label?: string) {
         const span = document.createElement('span');
-        span.className = 'ai-agent-badge ai-agent-' + (AGENT_STATE_LABEL[state] ? state : 'done');
-        span.textContent = AGENT_STATE_LABEL[state] || '已结束';
+        span.className = 'ai-agent-badge ai-agent-' + (state === 'idle' ? 'stopped' : AGENT_STATE_LABEL[state] ? state : 'done');
+        span.textContent = label || AGENT_STATE_LABEL[state] || '已结束';
         return span;
     }
 
@@ -778,7 +830,54 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
             });
     }
 
-    function renderChipsPop(kind?: any, opts?: { host?: HTMLElement; showTitle?: boolean; onNavigate?: () => void }) {
+    function appendCompactAgent(button: HTMLElement, item: ReturnType<typeof flattenAgentTree>[number]) {
+        const agent: any = item.agent;
+        button.appendChild(agentStateBadge(agent.state, agent.advisor?.label));
+        if (agent.compacting) button.appendChild(domEl('span', 'ai-agent-badge ai-agent-waiting', '压缩中'));
+        const main = domEl('span', 'ai-chips-main');
+        const sub = domEl('span', 'ai-chips-sub');
+        const appendBit = (part: string | HTMLElement, noSep = false) => {
+            if (!part) return;
+            if (!noSep && sub.childNodes.length) sub.appendChild(document.createTextNode(' · '));
+            sub.appendChild(typeof part === 'string' ? document.createTextNode(part) : part);
+        };
+        // 父代理不在列表或层级超过缩进封顶时才补层号。
+        if (agent.depth >= 1 && (item.level === 0 || item.level > AGENT_TREE_MAX_INDENT)) appendBit(agentLevelText(agent.depth));
+        if (item.collapsed && item.descendantCount > 0) appendBit(item.descendantCount + ' 个下级');
+        if (agent.sandboxMode) appendBit(agentSandboxBadge(agent.sandboxMode));
+        appendBit(taskSnippet(agent.task), !!agent.sandboxMode);
+        if (agent.sessionTitle) appendBit('@ ' + agent.sessionTitle);
+        main.append(domEl('span', 'ai-chips-name', agent.name || '子代理'), sub);
+        button.appendChild(main);
+    }
+
+    // 摘要中的成员使用三行布局；标题栏弹层仍用紧凑的单行副标题。
+    function appendSummaryAgent(button: HTMLElement, agent: AgentRegistryMeta, folded: number) {
+        const avatar = domEl('span', 'ai-sum-avatar');
+        avatar.innerHTML = iconSvg(agent.advisor ? 'compass' : 'agent-bot', 16);
+        const name = domEl('span', 'ai-chips-name', agent.name || '子代理');
+        const task = domEl('span', 'ai-sum-agent-task', taskSnippet(agent.task));
+        task.dataset.tip = String(agent.task || '');
+        const details = [agent.depth >= 1 && agentLevelText(agent.depth), !agent.advisor && sandboxModeLabel(agent.sandboxMode),
+            folded && folded + ' 个下级', agent.compacting && '压缩中'].filter(Boolean);
+        const meta = domEl('span', 'ai-chips-sub', details.join(' · '));
+        const state = agentStateBadge(agent.state, agent.advisor?.label);
+        const symbol = domEl('span');
+        symbol.innerHTML = iconSvg(agent.state === 'done' ? 'circle-check' : agent.state === 'running' || agent.state === 'idle' ? 'clock'
+            : agent.state === 'error' ? 'circle-x' : 'stop', 14);
+        const status = domEl('span', 'ai-sum-agent-state');
+        status.append(symbol, state);
+        const line = domEl('span', 'ai-sum-agent-line');
+        line.append(name, status);
+        const main = domEl('span', 'ai-chips-main');
+        main.append(line, task, meta);
+        button.append(avatar, main);
+    }
+
+    function renderChipsPop(kind?: any, opts?: { host?: HTMLElement; showTitle?: boolean; onNavigate?: () => void; session?: any; collapsed?: Set<string> }) {
+        const scope = opts?.session;
+        const local = scope === undefined || scope?.id === hudSessionId();
+        const collapsed = opts?.collapsed || agentCollapsed;
         const target = (opts && opts.host) || el.chipsPop;
         if (!target) return;
         const showTitle = !opts || opts.showTitle !== false;
@@ -790,15 +889,21 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
         // 其它域的弹层内容（如计时器）：经 ctx 注入的钩子接管，返回 true 表示已渲染
         if (typeof ctx.ui.renderChipsPopExtra === 'function' && ctx.ui.renderChipsPopExtra(kind, target, opts)) return;
         // 团队详情：内容区标签页（悬浮窗无内容区，入口不渲染）。摘要模式移到正文独立动作行，保留入口。
+        const openTeam = () => {
+            const session = scope === undefined ? currentSession() : scope;
+            if (!session?.id) return;
+            navigateAway();
+            openAgentTeamTab?.({sessionId: session.id, title: session.title || ''});
+        };
         const buildDetailBtn = () => {
-            const detail = createButton({label: '查看详情', appearance: 'plain', className: 'ai-chips-pop-action'});
-            detail.addEventListener('click', () => {
-                const session = currentSession();
-                const sessionId = session ? session.id : '';
-                if (!sessionId) return;
-                navigateAway();
-                openAgentTeamTab?.({sessionId, title: session ? (session.title || '') : ''});
-            });
+            const detail = createButton({label: showTitle ? '查看详情' : '查看团队详情', appearance: 'plain', className: 'ai-chips-pop-action'});
+            if (!showTitle) {
+                const arrow = domEl('span');
+                arrow.innerHTML = iconSvg('arrow-up-right', 14);
+                detail.appendChild(arrow);
+                detail.dataset.rowKey = 'team-detail';
+            }
+            detail.addEventListener('click', openTeam);
             return detail;
         };
         if (showTitle) {
@@ -809,21 +914,17 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
             title.appendChild(titleText);
             if (kind === 'agents' && typeof openAgentTeamTab === 'function') title.appendChild(buildDetailBtn());
             target.appendChild(title);
-        } else if (kind === 'agents' && typeof openAgentTeamTab === 'function') {
-            const bar = document.createElement('div');
-            bar.className = 'ai-chips-row ai-sum-team-bar';
-            bar.appendChild(buildDetailBtn());
-            target.appendChild(bar);
         }
         let rows = 0;
         if (kind === 'agents') {
             // 树形展示嵌套关系：父子靠 parentSessionId ↔ subId 还原（纯函数见 ai-agent-tree.js）。
             // 折叠态挂闭包 Set；renderChipsPop 全量重建，展开行序由 flattenAgentTree 给出。
-            const treeRows = flattenAgentTree(buildAgentTree(listAgentsForHud()), (key?: any) => agentCollapsed.has(key));
+            const sourceOwner = scope === undefined ? currentSession() : scope;
+            const treeRows = flattenAgentTree(buildAgentTree(summaryAgents(scope)), (key?: any) => collapsed.has(key));
             // 已消失的代理不留折叠键，避免 Set 长期膨胀
             const liveKeys = new Set();
             for (const item of treeRows) liveKeys.add(agentRowKey(item.agent));
-            for (const key of [...agentCollapsed]) if (!liveKeys.has(key)) agentCollapsed.delete(key);
+            for (const key of [...collapsed]) if (!liveKeys.has(key)) collapsed.delete(key);
             // 列表里没有可折叠父行（全是第 1 层子代理）时不预留箭头列：
             // 否则整份列表会右移 20px，左边空出一条没有意义的槽
             const hasTree = treeRows.some((item?: any) => item.childCount > 0);
@@ -834,6 +935,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 // 行容器不是按钮：折叠箭头与「打开详情」主按钮各是一个 button（按钮不能嵌套按钮）
                 const row = document.createElement('div');
                 row.className = 'ai-chips-row ai-agent-tree-row';
+                bindAgentObjectSource(row, sourceOwner, agent);
                 // 缩进封顶：更深的层级不再往右推，靠副标题的「第 N 层」补深度
                 row.style.setProperty('--ai-lv', hasTree ? String(Math.min(item.level, AGENT_TREE_MAX_INDENT)) : '0');
                 if (hasTree && item.level > 0) row.dataset.nested = '1';
@@ -846,8 +948,8 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                         toggle.setAttribute('aria-expanded', String(!item.collapsed));
                         toggle.innerHTML = iconSvg('chevron-right', 12);
                         toggle.addEventListener('click', () => {
-                            if (agentCollapsed.has(key)) agentCollapsed.delete(key);
-                            else agentCollapsed.add(key);
+                            if (collapsed.has(key)) collapsed.delete(key);
+                            else collapsed.add(key);
                             renderChipsPop(kind, opts);
                             // 重建后焦点回到同一个折叠箭头，键盘操作不丢位
                             const next = target.querySelector<HTMLButtonElement>('.ai-chips-toggle[data-agent-key="' + key + '"]');
@@ -866,37 +968,8 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 mainBtn.className = 'ai-chips-row-main';
                 // 实时刷新重建后按这个键找回焦点
                 mainBtn.dataset.agentKey = key;
-                mainBtn.appendChild(agentStateBadge(agent.state));
-                if (agent.compacting) {
-                    const compacting = document.createElement('span');
-                    compacting.className = 'ai-agent-badge ai-agent-waiting';
-                    compacting.textContent = '压缩中';
-                    mainBtn.appendChild(compacting);
-                }
-                const main = document.createElement('span');
-                main.className = 'ai-chips-main';
-                const nameSpan = document.createElement('span');
-                nameSpan.className = 'ai-chips-name';
-                nameSpan.textContent = String(agent.name || '子代理');
-                const subSpan = document.createElement('span');
-                subSpan.className = 'ai-chips-sub';
-                const appendBit = (part?: any, noSep?: any) => {
-                    if (!part) return;
-                    if (!noSep && subSpan.childNodes.length) subSpan.appendChild(document.createTextNode(' · '));
-                    subSpan.appendChild(typeof part === 'string' ? document.createTextNode(part) : part);
-                };
-                // 缩进已经表达层级；父代理不在列表（孤儿）或层级超过缩进封顶时才补层号
-                if (agent.depth >= 1 && (item.level === 0 || item.level > AGENT_TREE_MAX_INDENT)) {
-                    appendBit(agentLevelText(agent.depth));
-                }
-                if (item.collapsed && item.descendantCount > 0) appendBit(item.descendantCount + ' 个下级');
-                // 档位胶囊占原「沙箱 只读」文本的位置：层级位之后、任务摘要之前
-                if (agent.sandboxMode) appendBit(agentSandboxBadge(agent.sandboxMode));
-                // 胶囊本身就是分隔，后面直接接任务摘要，不再补「·」
-                appendBit(taskSnippet(agent.task), !!agent.sandboxMode);
-                if (agent.sessionTitle) appendBit('@ ' + agent.sessionTitle);
-                main.append(nameSpan, subSpan);
-                mainBtn.appendChild(main);
+                if (showTitle) appendCompactAgent(mainBtn, item);
+                else appendSummaryAgent(mainBtn, agent, item.collapsed ? item.descendantCount : 0);
                 // 收件箱有未消费消息 / 等待主代理回答：橙色徽标放在文字右侧、展开箭头左侧
                 if (agent.inboxCount > 0) {
                     const wait = document.createElement('span');
@@ -916,17 +989,22 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                         name: agent.name || '子代理',
                         // 详情头部要在这个会话的正文里找 spawn_agent 记录：带上它，就能精确补
                         // 这一个会话（懒加载下别的会话可能只有 meta）
-                        sessionId: (currentSession() || {}).id || '',
+                        sessionId: agent.advisor ? agent.parentSessionId : scope === undefined ? hudSessionId() : rootSessionIdOf(scope),
                     });
                 });
                 row.appendChild(mainBtn);
                 target.appendChild(row);
             }
+            if (!showTitle && rows && !scope?.parentSessionId && typeof openAgentTeamTab === 'function') {
+                const bar = domEl('div', 'ai-sum-team-bar');
+                bar.appendChild(buildDetailBtn());
+                target.appendChild(bar);
+            }
         } else {
             // 会话自己的可见浏览器标签页（browser_* 工具操作的常驻实例）：后台离屏渲染，
             // 行里显示「后台运行 / 你正在查看」与授权徽标；点击切到内容区查看，
             // 行尾按钮关闭标签页 / 撤销后台授权（接管标签不提供关闭与撤销）。
-            const aiBrowser = aiBrowserForHud();
+            const aiBrowser = local && aiBrowserForHud();
             const sessionNow = currentSession();
             if (aiBrowser) {
                 rows++;
@@ -938,6 +1016,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 mainBtn.type = 'button';
                 mainBtn.className = 'ai-chips-row-main';
                 mainBtn.dataset.rowKey = 'ai-browser';
+                bindBrowserObjectSource(mainBtn, sessionNow, aiBrowser);
                 const icon = document.createElement('span');
                 // 行图标即运行态：实例活着就是 accent（与后台命令 running 同一语义），
                 // 导航中再让它转起来；查不到实例（行本身不渲染）才回到中性灰。
@@ -1018,7 +1097,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
             }
             // 后台浏览器（hidden_browser_read）：读取中显示进度与停止入口；读完后空闲保留
             // 期间显示「空闲 + 自动回收时间」，用户可点行在可见标签页打开、或行内释放实例。
-            const hidden = hiddenForHud();
+            const hidden = local && hiddenForHud();
             if (hidden) {
                 rows++;
                 const row = document.createElement('div');
@@ -1084,7 +1163,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 row.appendChild(stop);
                 target.appendChild(row);
             }
-            const jobs = hudBgEntries().sort((a?: any, b?: any) => (b.startedAt || 0) - (a.startedAt || 0));
+            const jobs = summaryJobs(scope).sort((a?: any, b?: any) => (b.startedAt || 0) - (a.startedAt || 0));
             for (const entry of jobs) {
                 rows++;
                 const state = bgJobStateOf(entry);
@@ -1101,6 +1180,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 mainBtn.className = 'ai-chips-row-main';
                 // 实时刷新重建后按这个键找回焦点
                 if (jobId) mainBtn.dataset.rowKey = 'job:' + jobId;
+                bindJobObjectSource(mainBtn, sessionById(bgEntryOwnerId(entry)), entry);
                 const icon = document.createElement('span');
                 icon.className = 'ai-chips-status ai-status-' + (failedExit ? 'failed' : state);
                 icon.innerHTML = agentStatusIcon(state, code);

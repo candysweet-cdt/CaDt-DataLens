@@ -68,6 +68,40 @@ export type AISessionPermissionViewDeps = {
     };
 };
 
+/** 主聊和侧聊共用权限图标、档位颜色及读屏名称，始终以传入的会话为准。 */
+export function renderSessionPermissionChip(
+    permission: HTMLElement, session: SessionLike | null,
+    createElement: AISessionPermissionViewDeps['dom']['el'] = tag => document.createElement(tag),
+) {
+    const scope = aiScopeOf(session);
+    permission.classList.add('ai-permission-pill');
+    // 权限档图标必须外显：菜单里认得出的四档，胶囊上也一眼可见
+    const icon = createElement('span');
+    icon.className = 'ai-permission-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.innerHTML = iconSvg(scopeIcon(scope), 12);
+    const label = createElement('span');
+    label.className = 'ai-permission-label';
+    label.textContent = scopeLabel(scope);
+    // 这是「选择器」而不是开关：文字后带下拉箭头，避免被当成和「计划」一样的点亮态开关
+    const chev = createElement('span');
+    chev.className = 'ai-chip-chev';
+    chev.setAttribute('aria-hidden', 'true');
+    chev.innerHTML = iconSvg('chevron-down', 12);
+    permission.replaceChildren(icon, label, chev);
+    permission.setAttribute('aria-label', '权限：' + scopeLabel(scope));
+    if (isChatSession(session)) {
+        permission.dataset.tip = scopeLabel(scope) + ' · ' + scopeDescription(scope);
+        permission.dataset.scope = scope;
+    } else {
+        delete permission.dataset.tip;
+        delete permission.dataset.scope;
+    }
+    permission.classList.toggle('active', scope === 'auto' || scope === 'full');
+    // 完全权限是高危档：胶囊用警告红（而非 accent 蓝），与权限菜单里的 danger 项一致
+    permission.classList.toggle('danger', scope === 'full');
+}
+
 export function createAISessionPermissionView(deps: AISessionPermissionViewDeps) {
     /** 桌面控制提示：标题胶囊 + 面板顶部跑马灯（控制模式是易失态，退出即消失）。 */
     function syncDesktop(): void {
@@ -116,34 +150,7 @@ export function createAISessionPermissionView(deps: AISessionPermissionViewDeps)
     function refresh(): void {
         const nodes = deps.nodes();
         const session = deps.sessions.current();
-        if (nodes.permission) {
-            const scope = aiScopeOf(session);
-            // 权限档图标必须外显：菜单里认得出的四档，胶囊上也一眼可见
-            const icon = deps.dom.el('span');
-            icon.className = 'ai-permission-icon';
-            icon.setAttribute('aria-hidden', 'true');
-            icon.innerHTML = iconSvg(scopeIcon(scope), 12);
-            const label = deps.dom.el('span');
-            label.className = 'ai-permission-label';
-            label.textContent = scopeLabel(scope);
-            // 这是「选择器」而不是开关：文字后带下拉箭头，避免被当成和「计划」一样的点亮态开关
-            const chev = deps.dom.el('span');
-            chev.className = 'ai-chip-chev';
-            chev.setAttribute('aria-hidden', 'true');
-            chev.innerHTML = iconSvg('chevron-down', 12);
-            nodes.permission.replaceChildren(icon, label, chev);
-            nodes.permission.setAttribute('aria-label', '权限：' + scopeLabel(scope));
-            if (isChatSession(session)) {
-                nodes.permission.dataset.tip = scopeLabel(scope) + ' · ' + scopeDescription(scope);
-                nodes.permission.dataset.scope = scope;
-            } else {
-                delete nodes.permission.dataset.tip;
-                delete nodes.permission.dataset.scope;
-            }
-            nodes.permission.classList.toggle('active', scope === 'auto' || scope === 'full');
-            // 完全权限是高危档：胶囊用警告红（而非 accent 蓝），与权限菜单里的 danger 项一致
-            nodes.permission.classList.toggle('danger', scope === 'full');
-        }
+        if (nodes.permission) renderSessionPermissionChip(nodes.permission, session, deps.dom.el);
         if (nodes.plan) {
             const plan = !!(session && session.planMode);
             nodes.plan.classList.toggle('active', plan);

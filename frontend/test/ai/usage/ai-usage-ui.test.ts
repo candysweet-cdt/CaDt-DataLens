@@ -9,6 +9,7 @@ import {
     aiFormatCompactDuration,
     turnUsageTotal,
     sessionUsageTotals,
+    currentUsageReader,
     createAIUsageUI,
 } from '../../../src/ai/usage/ai-usage-ui.ts';
 
@@ -170,13 +171,31 @@ test('sessionUsageTotals：空壳累加器不吞掉内存归档（审查 m2）',
 test('createAIUsageUI：返回对象暴露 sessionUsageTotals（面板别名依赖它）', () => {
     // ai-panel.ts 用 usageMod.sessionUsageTotals 转发；工厂漏返会启动即
     // TypeError: usageMod.sessionUsageTotals is not a function（实际事故）
-    // renderCtxPopover 是历史接线的遗留桩字段（已不在 AIUsageUIDeps 里）→ 放宽调用点
-    const ui = (createAIUsageUI as any)({
-        el: () => null,
-        currentSession: () => null,
-        renderCtxPopover: () => '',
+    const ui = createAIUsageUI({
+        el: {},
+        currentTotals: currentUsageReader(() => null),
+        ui: {renderCtxPopover: () => {}},
     });
     assert.equal(typeof ui.sessionUsageTotals, 'function');
     assert.equal(ui.sessionUsageTotals(null).rounds, 0);
     assert.equal(ui.sessionUsageTotals({messages: []}).total, 0);
+});
+
+test('两个用量弹层均在渲染时读取当前会话，子代理自定义合计只影响自己的视图', () => {
+    let session = {messages: [], rounds: 2, tokens: 50};
+    const el = {sessionPop: {}, tokenPop: {}, sessionPopTurns: {textContent: ''}, tokenPopTotal: {textContent: ''}};
+    const regular = currentUsageReader(() => session);
+    const currentTotals = currentUsageReader(() => session, s => ({
+        ...sessionUsageTotals(s), rounds: s.rounds, total: s.tokens,
+    }));
+    const usage = createAIUsageUI({el, currentTotals, ui: {renderCtxPopover: () => {}}});
+    for (const next of [session, {messages: [], rounds: 5, tokens: 1025}]) {
+        session = next;
+        usage.renderSessionPopover();
+        usage.renderTokenPopover();
+        assert.equal(el.sessionPopTurns.textContent, next.rounds + ' 轮 0 步');
+        assert.equal(el.tokenPopTotal.textContent, aiFormatExactCount(next.tokens) + ' tok');
+        assert.equal(regular()?.total, 0);
+    }
+    assert.equal(currentUsageReader(() => null)(), null);
 });

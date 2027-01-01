@@ -174,6 +174,26 @@ function sessionOf(id = 's1'): any {
     return {id, messages: [] as any[]};
 }
 
+test('回收线向上下各留两屏，锚点仍取屏内首轮，跨边界轮次完整保留', () => {
+    const h = createHarness();
+    const session = sessionOf();
+    const groups = Array.from({length:9}, (_, i) => makeGroup(user(i), [assistant(i)]));
+    const nodes = h.register(session, groups);
+    const host = Object.assign(h.host, {clientHeight:100, getBoundingClientRect:() => ({top:0,bottom:100})});
+    nodes.forEach(([node], i) => {
+        const top = (i-4)*100 - 10;
+        node.getBoundingClientRect = () => ({top,bottom:top+100,height:100});
+    });
+    const visible = h.engine.visibleTurns(host as any);
+    const keep = h.engine.visibleTurns(host as any, 2);
+    assert.deepEqual([visible.start,visible.end], [8,12]);
+    assert.deepEqual([keep.start,keep.end], [4,16]);
+    assert.equal(keep.anchor, nodes[4][0]);
+    assert.equal(keep.top, -10);
+    for (const i of [4,5]) nodes[i][0].getBoundingClientRect = () => ({top:0,bottom:0,height:0});
+    assert.equal(h.engine.visibleTurns(host as any, 2), null, '没有可见锚点时不应以屏外节点补偿');
+});
+
 test('未变化：全部保留，不重画任何轮（节点身份不变）', () => {
     const h = createHarness();
     const session = sessionOf();

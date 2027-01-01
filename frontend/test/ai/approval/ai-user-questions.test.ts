@@ -199,7 +199,6 @@ test('真实入口：plan-bundle 的 ask_user 普通会话走本适配器，子�
     const bundle = createPlanToolHandlers({
         session: {
             byId: () => null,
-            current: () => session,
             persist: () => {},
             scopeOf: () => 'edit',
         },
@@ -212,7 +211,7 @@ test('真实入口：plan-bundle 的 ask_user 普通会话走本适配器，子�
             cancelAsync: async () => { throw new Error('ask_user 不该走到 cancelAsync'); },
         },
         planMode: {set: () => true},
-        view: {isOpen: () => true, renderMessages: () => {}},
+        view: {renderMessages: () => {}},
         desktop: {
             mod: {}, release: () => ({}), inputGuard: async () => ({ok: true}),
             refreshAvailability: async () => ({}), availability: {},

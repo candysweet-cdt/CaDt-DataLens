@@ -42,6 +42,7 @@ const NON_STORAGE = new Map([
     ['cadt-find-match', 'CSS 类名（查找高亮），不是键'],
     ['cadt-ai-config.json', '导出对话框的默认文件名，不是键'],
     ['cadt-ai-accounts.json', '导出对话框的默认文件名，不是键'],
+    ['cadt.prediction-reviews.v1', '预测评价 JSON 导出的 schema 字段（prediction-stats.ts），不是持久化键'],
     ['cadt-memo://', '便签定位点的 URL scheme（--memo 参数 / AI 粘贴用），不是键'],
     ['cadt-pick:', 'WebView2 页面 → 宿主的元素拾取消息前缀（browser-element-pick-script.ts 与 internal/browser 的 browserPickMessagePrefix），不是 localStorage 键'],
     ['datalens-', 'newId 的 id 前缀（ai-config-model.js），不是键'],

@@ -33,9 +33,10 @@ type FileMatch struct {
 }
 
 type FindFilesResult struct {
-	Files     []FileMatch `json:"files"`
-	Truncated bool        `json:"truncated"`
-	Scanned   int         `json:"scanned"` // 实际遍历到的文件数（含未命中）
+	Files       []FileMatch `json:"files"`
+	Directories []string    `json:"directories,omitempty"` // 仅尾 / 模式：相对 root 的目录路径，保留尾 /
+	Truncated   bool        `json:"truncated"`
+	Scanned     int         `json:"scanned"` // 实际参与匹配的文件数（目录模式为目录数）
 }
 
 // globMatchPath 通配匹配；空模式视为全匹配，非法模式同样按「不过滤」处理。
@@ -127,6 +128,8 @@ func globPromoteLocked(expr string, re *regexp.Regexp) {
 }
 
 // FindFiles 遍历工作区列出匹配通配的文件（相对 root，按路径排序）。
+// 尾 / 显式改为只匹配目录本身（含空目录），去掉标记后沿用原 glob 规则。
+// 目录单独返回，普通 glob 消费者不会把它当文件；不从模式推导扫描起点。
 // 预算：searchBudget 墙钟、findFilesHardMax 条上限、跳过默认软忽略与用户 search-ignore。
 func (s *Searcher) FindFiles(root, pattern string, maxResults int) (*FindFilesResult, error) {
 	root = strings.TrimSpace(root)
@@ -154,8 +157,20 @@ func (s *Searcher) FindFiles(root, pattern string, maxResults int) (*FindFilesRe
 	deadline := time.Now().Add(searchBudget)
 	ignore := s.ignoreRules(root)
 	result := &FindFilesResult{Files: []FileMatch{}}
+	directoriesOnly := strings.HasSuffix(pat, "/")
+	if directoriesOnly {
+		pat = strings.TrimSuffix(pat, "/")
+		if pat == "" { // 根本身不作为候选
+			return result, nil
+		}
+	}
 	visited := 0
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+		// 目录模式跳过普通文件匹配，在遍历入口检查预算，避免大目录或大量空目录绕过限时。
+		if directoriesOnly && time.Now().After(deadline) {
+			result.Truncated = true
+			return filepath.SkipAll
+		}
 		if walkErr == nil && privateMask != nil && privateMask(path, d) {
 			if d.IsDir() {
 				return filepath.SkipDir
@@ -167,19 +182,32 @@ func (s *Searcher) FindFiles(root, pattern string, maxResults int) (*FindFilesRe
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if path != root {
-				rel, relErr := filepath.Rel(root, path)
-				// 与 searchWorkspace 同口径：AI 隔离 worktree 副本整棵跳过（硬编码）
-				if relErr == nil && SkipPath(rel) {
-					return filepath.SkipDir
-				}
-				if relErr == nil && ignore.ShouldSkipDir(name, filepath.ToSlash(rel)) {
-					return filepath.SkipDir
+			if path == root {
+				return nil
+			}
+			rel, relErr := filepath.Rel(root, path)
+			rel = filepath.ToSlash(rel)
+			// 与 searchWorkspace 同口径：AI 隔离 worktree 副本整棵跳过（硬编码）
+			if relErr == nil && (SkipPath(rel) || ignore.ShouldSkipDir(name, rel)) {
+				return filepath.SkipDir
+			}
+			if !directoriesOnly {
+				return nil
+			}
+			if relErr != nil {
+				return filepath.SkipDir
+			}
+			visited++
+			if globMatchPath(pat, rel, name) {
+				result.Directories = append(result.Directories, rel+"/")
+				if len(result.Directories) >= maxResults {
+					result.Truncated = true
+					return filepath.SkipAll
 				}
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() {
+		if directoriesOnly || !d.Type().IsRegular() {
 			return nil
 		}
 		rel, relErr := filepath.Rel(root, path)
@@ -217,6 +245,7 @@ func (s *Searcher) FindFiles(root, pattern string, maxResults int) (*FindFilesRe
 		return nil, walkErr
 	}
 	result.Scanned = visited
+	sort.Strings(result.Directories)
 	sort.SliceStable(result.Files, func(i, j int) bool { return result.Files[i].Path < result.Files[j].Path })
 	return result, nil
 }

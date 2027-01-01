@@ -1,4 +1,4 @@
-// ai-widget-menu.ts：消息区右键菜单里的可视化卡片两项——「复制代码」「复制为图像」。
+// ai-widget-menu.ts：识别消息区可视化卡片，为块菜单提供源码、图像与来源节点。
 //
 // 右键落在卡片上（静态卡的 shadow 宿主、卡头工具条、源码面板）时由 chat-factory 的 showAIMessageContextMenu
 // 调用。活 HTML 卡的右键先经 widget-live 换算成 iframe 元素上的合成 contextmenu，走的是同一条菜单通道。
@@ -10,7 +10,7 @@
 import {copyImageBlobToClipboard} from '../../core/image-clipboard.ts';
 import {widgetImageBlob} from '../../core/render/widget-image.ts';
 import {widgetSvgSource} from '../../core/render/widget.ts';
-import {setScrollHeld, setStickBottom, stickBottomOn} from './ai-scroll-runtime.ts';
+import {conversationScrollState} from '../../core/conversation/conversation-scroll-state.ts';
 
 export type AIWidgetMenuDeps = {
     /** 消息区：卡片的滚动容器（拼接截图时滚动它）。 */
@@ -27,6 +27,10 @@ export type AIWidgetMenuDeps = {
 
 export type AIWidgetMenuItem = {label: string; icon: string; action: () => void | Promise<void>};
 export type AIWidgetMenuItems = {
+    node: HTMLElement;
+    source: string;
+    lang: string;
+    image: () => Promise<Blob>;
     copyCode: AIWidgetMenuItem;
     /** 拿得到图才有这一项：卡片未就绪，或拿不到 SVG 的卡在没有区域截图的环境里。 */
     copyImage: AIWidgetMenuItem | null;
@@ -47,6 +51,7 @@ export function createAIWidgetMenu(deps: AIWidgetMenuDeps): {forTarget: (target:
     }
 
     // 每次程序滚动之前都重设一遍：滚动监听在两片之间可能把贴底意图重新置上（非手势滚动落到近底就恢复贴底）。
+    const {stickBottomOn,setStickBottom,setScrollHeld}=conversationScrollState(deps.messages());
     let releaseStick: (() => void) | null = null;
     const suspend = () => {
         if (!releaseStick) {
@@ -62,7 +67,7 @@ export function createAIWidgetMenu(deps: AIWidgetMenuDeps): {forTarget: (target:
         releaseStick = null;
     };
 
-    async function copyImage(widget: HTMLElement): Promise<void> {
+    async function renderImage(widget: HTMLElement, requireComplete: boolean): Promise<Blob> {
         const panel = deps.panel();
         // 拼接期间指针不动而内容在滚：悬停显形的浮层哪一帧显出来全看运气，先藏起来
         panel?.classList.add(CAPTURING_CLASS);
@@ -70,17 +75,21 @@ export function createAIWidgetMenu(deps: AIWidgetMenuDeps): {forTarget: (target:
             const image = await widgetImageBlob(widget, {
                 captureRegion: deps.captureRegion, scroller: deps.messages(), band, suspend, resume,
             });
-            if (!image) {
-                deps.flash('当前画面截不成图像', true);
-                return;
-            }
+            if (!image) throw new Error('当前画面截不成图像');
+            if (!image.complete && requireComplete) throw new Error('未能截取完整卡片，请放大窗口再试');
             if (!image.complete) console.warn('[ai-widget] 可视化卡片只截到一部分（窗口太矮或卡片底部被遮住）');
-            const ok = await copyImageBlobToClipboard(image.blob);
+            return image.blob;
+        } finally {
+            panel?.classList.remove(CAPTURING_CLASS);
+        }
+    }
+
+    async function copyImage(widget: HTMLElement): Promise<void> {
+        try {
+            const ok = await copyImageBlobToClipboard(await renderImage(widget, false));
             deps.flash(ok ? '已复制图像' : '剪贴板不支持图像', !ok);
         } catch (err) {
             deps.flash('复制为图像失败：' + ((err as Error)?.message || err), true);
-        } finally {
-            panel?.classList.remove(CAPTURING_CLASS);
         }
     }
 
@@ -92,6 +101,8 @@ export function createAIWidgetMenu(deps: AIWidgetMenuDeps): {forTarget: (target:
         if (!code.trim()) return null;
         const canImage = widget.dataset.widgetReady === '1' && (widgetSvgSource(widget) !== null || !!deps.captureRegion);
         return {
+            node: widget, source: code, lang: widget.dataset.widgetLang || '',
+            image: () => renderImage(widget, true),
             copyCode: {label: '复制代码', icon: 'copy', action: () => { deps.copyText(code, '代码'); }},
             // action 返回 Promise：copyImage 自己兜住全部错误、永不 reject，菜单调用方照旧不等；测试能等到结束
             copyImage: canImage ? {label: '复制为图像', icon: 'image', action: () => copyImage(widget)} : null,

@@ -353,7 +353,8 @@ test('自动槽保存可见和隐藏工作侧聊，恢复时校验归属且不�
     state.editorGroups=[group];
     deps.groupDocs=()=>state.docs;
     deps.groupOfDoc=()=>group;
-    deps.aiPanel={bridgeLoadSide:async()=>{},bridgeSideChatState:(id:string)=>({work:true,inPlace:id==='a',ownerId:id+'-owner'})};
+    const loaded:string[]=[];
+    deps.aiPanel={bridgeLoadSide:async(id:string)=>loaded.push(id),bridgeSideChatState:(id:string)=>({work:true,inPlace:id==='a',ownerId:id+'-owner'})};
     const hidden:string[]=[],opened:string[]=[];
     deps.sideLayout={rows:()=>[{doc:b,group:'g',index:0}],park:(d:any)=>hidden.push(d.id),clear:()=>{}};
     assert.ok(restore.saveSessionNow());
@@ -371,6 +372,7 @@ test('自动槽保存可见和隐藏工作侧聊，恢复时校验归属且不�
     };
     snap.virtuals.push({...snap.virtuals[0],sessionId:'stale'});
     await restore.restoreSession(snap);
+    assert.deepEqual(loaded,['a'],'只读取在位侧聊，隐藏标签等到切回后加载');
     assert.deepEqual(opened,['a','b']);
     assert.deepEqual(hidden,['b']);
 });

@@ -74,6 +74,9 @@ export function createSessionBrowserController(deps: SessionBrowserDeps) {
     function isBackgroundBrowser(id: string) {
         return backgroundBrowserSessions.has(String(id || ''));
     }
+    function ownsBackgroundBrowser(id: string, sessionId: string) {
+        return !!sessionId && backgroundBrowserSessions.get(id)?.sessionId === sessionId;
+    }
     function openBackgroundBrowserTab(url: string, profileKey: string, persist = false) {
         if (!backend.BrowserOpen) {
             deps.flash('当前环境不支持内嵌浏览器', true);
@@ -171,7 +174,7 @@ export function createSessionBrowserController(deps: SessionBrowserDeps) {
 
     return {
         browserShouldAutoShow, openBackgroundBrowserTab, releaseBackgroundBrowserForSession,
-        stowAIBrowserTab, showBrowserTab, closeBrowserTabById, forgetBackgroundBrowser, isBackgroundBrowser,
+        stowAIBrowserTab, showBrowserTab, closeBrowserTabById, forgetBackgroundBrowser, isBackgroundBrowser, ownsBackgroundBrowser,
     };
 }
 

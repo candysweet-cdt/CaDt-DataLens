@@ -28,7 +28,8 @@ export type SessionLeaseDeps = {
     };
     /** 面板内联提示。 */
     ui: {
-        note: (text: string, isError?: boolean) => void;
+        note: (sessionId: string, text: string) => void;
+        clearNote: (sessionId: string) => void;
     };
 };
 
@@ -46,6 +47,10 @@ export function createSessionLease(deps: SessionLeaseDeps): SessionLease {
     const {backend, sessions, ui} = deps;
     // 已提示过「会话保存失败」的会话：只提示一次，释放成功再移除。
     const leaseWarned = new Set<string>();
+    function clearWarning(id:string) {
+        if (!leaseWarned.delete(id)) return;
+        try { ui.clearNote(id); } catch (error) { console.warn('撤下会话保存提示失败',id,error); }
+    }
     const leaseReleaseStates = new Map<string, {
         timer: any;
         running: boolean;
@@ -105,7 +110,7 @@ export function createSessionLease(deps: SessionLeaseDeps): SessionLease {
             Promise.resolve(wait).then((res: any) => {
                 if (res && res.ok === false) {
                     if (String(res.error || '').includes('session-gone')) {
-                        leaseWarned.delete(id);
+                        clearWarning(id);
                         return Promise.resolve().then(() => backend.AISessionLeaseRelease(id)).then(finish).catch(schedule);
                     }
                     const session = sessions.byId(id);
@@ -114,12 +119,13 @@ export function createSessionLease(deps: SessionLeaseDeps): SessionLease {
                     }
                     if (!leaseWarned.has(id)) {
                         leaseWarned.add(id);
-                        try { ui.note('会话保存失败，已阻止其他窗口写入：' + (res.error || '未知错误'), true); } catch (e) {}
+                        try { ui.note(id,'会话保存失败，其他窗口暂时无法写入本会话。' + (res.error || '未知错误')); }
+                        catch (error) { console.warn('显示会话保存提示失败',id,error); }
                     }
                     schedule();
                     return;
                 }
-                leaseWarned.delete(id);
+                clearWarning(id);
                 return Promise.resolve().then(() => backend.AISessionLeaseRelease(id)).then(finish).catch((e: any) => {
                     try { console.warn('AISessionLeaseRelease 失败', id, e); } catch (err) {}
                     schedule();

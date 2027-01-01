@@ -35,7 +35,7 @@ export function createChatDomain(
 |---|---|---|---:|
 | `agent-factory.ts` | agent | subagents、agentView、headHud、notices、monitor、teamView | 272 |
 | `session-create-factory.ts` | session | 新建会话六个入口（常规 / 临时 / 沙盒 / 指定工作区 / 分组内 / ⌄ 选择器） | 356 |
-| `session-actions-factory.ts` | session | 导出 / 诊断 / 自省 / 环境自检 / 只读查询 / 会话命令 / 编排会话 | 383 |
+| `session-actions-factory.ts` | session | 导出 / 诊断 / 自省 / 环境自检 / 只读查询 / 会话命令 / 无头会话 | 383 |
 | `panel-factory.ts` | panel | chrome / chip / popover 绑定、消息区绑定、面板右键、拖拽手柄 | 485 |
 | `settings-factory.ts` | settings | settingsDialog、manageDialogs、schedule、timer、modelPicker | 537 |
 | `tools-functions-factory.ts` | tools | **函数体**：读授权链、MCP 配置动作、桌面闸 | 638 |

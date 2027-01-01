@@ -3,7 +3,17 @@
 // 平滑期「恰好到点」算解除（原实现是 now > until 才认为动画结束）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {gutterIfChanged, noteSmoothScroll, smoothScrollActive, stickBottomOn, setStickBottom} from '../../../src/ai/chat/ai-scroll-runtime.ts';
+import {conversationScrollState} from '../../../src/core/conversation/conversation-scroll-state.ts';
+
+const {gutterIfChanged,noteSmoothScroll,smoothScrollActive,stickBottomOn,setStickBottom}=conversationScrollState({});
+test('同屏视图各自持有滚动状态，释放后重新挂载不继承旧状态',()=>{
+    const host={},a=conversationScrollState(host),b=conversationScrollState({});
+    a.setScrollHeld(true);a.setStickBottom(false);a.noteSmoothScroll(500);
+    assert.equal(conversationScrollState(host),a);
+    assert.ok(!b.scrollHeld() && b.stickBottomOn() && !b.smoothScrollActive(1));
+    a.lifetime.abort();
+    assert.ok(conversationScrollState(host).stickBottomOn());
+});
 
 test('槽宽相同返回 false：值没变不写 CSS 变量', () => {
     assert.equal(gutterIfChanged(14), true, '首次写');

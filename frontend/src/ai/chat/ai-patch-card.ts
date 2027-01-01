@@ -2,6 +2,7 @@
 // 从 ai-takeover.js 拆出（frontend-split-phase3 A2，同域兄弟模块）；ctx 与宿主同源，
 // 宿主分发器 updateComposerTakeover 经 extras 注入（构造期分发器未定义，惰性箭头延迟解析）。
 // 函数体逐字搬移；el0 随唯一消费域迁入本模块。
+import {bindObjectSource} from '../../core/ai-settings/composer-objects.ts';
 import {el as domEl} from '../../core/dom.ts';
 import {createSegmentedControl} from '../../core/ui/segmented-control.ts';
 import {iconSvg} from '../../core/icons.ts';
@@ -23,7 +24,7 @@ export type AIPatchCardDeps = {
     AI_CHEVRON_SVG: string;
     /** 审批决定；补丁卡不给授权粒度（第三参恒为 ''，即仅本次）。 */
     decideApproval: (toolMessage: unknown, approved: boolean, remember?: string) => unknown;
-    el: AIDomRefs;
+    el: Pick<AIDomRefs,'takeover'>;
     getApprovalTakeoverCollapsed: () => boolean;
     /** 当前接管卡的 key（换卡时据此复位收起态）。 */
     getApprovalTakeoverKey: () => string;
@@ -33,7 +34,7 @@ export type AIPatchCardDeps = {
     openPath: (path: string) => unknown;
     /**
      * 登记一条待审批（真实现是宿主 `pendingApprovals.set(key, entry)`）。
-     * 收成函数：审批表是宿主的审批通道（写 / 命令 / 动作 / worktree / 编排共用，
+     * 收成函数：审批表是宿主的审批通道（写 / 命令 / 动作 / worktree 共用，
      * 20 处读写），补丁卡只是其中一个登记方，不该拿到整张表。
      */
     registerPending: (key: string, entry: unknown) => void;
@@ -42,6 +43,12 @@ export type AIPatchCardDeps = {
     setApprovalTakeoverCollapsed: (collapsed: boolean) => void;
     setApprovalTakeoverKey: (key: string) => void;
 };
+
+function bindPatchCardSource(el: HTMLElement, approval: any) {
+    const {root, patchId, summary} = approval;
+    if (!root || !patchId || !approval.patchPath || approval.preview?.provider === 'snapshot') return;
+    bindObjectSource(el, () => [{kind: 'patch', id: patchId, root, label: summary || '补丁'}]);
+}
 
 export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
     const el = ctx.el;
@@ -122,6 +129,7 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
             const barText = document.createElement('span');
             barText.className = 'ai-takeover-bar-text';
             barText.textContent = '补丁待审批 · ' + (approval.summary || '未命名');
+            bindPatchCardSource(bar, approval);
             const barStat = document.createElement('span');
             barStat.className = 'ai-approval-stat';
             barStat.append(domEl('span', 'add', '+' + (preview.added || 0)), domEl('span', 'del', '−' + (preview.removed || 0)));
@@ -146,6 +154,7 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
         const title = document.createElement('span');
         title.className = 'ai-takeover-title';
         title.textContent = '补丁审批 · ' + (approval.summary || '未命名');
+        bindPatchCardSource(head, approval);
         const stat = document.createElement('span');
         stat.className = 'ai-takeover-stat';
         stat.append(
@@ -278,6 +287,7 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
         const path = document.createElement('span');
         path.className = 'ai-approval-path';
         path.textContent = approval.summary || '补丁';
+        bindPatchCardSource(meta, approval);
         meta.appendChild(path);
         const stat = document.createElement('span');
         stat.className = 'ai-approval-stat';

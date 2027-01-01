@@ -85,7 +85,8 @@ test('表里不许有谁都不用的死键（改名后忘了删旧键）', () =>
 test('id 选择器不重复：两个键指向同一节点几乎总是复制粘贴的错', () => {
     const seen = new Map();
     const dups = [];
-    const typedSelectors = [...REFS.matchAll(/^\s{8}([\w]+)\s*:\s*(?:panel\.querySelector|required)<(\w+)>\('([^']+)'\)/gm)];
+    // 兼顾表内直接查询和用作插入锚点后以简写属性返回的节点（如 moreBtn）。
+    const typedSelectors = [...REFS.matchAll(/^\s*(?:const\s+)?(\w+)\s*[:=]\s*(?:panel\.querySelector|required)<(\w+)>\('([^']+)'\)/gm)];
     assert.ok(typedSelectors.length > 80, '不能因查询带泛型或启用必需节点，就跳过重复选择器检查');
     for (const m of typedSelectors) {
         const [, key, , sel] = m;
@@ -103,7 +104,13 @@ test('DOM 引用声明与实际模板元素标签吻合', () => {
         HTMLDivElement: 'div', HTMLSpanElement: 'span', HTMLLabelElement: 'label',
         SVGSVGElement: 'svg', SVGCircleElement: 'circle',
     };
-    const refs = [...REFS.matchAll(/(?:panel\.querySelector|required)<(\w+)>\('#([^']+)'\)/g)];
+    const refs: string[][] = [...REFS.matchAll(/(?:panel\.querySelector|required)<(\w+)>\('#([^']+)'\)/g)];
+    // 公共视图持有的输入、统计节点也必须和 index.html 对齐。
+    const shared=readFileSync(new URL('../../../src/core/ui/conversation-view.ts',import.meta.url),'utf8');
+    for(const [,fn,key] of shared.matchAll(/\b(get|button)\('([a-z-]+)'\)/g)) {
+        const type=fn==='button' ? 'HTMLButtonElement' : key==='input' ? 'HTMLTextAreaElement' : 'HTMLElement';
+        refs.push(['',type,'ai-'+key]);
+    }
     assert.ok(refs.length > 80, '必须覆盖主要的面板 ID 引用');
     for (const [, type, id] of refs) {
         assert.ok(tags.has(id), '#' + id + ' 不在模板里');

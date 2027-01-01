@@ -13,6 +13,7 @@
 // 长得一样；极端情况（超 8 行）给覆盖层挂 `is-overflow` 让它自己滚动看全。
 //
 // 谁该显示、什么时候清，全在 `ai/chat/ai-next-suggestion.ts` 的 `sync()`——这里不判任何状态。
+import {composerControl} from '../../core/text/composer-editor.ts';
 export function createAISuggestionOverlay(root: any) {
     const box = root && root.suggestion ? root.suggestion : null;
     const wrap = box && box.parentElement ? box.parentElement : null;
@@ -128,7 +129,7 @@ export function createAISuggestionOverlay(root: any) {
         if (wrap) wrap.classList.remove('suggestion-shown');
         // 收回为预览撑开的高度：只在输入框仍为空时做——有字时 composer 的 resizeInput 刚按正文
         // 量过高度，这里再改会把刚算好的高度顶掉（input 事件里先 resizeInput 再 invalidateSuggestion）。
-        if (input && baseStyleHeight != null && !String(input.value || '').trim()) {
+        if (input && baseStyleHeight != null && !String(composerControl(input).value || '').trim()) {
             input.style.height = baseStyleHeight;
             if (onLayout) onLayout();
         }

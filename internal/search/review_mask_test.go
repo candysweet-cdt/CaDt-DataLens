@@ -43,6 +43,13 @@ func TestReviewAncestorStillReturnsPublicMatches(t *testing.T) {
 	if !strings.Contains(string(b), "ordinary.txt") || strings.Contains(string(b), "private-secret") {
 		t.Fatal(string(b))
 	}
+	dirs, err := s.FindFiles(base, appdata.TurnReviewDir+"/", 30)
+	if err != nil || len(dirs.Directories) != 1 || dirs.Directories[0] != "project/"+appdata.TurnReviewDir+"/" {
+		t.Fatalf("directory search leaked private review or skipped public directory: %+v, %v", dirs, err)
+	}
+	if _, err := s.FindFiles(private, "*/", 30); err == nil {
+		t.Fatal("direct private directory search allowed")
+	}
 	if _, e := s.SearchWorkspace(private, "needle", false, 30); e == nil {
 		t.Fatal("direct private search allowed")
 	}

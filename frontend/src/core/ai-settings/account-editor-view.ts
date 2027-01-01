@@ -6,11 +6,35 @@ import {
     createSelect, createSwitch, refreshSelect,
     setSelectOptions, type SegmentedControl,
 } from '../ui/public.ts';
+import {el} from '../dom.ts';
 import {copyTextToClipboard} from '../clipboard.ts';
 import {
     accountAvatarText, accountAvatarTone, canUseEffortSegment, modelMetaLine, protocolShortLabel,
-    type EditorEffortOption,
+    supportsAccountWebSocket, type EditorEffortOption,
 } from './account-editor-model.ts';
+
+/** 两套编辑器共享控件与可用性反馈；改协议、地址或完整 URL 模式后须重新勾选。 */
+export function createAccountWebSocketSwitch(layout: 'unified' | 'standalone', onChange: (enabled: boolean) => void) {
+    const standalone = layout === 'standalone';
+    const id = standalone ? 'ai-opt-prefer-websocket' : 'ue-prefer-websocket';
+    const title = 'WebSocket 优先';
+    const row = el('div', standalone ? 'me-f-label me-f-label-spread' : 'ue-label-row');
+    const label = el('label', standalone ? 'mcfg-label' : 'ue-label', title);
+    label.setAttribute('for', id);
+    const sw = createSwitch({id, disabled: true, attrs: {'aria-label': title}});
+    if (standalone) sw.element.classList.add('me-switch');
+    row.appendChild(label);
+    if (!standalone) row.appendChild(el('span', 'ue-spacer'));
+    row.appendChild(sw.element);
+    sw.control.addEventListener('change', () => onChange(!sw.control.disabled && sw.control.checked));
+    function sync(profile: Parameters<typeof supportsAccountWebSocket>[0]) {
+        const supported = supportsAccountWebSocket(profile);
+        sw.control.disabled = !supported;
+        sw.control.checked = supported && profile.preferWebSocket === true;
+        row.dataset.tip = supported ? '优先使用 Responses WebSocket，按网关能力增量续传' : '支持 Chat 标准基址或 Responses，HTTP 仅限本机回环地址';
+    }
+    return {row, control: sw.control, sync};
+}
 
 export type EditorViewTab = 'account' | 'models';
 

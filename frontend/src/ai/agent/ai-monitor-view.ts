@@ -71,7 +71,7 @@ export function createAIMonitorView(deps:Deps){
         node.replaceChildren(meta);
         const result=document.createElement('div');result.className='monitor-row-text';
         if(row.role==='user')result.textContent=row.text;
-        else if(row.text){try{result.innerHTML=renderer.renderMarkdownHtml(row.text,undefined);}catch{result.textContent=row.text;}}
+        else if(row.text){try{result.innerHTML=renderer.renderMarkdownHtml(row.text,{aiMath:true});}catch{result.textContent=row.text;}}
         node.append(result);
     }
     function render(){

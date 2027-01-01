@@ -193,6 +193,21 @@ function legacySession(over: any = {}) {
     }, over || {});
 }
 
+test('后台写盘错误在消息中心注明所属会话，节流与前台各自独立',()=>{
+    const {persistence,registry,calls}=makeEnv({activeId:'B'});
+    registry.replaceAll([legacySession({id:'A',title:'任务甲'}),legacySession({id:'B',title:'任务乙'})]);
+    persistence.notifyStoreError('超限','A');
+    persistence.notifyStoreError('超限','A');
+    assert.equal(calls.flash.length,0);
+    assert.equal(calls.failure.length,1);
+    assert.equal(calls.failure[0].opts.sessionId,'A');
+    assert.match(calls.failure[0].detail,/任务甲/);
+    persistence.notifyStoreError('磁盘已满','B');
+    assert.equal(calls.failure.length,2);
+    assert.equal(calls.flash.length,1);
+    assert.match(calls.flash[0].text,/任务乙/);
+});
+
 // 同上：磁盘 meta 夹具的覆盖表，默认空对象。
 function diskMeta(over: any = {}) {
     return Object.assign({

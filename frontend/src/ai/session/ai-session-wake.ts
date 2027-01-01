@@ -16,6 +16,8 @@
 // 去重不在本模块：正计时「AI 自己停的」由 countupStopSuppressor 在 handleTimerEvent 里
 // 消费（工具结果已带时长），本模块只负责「该投的时候怎么投」。
 
+import {hasArchivedSideOwner, setSessionArchiveGroup} from './side-work.ts';
+
 export type AISessionWakeDeps = {
     /** 全部会话（含未水合的桩）——每次现取。 */
     sessionList: () => any[];
@@ -41,11 +43,12 @@ export function createAISessionWake(deps: AISessionWakeDeps) {
      * 找不到 = 会话已删除或属于别的窗口：静默丢弃（不是错误，别打扰用户）。
      */
     function attach(sessionId: string) {
-        const session = (deps.sessionList() || []).find((s: any) => s.id === sessionId);
-        if (!session) return null;
+        const sessions = deps.sessionList() || [];
+        const session = sessions.find((s: any) => s.id === sessionId);
+        if (!session || hasArchivedSideOwner(session, sessions)) return null;
         if (session.archivedAt) {
             // 绑定会话被归档：自动取消归档再唤醒（与定时任务一致）
-            session.archivedAt = 0;
+            setSessionArchiveGroup(session, sessions, false);
             deps.persistSessions();
             deps.renderSessionList();
         }

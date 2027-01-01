@@ -198,18 +198,17 @@ export function createAITimer(ctx: AITimerDeps) {
     let tickTimer: ReturnType<typeof setTimeout> | 0 = 0;
     // 详情计时器与已挂载宿主按容器隔离：原浮层和摘要可同时挂载，互不抢 detailId、各走秒各的读数。
     const detailIds = new Map<HTMLElement, string>();
-    const popHosts = new Map<HTMLElement, {showTitle?: boolean}>();
+    const popHosts = new Map<HTMLElement, {showTitle?: boolean; sessionId?: string}>();
 
     // 当前会话可见的计时器（显示隔离的统一口径，见文件头 filterTimersForSession 注释）
-    function visibleTimers() {
-        const sid = ctx.getSessionId ? ctx.getSessionId() : '';
+    function visibleTimers(sid = ctx.getSessionId ? ctx.getSessionId() : '') {
         return filterTimersForSession(timers, (id?: any) => sessions.get(id) || '', sid);
     }
 
     /** 摘要分区头只读状态（与原胶囊同一口径：当前会话可见计时器与焦点计时读数）。 */
-    function summaryState() {
-        const list = visibleTimers();
-        const focus = focusTimer();
+    function summaryState(sessionId?: string) {
+        const list = visibleTimers(sessionId);
+        const focus = focusTimer(list);
         return {visible: list.length > 0, count: list.length, timeText: focus ? liveTime(focus) : ''};
     }
 
@@ -299,15 +298,15 @@ export function createAITimer(ctx: AITimerDeps) {
     }
 
     // 胶囊聚焦的计时器（仅当前会话可见集）：优先「最快到点的倒计时」，没有倒计时时取最新启动的正计时
-    function focusTimer() {
+    function focusTimer(list = visibleTimers()) {
         let soonest: any = null;
-        for (const info of visibleTimers()) {
+        for (const info of list) {
             if (info.mode !== 'countdown') continue;
             if (!soonest || info.endMs < soonest.endMs) soonest = info;
         }
         if (soonest) return soonest;
         let latest: any = null;
-        for (const info of visibleTimers()) {
+        for (const info of list) {
             if (!latest || (info.startMs || 0) > (latest.startMs || 0)) latest = info;
         }
         return latest;
@@ -379,14 +378,14 @@ export function createAITimer(ctx: AITimerDeps) {
 
 // ===== 弹层渲染 =====
     // chips-pop 的 timers 内容：列表视图（行点击进详情，行尾【x】停止）与详情视图两种形态
-    function renderPop(host?: HTMLElement | null, opts?: {showTitle?: boolean}) {
+    function renderPop(host?: HTMLElement | null, opts?: {showTitle?: boolean; sessionId?: string}) {
         if (!host) return;
         popHosts.set(host, opts || {});
         ensureStyle();
         host.textContent = '';
         const detailId = detailIds.get(host) || '';
         // 校验详情计时器仍在当前会话可见集内：被停止或切会话后自动回列表。
-        const info = detailId ? visibleTimers().find((item: any) => item.id === detailId) : null;
+        const info = detailId ? visibleTimers(opts?.sessionId).find((item: any) => item.id === detailId) : null;
         if (info) {
             renderPopDetail(host, info);
             return;
@@ -398,7 +397,7 @@ export function createAITimer(ctx: AITimerDeps) {
             title.textContent = '计时器';
             host.appendChild(title);
         }
-        const list = visibleTimers().sort((a?: any, b?: any) => {
+        const list = visibleTimers(opts?.sessionId).sort((a?: any, b?: any) => {
             if ((a.mode === 'countdown') !== (b.mode === 'countdown')) return a.mode === 'countdown' ? -1 : 1;
             return a.mode === 'countdown' ? (a.endMs - b.endMs) : ((b.startMs || 0) - (a.startMs || 0));
         });

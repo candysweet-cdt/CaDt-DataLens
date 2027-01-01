@@ -107,7 +107,9 @@ export function createFileDropRouter(deps: Record<string, any>) {
             }
             if (route.target === DROP_ROUTES.AI) {
                 const view = payload?.attrs?.['data-drop-composer'];
-                if (view) await d.aiAttach(route.paths,String(view));
+                if (Number.isFinite(payload?.x) && Number.isFinite(payload?.y)) {
+                    await d.aiAttach(route.paths,view?String(view):undefined,{x:payload.x,y:payload.y});
+                } else if (view) await d.aiAttach(route.paths,String(view));
                 else await d.aiAttach(route.paths);
                 return {target: route.target, handled: route.paths.length};
             }

@@ -18,7 +18,6 @@ import {createBridgeMemoView} from './memo/bridge-memo-view.ts';
 import {createBridgeAppPageView} from './views/bridge-app-page-view.ts';
 import {createBridgeModelPreviewView} from './views/bridge-model-preview-view.ts';
 import {createBridgeDatabaseView} from './views/bridge-database-view.ts';
-import {createBridgeOrchestrationView} from './views/bridge-orchestration-view.ts';
 import {createBridgeDesktopOpsView} from './views/bridge-desktop-ops-view.ts';
 import {createBridgeCaptureImageView} from './views/bridge-capture-image-view.ts';
 import {createSandboxStartupCheck} from '../ai/security/ai-sandbox-startup-check.ts';
@@ -43,8 +42,6 @@ const appPageMod = createBridgeAppPageView(deps);
 const modelPreviewMod = createBridgeModelPreviewView(deps);
 // 数据库连接标签页：侧栏「数据库」面板双击工作区条目打开（一个标签 = 一个库会话，视图在 db 域）
 const databaseMod = createBridgeDatabaseView(deps);
-// 编排看板标签页：独立业务对象（doc.orchestrationSpec）；挂载器由 main 注入
-const orchestrationMod = createBridgeOrchestrationView(deps);
 // 桌面控制标签页：每会话一个（doc.desktopOps = sessionId），正文渲染在 ai/desktop
 const desktopOpsMod = createBridgeDesktopOpsView(deps);
 // 截图标签页（屏幕截图「在应用内打开」，doc.captureImage = 内存仓 token）：缩放 / 拖动 / 取色
@@ -551,7 +548,7 @@ function materializeBrowserTab(tabId: any, info: any = undefined) {
 
 
     return {
-        ...termMod, ...agentMod, ...teamMod, ...sideChatMod, ...composerExpandMod, ...groupMemberMod, ...memoMod, ...appPageMod, ...databaseMod, ...orchestrationMod, ...gitMod, ...cliMod, ...modelPreviewMod,
+        ...termMod, ...agentMod, ...teamMod, ...sideChatMod, ...composerExpandMod, ...groupMemberMod, ...memoMod, ...appPageMod, ...databaseMod, ...gitMod, ...cliMod, ...modelPreviewMod,
         ...desktopOpsMod,
         ...captureImageMod,
         openBrowserTab, materializeBrowserTab, openVirtualDoc,

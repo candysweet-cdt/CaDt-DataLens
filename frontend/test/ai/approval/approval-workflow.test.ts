@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createApprovalWorkflow} from '../../../src/ai/approval/index.ts';
+import {createReferenceToolHandlers} from '../../../src/ai/tools/bundles/reference-bundle.ts';
+import {bindObjectTurn, captureObjectRequest, objectRequestRefs, readComposerObject, selectComposerObject, stageComposerObjects} from '../../../src/ai/chat/composer-object-access.ts';
+import {installComposerObjects, ObjectRegistry} from '../../../src/core/ai-settings/composer-objects.ts';
+import {attachPrivacyOwner} from '../../../src/core/ai-settings/privacy-policy.ts';
 
 function setup() {
     const a = {id: 'A', title: 'A', scope: 'ask'};
@@ -42,6 +46,128 @@ function setup() {
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+// 工具正在后台会话 B 执行，而用户查看 A；真实登记簿、对象凭据、请求绑定和审批状态机串联。
+function referenceWorld(t, scope = 'full') {
+    const {flow, b, calls} = setup();
+    const user: any = {role: 'user', content: '查看引用', turnStartedAt: 1};
+    const session: any = Object.assign(b, {scope, workspace: 'D:/project', mode: 'work', messages: [user]});
+    const stream: any = {sessionId: session.id, startedAt: 1, roundId: 'r1', profileCfg: {}};
+    const live = {session, stream};
+    const registry = new ObjectRegistry({
+        context: () => ({root: session.workspace, sessionId: session.id, windowId: 'window'}),
+        enabled: () => true, sessions: () => [], insert: () => false, flash() {}, menu() {},
+    }, [{kind: 'patch', search: async () => [], resolve: async () => {
+        calls.push('resolve');
+        return {state: 'ok' as const, text: 'xxprivate内容'};
+    }}]);
+    t.after(installComposerObjects(registry));
+    const target = selectComposerObject({kind: 'patch', root: session.workspace, id: 'p1'}, session.id);
+    assert.ok(target);
+    bindObjectTurn(stream, user);
+    const issue = () => {
+        const request = objectRequestRefs();
+        assert.equal(request.add(target.raw, JSON.parse(JSON.stringify(target))), undefined, '剪贴板副本丢失授权');
+        const ref = request.add(target.raw, target);
+        assert.match(ref, /^R[a-f0-9]{16}$/);
+        const item = {role: 'user', content: `<composer_refs>\n<object ref="${ref}" kind="patch"/>\n</composer_refs>\n[${ref}]`};
+        stageComposerObjects(item, user, request.refs);
+        captureObjectRequest([item])(session, [item], stream, () => true);
+        return ref;
+    };
+    const tools = createReferenceToolHandlers({
+        readComposerObject, sessionById: id => id === b.id ? live.session : null,
+        streamOf: id => id === b.id ? live.stream : null, currentScopeOf: () => session.scope,
+        requestActionApproval: flow.actions.requestActionApproval,
+        redactToolText: (text, owner) => owner === b ? text.replace('private', '[脱敏]') : 'wrong owner',
+    });
+    const invoke = (input: any, extra = {}) => {
+        const message: any = {role: 'tool', name: 'read_reference', status: 'running', toolCallId: 'tool-' + session.messages.length};
+        session.messages.push(message);
+        return {message, result: tools.read_reference(input, {session, stream, toolMessage: message, ...extra})};
+    };
+    return {issue, invoke, calls, flow, session, stream, live, user};
+}
+
+test('read_reference：全档须本人批准；同一请求先消费再审批，下一请求重新取号和审批', async t => {
+    for (const scope of ['read', 'edit', 'auto', 'full']) {
+        const {issue, invoke, flow, calls, stream} = referenceWorld(t, scope);
+        const ref = issue();
+        const first = invoke({ref});
+        await settle();
+        assert.equal(flow.takeover.currentPendingApprovalEntry('A'), null);
+        assert.equal(flow.takeover.currentPendingApprovalEntry('B')?.toolMessage, first.message);
+        const card = first.message.approval;
+        assert.equal(card.actionName, 'read_reference');
+        assert.match(card.target, /补丁.*仅状态/);
+        assert.doesNotMatch(card.target, /R[0-9a-f]{16}/);
+        assert.ok(!card.rememberLabel && !card.scriptHash && !card.rememberPayload);
+        assert.equal(calls.includes('resolve'), false);
+        assert.match(await invoke({ref, view: 'content'}).result, /code=DENY/);
+        assert.equal(flow.pending.size(), 1);
+        flow.decideApproval(first.message, true);
+        assert.equal(await first.result, '补丁 · 正常');
+        assert.match(await invoke({ref}).result, /code=DENY/);
+        stream.roundId = 'r2';
+        const next = issue();
+        assert.notEqual(next, ref);
+        const page = invoke({ref: next, view: 'content', offset: 2, limit: 7});
+        await settle();
+        assert.equal(flow.pending.size(), 1);
+        assert.match(page.message.approval.target, /只读内容 2 起最多 7 字符/);
+        assert.equal(page.message.approval.risk, 'high');
+        flow.decideApproval(page.message, true);
+        assert.match(await page.result, /\n\[脱敏\]$/);
+        assert.equal(calls.filter(x => x === 'resolve').length, 2);
+        assert.equal(calls.includes('config'), false);
+    }
+});
+
+test('read_reference：伪造、跨主体、L3 正文、越权参数不弹卡，L3 仍可按次批准状态', async t => {
+    const {issue, invoke, session, stream, user, flow, calls} = referenceWorld(t);
+    const ref = issue();
+    for (const context of [{agentDepth: 1}, {session: {...session}}, {stream: {...stream}}, {stream: {...stream, groupId: 'other'}}]) {
+        assert.match(await invoke({ref}, context).result, /code=DENY/);
+    }
+    assert.match(await invoke({ref: 'R0000000000000000'}).result, /code=DENY/);
+    assert.match(await invoke({ref, approved: true}).result, /code=INVALID_OPTION/);
+    user.crossSession = {fromSessionId: 'A'};
+    assert.match(await invoke({ref}).result, /code=DENY/);
+    delete user.crossSession;
+    stream.profileCfg = attachPrivacyOwner({}, {privacy: {enabled: true, level: 'l3'}});
+    assert.match(await invoke({ref, view: 'content'}).result, /code=DENY/);
+    assert.equal(flow.pending.size(), 0);
+    assert.equal(calls.includes('resolve'), false);
+    const state = invoke({ref: issue()});
+    await settle();
+    assert.equal(flow.pending.size(), 1);
+    flow.decideApproval(state.message, true);
+    assert.equal(await state.result, '补丁 · 正常');
+});
+
+test('read_reference：拒绝、取消、过期、停止、换会话/工作区/流、隐私升级均不可取回正文', async t => {
+    for (const change of ['deny', 'cancel', 'stop', 'replaceSession', 'workspace', 'replaceStream', 'round', 'privacy']) {
+        const {issue, invoke, session, stream, live, flow, calls} = referenceWorld(t);
+        const ref = issue();
+        const page = invoke({ref, view: 'content'});
+        await settle();
+        assert.equal(flow.pending.size(), 1);
+        if (change === 'stop') stream.stopped = true;
+        if (change === 'replaceSession') live.session = {...session};
+        if (change === 'workspace') session.workspace = 'D:/other';
+        if (change === 'replaceStream') live.stream = {...stream};
+        if (change === 'round') stream.roundId = 'r2';
+        if (change === 'privacy') Object.assign(session, {privacyMode: 'on', privacyLevel: 'l3'});
+        if (change === 'cancel') flow.cancelPendingApprovals('stop', session.id);
+        else flow.decideApproval(page.message, change !== 'deny');
+        const result = await page.result;
+        assert.match(result, /code=DENY/, change);
+        assert.doesNotMatch(result, /private|p1|D:|\[脱敏\]/);
+        assert.equal(calls.includes('resolve'), false, change);
+        assert.equal(flow.pending.size(), 0);
+        assert.match(await invoke({ref}).result, /code=DENY/);
+    }
+});
+
 test('独立审批域：写入与工作树按存活会话分开，停止 A 不影响 B，裁定后重置接管卡', async () => {
     const {a, b, flow, calls} = setup();
     const doc: any = {toolCallId: 'doc'};
@@ -67,22 +193,6 @@ test('独立审批域：写入与工作树按存活会话分开，停止 A 不�
     assert.equal(flow.takeover.getApprovalTakeoverCollapsed(), false);
     assert.equal(calls.filter(x => x === 'invalidate').length, 1);
     assert.equal(calls.filter(x => x === 'decision').length, 1);
-});
-
-test('编排编辑器与宿主持有同一条审批：仅取消一次、清理句柄、不保留下一次卡片', async () => {
-    const {flow, a} = setup();
-    const msg = {toolCallId: 'plan'};
-    let n = 0;
-    const editor = {title: 'review', cancelFromHost: () => { n++; }};
-    const held = flow.requestOrchestrationApproval(a, msg, editor, 'control');
-    await settle();
-    assert.equal(flow.takeover.getOrchestrationApproval(msg), editor);
-    flow.cancelPendingApprovals('stop', 'A');
-    flow.cancelPendingApprovals('stop', 'A');
-    assert.deepEqual(await held, {approved: false, cancelled: true});
-    assert.equal(n, 1);
-    assert.equal(flow.takeover.getOrchestrationApproval(msg), null);
-    assert.equal((await flow.requestOrchestrationApproval(a, msg, null, 'plan')).approved, false);
 });
 
 test('变量填写的取消、拒绝都不返回填写值，表和普通审批独立', async () => {
@@ -112,6 +222,23 @@ test('命令卡手动裁定只结算一次，未批准不得执行或创建授�
     assert.equal((await result as any).approved, false);
     assert.equal(calls.filter(x => x === 'decision').length, 1);
     assert.equal(calls.includes('config'), false);
+});
+
+test('Full 直接授权桌面控制，降级后旧副本仍需审批', async () => {
+    const {flow, calls, a} = setup();
+    a.scope = 'full';
+    const session = {...a};
+    const request = () => flow.actions.runRequestDesktopControl({session, toolMessage: {toolCallId: 'desktop'}}, {});
+    assert.match(await request(), /完全权限.*windows_control_mode/);
+    assert.equal(flow.pending.size(), 0);
+    assert.deepEqual(calls, ['desktop']);
+    const pending = request();
+    a.scope = 'ask';
+    await settle();
+    assert.equal(flow.pending.size(), 1);
+    flow.cancelPendingApprovals('stop', a.id);
+    assert.match(await pending, /未开启/);
+    assert.equal(calls.filter(v => v === 'desktop').length, 1);
 });
 
 test('动作卡缺上下文、被拒或取消时不调用桌面和消息开关；仅模拟 UI 与权限端口', async () => {

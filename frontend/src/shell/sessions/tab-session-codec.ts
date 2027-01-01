@@ -4,6 +4,7 @@
 // 按 kind 编成最小重建参数 VirtualSpec。任何运行时对象（pane/editor/tabUnmount/订阅句柄/
 // DOM/凭据）都不得进快照——白名单字段 + 测试断言双重保证。
 
+import {conversationScrollPosition} from '../../core/conversation/conversation-scroll.ts';
 import {tabKindOf, tabKindByName} from '../../core/tab-kinds.ts';
 
 export const NAMED_SESSION_VERSION = 1;
@@ -90,7 +91,7 @@ export function serializeVirtual(doc: Record<string, any>, warn?: (msg: string) 
             if (s.ownerId) {
                 spec.ownerId = s.ownerId;
                 if (s.sourceOpen) spec.sourceOpen=true;
-                const scroll=doc.sideChatBody?.scrollTop ?? s.scroll;
+                const scroll=conversationScrollPosition(doc.sideChatBody,s.scroll);
                 if (Number.isFinite(scroll)) spec.scroll=scroll;
             }
             spec.ownerTitle = s.ownerTitle || '';
@@ -112,13 +113,6 @@ export function serializeVirtual(doc: Record<string, any>, warn?: (msg: string) 
             spec.agentId = s.agentId || '';
             spec.name = s.name || '';
             spec.groupTitle = s.groupTitle || '';
-            break;
-        }
-        case 'orchestration': {
-            const s = doc.orchestrationSpec || {};
-            spec.batchId = s.id || '';
-            spec.title = s.title || doc.name || '';
-            spec.workspace = s.workspace || '';
             break;
         }
         case 'dbTable':
@@ -146,6 +140,9 @@ export function serializeVirtual(doc: Record<string, any>, warn?: (msg: string) 
             spec.sessionId = String(doc.desktopOps || '');
             spec.title = doc.name || '';
             break;
+        case 'dlmapStudio':
+            if (typeof warn === 'function') warn('AI 建图草稿仅留在当前窗口，不写入会话快照');
+            return null;
         case 'captureImage':
             // 截图只活在内存仓里（不落盘），进程一退就没了：不进命名快照，免得恢复出一个取不到图的空标签页。
             if (typeof warn === 'function') warn('命名会话跳过截图标签（图只在内存里，重启后恢复不出来）');
@@ -205,6 +202,7 @@ export function normalizeSnapshots(raw: any) {
         createdAt: Number(s.createdAt) || 0,
         updatedAt: Number(s.updatedAt) || 0,
         workspace: typeof s.workspace === 'string' ? s.workspace : '',
+        ...(s.maps && typeof s.maps==='object'?{maps:s.maps}:{}),
         groups: s.groups.map((g: any) => ({
             paths: g.paths.slice(),
             virtuals: Array.isArray(g.virtuals) ? g.virtuals.slice() : [],

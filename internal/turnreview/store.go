@@ -78,7 +78,7 @@ func (s *Store) admit(i *index, own string, size int64) (bool, error) {
 	// unrelated history when reclaiming it would still not admit this new body.
 	protected := map[string]string{}
 	for k, v := range i.Entries {
-		if v.Status == "ready" {
+		if live(v) {
 			p := protected[v.Owner]
 			if p == "" || i.Entries[p].Generation < v.Generation {
 				protected[v.Owner] = k
@@ -147,10 +147,7 @@ func (s *Store) Publish(scope, session, turn string, generation int64, records [
 	if o.Explicit {
 		policy = o.Policy
 	}
-	if status == "partial" && !policy.History {
-		status = "metadata"
-		rec = nil
-	}
+	// 最新一份和历史模式只在保留数量上不同。已有文件的受控修改仍标为 partial。
 	v, has := i.Entries[k]
 	intent := has && v.Issuer != ""
 	if has && !intent {

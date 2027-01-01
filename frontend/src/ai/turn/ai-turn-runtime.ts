@@ -9,13 +9,19 @@ import type {SessionLike} from '../core/ai-contract-types.ts';
 export type AITurnRuntimeDeps = {
     current: () => SessionLike | null;
     clearUnread: (session: SessionLike) => void;
-    syncView: () => void;
+    /** 面板的流镜像和各消息宿主的可见性、刷新通知；不持有宿主表。 */
+    view: {
+        sync: () => void;
+        visible: (id: string) => boolean;
+        invalidate?: (id: string) => void;
+    };
     onTurnState: (running: boolean, sessionId: string, isCurrent: boolean) => void;
     inner: (session: SessionLike, text: string, options: unknown, token: number) => Promise<unknown>;
     flushNotices: (sessionId: string) => void;
 };
 
 export function createAITurnRuntime(deps: AITurnRuntimeDeps) {
+    const {view} = deps;
     const streams = new Map<string, any>();
     const log = createLogger('ai.compact');
     const monitors = new WeakMap<object,{key:string;pub:ReturnType<typeof publishSession>}>();
@@ -27,6 +33,7 @@ export function createAITurnRuntime(deps: AITurnRuntimeDeps) {
         const token = nextStartingTurnSeq();
         startingTurns.add(sessionId);
         startingTurnTokens.set(sessionId, token);
+        view.invalidate?.(sessionId);
         return token;
     }
 
@@ -34,6 +41,7 @@ export function createAITurnRuntime(deps: AITurnRuntimeDeps) {
         if (startingTurnTokens.get(sessionId) !== token) return;
         startingTurnTokens.delete(sessionId);
         startingTurns.delete(sessionId);
+        view.invalidate?.(sessionId);
     }
 
     function cancelStartingTurn(sessionId: string): number {
@@ -83,7 +91,8 @@ export function createAITurnRuntime(deps: AITurnRuntimeDeps) {
         streams.set(next.sessionId, next);
         const viewed = deps.current();
         if (viewed && viewed.id === next.sessionId) deps.clearUnread(viewed);
-        deps.syncView();
+        view.sync();
+        view.invalidate?.(next.sessionId);
         deps.onTurnState(true, next.sessionId, !!viewed && viewed.id === next.sessionId);
         return next;
     }
@@ -98,7 +107,8 @@ export function createAITurnRuntime(deps: AITurnRuntimeDeps) {
         monitors.get(next)?.pub?.finish();
         monitors.delete(next);
         streams.delete(next.sessionId);
-        deps.syncView();
+        view.sync();
+        view.invalidate?.(next.sessionId);
         deps.onTurnState(false, next.sessionId, deps.current()?.id === next.sessionId);
     }
 
@@ -124,7 +134,7 @@ export function createAITurnRuntime(deps: AITurnRuntimeDeps) {
     function deliver(name: string, payload: any, streamHandlers: StreamEventHandlers) {
         const current = byRound(payload?.id);
         if (!current || !Object.hasOwn(streamHandlers, name)) return;
-        const onScreen = deps.current()?.id === current.sessionId;
+        const onScreen = view.visible(current.sessionId);
         // 终态处理可能进入长工具批次或等待压缩，先封闭旧 ID，阻止迟到事件再次执行工具。
         if (name === 'ai-done' || name === 'ai-error') current.closedRoundId = payload.id;
         if (current.compactResult && current.closedRoundId === payload.id) {

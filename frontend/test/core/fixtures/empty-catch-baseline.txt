@@ -1,7 +1,6 @@
 # 空 catch（无忽略原因注释）基线：<src 相对路径> <允许条数>
 # 由 test/core/empty-catch-guard.test.mjs 校验；只减不增，新增文件一律 0 条。
 # 更新：UPDATE_EMPTY_CATCH_BASELINE=1 node --test test/core/empty-catch-guard.test.mjs
-ai/agent/ai-agent-view.ts 1
 ai/agent/ai-head-hud.ts 1
 ai/agent/ai-monitor-view.ts 3
 ai/agent/ai-subagents.ts 13
@@ -13,7 +12,7 @@ ai/chat/ai-sidechat-bridge.ts 1
 ai/chat/ai-slash.ts 2
 ai/compose/agent-factory.ts 2
 ai/compose/chat-factory.ts 1
-ai/compose/panel-factory.ts 4
+ai/compose/panel-factory.ts 1
 ai/compose/session-create-factory.ts 1
 ai/compose/session-factory.ts 1
 ai/compose/tools-functions-factory.ts 4
@@ -102,7 +101,6 @@ explorer/explorer.ts 7
 explorer/global-search.ts 2
 main.ts 19
 maven/maven-panel.ts 3
-orchestration/orchestration-ui.ts 26
 plugin/plugins.ts 2
 plugin/registries/plugin-file-actions.ts 1
 plugin/registries/plugin-services.ts 1

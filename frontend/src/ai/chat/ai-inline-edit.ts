@@ -24,6 +24,7 @@ type InlineEditItem = {
     path: string;
     content: string;
     source?: string;
+    delivery?: 'text'|'path'|'truncated';
     previewKind?: string;
     range?: { start: { line: number; column: number; }; end: { line: number; column: number; }; };
     start?: unknown;
@@ -55,6 +56,7 @@ function normalizeItem(raw: unknown): InlineEditItem | null {
     // 新增的预览元数据：只收白名单里的有界字符串，脏值 / 旧消息一律不写入。
     // 缺省字段不出现在归一结果里，旧消息（没有 source/previewKind）的往返仍稳定。
     if (typeof rec.source === 'string' && INLINE_EDIT_SNAPSHOT_SOURCES.includes(rec.source)) item.source = rec.source;
+    if(kind==='file' && (rec.delivery==='path' || rec.delivery==='truncated' || rec.delivery==='text')) item.delivery=rec.delivery;
     if (typeof rec.previewKind === 'string' && rec.previewKind) {
         item.previewKind = rec.previewKind.slice(0, INLINE_EDIT_META_MAX);
     }

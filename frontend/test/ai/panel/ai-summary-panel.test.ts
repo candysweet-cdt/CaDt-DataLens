@@ -9,6 +9,7 @@
 //   ⑤ ai-changes-ui.ts 的变更底部与内嵌列表渲染复用（倒序、汇总、零条禁用、点击 openPath 不收起）。
 
 import test from 'node:test';
+import {inBrowser} from '../../_helpers/ui-browser.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
@@ -108,6 +109,8 @@ function makeEl(tag = 'div', doc: any = null): any {
                 return next;
             },
         },
+        replaceChildren(...nodes: any[]) { el.textContent = ''; el.append(...nodes); },
+        closest(selector: string) { return matches(el, selector) ? el : el.parentElement?.closest(selector); },
         append(...nodes: any[]) { for (const n of nodes) el.appendChild(n); },
         after(node: any) {
             if (!el.parentElement) return;
@@ -188,8 +191,9 @@ function installDom() {
     (globalThis as any).ResizeObserver = class {
         cb: any;
         constructor(cb: any) { this.cb = cb; roInstances.push(this); }
-        observe() {}
-        disconnect() {}
+        observed = new Set<any>();
+        observe(node: any) { this.observed.add(node); }
+        disconnect() { this.observed.clear(); }
     };
     (globalThis as any).MutationObserver = class {
         observe() {}
@@ -221,9 +225,9 @@ function makeStaticTree(doc: any, panelWidth: number) {
     chips.id = 'ai-head-chips';
     const actions = makeEl('div', doc);
     actions.className = 'ai-head-actions';
-    const sideBtn = makeEl('button', doc);
-    sideBtn.id = 'ai-side-btn';
-    actions.appendChild(sideBtn);
+    const moreBtn = makeEl('button', doc);
+    moreBtn.id = 'ai-more';
+    actions.appendChild(moreBtn);
     titleRow.append(chips, actions);
     head.appendChild(titleRow);
     // createAIDomRefs 中 required() 的必需节点
@@ -234,6 +238,12 @@ function makeStaticTree(doc: any, panelWidth: number) {
         panel.appendChild(d);
         return d;
     });
+    const composer=makeEl('div',doc);
+    composer.className='ai-composer';
+    const stats=makeEl('div',doc);
+    stats.id='ai-stats';
+    panel.appendChild(composer);
+    panel.appendChild(stats);
     const root = makeEl('aside', doc);
     root.id = 'ai-summary-panel';
     root.clientHeight = 700;
@@ -254,26 +264,30 @@ function makeStaticTree(doc: any, panelWidth: number) {
     list.id = 'ai-sum-changes-list';
     list.className = 'ai-sum-changes-list hidden';
     foot.appendChild(list);
-    root.append(resizer, sumHead, bodyRoot, foot);
+    const sections = makeEl('div', doc);
+    sections.className = 'ai-summary-sections';
+    bodyRoot.append(sections, foot);
+    root.append(resizer, sumHead, bodyRoot);
     panel.append(head, root);
     // 用真实 createAIDomRefs 装配（内部经工厂创建 #ai-summary-btn 与 #ai-changes）
     const el = createAIDomRefs(panel);
     return {
         panel, root, el, toggleBtn: el.summaryBtn as any, changesBtn: el.changesBtn as any, changesCount: el.changesCount as any,
-        changesList: list as any, bodyRoot, sideBtn, actions,
+        changesList: list as any, bodyRoot, moreBtn, actions,
     };
 }
 
 function makeEnv(over: any = {}) {
     const env = installDom();
     const tree = makeStaticTree(env.doc, over.width || 380);
+    tree.panel.classList.add(over.fullscreen===false ? 'ai-dock' : 'ai-fullscreen');
     let session: any = over.session || {id: 's1', title: '会话 1', changes: [], messages: []};
     const settings: Record<string, any> = {aiSummaryOpen: over.aiSummaryOpen === true, aiSummaryWidth: over.widthPref ?? 300};
     const persistCalls: number[] = [];
     const legacyHidden: string[] = [];
     const openedPaths: string[] = [];
 
-    let agentsStats = over.agentsStats || {agentsTotal: 4, agentsRunning: 2, termsTotal: 3, termsRunning: 1};
+    let agentsStats = over.agentsStats || {agentsTotal: 4, agentsRunning: 2, agentsDone: 1, termsTotal: 3, termsRunning: 1};
     const timersState = {visible: false, count: 0, timeText: '', ...(over.timers || {})};
     const mailboxState = {count: over.mailboxCount || 0};
     const schedulesState = {visible: !!over.scheduleCount, count: over.scheduleCount || 0, text: over.scheduleCount ? String(over.scheduleCount) : ''};
@@ -299,7 +313,7 @@ function makeEnv(over: any = {}) {
     const deps: AISummaryPanelDeps = {
         elements: {panel: tree.panel, root: tree.root, toggleBtn: tree.toggleBtn},
         settings, persistLight: () => { persistCalls.push(settings.aiSummaryOpen); },
-        currentSession: () => session,
+        sessions: {current: () => session, sides: over.sides || {list: () => []}, reveal: () => {}},
         subagents: {
             hudSummaryStats: () => agentsStats,
             renderChipsPop: (kind, opts) => {
@@ -393,18 +407,21 @@ test('宽度与模式纯函数：250–440 钳制、抽屉宽上限与比例、�
     assert.equal(maxSplitDragWidth(1000), 440);
 });
 
-test('§4.1 宽度判定表：W−S ≥ 380 并排，否则抽屉', () => {
-    assert.equal(resolveSummaryMode(380, 300), 'drawer');
-    assert.equal(resolveSummaryMode(640, 260), 'split');
-    assert.equal(resolveSummaryMode(679, 300), 'drawer');
-    assert.equal(resolveSummaryMode(680, 300), 'split');
-    assert.equal(resolveSummaryMode(760, 440), 'drawer');
+test('单栏且剩余宽度至少 380px 时并排，分屏时即使足够宽也悬浮', () => {
+    for (const width of [380,680,1105,1920,3840]) assert.equal(resolveSummaryMode(width,300,false),'drawer');
+    assert.equal(resolveSummaryMode(380, 300, true), 'drawer');
+    assert.equal(resolveSummaryMode(640, 260, true), 'split');
+    assert.equal(resolveSummaryMode(679, 300, true), 'drawer');
+    assert.equal(resolveSummaryMode(680, 300, true), 'split');
+    assert.equal(resolveSummaryMode(760, 440, true), 'drawer');
 
-    const base = {panelVisible: true, groupMode: false, floatCollapsed: false, prefOpen: true, drawerOpen: false, prefWidth: 300};
+    const base = {panelVisible: true, singlePane: true, groupMode: false, floatCollapsed: false, prefOpen: true, drawerOpen: false, prefWidth: 300};
     assert.deepEqual(deriveSummaryVisibility({...base, panelWidth: 760}), {available: true, effectiveOpen: true, mode: 'split', width: 300});
     assert.deepEqual(deriveSummaryVisibility({...base, panelWidth: 679}), {available: true, effectiveOpen: false, mode: 'drawer', width: 300});
     assert.deepEqual(deriveSummaryVisibility({...base, panelWidth: 679, drawerOpen: true}), {available: true, effectiveOpen: true, mode: 'drawer', width: 300});
     assert.equal(deriveSummaryVisibility({...base, panelWidth: 760, groupMode: true}).available, false);
+    assert.equal(deriveSummaryVisibility({...base, panelWidth: 679, previousMode: 'split'}).effectiveOpen, true);
+    assert.equal(deriveSummaryVisibility({...base, panelWidth: 680, prefOpen: false, previousMode: 'drawer'}).effectiveOpen, true);
 });
 
 // ---------- ② 待答周期 ----------
@@ -428,14 +445,21 @@ test('待处理提问周期：初次默认展开、同批手动折叠不强开�
 
 // ---------- ③ 摘要 DOM 行为 ----------
 
-test('聊天摘要展示全部任务和实时进度，清空或切回工作会话时隐藏', async () => {
+test('摘要展示聊天和工作会话的任务进度，清空后隐藏', async () => {
     const session = {id:'chat', mode:'chat', workTools:true, todos:[
         {status:'completed', content:'第一步'}, {status:'in_progress', content:'第二步'}, {status:'pending', content:'第三步'},
     ]};
     const e = makeEnv({width:900, aiSummaryOpen:true, session});
     try {
         assert.equal(e.secMeta('todos'), '已完成 1/3');
+        assert.equal(e.secEl('todos').dataset.open, 'true');
         e.secEl('todos').querySelector('.ai-sum-sec-head').fire('click');
+        e.handle.invalidate('todos');
+        await flushMicro();
+        assert.equal(e.secEl('todos').dataset.open, 'false');
+        e.handle.toggle();
+        e.handle.toggle();
+        assert.equal(e.secEl('todos').dataset.open, 'true');
         const texts = () => Array.from(e.secBody('todos').querySelectorAll('.ai-todo-text'), (n:any) => n.textContent);
         assert.deepEqual(texts(), ['第一步','第二步','第三步']);
         session.todos = [{status:'completed', content:'收尾'}];
@@ -449,20 +473,53 @@ test('聊天摘要展示全部任务和实时进度，清空或切回工作会�
         assert.deepEqual(texts(), []);
         e.setSession({id:'work', mode:'work', todos:[{status:'pending',content:'工作任务'}]});
         e.handle.invalidate('session');
-        assert.ok(e.secEl('todos').classList.contains('hidden'));
+        assert.equal(e.secMeta('todos'), '已完成 0/1');
+        assert.equal(e.secEl('todos').dataset.open, 'false');
+        assert.ok(!e.secEl('todos').classList.contains('hidden'));
     } finally {
         e.cleanup();
     }
 });
 
-test('默认折叠：仅待处理提问展开，其余分区与底部变更全部折叠，且无胶囊元素', () => {
+test('摘要侧聊只显示本会话的条目，切换后旧按钮失效，打开后收起抽屉', async () => {
+    const opened: string[] = [];
+    const sides = {
+        list: (id: string) => id === 's1' ? [{id:'a',title:'查布局'}, {id:'b',_closed:true}] : [],
+        status: () => '',
+        stopAction: () => '',
+        canOpen: () => true,
+        open: (owner:string, id:string, done:()=>void) => { opened.push(owner+'/'+id); done(); },
+    };
+    const e = makeEnv({width:380, sides});
+    try {
+        e.handle.toggle();
+        assert.equal(e.secMeta('sidechats'), '2');
+        assert.equal(e.secEl('sidechats').dataset.open, 'true', '有待继续的草稿时自动展开');
+        const [first, second] = e.secBody('sidechats').querySelectorAll('.ai-sum-side');
+        assert.equal(first.children[0].textContent,'查布局');
+        assert.equal(second.children[0].textContent,'草稿 · 侧边聊天');
+        first.fire('click');
+        assert.equal(e.handle.isOpen(),false);
+        e.handle.toggle();
+        e.setSession({id:'other',messages:[]});
+        e.handle.invalidate('session');
+        assert.ok(e.secEl('sidechats').classList.contains('hidden'));
+        second.fire('click');
+        assert.deepEqual(opened,['s1/a']);
+    } finally { e.cleanup(); }
+});
+
+test('空提问自动隐藏；团队有成员时默认展开，没有顶部预览卡', () => {
     const e = makeEnv({width: 900, aiSummaryOpen: true});
     try {
         assert.equal(e.handle.isOpen(), true);
         assert.equal(e.handle.mode(), 'split');
+        assert.equal(e.tree.bodyRoot.children[0].children[0], e.secEl('pending'));
+        assert.ok(e.secEl('pending').classList.contains('hidden'));
+        assert.equal(e.secBody('pending').children.length, 0);
         for (const kind of ['pending', 'desktop', 'agents', 'terms', 'timers', 'mailbox', 'schedules', 'worktree']) {
             const s = e.secEl(kind);
-            const expectedOpen = kind === 'pending';
+            const expectedOpen = kind === 'agents';
             assert.equal(s.dataset.open, String(expectedOpen), kind + ' 默认开合不符');
             assert.equal(e.secBody(kind).classList.contains('hidden'), !expectedOpen);
         }
@@ -476,6 +533,7 @@ test('默认折叠：仅待处理提问展开，其余分区与底部变更全�
 
 test('业务状态 meta 来自业务 getter 而非隐藏胶囊 DOM；多分区可同时展开', () => {
     const e = makeEnv({
+        session: {id: 's1', pendingAsks: [{key: 'q1', question: '问题'}]},
         width: 900, aiSummaryOpen: true, timers: {visible: true, count: 1, timeText: '04:32'},
     });
     try {
@@ -484,11 +542,28 @@ test('业务状态 meta 来自业务 getter 而非隐藏胶囊 DOM；多分区�
         stale.textContent = '999';
         e.tree.panel.querySelector('#ai-head-chips').appendChild(stale);
 
-        assert.equal(e.secMeta('agents'), '2 运行 · 共 4');
+        assert.equal(e.secMeta('agents'), '2 运行 · 1/4 已完成');
+        const progress = e.secEl('agents').querySelector('.ai-sum-team-progress');
+        assert.equal(progress.getAttribute('aria-valuenow'), '25');
+        e.setAgentsStats({agentsTotal: 4, agentsRunning: 0, agentsDone: 3, termsTotal: 3, termsRunning: 1});
+        e.handle.invalidate('hud');
+        assert.equal(progress.getAttribute('aria-valuenow'), '75');
+        assert.equal(e.secMeta('agents'), '3/4 已完成');
+        const advisor = {label: '待命', count: '未咨询'};
+        e.setAgentsStats({agentsTotal: 5, agentsRunning: 0, agentsDone: 3, termsTotal: 3, termsRunning: 1, advisor});
+        e.handle.invalidate('hud');
+        assert.equal(e.secMeta('agents'), '3/4 已完成 · 顾问待命');
+        assert.equal(progress.getAttribute('aria-valuenow'), '75');
+        e.setAgentsStats({agentsTotal: 1, agentsRunning: 0, agentsDone: 0, termsTotal: 3, termsRunning: 1, advisor});
+        e.handle.invalidate('hud');
+        assert.equal(e.secMeta('agents'), '顾问待命 · 未咨询');
+        assert.equal(progress.classList.contains('hidden'), true);
         assert.equal(e.secMeta('terms'), '1 运行 · 共 3');
         assert.equal(e.secMeta('timers'), '04:32');
 
-        // 手动展开 agents 和 terms：pending 保持展开（手风琴多开不互斥）
+        // 折叠后重新展开团队，再打开终端，不影响提问。
+        e.secEl('agents').querySelector('.ai-sum-sec-head').fire('click');
+        assert.equal(progress.classList.contains('hidden'), true);
         e.secEl('agents').querySelector('.ai-sum-sec-head').fire('click');
         e.secEl('terms').querySelector('.ai-sum-sec-head').fire('click');
         assert.equal(e.secEl('agents').dataset.open, 'true');
@@ -559,23 +634,72 @@ test('默认 380px 停靠：打开走临时抽屉并经 attachDismissibleLayer �
     }
 });
 
-test('并排偏好在宽→窄→宽切换中保留：窄屏不自动弹抽屉，恢复宽屏按偏好重新并排', () => {
+test('宽分屏打开悬浮摘要，原宽切换全屏时保持展开且不改并排偏好', () => {
+    const e = makeEnv({width: 1600, fullscreen:false});
+    try {
+        const panel=e.tree.panel;
+        e.tree.toggleBtn.fire('click');
+        assert.equal(e.handle.mode(),'drawer');
+        assert.ok(e.stackHasDrawer());
+        assert.equal(e.settings.aiSummaryOpen,false);
+        panel.classList.remove('ai-dock');
+        panel.classList.add('ai-fullscreen');
+        e.handle.relayout();
+        assert.equal(e.handle.mode(),'split');
+        assert.equal(e.stackHasDrawer(),false);
+        panel.classList.remove('ai-fullscreen');
+        panel.classList.add('ai-dock');
+        e.handle.relayout();
+        assert.equal(e.handle.mode(),'drawer');
+        e.tree.toggleBtn.fire('click');
+        assert.equal(e.handle.isOpen(),false);
+        assert.deepEqual(e.persistCalls,[]);
+    } finally { e.cleanup(); }
+});
+
+test('停靠占满、收起编辑区和独立窗口都按单栏宽度打开摘要，恢复分屏不改偏好', () => {
+    for (const state of ['ai-dock-fill', 'ai-editor-collapsed', 'ai-float-window']) {
+        const e = makeEnv({width: 1410, fullscreen: false});
+        try {
+            const panel = e.tree.panel;
+            const row = makeEl('div', panel.ownerDocument);
+            row.appendChild(panel);
+            const host = state === 'ai-float-window' ? panel.ownerDocument.body : row;
+            host.classList.add(state);
+            e.tree.toggleBtn.fire('click');
+            assert.equal(e.handle.mode(), 'split', state);
+            assert.equal(e.stackHasDrawer(), false);
+            assert.deepEqual(e.persistCalls, [true]);
+            host.classList.remove(state);
+            e.handle.relayout();
+            assert.equal(e.handle.mode(), 'drawer');
+            assert.equal(e.stackHasDrawer(), true);
+            host.classList.add(state);
+            e.handle.relayout();
+            assert.equal(e.handle.mode(), 'split');
+            assert.equal(e.stackHasDrawer(), false);
+            assert.deepEqual(e.persistCalls, [true]);
+        } finally { e.cleanup(); }
+    }
+});
+
+test('全屏已打开的摘要随容器由并排切到悬浮再恢复，切换不写偏好', () => {
     const e = makeEnv({width: 760, aiSummaryOpen: true});
     try {
         assert.equal(e.handle.isOpen(), true);
         assert.equal(e.handle.mode(), 'split');
 
-        // 缩到 679px（679-300=379 < 380）：收起分栏，偏好仍是 true，不弹抽屉，不再写设置
+        // 缩到 679px（679-300=379 < 380）：切到悬浮，偏好仍是 true，不再写设置
         e.tree.panel.clientWidth = 679;
-        e.roInstances[0].cb();
-        assert.equal(e.handle.isOpen(), false);
+        e.roInstances.find(ro => ro.observed.has(e.tree.panel)).cb();
+        assert.equal(e.handle.mode(), 'drawer');
         assert.equal(e.settings.aiSummaryOpen, true);
         assert.equal(e.persistCalls.length, 0);
-        assert.equal(e.stackHasDrawer(), false, '窄屏不自动弹抽屉');
+        assert.equal(e.stackHasDrawer(), true);
 
         // 回到 680px（680-300=380）：恢复并排
         e.tree.panel.clientWidth = 680;
-        e.roInstances[0].cb();
+        e.roInstances.find(ro => ro.observed.has(e.tree.panel)).cb();
         assert.equal(e.handle.isOpen(), true);
         assert.equal(e.handle.mode(), 'split');
 
@@ -614,7 +738,7 @@ test('摘要打开期间开关不重复入栈、连续开关 50 次无残留栈�
     }
 });
 
-test('底部变更：展开显示倒序记录、0 条禁用常显并收起清空、恢复记录重新可用但保持折叠', () => {
+test('文件变更：默认收起并显示统计，手动展开后新增记录不收起，清零后下一批仍收起', () => {
     const session = {
         id: 's1',
         changes: [
@@ -625,25 +749,80 @@ test('底部变更：展开显示倒序记录、0 条禁用常显并收起清空
     const e = makeEnv({width: 900, aiSummaryOpen: true, session});
     try {
         assert.equal(e.tree.changesBtn.disabled, false);
+        assert.equal(e.tree.changesBtn.getAttribute('aria-expanded'), 'false');
+        assert.equal(e.tree.changesCount.textContent, '2');
+        assert.equal(e.tree.changesBtn.querySelector('.add').textContent, '+15');
+        assert.equal(e.tree.changesBtn.querySelector('.del').textContent, '−5');
+        assert.equal(e.tree.changesList.classList.contains('hidden'), true);
         e.tree.changesBtn.fire('click');
-        assert.equal(e.tree.changesList.classList.contains('hidden'), false);
-        assert.equal(e.tree.changesList.children.length, 2);
-        assert.equal(e.tree.changesList.children[0].dataset.changePath, '/b.ts', '最新记录在前');
+        const rows = e.tree.changesList.querySelector('.ai-sum-change-rows');
+        assert.equal(rows.children.length, 2);
+        assert.equal(rows.children[0].dataset.changePath, '/b.ts', '最新记录在前');
         assert.equal(e.tree.changesBtn.getAttribute('aria-expanded'), 'true');
-        e.tree.changesList.children[0].fire('click');
+        rows.children[0].fire('click');
         assert.deepEqual(e.openedPaths, ['/b.ts']);
         assert.equal(e.tree.changesList.classList.contains('hidden'), false, '点击文件后列表保持展开');
+        session.changes.push({path: '/c.ts', added: 1, removed: 0, time: 3});
+        e.changesReal.updateChangesUI();
+        assert.equal(e.tree.changesBtn.getAttribute('aria-expanded'), 'true');
+        assert.equal(rows.children.length, 3);
 
         session.changes = [];
         e.changesReal.updateChangesUI();
         assert.equal(e.tree.changesBtn.disabled, true);
         assert.equal(e.tree.changesList.classList.contains('hidden'), true);
-        assert.equal(e.tree.changesList.children.length, 0);
+        assert.equal(rows.children.length, 0);
 
         session.changes = [{path: '/c.ts', added: 1, removed: 0, time: 3}];
         e.changesReal.updateChangesUI();
         assert.equal(e.tree.changesBtn.disabled, false);
-        assert.equal(e.tree.changesList.classList.contains('hidden'), true, '恢复记录时仍默认折叠');
+        assert.equal(e.tree.changesList.classList.contains('hidden'), true, '新一批记录不自动展开');
+    } finally {
+        e.cleanup();
+    }
+});
+
+test('按真实路径合并写入、目录开合与全部展开独立；活动记录保留每次写入，切会话重置', () => {
+    const session = {id: 'A', changes: [
+        {path: '/root/a/x.ts', relPath: 'a/x.ts', added: 2, removed: 1, time: 1},
+        {path: '/root/b/x.ts', relPath: 'b/x.ts', added: 4, removed: 0, time: 2},
+        {path: '/ROOT/A/X.ts', relPath: 'a/X.ts', added: 5, removed: 0, time: 3},
+    ]};
+    const e = makeEnv({width: 900, aiSummaryOpen: true, session});
+    try {
+        const list = e.tree.changesList;
+        const rows = list.querySelector('.ai-sum-change-rows');
+        const folders = () => rows.querySelectorAll('.ai-sum-folder');
+        const switchTo = (value: string) => list.querySelector('.ai-sum-change-view').fire('click', {
+            target: list.querySelector(`[data-value="${value}"]`),
+        });
+        assert.equal(e.tree.changesCount.textContent, '3');
+        e.tree.changesBtn.fire('click');
+        assert.equal(rows.querySelectorAll('.ai-change-row').length, 2);
+        assert.equal(rows.querySelector('.add').textContent, '+7');
+        assert.equal(rows.querySelector('.del').textContent, '−1');
+        assert.equal(folders()[0].getAttribute('aria-expanded'), 'true');
+        assert.equal(folders()[1].getAttribute('aria-expanded'), 'false');
+        folders()[0].fire('click');
+        e.changesReal.updateChangesUI();
+        assert.equal(folders()[0].getAttribute('aria-expanded'), 'false');
+        list.querySelector('.ai-sum-all-changes').fire('click');
+        assert.ok(folders().every(f => f.getAttribute('aria-expanded') === 'true'));
+        list.querySelector('.ai-sum-all-changes').fire('click');
+        assert.equal(folders()[0].getAttribute('aria-expanded'), 'false');
+        switchTo('activity');
+        assert.equal(rows.children.length, 3);
+        assert.equal(rows.children[0].dataset.changePath, '/ROOT/A/X.ts');
+        assert.ok(rows.children[0].querySelector('.ai-change-time'));
+        switchTo('files');
+        assert.equal(folders()[0].getAttribute('aria-expanded'), 'false');
+        switchTo('activity');
+        e.setSession({...session, id: 'B'});
+        e.handle.invalidate('session');
+        assert.equal(e.tree.changesBtn.getAttribute('aria-expanded'), 'false');
+        assert.equal(rows.children.length, 0);
+        e.tree.changesBtn.fire('click');
+        assert.equal(folders()[0].getAttribute('aria-expanded'), 'true');
     } finally {
         e.cleanup();
     }
@@ -656,12 +835,12 @@ test('群聊模式隐藏开关与面板并撤销并排让位；切会话折叠�
         e.tree.changesBtn.fire('click');
         assert.equal(e.tree.changesList.classList.contains('hidden'), false);
 
-        // 切会话到 B（B 首次进入待答默认展开，旧会话变更列表收起）
+        // 切到空会话，不展示旧内容。
         e.setSession({id: 'B', changes: [], pendingAsks: []});
         e.handle.invalidate('session');
         assert.equal(e.tree.changesList.classList.contains('hidden'), true);
-        assert.equal(e.secMeta('pending'), '0');
-        assert.equal(e.secEl('pending').dataset.open, 'true');
+        assert.equal(e.secMeta('pending'), '暂无待处理');
+        assert.equal(e.secEl('pending').dataset.open, 'false');
 
         // 切群聊
         e.tree.panel.classList.add('ai-group-mode');
@@ -720,7 +899,7 @@ test('index.html 静态模板与 createAIDomRefs 集成：无新增静态裸 but
         assert.equal(tree.el.changesBtn.disabled, true);
         assert.ok(tree.el.changesBtn.querySelector('#ai-changes-count'));
         assert.equal(tree.el.summaryBtn.parentElement, tree.actions);
-        assert.equal(tree.actions.children[tree.actions.children.indexOf(tree.sideBtn) + 1], tree.el.summaryBtn, '开关紧挨 #ai-side-btn');
+        assert.equal(tree.actions.children[tree.actions.children.indexOf(tree.moreBtn) - 1], tree.el.summaryBtn, '开关紧挨 #ai-more');
     } finally {
         env.restore();
     }
@@ -909,7 +1088,7 @@ test('dispose 后外部按钮与拖拽监听全部解绑、内部节点清空、
         e.tree.toggleBtn.fire('click');
         assert.equal(e.handle.isOpen(), false);
         assert.equal(e.persistCalls.length, persistBefore, 'dispose 后点标题栏开关不再改设置或落盘');
-        assert.equal(e.tree.bodyRoot.children.length, 0, '摘要内部分区节点已清理');
+        assert.equal(e.tree.bodyRoot.querySelectorAll('.ai-sum-sec').length, 0, '摘要内部分区节点已清理');
         assert.equal(e.tree.panel.classList.contains('ai-summary-open'), false);
     } finally {
         (e.tree.el.summaryBtn as any).fire('click');
@@ -926,6 +1105,7 @@ test('抽屉悬浮卡变更列表 max-height 以面板高度为基准（不被�
         e.handle.toggle();
         assert.equal(e.handle.mode(), 'drawer');
         e.tree.root.clientHeight = 120; // 模拟 height:auto 卡片在列表展开前的实际高度
+        assert.equal(e.tree.changesBtn.getAttribute('aria-expanded'), 'false');
         e.handle.toggleChanges();
         assert.equal(e.tree.root.styleMap.get('--ai-sum-changes-max'), '385px', '700 * 0.55 = 385，而非 120 * 0.55');
     } finally {
@@ -945,4 +1125,281 @@ test('Esc 关闭抽屉把焦点还给标题栏开关（restoreFocus 路径）', 
     } finally {
         e.cleanup();
     }
+});
+
+test('会话摘要跟随分屏和宽度切换，聊天按各自工作工具开关显示入口', t => {
+    const html = readFileSync(new URL('../../../index.html', import.meta.url), 'utf8');
+    const fixture = '<div id="top-row"><div id="tabs-host"></div>'
+        + html.slice(html.indexOf('<aside id="ai-panel"'), html.indexOf('<div id="ai-session-pop"'))
+        + '</div></div><div id="ai-dialog"></div></aside></div>';
+    const css = readFileSync(new URL('../../../src/styles/ai.css', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../../src/styles/settings.css', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../../src/styles/ai/summary.css', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../../src/styles/ai/continuous-goal.css', import.meta.url), 'utf8')
+        + ':root{--sp-2:4px;--sp-4:8px;--sp-6:12px;--ai-fullscreen-width:min(100%,920px)}*{box-sizing:border-box}';
+    return inBrowser(t, ['./src/ai/panel/ai-conversation-summary.ts','./src/ai/panel/ai-dom-refs.ts','./src/ai/compose/panel-goal-runtime.ts','./src/ai/session/ai-session-list.ts'],
+        async (api, check) => {
+            const main = document.querySelector<HTMLElement>('#ai-panel')!;
+            const row = document.querySelector<HTMLElement>('#top-row')!;
+            const tabs = document.querySelector<HTMLElement>('#tabs-host')!;
+            row.style.width='680px';
+            main.classList.remove('hidden');
+            main.classList.add('ai-fullscreen');
+            main.style.cssText = 'position:relative;width:680px;height:500px';
+            const el = api.createAIDomRefs(main);
+            const noop = () => {};
+            const settings = {aiSummaryOpen:true, aiSummaryWidth:300};
+            const session = (id:string) => ({id, messages:[], todos:[{content:id,status:'pending'}],
+                changes:[{path:id,added:5,removed:1}]});
+            const parent = session('main');
+            let viewing:any=parent;
+            const listeners=new Set<()=>void>();
+            const subscribe=(listener:()=>void)=>{listeners.add(listener);return ()=>listeners.delete(listener);};
+            const select=(next:any)=>{viewing=next;for(const listener of listeners) listener();};
+            const goals=api.createContinuousGoalDomain({
+                selection:{subscribe}, currentSession:()=>viewing,
+                isSideChat:(s:any)=>!!s.sideOf,isArchived:()=>false,
+            });
+            const goal=main.querySelector<HTMLButtonElement>('#ai-continuous-goal')!;
+            const child = {id:'child',sideOf:'main',sideChatMode:'work',title:'检查布局',archivedAt:0,unread:''};
+            const streams = new Map([['child',{stopped:false}]]);
+            const stopped: string[] = [];
+            let action = 'generate';
+            const records = [parent,child,{...child,id:'other',sideOf:'elsewhere'}];
+            let opened = '';
+            const list = api.createAISessionList({
+                ui:{updateHeadHud:noop,onSummaryInvalidate:(kind:string)=>panels.invalidate(kind)}, el:{},
+                getSessions:()=>records, currentSession:()=>viewing, sessionById:id=>records.find(s=>s.id===id),
+                side:{drafts:()=>[],outlet:()=>noop},switchSession:async id=>{opened=id;return {outcome:'side-tab'};},
+                aiWorkspaceKey:String,aiWorkspaceName:String,sessionWorkspacePath:()=>'',windowWorkspacePath:()=>'',
+                streams,sessionHasLiveBgJob:()=>false,reading:id=>viewing?.id===id,stop:{
+                    action:id=>streams.has(id) && !streams.get(id)?.stopped ? action : '',
+                    request:(id,kind)=>{stopped.push(id+'/'+kind);streams.set(id,{stopped:true});return '已请求停止生成';},
+                },
+            });
+            const panels = api.createSummaryPanels({
+                elements:{panel:main, root:el.summaryPanel,toggleBtn:el.summaryBtn},
+                sessions:{current:()=>viewing,sides:list.summarySides,reveal:noop},settings,persistLight:()=>{throw Error('标签页写入全局偏好');},
+                subagents:{hudSummaryStats:()=>({agentsTotal:0,termsTotal:0,termsRunning:0}),hideChipsPop:noop},
+                timers:{summaryState:()=>({visible:false}),unmountPop:noop},schedules:{summaryState:()=>({visible:false})},
+                pending:{list:()=>[]}, mailbox:{count:()=>0}, desktop:{enabledOn:()=>false},
+                changes:{updateChangesUI:noop,setChangesViewListener:noop,
+                    renderChangesListInto:(host,folders,all,s)=>{host.textContent=s.changes[0].path;}},
+                hideLegacyOverlays:noop,
+            },subscribe);
+            const make = (kind:string,width:number) => {
+                const box = document.createElement('section');
+                box.className = 'conversation-view ' + (kind==='subagent'?'agentview-root':'sidechat-root');
+                box.dataset.conversation = kind;
+                box.style.cssText = 'height:500px;width:'+width+'px';
+                box.innerHTML = (kind==='subagent' ? '<div class="ai-agent-view-head"></div>' : '<button class="sidechat-more"></button>')
+                    + '<div class="ai-messages"></div><div class="ai-todos"></div><div class="ai-composer"></div>';
+                tabs.append(box);
+                return box;
+            };
+            const drawer = (box:HTMLElement)=>box.classList.contains('ai-summary-drawer');
+            const chatWidth = (box:HTMLElement)=>box.querySelector<HTMLElement>('.ai-messages')!.offsetWidth;
+            const hidden=(button:HTMLElement)=>getComputedStyle(button).display==='none';
+            el.todos.classList.remove('hidden');
+            check(hidden(el.todos),'摘要并排时隐藏主输入框上方任务栏');
+            const primary={...session('plain'),mode:'chat',workTools:false};
+            const secondary={...session('second'),mode:'chat',workTools:false};
+            const chat=make('chat',900);
+            const chatTab=panels.mount(chat,()=>secondary);
+            check(!hidden(goal) && !hidden(el.summaryBtn) && hidden(chatTab.button),'工作面板保留入口，单聊标签默认隐藏摘要');
+            goal.click();
+            select(primary);
+            check(hidden(goal) && !document.querySelector('.ai-goal-popover'),'切到单聊隐藏持续模式并收回弹层');
+            check(hidden(el.summaryBtn) && !main.classList.contains('ai-summary-open'),'主面板默认聊天不保留摘要占位');
+            check(!hidden(el.todos),'关闭摘要后恢复主输入框上方任务栏');
+            primary.workTools=true;
+            panels.invalidate('workTools');
+            check(hidden(goal) && !hidden(el.summaryBtn) && hidden(chatTab.button),'已开启工作工具的主面板只恢复摘要');
+            secondary.workTools=true;
+            chatTab.refresh();
+            chatTab.button.click();
+            check(!drawer(chat) && chatWidth(chat)===600,'另一聊天标签单独启用并排摘要');
+            primary.workTools=false;
+            panels.invalidate('workTools');
+            check(hidden(el.summaryBtn) && !main.classList.contains('ai-summary-open') && chat.classList.contains('ai-summary-open'),'主面板退出工具不影响其他标签');
+            secondary.workTools=false;
+            panels.invalidate('workTools');
+            check(hidden(chatTab.button) && !chat.classList.contains('ai-summary-open'),'标签页收回工具立即关闭摘要');
+            select(parent);
+            check(!hidden(goal) && !hidden(el.summaryBtn) && settings.aiSummaryOpen,'切回工作会话恢复两个入口和原有偏好');
+            chatTab.dispose();
+            const side = make('side',679);
+            const agent = make('subagent',680);
+            const mainTab = make('main',850);
+            const sideSession = {...session('side'),sideOf:'main'};
+            const tab = panels.mount(side,()=>sideSession);
+            const other = panels.mount(mainTab,()=>parent);
+            const sub = panels.mountAgentActivity(agent, document.createElement('div'),noop);
+            sub.refresh({...session('agent'),parentSessionId:'side'});
+            other.button.click();
+            sub.button.click();
+            tab.button.click();
+            const sides = (box:HTMLElement)=>box.querySelector<HTMLElement>('[data-kind="sidechats"]')!;
+            check(hidden(sides(side)) && hidden(sides(agent)), '侧聊与子代理不显示主会话的侧聊');
+            for (const box of [main,mainTab]) {
+                check(sides(box).dataset.open==='true','运行中的侧聊自动展开');
+                sides(box).querySelector<HTMLElement>('.ai-sum-sec-head')!.click();
+                list.renderSessionList();
+                await Promise.resolve();
+                check(sides(box).dataset.open==='false','手动收起后同一轮刷新不强开');
+                check(sides(box).querySelector('.ai-sum-sec-head .ai-session-status.running .ai-session-status-spin'),'收起时显示运行中转环');
+                sides(box).querySelector<HTMLElement>('.ai-sum-sec-head')!.click();
+                check(sides(box).querySelectorAll('.ai-sum-side').length===1,'只列出本会话的侧聊');
+                check(!sides(box).querySelector('.ai-sum-sec-head .ai-session-status') &&
+                    sides(box).querySelector('.ai-sum-side .running')?.getAttribute('aria-label')==='会话运行中','展开后状态跟随侧聊行');
+            }
+            const firstSide = sides(main).querySelector<HTMLElement>('.ai-sum-side')!;
+            const spin = firstSide.querySelector('.ai-session-status-spin');
+            firstSide.focus();
+            list.renderSessionList();
+            await Promise.resolve();
+            check(spin && firstSide.querySelector('.ai-session-status-spin')===spin,'重复刷新保留运行中的转环');
+            const stop = sides(mainTab).querySelector<HTMLButtonElement>('.ai-session-stop')!;
+            check(stop.getAttribute('aria-label')==='停止生成' && !firstSide.contains(stop),'侧聊有独立停止按钮');
+            action='compact';
+            stop.click();
+            await Promise.resolve();
+            check(!stopped.length && sides(mainTab).querySelector('.ai-session-stop')?.getAttribute('aria-label')==='取消压缩','旧动作不会取消新任务');
+            action='generate';
+            list.renderSessionList();
+            await Promise.resolve();
+            const activeStop = sides(mainTab).querySelector<HTMLButtonElement>('.ai-session-stop')!;
+            child.sideOf='elsewhere';
+            activeStop.click();
+            check(!stopped.length,'侧聊归属变化后旧按钮不可停止');
+            child.sideOf='main';
+            activeStop.click();
+            activeStop.click();
+            await Promise.resolve();
+            check(stopped.join(',')==='child/generate' && !opened && viewing===parent,'只停止指定侧聊一次，保留主会话且不跳转');
+            check([main,mainTab].every(box=>!sides(box).querySelector('.ai-session-stop')),'请求停止后各摘要同步移除停止按钮');
+            check(document.activeElement===firstSide && firstSide.querySelector('.ai-session-status.stopping'),'请求停止只替换徽标，保留焦点');
+            streams.clear();
+            for (const state of ['done','error','']) {
+                child.unread=state;
+                list.renderSessionList();
+                await Promise.resolve();
+                check([main,mainTab].every(box=>sides(box).dataset.open===String(state==='error')),'完成未读只提示，错误自动展开，已读收起 '+state);
+                check([main,mainTab].every(box=>state ? sides(box).querySelector('.ai-session-status.'+state+' .ai-session-status-dot') :
+                    !sides(box).querySelector('.ai-session-status')),'完成、出错和已读同步 '+state);
+            }
+            const refreshSides = async () => { list.renderSessionList(); await Promise.resolve(); };
+            Object.assign(child,{messages:[{approval:{state:'pending'}}]});
+            await refreshSides();
+            check(sides(main).dataset.open==='true','待审批自动展开');
+            check(!sides(main).querySelector('.ai-session-stop'),'待审批但没有可停止任务时无停止按钮');
+            sides(main).querySelector<HTMLElement>('.ai-sum-sec-head')!.click();
+            await refreshSides();
+            check(sides(main).dataset.open==='false' && sides(mainTab).dataset.open==='true','手动收起仅影响本摘要');
+            Object.assign(child,{messages:[]});
+            await refreshSides();
+            streams.set('child',{stopped:false});
+            await refreshSides();
+            check(sides(main).dataset.open==='true','进入下一轮运行重新自动展开');
+            sides(mainTab).querySelector<HTMLElement>('.ai-sum-sec-head')!.click();
+            other.button.click();
+            streams.clear();
+            await refreshSides();
+            streams.set('child',{stopped:false});
+            await refreshSides();
+            check(!mainTab.classList.contains('ai-summary-open'),'新一轮不会打开已关闭的摘要');
+            other.button.click();
+            check(sides(mainTab).dataset.open==='true','关闭摘要期间完成上一轮不残留手动收起状态');
+            streams.clear();
+            await refreshSides();
+            for (const box of [main,mainTab]) sides(box).querySelector<HTMLElement>('.ai-sum-sec-head')!.click();
+            sides(mainTab).querySelector<HTMLElement>('.ai-sum-side')!.click();
+            await Promise.resolve();
+            check(opened==='child','点击侧聊走会话导航');
+            child.title='新标题';
+            list.renderSessionList();
+            await Promise.resolve();
+            check([main,mainTab].every(box=>sides(box).querySelector('.ai-sum-side')?.textContent==='新标题'),'改名同步所有摘要');
+            child.archivedAt=1;
+            list.renderSessionList();
+            check(hidden(sides(main)) && hidden(sides(mainTab)),'单独归档后隐藏空分区');
+            check(drawer(side) && !drawer(agent) && chatWidth(agent)===380 && chatWidth(side)===679,'侧聊和子代理各按自身宽度切换');
+            const card = side.querySelector<HTMLElement>('.conversation-summary')!;
+            const body = card.querySelector<HTMLElement>('.ai-summary-body')!;
+            const longList = document.createElement('div');
+            longList.style.height = '1200px';
+            body.append(longList);
+            check(card.offsetHeight === 300, '500px 高的会话中悬浮摘要最多占六成');
+            body.scrollTop = 100;
+            check(body.scrollTop === 100, '长摘要在卡片正文内滚动');
+            side.style.height = '1000px';
+            check(card.offsetHeight === 480, '高窗口中悬浮摘要不超过 480px');
+            longList.remove();
+            side.style.height = '500px';
+            check(!drawer(mainTab) && chatWidth(mainTab)===550 && !drawer(main) && main.classList.contains('ai-summary-open'),'单栏主会话标签和全屏主面板均并排');
+            const summaryLeft = (box: HTMLElement)=>box.querySelector<HTMLElement>('.conversation-summary,#ai-summary-panel')!.getBoundingClientRect().left;
+            for (const selector of ['.conversation-summary-btn','.sidechat-more','.ai-composer']) {
+                check(mainTab.querySelector(selector)!.getBoundingClientRect().right <= summaryLeft(mainTab),selector+' 给右侧摘要让位');
+            }
+            const split = document.createElement('div');
+            split.className = 'esplit esplit-row';
+            tabs.append(split);
+            split.append(mainTab);
+            await Promise.resolve();
+            check(drawer(mainTab) && chatWidth(mainTab)===850,'上下分屏未改变宽度，摘要仍切换为悬浮');
+            tabs.append(mainTab);
+            split.remove();
+            await Promise.resolve();
+            check(!drawer(mainTab) && chatWidth(mainTab)===550,'合并分屏后恢复并排');
+            const messages=main.querySelector<HTMLElement>('#ai-messages')!;
+            main.classList.replace('ai-fullscreen','ai-dock');
+            await Promise.resolve();
+            check(drawer(main) && drawer(mainTab) && chatWidth(main)===main.clientWidth,'停靠在编辑区旁边时，两侧聊天都保留原宽');
+            row.style.width='1420px';
+            main.style.width='1420px';
+            for (const state of ['ai-dock-fill','ai-editor-collapsed']) {
+                row.classList.add(state);
+                await Promise.resolve();
+                check(!drawer(main) && chatWidth(main)===1120 && messages.getBoundingClientRect().right===summaryLeft(main),state+' 消息区止于摘要左边界');
+                const composer = main.querySelector<HTMLElement>('.ai-composer')!;
+                check(parseFloat(getComputedStyle(messages).paddingLeft)===100 && composer.offsetWidth===920 &&
+                    composer.getBoundingClientRect().left===messages.getBoundingClientRect().left+100,state+' 消息和输入框一起在剩余空间居中');
+                row.classList.remove(state);
+                await Promise.resolve();
+                check(drawer(main) && chatWidth(main)===1420,'等宽恢复分屏时立即释放占位');
+            }
+            main.classList.replace('ai-dock','ai-fullscreen');
+            await Promise.resolve();
+            check(!drawer(main) && messages.clientWidth===main.clientWidth-300,'回到全屏时保持展开，按原宽并排');
+            const ids = [...document.querySelectorAll('[id]')].map(el=>el.id);
+            check(ids.length===new Set(ids).size,'所有控件和分区 ID 唯一');
+            for (const [box,id] of [[side,'side'],[agent,'agent']] as const) {
+                box.querySelector<HTMLElement>('[data-kind="todos"] .ai-sum-sec-head')!.click();
+                check(box.querySelector('.ai-todo-text')?.textContent===id,'独立任务 '+id);
+                box.querySelector<HTMLElement>('.ai-sum-changes-btn')!.click();
+                check(box.querySelector('.ai-sum-change-rows')?.textContent===id,'独立改动 '+id);
+                check(box.querySelector('.ai-sum-changes-stat .add')?.textContent==='+5','改动统计');
+            }
+            side.style.width='800px';
+            agent.style.width='480px';
+            row.style.width='400px';
+            const settle = async () => {
+                for (let i=0;i<25 && (drawer(side) || !drawer(main) || !drawer(agent));i++)
+                    await new Promise(r=>setTimeout(r,20));
+            };
+            await settle();
+            check(!drawer(side) && chatWidth(side)===500 && drawer(agent) && chatWidth(agent)===480 && drawer(main),'标签页放宽转并排，缩窄转悬浮');
+            check(side.querySelector('.ai-sum-change-rows')?.textContent==='side','跨阈值保留展开分区');
+            const taskBar = (box:HTMLElement)=>box.querySelector<HTMLElement>('.ai-todos')!;
+            check(hidden(taskBar(side)) && hidden(taskBar(agent)),'并排和抽屉摘要都隐藏各自的任务栏');
+            tab.button.click();
+            check(!hidden(taskBar(side)) && hidden(taskBar(agent)),'只恢复关闭摘要的标签页任务栏');
+            check(settings.aiSummaryOpen && !side.classList.contains('ai-summary-open'),'单独关闭标签页摘要');
+            sub.dispose();
+            check(!agent.querySelector('.conversation-summary') && drawer(main),'销毁一个悬浮层不关闭其他层');
+            panels.dispose();
+            goals.dispose();
+            check(!listeners.size,'释放两个主面板会话切换监听');
+            check(!document.querySelector('.conversation-summary,.ai-summary-open'),'释放全部实例');
+        }, css, fixture, {strict:true});
 });

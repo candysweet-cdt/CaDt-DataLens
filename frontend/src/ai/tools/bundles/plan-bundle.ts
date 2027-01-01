@@ -12,7 +12,7 @@
 //      消息不再承载计划内容——对话区只留 submit_plan 工具卡。
 //
 // windows_control_mode 的 enter 分支是安全面：上游低级键盘钩子闸（旧配置会吞掉用户键盘）
-// 必须先过；未启用时要引导用户走 request_desktop_control 的危险审批卡，**不许**改用
+// 必须先过；未启用时要引导用户走 request_desktop_control 申请授权，**不许**改用
 // run_command 跑 Add-Type / SendKeys 模拟输入——那会绕过「AI 正在控制你的电脑」提示。
 
 import {aiTextOf} from '../../core/ai-constants.ts';
@@ -32,7 +32,6 @@ export type PlanBundleDeps = {
     session: {
         /** 按 id 查会话（判「是不是子会话」用）。 */
         byId: (id: string) => any;
-        current: () => any;
         persist: () => void;
         scopeOf: (session: any) => string;
     };
@@ -49,8 +48,8 @@ export type PlanBundleDeps = {
     };
     /** 面板视图：是否可见 + 消息重绘。 */
     view: {
-        isOpen: () => boolean;
-        renderMessages: (force: boolean) => void;
+        renderMessages: (session:any) => void;
+        workToolsChanged?: (session:any) => void;
     };
     /** 桌面控制：模块句柄 + 释放 + 输入闸 + 可用性刷新与当前态。 */
     desktop: {
@@ -309,7 +308,7 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
                 ts: Date.now(),
             });
             deps.session.persist();
-            if (deps.view.isOpen() && deps.session.current() === ctx.session) deps.view.renderMessages(true);
+            deps.view.renderMessages(ctx.session);
             return '计划已提交（' + planShape.lines + ' 行 · ' + planShape.chars + ' 字），但「用户尚未批准」。' +
                 commandNotes +
                 '请立即停止本轮：不要开始执行、不要调用 todo_write 建任务清单、不要继续读代码或写文件，' +
@@ -376,8 +375,8 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
             }
             if (entered.reason === 'not-enabled') {
                 return '本会话尚未启用桌面控制。请立即调用 app_control 的 '
-                    + 'request_desktop_control（params 传 {"reason":"<一句话说明要控制什么>"}）向用户申请——'
-                    + '用户会看到一张危险审批卡，批准后本会话即启用，再调 windows_control_mode(action=enter) 进入控制模式。'
+                    + 'request_desktop_control（params 传 {"reason":"<一句话说明要控制什么>"}）申请授权。'
+                    + '完全权限下直接授权，其他权限需用户批准。启用后，再调 windows_control_mode(action=enter) 进入控制模式。'
                     + '不要改用 run_command 跑 PowerShell / Add-Type / SendKeys / user32 模拟鼠标键盘：'
                     + '那会绕过用户可见的「AI 正在控制你的电脑」提示与授权流程。'
                     + '若用户拒绝，就如实告知并请他自己操作或明确指示其他做法。';
@@ -409,10 +408,11 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
                 if (!live.workTools) return '当前未开启工作工具（无需退出）。';
                 live.workTools = false;
                 deps.session.persist();
+                deps.view?.workToolsChanged?.(live);
                 return '已收回工作工具：下一轮起只剩聊天工具。';
             }
             if (live.workTools) return '工作工具已开启，无需重复进入。';
-            // 完全权限档：进入后改文件、跑命令都不再逐次确认——切入口本身确认一次（全档必弹，同桌面控制申请）。
+            // 完全权限档：进入后改文件、跑命令都不再逐次确认——切入口本身确认一次（全档必弹）。
             // 其余档位每个动作仍按档位审批，直接进入。
             if (deps.approval && deps.session.scopeOf(live) === 'full') {
                 const reason = aiTextOf(input.reason).replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -427,6 +427,7 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
             }
             live.workTools = true;
             deps.session.persist();
+            deps.view?.workToolsChanged?.(live);
             return '已开启工作工具。下一轮以实际工具列表为准；权限档、计划模式和审批规则不变。';
         },
     };

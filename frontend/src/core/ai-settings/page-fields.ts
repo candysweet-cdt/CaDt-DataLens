@@ -2,6 +2,7 @@
 //
 // 只处理「页面可独立读写」的字段：偏好、个性化、提示词、AI 通用配置、权限策略、脱敏账号摘要。
 // 绝不返回 profiles 完整对象 / apiKey / baseURL / extraHeaders；模型选项只暴露 ref 与显示名。
+import {accountWebSocketEnabled} from './account-editor-model.ts';
 import {normalizePersona} from './persona.ts';
 import {normalizePromptCatalog, type AIPromptTemplate} from './prompts.ts';
 import {
@@ -20,7 +21,7 @@ import {
 } from '../reasoning/levels.ts';
 
 export const AI_PAGE_CONFIG_KEYS = [
-    'preferences', 'persona', 'outputLanguage', 'memoryMode', 'autoCompact', 'autoCompactThreshold',
+    'preferences', 'persona', 'outputLanguage', 'memoryMode', 'autoCompact',
     'autoTitle', 'autoTitleRefresh', 'suggestNext', 'suggestStyle', 'suggestAdaptive', 'suggestBehavior', 'suggestBehaviorUse', 'logEnabled', 'worklogEnabled', 'appControlEnabled',
     'retryMax', 'toolFailureMax', 'subAgentMax', 'subAgentMaxDepth', 'subAgentRounds', 'skillIndexMaxUser',
     'askTimeout', 'askTimeoutAction', 'idleTimeoutSec',
@@ -139,7 +140,6 @@ export type PageConfigView = {
     outputLanguage: AIPageOutputLanguage;
     memoryMode: 'workspace' | 'app';
     autoCompact: boolean;
-    autoCompactThreshold: number;
     autoTitle: boolean;
     autoTitleRefresh: boolean;
     suggestNext: boolean;
@@ -210,7 +210,6 @@ export function readPageField(view: PageConfigView, key: keyof PageConfigView, r
         case 'outputLanguage': return normalizeOutputLanguage(raw?.outputLanguage);
         case 'memoryMode': return raw?.memoryMode === 'app' ? 'app' : 'workspace';
         case 'autoCompact': return pageFlag(raw, 'autoCompact', true);
-        case 'autoCompactThreshold': return aiClampNumber(Number(raw?.autoCompactThreshold) || 0.8, 0.5, 0.95, 0.8);
         case 'autoTitle': return pageFlag(raw, 'autoTitle', true);
         case 'autoTitleRefresh': return pageFlag(raw, 'autoTitleRefresh', false, false);
         case 'suggestStyle': return pageFlag(raw, 'suggestStyle', false, false);
@@ -283,7 +282,6 @@ export function writePageField(raw: Record<string, unknown>, key: keyof PageConf
         case 'outputLanguage': temp.outputLanguage = normalizeOutputLanguage(value); break;
         case 'memoryMode': temp.memoryMode = value === 'app' ? 'app' : 'workspace'; break;
         case 'autoCompact': temp.autoCompact = !!value; break;
-        case 'autoCompactThreshold': temp.autoCompactThreshold = aiClampNumber(value, 0.5, 0.95, 0.8); break;
         case 'autoTitle': temp.autoTitle = !!value; break;
         case 'autoTitleRefresh': temp.autoTitleRefresh = !!value; break;
         case 'suggestNext': temp.suggestNext = !!value; break;
@@ -391,6 +389,8 @@ export type AIAccountEditModel = {
     model: string;
     contextWindow: number;
     outputWindow: number;
+    defaultCtxLimit?: number;
+    roundLimit?: number;
     rpm: number;
     modalities: Record<string, boolean>;
     reasoningMode: string;
@@ -416,6 +416,7 @@ export type AIAccountEditView = {
     modelEditable: boolean;
     temperature: number;
     fullUrl: boolean;
+    preferWebSocket: boolean;
     proxy: string;
     note: string;
     extraBodyText: string;
@@ -449,6 +450,8 @@ export type AIAccountSaveInput = {
     activeModelId?: string;
     temperature?: number;
     fullUrl?: boolean;
+    /** 缺省仅在未改请求目标时保留原账号的显式开启值。 */
+    preferWebSocket?: boolean;
     proxy?: string;
     note?: string;
     /** 请求体覆盖 JSON 文本；空串 = 清空；缺省 = 保留原值。 */
@@ -503,6 +506,8 @@ function editModelOf(entry: any): AIAccountEditModel {
         model: typeof source.model === 'string' ? source.model.trim() : '',
         contextWindow: aiClampInt(source.contextWindow, 2048, 8388608, 262144),
         outputWindow: aiClampInt(source.outputWindow != null ? source.outputWindow : source.maxTokens, 1, 2097152, 65536),
+        defaultCtxLimit: aiClampInt(source.defaultCtxLimit, 0, 8388608, 0),
+        roundLimit: aiClampInt(source.roundLimit, 0, Number.MAX_SAFE_INTEGER, 0),
         rpm: aiClampInt(source.rpm, 0, 6000, 0),
         modalities: normalizeModalitiesField(source.modalities),
         reasoningMode,
@@ -550,6 +555,7 @@ export function accountEditView(raw: any, id: string): AIAccountEditView | null 
         modelEditable: !group,
         temperature: aiClampNumber(profile.temperature, 0, 2, 0),
         fullUrl: profile.fullUrl === true,
+        preferWebSocket: accountWebSocketEnabled(profile),
         proxy: typeof profile.proxy === 'string' ? profile.proxy : '',
         note: String(profile.note == null ? '' : profile.note),
         extraBodyText: Object.keys(extraBody).length ? JSON.stringify(extraBody, null, 2) : '',
@@ -691,6 +697,8 @@ function buildAccountModels(input: AIAccountModelSaveInput[], previous: any[], m
             thinkingBudget: aiClampInt(
                 item.thinkingBudget !== undefined ? item.thinkingBudget : base.thinkingBudget,
                 1024, 393215, 8000),
+            defaultCtxLimit: aiClampInt(item.defaultCtxLimit ?? base.defaultCtxLimit, 0, 8388608, 0),
+            roundLimit: aiClampInt(item.roundLimit ?? base.roundLimit, 0, Number.MAX_SAFE_INTEGER, 0),
             rpm: aiClampInt(item.rpm !== undefined ? item.rpm : base.rpm, 0, 6000, 0),
             note: String(item.note !== undefined ? item.note : (base.note || '')).trim().slice(0, 200),
             autoFilled: item.contextWindow !== undefined || item.outputWindow !== undefined || item.modalities !== undefined
@@ -789,6 +797,12 @@ export function applyAccountSave(
         builtModels = built.models;
     }
 
+    const fullUrl = input.fullUrl === undefined ? existing?.fullUrl === true : input.fullUrl === true;
+    const unchanged = existing && existing.provider === provider && existing.baseURL === baseURL
+        && (existing.fullUrl === true) === fullUrl;
+    const preferWebSocket = accountWebSocketEnabled({provider, baseURL, fullUrl,
+        preferWebSocket: input.preferWebSocket === undefined && unchanged ? existing.preferWebSocket : input.preferWebSocket,
+    });
     if (existing) {
         existing.name = name;
         existing.provider = provider;
@@ -797,7 +811,8 @@ export function applyAccountSave(
         if (nextKey) existing.apiKey = nextKey;
         else if (input.clearKey === true) existing.apiKey = '';
         if (temperature !== null) existing.temperature = temperature;
-        if (input.fullUrl !== undefined) existing.fullUrl = input.fullUrl === true;
+        if (input.fullUrl !== undefined) existing.fullUrl = fullUrl;
+        existing.preferWebSocket = preferWebSocket;
         if (proxy !== null) existing.proxy = proxy;
         if (note !== null) existing.note = note;
         if (catalogPlatform !== null) existing.catalogPlatform = catalogPlatform;
@@ -841,7 +856,7 @@ export function applyAccountSave(
         groupId: newGroupId,
         note: note || '',
         temperature: temperature !== null ? temperature : ACCOUNT_DEFAULTS.temperature,
-        fullUrl: input.fullUrl === true,
+        fullUrl, preferWebSocket,
         proxy: proxy !== null ? proxy : ACCOUNT_DEFAULTS.proxy,
     };
     if (input.privacyEnabled === true) profile.privacy = {enabled: true, level: normalizePrivacyLevel(input.privacyLevel)};

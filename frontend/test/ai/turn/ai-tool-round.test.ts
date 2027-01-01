@@ -41,7 +41,7 @@ function makeWorld(overrides = {}) {
         // R7：同域读口与兄弟域收成端口，测试按契约提供方法。
         streams: {get: () => s},
         sessions: {byId: () => session},
-        view: {open: () => true, session: () => session},
+        view: {visible: () => true},
         scope: {tools: () => [{name: 'read_file'}], resolvePath: (v) => 'D:/w/' + v, redact: (t) => t},
         audit: {
             toolEvent: (x, id, name, phase) => calls.audit.push(phase + ':' + name),
@@ -105,6 +105,23 @@ test('参数彻底不可修 → 不执行，把错误当工具结果回给模型
     assert.equal(msg.status, 'error');
     assert.equal(msg.content, '参数不是合法 JSON');
     assert.deepEqual(w.calls.audit, ['start:read_file', 'end:read_file'], '参数非法也要有 start/end 留痕');
+});
+
+test('read_reference：正常、拒绝与非法参数路径都不把一次性编号或错误正文写入操作记录', async () => {
+    const ref = 'R0123456789abcdef';
+    for (const path of ['ok', 'deny', 'invalid']) {
+        const activity = [];
+        const w = makeWorld({
+            audit: {toolEvent() {}, approvalEvent() {}, activity: (...args) => activity.push(args)},
+            executeTool: async () => path === 'deny' ? '【tool:error】code=DENY retryable=no\nprivate' : 'private',
+        });
+        w.s.tools.push({name: 'read_reference'});
+        const errors = path === 'invalid' ? new Map([['r', 'private ' + ref]]) : new Map();
+        await w.round.handleToolRound(w.s, [call('r', 'read_reference', JSON.stringify({ref}))], errors);
+        const trace = JSON.stringify(activity);
+        assert.match(trace, /read_reference/);
+        assert.doesNotMatch(trace, /private|R0123456789abcdef/);
+    }
 });
 
 test('单个调用成功：messages 顺序 = 调用顺序，工具消息落结果并留痕', async () => {

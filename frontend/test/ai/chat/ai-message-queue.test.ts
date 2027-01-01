@@ -2,10 +2,10 @@
 // 方案见 docs/finished-plans/ai-turn-steering.md §6.1。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {composerGenerationHint, createQueueModel, createAIMessageQueue, formatSteerMessage, queuedAttachmentsPayload, persistSafeItem, restorableQueueItems} from '../../../src/ai/chat/ai-message-queue.ts';
+import {composerActivityHint, createQueueModel, createAIMessageQueue, formatSteerMessage, queuedAttachmentsPayload, persistSafeItem, restorableQueueItems} from '../../../src/ai/chat/ai-message-queue.ts';
 // planApprovalKey 已改 import（user 依赖倒置 R1）：真键含 markdown 长度，
 // 不再是测试桩里的 s.id + ':' + plan.ts。夹具必须用同一个函数算键。
-import {planApprovalKey} from '../../../src/ai/chat/ai-plan-approval.ts';
+import {planApprovalKey,createPlanDismissals} from '../../../src/ai/chat/ai-plan-approval.ts';
 
 // createAIMessageQueue 的 deps 声明要求完整的 panel / head DOM 引用与真会话对象，
 // 而队列壳用例只喂被测路径用到的最小桩，形状永远对不上 → 这里统一做一次 as any。
@@ -13,14 +13,10 @@ const makeQueueShell = (deps: any = {}): any => createAIMessageQueue(deps as any
 
 const item = (over = {}) => ({sessionId: 's1', text: 'hi', attachments: [], ...over});
 
-test('聊天不显示生成提示，工作模式保留原有提示和模型名', () => {
-    for (const workTools of [false, true]) {
-        const chat = {mode: 'chat', workTools};
-        assert.equal(composerGenerationHint(chat), '');
-        assert.equal(composerGenerationHint(chat, 'Qwen'), '');
-    }
-    assert.equal(composerGenerationHint({mode: 'work'}), '生成中');
-    assert.equal(composerGenerationHint({mode: 'work'}, 'Qwen'), '生成中 · Qwen');
+test('普通生成无额外提示，保留压缩、排队与插话反馈', () => {
+    assert.equal(composerActivityHint(false), '');
+    assert.equal(composerActivityHint(true), '正在压缩上下文…');
+    assert.equal(composerActivityHint(false,[{}, {delivery:'steer'}]),'已排队 1 条 · 插话 1 条');
 });
 
 test('enqueue：默认 queue 车道，显式 steer 生效，id 是唯一字符串', () => {
@@ -602,6 +598,18 @@ test('输入区有草稿时冲刷被拦；带 ignoreDraft（回答非阻塞提�
 const planSession = () => ({id: 's1', title: '计划会话', planMode: true, messages: [],
     activePlan: {status: 'pending', markdown: '# 计划', ts: 1}});
 // 真键 = id:ts:markdown长度（planApprovalKey 已改 import，模块不再用测试桩）
+test('多标签分别继续规划，重新查看只解除本会话的收起态',()=>{
+    const {setDismissedPlanApproval:set,getDismissedPlanApproval:get}=createPlanDismissals();
+    const a='main:1:4',b='tab:b:2:4';
+    set(a);set(b);
+    assert.equal(get(a),a);
+    assert.equal(get(b),b);
+    set('','tab:b');
+    assert.equal(get(a),a);
+    assert.equal(get(b),'');
+    set('main:3:5');
+    assert.notEqual(get(a),a);
+});
 const PLAN_KEY = planApprovalKey(planSession(), planSession().activePlan);
 const planGuards = (dismissed) => ({
     planApprovalMessage: (s) => (s && s.activePlan && s.activePlan.status === 'pending' ? s.activePlan : null),
@@ -717,6 +725,75 @@ test('restorableQueueItems：纯文本类附件可恢复，媒体附件仍按 pe
     assert.deepEqual(persistSafeItem(mediaOnly).attachments, [], '媒体附件仍被剥离');
 });
 
+test('重复图片快照不含正文，重启只去掉有可信跨度的两处标记，引用与会话位置同步',()=>{
+    const mark='[图片1]',prefix='手写'+mark,id='session-abc',quote='[引用1：内容]';
+    const text=prefix+mark+mark+quote+id;
+    const span=(start:number,mark:string)=>({v:1,start,end:start+mark.length,mark});
+    const images=[0,1].map(i=>({kind:'image',id:'i'+i,resourceId:'r',data:'private-image',
+        composerSpan:span(prefix.length+i*mark.length,mark)}));
+    const attachments=[...images,{kind:'message_quote',id:'q',content:'消息',label:'内容',composerSpan:span(text.indexOf(quote),quote)}];
+    const composerLayout={v:2,resources:[{kind:'image',n:0,number:1,mediaIndex:0,data:'private-image'},
+        {kind:'session',n:0,number:1,sessionId:id}],slots:[...images.map(i=>({kind:'image',n:0,resource:0,start:i.composerSpan.start,mark})),
+        {kind:'session',n:0,resource:1,start:text.indexOf(id),mark:id}]};
+    const safe=persistSafeItem({id:'q1',sessionId:'s1',text,attachments,composerLayout,delivery:'steer'});
+    assert.ok(!JSON.stringify(safe).includes('private-image'));
+    assert.equal(safe.composerLayout?.slots.length,3);
+    const [restored]=restorableQueueItems([JSON.parse(JSON.stringify(safe))],[],null);
+    assert.equal(restored.text,prefix+quote+id);
+    assert.deepEqual(restored.attachments.map(a=>a.kind),['message_quote','missing-media']);
+    assert.ok(restored.attachments[1].id);
+    assert.equal(restored.attachments[1].label,'图片未恢复，请移除并重新附加');
+    assert.deepEqual(restored.attachments[0].composerSpan,span(prefix.length,quote));
+    assert.equal(restored.composerLayout.slots[0].start,prefix.length+quote.length);
+    assert.equal(restored.delivery,'queue');
+    const [again]=restorableQueueItems([persistSafeItem(restored)],[],null);
+    assert.equal(again.text,restored.text);
+    assert.equal(again.attachments.length,2);
+    const only=persistSafeItem({id:'only',sessionId:'s1',text:mark,attachments:[{...images[0],composerSpan:span(0,mark)}]});
+    assert.deepEqual(restorableQueueItems([only],[],null),[]);
+});
+
+test('旧版布局及元素截图提示缺图但不推测手写标记，普通文字不阻断',()=>{
+    const base={sessionId:'s1',text:'[图片1]'};
+    const shot=persistSafeItem({...base,id:'shot',attachments:[{kind:'element',content:'元素',shot:{name:'a.png',data:'private-shot'}}]});
+    assert.ok(!JSON.stringify(shot).includes('private-shot'));
+    const rows=restorableQueueItems([shot,{...base,id:'legacy',attachments:[{kind:'element',shotName:'old.png'}]},
+        {...base,id:'layout',composerLayout:{v:1,slots:[{kind:'image',n:0,start:0,mark:base.text}]}},
+        {...base,id:'tray',composerLayout:{v:2,slots:[],resources:[{kind:'image',n:0,number:1,mediaIndex:0,tray:true}]}},
+        {...base,id:'plain',attachments:[]}],[],null);
+    assert.equal(rows.length,5);
+    for(const row of rows.slice(0,4)) {
+        assert.equal(row.text,base.text);
+        assert.equal(row.attachments.at(-1).kind,'missing-media');
+    }
+    assert.deepEqual(rows[4].attachments,[]);
+});
+
+test('丢图排队项不能自动冲刷、插话或抢占，取回移除后正常项仍可发送',async()=>{
+    const stopped=[];
+    const {ctx,calls}=shellCtx({stopGeneration:s=>stopped.push(s)});
+    const shell=makeQueueShell(ctx);
+    const safe=persistSafeItem({id:'lost',sessionId:'s1',text:'看这张图',attachments:[{kind:'image',data:'secret'}],delivery:'steer'});
+    const [restored]=restorableQueueItems([safe],[],null);
+    shell.insertItem(0,restored);
+    shell.enqueueItem(item({text:'普通文字'}));
+    assert.equal(shell.setDelivery(restored,'steer'),false);
+    assert.equal(shell.hasSteer('s1'),false);
+    assert.deepEqual(shell.drainSteer('s1'),[]);
+    await shell.flushMessageQueue('s1',{ignoreDraft:true});
+    assert.equal(calls.start.length,0);
+    ctx.streams.set('s1',{sessionId:'s1',roundId:'r'});
+    shell.preemptQueuedItem(restored);
+    assert.equal(stopped.length,0);
+    assert.equal(shell.hasInterject('s1'),false);
+    assert.match(calls.flash.at(-1)[0],/图片未恢复/);
+    assert.equal(shell.itemsForSession('s1')[0].attachments[0].kind,'missing-media');
+    assert.ok(shell.removeItem(restored));
+    ctx.streams.clear();
+    await shell.flushMessageQueue('s1');
+    assert.deepEqual(calls.start.map(c=>c.text),['普通文字']);
+});
+
 test('model.restore：原样收回快照条目（id 保留），坏条目过滤，不触发 onChange', () => {
     let fired = 0;
     const model = createQueueModel({onChange: () => { fired += 1; }});
@@ -782,7 +859,6 @@ function makeDispatchShell({turnResult}) {
         compactOf: () => null,
         currentSession: () => session,
         syncStreamView: () => null,
-        currentQueueItems: () => [],
         sessionById: (id) => (id === 's1' ? session : null),
         flash: () => {},
         describeTurnFailure: () => '起轮失败：消息已留在队列',
@@ -829,13 +905,13 @@ test('侧聊排队、插话和抢占都只面向显式目标，离开父会话�
     const {ctx}=shellCtx({currentSession:()=>current,sessionById:(id:string)=>id==='main'?parent:child,
         streams:new Map([['main',main],['child',side]]),getStream:()=>main,stopGeneration:(s:any)=>stopped.push(s)});
     const q=makeQueueShell(ctx);
-    assert.ok(q.queueSide('child','first',[],'queue').ok);
-    assert.ok(q.queueSide('child','second',[],'steer').ok);
+    assert.ok(q.queueComposerPayload('child','first',[],'queue').ok);
+    assert.ok(q.queueComposerPayload('child','second',[],'steer').ok);
     assert.ok(q.hasSteer('child'));
-    assert.ok(q.queueSide('child','now',[],'preempt').ok);
+    assert.ok(q.queueComposerPayload('child','now',[],'preempt').ok);
     assert.deepEqual(stopped,[side]);
     assert.deepEqual(q.itemsForSession('child').map((x:any)=>x.text),['now','first','second']);
     assert.equal(q.itemsForSession('main').length,0);
     current={...parent,id:'other'};
-    assert.equal(q.queueSide('child','late',[],'queue').ok,false);
+    assert.equal(q.queueComposerPayload('child','late',[],'queue').ok,false);
 });

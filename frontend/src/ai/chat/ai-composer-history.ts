@@ -12,6 +12,7 @@
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
 import {splitQuotePrefix} from './ai-quote.ts';
 import {comboSpecFromText} from '../../core/keymap.ts';
+import {isUserAuthoredTurn as isHistoryUserMessage} from '../../core/conversation-policy.ts';
 
 export const DEFAULT_HISTORY_PREV_KEY = 'ArrowUp';
 export const DEFAULT_HISTORY_NEXT_KEY = 'ArrowDown';
@@ -24,14 +25,7 @@ export function isBareCombo(combo: string): boolean {
     return !!combo && !combo.includes('+');
 }
 
-/**
- * 历史召回消息口径：与 ai-inline-edit-controller 的 canInlineEdit 对齐——
- * 只认用户亲手键入的一轮，排除系统注记 / 信箱通知 / 插话 / 静默块 / 应用消息。
- */
-export function isHistoryUserMessage(m: MessageLike | null | undefined): boolean {
-    if (!m || m.role !== 'user') return false;
-    return !m.systemNote && !m.notice && !m.steer && !m.silent && !m.app;
-}
+export {isHistoryUserMessage};
 
 /**
  * 从已发消息还原用户正文：依次剥掉 <system-reminder> 注入前缀与 <quote> 引用前缀，

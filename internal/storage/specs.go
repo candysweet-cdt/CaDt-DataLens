@@ -271,14 +271,13 @@ func (s *Service) specs() []spec {
 		},
 		{
 			id: "ai-sessions", label: "AI 会话记录", scope: ScopeApp, kind: KindDanger,
-			note:    "所有会话的正文 JSONL 与附图（ai-sessions/），是会话的唯一真源；派生索引删了能重建，这里删了就没了。",
+			note:    "所有会话的正文、附图、子代理执行记录和续跑快照（ai-sessions/）。删除后无法从索引恢复。",
 			targets: []target{locTarget(LocAISessions)},
 		},
 		{
-			// 大对象产物区：上下文里的「全文在 xxx」指针指向这里。工具结果删了不丢正式内容，
-			// 但**子代理转录也在里面且不可再生**（重启后读回靠它）——清缓存会一并丢掉。
+			// 旧版子代理转录仍在这里，新版执行记录归根会话所有。
 			id: "ai-artifacts", label: "AI 中间产物（工具结果落盘）", scope: ScopeApp, kind: KindCache, inCache: true,
-			note:    "ai-artifacts/ 里落盘的工具结果全文与子代理转录。工具结果删了不丢正式内容（指针失效、需要时重新调工具）；但子代理转录删了不可恢复，会话里只剩结论摘要。会话删除时对应目录会随删。",
+			note:    "清除 ai-artifacts/ 中的工具结果全文与旧版子代理转录。原工具结果链接会失效，旧版转录无法恢复。新版子代理执行记录仍保留在会话中。",
 			targets: []target{appDirTarget(aiartifact.DirName)},
 		},
 		{

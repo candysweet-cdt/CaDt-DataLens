@@ -13,6 +13,7 @@
 // 由 test/core/packages-boundary.test.ts 强制。
 
 import {iconSvg} from '../../core/icons.ts';
+import {canCreateSideChat} from '../../core/conversation-policy.ts';
 import {renderEmptyState} from '../../core/ui/empty-state.ts';
 import {aiTextOf, aiFormatSessionTime, aiFormatBytes, describeAISchedule, AI_SESSION_READ_LIMIT} from '../core/ai-constants.ts';
 import {sessionActivityTs} from './ai-session-store.ts';
@@ -25,7 +26,7 @@ import {isWorkspaceHidden} from './hidden-workspaces.ts';
 // 只统计当前工作区的非归档会话，按 error > pending > done 取最高优先级的一个；
 // running / '' 不产生点。当前工作区键为空时一律不显示（未打开工作区）。
 
-// ===== 会话排序与徽章（aggregateSessionBadge / orderSessionsWithSides / orderSessionsWithOrchestration） =====
+// ===== 会话排序与徽章（aggregateSessionBadge / orderSessionsWithSides） =====
 export function aggregateSessionBadge(sessions: any, env: any) {
     const list = Array.isArray(sessions) ? sessions : [];
     const statusOf = typeof env.sessionStatus === 'function' ? env.sessionStatus : () => '';
@@ -76,43 +77,6 @@ export function orderSessionsWithSides(list: any) {
         } else {
             roots.push(session);
         }
-    }
-    const out: any[] = [];
-    const seen = new Set();
-    const walk = (session: any) => {
-        if (!session || seen.has(session.id)) return;
-        seen.add(session.id);
-        out.push(session);
-        for (const child of children.get(session.id) || []) walk(child);
-    };
-    for (const session of roots) walk(session);
-    for (const session of source) walk(session);
-    return out;
-}
-
-// 编排批次会话紧跟发起会话（parentSessionId 永不变；仲裁者交接不影响这里）。
-// 只按业务归属分组，不复用 sideOf——批次会话要独立打开，不是分叉快照。
-export function orderSessionsWithOrchestration(list: any) {
-    const source = Array.isArray(list) ? list : [];
-    const byId = new Map(source.map((session: any) => [session.id, session]));
-    const children = new Map();
-    const roots: any[] = [];
-    for (const session of source) {
-        const orc = session && session.orchestration;
-        const parentId = orc && orc.parentSessionId;
-        const parent = parentId ? byId.get(parentId) : null;
-        if (parent && parent !== session && (orc.role === 'work' || orc.role === 'review')) {
-            if (!children.has(parent.id)) children.set(parent.id, []);
-            children.get(parent.id).push(session);
-        } else {
-            roots.push(session);
-        }
-    }
-    // 新批次带 plan 内顺序（work 下标 / review x.5 / 终审 1000+）；旧会话没有 order
-    // 时保持原来的活跃度顺序（稳定排序不改变相对次序）。
-    for (const list of children.values()) {
-        list.sort((a: any, b: any) => (Number(a.orchestration && a.orchestration.order) || 0)
-            - (Number(b.orchestration && b.orchestration.order) || 0));
     }
     const out: any[] = [];
     const seen = new Set();
@@ -314,31 +278,48 @@ export function sessionOverLimitTip(session: any) {
 export const AI_ARCHIVE_VACUUM_MIN_BYTES = 16 * 1024 * 1024;
 
 // ===== 菜单构建（buildSessionMenuItems / buildWorkspaceMenuItems / buildSubgroupMenuItems） =====
+// 横排按钮、普通命令和多层子菜单使用同一份动作表；保留最近工作区的路径参数。
+export function bindSessionMenuActions(items: any[], actions: Record<string, (arg?: any) => unknown>): any[] {
+    return items.map(item => {
+        if (item.row) return {...item, row: bindSessionMenuActions(item.row, actions)};
+        if (item.submenu) return {...item, submenu: bindSessionMenuActions(item.submenu, actions)};
+        if (!item.act) return item;
+        const run = actions[item.act];
+        return run ? {...item, action: () => run(item.arg)} : {...item, disabled: true};
+    });
+}
+
 export function buildSessionMenuItems(session: any, env: any) {
     const pending = Math.max(0, Number(env.pendingNoticeCount(session.id)) || 0);
     const archived = !!session.archivedAt;
+    const chat = session.mode === 'chat';
+    const quick: any[] = [{label: chat ? '新建聊天' : '新建会话', shortLabel: chat ? '新建聊天' : '新建', icon: 'plus', act: 'new'}];
+    if (!archived && !session.sideOf) {
+        if (canCreateSideChat(session, true)) quick.push({label: '新建侧聊', shortLabel: '侧聊', icon: 'sidechat', act: 'newSide'});
+        if (env.canOpenTab) quick.push({label: '在标签页中打开', shortLabel: '标签页', icon: 'layout-dock', act: 'openTab'});
+    }
+    if (!archived) quick.push({
+        label: session.pinned ? '取消置顶' : '置顶会话', shortLabel: session.pinned ? '取消置顶' : '置顶',
+        icon: session.pinned ? 'pin-vertical' : 'pin', act: 'togglePin',
+    });
     const items: any[] = [
-        {label: session.mode === 'chat' ? '新建聊天' : '新建会话', icon: 'plus', act: 'new'},
-        ...(session.mode === 'chat' || (session.sideOf && session.sideChatMode !== 'work') || archived ? [] : [{label: '新建侧聊', icon: 'sidechat', act: 'newSide'}]),
+        quick.length > 1 ? {row: quick} : quick[0],
         {sep: true},
-        {label: session.pinned ? '取消置顶' : '置顶会话', icon: 'pin', disabled: archived, act: 'togglePin'},
         {label: '重命名会话…', icon: 'rename', act: 'rename'},
         ...(session.mode === 'chat' ? [] : [{label: '设置分组…', icon: 'tag', act: 'setGroup'}]),
         {label: '编辑标签…', icon: 'bookmark', act: 'editTags'},
     ];
-    if (env.canVacuumArchive &&
-        Math.max(0, Number(typeof env.logSizeOf === 'function' ? env.logSizeOf(session) : 0) || 0) >= AI_ARCHIVE_VACUUM_MIN_BYTES) {
-        items.push({label: '瘦身归档', icon: 'eraser', act: 'vacuumArchive'});
-    }
     if (session.sideOf) items.push({label: '提升为独立会话', icon: 'new-window', act: 'promote'});
     if (pending > 0) items.push({label: '清空信箱（' + pending + ' 条）', icon: 'eraser', act: 'clearMailbox'});
-    // 复制类与上面的编辑项同属「这个会话」的一组，不再单独起一条分隔线
-    // （主菜单原本 4 条线，每 2–3 项就被切开，视觉上碎成一片）。
-    items.push({label: '复制会话ID', icon: 'copy', act: 'copyId'});
-    if (env.diskStorage) items.push({label: '复制会话路径', icon: 'folder', act: 'copyPath'});
+    // 只有 ID 声明 subId：显式选路径不改变主项默认行为。内存模式无需嵌套。
+    const copyId = {label: '复制会话ID', icon: 'copy', act: 'copyId'};
+    items.push(env.diskStorage ? {
+        label: '复制', icon: 'copy', defaultSubKey: 'session-copy', defaultSub: 'id',
+        submenu: [{...copyId, label: '会话 ID', subId: 'id'}, {label: '会话路径', icon: 'folder', act: 'copyPath'}],
+    } : copyId);
     // 归档紧挨删除、放在它上面（对齐图 2 的底部布局：归档 → 永久删除）
     items.push({sep: true});
-    items.push({label: archived ? '取消归档' : '归档会话', icon: archived ? 'unarchive' : 'archive', act: 'archive'});
+    if (!env.parentArchived) items.push({label: archived ? '取消归档' : '归档会话', icon: archived ? 'unarchive' : 'archive', act: 'archive'});
     items.push({label: '删除会话', icon: 'trash', danger: true, act: 'remove'});
     // 「更多」：收纳低频操作（导出 / 诊断 / 监控 / 重新生成标题）。不声明 defaultSubKey——
     // 点主项只展开子菜单，绝不直达第一项（作者口径）。
@@ -349,6 +330,8 @@ export function buildSessionMenuItems(session: any, env: any) {
         submenu: [
             {label: '导出会话…', icon: 'export', act: 'export'},
             {label: '会话数据诊断…', icon: 'chart', act: 'diagnostics'},
+            ...(env.canVacuumArchive && Number(env.logSizeOf?.(session)) >= AI_ARCHIVE_VACUUM_MIN_BYTES
+                ? [{label: '瘦身归档', icon: 'eraser', act: 'vacuumArchive'}] : []),
             // 监控窗（辅助窗第一批）：只读镜像，不改会话归属；绑定缺失（旧 mock）时灰置
             {label: '在独立窗口打开（监控）', icon: 'new-window', act: 'monitor', disabled: !env.canMonitor},
             // 显式重算标题：不受「随对话更新」开关与节流限制，手动改过名的会话也借此解钉
@@ -377,14 +360,11 @@ export function buildWorkspaceMenuItems(group: any, env: any) {
     const hidden = !!(env && env.hidden);
     const items: any[] = [];
     if (path) {
-        items.push({label: '在此工作区新建会话', icon: 'plus', act: 'newSession'});
-        // 「切换到此工作区」只对多工作区有意义：单工作区下换工作区＝开新窗口/换根，
-        // 与「在新窗口打开」重复。多工作区下它把视图（树/面包屑/git）切到这个仓库。
-        if (multiRoot) items.push({label: '切换到此工作区', icon: 'swap-side', act: 'switchHere'});
-        items.push({sep: true});
-        items.push({label: '在文件资源管理器中显示', icon: 'open-folder', act: 'reveal'});
-        items.push({label: '复制工作区路径', icon: 'copy', act: 'copyPath'});
-        items.push({sep: true});
+        const row = [{label: '在此工作区新建会话', shortLabel: '新建会话', icon: 'plus', act: 'newSession'}];
+        if (multiRoot) row.push({label: '切换到此工作区', shortLabel: '切换', icon: 'swap-side', act: 'switchHere'});
+        row.push({label: '在文件资源管理器中显示', shortLabel: '文件位置', icon: 'open-folder', act: 'reveal'},
+            {label: '复制工作区路径', shortLabel: '复制路径', icon: 'copy', act: 'copyPath'});
+        items.push({row}, {sep: true});
     }
     // 展开 / 折叠：当前分组一个动作（按现状二选一），再加「全部」两个（分组多时省事）。
     // 三项都是「列表怎么显示」，收进子菜单，主菜单不再被它们占掉三行。
@@ -414,7 +394,10 @@ export function buildWorkspaceMenuItems(group: any, env: any) {
         });
     }
     if (path) {
-        // 「更多」不另起分隔线：紧跟「最近打开」，作为这一段的收纳尾（点主项只展开、不直达子项）。
+        // 只有一个动作时不多套一层（例如普通文件夹的「转为工作区」）。
+        const management = env.management || [];
+        if (management.length) items.push(management.length === 1 ? management[0]
+            : {label: '工作区管理', icon: 'gear', submenu: management});
         items.push({
             label: '更多',
             icon: 'more',
@@ -432,7 +415,7 @@ export function buildWorkspaceMenuItems(group: any, env: any) {
 }
 
 // 自定义子分组头「⋯」菜单组装（纯函数，配 ai-session-list.test.ts）：act 是符号动作键，
-// showSubgroupMenu 负责映射成真实闭包。命名分组才有「重命名 / 解散」；未分组只有新建；
+// subgroupMenuOpener 负责映射成真实闭包。命名分组才有「重命名 / 解散」；未分组只有新建；
 // 归档区的桶不给「在此分组新建会话」（归档会话不该被新建出来）。解散把组内会话移入未分组。
 // env.groupKey 为空（未关联工作区）时不给新建——那条桶没有工作区归属，新建会错绑当前工作区。
 export function buildSubgroupMenuItems(sub: any, env: any) {

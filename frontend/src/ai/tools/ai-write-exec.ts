@@ -12,9 +12,10 @@
 //   ③ 子代理：项目 deny/ask → appdata 敏感 → 能力快照可写根（三者在 decidePermission 之前）；
 //      子代理**没有审批通道**，所以 ask 也按拒绝处理；
 //   ④ 主会话：decidePermission（含 risky / outOfWorkspace），appdata 敏感把 auto 放行转 ask；
-//   ⑤ 编排写闸：放在所有权限/审批之后、落盘之前——writeLog 只记确实放行的写入；
-//   ⑥ 子代理 workspace-write 的**落盘前权威判定**（Go 侧 Lstat/EvalSymlinks，前端只是快筛）；
-//   ⑦ 落盘（SaveFileChecked 优先，冲突/被删即拒绝覆盖）。
+//   ⑤ 子代理 workspace-write 的**落盘前权威判定**（Go 侧 Lstat/EvalSymlinks，前端只是快筛）；
+//   ⑥ 落盘（租约回合只发起一次版本校验写入，审阅不接管保存）。
+import type {TurnWriteBinding} from '../chat/ai-turn-review.ts';
+import {createLogger} from '../../core/logger.ts';
 
 import type {SessionLike} from '../session/ai-session-normalize.ts';
 import type {AIPathFn} from '../core/ai-contract-types.ts';
@@ -70,9 +71,9 @@ type WorkspaceWriteInfo = {
     appInitiated?: boolean;
 };
 
-// 落盘路径只消费这四个方法（旧后端可能缺 SaveFileChecked / AIEnsureDir / WriteBoundaryCheck，
-// 逐个 typeof 守卫），按可选方法声明而不是整块 any。
+// 无回合租约的旧宿主、子代理和应用代发动作仍走普通文件接口。
 type WriteBackend = {
+    AISaveFileChecked?: (request: Record<string, unknown>) => Promise<unknown>;
     WriteBoundaryCheck?: (rootsJSON: string, path: string) => Promise<string>;
     AIEnsureDir?: (dir: string) => Promise<void>;
     SaveFileChecked?: (path: string, content: string, eol: string, hasBom: boolean, enc: string, expectMtime: string) => Promise<{conflict?: boolean; deleted?: boolean; mtime?: string}>;
@@ -80,7 +81,7 @@ type WriteBackend = {
 };
 
 export type AIWriteExecDeps = {
-    reviewSave?: (toolMessage: ToolMessageLike, info: WorkspaceWriteInfo, canWrite: () => boolean) => Promise<{conflict?: boolean; deleted?: boolean; mtime?: string} | undefined>;
+    turnWrite?: (toolMessage: ToolMessageLike, info: WorkspaceWriteInfo) => TurnWriteBinding | undefined;
     /** 读会话权限档。 */
     scopeOf: (session: WriteSession) => NonNullable<DecideInput['scope']>;
     /** 该文件在本次会话里已被改脏（达阈值转人工）。 */
@@ -112,8 +113,6 @@ export type AIWriteExecDeps = {
     persistApproval: (session: WriteSession, toolMessage: ToolMessageLike) => void;
     /** 弹审批卡。 */
     requestApproval: (session: WriteSession, toolMessage: ToolMessageLike, info: WorkspaceWriteInfo) => Promise<{approved: boolean; cancelled?: boolean}>;
-    /** 编排写闸（可能未装配）。 */
-    orchestration: () => {authorizeWrite?: (session: unknown, path: string) => Promise<{allowed?: boolean; message?: string}>} | null;
     /** 后端（惰性）。 */
     backend: () => WriteBackend | null;
     /** 回写读指纹（同会话后续写入不必重读）。 */
@@ -123,6 +122,33 @@ export type AIWriteExecDeps = {
     /** 通知外部「文件变了」（编辑器 / 监听）。 */
     notifyFileChanged: (path: string) => void;
 };
+
+type WriteReply = {ok?: boolean; conflict?: boolean; deleted?: boolean; mtime?: string};
+const writeLog = createLogger('ai.write');
+
+async function saveTurnFile(backend: WriteBackend, message: ToolMessageLike, info: WorkspaceWriteInfo, binding: TurnWriteBinding) {
+    if (!backend.AISaveFileChecked || !binding.stamp) {
+        message.activityStatus = 'denied';
+        throw new Error('缺少会话写权，未执行写入。');
+    }
+    const {observe, ...identity} = binding;
+    // 发起后只认这一次调用的结果，不能在异常或不完整回包后再走 SaveFileChecked。
+    const result = await backend.AISaveFileChecked({...identity, path: info.path, content: info.content,
+        eol: info.eol || '', bom: !!info.hasBom, encoding: info.enc || 'utf-8',
+        expected: info.expectedVersion || info.expectMtime || '', absent: !!info.newFile}) as
+        {saved?: WriteReply; rejected?: string; reviewToken?: unknown; captured?: boolean} | null;
+    if (typeof result?.rejected === 'string' && result.rejected && !result.saved) {
+        message.activityStatus = 'denied';
+        throw new Error(result.rejected);
+    }
+    const saved = result?.saved;
+    if (!saved || !(saved.ok === true || saved.conflict === true || saved.deleted === true)) {
+        throw new Error('写入状态无法确认，未自动重试。');
+    }
+    try { observe(result?.reviewToken, result?.captured === true); }
+    catch { writeLog.warn('未能登记差异，保留原写入结果'); }
+    return saved;
+}
 
 export function createAIWriteExec(deps: AIWriteExecDeps) {
     /** 拒绝收尾：状态、留痕、卡片、文案四处同时落定，避免「已拒绝」被显示成「完成」。 */
@@ -263,16 +289,6 @@ export function createAIWriteExec(deps: AIWriteExecDeps) {
                     : '用户放弃了本次更改，文件未修改。';
             }
         }
-        // 编排写闸放在所有权限/审批之后、真正落盘之前：writeLog 只记录确实放行的写入，
-        // 被用户拒绝或规则拦下的尝试不会污染上游摘要与审查依据。失败即拒绝（fail-closed）。
-        const orchestration = deps.orchestration();
-        if (orchestration && typeof orchestration.authorizeWrite === 'function') {
-            const verdict = await orchestration.authorizeWrite(session, info.path);
-            if (verdict && verdict.allowed === false) {
-                return deny(session, toolMessage, info, '编排写闸拒绝',
-                    verdict.message || '路径不在本批 owns 内，写入被拒绝');
-            }
-        }
         // 子代理 workspace-write 写入的落盘前权威判定：Go 逐节 Lstat 拒绝 symlink/junction、
         // EvalSymlinks 归一化后可写根前缀比对——JS 不解析 reparse point，这一遍才是权威；
         // 前端 subWriteVerdict 只是快筛。full 档不设边界（用户显式授权完全权限）。
@@ -292,15 +308,16 @@ export function createAIWriteExec(deps: AIWriteExecDeps) {
                 // 新文件可能位于尚不存在的目录（如 .cadt/）：SaveFile 只写文件、不建父目录。
                 try { await backend.AIEnsureDir(aiPathDir(info.path)); } catch (e) { /* 建目录失败由后面的写入报错兜住 */ }
             }
-            if (typeof backend.SaveFileChecked === 'function') {
-                // 与编辑器保存同一道防线：读取到落盘的瞬间若磁盘被其他会话/外部程序改过
-                // （expectMtime 不一致）→ 拒绝覆盖，绝不静默清掉他人改动。
-                // 会话级陈旧性闸门在 write_file 执行体（ai-write-guard.js），这里是最后一道竞态兜底。
-                const captured = await deps.reviewSave?.(toolMessage, info, () => !deps.toolHalted(toolMessage));
-                if (!captured && deps.toolHalted(toolMessage)) throw new Error('原轮次已结束，未执行等待中的写入。');
-                const result = captured ?? await backend.SaveFileChecked(
-                    info.path, info.content, info.eol || '', !!info.hasBom, info.enc || 'utf-8', info.expectMtime || '');
+            const binding = deps.turnWrite?.(toolMessage, info);
+            if (deps.toolHalted(toolMessage) || (binding && binding.session !== session.id)) {
+                toolMessage.activityStatus = 'cancelled';
+                throw new Error('原轮次已结束，未执行等待中的写入。');
+            }
+            if (binding || typeof backend.SaveFileChecked === 'function') {
+                const result = binding ? await saveTurnFile(backend, toolMessage, info, binding) : await backend.SaveFileChecked!(
+                    info.path, info.content, info.eol || '', !!info.hasBom, info.enc || 'utf-8', info.expectedVersion || info.expectMtime || '');
                 if (result && (result.conflict || result.deleted)) {
+                    toolMessage.activityStatus = 'denied';
                     throw new Error(result.deleted
                         ? '文件已被外部删除，写入取消：' + info.relPath + '（如需重建请重新发起写入）'
                         : '落盘前检测到文件刚被外部修改，写入取消：' + info.relPath + '（请 read_file 重读后再试）');

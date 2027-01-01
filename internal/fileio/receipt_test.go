@@ -1,7 +1,6 @@
 package fileio
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +9,10 @@ import (
 	"testing"
 	"time"
 )
+
+func observedSave(path, content, eol string, bom bool, encoding, expected string, absent bool, valid func() bool) (*SaveFileResult, *WriteReceipt, error) {
+	return SaveTurnText(CheckedTextWrite{Path: path, Content: content, EOL: eol, BOM: bom, Encoding: encoding, Expected: expected, Absent: absent, Observe: true}, valid)
+}
 
 func TestObservedCheckedWrite(t *testing.T) {
 	dir := t.TempDir()
@@ -23,7 +26,7 @@ func TestObservedCheckedWrite(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	saved, r, e := SaveTextWithReceipt(p, "turn\\n", "crlf", true, "utf-8", v, false, yes)
+	saved, r, e := observedSave(p, "turn\\n", "crlf", true, "utf-8", v, false, yes)
 	if e != nil || !saved.OK || r == nil || r.Before != original || !r.BeforeExists {
 		t.Fatal(saved, r, e)
 	}
@@ -31,22 +34,36 @@ func TestObservedCheckedWrite(t *testing.T) {
 	if e != nil || r.After != string(disk) || r.AfterVersion != saved.Version {
 		t.Fatal("actual after bytes", r, e)
 	}
-	saved, r, e = SaveTextWithReceipt(p, "stale", "lf", false, "utf-8", v, false, yes)
+	saved, r, e = observedSave(p, "stale", "lf", false, "utf-8", v, false, yes)
 	if e != nil || saved == nil || !saved.Conflict || r != nil {
 		t.Fatal("stale", saved, r, e)
 	}
-	if _, _, e = SaveTextWithReceipt(p, "wrong", "lf", false, "utf-8", "", false, yes); !errors.Is(e, ErrReceiptUnavailable) {
-		t.Fatal("missing evidence", e)
+	if _, _, e = observedSave(p, "wrong", "lf", false, "utf-8", "", false, yes); e == nil {
+		t.Fatal("missing version")
 	}
-	if _, _, e = SaveTextWithReceipt(p, strings.Repeat("x", receiptLimit+1), "lf", false, "utf8", saved.Version, false, yes); !errors.Is(e, ErrReceiptUnavailable) {
-		t.Fatal(e)
+	version, err := DocumentVersion(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []string{strings.Repeat("x", receiptLimit+1), "small again"} {
+		res, receipt, err := observedSave(p, content, "lf", false, "utf8", version, false, yes)
+		if err != nil || !res.OK || receipt != nil {
+			t.Fatal("oversize must only skip capture", res, err)
+		}
+		version = res.Version
+	}
+	if _, _, err := observedSave(p, "invalid", "lf", false, "utf-8", version, false, func() bool { return false }); err == nil {
+		t.Fatal("invalid lease")
+	}
+	if b, err := os.ReadFile(p); err != nil || string(b) != "small again" {
+		t.Fatal("unexpected write", err)
 	}
 	p2 := filepath.Join(dir, "new.txt")
-	saved, r, e = SaveTextWithReceipt(p2, "created", "lf", false, "utf-8", "", true, yes)
+	saved, r, e = observedSave(p2, "created", "lf", false, "utf-8", "", true, yes)
 	if e != nil || !saved.OK || r.BeforeExists || r.BeforeVersion != "" {
 		t.Fatal(r, saved, e)
 	}
-	saved, _, e = SaveTextWithReceipt(p2, "must not replace", "lf", false, "utf-8", "", true, yes)
+	saved, _, e = observedSave(p2, "must not replace", "lf", false, "utf-8", "", true, yes)
 	if e != nil || !saved.Conflict {
 		t.Fatal(saved, e)
 	}
@@ -80,7 +97,7 @@ func BenchmarkTurnReviewWrite(b *testing.B) {
 						var r *SaveFileResult
 						var e error
 						if cap {
-							r, _, e = SaveTextWithReceipt(p, content, "lf", false, "utf-8", versions[i], false, func() bool { return true })
+							r, _, e = observedSave(p, content, "lf", false, "utf-8", versions[i], false, func() bool { return true })
 						} else {
 							r, e = (&Files{}).SaveFileChecked(p, content, "lf", false, "utf-8", versions[i])
 						}

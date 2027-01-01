@@ -7,7 +7,6 @@
 //   1. runtime.init() —— 其它三个都要读它的状态；
 //   2. sidebar.bindSidebar() —— 绑 DOM 时才注册群列表刷新；
 //   3. view / memberView —— 只做渲染，无副作用；
-//   bootstrapSessionProjections 在 view 之后、memberView 之前调用（原顺序）。
 //
 // 面板 API 一律经 getAiPanel() 动态取：面板可能被重建，捕获快照会指向旧实例。
 import {installPeerChat} from '../peerchat/view.ts';
@@ -26,7 +25,6 @@ export interface AIGroupWiringDeps {
     openAppPageTab: (...args: any[]) => void;
     /** 成员详情视图：点成员 → 内容区标签页（hook 在 bridge 工厂后回填）。 */
     openMemberTab: (spec: any) => void;
-    bootstrapSessionProjections: () => void;
 }
 
 export interface AIGroupWiring {
@@ -132,8 +130,6 @@ export function createAIGroupWiring(deps: AIGroupWiringDeps): AIGroupWiring {
             if (sidebar && sidebar.openGroupSettingsDialog) sidebar.openGroupSettingsDialog(groupId);
         },
     });
-
-    deps.bootstrapSessionProjections();
 
     const memberView = createAIGroupMemberView({
         runtime,

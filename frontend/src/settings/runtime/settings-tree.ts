@@ -78,7 +78,6 @@ const HIGH_RISK_IDS = new Set([
     'ai-opt-subagent-max', 'ai-opt-subagent-depth', 'ai-opt-subagent-model',
     'ai-opt-mcp-enabled', 'ai-opt-export-keys',
     'plugin-path-mode',
-    'orch-opt-final-review-default',
     'opt-file-assoc', 'opt-context-menu', 'opt-agent-skill', 'opt-path-cmd', 'opt-developer-mode',
     'opt-auto-start',
 ]);
@@ -92,7 +91,7 @@ export const SCOPE_ROUTED_SETTING_IDS: Record<string, string> = {
 
 // 中风险：资源 / 保留 / 执行行为 / 上下文注入量。
 const MEDIUM_RISK_IDS = new Set([
-    'ai-opt-threshold', 'ai-opt-autocompact', 'ai-opt-context-slim',
+    'ai-opt-autocompact', 'ai-opt-context-slim',
     'ai-opt-tool-failure-max', 'ai-opt-subagent-rounds',
     'ai-opt-idle-timeout', 'ai-opt-retry-max', 'ai-opt-ask-timeout', 'ai-opt-ask-action',
     'ai-opt-tool-exec-enabled',
@@ -105,8 +104,6 @@ const MEDIUM_RISK_IDS = new Set([
     'plugin-market-source-mode',
     'envvar-encrypted',
     'lifecycle-enabled',
-    'orch-opt-max-parallel', 'orch-opt-max-attempts', 'orch-opt-batch-timeout',
-    'orch-opt-audit-idle', 'orch-opt-budget',
 ]);
 
 // 审批卡上的警示文案（高风险项必须能说清为什么危险）。
@@ -137,7 +134,6 @@ const RISK_REASONS: Record<string, string> = {
     'opt-agent-skill': '写入全局 Agent Skill 目录',
     'opt-path-cmd': '把 datalens 命令加入用户 PATH',
     'opt-developer-mode': '开发者模式会记录更多调试信息并开放调试入口',
-    'ai-opt-threshold': '上下文压缩阈值，调高可能让模型在超窗前仍不收口',
     'ai-opt-autocompact': '自动压缩会改写会话上下文（摘要 + 截止点）',
     'ai-opt-context-slim': '实时瘦身会剔除旧轮思考与大输出',
     'ai-opt-tool-failure-max': '工具熔断阈值，调高或关闭会让工具失败循环持续更久',
@@ -153,12 +149,6 @@ const RISK_REASONS: Record<string, string> = {
     'plugin-market-source-mode': '插件市场数据源（Gitee / GitHub）',
     'envvar-encrypted': '环境变量存储与加密方式',
     'lifecycle-enabled': '总开关控制「生命周期钩子自动执行」：覆盖软件启动、打开/关闭工作区、会话起轮、工具前后、权限请求、停止生成等 10 个事件',
-    'orch-opt-final-review-default': '编排默认关闭终审会少最后一道整体质量关卡',
-    'orch-opt-max-parallel': '编排默认并发越高，同时改文件与消耗 token 的速度越快',
-    'orch-opt-max-attempts': '编排自动重试次数影响返工成本',
-    'orch-opt-batch-timeout': '编排单批超时影响卡住批次占用时间',
-    'orch-opt-audit-idle': '编排审计静默阈值过低会误报、过高会晚发现卡死',
-    'orch-opt-budget': '编排默认 token 预算是成本熔断线',
 };
 
 // ===== 设置行风险分级 =====

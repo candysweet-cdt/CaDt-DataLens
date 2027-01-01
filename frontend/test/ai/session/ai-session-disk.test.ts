@@ -8,6 +8,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {createSessionDiskStore, createAIConversationLog} from '../../../src/ai/session/ai-session-disk.ts';
+import {normalizeSession as decodeSession} from '../../../src/ai/session/ai-session-normalize.ts';
+import {setSessionArchiveGroup} from '../../../src/ai/session/side-work.ts';
 import {
     buildSessionMeta,
     encodeMessageEvent,
@@ -75,6 +77,30 @@ test('侧聊首发预检期间的全表保存不写空壳，未知版本占位�
     await store.persistSession({id:'side-v1-a',sideChatMode:'work',_sending:true,messages:[]});
     await store.persistSession({id:'side-v1-b',sideChatMode:'unsupported',_stub:true});
     assert.deepEqual(calls,{meta:[],append:0,rewrite:0,read:0});
+});
+
+test('整组归档和恢复只写占位元数据，重新读盘仍能区分独立归档', async () => {
+    const {store,calls} = makeStore({p:2,s:3,old:4});
+    const metas = await store.loadMetas();
+    for (const meta of metas) {
+        if (meta.id !== 'p') Object.assign(meta,{sideOf:'p',sideWorkVersion:1,sideChatMode:'ask'});
+        if (meta.id === 'old') meta.archivedAt = 1;
+    }
+    const rows = store.toStubs(metas,decodeSession);
+    const persistGroup = async (group:any[],archived:boolean) => {
+        setSessionArchiveGroup(group.find(s=>s.id==='p'),group,archived);
+        for (const s of group) await store.persistSession(s);
+    };
+    await persistGroup(rows,true);
+    assert.equal(calls.meta.length,2);
+    const disk = metas.map(meta=>calls.meta.find(row=>row.id===meta.id)?.meta ?? meta);
+    const restored = store.toStubs(disk,decodeSession);
+    await persistGroup(restored,false);
+    assert.equal(calls.meta.length,4);
+    assert.deepEqual(calls.meta.filter(row=>row.id==='s').map(({meta})=>
+        [meta.sideArchivedWithParent,!!meta.archivedAt,meta.messageCount]),[[true,true,3],[false,false,3]]);
+    assert.equal(restored.find(s=>s.id==='old').archivedAt,1);
+    assert.equal(calls.read + calls.append + calls.rewrite,0);
 });
 
 test('toStubs 只产占位、不读正文，条数来自 meta', async () => {

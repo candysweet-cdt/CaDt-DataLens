@@ -12,10 +12,13 @@ func TestEvidenceSeparatesCreationAndObservedOverwrite(t *testing.T) {
 	pub(t, s, "w", "s", "created", 1, p, created("a", "created\n"))
 	read(t, s, "w", "s", "created", "ready")
 	r := pub(t, s, "w", "s", "edit", 2, p, mod("o", "user's dirty version", "observed after"))
-	if r.Status != "metadata" {
+	if r.Status != "partial" || r.History || len(r.Records) != 1 || r.Records[0].Evidence != "observed" {
 		t.Fatal(r.Status)
 	}
-	read(t, s, "w", "s", "created", "ready")
+	read(t, s, "w", "s", "created", "superseded")
+	if got := read(t, s, "w", "s", "edit", "partial"); got.Records[0].Before != "user's dirty version" {
+		t.Fatal("lost before bytes")
+	}
 	for n, r := range []Record{func() Record { r := created("l", "x"); r.Evidence = ""; return r }(), func() Record { r := mod("o", "user", "change"); r.Evidence = "created"; return r }()} {
 		if v := pub(t, s, "w", "s", []string{"legacy", "wrong-kind"}[n], int64(3+n), Policy{History: true}, r); v.Status != "metadata" {
 			t.Fatal(v.Status)
@@ -27,7 +30,7 @@ func TestEvidenceSeparatesCreationAndObservedOverwrite(t *testing.T) {
 	if r.Status != "partial" || r.Records[1].Evidence != "observed" || r.Records[1].Before != "first\n" || !r.History {
 		t.Fatalf("%+v", r)
 	}
-	read(t, s, "w", "s", "created", "ready")
+	read(t, s, "w", "s", "edit", "partial")
 }
 func TestDurableIntentHasNoRecoveryPrivilege(t *testing.T) {
 	s, now := clockStore(t)
@@ -109,8 +112,7 @@ func TestClearFenceUnseenOrOutstandingEvenAcrossClockRollback(t *testing.T) {
 func TestExplicitSettingsWinOverOldTickets(t *testing.T) {
 	s, _ := clockStore(t)
 	old := Policy{History: true, Days: 365, MaxTurns: 500}
-	// Configure before first publication; an older caller still believes it can
-	// persist observed replacements in history, but cannot revert the preference.
+	// 旧轮次仍能保留最新一份修改，但不得把用户已关闭的多轮历史重新打开。
 	if e := s.Pending("w", "s", "1", 1); e != nil {
 		t.Fatal(e)
 	}
@@ -120,7 +122,7 @@ func TestExplicitSettingsWinOverOldTickets(t *testing.T) {
 		t.Fatal(e)
 	}
 	r, e := s.Publish("w", "s", "1", 1, []Record{mod("a", "user text", "observed")}, old)
-	if e != nil || r.Status != "metadata" || r.History {
+	if e != nil || r.Status != "partial" || r.History {
 		t.Fatal(r, e)
 	}
 	pub(t, s, "w", "s", "2", 2, old, created("o", "a"))

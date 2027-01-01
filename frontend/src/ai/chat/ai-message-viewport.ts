@@ -1,6 +1,6 @@
 import {createSessionOutlineController} from '../session/session-outline.ts';
 import {createSessionRail} from '../session/session-rail.ts';
-import {setStickBottom, stickBottomOn} from './ai-scroll-runtime.ts';
+import {conversationScrollState} from '../../core/conversation/conversation-scroll-state.ts';
 import {createAIScrollLayout, type AIScrollLayoutDeps} from './ai-scroll-layout.ts';
 
 import {createPagedHistory, type HistoryRead} from '../session/ai-paged-history.ts';
@@ -16,6 +16,7 @@ export type AIMessageViewportDeps = {
 // 消息滚动、会话导航与滑轨共享同一挂载周期；不捕获选中会话或其消息数组。
 export function createAIMessageViewport(deps: AIMessageViewportDeps) {
     const {el, panel} = deps.layout.nodes();
+    const {stickBottomOn,setStickBottom}=conversationScrollState(el.messages);
     const layout = createAIScrollLayout(deps.layout);
     let railMod: ReturnType<typeof createSessionRail> | null = null;
     const outline = createSessionOutlineController({
@@ -68,6 +69,6 @@ export function createAIMessageViewport(deps: AIMessageViewportDeps) {
         },
         messagesBottomGap: layout.messagesBottomGap,
         positionOverlays: layout.positionOverlays, updateScrollButton: layout.updateScrollButton,
-        lastTop: layout.lastTop, setLastTop: layout.setLastTop, dispose,
+        dispose,
     };
 }

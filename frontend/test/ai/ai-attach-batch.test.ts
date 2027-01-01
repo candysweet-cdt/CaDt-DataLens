@@ -69,10 +69,10 @@ test('接线：composer 的 Ctrl+V 与右键「粘贴」都先读系统剪贴板
     assert.match(reader[0], /backend\.ReadClipboardFiles/, '靠后端回读 CF_HDROP（DataTransfer 的 File 没有路径）');
     assert.match(reader[0], /clipboardAttachPaths\(files\)/, '目录 / 已不存在条目由纯函数剔掉');
 
-    const fn = src.match(/async function attachClipboardFiles\(\): Promise<boolean> \{[\s\S]*?\n    \}/);
+    const fn = src.match(/async function attachClipboardFiles\(pastedSlots\?:ComposerAtom\[\]\): Promise<boolean> \{[\s\S]*?\n    \}/);
     assert.ok(fn, 'attachClipboardFiles 应存在');
     assert.match(fn[0], /await clipboardFilePaths\(\)/);
-    assert.match(fn[0], /await attachPaths\(paths\)/, '与拖放 / 文件对话框同一条附件链');
+    assert.match(fn[0], /await attachPaths\(paths,\{pastedSlots\}\)/, '与拖放 / 文件对话框同一条附件链，并复用贴图占位');
 
     // 原地编辑区 / 展开编辑页共用：按路径建附件但**不写输入区**（附件归它们自己的容器）
     const listFn = src.match(/async function attachmentItemsFromClipboard\(opts\?: any\): Promise<unknown\[\]> \{[\s\S]*?\n    \}/);
@@ -96,7 +96,7 @@ test('接线：composer 的 Ctrl+V 与右键「粘贴」都先读系统剪贴板
 
     const paste = src.match(/async function handleInputPaste\(e: any\) \{[\s\S]*?\n    \}/);
     assert.ok(paste, 'handleInputPaste 应存在');
-    assert.match(paste[0], /if \(await attachClipboardFiles\(\)\) return;/, 'Ctrl+V：粘贴文件先按路径附加');
+    assert.match(paste[0], /if \(await attachClipboardFiles\(slots\)\) return;/, 'Ctrl+V：复用占位，优先按文件路径附加');
 
     const menu = src.match(/async function pasteIntoEditable\(target: any, isCurrent\?: \(\) => boolean\) \{[\s\S]*?\n    \}/);
     assert.ok(menu, 'pasteIntoEditable 应存在');
@@ -109,8 +109,10 @@ test('接线：composer 提供 attachPaths（顺序附加 / 触上限后同类�
     const fn = src.match(/async function attachPaths\(paths: any, opts\?: any\) \{[\s\S]*?\n    \}/);
     assert.ok(fn, 'attachPaths 应存在');
     assert.match(fn[0], /dedupeAttachPaths\(paths, existing\)/, '先按路径去重（含已有附件）');
-    assert.match(fn[0], /if \(blocked\.has\(kind\)\) \{/, '某类触上限后同批同类静默跳过，不再逐条报错');
-    assert.match(fn[0], /const summary = attachSummary\(attached, skipped\);/, '结束只汇总一次');
+    const process = src.match(/async function processAttachmentBatch\([\s\S]*?\n    \}/);
+    assert.ok(process && fn[0].includes('await processAttachmentBatch('));
+    assert.match(process[0], /if \(blocked\.has\(kind\)\) \{/, '某类触上限后同批同类静默跳过，不再逐条报错');
+    assert.match(process[0], /const summary = attachSummary\(attached, skipped\);/, '结束只汇总一次');
     assert.match(src, /\n        attachPaths,/, 'attachPaths 必须导出给面板');
     // 图片 / 视频附件带 path：批内去重靠它（粘贴来的图片没有 path，不影响）
     assert.match(src, /prepared\.path = path;/, '按路径构造的图片附件要记 path 供去重');
@@ -126,6 +128,6 @@ test('接线：面板转发 attachPaths、main.js 处理群聊视图与自动开
     const main = read('main.ts') + read('shell/ai-panel-host.ts');
     assert.match(main, /function attachPathsToAI\(paths/, '有拖放→附件的入口');
     assert.match(main, /panel\.open\(true\);/, '面板关着时先打开');
-    assert.match(main, /panel\.attachPaths\(list\)/, '走面板暴露的批量附加');
+    assert.match(main, /panel\.attachPaths\(list,\{dropPoint\}\)/, '走面板暴露的批量附加并保留拖入坐标');
     assert.match(main, /ai-group-mode/, '群聊视图（#ai-panel.ai-group-mode）单独判定');
 });

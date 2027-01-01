@@ -1,4 +1,4 @@
-import {groupWorkSides} from './side-work.ts';
+import {groupsWithSideOwner, groupWorkSides, sideGroupExpanded, sideNeedsAttention} from './side-work.ts';
 import {createSessionRowPool} from './session-list-rows.ts';
 // ai-session-list.ts：会话列表的**渲染层**（侧栏列表 / 工作区分组 / 未读标记 + 搜索 + 右键菜单）。
 //
@@ -21,10 +21,7 @@ import {
     resolveListClickTarget,
 } from './session-list-structure.ts';
 import {
-    buildOrchMaps,
     createSessionListIncremental,
-    isOrchGroupExpanded,
-    orchChildrenOf,
     sessionItemClassList,
     sideBadgeOn,
 } from './ai-session-list-incremental.ts';
@@ -47,13 +44,13 @@ import {
     aggregateSessionBadge,
     sessionAttentionKind,
     orderSessionsWithSides,
-    orderSessionsWithOrchestration,
     sessionFilterHit,
     workspaceGroupExpanded,
     buildWorkspaceSubgroups,
     subgroupPageKey,
     sessionOverLimitOf,
     sessionOverLimitTip,
+    bindSessionMenuActions,
     buildSessionMenuItems,
     buildWorkspaceMenuItems,
     buildSubgroupMenuItems,
@@ -73,7 +70,6 @@ export {
     aggregateSessionBadge,
     planPendingNeedsAttention,
     orderSessionsWithSides,
-    orderSessionsWithOrchestration,
     sessionFilterHit,
     workspaceGroupExpanded,
     buildWorkspaceSubgroups,
@@ -218,7 +214,7 @@ export type AISessionListDeps = {
     focusedWorkspaceKey: () => string;
     getScheduleMod: () => AIScheduleModule | null;
     getSessions: () => SessionLike[];
-    isOpen: () => boolean;
+    reading: (id:string) => boolean;
     messageCount: (session: SessionLike) => number;
     newSession: () => void;
     /** 新建聊天（聊天模式会话）：侧栏「聊天」段的新建入口（缺省空操作，浮窗/测试不报错）。 */
@@ -226,8 +222,8 @@ export type AISessionListDeps = {
     newSessionInGroup: (name: string, group: AISessionGroup) => void;
     newSessionInWorkspace: (group: AISessionGroup) => void;
     onBadgeChange: (kind: string) => void;
-    openOrchestrationTab: (target: {id: string; title: string; workspace: string}) => void;
     side: {
+        outlet?:()=>((spec:any)=>unknown)|null;
         open: (opts: {session: SessionLike}) => void;
         drafts: () => any[];
         reopen: (id:string) => void;
@@ -250,7 +246,7 @@ export type AISessionListDeps = {
     sessionsPending: () => boolean;
     setSessionGroup: (session: SessionLike) => void;
     setStickBottom: (value: boolean) => void;
-    showContextMenu: (items: unknown[], x: number, y: number, options?: {anchor?: HTMLElement; focusFirst?: boolean}) => void;
+    showContextMenu: (items: unknown[], x: number, y: number, options?: {anchor?: HTMLElement; focusFirst?: boolean; variant?: 'command'}) => void;
     showSessionDiagnostics: (session: SessionLike) => void;
     stop: {
         action: (sessionId: string) => string;
@@ -280,7 +276,6 @@ export function createAISessionList(ctx: AISessionListDeps) {
     const sessionUseDisk = ctx.sessionUseDisk;
     // 支线对话动作（阶段 F）：面板经惰性转发注入，缺省时菜单项空操作不报错
     const openSideChat = ctx.side?.open || (() => {});
-    const openOrchestrationTab = typeof ctx.openOrchestrationTab === 'function' ? ctx.openOrchestrationTab : null;
     const promoteSideChat = ctx.side?.promote || (() => {});
     // 会话信箱（阶段 H）：未消费条数与清空入口
     const clearMailbox = typeof ctx.clearMailbox === 'function' ? ctx.clearMailbox : () => 0;
@@ -299,7 +294,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
         ? ctx.messageCount
         : ((session: any) => (session && session.messages ? session.messages.length : 0));
     const windowWorkspacePath = ctx.windowWorkspacePath;
-    const isOpen = ctx.isOpen;
+    const reading = ctx.reading;
     const ensureOpen = ctx.ensureOpen;
     const persistSessions = ctx.persistSessions;
     const sessionById = ctx.sessionById;
@@ -362,22 +357,33 @@ export function createAISessionList(ctx: AISessionListDeps) {
     const onBadgeChange = typeof ctx.onBadgeChange === 'function' ? ctx.onBadgeChange : () => {};
 
     // —— 随域迁入的列表状态（原 ai-panel.js 闭包级）；会话搜索框已删（并入全局搜索的「AI 会话」分类）——
-    let archivedExpanded = false;
+    // 每个筛选词从全部展开开始，清空后回到普通列表原来的折叠和分页。
+    const newFolds = (searching: boolean) => ({
+        sections: new Map<SessionSection, boolean>(),
+        groups: new Map<string, boolean>(),
+        sideExpanded: new Map<string, boolean>(),
+        subgroups: new Set<string>(),
+        archiveOpen: searching,
+    });
+    const normalFolds = newFolds(false);
+    let folds = normalFolds;
+    let sideFocusId = '';
+    let sessionFilterText = '';
+    const groupOverrideOf = (key: string) => folds.groups.get(key) ?? (sessionFilterText ? true : undefined);
     // 聊天段（mode=chat 的会话）：独立容器与独立折叠状态（会话段不列它们；容器缺失时跳过）。
     const chatSectionHost = typeof document !== 'undefined' ? document.getElementById('ai-chat-section-host') : null;
     let chatSectionFolded = kvGet(SESSION_SECTION_FOLD_PREFIX + 'chats') === '1';
     let chatArchivedOpen = false;
-    // 用户偏好按三个独立键保存；读取失败时仍可在此窗口内操作。
-    const sectionFolds = new Map<SessionSection, boolean>();
+    // 只保存普通列表的分区偏好。
     for (const section of ['pinned', 'workspace', 'tags', 'recent'] as const) {
-        sectionFolds.set(section, kvGet(SESSION_SECTION_FOLD_PREFIX + section) === '1');
+        normalFolds.sections.set(section, kvGet(SESSION_SECTION_FOLD_PREFIX + section) === '1');
     }
     function setFold(section: SessionSection, folded: boolean) {
-        sectionFolds.set(section, folded);
-        kvSet(SESSION_SECTION_FOLD_PREFIX + section, folded ? '1' : '0');
+        folds.sections.set(section, folded);
+        if (folds === normalFolds) kvSet(SESSION_SECTION_FOLD_PREFIX + section, folded ? '1' : '0');
     }
     function renderSection(list: HTMLElement, section: SessionSection | 'archive', label: string) {
-        const open = !!sessionFilterText || (section === 'archive' ? archivedExpanded : !sectionFolds.get(section));
+        const open = section === 'archive' ? folds.archiveOpen : !folds.sections.get(section);
         const region = document.createElement('section');
         region.className = 'ai-session-section';
         region.dataset.aiSessionSection = section;
@@ -389,8 +395,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
         body.hidden = !open;
         const button = Button({label, icon: 'chevron-right', iconSize: 12, appearance: 'plain',
             className: 'ai-session-section-toggle', onClick: () => {
-                if (sessionFilterText) return;
-                if (section === 'archive') archivedExpanded = !open;
+                if (section === 'archive') folds.archiveOpen = !open;
                 else setFold(section, open);
                 renderSessionList();
             }});
@@ -398,19 +403,12 @@ export function createAISessionList(ctx: AISessionListDeps) {
         button.dataset.aiListFocus = section === 'archive' ? 'archive' : 'section:' + section;
         button.setAttribute('aria-expanded', String(open));
         button.setAttribute('aria-controls', body.id);
-        if (sessionFilterText) button.setAttribute('aria-disabled', 'true');
         region.setAttribute('aria-labelledby', button.id);
         head.appendChild(button);
         region.append(head, body);
         list.appendChild(region);
         return {head, body};
     }
-    // 会话过滤词（漏斗开合 + 输入去空格转小写后的命中词）：只在会话分段生效，
-    // 群聊分段由 CSS 隐藏按钮与输入行（过滤不作用于群聊列表）。
-    let sessionFilterText = '';
-    // 用户显式切换过的分组展开状态：key → boolean。无记录的分组走默认判定
-    //（只展开当前工作区，其余收起，见 workspaceGroupExpanded），切换后记住选择。
-    const workspaceGroupOverrides = new Map();
     // 工作区组头双击的幂等窗口：第二击 click（detail > 1）与 dblclick 都可能触发同一动作。
     let workspaceDblActivation = {key: '', at: 0};
     // 工作区分组排序方式（分区头排序图标）：'name' 按名称 / 'recent' 按最近活动倒序 /
@@ -422,12 +420,18 @@ export function createAISessionList(ctx: AISessionListDeps) {
         return saved === 'name' || saved === 'recent' || saved === 'custom' ? saved : null;
     })();
     const effectiveSortMode = () => resolveWorkspaceSortMode(workspaceSortMode, isMultiWorkspace());
-    // 编排批次子项的折叠态（orchestrationId → true=展开）。内存态、不持久化，与工作区分组同款；
-    // 默认折叠，有 failed / blocked 批次时默认展开（用户显式操作后尊重用户）。
-    const orchestrationExpanded = new Map();
-    const sideExpanded = new Map<string, boolean>();
-    // 自定义子分组的折叠状态：分页键 → true 表示用户显式折叠。默认展开，见 subgroupFolded。
-    const subgroupFoldedKeys = new Set<string>();
+    let filterDebounce = 0;
+    let composingFilter = false;
+
+    function readSessionFilter() {
+        if (!sessionFilterInput || sessionFilterRow?.classList.contains('hidden')) return '';
+        return sessionFilterInput.value.trim().toLowerCase();
+    }
+
+    function flushSessionFilter() {
+        clearTimeout(filterDebounce);
+        if (!composingFilter && readSessionFilter() !== sessionFilterText) renderSessionList();
+    }
 
     // 过滤行开合（对齐文件树 toggleSidebarFilter）：显示时聚焦并全选输入，收起时清词重画。
     function toggleSessionFilter(force?: any) {
@@ -442,16 +446,10 @@ export function createAISessionList(ctx: AISessionListDeps) {
             sessionFilterInput.focus();
             sessionFilterInput.select();
         } else {
+            composingFilter = false;
             sessionFilterInput.value = '';
-            setSessionFilter('');
         }
-    }
-
-    function setSessionFilter(text: any) {
-        const next = String(text || '').trim().toLowerCase();
-        if (next === sessionFilterText) return;
-        sessionFilterText = next;
-        renderSessionList();
+        flushSessionFilter();
     }
 
     // 过滤按钮 / 输入行的事件接线（图标走注册表，按钮留空由这里填充）。
@@ -460,14 +458,26 @@ export function createAISessionList(ctx: AISessionListDeps) {
         sessionFilterBtn.addEventListener('click', () => toggleSessionFilter());
     }
     if (sessionFilterInput) {
-        // 输入防抖 150ms（对齐文件树过滤输入）；Esc 收起过滤行（元素级监听，非全局 Esc）
-        let filterDebounce = 0;
+        // 只延迟非空输入。清空、输入法结束、失焦时直接按框内实值恢复。
+        sessionFilterInput.addEventListener('compositionstart', () => {
+            composingFilter = true;
+            clearTimeout(filterDebounce);
+        });
+        const finishInput = () => {
+            composingFilter = false;
+            flushSessionFilter();
+        };
+        sessionFilterInput.addEventListener('compositionend', finishInput);
+        sessionFilterInput.addEventListener('blur', finishInput);
+        sessionFilterInput.addEventListener('change', flushSessionFilter);
         sessionFilterInput.addEventListener('input', () => {
             clearTimeout(filterDebounce);
-            filterDebounce = setTimeout(() => setSessionFilter(sessionFilterInput.value), 150);
+            if (composingFilter) return;
+            if (!readSessionFilter()) flushSessionFilter();
+            else filterDebounce = setTimeout(flushSessionFilter, 150);
         });
         sessionFilterInput.addEventListener('keydown', (e) => {
-            if (e.key !== 'Escape') return;
+            if (e.key !== 'Escape' || e.isComposing || composingFilter) return;
             e.stopPropagation();
             toggleSessionFilter(false);
         });
@@ -476,8 +486,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
     // 把某个工作区分组显式展开（新建会话沙盒时用：它归「未关联工作区」分组，
     // 那个分组默认收起——不展开的话用户点完「新建会话沙盒」在列表里看不到它）。
     function expandWorkspaceGroup(key: any) {
-        if (sectionFolds.get('workspace')) setFold('workspace', false);
-        workspaceGroupOverrides.set(String(key || ''), true);
+        if (folds.sections.get('workspace')) setFold('workspace', false);
+        folds.groups.set(String(key || ''), true);
     }
 
     // 双击工作区分组头：切到该工作区并直接进入新会话页（不是打开该工作区最近的一条会话）。
@@ -490,7 +500,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
         if (workspaceDblActivation.key === key && now - workspaceDblActivation.at < 600) return;
         workspaceDblActivation = {key, at: now};
         const path = group && group.path ? String(group.path) : '';
-        workspaceGroupOverrides.set(group.key, true);
+        folds.groups.set(group.key, true);
         ensureOpen();
         if (path && typeof workspaceMenuHost.switchRoot === 'function') workspaceMenuHost.switchRoot(path);
         newSessionInWorkspace(group);
@@ -505,7 +515,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
     // 清掉会让「没有 override 的分组」回落到默认展开规则，表现为部分分组行为突变。
     function setAllGroupsExpanded(expanded: any) {
         const keys = lastGroupKeys.length ? lastGroupKeys : [];
-        for (const key of keys) workspaceGroupOverrides.set(key, !!expanded);
+        for (const key of keys) folds.groups.set(key, !!expanded);
         renderSessionList();
     }
 
@@ -519,12 +529,12 @@ export function createAISessionList(ctx: AISessionListDeps) {
         // 拿不到会话就没有「它属于哪个分组」这件事可做：滚到条目也只会停在折叠的分组里。
         if (!target) return;
         // 分组 key 与 buildWorkspaceGroups 同源：会话的 workspace（无 → '' = 未关联工作区）
-        if (target.archivedAt) archivedExpanded = true;
+        if (target.archivedAt) folds.archiveOpen = true;
         else {
             const section = target.pinned ? 'pinned' : 'workspace';
-            if (sectionFolds.get(section)) setFold(section, false);
+            if (folds.sections.get(section)) setFold(section, false);
         }
-        workspaceGroupOverrides.set(aiWorkspaceKey(sessionWorkspacePath(target)) || '', true);
+        folds.groups.set(aiWorkspaceKey(sessionWorkspacePath(target)) || '', true);
         renderSessionList();
         // 渲染是同步的，但滚动要等 DOM 落地：条目多时列表会整段换掉。
         setTimeout(() => {
@@ -585,7 +595,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             // 正在看这个会话（面板打开且就是当前会话）时没有「未查看」可言：磁盘重读、
             // 另一窗口写入都可能把未读标记带回来，显示出来就是用户盯着的条目上挂绿点，
             // 得再点一次才会消失。这里直接不显示。
-            if (isOpen() && currentSession() === session) return '';
+            if (reading(session.id)) return '';
             return session.unread;
         }
         return '';
@@ -612,8 +622,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
     // 所以红点保证的是「切走 / 切回、或从别的会话看时可见」（已与作者确认按此口径）。
     function setSessionUnread(session: any, kind: any, opts?: {force?: boolean}) {
         if (!session || session.archivedAt) return;
-        // 面板开着且正看着这个会话：用户当场就看到了结果，不该留未读标记。
-        if (!(opts && opts.force === true) && isOpen() && currentSession() === session) {
+        // 有可见视图正在展示这个会话：用户当场就看到了结果，不该留未读标记。
+        if (!(opts && opts.force === true) && reading(session.id)) {
             if (session.unread) {
                 session.unread = '';
                 persistSessions(session);
@@ -644,8 +654,6 @@ export function createAISessionList(ctx: AISessionListDeps) {
         const mod = getScheduleMod();
         return mod ? sessionScheduleTasksOf(mod.tasksOf(session.id), session.id).length : 0;
     };
-    const hasOrchBadgesFor = (session: any, hasOrchChildren: boolean) =>
-        hasOrchChildren || !!(session.orchestration && (session.orchestration.role === 'work' || session.orchestration.role === 'review'));
 
     // 会话列表的刷新分两条路：结构没变（运行期绝大多数刷新：状态 / 标题 / 条数 / 高亮）
     // 只原地刷新条目内容；结构变了才整树重建。判据与刷新逻辑在 ai-session-list-incremental.ts
@@ -669,17 +677,15 @@ export function createAISessionList(ctx: AISessionListDeps) {
         sortMode: effectiveSortMode,
         workspaceOrder: getWorkspaceOrder,
         filterText: () => sessionFilterText,
-        archivedOpen: () => archivedExpanded,
-        sectionFolded: (section: SessionSection) => !!sectionFolds.get(section),
-        groupOverrideOf: (key: string) => workspaceGroupOverrides.get(key),
+        archivedOpen: () => folds.archiveOpen,
+        sectionFolded: (section: SessionSection) => !!folds.sections.get(section),
+        groupOverrideOf,
         pageCountOf: (pageKey: string) => workspaceGroupVisibleCounts.get(pageKey),
-        subgroupFoldedOf: (pageKey: string) => subgroupFoldedKeys.has(pageKey),
-        orchExpandedOf: (id: string) => orchestrationExpanded.get(id),
+        subgroupFoldedOf: (pageKey: string) => folds.subgroups.has(pageKey),
         scheduleTasks: (id: string) => {
             const schedMod = getScheduleMod();
             return schedMod ? schedMod.tasksOf(id) : [];
         },
-        canOpenOrchestration: () => !!openOrchestrationTab,
     });
 
     // 工作区分组头的拖动排序（按住整头上下拖）。内核挂在稳定的列表容器上，挂一次即可——
@@ -698,6 +704,18 @@ export function createAISessionList(ctx: AISessionListDeps) {
         },
         onDragEnd: () => renderSessionList(),
     });
+
+    // 侧栏和摘要都按点击时的任务类型复核，避免旧按钮取消已经开始的另一种任务。
+    function requestListStop(session: SessionLike, action: string | null) {
+        try {
+            const feedback = action && action === stopAction(session.id) && !session.archivedAt
+                ? stopSessionTurn(session.id, action) : '';
+            listFlash(feedback ? feedback + ' · ' + (session.title || '新会话') : '当前任务已结束或状态已变化');
+        } catch (error) {
+            listFlash('停止失败：' + String(error), true);
+        }
+        renderSessionList();
+    }
 
     /**
      * 列表的事件委托（构造时挂一次）。
@@ -728,7 +746,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 // 归档区与聊天段 badge 只作展示；未归档主列表 badge 点击切换标签区 chip 筛选并展开标签区
                 if (!session || session.archivedAt || itemEl?.dataset.aiListSection === 'chat') return;
                 const tag = String(target.closest('.ai-session-tag-badge')?.getAttribute('data-tag') || '');
-                tagsView.toggleFilterTag(tag, () => { if (sectionFolds.get('tags')) setFold('tags', false); });
+                tagsView.toggleFilterTag(tag, () => { if (folds.sections.get('tags')) setFold('tags', false); });
                 const sec = sessionListEl.querySelector('[data-ai-session-section="tags"]');
                 if (sec) {
                     const box = sessionListEl.getBoundingClientRect(), rect = sec.getBoundingClientRect();
@@ -747,14 +765,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             if (!session) return;
             if (kind === 'stop') {
                 const action = target.closest('.ai-session-stop')?.getAttribute('data-stop-action');
-                try {
-                    const feedback = action && action === stopAction(session.id) && !session.archivedAt
-                        ? stopSessionTurn(session.id, action) : '';
-                    listFlash(feedback ? feedback + ' · ' + (session.title || '新会话') : '当前任务已结束或状态已变化');
-                } catch (error) {
-                    listFlash('停止失败：' + String(error), true);
-                }
-                renderSessionList();
+                requestListStop(session, action ?? null);
                 return;
             }
             if (kind === 'more') {
@@ -769,22 +780,6 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 if (!schedMod) return;
                 schedMod.openPopForSession(session, target.closest('.ai-session-badge.sched'));
                 return;
-            }
-            if (kind === 'orch-open') {
-                const children = orchChildrenOf(getSessions(), session.id);
-                const childOrch = children.find((child: any) => child.orchestration && child.orchestration.id);
-                const orchId = (session.orchestration && session.orchestration.id)
-                    || (session._orchestrationSummary && session._orchestrationSummary.id)
-                    || (childOrch && childOrch.orchestration && childOrch.orchestration.id) || '';
-                if (openOrchestrationTab && orchId) {
-                    openOrchestrationTab({id: orchId, title: session.title || '编排', workspace: sessionWorkspacePath(session)});
-                }
-                return;
-            }
-            if (kind === 'orch-toggle') {
-                const id = (session.orchestration && session.orchestration.id) || session.id;
-                orchestrationExpanded.set(id, !isOrchGroupExpanded(session, orchChildrenOf(getSessions(), session.id), (key: string) => orchestrationExpanded.get(key)));
-                renderSessionList();
             }
         });
         bindHeaderMenu(host, null, (x, y, anchor, target) => {
@@ -819,7 +814,52 @@ export function createAISessionList(ctx: AISessionListDeps) {
         });
     }
 
+    // 摘要与侧栏共用筛选、分页之前的分组。仅在列表失效后重算，不随摘要的计时刷新扫描会话。
+    let sideGroups: ReturnType<typeof groupWorkSides> | undefined;
+    function groupedSides(sessions?: readonly SessionLike[]) {
+        return sideGroups ??= groupWorkSides([...(sessions ?? getSessions()), ...(ctx.side?.drafts() || [])]);
+    }
+
+    async function resumeSideDraft(ownerId: string, id: string) {
+        if (currentSession()?.id !== ownerId) await switchSession(ownerId, 'side-draft');
+        if (currentSession()?.id === ownerId) ctx.side?.reopen(id);
+    }
+
+    const summarySides = {
+        list: (ownerId: string) => groupedSides().get(ownerId) || [],
+        status: sessionEntryStatus,
+        badge: incremental.buildStatusBadge,
+        stopAction,
+        stopButton: incremental.buildStopButton,
+        stop(ownerId: string, id: string, action: string) {
+            const child = sessionById(id);
+            const owner = sessionById(ownerId);
+            if (!child || !owner || owner.archivedAt || child.sideOf !== ownerId || !groupsWithSideOwner(child, owner)) return;
+            requestListStop(child, action);
+        },
+        canOpen: () => !!ctx.side?.outlet?.(),
+        async open(ownerId: string, id: string, onOpened: () => void) {
+            // 侧聊可能在点击前被转正、归档或删除，不能让旧行切到另一会话。
+            const child = sessionById(id);
+            if (!child || child.sideOf !== ownerId || !groupsWithSideOwner(child, sessionById(ownerId))) return;
+            try {
+                if (ctx.side.drafts().includes(child)) {
+                    await resumeSideDraft(ownerId, id);
+                    if (ctx.side.drafts().includes(child) || sessionById(id) !== child) return;
+                } else {
+                    const result = await switchSession(id, 'summary-side');
+                    if (!result || typeof result !== 'object' || !('outcome' in result) || result.outcome !== 'side-tab') return;
+                }
+                onOpened();
+            } catch (error) {
+                listFlash('打开侧边聊天失败：' + String(error), true);
+            }
+        },
+    };
+
     function renderSessionList() {
+        sideGroups = undefined;
+        ctx.ui.onSummaryInvalidate?.('sidechats');
         // 头部身份（会话标题）与 chips 角标跟随会话列表刷新点（改名/切换/自动标题都会走到这里）
         // 读盘中不给——占位会话的「新会话」标题闪一下没有意义
         if (!sessionsPending()) ctx.ui.updateHeadHud();
@@ -830,6 +870,12 @@ export function createAISessionList(ctx: AISessionListDeps) {
         renderChatSection(listWidth);
         if (!sessionListEl) return;
 
+        // 防抖只负责调度重绘。即使清空漏发 input，下一次刷新也不能用旧词继续过滤。
+        const query = composingFilter ? sessionFilterText : readSessionFilter();
+        if (query !== sessionFilterText) {
+            sessionFilterText = query;
+            folds = query ? newFolds(true) : normalFolds;
+        }
         // 过滤态 / 读盘中不可拖动排序：容器属性驱动光标还原（canDrag 同时拦截起拖）。
         sessionListEl.toggleAttribute('data-ws-reorder-off', !!sessionFilterText || sessionsPending());
         // 工作区拖动排序中不碰列表 DOM：整树重建会销毁拖动源、这次拖动作废。期间触发的那次
@@ -841,38 +887,63 @@ export function createAISessionList(ctx: AISessionListDeps) {
         // 结构相同（运行期绝大多数刷新：状态 / 标题 / 条数 / 高亮）→ 只原地刷新条目内容。
         // 整树重建会把转环相位拨回起点、丢键盘焦点、让滚动条微抖——这三样都由结构没变引起，
         // 没有重建的必要。注意 updateHeadHud / refreshBadge 已在上面跑过，快路径同样带上。
-        const snapshot = incremental.computeStructure(listWidth);
-        const drafts = ctx.side?.drafts() || [];
-        const sides = groupWorkSides([...getSessions(), ...drafts]);
-        const sideOpen = (id:string) => !!sessionFilterText || (sideExpanded.get(id) ?? currentSession()?.id === id);
-        if (sides.size) snapshot.key += JSON.stringify([...sides].map(([id,children]) =>
-            [id,sideOpen(id),children.map(s=>[s.id,s.title,sessionEntryStatus(s,false)])]));
-        const {children: orchChildren, childOf: orchChildOf} = buildOrchMaps(snapshot.ordered, getSessions());
+        const sessions = getSessions();
+        const sides = groupedSides(sessions);
         const profiles = workspaceMenuHost.workspaceProfiles?.() || [];
+        const profileKeys = profileWorkspaceKeys(profiles);
+        // 结构键和 DOM 共用命中集，包括只命中工作区名称或侧聊标题的会话。
+        const matchedProfiles = new Set(query ? profileKeys.filter((key, i) =>
+            key && profiles[i].name.toLowerCase().includes(query)) : []);
+        const matchesSearch = (s: any) => !query || sessionFilterHit(s, query) ||
+            (matchedProfiles.size > 0 && matchedProfiles.has(aiWorkspaceKey(sessionWorkspacePath(s))));
+        const hits = query ? new Set(sessions.filter(s => matchesSearch(s) ||
+            sides.get(s.id)?.some(child => sessionFilterHit(child, query))).map(s => s.id)) : undefined;
+        const snapshot = incremental.computeStructure(listWidth, hits);
+        // 手动开合仅保留到切换主会话；搜索仍独立展开命中项，不改普通列表的默认规则。
+        if (sideFocusId !== snapshot.currentId) {
+            normalFolds.sideExpanded.clear();
+            folds.sideExpanded.clear();
+            sideFocusId = snapshot.currentId;
+        }
+        // 聚焦主会话的侧聊有任意状态（含完成未读绿点）或待恢复草稿时展开。
+        const sideViews = new Map<string, {expanded: boolean; statuses: Set<string>}>();
+        if (sides.size) snapshot.key += JSON.stringify([...sides].map(([id, children]) => {
+            const archived = !!snapshot.byId.get(id)?.archivedAt;
+            const statuses = new Set<string>();
+            let needsAttention = false;
+            const rows = children.map(s => {
+                const status = sessionEntryStatus(s, archived);
+                if (status) statuses.add(status);
+                if (status || sideNeedsAttention(s, status)) needsAttention = true;
+                return [s.id, s.title, !!s.archivedAt, !!s._closed, status];
+            });
+            const autoOpen = !!sessionFilterText || (!archived && id === snapshot.currentId && needsAttention);
+            const expanded = sideGroupExpanded(folds.sideExpanded, id, autoOpen);
+            sideViews.set(id, {expanded, statuses});
+            return [id, expanded, rows];
+        }));
         if (profiles.length) {
             snapshot.key += JSON.stringify(profiles.map(p => [p.id, p.revision,
                 isWorkspaceHidden(p.roots.find(r => r.id === p.major)?.path || '')]));
         }
-        // 工作区分组的**位置**由「排序方式 + 自定义顺序表」决定，而结构键只记有会话的分组头：
-        // 「有配置但没有会话」的空分组在键里不存在（空分组键 + 排序方式 + 顺序表拼在这里）。
-        // 少了这一段，只移动空分组的拖动 / 切换排序方式会算出同一个键、命中快路径、DOM 不重建，
-        // 落点在界面上不生效（排序方式却已切成自定义、顺序表已落盘），要等下一次无关重绘才冒出来。
+        // 结构节点只覆盖有会话的分组。空工作区也会因筛选、折叠和排序改变显示。
+        const emptyKeys = profiles.length ? emptyWorkspaceKeys(snapshot.structureSessions
+            .filter(s => !s.archived && !s.pinned && (!hits || hits.has(s.id))).map(s => s.wsKey), profileKeys) : [];
         snapshot.key += JSON.stringify([
             effectiveSortMode(),
             getWorkspaceOrder(),
-            emptyWorkspaceKeys(snapshot.ordered.filter((s: any) => !s.archived).map((s: any) => s.wsKey || ''), profileWorkspaceKeys(profiles)),
+            query, !!folds.sections.get('workspace'),
+            emptyKeys.map(key => [key, groupOverrideOf(key)]),
         ]);
         // 标签分区骨架（显隐 / 折叠 / chip 筛选 / 行集与分页 / tags 布局）并入结构键后缀：命中快路径时不重建
         const tagRowFlags = (s: any, section: 'canonical' | 'recent' | 'tags') => ({
             pinned: !!(s.pinned && !s.archivedAt && section === 'canonical'),
             schedCount: activeSchedCountFor(s),
-            hasOrchBadges: hasOrchBadgesFor(s, orchChildren.has(s.id)),
             overLimit: sessionOverLimitOf(s),
         });
         const tagSectionQuery = {
-            folded: !sessionFilterText && !!sectionFolds.get('tags'),
-            matchesSearch: (s: any) => !sessionFilterText || sessionFilterHit(s, sessionFilterText) ||
-                profileFor(sessionWorkspacePath(s))?.name.toLowerCase().includes(sessionFilterText.toLowerCase()) || false,
+            folded: !!folds.sections.get('tags'),
+            matchesSearch,
             activityOf: (s: any) => snapshot.activity.get(s.id) || 0,
             planTokenOf: (s: any) => tagBadgePlan(s.tags, listWidth, tagRowFlags(s, 'tags')).token,
         };
@@ -906,22 +977,11 @@ export function createAISessionList(ctx: AISessionListDeps) {
             return;
         }
         // 过滤（标题 / 会话 ID 子串）：命中集为空时给独立空态，不把「还没有会话」的
-        // 新建按钮顶出来——会话明明在，只是不匹配。orchChildren 已在上方 computeStructure 后构建。
-        const orchExpanded = (parent: any) => isOrchGroupExpanded(parent, orchChildren.get(parent.id) || [], (id: string) => orchestrationExpanded.get(id));
+        // 新建按钮顶出来——会话明明在，只是不匹配。
         const filtered = ordered.filter((session: any) => {
             // 聊天会话只在「聊天」段显示：会话段（工作区 / 置顶 / 最近 / 归档）一律不列。
             if (isChatSession(session)) return false;
-            if (session.sideChatMode === 'work' && sides.has(session.sideOf)) return false;
-            if (sessionFilterText && !sides.get(session.id)?.some(s=>sessionFilterHit(s,sessionFilterText)) &&
-                !sessionFilterHit(session, sessionFilterText) &&
-                !profileFor(sessionWorkspacePath(session))?.name.toLowerCase().includes(sessionFilterText.toLowerCase())) return false;
-            if (sessionFilterText) return true;
-            const parentId = orchChildOf.get(session.id);
-            if (!parentId) return true;
-            // 当前正在看的批次会话不能被折叠藏掉（用户点折叠后仍在对话区）。
-            if (current && current.id === session.id) return true;
-            const parent = getSessions().find((s: any) => s.id === parentId);
-            return !parent || orchExpanded(parent);
+            return !hits || hits.has(session.id);
         });
         if (!filtered.length && !workspaceMenuHost.createWorkspace) {
             sessionListEl.innerHTML = '';
@@ -933,21 +993,20 @@ export function createAISessionList(ctx: AISessionListDeps) {
 
         // 支线徽标只在母会话仍存在时显示：母会话删除后回落为普通会话（元数据不追着清，
         // 「带回主对话」会给出明确提示）
-        const liveIds = new Set(getSessions().map((item: any) => item.id));
+        const liveIds = new Set(sessions.map((item: any) => item.id));
         const pool = createSessionRowPool(sessionListEl, plainRows);
         // indent：分组层级缩进（px），由调用方按「这条挂在什么头下面」给出。
         // 写内联变量而不是类名：快路径 refreshItemStates 会整串重写 className，
         // 类名会被冲掉，内联 style 不会。
         const renderItem = (host: HTMLElement, session: any, archived: boolean, indent: number,
             section: 'canonical' | 'recent' | 'tags' = 'canonical') => {
-            if (section !== 'canonical' && session.sideChatMode === 'work' && sides.has(session.sideOf)) return;
+            if (section !== 'canonical' && sides.get(session.sideOf)?.includes(session)) return;
             const plain = section !== 'tags' && !session.pinned && !session.sideOf && !sides.has(session.id) &&
-                !session.orchestration && !orchChildren.has(session.id) && !orchChildOf.has(session.id) &&
                 !sessionOverLimitOf(session) && !normalizeSessionTags(session.tags).length &&
                 !sessionScheduleTasksOf(getScheduleMod()?.tasksOf(session.id) || [], session.id).length;
             const existing = plain && pool.take(host, section, session.id);
             if (existing) {
-                const classes = sessionItemClassList(session, snapshot.currentId, liveIds, false,
+                const classes = sessionItemClassList(session, snapshot.currentId, liveIds,
                     section, snapshot.hasCanonicalCurrent).join(' ');
                 if (existing.className !== classes) existing.className = classes;
                 if (existing.style.getPropertyValue('--ai-session-indent') !== indent + 'px')
@@ -966,7 +1025,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             const item = document.createElement('div');
             if (plain) plainRows.add(item);
             // 类名单一来源：首次渲染与原地刷新共用 sessionItemClassList（高亮不会留在旧条目）。
-            item.className = sessionItemClassList(session, snapshot.currentId, liveIds, orchChildOf.has(session.id),
+            item.className = sessionItemClassList(session, snapshot.currentId, liveIds,
                 section, snapshot.hasCanonicalCurrent).join(' ');
             item.style.setProperty('--ai-session-indent', indent + 'px');
             item.dataset.aiSessionId = session.id;
@@ -982,10 +1041,10 @@ export function createAISessionList(ctx: AISessionListDeps) {
             if (session.pinned && !archived && section === 'canonical') {
                 const pin = document.createElement('span');
                 pin.className = 'ai-session-pin';
-                pin.innerHTML = iconSvg('pin', 12);
+                pin.innerHTML = iconSvg('pin-vertical', 12);
                 titleRow.appendChild(pin);
             }
-            if (sideBadgeOn(session, liveIds)) {
+            if (sideBadgeOn(session, liveIds) && !host.classList.contains('ai-side-tree')) {
                 const badge = document.createElement('span');
                 badge.className = 'ai-session-badge';
                 badge.textContent = session.sideChatMode === 'work' ? '侧聊' : '支线';
@@ -1002,54 +1061,6 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 badge.dataset.aiListFocus = 'schedule';
                 // 点击走容器级事件委托（sessionListEl 的 click）：节点会被复用/重建，
                 // 闭包不能捕获 session 实例（见 bindListEvents）。
-                titleRow.appendChild(badge);
-            }
-            // 编排：父会话显示进度汇总（同时是折叠开关）；批次子项显示自己的批次状态。
-            const isOrchParent = orchChildren.has(session.id);
-            if (isOrchParent) {
-                const summary = session._orchestrationSummary || {};
-                const failed = Number(summary.failedWork || 0);
-                const badge = document.createElement('span');
-                badge.className = 'ai-session-badge orch' + (failed || summary.hasAttention ? ' attention' : '');
-                const done = Number(summary.doneWork || 0);
-                const total = Number(summary.totalWork || (orchChildren.get(session.id) || []).length);
-                badge.textContent = total ? `编排 ${done}/${total}` : '编排';
-                badge.dataset.tip = section === 'recent' ? '编排批次会话' : '编排批次会话（点击右侧箭头展开/收起）';
-                titleRow.appendChild(badge);
-                // 母会话直达编排看板：不占批次折叠箭头的语义，单独一个窗口图标。
-                const childOrch = (orchChildren.get(session.id) || [])
-                    .find((child: any) => child.orchestration && child.orchestration.id);
-                const orchId = (session.orchestration && session.orchestration.id)
-                    || (session._orchestrationSummary && session._orchestrationSummary.id)
-                    || (childOrch && childOrch.orchestration && childOrch.orchestration.id) || '';
-                if (openOrchestrationTab && orchId) {
-                    const open = IconButton({icon: 'new-window', iconSize: 12, accessibleName: '打开编排看板', appearance: 'plain', className: 'ai-session-orch-open'});
-                    open.dataset.aiListFocus = 'orch-open';
-                    // 点击走事件委托（现查会话，不吃渲染时的闭包快照）。
-                    titleRow.appendChild(open);
-                }
-                if (section !== 'recent') {
-                    const expanded = orchExpanded(session);
-                    const toggle = IconButton({icon: expanded ? 'chevron-up' : 'chevron-down', iconSize: 12,
-                        accessibleName: expanded ? '收起编排批次' : '展开编排批次', tip: '展开/收起编排批次', appearance: 'plain', className: 'ai-session-orch-toggle'});
-                    toggle.dataset.aiListFocus = 'orch-toggle';
-                    toggle.setAttribute('aria-expanded', String(expanded));
-                    // 点击走事件委托（同上）。
-                    titleRow.appendChild(toggle);
-                }
-            }
-            if (session.orchestration && (session.orchestration.role === 'work' || session.orchestration.role === 'review')) {
-                const orc = session.orchestration || {};
-                const st = session._orchestrationBatchStatus || {};
-                const badge = document.createElement('span');
-                badge.className = 'ai-session-badge orch-batch' + (
-                    st.status === 'failed' || st.status === 'blocked' || st.status === 'awaiting_user' ? ' attention' : '');
-                const labels = {
-                    pending: '待派发', dispatched: '已广播', running: '执行中', verifying: '验收中',
-                    reviewing: '审查中', done: '完成', failed: '失败', blocked: '卡住',
-                    awaiting_user: '等用户', cancelled: '取消', skipped: '跳过',
-                };
-                badge.textContent = (orc.batchId || '批次') + (st.status ? ' · ' + ((labels as Record<string, any>)[st.status] || st.status) : '');
                 titleRow.appendChild(badge);
             }
             // 超限会话：正文越过旧版 64 MB 上限（判定线，事故会话的物种）。
@@ -1098,46 +1109,50 @@ export function createAISessionList(ctx: AISessionListDeps) {
             host.appendChild(item);
             const children = section === 'canonical' && sides.get(session.id);
             if (!children) return;
+            // 与时间同排，增量刷新只替换 meta 的文字，不触碰侧聊按钮。
+            const details = document.createElement('div');
+            details.className = 'ai-session-details';
             const bar = document.createElement('div');
             bar.className = 'ai-side-group';
-            bar.style.paddingLeft = (indent + 16) + 'px';
-            const expanded = sideOpen(session.id);
-            const statuses = children.map(s => sessionEntryStatus(s, archived)).filter(Boolean);
-            const toggle = Button({appearance:'plain',label:(expanded ? '▾ ' : '▸ ') + '侧聊 ' + children.length});
+            const {expanded, statuses} = sideViews.get(session.id)!;
+            const label = (expanded ? '收起' : '展开') + '侧聊（' + children.length + '）';
+            const toggle = Button({appearance: 'plain', className: 'ai-session-header-toggle',
+                icon: 'git', iconSize: 13, label: String(children.length), tip: label});
+            toggle.insertAdjacentHTML('beforeend', iconSvg(expanded ? 'chevron-down' : 'chevron-right', 12));
+            toggle.dataset.aiListFocus = 'side-toggle';
+            toggle.setAttribute('aria-label', label);
             toggle.setAttribute('aria-expanded',String(expanded));
             toggle.addEventListener('click', e => {
                 e.stopPropagation();
-                sideExpanded.set(session.id,!expanded);
+                folds.sideExpanded.set(session.id,!expanded);
                 renderSessionList();
             });
-            bar.append(toggle);
-            for (const kind of new Set(statuses)) bar.append(incremental.buildStatusBadge(kind));
-            if (!archived) {
-                const add = Button({appearance:'plain', label:'＋', tip:'新建侧聊'});
-                add.setAttribute('aria-label','新建侧聊');
-                add.addEventListener('click', async e => {
-                    e.stopPropagation();
-                    if (currentSession()?.id !== session.id) await switchSession(session.id,'side-create');
-                    const parent = currentSession();
-                    if (parent && parent.id === session.id) openSideChat({session:parent});
-                });
-                bar.append(add);
+            if (!expanded) {
+                for (const kind of statuses) bar.append(incremental.buildStatusBadge(kind));
             }
-            host.append(bar);
-            if (expanded) for (const child of children) {
+            bar.append(toggle);
+            details.append(meta, bar);
+            main.append(details);
+            if (!expanded) return;
+            const tree = document.createElement('div');
+            tree.className = 'ai-side-tree';
+            tree.style.setProperty('--ai-session-indent', indent + 'px');
+            host.append(tree);
+            for (const child of children) {
                 if (child._closed) {
-                    const resume = Button({appearance:'plain',label:'草稿 · ' + child.title});
-                    resume.style.paddingLeft = (indent + 28) + 'px';
-                    resume.addEventListener('click',async e=>{
+                    const resume = Button({appearance: 'plain', className: 'ai-side-draft', label: '草稿 · ' + child.title});
+                    const title = document.createElement('span');
+                    title.append(...resume.childNodes);
+                    resume.append(title);
+                    resume.addEventListener('click', e => {
                         e.stopPropagation();
-                        if (currentSession()?.id !== session.id) await switchSession(session.id,'side-draft');
-                        ctx.side?.reopen(child.id);
+                        void resumeSideDraft(session.id, child.id).catch(error => listFlash('打开侧聊草稿失败：' + String(error), true));
                     });
-                    host.append(resume);
+                    tree.append(resume);
                     continue;
                 }
                 if (!sessionFilterText || sessionFilterHit(child, sessionFilterText) || sessionFilterHit(session,sessionFilterText))
-                    renderItem(host,child,!!child.archivedAt,indent+28);
+                    renderItem(tree,child,!!child.archivedAt,0);
             }
         };
 
@@ -1190,7 +1205,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             const showHeaders = groupHeadersShown(groups);
             const firstKey = groups.length ? groups[0].key : '';
             const groupEnv = {
-                override: workspaceGroupOverrides,
+                override: {get: groupOverrideOf},
                 // 排序：多工作区不置顶任何分组（按名称固定序），这里传空是对的。
                 currentKey: () => (isMultiWorkspace() ? '' : aiWorkspaceKey(windowWorkspacePath())),
                 // 展开：跟**聚焦会话所在组**。多工作区下就是当前会话的工作区——不跟它的话，
@@ -1231,27 +1246,20 @@ export function createAISessionList(ctx: AISessionListDeps) {
                             modeItem('name', '按名称'),
                             modeItem('recent', '按最近活动'),
                             modeItem('custom', '自定义顺序'),
-                        ], rect.left, rect.bottom + 4, {anchor: sortBtn, focusFirst: true});
+                        ], rect.left, rect.bottom + 4, {anchor: sortBtn, focusFirst: true, variant: 'command'});
                     });
                     sortBtn.setAttribute('aria-haspopup', 'true');
                     wsActions.appendChild(sortBtn);
                 }
                 // 展开/收起：全部展开 ↔ 全部折叠切换；图标按真实展开态二选一
                 //（任一组未展开 → 显示「展开全部」；全部已展开 → 显示「折叠全部」）。
-                // 过滤时命中分组强制展开渲染，这时点它不会有可见变化、却会把 override 写脏
-                //（清词后所有组突然全折叠）——过滤态直接禁用这个按钮。
                 const allExpandedNow = groups.every((g: any) => workspaceGroupExpanded(g.key, g, groupEnv));
                 const toggleBtn = makeHeadBtn(allExpandedNow ? 'collapse-all' : 'expand-all',
                     allExpandedNow ? '折叠全部工作区' : '展开全部工作区', (e) => {
                         e.stopPropagation();
-                        if (sessionFilterText) return;
                         setAllGroupsExpanded(!allExpandedNow);
                     });
-                if (sessionFilterText) {
-                    toggleBtn.disabled = true;
-                    toggleBtn.setAttribute('aria-disabled', 'true');
-                }
-                if (showHeaders && (!sectionFolds.get('workspace') || sessionFilterText)) wsActions.appendChild(toggleBtn);
+                if (showHeaders && !body.hidden) wsActions.appendChild(toggleBtn);
                 // 新建工作区：走既有「打开文件夹…」链（选目录即加入列表），与分组菜单同一入口。
                 // 宿主没提供时不渲染，避免点了没反应的死按钮。
                 const newWorkspace = workspaceMenuHost.createWorkspace || workspaceMenuHost.openFolder;
@@ -1269,9 +1277,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             const draggableCount = archived ? 0 : groups.filter((g: any) => g.key).length;
             for (const group of groups) {
                 if (showHeaders) {
-                    // 过滤时命中分组一律展开渲染（对齐文件树「命中目录自动展开」），
-                    // 否则收起的非当前工作区会吞掉匹配的会话。
-                    const expanded = !!sessionFilterText || workspaceGroupExpanded(group.key, group, groupEnv);
+                    const expanded = workspaceGroupExpanded(group.key, group, groupEnv);
                     const collapsed = collapsible && !expanded;
                     const head = document.createElement('div');
                     head.className = 'ai-session-group-head' + (group.current ? ' current' : '') + (collapsed ? '' : ' expanded');
@@ -1303,7 +1309,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     add.dataset.aiListFocus = key + ':add';
                     add.addEventListener('click', (e) => {
                         e.stopPropagation();
-                        workspaceGroupOverrides.set(group.key, true);
+                        folds.groups.set(group.key, true);
                         ensureOpen();
                         newSessionInWorkspace(group);
                         renderSessionList();
@@ -1329,7 +1335,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                                 openNewSessionForWorkspace(group);
                                 return;
                             }
-                            workspaceGroupOverrides.set(group.key, !workspaceGroupExpanded(group.key, group, groupEnv));
+                            folds.groups.set(group.key, !workspaceGroupExpanded(group.key, group, groupEnv));
                             renderSessionList();
                         });
                         head.append(toggle, actions);
@@ -1367,42 +1373,28 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     : showHeaders ? SESSION_INDENT_GROUP : SESSION_INDENT_SECTION;
                 const renderBucket = (sub: any, pageKey: any) => {
                     const bucketList = sub.sessions;
-                    // 分页只数「顶层会话」：编排批次是父会话的子项，展开/收起不能挤掉
-                    // 工作区里其他顶层会话，否则同一组的可见列表会随折叠状态变化。
-                    const topLevel = bucketList.filter((session: any) => !orchChildOf.has(session.id));
-                    const topIndex = new Map(topLevel.map((session: any, i: any) => [session.id, i]));
+                    const topIndex = new Map(bucketList.map((session: any, i: any) => [session.id, i]));
                     // 过滤时分页失效：命中集本来就小，再藏一批反而像丢结果。
                     let visibleTop = sessionFilterText
-                        ? topLevel.length
-                        : Math.min(workspaceGroupVisibleCounts.get(pageKey) || AI_SESSION_GROUP_PAGE, topLevel.length);
-                    // 当前会话即使排在分页之外也保持可见：若当前是批次子项，保留其父行。
+                        ? bucketList.length
+                        : Math.min(workspaceGroupVisibleCounts.get(pageKey) || AI_SESSION_GROUP_PAGE, bucketList.length);
                     if (current) {
-                        const topId = orchChildOf.get(current.id) || current.id;
-                        const activeIndex = topIndex.get(topId) as number | undefined;
-                        if (activeIndex != null && activeIndex >= visibleTop) visibleTop = Math.min(topLevel.length, activeIndex + 1);
+                        const activeIndex = topIndex.get(current.id) as number | undefined;
+                        if (activeIndex != null && activeIndex >= visibleTop) visibleTop = Math.min(bucketList.length, activeIndex + 1);
                     }
                     let shownTop = 0;
                     for (const session of bucketList) {
-                        if (orchChildOf.has(session.id)) {
-                            const parentId = orchChildOf.get(session.id);
-                            const parentIndex = topIndex.get(parentId);
-                            // 父行还不在当前页时，子项也不渲染；没有父行（过滤/异常）时保留子项，
-                            // 避免当前会话凭空消失。
-                            if (parentIndex != null && parentIndex >= visibleTop) continue;
-                            renderItem(host, session, archived, itemIndent);
-                            continue;
-                        }
                         if (shownTop >= visibleTop) break;
                         renderItem(host, session, archived, itemIndent);
                         shownTop += 1;
                     }
-                    if (visibleTop < topLevel.length) {
-                        const remaining = topLevel.length - visibleTop;
+                    if (visibleTop < bucketList.length) {
+                        const remaining = bucketList.length - visibleTop;
                         const moreTip = '还有 ' + remaining + ' 条会话，点击再显示 ' + Math.min(AI_SESSION_GROUP_PAGE, remaining) + ' 条';
                         const more = IconButton({icon: 'more', accessibleName: moreTip, appearance: 'plain', className: 'ai-session-group-more'});
                         more.dataset.aiListFocus = 'page:' + pageKey;
                         more.addEventListener('click', () => {
-                            workspaceGroupVisibleCounts.set(pageKey, Math.min(topLevel.length, visibleTop + AI_SESSION_GROUP_PAGE));
+                            workspaceGroupVisibleCounts.set(pageKey, Math.min(bucketList.length, visibleTop + AI_SESSION_GROUP_PAGE));
                             renderSessionList();
                         });
                         host.appendChild(more);
@@ -1411,8 +1403,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 if (showSubHeaders) {
                     for (const sub of subgroups) {
                         const pageKey = subgroupPageKey(archived, group.key, sub.name);
-                        // 过滤时命中分组一律展开（对齐工作区分组 / 文件树行为），否则收起的桶会吞掉匹配会话
-                        const folded = !sessionFilterText && subgroupFolded(pageKey, {folded: subgroupFoldedKeys});
+                        const folded = subgroupFolded(pageKey, {folded: folds.subgroups});
                         const subHead = document.createElement('div');
                         subHead.className = 'ai-session-subgroup-head' + (folded ? '' : ' expanded')
                             + (sub.name ? '' : ' ungrouped') + (showHeaders ? '' : ' direct');
@@ -1429,30 +1420,34 @@ export function createAISessionList(ctx: AISessionListDeps) {
                         const subCount = document.createElement('span');
                         subCount.className = 'ai-session-subgroup-count';
                         subCount.textContent = String(sub.sessions.length);
-                        // 分组头「⋯」：重命名 / 新建 / 解散（悬浮才显形，对齐工作区分组头）
-                        const more = IconButton({icon: 'more', iconSize: 12, accessibleName: '分组操作：' + label, tip: '分组操作', appearance: 'plain', className: 'ai-session-subgroup-action'});
-                        more.dataset.aiListFocus = 'subgroup-menu:' + pageKey;
-                        more.setAttribute('aria-haspopup', 'true');
-                        more.addEventListener('click', (e) => {
-                            e.stopPropagation();
-                            const rect = more.getBoundingClientRect();
-                            showSubgroupMenu(group, sub, archived, rect.left, rect.bottom + 4, more);
-                        });
-                        const actions = document.createElement('span');
-                        actions.className = 'ai-session-subgroup-actions';
-                        actions.appendChild(more);
+                        const menuItems = buildSubgroupMenuItems(sub, {archived, groupKey: group.key});
                         const toggle = Button({label, appearance: 'plain', className: 'ai-session-header-toggle'});
                         toggle.replaceChildren(chev, subIcon, subName, subCount);
                         toggle.dataset.aiListFocus = 'subgroup:' + pageKey;
                         toggle.setAttribute('aria-expanded', String(!folded));
                         toggle.addEventListener('click', () => {
-                            if (subgroupFolded(pageKey, {folded: subgroupFoldedKeys})) subgroupFoldedKeys.delete(pageKey);
-                            else subgroupFoldedKeys.add(pageKey);
+                            if (subgroupFolded(pageKey, {folded: folds.subgroups})) folds.subgroups.delete(pageKey);
+                            else folds.subgroups.add(pageKey);
                             renderSessionList();
                         });
-                        subHead.append(toggle, actions);
+                        subHead.appendChild(toggle);
                         subHead.addEventListener('click', e => { if (e.target === subHead) toggle.click(); });
-                        bindHeaderMenu(subHead, more, (x, y, anchor) => showSubgroupMenu(group, sub, archived, x, y, anchor));
+                        if (menuItems.length && typeof showContextMenu === 'function') {
+                            const open = subgroupMenuOpener(group, sub, archived, menuItems);
+                            const more = IconButton({icon: 'more', iconSize: 12, accessibleName: '分组操作：' + label, tip: '分组操作', appearance: 'plain', className: 'ai-session-subgroup-action'});
+                            more.dataset.aiListFocus = 'subgroup-menu:' + pageKey;
+                            more.setAttribute('aria-haspopup', 'true');
+                            more.addEventListener('click', e => {
+                                e.stopPropagation();
+                                const rect = more.getBoundingClientRect();
+                                open(rect.left, rect.bottom + 4, more);
+                            });
+                            const actions = document.createElement('span');
+                            actions.className = 'ai-session-subgroup-actions';
+                            actions.appendChild(more);
+                            subHead.appendChild(actions);
+                            bindHeaderMenu(subHead, more, open);
+                        }
                         host.appendChild(subHead);
                         if (!folded) renderBucket(sub, pageKey);
                     }
@@ -1619,7 +1614,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
         if (session.pinned && !archived) {
             const pin = document.createElement('span');
             pin.className = 'ai-session-pin';
-            pin.innerHTML = iconSvg('pin', 12);
+            pin.innerHTML = iconSvg('pin-vertical', 12);
             titleRow.appendChild(pin);
         }
         const meta = document.createElement('div');
@@ -1651,6 +1646,11 @@ export function createAISessionList(ctx: AISessionListDeps) {
         if (!showContextMenu) return;
         const actions = {
             new: () => { ensureOpen(); if (isChatSession(session)) newChatSession(); else newSession(); },
+            openTab: () => {
+                const target=sessionById(session.id);
+                if(target && !target.sideOf && !target.archivedAt)
+                    ctx.side?.outlet?.()?.({sessionId:target.id,title:target.title});
+            },
             newSide: async () => {
                 ensureOpen();
                 if (currentSession()?.id !== session.id || session._stub) await switchSession(session.id,'side-create');
@@ -1695,24 +1695,18 @@ export function createAISessionList(ctx: AISessionListDeps) {
             },
             remove: () => deleteSession(session),
         };
-        // act 是符号动作键：菜单结构由纯函数组装（可单测），这里只映射成真实闭包。
-        // 子菜单（「更多」）里的项同样带 act，递归映射一遍，别只处理顶层。
-        const resolveItem = (item: any): any => {
-            if (!item) return item;
-            if (Array.isArray(item.submenu)) return {...item, submenu: item.submenu.map(resolveItem)};
-            const action = item.act ? (actions as Record<string, any>)[item.act] : undefined;
-            return action ? {...item, action} : item;
-        };
         const items = buildSessionMenuItems(session, {
+            parentArchived: session.sideChatMode === 'work' && !!sessionById(session.sideOf)?.archivedAt,
             pendingNoticeCount,
             diskStorage: !!sessionUseDisk(),
+            canOpenTab:!!ctx.side?.outlet?.(),
             canMonitor: !!backend.PopOutSession,
             // 「瘦身归档」：整理绑定存在 + 该会话正文 ≥16 MB（stat 缓存在 _logStat；
             // 未载入的占位会话没有 stat，先载入再整理）
             canVacuumArchive: !!backend.AISessionVacuum && !!sessionUseDisk(),
             logSizeOf: (target: any) => Math.max(0, Number(target && target._logStat && target._logStat.size) || 0),
-        }).map(resolveItem);
-        showContextMenu(items, x, y, {anchor, focusFirst: true});
+        });
+        showContextMenu(bindSessionMenuActions(items, actions), x, y, {anchor, focusFirst: true, variant: 'command'});
     }
 
     function showWorkspaceMenu(group: any, x: any, y: any, anchor?: HTMLElement) {
@@ -1725,19 +1719,19 @@ export function createAISessionList(ctx: AISessionListDeps) {
             },
             openNewWindow: () => { if (path && workspaceMenuHost.openNewWindow) workspaceMenuHost.openNewWindow(path); },
             newSession: () => {
-                workspaceGroupOverrides.set(group.key, true);
+                folds.groups.set(group.key, true);
                 ensureOpen();
                 newSessionInWorkspace(group);
                 renderSessionList();
             },
             // 多工作区：把视图（树 / 面包屑 / git / 便签）切到这个仓库，不新建会话
             switchHere: () => {
-                workspaceGroupOverrides.set(group.key, true);
+                folds.groups.set(group.key, true);
                 if (path && workspaceMenuHost.switchToWorkspace) workspaceMenuHost.switchToWorkspace(path);
                 renderSessionList();
             },
-            expandOne: () => { workspaceGroupOverrides.set(group.key, true); renderSessionList(); },
-            collapseOne: () => { workspaceGroupOverrides.set(group.key, false); renderSessionList(); },
+            expandOne: () => { folds.groups.set(group.key, true); renderSessionList(); },
+            collapseOne: () => { folds.groups.set(group.key, false); renderSessionList(); },
             expandAll: () => { setAllGroupsExpanded(true); },
             collapseAll: () => { setAllGroupsExpanded(false); },
             openFolder: () => { if (workspaceMenuHost.openFolder) workspaceMenuHost.openFolder(); },
@@ -1751,44 +1745,32 @@ export function createAISessionList(ctx: AISessionListDeps) {
             : (p: any) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop();
         const recent = typeof workspaceMenuHost.recent === 'function' ? workspaceMenuHost.recent() : [];
         const expanded = workspaceGroupExpanded(group.key, group, {
-            override: workspaceGroupOverrides,
+            override: {get: groupOverrideOf},
             currentKey: () => (isMultiWorkspace() ? '' : aiWorkspaceKey(windowWorkspacePath())),
             focusedKey: () => focusedWorkspaceKey(),
             firstKey: lastGroupKeys.length ? lastGroupKeys[0] : '',
         });
-        const items = buildWorkspaceMenuItems(group, {
-            recent, baseName, expanded, multiRoot: !!isMultiWorkspace(),
-            hidden: !!path && isWorkspaceHidden(path),
-        })
-            .map((item: any) => {
-                if (item.submenu) {
-                    return {
-                        ...item,
-                        submenu: item.submenu.map((sub: any) => ((actions as Record<string, any>)[sub.act]
-                            ? {...sub, action: () => (actions as Record<string, any>)[sub.act](sub.arg)}
-                            : sub)),
-                    };
-                }
-                return (item.act && (actions as Record<string, any>)[item.act]) ? {...item, action: (actions as Record<string, any>)[item.act]} : item;
-            });
+        const management: any[] = [];
         const profile = profileFor(path);
-        // 普通文件夹（没有对应工作区配置）可直接补一份配置，转为工作区。
         if (!profile && path && workspaceMenuHost.promoteWorkspaceFolder) {
-            items.push({label: '转为工作区', icon: 'folder', action: () => workspaceMenuHost.promoteWorkspaceFolder?.(path)});
+            management.push({label: '转为工作区', icon: 'folder', action: () => workspaceMenuHost.promoteWorkspaceFolder?.(path)});
         }
         if (profile && workspaceMenuHost.editWorkspaceProfile) {
-            items.push({label: '编辑工作区', icon: 'code', action: () => workspaceMenuHost.editWorkspaceProfile?.(profile)});
+            management.push({label: '编辑工作区', icon: 'code', action: () => workspaceMenuHost.editWorkspaceProfile?.(profile)});
         }
         const inspectRepo = workspaceRepoOwnershipMenuItem(profile, workspaceMenuHost, anchor);
-        if (inspectRepo) items.push(inspectRepo);
+        if (inspectRepo) management.push(inspectRepo);
         if (profile && workspaceMenuHost.removeWorkspaceProfile) {
-            items.push({label: '移除工作区配置', icon: 'close', action: () => workspaceMenuHost.removeWorkspaceProfile?.(profile)});
+            management.push({label: '移除工作区配置', icon: 'close', danger: true, action: () => workspaceMenuHost.removeWorkspaceProfile?.(profile)});
         }
-        showContextMenu(items, x, y, {anchor, focusFirst: true});
+        const items = buildWorkspaceMenuItems(group, {
+            recent, baseName, expanded, management, multiRoot: !!isMultiWorkspace(),
+            hidden: !!path && isWorkspaceHidden(path),
+        });
+        showContextMenu(bindSessionMenuActions(items, actions), x, y, {anchor, focusFirst: true, variant: 'command'});
     }
 
-    function showSubgroupMenu(group: any, sub: any, archived: any, x: any, y: any, anchor?: HTMLElement) {
-        if (!showContextMenu) return;
+    function subgroupMenuOpener(group: any, sub: any, archived: boolean, items: any[]) {
         const name = sub && sub.name ? String(sub.name) : '';
         // 重命名/解散必须带 archived 维度：同名分组可同时存在于归档区与进行中区，
         // 宿主侧据此只操作当前分区的会话，避免从归档桶误伤进行中的会话。
@@ -1797,9 +1779,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
             newSession: () => newSessionInGroup(name, group),
             dissolve: () => dissolveSessionGroup(name, group, archived),
         };
-        const items = buildSubgroupMenuItems(sub, {archived, groupKey: group && group.key})
-            .map((item: any) => (item.act && (actions as Record<string, any>)[item.act]) ? {...item, action: (actions as Record<string, any>)[item.act]} : item);
-        showContextMenu(items, x, y, {anchor, focusFirst: true});
+        return (x: number, y: number, anchor?: HTMLElement) =>
+            showContextMenu(bindSessionMenuActions(items, actions), x, y, {anchor, focusFirst: true, variant: 'command'});
     }
     // 聊天段顶部的快捷创建入口：与「会话」段 #ai-session-action-new 对称，
     // 避免切到「聊天」后只剩分区头一个 12px 小 +，找不到明确的「新建聊天」按钮。
@@ -1839,6 +1820,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
     return {
         renderProfileSelect,
         sessionActivity,
+        summarySides,
         setSessionUnread,
         renderSessionList,
         showSessionMenu,

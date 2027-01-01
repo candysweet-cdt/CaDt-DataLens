@@ -8,6 +8,7 @@
 //   ④ 上下文溢出错误先收尾再恢复，不能把错误卡留成死路。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {configForModel} from '../../../src/ai/core/ai-config-model.ts';
 import {createAIRoundRunner} from '../../../src/ai/turn/ai-round-runner.ts';
 import {createStreamRecovery} from '../../../src/ai/turn/ai-stream-recovery.ts';
 import {setCompactRun} from '../../../src/ai/session/ai-compact-run.ts';
@@ -33,7 +34,7 @@ function makeWorld(overrides: any = {}) {
             return Promise.resolve();
         }},
         streams: {get: () => s, detach: (stream) => { calls.detached = stream; }, anyLive: () => false},
-        sessionById: () => session, currentSession: () => session,
+        sessionById: () => session, visible: () => true,
         scope: {root: () => 'D:/w', tools: () => []},
         // R4：E 类收成五个小契约（只含模块实际调用的方法）。
         build: {
@@ -62,12 +63,11 @@ function makeWorld(overrides: any = {}) {
         planApproval: {message: () => null, isDismissed: () => true, dismiss: () => {}},
         fireHook: () => undefined,
         persistSessions: () => {}, releaseTurnLease: (id) => calls.released.push(id),
-        isOpen: () => true,
+        reading: () => true,
         // R2：18 个 UI 通知收成一个出口，测试只记事件序列（宿主的分派表在 ai-panel，不在这里）。
         ui: {notify: (event) => calls.ui.push(event)},
         usage: {queryAccount: () => Promise.resolve()},
         flash: (text, isError) => calls.notes.push({text, isError}), maybeAutoTitle: () => {},
-        orchestration: null,
         ...overrides,
     };
     return {runner: createAIRoundRunner(deps), deps, calls, session, s, assistant, user};
@@ -264,8 +264,29 @@ test('finishStream：停止 → steer 降级排队（不丢用户说过的话）
     assert.deepEqual(natural.calls.steered, ['fallback:s1']);
 });
 
+test('finishStream：隐藏标签不补查用量，异步返回时只刷新仍可见的来源会话', async () => {
+    for (const state of ['隐藏', '切走', '可见']) {
+        let reading = state !== '隐藏';
+        const queries: string[] = [];
+        const account = {id: 'source', usage: {enabled: true}};
+        const w = makeWorld({
+            getConfig: () => ({profiles: [{id: 'other'}, account]}),
+            reading: (id: string) => id === 's1' && reading,
+            usage: {queryAccount: async (profile: typeof account) => { queries.push(profile.id); }},
+        });
+        w.session.profileId = account.id;
+        w.assistant.status = 'done';
+        w.runner.finishStream(w.s);
+        if (state === '切走') reading = false;
+        await Promise.resolve();
+        assert.deepEqual(queries, state === '隐藏' ? [] : ['source'], state);
+        const updates = w.calls.ui.filter(event => event.type === 'quota-pill-dirty');
+        assert.deepEqual(updates, state === '可见' ? [{type: 'quota-pill-dirty', sessionId: 's1'}] : [], state);
+    }
+});
+
 test('finishStream：租约只释放一次，在飞标记清掉，未查看时留未读', () => {
-    const w = makeWorld({isOpen: () => false});
+    const w = makeWorld({reading: () => false});
     w.runner.finishStream(w.s);
     assert.deepEqual(w.calls.released, ['s1']);
     assert.equal(w.s.leaseHeld, false);
@@ -296,7 +317,7 @@ test('旧工具批次迟到报错时不会清掉新一轮在飞状态', () => {
 
 test('达到阈值后正常结束或报错均不触发轮末自动压缩，显式请求仍可执行', () => {
     for (const status of ['done', 'error', 'manual']) {
-        const w = makeWorld({getConfig: () => ({autoCompact:true, autoCompactThreshold:.8})});
+        const w = makeWorld({getConfig: () => ({autoCompact:true})});
         w.assistant.status = status === 'error' ? 'error' : 'done';
         w.assistant.usage = {promptTokens:231896};
         w.s.compactWindow = 262144;
@@ -460,6 +481,84 @@ test('R3：不带流调用三个入口都是 no-op（不再回落到「当前显
     assert.equal(w.s.finished, false, '不能把别的流收尾');
 });
 
+test('主请求只在正式发包时读取实际账号的 WS 开关，跨轮切换、插件、预测与桥接互不串用', () => {
+    const profile = {id: 'actual', provider: 'responses', baseURL: 'https://test.invalid/v1', preferWebSocket: true};
+    let profiles = [{...profile, id: 'window'}, {...profile, preferWebSocket: false}];
+    const remembered: any[] = [];
+    const w = makeWorld({
+        getConfig: () => ({profiles, activeProfileId: 'window'}),
+        nextSuggestion: {invalidate() {}, remember: snap => remembered.push(snap.profileCfg)},
+        fireHook(name, _, payload) {
+            if (name === 'agent/pre-step') Object.assign(payload.stream.profileCfg, {
+                preferWebSocket: true, wsPurpose: 'chat', wsSessionId: 'fake', wsProfileId: 'window',
+            });
+        },
+    });
+    w.s.profileCfg = configForModel(profile, {model: 'm1'});
+    w.session.profileId = 'window';
+    w.runner.startRound(w.s);
+    profiles = [profile];
+    w.runner.startRound(w.s);
+    profiles = [{...profile, preferWebSocket: false}];
+    w.runner.startRound(w.s);
+    profiles = [profile];
+    w.s.bridgeAnswer = {prompt: '自动回复'};
+    w.runner.startRound(w.s);
+    const packets = w.calls.sent.map(packet => packet.cfg);
+    assert.deepEqual(packets.map(cfg => cfg.preferWebSocket), [undefined, true, undefined, undefined]);
+    assert.deepEqual(packets[1], {...w.s.profileCfg, preferWebSocket: true, wsSessionId: 's1', wsProfileId: 'actual', wsPurpose: 'chat'});
+    assert.equal(packets[1].accountId, '');
+    assert.equal(remembered.length, 3);
+    for (const cfg of [w.s.profileCfg, ...remembered, packets[0], packets[2], packets[3]]) {
+        assert.ok(!Object.keys(cfg).some(k => /^(preferWebSocket|wsSessionId|wsProfileId|wsPurpose)$/i.test(k)));
+    }
+});
+
+test('账号轮换后 WS 开关与身份跟随新成员，散账号限流字段不会借给 WS 使用', async () => {
+    for (const preferred of [false, true]) {
+        const a = {id: 'a', groupId: 'g', provider: 'responses', baseURL: 'https://example.test', preferWebSocket: preferred};
+        const b = {...a, id: 'b', preferWebSocket: !preferred};
+        const sent: any[] = [];
+        const w = makeWorld({
+            getConfig: () => ({profiles: [a, b]}),
+            accountRotation: {onRequestError: () => configForModel(b, {model: 'm'})},
+            backend: {AISendChat: (_id, cfg) => { sent.push(cfg); if (sent.length === 1) return Promise.reject(new Error('401')); }},
+        });
+        w.s.profileCfg = configForModel(a, {model: 'm'});
+        w.runner.startRound(w.s);
+        await Promise.resolve();
+        assert.deepEqual(sent.map(cfg => cfg.accountId), ['a', 'b']);
+        assert.deepEqual(sent.map(cfg => cfg.wsProfileId), preferred ? ['a', undefined] : [undefined, 'b']);
+        assert.equal(w.s.profileCfg.preferWebSocket, undefined);
+    }
+});
+
+test('noReplay 阻断同步、异步拒绝及流事件的轮换与超窗重发，错误原文仍经插件', async () => {
+    for (const mode of ['sync', 'reject', 'event', 'rotated']) {
+        const error = {message: '401 context length exceeded', noReplay: true};
+        let sent = 0, rotated = 0, compacted = 0;
+        const w = makeWorld({
+            backend: {AISendChat() {
+                sent++;
+                if (mode === 'rotated' && sent === 1) return Promise.reject(new Error('401'));
+                if (mode === 'sync' || mode === 'rotated') throw error;
+                if (mode === 'reject') return Promise.reject(error);
+            }},
+            fireHook: (name, text) => name === 'agent/request-error' ? '插件：' + text : undefined,
+            accountRotation: {onRequestError() { rotated++; return rotated === 1 ? {model: 'm2'} : null; }},
+        });
+        w.deps.compact.startBoundary = () => { compacted++; return false; };
+        w.runner.startRound(w.s);
+        if (mode === 'event') w.runner.finishStreamError(error.message, w.s, error.noReplay);
+        await Promise.resolve();
+        assert.deepEqual([sent, rotated, compacted], mode === 'rotated' ? [2, 1, 0] : [1, 0, 0], mode);
+        assert.equal(w.assistant.status, 'error');
+        assert.equal(w.assistant.error, '插件：' + error.message);
+        assert.equal(w.s.goalFailure.kind, 'fatal');
+        assert.deepEqual(w.calls.released, ['s1']);
+    }
+});
+
 test('账号轮换重试：以最终发送的 s.profileCfg 重新提交同轮来源快照', async () => {
     const remembers: any[] = [];
     const w = makeWorld();
@@ -585,6 +684,23 @@ test('停止并压缩只在后端确认停止且释放写权后执行，超时�
     }
 });
 
+test('停止后压缩允许配对的旧读取中断，旧写入结果未知或读取仍在运行时保持拦截',()=>{
+    for(const [name,status,expected] of [['read_file','error',1],['write_file','error',0],['read_file','running',0]] as const){
+        const w=makeWorld();
+        w.session.messages.unshift({role:'assistant',toolCalls:[{id:'x',name}]},
+            {role:'tool',toolCallId:'x',name,status,interrupted:true});
+        Object.assign(w.s,{stopped:true,compactAfterStop:true});
+        Object.assign(w.assistant,{status:'stopped',finishReason:'stopped'});
+        let release, jobs=0;
+        w.deps.releaseTurnLease=(_id,cb)=>{release=cb;};
+        w.deps.compact.afterStop=()=>jobs++;
+        w.runner.finishStream(w.s);
+        w.deps.streams.get=()=>null;
+        release();
+        assert.equal(jobs,expected);
+    }
+});
+
 test('超窗先用可读文件指针收缩旧结果，保留最新工具组且无摘要调用', () => {
     const w = makeWorld();
     const old = {role:'tool',name:'search',toolCallId:'a',status:'done',artifactPath:'saved.txt',content:'x'.repeat(60000)};
@@ -635,7 +751,7 @@ test('停止等待中的压缩或插件增量超窗，已取插话只退回一�
 
 test('首步按需压缩，保留新问题，成功或失败均只续发一次，关闭自动或未达阈值直接发', async () => {
     for (const mode of ['成功','失败','关闭','未达','本地估算']) {
-        const w = makeWorld({getConfig:()=>({autoCompact:mode !== '关闭', autoCompactThreshold:.8})});
+        const w = makeWorld({getConfig:()=>({autoCompact:mode !== '关闭'})});
         w.s.compactWindow = 1000;
         const usage = {totalTokens:mode === '未达' ? 700 : 800, preCompact:false};
         const old = {role:'assistant',status:'done',content:mode === '本地估算' ? 'x'.repeat(3300) : '旧',usage};
@@ -666,7 +782,7 @@ test('首步按需压缩，保留新问题，成功或失败均只续发一次�
 
 test('首步与界面统一按有效实测加增量判断，插件改包后重新计量', () => {
     for (const variant of ['低于阈值','恰好满窗','超过窗口','无有效用量','插件改写']) {
-        const w = makeWorld({getConfig:()=>({autoCompact:true,autoCompactThreshold:.8})});
+        const w = makeWorld({getConfig:()=>({autoCompact:true})});
         w.s.compactWindow = 1000;
         const usage = {totalTokens:variant === '恰好满窗' ? 999 : variant === '超过窗口' ? 1000 :
             variant === '无有效用量' ? 0 : 700};
@@ -762,16 +878,17 @@ test('写入后服务端超窗只重发失败步骤，第二次暂停，用户�
     assert.equal(notices,0);
 });
 
-test('长工具轮按上一步实测越过 80% 时先压再续，旧前缀和已归档用量不触发', async () => {
-    for (const variant of ['实测', '低于软线', '已归档', '换模型', '工具变化', '前缀变化', '关闭自动']) {
-        const w = makeWorld({getConfig: () => ({autoCompact: variant !== '关闭自动', autoCompactThreshold: .8})});
+test('长工具轮按上一步实测越过 90% 时先压再续，旧前缀和已归档用量不触发', async () => {
+    for (const variant of ['实测', '仅达提醒线', '低于软线', '已归档', '换模型', '工具变化', '前缀变化', '关闭自动']) {
+        const w = makeWorld({getConfig: () => ({autoCompact: variant !== '关闭自动'})});
         w.s.compactWindow = 262144;
         w.deps.scope.tools = () => [{name:'read_file', description:'x'.repeat(2000)}];
         w.deps.build.messages = (s, index) => s.messages.slice(0, index);
         w.runner.startRound(w.s);
-        const usage = {promptTokens:211056, completionTokens:193, totalTokens:211249,
+        const usage = {promptTokens:236056, completionTokens:193, totalTokens:236249,
             cachedTokens:202240, preCompact:variant === '已归档'};
-        if (variant === '低于软线') Object.assign(usage, {promptTokens:209521, totalTokens:209714});
+        if (variant === '仅达提醒线') Object.assign(usage, {promptTokens:211056, totalTokens:211249});
+        if (variant === '低于软线') Object.assign(usage, {promptTokens:234807, totalTokens:235000});
         Object.assign(w.assistant, {status:'done', usage, toolCalls:[{id:'r', name:'read_file'}]});
         w.deps.build.anchor = () => ({index:1, usage});
         w.s.assistant = {role:'assistant', content:'', status:'streaming'};
@@ -798,7 +915,7 @@ test('主会话连续断流只换请求 ID，不提前消费插话、不重置�
     const w = makeWorld();
     w.runner.startRound(w.s);
     const recover = createStreamRecovery({
-        byId: () => w.session, current: () => w.session, isOpen: () => false,
+        byId: () => w.session, visible: () => false,
         profileOf: () => ({}), entryOf: () => ({}),
     }, {renderMessages() {}, setStreaming() {}, showNote() {}}, {
         owns: () => true, retryMax: () => 5, persistSessions() {}, cancelLoopGuard() {},

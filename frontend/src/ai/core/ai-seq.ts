@@ -15,7 +15,7 @@ let compactSeq = 0;
 let classifierSeq = 0;
 let shellRunSeq = 0;
 let noteSeq = 0;
-let ctxPopGeneration = 0;
+const ctxPopGenerations = new WeakMap<object,number>();
 
 /**
  * 自动标题请求 id。前缀 `ai-title-` **不带会话 id**——AIStop(sessionId) 按
@@ -46,11 +46,13 @@ export function nextNoteSeq(): number {
 }
 
 /** ctx 弹层的一次渲染世代：异步回来后用它判断结果是否已过期。 */
-export function nextCtxPopGeneration(): number {
-    return ++ctxPopGeneration;
+export function nextCtxPopGeneration(pop:object): number {
+    const next = (ctxPopGenerations.get(pop) || 0) + 1;
+    ctxPopGenerations.set(pop,next);
+    return next;
 }
 
 /** 该世代是否仍是最新（异步回调里用）。 */
-export function isCurrentCtxPopGeneration(generation: number): boolean {
-    return generation === ctxPopGeneration;
+export function isCurrentCtxPopGeneration(pop:object,generation: number): boolean {
+    return generation === ctxPopGenerations.get(pop);
 }

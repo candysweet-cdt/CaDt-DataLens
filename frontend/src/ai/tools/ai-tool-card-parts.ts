@@ -5,6 +5,7 @@ import {iconSvg} from '../../core/icons.ts';
 import {desktopApprovalNote} from '../desktop/app-approval.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/render/widget.ts';
+import {saveDiagramExport} from '../../core/render/diagram-export.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {workspaceDataSubPath} from '../../core/workspace/workspace-profile-path.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
@@ -52,6 +53,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
 
     let widgetSaveSeq = 0;
     async function saveWidgetAs(payload: any) {
+        if (payload.diagramExport) return saveDiagramExport(backend, payload.diagramExport, flash, payload.valid);
         const root = payload.workspace ?? getScopeRoot();
         const checkOwner = () => {
             // 归属只认卡片自己带的 valid()（它校验：会话仍是当前会话、会话根没变）。
@@ -188,6 +190,12 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
             }
         }
         container.appendChild(result);
+        if (message.name === 'read_reference' && approval.state === 'approved' && !toolIsLive(message) && !message.interrupted) {
+            const text = document.createElement('div');
+            text.className = 'ai-cmd-output';
+            text.textContent = message.content || '';
+            container.appendChild(text);
+        }
     }
 
     function renderEnvAskBody(container: any, message: any, envAsk: any) {
@@ -272,6 +280,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
         }
         switch (name) {
             case 'read_file': return {verb: '读取', icon: 'eye'};
+            case 'read_reference': return {verb: '读取引用', icon: 'eye'};
             case 'code_outline': return {verb: '代码大纲', icon: 'list'};
             case 'read_image': return {verb: '看图', icon: 'image'};
             case 'read_video': return {verb: '看视频', icon: 'play'};
@@ -323,10 +332,6 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
             case 'session_read': return {verb: '读会话', icon: 'sidechat'};
             case 'session_list': return {verb: '会话列表', icon: 'list'};
             case 'session_send': return {verb: '会话投递', icon: 'sidechat'};
-            case 'orchestration_plan': return {verb: '编排计划', icon: 'branch'};
-            case 'orchestration_report': return {verb: '编排回报', icon: 'branch'};
-            case 'orchestration_status': return {verb: '编排状态', icon: 'branch'};
-            case 'orchestration_control': return {verb: '编排控制', icon: 'branch'};
             case 'preference_list': return {verb: '偏好列表', icon: 'bookmark'};
             case 'preference_write': return {verb: '记录偏好', icon: 'bookmark-plus'};
             case 'preference_remove': return {verb: '删除偏好', icon: 'trash'};
@@ -374,10 +379,16 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
     // ===== 工具主标签与文件动词 =====
     function toolPrimary(message: any) {
         const args = parseJson(message.arguments, {}) || {};
+        if(message.transcriptOnly){
+            const hasTarget = ['search_text','web_search'].includes(message.name) ? args.query : args.path;
+            if(!hasTarget) return {primary:'未保留参数',dir:'',remote:true};
+        }
         const path = aiTextOf(args.path).trim();
         const base = path ? path.replace(/^.*[\\/]/, '') : '';
         const dir = base && path.length > base.length ? path.slice(0, path.length - base.length).replace(/[\\/]+$/, '') : '';
         switch (message.name) {
+            case 'read_reference':
+                return {primary: args.view === 'content' ? '只读内容' : '类别与状态', dir: ''};
             case 'read_file': {
                 // 按行读取（startLine/endLine）时卡头补行范围徽标，否则看不出读的是哪段
                 const startLine = Math.round(Number(args.startLine));
@@ -644,7 +655,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
         const workToolsBefore = session.workTools === true;
         if (isChatSession(session)) session.workTools = true;
         session.planMode = false;
-        setDismissedPlanApproval('');
+        setDismissedPlanApproval('',session.id);
         persistSessions();
         updateScopeUI();
         updateComposerTakeover(true);

@@ -4,59 +4,8 @@ import {inBrowser} from '../_helpers/ui-browser.ts';
 
 const css = ['styles/components/buttons.css', 'styles/components/inputs.css', 'styles/components/select.css',
     'styles/components/dialogs.css', 'styles/components/overlays.css', 'styles/components/feedback.css',
-    'styles/app.css', 'styles/settings.css', 'styles/overlay.css', 'orchestration/orchestration.css', 'devtools/devtools.css']
+    'styles/app.css', 'styles/settings.css', 'styles/overlay.css', 'devtools/devtools.css']
     .map(file => readFileSync(new URL('../../src/' + file, import.meta.url), 'utf8')).join('\n');
-
-test('编排控制入口：默认焦点、关闭/取消/Esc 不调用后端；确认恰好一次；两套主题的危险按钮', t => {
-    inBrowser(t, ['./src/orchestration/orchestration-ui.ts', './src/core/ui/overlay-stack.ts',
-        './src/core/theme/theme-model.ts', './src/core/ui/public.ts'], async (api, check) => {
-        const {createOrchestrationDomain, overlayStack, BUILTIN_UI_THEMES, Button} = api;
-        overlayStack.install(window);
-        const calls = [];
-        const domain = createOrchestrationDomain({getAI: () => null, backend: {
-            OrchestrationControl: req => { calls.push(JSON.parse(req)); return {message: 'mock'}; },
-        }});
-        const session = {id: 'synthetic', scope: 'full', orchestration: {role: 'arbiter', generation: 1}};
-        const invoker = Button({label: '发起'});
-        document.body.append(invoker);
-        function luminance(color: string) {
-            const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map(v => {
-                const c = Number(v) / 255;
-                return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-            });
-            return .2126 * r + .7152 * g + .0722 * b;
-        }
-        for (const action of ['close', 'cancel', 'escape', 'ok']) {
-            invoker.focus();
-            const result = domain.runTool('orchestration_control', {action: 'stop'}, {session});
-            const card = document.querySelector<HTMLElement>('.orch-dialog');
-            const close = card.querySelector<HTMLButtonElement>('.orch-icon-btn');
-            const [cancel, ok] = card.querySelectorAll<HTMLButtonElement>('.orch-dialog-foot button');
-            check(close.getAttribute('aria-label') === '关闭' && close.dataset.tip === '关闭', '关闭名和提示');
-            check(document.activeElement === cancel && !cancel.classList.contains('danger'), '默认聚焦取消');
-            check(ok.classList.contains('danger') && overlayStack.size() === 1, '危险确认只占一个栈位');
-            for (const theme of BUILTIN_UI_THEMES) {
-                for (const [key, value] of Object.entries(theme.vars)) document.documentElement.style.setProperty(key, String(value));
-                const s = getComputedStyle(ok);
-                const bg = luminance(s.backgroundColor), fg = luminance(s.color);
-                const ratio = (Math.max(bg, fg) + .05) / (Math.min(bg, fg) + .05);
-                check(s.backgroundColor !== 'rgba(0, 0, 0, 0)' && ratio >= (theme.id === 'dark' ? 3 : 4.5),
-                    theme.id + ' 危险态实际对比度 ' + ratio + ' (' + s.color + ' / ' + s.backgroundColor + ')');
-            }
-            if (action === 'escape') {
-                const key = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true});
-                cancel.dispatchEvent(key);
-                check(key.defaultPrevented, 'Esc 已由栈消费');
-            } else (action === 'cancel' ? cancel : action === 'ok' ? ok : close).click();
-            check(!card.isConnected && !overlayStack.size(), '关闭并清除栈 ' + action);
-            check(document.activeElement === invoker, '焦点恢复 ' + action);
-            const message = await result;
-            check(message.includes(action === 'ok' ? '已受理' : '取消'), '退出结果 ' + action);
-            check(calls.length === Number(action === 'ok'), '只有确认才能提交');
-        }
-        check(calls[0].action === 'stop' && calls[0].arbiterSessionId === session.id, '保留控制参数');
-    }, css);
-});
 
 test('Redis 键页：只读不泄漏写控件；刷新后编辑当前值；预览取消和确认不串联', t => {
     inBrowser(t, ['./src/db/views/db-redis-view.ts', './src/core/ui/overlay-stack.ts'], async (api, check) => {

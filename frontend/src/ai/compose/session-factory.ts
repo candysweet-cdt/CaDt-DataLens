@@ -1,5 +1,6 @@
 // session-factory.ts：session 域的组合工厂（组合工厂改造 B3）。
 //
+import {composerControl} from '../../core/text/composer-editor.ts';
 // 装配列表、常规新建与工作区对齐、界面投影、前台切换、回退、输入框草稿与历史查询。
 // 它们在 `ai-panel.js` 里各自写死一段 deps 字面量（合计 197 行 / 88 个顶层键），其中大半是
 // 「惰性转发的宿主别名」与「解释为什么这样接线」的注释；搬进工厂后主文件只付一次端口成本。
@@ -76,12 +77,13 @@ export type SessionPorts = {
     /** 面板视图刷新与开关（切换会话后要跟着变的那批 UI）。 */
     view: {
         isOpen: () => boolean;
+        reading:(id:string)=>boolean;
         ensureOpen: () => void;
         /** 头部弹层当前种类（团队 / 后台终端）：切会话要收起，它是「上个会话的」列表。 */
         chipKind: () => string;
         /** 群聊 / 会话视图切换器（`groupBridge`）。 */
         group: () => any;
-        chrome: Omit<AISessionPresentationDeps['chrome'], 'isOpen'>;
+        chrome: Omit<AISessionPresentationDeps['chrome'], 'isOpen' | 'controller'>;
         hideChipsPop: () => void;
         setStickBottom: (value: boolean) => void;
         /** 进入会话时把待答的非阻塞提问弹回接管区：切换收尾与启动恢复（onBootLoaded）两处都调，内存里的卡片记录靠它重建。 */
@@ -143,7 +145,6 @@ export type SessionPorts = {
         /** 菜单「更多 → 重新生成标题」：显式重算一次会话标题（不吃自动开关 / 节流 / 钉住）。 */
         regenerateTitle: (...args: any[]) => any;
         getVisibleSessions: () => any[];
-        openOrchestrationTab: (...args: any[]) => any;
     };
     /** 宿主人格化出口（面板 options 注入的那批：提示 / 确认 / 复制 / 右键菜单 / 审计）。 */
     host: {
@@ -201,7 +202,7 @@ export type SessionDomain = {
     flashTurnStartFailure: (result: any, opts?: any) => void;
     syncComposerContext: (showOthers?: boolean) => void;
     sessionList: any;
-    sessionNavigation: any;
+    sessionNavigation: ReturnType<typeof createAISessionNavigation>;
     activation: ReturnType<typeof createAISessionActivation>;
     presentation: ReturnType<typeof createAISessionPresentation>;
     sessionRewind: any;
@@ -211,6 +212,7 @@ export type SessionDomain = {
 
 export function createSessionDomain(ports: SessionPorts): SessionDomain {
     const el = ports.el;
+    el.headTitleEdit?.addEventListener('click', () => ports.actions.renameSession());
     /** 宿主的 composer 模块：构造在本工厂之后，每次用都现取（端口不存快照）。 */
     const composer = () => ports.composer.mod();
 
@@ -230,12 +232,11 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         backend: ports.backend,
         // 支线对话（阶段 F）与会话信箱（阶段 H）：构造在本模块之后，惰性转发
         side: {
-            open: opts => ports.sidechat.mod().openSideChat(opts),
+            outlet:ports.sidechat.outlet, open: opts => ports.sidechat.mod().openSideChat(opts),
             drafts: () => ports.sidechat.mod().sideDraftRows(),
             reopen: id => ports.sidechat.mod().reopenDraft(id),
             promote: session => ports.sidechat.mod().promoteSideChat(session),
         },
-        openOrchestrationTab: ports.actions.openOrchestrationTab,
         clearMailbox: (...args: any[]) => ports.notices().clearMailbox(...args),
         pendingNoticeCount: (...args: any[]) => ports.notices().outstandingCount(...args),
         // 后台轮次的停止入口（§4.14.2）：streams 按会话隔离，停谁都不用切视图
@@ -292,7 +293,7 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
             // 当前会话没有工作区（沙盒 / 尚未就绪）→ 退回视图根，再不行交给调用方兜底
             return ports.workspace.viewRoot();
         },
-        isOpen: ports.view.isOpen,
+        reading: ports.view.reading,
         ensureOpen: ports.view.ensureOpen,
         persistSessions: (target) => ports.persist.sessions(target),
         sessionById: ports.sessions.byId,
@@ -334,11 +335,16 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
     // ---------- 输入框草稿（ai-composer-drafts）----------
     // 两张草稿表随模块自持；宿主只提供「读/写输入区」与两个判定。
     const composerDrafts = createAIComposerDrafts({
-        readComposer: () => ({text: el.input ? String(el.input.value || '') : '', attachments: composer().getAttachments()}),
+        readComposer: () => ({text: el.input ? String(composerControl(el.input).value || '') : '',
+            attachments: composer().getAttachments(), links: composer().rich?.sessionSpans()}),
         applyDraft: (draft) => {
+            const missing=draft?.attachments.find(item=>item?.kind==='missing-media');
+            if (missing) ports.host.flash(missing.label,true);
+            else if (draft?.detached) ports.host.flash('部分行内引用仅恢复为文字，请重新附加');
             composer().setAttachments(draft ? draft.attachments.slice() : []);
             if (el.input) {
-                el.input.value = draft ? draft.text : '';
+                if (draft?.links?.length && composer().rich) composer().rich.reset(draft.text,draft.links);
+                else composerControl(el.input).value = draft ? draft.text : '';
                 // 程序化写值也要走一遍 input 事件：否则依赖「输入区有字/空」的视图（预测下一句
                 // 覆盖层、发送态、上下文估算）停在旧状态——实测切窗口回来草稿被恢复，覆盖层压在
                 // 已输入的文字上。发事件比逐个调更稳：宿主那边只有一个入口。
@@ -393,7 +399,7 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         },
     });
 
-    // 归属、草稿、订阅和切换只复用本窗口现有端口；构造时不读取面板、输入框或编排视图。
+    // 归属、草稿、订阅和切换只复用本窗口现有端口；构造时不读取面板、输入框。
     const activation = createAISessionActivation({
         sessions: {
             pending: sessionsPending, current: ports.sessions.current, visible: ports.actions.getVisibleSessions,
@@ -419,7 +425,7 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
                 const group = ports.view.group();
                 if (group.getPanelView() !== 'session') group.setPanelView('session');
             },
-            typing: () => !!(el.input && String(el.input.value || '').trim()) || composer().getAttachments().length > 0,
+            typing: () => !!(el.input && String(composerControl(el.input).value || '').trim()) || composer().getAttachments().length > 0,
             focus: () => el.input?.focus(), flash: ports.host.flash,
             renderList: () => sessionListMod.renderSessionList(),
             reveal: session => sessionListMod.revealSession(session.id, session),
@@ -433,7 +439,7 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
             current: ports.sessions.current, list: ports.sessions.list, activeId: ports.sessions.activeId,
             syncWatch: ports.lifecycle.syncWatch, evict: ports.lifecycle.evict,
         },
-        chrome: {...ports.view.chrome, isOpen: ports.view.isOpen},
+        chrome: {...ports.view.chrome, isOpen: ports.view.isOpen, controller: () => sessionNav.view},
         boot: {
             ...ports.lifecycle.boot,
             adopt: activation.adoptWorkspaceSession,
@@ -474,8 +480,10 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
             scheduleEvict: () => ports.lifecycle.evict(),
         },
         ui: {
+            body: el.messages,
             renderList: () => sessionListMod.renderSessionList(),
-            syncActiveUi: () => presentation.syncActiveSessionUI(),
+            followTail:()=>ports.view.setStickBottom(true),
+            syncActiveUi: keep=>presentation.syncActiveSessionUI(keep),
             refreshUi: presentation.refreshSessionUI,
             hideChipsPop: () => ports.view.hideChipsPop(),
             viewOf: () => ports.view.group().getPanelView(),

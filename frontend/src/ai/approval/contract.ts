@@ -11,7 +11,7 @@
 // 类型若要新增字段，先问它属于「契约」还是「某个实现的细节」。
 
 /** 审批种类。与 normalizeApproval 的 kind 归一保持一致。 */
-export type ApprovalKind = 'command' | 'read' | 'write' | 'delete' | 'action' | 'worktree' | 'orchestration';
+export type ApprovalKind = 'command' | 'read' | 'write' | 'delete' | 'action' | 'worktree';
 
 /** 审批卡生命周期状态。 */
 export type ApprovalState = 'pending' | 'approved' | 'denied' | 'cancelled' | 'failed';

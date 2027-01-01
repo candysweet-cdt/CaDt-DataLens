@@ -207,6 +207,20 @@ export function normalizeReadWindow(input?: any): NormalizedReadWindow {
     return checked.window;
 }
 
+// 首行容不下行号前缀时改用原文。续读 offset 按原字符串计，保留 CRLF 的两个字符。
+function longLineWindow(lines: string[], lineNo: number, line: string, warning: string) {
+    let offset = 0;
+    for (let i = 0; i < lineNo - 1; i++) offset += lines[i].length + 1;
+    const text = line.slice(0, AI_READ_MAX_CHARS);
+    const truncated = text.length < line.length;
+    const nextOffset = offset + text.length;
+    const more = lineNo < lines.length;
+    const hint = warning + '第 ' + lineNo + ' 行过长，已省略行号前缀。' +
+        (truncated ? '已截断，继续读请用字符模式 offset=' + nextOffset : more ? '后续行请用 startLine=' + (lineNo + 1) : '');
+    return {text, hint, targetLine: lineNo, startLine: null, endLine: null,
+        nextStartLine: null, nextOffset, truncated, totalLines: lines.length};
+}
+
 // 按归一化参数切窗口。行号模式输出带右对齐行号 + tab 前缀（对齐编辑器行号；
 // 仅供模型引用，edit_file 的 oldString 用不含前缀的原文），截断时给出续读提示。
 export function readWindowOf(text?: any, params?: any) {
@@ -232,6 +246,8 @@ export function readWindowOf(text?: any, params?: any) {
             const line = lines[i - 1].replace(/\r$/, '');
             const piece = String(i).padStart(width) + '\t' + line + '\n';
             if (out.length + piece.length > AI_READ_MAX_CHARS) {
+                // 一行本身超预算时，重复请求同一 startLine 永远无法前进。
+                if (!out) return longLineWindow(lines, i, line, warn);
                 truncated = true;
                 nextStartLine = i;
                 break;
@@ -240,7 +256,7 @@ export function readWindowOf(text?: any, params?: any) {
         }
         if (!out) out = '（空行区间）\n';
         const hint = warn + (truncated ? '…（已截断，继续读请 startLine=' + nextStartLine + '）' : '');
-        return {text: out, hint, targetLine: startLine, startLine, endLine,
+        return {text: out, hint, targetLine: startLine, startLine, endLine: truncated ? nextStartLine - 1 : endLine,
             truncated, nextStartLine, totalLines};
     }
     // 字符模式：无前缀，保持历史输出格式

@@ -354,21 +354,20 @@ test('占位 _stub 会话打标签：只写 meta 不动正文，重读 meta 与�
 test('结构键：tagsToken 计入 itemStructureToken；tagSectionStructureNodes 各输入敏感', () => {
     const baseToken = itemStructureToken({
         pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: [],
-        orchParent: null, orchChild: null,
     });
     const withTagA = itemStructureToken({
         pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: [],
-        orchParent: null, orchChild: null, tagsToken: tagBadgePlan(['A'], 600).token,
+        tagsToken: tagBadgePlan(['A'], 600).token,
     });
     assert.notEqual(withTagA, baseToken);
     assert.equal(withTagA, itemStructureToken({
         pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: [],
-        orchParent: null, orchChild: null, tagsToken: tagBadgePlan(['A'], 600).token,
+        tagsToken: tagBadgePlan(['A'], 600).token,
     }), '同 tags 与 layout 的 token 稳定（与颜色序号无关）');
     assert.notEqual(tagBadgeToken(['A'], 'inline'), tagBadgeToken(['A'], 'below'), '仅 inline ↔ below 改变 token（隔离 tags 变量）');
     const belowToken = itemStructureToken({
         pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: [],
-        orchParent: null, orchChild: null, tagsToken: tagBadgePlan(['A', 'B', 'C'], 600).token,
+        tagsToken: tagBadgePlan(['A', 'B', 'C'], 600).token,
     });
     assert.equal(tagBadgePlan(['A', 'B', 'C'], 600).layout, 'below', '≥3 个标签布局为 below');
     assert.notEqual(withTagA, belowToken, '数量变化也改变 token');

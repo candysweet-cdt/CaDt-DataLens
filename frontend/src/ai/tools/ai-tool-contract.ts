@@ -5,6 +5,7 @@ import {
     type NormalizedReadWindow,
 } from './ai-file-tools.ts';
 import {missingRequiredParams} from './ai-tool-args.ts';
+import {READ_REFERENCE_DEFAULTS, READ_REFERENCE_MAX, READ_REFERENCE_PATTERN} from './ai-reference-policy.ts';
 
 // 首期沿用原来的三项写入/派单白名单；read_file 另校验 path，其余工具保持原容忍度。
 export const REQUIRED_PARAM_CHECK_TOOLS = Object.freeze(new Set([
@@ -151,6 +152,29 @@ function optionIssue(tool: string, input: Record<string, unknown>): ToolArgument
     return null;
 }
 
+// 引用不是路径或会话号；不修补、不强制转换，不将任何模型自填的身份/许可字段交给对象访问层。
+function inspectReferenceCall(input: Record<string, unknown>): PreparedToolCall {
+    const invalid = (field: string, message: string): PreparedToolCall => ({ok: false, issue: {
+        code: 'INVALID_OPTION', category: 'invalid_arguments', retryable: true,
+        fields: field ? [field] : [], rule: 'reference_' + (field || 'fields'), message,
+    }});
+    if (Object.keys(input).some(key => !['ref', 'view', 'offset', 'limit'].includes(key))) {
+        return invalid('', 'read_reference 只接受 ref、view、offset、limit。');
+    }
+    const {ref, view = READ_REFERENCE_DEFAULTS.view, offset = READ_REFERENCE_DEFAULTS.offset, limit = READ_REFERENCE_DEFAULTS.limit} = input;
+    if (typeof ref !== 'string' || !READ_REFERENCE_PATTERN.test(ref)) {
+        return invalid('ref', '仅使用本次请求中 object 的 ref（R 后跟 16 位小写十六进制字符），不可猜测。');
+    }
+    if (view !== 'summary' && view !== 'content') return invalid('view', 'view 仅支持 summary 或 content。');
+    if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset > READ_REFERENCE_MAX.offset) {
+        return invalid('offset', 'offset 必须是 0–65535 的整数，按字符计。');
+    }
+    if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > READ_REFERENCE_MAX.limit) {
+        return invalid('limit', 'limit 必须是 1–4096 的整数，按字符计。');
+    }
+    return {ok: true, semanticArgs: {ref, view, offset, limit}, warnings: []};
+}
+
 function readSemanticArgs(input: Record<string, unknown>, window: NormalizedReadWindow): Record<string, unknown> {
     const semantic: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(input)) {
@@ -173,6 +197,7 @@ function readSemanticArgs(input: Record<string, unknown>, window: NormalizedRead
 export function prepareToolCall(name: unknown, args: unknown, def?: unknown): PreparedToolCall {
     const tool = String(name == null ? '' : name);
     const input = inputObject(args);
+    if (tool === 'read_reference') return inspectReferenceCall(input);
     const checkedRequired = REQUIRED_PARAM_CHECK_TOOLS.has(tool) || tool === 'read_file';
     if (checkedRequired) {
         const fallback = tool === 'read_file' ? {parameters: {required: ['path']}} : null;

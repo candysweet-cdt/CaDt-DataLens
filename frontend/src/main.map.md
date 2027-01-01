@@ -219,7 +219,6 @@
 | 4042 | function | `aiEditorReferenceMenuItems` |
 | 4070 | function | `setAIPanelMode` |
 | 4186 | function | `applySessionBadge` |
-| 4194 | function | `ensureOrchestrationHost` |
 | 4205 | function | `initAIPanel` |
 | 4474 | case | `same` |
 | 4476 | case | `current` |

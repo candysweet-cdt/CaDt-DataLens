@@ -2,7 +2,6 @@
 import {iconSvg} from '../../core/icons.ts';
 import {askCountdownText} from '../panel/pure-imports.ts';
 import type {createAIUserQuestions, createApprovalWorkflow} from '../approval/index.ts';
-import {stickBottomOn} from './ai-scroll-runtime.ts';
 import {createAITakeover, type AITakeoverDeps as Takeover} from './ai-takeover.ts';
 
 import type {createSystemTakeoverHost} from '../core/ai-system-takeover.ts';
@@ -62,8 +61,8 @@ export function createPendingInput(sessions: SessionAccess,
 }
 
 export type AIInputTakeoverDeps = {
-    view: Pick<Takeover, 'ui' | 'el' | 'flash' | 'positionOverlays' | 'scrollToBottom' | 'openPath'>;
-    sessions: SessionAccess & Pick<Takeover, 'compactOf' | 'currentScopeOf' | 'persistSessions' | 'setScope' | 'streamOf'>;
+    view: Pick<Takeover, 'ui' | 'el' | 'flash' | 'positionOverlays' | 'scrollToBottom' | 'openPath' | 'following' | 'refreshTabTakeovers'>;
+    sessions: SessionAccess & Pick<Takeover, 'isSessionBusy' | 'currentScopeOf' | 'persistSessions' | 'setScope'>;
     approvals: ReturnType<typeof createApprovalWorkflow>['takeover'];
     decisions: Pick<Takeover, 'decideApproval' | 'decideEnvCreation' | 'toolMeta' | 'notifyWaiting'>;
     plans: Pick<Takeover, 'openPlan' | 'projectRulesPath' | 'hasProjectScope' | 'acceptPlan' | 'getDismissedPlanApproval' | 'setDismissedPlanApproval'>;
@@ -74,19 +73,20 @@ export type AIInputTakeoverDeps = {
 export function createAIInputTakeover(deps: AIInputTakeoverDeps) {
     const {approvals, questions: askFacade, systemTakeoverHost} = deps;
     const {ui: aiUiPort, el, flash, positionOverlays, scrollToBottom, openPath} = deps.view;
-    const {compactOf, currentSession, currentScopeOf, persistSessions, setScope, streamOf} = deps.sessions;
+    const {isSessionBusy, currentSession, currentScopeOf, persistSessions, setScope} = deps.sessions;
     const {openPlan, projectRulesPath, hasProjectScope, acceptPlan, getDismissedPlanApproval, setDismissedPlanApproval} = deps.plans;
     const {decideApproval, decideEnvCreation, toolMeta, notifyWaiting} = deps.decisions;
     const {currentPendingAskEntry, currentOpenAsyncAskEntry, currentSystemTakeoverEntry} = createPendingInput(deps.sessions, askFacade, systemTakeoverHost);
     const AI_CHEVRON_SVG = iconSvg('chevron-down');
     const takeoverMod = createAITakeover({
-            ui: aiUiPort,
+        ui: aiUiPort,
+        following:deps.view.following, refreshTabTakeovers: deps.view.refreshTabTakeovers,
         el,
         flash,
         openPath,
         // 计划卡「查看完整计划」：已批准开 .cadt/plan/ 的真文件（缺了补写），未批准开虚拟只读预览
         openPlan,
-        compactOf,
+        isSessionBusy,
         currentSession,
         currentScopeOf,
         persistSessions,
@@ -113,18 +113,15 @@ export function createAIInputTakeover(deps: AIInputTakeoverDeps) {
         closeAsk: (entry: any) => askFacade.closeAsync(entry),
         // 未提交草稿归服务（主面板与支线共享同一份），卡片只读活引用。
         draftOf: (entry: any) => askFacade.draftOf(entry),
-        streamOf,
         positionOverlays,
         // 消费方（ai/chat/ai-takeover.ts）只调 set / get，这里给的就是这对方法的窄门面，按 Map 声明处断言。
         pendingApprovals: approvals.pendingApprovals,
-        getOrchestrationApproval: approvals.getOrchestrationApproval,
         AI_CHEVRON_SVG,
         getApprovalTakeoverKey: approvals.getApprovalTakeoverKey,
         setApprovalTakeoverKey: approvals.setApprovalTakeoverKey,
         getApprovalTakeoverCollapsed: approvals.getApprovalTakeoverCollapsed,
         setApprovalTakeoverCollapsed: approvals.setApprovalTakeoverCollapsed,
         getDismissedPlanApproval, setDismissedPlanApproval,
-        getStickBottom: () => stickBottomOn(),
         toolMeta, acceptPlan, notifyWaiting,
     });
     return {takeoverMod, currentPendingAskEntry};

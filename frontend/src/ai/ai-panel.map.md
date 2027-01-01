@@ -67,7 +67,6 @@
 | 20591 | 20909 | 补丁审批（propose_patch） |
 | 20910 | 21033 | 信箱胶囊（头部 #ai-chip-queue，类计时器胶囊） |
 | 21034 | 21915 | 初始化 |
-| 21916 | 22337 | 编排宿主桥（orchestration/ 域通过 main.js 注入使用） |
 | 22338 | 22732 | 生成条目桥（app_control：get_gen_models / set_gen_model / delete_gen_model） |
 
 ## 符号索引（852 个函数/箭头 + 98 个 case 分支，按行号）
@@ -891,7 +890,6 @@
 | 20597 | function | `patchHashOf` |
 | 20607 | function | `patchErrorText` |
 | 20616 | function | `patchResultText` |
-| 20637 | function | `requestOrchestrationApproval` |
 | 20709 | arrow | `requestPatchApproval` |
 | 20710 | arrow | `renderPatchTakeover` |
 | 20711 | arrow | `renderPatchApprovalBody` |

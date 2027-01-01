@@ -6,6 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {cloneProfileForGroup, normalizeProfile} from '../../../src/ai/config/ai-config-normalize.ts';
+import {duplicateAccountInConfig, duplicateGroupInConfig, syncGroupFromAccountInConfig} from '../../../src/core/ai-settings/model-list-ops.ts';
 import {accountEditView, applyAccountSave, CATALOG_PLATFORM_MAX} from '../../../src/core/ai-settings/page-fields.ts';
 import {createAIPageConfigStore} from '../../../src/core/ai-settings/page-config-store.ts';
 import {platformKeysFromCatalogText} from '../../../src/settings/runtime/ai-settings-pages.ts';
@@ -21,6 +23,48 @@ function seedConfig() {
         unknownRoot: 'keep-me',
     };
 }
+
+test('WebSocket 优先：主窗归一和独立窗保存回填一致，旧表单改目标不得沿用偏好', () => {
+    const raw: any = seedConfig();
+    const input = {id: 'old', name: '旧账号', provider: 'responses', baseURL: 'https://x.test/v1'};
+    const current = raw.profiles[0];
+    current.provider = 'responses';
+    for (const value of [undefined, null, 'true', 1, true, false]) {
+        current.preferWebSocket = value;
+        assert.equal(normalizeProfile(current, 0)?.preferWebSocket, value === true);
+        assert.equal(accountEditView(raw, 'old')?.preferWebSocket, value === true);
+        assert.ok(applyAccountSave(raw, {...input, preferWebSocket: current.preferWebSocket}).ok);
+        assert.equal(current.preferWebSocket, value === true);
+    }
+    assert.ok(applyAccountSave(raw, {...input, preferWebSocket: true}).ok);
+    assert.ok(applyAccountSave(raw, {...input, name: '改名'}).ok);
+    assert.equal(current.preferWebSocket, true);
+    assert.ok(applyAccountSave(raw, {...input, baseURL: 'https://y.test/v1'}).ok);
+    assert.equal(current.preferWebSocket, false);
+    assert.ok(applyAccountSave(raw, {...input, provider: 'openai', fullUrl: true,
+        baseURL: 'https://opencode.ai/zen/go/v1/chat/completions', preferWebSocket: true}).ok);
+    assert.equal(current.preferWebSocket, false);
+    for (const preferWebSocket of [undefined, true]) {
+        assert.ok(applyAccountSave(raw, {...input, id: undefined, modelIds: ['demo'], preferWebSocket}).ok);
+        const saved = raw.profiles.at(-1);
+        assert.equal(normalizeProfile(saved, 0)?.preferWebSocket, preferWebSocket === true);
+        assert.equal(accountEditView(raw, saved.id)?.preferWebSocket, preferWebSocket === true);
+    }
+});
+
+test('WebSocket 优先：新副本不继承，组内同步改地址时撤销旧偏好', () => {
+    const a = {id: 'a', groupId: 'g', provider: 'responses', baseURL: 'https://a.test', preferWebSocket: true};
+    const b = {...a, id: 'b', baseURL: 'https://b.test'};
+    const raw: any = {profiles: [a, b], profileGroups: [{id: 'g'}]};
+    assert.equal(cloneProfileForGroup(a, 'g2')?.preferWebSocket, false);
+    const copy = duplicateAccountInConfig(raw, 'a');
+    assert.equal(raw.profiles.find((p: any) => p.id === copy)?.preferWebSocket, false);
+    const gid = duplicateGroupInConfig(raw, 'g');
+    assert.equal(raw.profiles.find((p: any) => p.groupId === gid)?.preferWebSocket, false);
+    assert.equal(syncGroupFromAccountInConfig(raw, 'a'), 1);
+    assert.equal(a.preferWebSocket, true);
+    assert.equal(b.preferWebSocket, false);
+});
 
 test('视图：旧账号无 catalogPlatform 读出空串（默认通用），有值 trim 后返回', () => {
     const raw = seedConfig();
@@ -101,6 +145,12 @@ test('窄端口 store：saveAccount 带 catalogPlatform 落盘并可重读回视
     assert.equal(writes, 1);
     assert.equal(JSON.parse(disk).profiles.find((p: any) => p.id === 'old').catalogPlatform, 'alpha', '磁盘写入平台键');
     assert.equal(store.accountForEdit('old')!.catalogPlatform, 'alpha', '重读视图看到新平台键');
+    const target = {id: 'old', name: '旧账号', provider: 'responses', baseURL: 'https://x.test/v1'};
+    assert.ok(await store.saveAccount({...target, preferWebSocket: true}));
+    assert.equal(normalizeProfile(JSON.parse(disk).profiles[0], 0)?.preferWebSocket, true, '独立窗 CAS 写入后主窗可读');
+    assert.equal(store.accountForEdit('old')?.preferWebSocket, true);
+    assert.ok(await store.saveAccount({...target, fullUrl: true}));
+    assert.equal(store.accountForEdit('old')?.preferWebSocket, false, '改完整 URL 模式不沿用旧偏好');
     assert.ok(!JSON.stringify(store.getPageConfig()).includes('sk-synthetic-secret'), '页面视图仍不含密钥');
 });
 

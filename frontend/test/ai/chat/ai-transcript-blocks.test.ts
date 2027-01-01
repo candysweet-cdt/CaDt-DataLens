@@ -192,6 +192,39 @@ test('轮次结束后保留「处理中手动折叠」的记忆，不弹回默�
         '结束后保留中途的手动折叠记忆（无正文也不会弹回展开）');
 }));
 
+test('直接回答：无过程时显示静态状态图标', withDom(async () => {
+    const {iconSvg} = await import('../../../src/core/icons.ts');
+    for (const [status, icon] of [['done', 'check'], ['stopped', 'square'], ['error', 'circle-x']] as const) {
+        const host = fakeEl();
+        const env = makeEnv({host, settings: {aiToolChainStyle: 'quote'}});
+        const message = assistantMsg({status, content: '回答', reasoning: '', turnMs: 29000});
+        createAITranscriptBlocks(env.deps).renderTurn(group([{message, index: 1}], userMsg()), {id: 'direct', messages: []}, true, host);
+        const fold = host.children.find(c => c.className?.includes('ai-process'));
+        const head = fold.children.find(c => c.className === 'ai-process-head');
+        assert.equal(head.disabled, true);
+        assert.equal(head.children[0].innerHTML, iconSvg(icon));
+        assert.notEqual(head.children[0].style.visibility, 'hidden');
+    }
+}));
+
+test('工具步骤结束且整轮已收尾时，保留折叠区外的操作栏承载节点', withDom(async () => {
+    for (const status of ['stopped', 'done', 'error']) {
+        const host = fakeEl();
+        const env = makeEnv({host, settings: {aiAlwaysCollapse: true}});
+        const user = userMsg();
+        const message = assistantMsg({status, content: '', reasoning: '', finishedAt: 1700000000000,
+            toolCalls: [{id: 'c1'}]});
+        const tool = toolMsg({status: 'error', interrupted: true});
+        const session = {id: 'stopped-tool', messages: [user, message, tool]};
+        const calls: any[] = [];
+        env.deps.blocks.message = (m, index, s, parent, options) => calls.push({m, index, parent, options});
+        createAITranscriptBlocks(env.deps).renderTurn(group([{message, index: 1}, {message: tool, index: 2}], user), session, true, host);
+        const final = calls.filter(c => c.index === 1 && c.parent === host);
+        assert.equal(final.length, 1, status + ' 的轮尾节点在过程折叠区外');
+        assert.equal(final[0].options.hideThinking, true);
+    }
+}));
+
 test('中途折叠：处理中尚无步骤时折叠头也可点，点击即收起并预建空 body', withDom(async () => {
     const host = fakeEl();
     const streaming = assistantMsg({status: 'streaming', content: '', reasoning: ''});
@@ -360,10 +393,12 @@ test('压缩边界：原文在前、标记行在后，只有界标不展示条�
     });
     const marker = host.children[host.children.length - 1];
     assert.equal(marker.className, 'ai-compact-row', '末尾是一条压缩标记行，不是卡片');
-    assert.equal(marker.disabled, true, '没有摘要时标记不可点');
-    const title = marker.children.find((c) => c.className === 'ai-compact-title');
+    const label = marker.children[0];
+    assert.equal(label.className, 'ai-compact-label');
+    assert.equal(label.tagName, 'span', '没有摘要时文字与图标区域不是按钮（不可点）');
+    const title = label.children.find((c) => c.className === 'ai-compact-title');
     assert.equal(title.textContent, '上下文已压缩');
-    assert.equal(marker.children.some((c) => c.className === 'ai-compact-summary'), false,
+    assert.equal(label.children.some((c) => c.className === 'ai-compact-summary'), false,
         '具体统计（归档条数 / tokens）不展示给用户');
     assert.ok(env.calls.some((c) => typeof c === 'string' && c.startsWith('msg:')), '归档原文按普通消息渲染');
 }));
@@ -397,10 +432,11 @@ test('压缩边界：有摘要时标记可点，打开摘要', withDom(async () 
         },
     });
     const marker = host.children[host.children.length - 1];
-    assert.notEqual(marker.disabled, true, '有摘要时标记可点');
+    const label = marker.children[0];
+    assert.equal(label.tagName, 'button', '有摘要时文字与图标区域是按钮，可点开摘要');
     assert.equal(marker.dataset.tip, undefined, '触发方式 / 窗口 / 估算等统计不再进 tooltip（只进会话日志）');
-    marker.listeners.click[0]();
-    assert.ok(env.calls.includes('openSummary'), '点标记打开摘要（只读标签页），不内联铺摘要正文');
+    label.listeners.click[0]();
+    assert.ok(env.calls.includes('openSummary'), '点文字与图标区域打开摘要（只读标签页），不内联铺摘要正文');
 }));
 
 test('压缩边界：侧车原文自动整段读回，并排在内存归档之前', withDom(async () => {
@@ -415,7 +451,7 @@ test('压缩边界：侧车原文自动整段读回，并排在内存归档之�
     };
     mod.renderArchivedSummaryCard(session);
     const marker = host.children[host.children.length - 1];
-    assert.equal(marker.children.some((c) => c.className === 'ai-compact-summary'), false,
+    assert.equal(marker.children[0].children.some((c) => c.className === 'ai-compact-summary'), false,
         '侧车归档也不展示条数等具体统计');
     assert.ok(env.calls.includes('fillSidecar'), '侧车没读满时自动整段读回');
     // 显示顺序：侧车 → 内存归档 → 标记。live 1 条 → 内存归档基址 1、侧车基址 2
@@ -443,7 +479,7 @@ test('压缩边界：存储降级归档单独标注，不冒充上下文压缩',
         storageArchive: {moved: 42},
     });
     const marker = host.children[host.children.length - 1];
-    const summary = marker.children.find((c) => c.className === 'ai-compact-summary');
+    const summary = marker.children[0].children.find((c) => c.className === 'ai-compact-summary');
     assert.match(summary.textContent, /本地存储告急 · 降级归档 42 条（与上下文压缩无关）/);
 }));
 
@@ -502,6 +538,8 @@ test('过程项分类：无正文的助手项（思考 / 空回合）与工具�
     // 中间回复（带正文）是叙述：留在链外，引用块之间独立（对齐 ZCode）
     assert.equal(processItemKind({role: 'assistant', content: '中间回复', reasoning: '想'}), 'prose');
     assert.equal(processItemKind({role: 'user'}), 'prose');
+    assert.equal(processItemKind({role:'user',app:{kind:'parent-agent'}}),'prose','上级指令独立成段');
+    assert.equal(processItemKind({role:'user',app:{kind:'bgjob',agentReport:true}}),'prose','下级回报独立成段');
     // 应用消息（后台命令结束 / 会话投递 / 定时任务等自动注入指令）也是过程里的一步：
     // 引用块样式下收入竖线，不再把引用块切断（2026-12-19）；带截图 / 视频的一起收入。
     assert.equal(processItemKind({role: 'user', app: {kind: 'bgjob', label: '后台命令 · bg-7'},
@@ -862,15 +900,19 @@ test('中间回复的思考拆进所属引用块，正文在链外且不重复�
     assert.equal(body.children[2].className, 'ai-step-block');
 }));
 
-test('跨回合标记按原问题 mid 定位归档，无关同时间消息不得代替', withDom(async()=>{
+test('跨回合标记：turnOrigin 不再拼提示文案，也不再追加「查看原问题」按钮', withDom(async()=>{
     const host = fakeEl();
     const env = makeEnv({host});
     const mod = createAITranscriptBlocks(env.deps);
     const session = {id:'s1',messages:[{role:'assistant'}],archived:[{role:'user',ts:8,_mid:'other'}],
         summary:{text:'summary',turnOrigin:{mid:'origin',startedAt:8}}};
     mod.renderArchivedSummaryCard(session);
-    assert.ok(host.children.at(-1).children.some(el=>el.textContent?.includes('接续已归档的回合')));
-    session.archived.push({role:'user',ts:8,_mid:'origin'});
-    mod.renderArchivedSummaryCard(session);
-    assert.ok(host.children.at(-1).className.split(' ').includes('ai-load-earlier-btn'));
+    const marker = host.children.at(-1);
+    assert.equal(marker.className, 'ai-compact-row', '界标仍是末尾一项，不再跟一个定位按钮');
+    const label = marker.children[0];
+    assert.equal(label.tagName, 'button', '有摘要时文字与图标区域可点开摘要');
+    assert.equal(label.children.some(el => (el.textContent || '').includes('接续已归档的回合')), false,
+        'turnOrigin 不再在界标上拼接提示文案');
+    assert.equal(host.children.some(c => c.className === 'ai-load-earlier-btn'), false,
+        '「查看原问题」入口已移除');
 }));

@@ -27,21 +27,20 @@ export type StreamNotesPort = {
 
 // 会话事实读口（无写口）：当前查看会话 / 按 id 查 / 模型与条目解析 / 面板是否可见。
 export type StreamSessionsPort = {
-    current: () => any;
+    visible: (id:string) => boolean;
     byId: (id: string) => any;
     profileOf: (session: any) => any;
     entryOf: (session: any) => any;
-    isOpen: () => boolean;
 };
 
 // 宿主渲染点：模块只报「该刷什么」，画到哪个节点由宿主决定。
 export type StreamUiPort = {
-    showNote: (text: string, isError?: boolean, ttlMs?: number, kind?: string) => void;
-    clearNoteKind: (kind: string) => void;
+    showNote: (id:string,text: string, isError?: boolean, ttlMs?: number, kind?: string) => void;
+    clearNoteKind: (kind: string,id:string) => void;
     noteForSession: (sessionId: string, text: string, isError?: boolean) => void;
-    updateAssistant: (wrap: any, assistant: any, streaming: boolean, opts: any) => void;
-    renderMessages: (keepScroll?: boolean) => void;
-    setStreaming: () => void;
+    patchAssistantCard: (session:any,assistant:any,streaming:boolean)=>void;
+    renderMessages: (id:string) => void;
+    setStreaming: (id:string) => void;
 };
 
 // 回合引擎（ai/turn/* 的入口）：流收尾 / 续轮 / 工具批次 / 循环守卫 / 服务端降档。
@@ -68,8 +67,6 @@ export type StreamEventHandlersDeps = {
     notes: StreamNotesPort;
     turn: StreamTurnPort;
     queue: {hasSteer: (sessionId: string) => boolean};
-    // 消息区容器：ai-done 要按消息下标找回「正在屏上」的那张 assistant 卡片刷一次。
-    el: {messages: HTMLElement};
 };
 
 export type StreamEventHandler = (current: any, payload: any, onScreen: boolean) => void;
@@ -78,8 +75,8 @@ export type StreamEventHandlers = Record<string, StreamEventHandler>;
 export function createStreamEventHandlers(deps: StreamEventHandlersDeps): StreamEventHandlers {
     // 断流自动重试胶囊只画在当前查看会话的消息区（后台会话本就不画）；恢复出数据 / 本轮结束 /
     // 再次报错时按 kind 权威摘掉，避免「已经连回来了还挂着正在自动重试」。
-    function clearRecoveryNote(onScreen: boolean) {
-        if (onScreen) deps.ui.clearNoteKind(STREAM_RECOVERY_NOTE_KIND);
+    function clearRecoveryNote(onScreen: boolean,id:string) {
+        if (onScreen) deps.ui.clearNoteKind(STREAM_RECOVERY_NOTE_KIND,id);
     }
 
     function onRetry(current: any, payload: any) {
@@ -98,7 +95,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         if (!payload.delta) return;
         commitThinkTime(current);
         deps.notes.clearRetry(current); deps.notes.clearQueue(current);
-        clearRecoveryNote(onScreen);
+        clearRecoveryNote(onScreen,current.sessionId);
         markFirstToken(current);
         current.assistant.content += payload.delta;
         deps.turn.scheduleRender(current);
@@ -107,7 +104,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
     function onThink(current: any, payload: any, onScreen: boolean) {
         if (!payload.delta) return;
         deps.notes.clearRetry(current); deps.notes.clearQueue(current);
-        clearRecoveryNote(onScreen);
+        clearRecoveryNote(onScreen,current.sessionId);
         markFirstToken(current);
         if (!current.thinkStartedAt) current.thinkStartedAt = Date.now();
         current.assistant.reasoning += payload.delta;
@@ -117,7 +114,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
 
     function onToolCall(current: any, payload: any, onScreen: boolean) {
         commitThinkTime(current);
-        clearRecoveryNote(onScreen);
+        clearRecoveryNote(onScreen,current.sessionId);
         markFirstToken(current);
         const index = Number(payload.index) || 0;
         let call = current.toolCalls.get(index);
@@ -136,7 +133,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
     function onDone(current: any, payload: any, onScreen: boolean) {
         commitThinkTime(current, payload.thinkMs);
         deps.notes.clearRetry(current); deps.notes.clearQueue(current);
-        clearRecoveryNote(onScreen);
+        clearRecoveryNote(onScreen,current.sessionId);
         // 本轮思考已结束：挂起的循环确认卡没有继续等待的意义。
         deps.turn.cancelLoopGuard(current, 'round-ended');
         if (current.renderTimer) {
@@ -186,9 +183,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
             current.assistant.status = 'done';
             current.assistant.toolCalls = calls;
             const session = deps.sessions.byId(current.sessionId);
-            const idx = session ? session.messages.indexOf(current.assistant) : -1;
-            const wrap = idx >= 0 && onScreen ? deps.el.messages.querySelector('.ai-msg.assistant[data-ai-idx="' + idx + '"]') : null;
-            if (wrap) deps.ui.updateAssistant(wrap, current.assistant, false, {session});
+            if (session) deps.ui.patchAssistantCard(session,current.assistant,false);
             deps.turn.handleToolRound(current, calls, argErrors)
                 .catch((e: any) => {
                     // 批次外的意外（组装/收尾阶段抛错）：必须走统一错误收尾，释放流与租约。
@@ -220,10 +215,10 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
                 current.thinkStartedAt = 0;
                 current.firstTokenAt = 0;
                 current.roundStartedAt = Date.now();
-                if (onScreen) deps.ui.showNote('模型返回了空回复，已自动重试…');
+                if (onScreen) deps.ui.showNote(current.sessionId,'模型返回了空回复，已自动重试…');
                 deps.persistSessions();
-                if (deps.sessions.isOpen() && deps.sessions.current() === session) deps.ui.renderMessages(true);
-                deps.ui.setStreaming();
+                if (deps.sessions.visible(session.id)) deps.ui.renderMessages(session.id);
+                deps.ui.setStreaming(session.id);
                 deps.turn.startRound(current);
                 return;
             }
@@ -244,9 +239,9 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
                 current.firstTokenAt = 0;
                 current.roundStartedAt = Date.now();
                 deps.persistSessions();
-                if (deps.sessions.isOpen() && deps.sessions.current() === session) {
-                    deps.ui.renderMessages(true);
-                    deps.ui.setStreaming();
+                if (deps.sessions.visible(session.id)) {
+                    deps.ui.renderMessages(session.id);
+                    deps.ui.setStreaming(session.id);
                 }
                 deps.turn.startRound(current);
                 return;
@@ -257,7 +252,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         const truncKind = resolveTruncation(current.assistant.finishReason, current.assistant.content);
         if (truncKind) {
             current.assistant.truncated = truncKind;
-            if (onScreen) deps.ui.showNote(truncatedNotice(truncKind) + '——点回复末尾的「继续」可接着写。');
+            if (onScreen) deps.ui.showNote(current.sessionId,truncatedNotice(truncKind) + '——点回复末尾的「继续」可接着写。');
         }
         current.assistant.status = 'done';
         const bridgeAnswer = current.bridgeAnswer;
@@ -280,7 +275,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         };
         commitThinkTime(current);
         deps.notes.clearRetry(current); deps.notes.clearQueue(current);
-        clearRecoveryNote(onScreen);
+        clearRecoveryNote(onScreen,current.sessionId);
         if (current.stopped) {
             current.assistant.status = 'stopped';
             deps.turn.finish(current);

@@ -67,6 +67,7 @@ export type SettingsPorts = {
         currentSession: AISettingsDialogDeps['currentSession'];
         getSessions: () => any[];
         persistSessions: () => void;
+        isSessionBusy: (id: string) => boolean;
         /** 权限档唯一写口（B37）。 */
         writeScope: (session: any, scope: string) => boolean;
         switchSession: (...args: any[]) => any;
@@ -441,6 +442,10 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         currentSession: ports.sessions.currentSession,
         entryOf: ports.model.entryOf,
         sessionModelRef: ports.model.sessionModelRef,
+        advisor: {isBusy: ports.sessions.isSessionBusy, persist: () => {
+            ports.sessions.persistSessions();
+            ports.hostUi.updateHeadHud();
+        }},
         switchModel: ports.model.switchModel,
         switchGroupMember: ports.model.switchGroupMember,
         openSettings: ports.openSettings,

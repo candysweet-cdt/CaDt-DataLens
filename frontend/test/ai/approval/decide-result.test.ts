@@ -12,7 +12,7 @@ import {
 // ---------- 文案：halted 优先 ----------
 
 test('halted 优先于一切：任何 kind / 任何裁定都说「未执行」', () => {
-    for (const kind of ['command', 'read', 'action', 'delete', 'worktree', 'orchestration', 'write']) {
+    for (const kind of ['command', 'read', 'action', 'delete', 'worktree', 'write']) {
         for (const approved of [true, false]) {
             assert.equal(approvalResultText({kind}, approved, true), '用户已停止生成，本次审批未执行。',
                 kind + '/' + approved + ' 停止时不许说「正在…」');
@@ -43,15 +43,6 @@ test('worktree：创建与丢弃的进行中文案不同', () => {
     assert.equal(approvalResultText({kind: 'worktree'}, false, false), '用户取消了隔离工作区操作');
 });
 
-test('orchestration：continue 单独一条；control 与 plan 的进行中/取消文案不同', () => {
-    assert.equal(approvalResultText({kind: 'orchestration', continue: true}, false, false),
-        '已继续编排计划，等待你的修改意见', '「继续规划」不是拒绝');
-    assert.equal(approvalResultText({kind: 'orchestration', mode: 'control'}, true, false), '已批准编排控制，正在执行…');
-    assert.equal(approvalResultText({kind: 'orchestration'}, true, false), '已批准编排计划，正在创建…');
-    assert.equal(approvalResultText({kind: 'orchestration', mode: 'control'}, false, false), '用户取消了编排控制');
-    assert.equal(approvalResultText({kind: 'orchestration'}, false, false), '用户取消了编排计划');
-});
-
 test('兜底 = 写文件类审批', () => {
     assert.equal(approvalResultText({kind: 'write'}, true, false), '正在应用更改…');
     assert.equal(approvalResultText({}, false, false), '用户放弃了本次更改');
@@ -67,7 +58,6 @@ test('审计 kind：命令类区分网页授权；其余按 kind 直映；未知
     assert.equal(approvalAuditKind({kind: 'delete'}), 'delete');
     assert.equal(approvalAuditKind({kind: 'worktree'}), 'worktree');
     assert.equal(approvalAuditKind({kind: 'action'}), 'action');
-    assert.equal(approvalAuditKind({kind: 'orchestration'}), 'orchestration');
     assert.equal(approvalAuditKind({kind: 'write'}), 'write');
     assert.equal(approvalAuditKind({}), 'write');
     assert.equal(approvalAuditKind(null), 'write');
@@ -81,7 +71,7 @@ test('审计 subject：每类都能回答「批准的是哪一条」', () => {
     assert.equal(approvalAuditSubject({kind: 'worktree'}), 'worktree', '都没有时给兜底名');
     assert.equal(approvalAuditSubject({kind: 'action', actionName: 'open_browser_tab'}), 'open_browser_tab');
     assert.equal(approvalAuditSubject({kind: 'action', target: '设置项'}), '设置项', 'target 优先');
-    assert.equal(approvalAuditSubject({kind: 'orchestration', title: '计划 A'}), '计划 A');
+    assert.equal(approvalAuditSubject({kind: 'action', actionName: 'read_reference', target: '私有对象名'}), 'read_reference');
     assert.equal(approvalAuditSubject({kind: 'write', relPath: 'src/a.ts'}), 'src/a.ts');
     assert.equal(approvalAuditSubject({kind: 'write', path: 'D:/x/a.ts'}), 'D:/x/a.ts', 'relPath 缺失才用 path');
     assert.equal(approvalAuditSubject({kind: 'write'}), '');
@@ -108,7 +98,7 @@ test('动作审批的细节：只有 action 类带，其余 null', () => {
         approvalAuditDetail({kind: 'action', actionName: 'set_theme', oldValue: 'dark', newValue: 'light', risk: 'low', sessionId: 's1'}),
         {action: 'set_theme', old: 'dark', new: 'light', risk: 'low', sessionId: 's1'},
     );
-    for (const kind of ['command', 'read', 'delete', 'worktree', 'orchestration', 'write']) {
+    for (const kind of ['command', 'read', 'delete', 'worktree', 'write']) {
         assert.equal(approvalAuditDetail({kind}), null, kind + ' 不该带动作细节');
     }
     assert.equal(approvalAuditDetail(null), null);

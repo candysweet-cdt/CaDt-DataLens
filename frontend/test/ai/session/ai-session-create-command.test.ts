@@ -10,15 +10,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {createAISessionCreateCommand} from '../../../src/ai/session/ai-session-create-command.ts';
+import {createSessionAppActions} from '../../../src/ai/session/ai-session-app-actions.ts';
+import {buildSessionMeta} from '../../../src/ai/session/ai-session-store.ts';
+import {normalizeSession} from '../../../src/ai/session/ai-session-normalize.ts';
+import {scopedReasoning} from '../../../src/ai/core/ai-session-reasoning.ts';
 
 function makeEnv(over: any = {}) {
     const calls = [];
     const sessions = [];
     const state = {activeId: ''};
     const byId = new Map();
-    // 桩只实现本模块用到的端口方法（ui 只用 renderSessionList），不必是完整 AIUiPort
+    // 桩只实现本模块用到的端口方法。
     const deps: any = {
-        ui: {renderSessionList: () => calls.push('renderList')},
+        ui: {
+            renderSessionList: () => calls.push('renderList'),
+            renderModelChip: () => calls.push('renderModelChip'),
+            updateContextCount: () => calls.push('updateContextCount'),
+        },
         sessionList: () => sessions,
         currentSession: () => byId.get(state.activeId) || null,
         sessionById: (id) => byId.get(id) || null,
@@ -91,6 +99,77 @@ test('reasoning：前后台首条消息前绑定调用方模型，不合法时�
             await mod.createSession({focus});
             assert.equal(env.deps.currentSession().reasoningOverride, undefined);
         }
+    }
+});
+
+test('ai_new_session：两条路径都在落盘和首轮前应用窗口与思考强度，只改目标会话', async () => {
+    for (const focus of [false, true]) {
+        const account = {id: 'a', provider: 'anthropic'};
+        const entry = Object.freeze({id: 'm', model: 'test', contextWindow: 1048576, outputWindow: 32768});
+        const caller = {id: 'caller', ctxLimit: 524288, _ref: {account, entry}};
+        const env = seed(makeEnv(), [caller, {id: 'new', ctxLimit: 65536}], 'new');
+        const events: string[] = [];
+        const check = (session) => {
+            assert.equal(session.ctxLimit, 262144);
+            assert.equal(scopedReasoning(session, account, entry, null, true).thinkingBudget, 16000);
+        };
+        env.deps.persist = () => {
+            const target = env.byId.get(focus ? 'new' : 'bg');
+            check(normalizeSession(buildSessionMeta(target)));
+            events.push('persist');
+        };
+        env.deps.sendFromComposer = async () => { check(env.deps.currentSession()); events.push('send'); return true; };
+        env.deps.startTurn = async s => { check(s); events.push('start'); return {ok: true}; };
+        const bridgeNewSession = createAISessionCreateCommand(env.deps).createSession;
+        const actions = createSessionAppActions({aiPanel: () => ({bridgeNewSession})});
+        const result: any = await actions.ai_new_session({
+            contextWindow: '256K', reasoning: 'high', focus, message: '开始',
+        }, {callerSessionId: 'caller'});
+        assert.deepEqual(events, ['persist', focus ? 'send' : 'start']);
+        assert.equal(result.created.contextWindow, 262144);
+        assert.equal(result.created.reasoning, 'high');
+        assert.match(result.note, /上下文窗口：262144 tokens/);
+        assert.match(result.note, /思考：high/);
+        assert.equal(caller.ctxLimit, 524288);
+        assert.equal(env.calls.includes('renderModelChip'), focus);
+        assert.equal(env.calls.includes('updateContextCount'), focus);
+        if (!focus) assert.equal(env.deps.currentSession().ctxLimit, 65536);
+    }
+});
+
+test('contextWindow：按显式目标模型限制生效值，回执不夸大窗口', async () => {
+    const ref = {account: {id: 'a'}, entry: {id: 'm', model: 'small', contextWindow: 64000}};
+    const env = makeEnv({pickModel: () => ref});
+    const mod = createAISessionCreateCommand(env.deps);
+    const result = await mod.createSession({model: 'small', contextWindow: '1M'});
+    assert.equal(env.byId.get('bg').ctxLimit, 1048576);
+    assert.equal(result.contextWindow, 64000);
+    assert.equal(ref.entry.contextWindow, 64000);
+});
+
+test('contextWindow：复用空会话时可单独指定或用 0 清除，省略沿用原行为', async () => {
+    const session = {id: 'new', ctxLimit: 32768};
+    const env = seed(makeEnv(), [session], 'new');
+    const mod = createAISessionCreateCommand(env.deps);
+    const empty = await mod.createSession({focus: true});
+    assert.equal(Object.hasOwn(empty, 'contextWindow'), false);
+    assert.equal(session.ctxLimit, 32768);
+    assert.equal((await mod.createSession({focus: true, contextWindow: 65536})).contextWindow, 65536);
+    assert.equal(session.ctxLimit, 65536);
+    assert.equal((await mod.createSession({focus: true, contextWindow: 0})).contextWindow, 128000);
+    assert.equal(session.ctxLimit, 0);
+    assert.equal(env.calls.filter(c => c === 'persist').length, 2);
+});
+
+test('contextWindow：输入不合法时不切面板、不创建、不发消息', async () => {
+    for (const focus of [false, true]) {
+        const env = seed(makeEnv(), [{id: 'new', ctxLimit: 32768}], 'new');
+        const mod = createAISessionCreateCommand(env.deps);
+        for (const contextWindow of [null, true, ['64K'], '', 'bad', -1, 2047, 8388609, '9M', Infinity]) {
+            await assert.rejects(mod.createSession({focus, contextWindow, message: '开始'}), /contextWindow/);
+        }
+        assert.deepEqual(env.calls, []);
+        assert.equal(env.deps.currentSession().ctxLimit, 32768);
     }
 });
 

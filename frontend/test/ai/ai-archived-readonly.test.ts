@@ -33,15 +33,17 @@ test('视觉：composer 里有归档横幅与「取消归档」出口，非隐�
 });
 
 test('视觉：横幅由 updateSendState 统一驱动，textarea 只读、按钮点击即取消归档', () => {
-    const sync = sliceFunction(turn, 'function syncArchivedBanner(archived: any): void {');
+    const sync = sliceFunction(turn, 'function syncArchivedBanner(');
     assert.match(sync, /el\.archivedBanner\.classList\.toggle\('hidden', !on\)/);
     assert.match(sync, /el\.composer\.classList\.toggle\('is-archived', on\)/);
-    assert.match(sync, /el\.input\.readOnly = on/);
+    assert.match(sync, /composerControl\(el\.input\)\.readOnly = on/);
     // 取消归档按钮的绑定搬进 panel/ai-panel-chip-bindings.ts（bindPanelInteractions 分批搬）
     const chip = read('../../src/ai/panel/ai-panel-chip-bindings.ts');
     assert.match(chip, /if \(el\.unarchiveBtn\) el\.unarchiveBtn\.addEventListener\('click'/);
     assert.match(chip, /archiveSession\(session, false\)/);
-    assert.match(panel, /archiveSession: \(session, archived\) => lifecycle\.archiveSession\(session, archived\)/, '宿主必须把取消归档接到真实实现');
+    assert.match(sliceFunction(turn,'function syncComposerGate('), /syncArchivedBanner\(archived,el,session\)/);
+    assert.match(read('../../src/ai/chat/composer-surface.ts'),/archiveSession:services\.restore/);
+    assert.match(panel, /restore:\s*s\s*=>\s*lifecycle\.archiveSession\(s,\s*false\)/, '宿主必须把取消归档接到真实实现');
 });
 
 test('入口：归档会话的编辑动作收起，改写动作（重试/重新生成/回退/分支）全部禁用', () => {
@@ -54,7 +56,7 @@ test('入口：归档会话的编辑动作收起，改写动作（重试/重新�
     assert.match(actions, /isLast && !sessionBusy && !archived\) add\('retry'/);
     assert.match(actions, /isLast && !sessionBusy && !archived\) \{\s*add\('regenerate'/);
     // 分支在聊天模式（isChatSession）下不提供，条件可多一段 `&& !isChatSession(sessionNow)`，但 !archived 必须在
-    assert.match(actions, /if \(isLast && !sessionBusy && !archived(?: && !isChatSession\(sessionNow\))?\) add\('branch'/);
+    assert.match(actions, /if \(conversationPolicy\[conversationKind\(sessionNow\)\]\.branch && isLast && !sessionBusy && !archived && !isChatSession\(sessionNow\)\) add\('branch'/);
     // 主工作会话忙中可以引用已完成的消息新建侧聊，归档仍优先禁止所有更多菜单。
     assert.match(actions, /if \(!archived && \(!sessionBusy \|\| \(!sessionNow\?\.sideOf && !isChatSession\(sessionNow\)\)\)\) add\('more'/);
     // 只读动作保留：复制常驻；投递 / 支线 / 带回 / 用量收进「更多」菜单（openMoreMenu）

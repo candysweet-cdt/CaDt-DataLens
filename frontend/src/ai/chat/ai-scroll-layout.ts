@@ -1,9 +1,9 @@
 // 滚动与布局几何（B48）：贴底滚动 / 滚动条槽宽 / 消息区留白补底 / 底部浮层定位。
 // 六个函数原先散在面板闭包里，共用 el 表与 panel 两个活引用、两个帧句柄状态
 //（scrollLastTop / underflowResyncRaf）与同一套贴底口径。贴底意图、平滑滚动宽限期与
-// 槽宽去重的运行时状态在 ai-scroll-runtime.ts，这里直接 import。
-import {gutterIfChanged, noteSmoothScroll, setStickBottom, stickBottomOn} from './ai-scroll-runtime.ts';
-import {STRICT_BOTTOM_PX} from './ai-scroll-follow.ts';
+// 槽宽缓存归当前消息区。
+import {conversationScrollState} from '../../core/conversation/conversation-scroll-state.ts';
+import {conversationEndVisible,STRICT_BOTTOM_PX} from './ai-scroll-follow.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 
 export type AIScrollLayoutDeps = {
@@ -17,9 +17,8 @@ export type AIScrollLayoutDeps = {
 };
 
 export function createAIScrollLayout(deps: AIScrollLayoutDeps) {
-    // 消息区上一次滚动位置：滚动监听靠它区分「向上滚」（解除贴底）与「向下滚 / 内容增长」。
-    // chat-factory 经宿主的 getScrollLastTop / setScrollLastTop 端口读写同一份。
-    let scrollLastTop = 0;
+    const state=conversationScrollState(deps.nodes().el.messages);
+    const {stickBottomOn,setStickBottom,syncConversationGutter,noteSmoothScroll}=state;
     // 留白二次校准的帧句柄：底部浮层一次性长高（展开任务清单、审批卡首帧）时，这一帧量到的
     // 盒高可能还没定型，下一帧再校一次。校完没变化就不再排。
     let disposed = false;
@@ -32,10 +31,7 @@ export function createAIScrollLayout(deps: AIScrollLayoutDeps) {
     function syncScrollbarGutter() {
         const {el, panel} = deps.nodes();
         if (!el.messages) return;
-        const measured = Math.round(el.messages.offsetWidth - el.messages.clientWidth);
-        const sbw = Math.max(12, measured);
-        if (!gutterIfChanged(sbw)) return;
-        panel.style.setProperty('--ai-sbw', sbw + 'px');
+        syncConversationGutter(el.messages, panel);
     }
 
     function scrollToBottom(smooth: any) {
@@ -49,7 +45,7 @@ export function createAIScrollLayout(deps: AIScrollLayoutDeps) {
         setStickBottom(true);
         // 同步基准位置：scroll 事件是异步派发的，等它派发前若来了下一次判定（流式帧、补底），旧的基准会把这次程序贴底当成
         // 「scrollTop 变大」，反过来把用户紧跟着的一次上滚吞掉。
-        scrollLastTop = el.messages.scrollTop;
+        state.lastTop = el.messages.scrollTop;
         updateScrollButton();
     }
 
@@ -66,7 +62,7 @@ export function createAIScrollLayout(deps: AIScrollLayoutDeps) {
         syncScrollbarGutter();
         const {el} = deps.nodes();
         if (!el.scrollBtn || !el.messages) return;
-        el.scrollBtn.classList.toggle('hidden', messagesBottomGap() <= 200 && !el.messages.querySelector?.('.ai-load-newer'));
+        el.scrollBtn.classList.toggle('hidden', !conversationEndVisible(el.messages));
     }
 
     function positionOverlays() {
@@ -142,6 +138,7 @@ export function createAIScrollLayout(deps: AIScrollLayoutDeps) {
 
     function dispose() {
         disposed = true;
+        state.lifetime.abort();
         if (underflowResyncRaf) cancelAnimationFrame(underflowResyncRaf);
         underflowResyncRaf = 0;
     }
@@ -154,7 +151,5 @@ export function createAIScrollLayout(deps: AIScrollLayoutDeps) {
         updateScrollButton,
         positionOverlays,
         syncMessagesUnderflow,
-        lastTop: () => scrollLastTop,
-        setLastTop: (top: number) => { scrollLastTop = top; },
     };
 }

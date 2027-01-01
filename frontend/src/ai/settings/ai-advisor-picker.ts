@@ -1,173 +1,85 @@
-// ai-advisor-picker.ts：当前会话的顾问选择器（独立于主模型，默认无）。
-// 选型只写会话，不切换主模型；菜单经浮层栈，控件与图标走 core 工厂。
-import {iconSvg} from '../../core/icons.ts';
-import {attachDismissibleLayer, createButton, createInput, placePopover} from '../../core/ui/public.ts';
-import {effectiveModelsOf} from '../config/ai-account-groups.ts';
-import {normalizeAdvisorModelRef, resolveAdvisorModel, supportsAdvisorSession, type AdvisorMainModel} from '../core/ai-advisor-model.ts';
-import type {AIAppConfig} from '../core/ai-contract-types.ts';
+// ai-advisor-picker.ts：顾问页只管理会话选型与独立思考档位。
+// 分组、模型行与底部滑杆由 ai-model-picker 统一渲染，组内切换不修改主会话。
+import {advisorReasoningScope, normalizeAdvisorModelRef, resolveAdvisorModel, supportsAdvisorSession, type AdvisorMainModel} from '../core/ai-advisor-model.ts';
+import {reasoningLevelInfo} from '../core/ai-config-model.ts';
+import type {AIAppConfig, AIAppModelEntry, AIAppProfile} from '../core/ai-contract-types.ts';
+import {catalogLookupFor} from './ai-catalog-context.ts';
+import type {AISettingsModelCatalogPort} from './ai-settings-shapes.ts';
 
 type Session = NonNullable<Parameters<typeof supportsAdvisorSession>[0]> & {
-    advisorModelRef?: string; _stub?: unknown; _loadError?: unknown; _sending?: unknown;
+    advisorModelRef?: string; advisorReasoningLevel?: string;
+    _stub?: unknown; _loadError?: unknown; _sending?: unknown;
 };
 export type AIAdvisorPickerDeps<S extends Session> = {
-    chip: HTMLButtonElement | null;
     currentSession: () => S | null;
     config: () => AIAppConfig;
+    modelCatalog: AISettingsModelCatalogPort;
     mainModel: (session: S) => AdvisorMainModel | null;
     isBusy: (id: string) => boolean;
-    persist: (session: S) => void;
+    persist: () => void;
+    active: () => boolean;
+    close: () => void;
+    refresh: () => void;
 };
 
 export function createAIAdvisorPicker<S extends Session>(deps: AIAdvisorPickerDeps<S>) {
-    const {chip} = deps;
-    let owner: S | null = null;
-    let menu: HTMLDivElement | null = null;
-    let layer: AbortController | undefined;
-    let refresh: (() => void) | undefined;
-    let disposed = false;
-    function blocked(s: S) {
-        return !!(s._stub || s._loadError || s._sending || deps.isBusy(s.id!));
-    }
-    function close() {
-        layer?.abort();
-        layer = undefined;
-        menu?.remove();
-        menu = null;
-        owner = null;
-        refresh = undefined;
-        chip?.setAttribute('aria-expanded', 'false');
-    }
-    function render() {
-        if (!chip || disposed) return;
-        const s = deps.currentSession();
-        const visible = supportsAdvisorSession(s);
-        chip.classList.toggle('hidden', !visible);
-        if (!s || !visible) return close();
-        const ref = normalizeAdvisorModelRef(s.advisorModelRef);
+    const owner = deps.currentSession();
+    if (!owner || !supportsAdvisorSession(owner)) return null;
+    const session: S = owner;
+    const valid = () => session === deps.currentSession() && supportsAdvisorSession(session);
+    const blocked = () => !!(session._stub || session._loadError || session._sending || deps.isBusy(session.id!));
+    const selected = () => normalizeAdvisorModelRef(session.advisorModelRef);
+    const target = () => resolveAdvisorModel(selected(), deps.config(), deps.mainModel(session));
+
+    function tab() {
+        const ref = selected();
         const config = deps.config();
-        const target = ref && resolveAdvisorModel(ref, config);
-        const same = target && !resolveAdvisorModel(ref, config, deps.mainModel(s));
-        chip.textContent = !ref ? '顾问' : !target ? '顾问不可用' : same ? '顾问 · 请重选' : `顾问 · ${target.entry.model}`;
-        chip.disabled = blocked(s);
-        chip.dataset.tip = chip.disabled ? '会话空闲且加载完成后可更换顾问' : same ? '与主模型相同，请重选顾问' :
-            target ? `${target.account.name || target.account.id} · ${target.account.provider} · ${target.entry.model}` :
-            ref ? '顾问不可用，请重选或关闭' : '选择本会话的顾问模型';
-        if (s !== owner || chip.disabled) close();
-        else refresh?.();
+        const target = ref && resolveAdvisorModel(ref, config, deps.mainModel(session));
+        const tip = !ref ? '选择本会话的顾问模型' : target ? `${target.account.name || target.account.id} · ${target.entry.model}` :
+            resolveAdvisorModel(ref, config) ? '顾问与主模型相同，请重选' : '顾问不可用，请重选或关闭';
+        return {value: 'advisor', label: '顾问', icon: !ref ? undefined : target ? 'check' : 'warn', iconSize: 12,
+            ariaLabel: `顾问：${tip}`, dataset: {tip}};
     }
-    function toggle() {
-        if (menu) return close();
-        const current = deps.currentSession();
-        if (disposed || !chip || !current || !supportsAdvisorSession(current) || blocked(current)) return;
-        const s: S = current;
-        owner = s;
-        const doc = chip.ownerDocument;
-        const panel = menu = doc.createElement('div');
-        panel.className = 'ai-advisor-picker';
-        panel.setAttribute('aria-label', '选择会话顾问');
-        const {control: input} = createInput({type: 'search', placeholder: '搜索账号、供应商或模型'});
-        input.setAttribute('aria-label', input.placeholder);
-        const note = doc.createElement('div');
-        note.setAttribute('role', 'status');
-        const list = doc.createElement('div');
-        list.className = 'ai-advisor-list';
-        list.setAttribute('role', 'listbox');
-        list.setAttribute('aria-label', '顾问模型');
-        panel.append(input, note, list);
-        function choose(ref: string) {
-            if (panel !== menu) return;
-            if (deps.currentSession() !== s || !supportsAdvisorSession(s) || blocked(s)) return render();
-            if (ref && !resolveAdvisorModel(ref, deps.config(), deps.mainModel(s))) return render();
-            if (ref !== s.advisorModelRef) {
-                s.advisorModelRef = ref;
-                deps.persist(s);
-            }
-            close();
-            render();
-            chip?.focus();
+
+    function choose(ref: string) {
+        if (!deps.active()) return;
+        if (!valid()) return deps.close();
+        if (blocked() || (ref && !resolveAdvisorModel(ref, deps.config(), deps.mainModel(session)))) return deps.refresh();
+        if (ref !== session.advisorModelRef) {
+            session.advisorModelRef = ref;
+            session.advisorReasoningLevel = '';
+            deps.persist();
+            if (ref) return deps.refresh();
         }
-        refresh = () => {
-            const config = deps.config();
-            const main = deps.mainModel(s);
-            const selected = normalizeAdvisorModelRef(s.advisorModelRef);
-            const warning = !selected || resolveAdvisorModel(selected, config, main) ? '' :
-                resolveAdvisorModel(selected, config) ? '顾问与主模型相同，请重选。' : '顾问不可用，请重选或关闭。';
-            note.textContent = warning + '建议选择比主模型更强的模型。咨询时必要摘要可能发送至所选账号，并产生额外用量。';
-            const terms = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-            const focused = list.contains(doc.activeElement) ? (doc.activeElement as HTMLElement).dataset.ref : undefined;
-            list.replaceChildren();
-            function row(ref: string, text: string, disabled = false) {
-                const button = createButton({label: text, appearance: 'plain'});
-                button.dataset.ref = ref;
-                if (selected === ref) {
-                    const mark = doc.createElement('span');
-                    mark.setAttribute('aria-hidden', 'true');
-                    mark.innerHTML = iconSvg('check', 14);
-                    button.prepend(mark);
-                }
-                button.setAttribute('aria-pressed', String(selected === ref));
-                button.disabled = disabled;
-                button.addEventListener('click', () => choose(ref));
-                list.append(button);
-                if (focused === ref && !disabled) button.focus({preventScroll: true});
-            }
-            row('', '无');
-            let count = 0;
-            for (const account of config.profiles) {
-                const caption = `${account.name || account.id} · ${account.provider}`;
-                let heading = false;
-                for (const entry of effectiveModelsOf(config, account)) {
-                    const ref = normalizeAdvisorModelRef(`${account.id}|${entry.id}`);
-                    const searchable = `${caption} ${entry.model}`.toLowerCase();
-                    if (!terms.every(term => searchable.includes(term)) || !resolveAdvisorModel(ref, config)) continue;
-                    if (!heading) {
-                        const title = doc.createElement('strong');
-                        title.textContent = caption;
-                        list.append(title);
-                        heading = true;
-                    }
-                    const same = !resolveAdvisorModel(ref, config, main);
-                    row(ref, entry.model + (same ? '（当前主模型，请重选）' : ''), same);
-                    count++;
-                }
-            }
-            if (!count) list.append(terms.length ? '没有匹配的模型' : '请先在设置中配置模型');
-            placePopover(panel, chip, {align: 'right', placement: 'top'});
-        };
-        input.addEventListener('input', refresh);
-        panel.addEventListener('keydown', event => {
-            if (event.isComposing) return;
-            if (event.key === 'Escape') return; // 由全局 overlay 栈关闭。
-            if (!['ArrowUp', 'ArrowDown', 'Enter'].includes(event.key)) return;
-            const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
-            if (event.key === 'Enter') {
-                if (event.target !== input) return;
-                event.preventDefault();
-                if (buttons.length === 2 && input.value.trim()) buttons[1]?.click();
-                return;
-            }
-            event.preventDefault();
-            const items: HTMLElement[] = [input, ...buttons];
-            const index = items.indexOf(doc.activeElement as HTMLElement);
-            items[(index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length]?.focus();
-        });
-        doc.body.append(panel);
-        layer = new AbortController();
-        attachDismissibleLayer({id: 'ai-advisor-picker', kind: 'popover', element: panel,
-            anchor: chip, outside: true, close: () => {
-                const restoreFocus = panel.contains(doc.activeElement);
-                close();
-                if (restoreFocus) chip.focus({preventScroll: true});
-            }}, layer.signal);
-        chip.setAttribute('aria-expanded', 'true');
-        refresh();
-        input.focus();
+        deps.close();
     }
-    function dispose() {
-        disposed = true;
-        chip?.removeEventListener('click', toggle);
-        close();
+
+    function setReasoningLevelFor(profile: AIAppProfile, entry: AIAppModelEntry, level: string) {
+        if (!deps.active()) return false;
+        if (!valid()) {
+            deps.close();
+            return false;
+        }
+        const current = target();
+        if (blocked() || !current || current.account.id !== profile.id || current.entry.id !== entry.id) {
+            deps.refresh();
+            return false;
+        }
+        const hit = catalogLookupFor(deps.modelCatalog, current.account, current.entry);
+        if (level && !reasoningLevelInfo(current.account, current.entry, hit).options.some(([key]) => key === level)) {
+            deps.refresh();
+            return false;
+        }
+        const canonical = level === 'off' ? 'none' : level;
+        if (canonical !== session.advisorReasoningLevel) {
+            session.advisorReasoningLevel = canonical;
+            deps.persist();
+        }
+        return true;
     }
-    chip?.addEventListener('click', toggle);
-    return {toggle, render, close, dispose};
+
+    return {
+        valid, tab, selected, blocked, choose, target, setReasoningLevelFor,
+        get reasoningOverride() { return advisorReasoningScope(session).reasoningOverride; },
+    };
 }

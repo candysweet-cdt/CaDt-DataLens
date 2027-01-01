@@ -84,7 +84,7 @@ export function createBridgeCliAgent(deps: BridgeCliAgentDeps) {
             const panel = deps.aiPanel;
             if (panel?.whenReady) await panel.whenReady();
             guard = panel?.bridgeAgentRun || null;
-            if (!guard || typeof panel?.bridgeCreateOrchestrationSession !== 'function') {
+            if (!guard || typeof panel?.bridgeCreateExecutionSession !== 'function') {
                 throw Object.assign(new Error('当前构建缺少无头运行入口'), {agentStatus: 'internal_error'});
             }
             const resume = String(req.resume || '').trim();
@@ -110,7 +110,7 @@ export function createBridgeCliAgent(deps: BridgeCliAgentDeps) {
                 sessionId = String(target.sessionId || '');
                 if (!sessionId) throw Object.assign(new Error('续跑目标解析异常：没有会话 id'), {agentStatus: 'internal_error'});
             } else {
-                const created = await panel.bridgeCreateOrchestrationSession({
+                const created = await panel.bridgeCreateExecutionSession({
                     title: cliSessionTitle(runId),
                     scope: String(req.permission || 'read'),
                     workspace: String(req.cwd || ''),
@@ -126,7 +126,7 @@ export function createBridgeCliAgent(deps: BridgeCliAgentDeps) {
                 allowlist: Array.isArray(req.tool_allowlist) ? req.tool_allowlist : [],
                 rootBounded: req.root_bounded !== false,
             });
-            const started = await panel.bridgeOrchestrationStartTurn(sessionId, String(req.prompt || ''));
+            const started = await panel.bridgeExecutionStartTurn(sessionId, String(req.prompt || ''));
             // 起轮入口以结果对象表达「没起来」（busy / no_profile / over_budget …）：忽略它就会
             // 静默等到超时——无头形态没有面板可看，必须把原因如实报回去（曾实测过一次 fork 的
             // 回合因 busy 未起、却挂到 150 秒 timeout）。
@@ -144,9 +144,9 @@ export function createBridgeCliAgent(deps: BridgeCliAgentDeps) {
         } finally {
             if (guard && sessionId) guard.unregister(sessionId);
             if (!keepSession) {
-                // 一次性会话用后即弃（编排的 discard 通道），不在用户的会话列表里留垃圾。
+                // 一次性会话用后即弃（无头的 discard 通道），不在用户的会话列表里留垃圾。
                 try {
-                    deps.aiPanel?.bridgeDiscardOrchestrationSession?.(sessionId);
+                    deps.aiPanel?.bridgeDiscardExecutionSession?.(sessionId);
                 } catch {
                     // 忽略原因：清理失败不影响已回报的终态。
                 }

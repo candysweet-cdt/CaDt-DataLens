@@ -16,6 +16,7 @@ import {
     type MessagePrivacyInfo,
 } from '../../core/ai-settings/privacy-redact.ts';
 
+import {captureRequestSources, rememberRequestOutput, remapRequestImages, type RequestSourceMap} from '../chat/ai-request-sources.ts';
 export {PRIVACY_OWNER};
 
 /** 固定逐字节文案（绝不带动态计数，保证跨轮一致与提示词前缀缓存稳定）。 */
@@ -89,6 +90,8 @@ export type PrivacySendContext = {
     source?: string;
     l1Target?: {rawInput: string; bundleText?: string};
     protectedMessageTexts?: string[];
+    requestSources?: RequestSourceMap;
+    imageInputDisabled?: boolean;
 };
 
 export type RedactMessagesResult = {
@@ -220,18 +223,20 @@ export function applyOutboundPrivacy(
         mediaMode: merged.mediaMode,
     });
 
+    const sources = ctx.requestSources ?? captureRequestSources(input);
     const protectedTexts = (ctx.protectedMessageTexts || []).filter(t => typeof t === 'string' && t.length >= 2);
-    if (!policy.active && !protectedTexts.length) {
+    const active = policy.active || sources.cross || protectedTexts.length > 0;
+    if (!active && !sources.media && !ctx.imageInputDisabled) {
         return {messages: input, applied: false, count: 0, exemptedCount: 0, omittedMedia: 0, byKind: {}, noticeAttached: false};
     }
 
     const hasExempt = !!(ctx.exemptValues && ctx.exemptValues.size > 0);
-    const omitMedia = (policy.mediaOmit || ctx.omitMedia === true) && !hasExempt;
+    const omitMedia = active && (policy.mediaOmit || ctx.omitMedia === true) && !hasExempt;
 
-    // L1 目标定位：最后一条非 steer 且包含本条原文的 user 消息；找不到不乱改其它消息
+    // 只有未接入组装映射的旧调用方才按原文查找。映射存在时不让同文历史抢占目标。
     let l1Index = -1;
     let missedTarget = false;
-    if (policy.active && policy.level === 'l1') {
+    if (!sources.l1 && policy.active && policy.level === 'l1') {
         const rawInput = ctx.l1Target?.rawInput || '';
         if (rawInput) {
             for (let i = input.length - 1; i >= 0; i--) {
@@ -268,17 +273,22 @@ export function applyOutboundPrivacy(
 
     const outList: any[] = input.map((m, idx) => {
         if (!m || typeof m !== 'object') return m;
+        const source = sources.resolve(m);
         const out = {...m};
-        let content = typeof out.content === 'string' ? out.content : '';
-        let contentChanged = false;
-
-        if (policy.active && (policy.level !== 'l1' || idx === l1Index)) {
+        if (source?.manifests?.length && !omitMedia && !ctx.imageInputDisabled && Array.isArray(out.images)) {
+            const filtered = out.images.filter((p: any) => typeof p?.data === 'string' && p.data.length > 0);
+            if (!filtered.length) delete out.images;
+            else if (filtered.length !== out.images.length) out.images = filtered;
+        }
+        const content = remapRequestImages(out, source, omitMedia || !!ctx.imageInputDisabled);
+        if (content !== m.content) out.content = content;
+        const cross = source?.cross || (typeof content === 'string' && protectedTexts.some(t => content.includes(t)));
+        // 来源会话的保护不能被接收方单次放行抵消。改写成其他角色时同样扫描工具参数和思考。
+        if (cross || (policy.active && (policy.level !== 'l1' || source?.l1 || idx === l1Index))) {
+            const scan = cross ? {...ro, exemptValues: undefined} : ro;
             if (typeof out.content === 'string') {
-                const r = redactPrivacyText(out.content, ro);
-                if (r.text !== out.content) {
-                    content = r.text;
-                    contentChanged = true;
-                }
+                const r = redactPrivacyText(out.content, scan);
+                out.content = r.text;
                 count += r.count;
                 exemptedCount += r.exemptedCount;
                 addKindCounts(r.byKind);
@@ -286,12 +296,12 @@ export function applyOutboundPrivacy(
             if (Array.isArray(out.toolCalls)) {
                 out.toolCalls = out.toolCalls.map((tc: any) => {
                     if (!tc || typeof tc !== 'object' || typeof tc.arguments !== 'string') return tc ? {...tc} : tc;
-                    return {...tc, arguments: redactToolArgumentsJson(tc.arguments, ro)};
+                    return {...tc, arguments: redactToolArgumentsJson(tc.arguments, scan)};
                 });
             }
             // Anthropic 签名思考：只有实际改写思考文本才成对摘除 thinking + thinkingSignature
             if (typeof out.thinking === 'string' && out.thinking) {
-                const tr = redactPrivacyText(out.thinking, ro);
+                const tr = redactPrivacyText(out.thinking, scan);
                 if (tr.count > 0) {
                     delete out.thinking;
                     delete out.thinkingSignature;
@@ -301,34 +311,20 @@ export function applyOutboundPrivacy(
             }
         }
 
-        // 跨会话来源保护：只要消息携带 privacyOrigin 内容，即使目标会话策略未激活也局部脱敏
-        if (protectedTexts.length && typeof content === 'string' && content) {
-            const hitProtected = protectedTexts.some(t => content.includes(t));
-            if (hitProtected && (policy.level === 'l1' || !policy.active)) {
-                const pr = redactPrivacyText(content, {...ro, exemptValues: undefined});
-                if (pr.text !== content) {
-                    content = pr.text;
-                    contentChanged = true;
-                }
-                count += pr.count;
-                addKindCounts(pr.byKind);
-            }
-        }
-
         if (omitMedia) {
             const imgs = Array.isArray(out.images) ? out.images.length : 0;
             const vids = Array.isArray(out.videos) ? out.videos.length : 0;
+            delete out.images;
+            delete out.videos;
             if (imgs || vids) {
                 omittedMedia += imgs + vids;
-                delete out.images;
-                delete out.videos;
-                const nextContent = (typeof content === 'string' ? content : '') + (content ? '\n' : '') + MEDIA_OMIT_NOTE;
-                content = nextContent;
-                contentChanged = true;
+                out.content = (out.content ? out.content + '\n' : '') + MEDIA_OMIT_NOTE;
             }
+        } else if (ctx.imageInputDisabled && out.images?.length) {
+            delete out.images;
+            out.content = (out.content ? out.content + '\n' : '') + '[当前模型未启用图像输入，图片未发送]';
         }
-
-        if (contentChanged) out.content = content;
+        rememberRequestOutput(out, source, m.content);
         return out;
     });
 
@@ -337,7 +333,7 @@ export function applyOutboundPrivacy(
         for (let i = outList.length - 1; i >= 0; i--) {
             const m = outList[i];
             if (m && m.role === 'user' && typeof m.content === 'string') {
-                outList[i] = {...m, content: appendPrivacyNoticeOnce(m.content)};
+                m.content = appendPrivacyNoticeOnce(m.content);
                 break;
             }
         }
@@ -350,7 +346,7 @@ export function applyOutboundPrivacy(
 
     return {
         messages: outList,
-        applied: true,
+        applied: active,
         count,
         exemptedCount,
         omittedMedia,
@@ -371,6 +367,7 @@ export function redactValuesOnRotate(
     if (!list.length) return messages;
     const merged = mergeRedactCtx(ctx);
     const base = applyOutboundPrivacy(messages, {...ctx, exemptValues: undefined}, accountPrivacy).messages;
+    const sources = captureRequestSources(base);
     const tokenMap = tokenMapFor(ctx.tokenScope || ctx.session?.id || 'anon');
     let anyChanged = false;
     const pieces: any[] = base.map((m: any) => {
@@ -392,13 +389,14 @@ export function redactValuesOnRotate(
             if (changed) out[key] = text;
         }
         if (changed) anyChanged = true;
+        rememberRequestOutput(out, sources.resolve(m), m.content);
         return out;
     });
     if (anyChanged) {
         for (let i = pieces.length - 1; i >= 0; i--) {
             const m = pieces[i];
             if (m && m.role === 'user' && typeof m.content === 'string') {
-                pieces[i] = {...m, content: appendPrivacyNoticeOnce(m.content)};
+                m.content = appendPrivacyNoticeOnce(m.content);
                 break;
             }
         }

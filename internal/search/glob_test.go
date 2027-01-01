@@ -3,6 +3,7 @@ package search
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -90,6 +91,56 @@ func TestFindFiles(t *testing.T) {
 	}
 	if res.Truncated {
 		t.Fatalf("未到上限不该标截断")
+	}
+}
+
+func TestFindFilesDirectoryPatterns(t *testing.T) {
+	root, container := t.TempDir(), t.TempDir()
+	for _, rel := range []string{
+		"Empty", "src/空 目录", "src/Empty", "src/Empty/child", "src/excluded/empty",
+		".git/empty", "node_modules/Empty", ".cadt/worktree/Empty", ".cadt/release-probes/empty",
+	} {
+		if err := os.MkdirAll(filepath.Join(root, rel), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "src/Empty/empty.go"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(container, ignoreRelPath)
+	if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte("src/excluded/\n!node_modules\n!.cadt/worktree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := &Searcher{DataContainer: func(string) (string, error) { return container, nil }}
+	for _, tc := range []struct {
+		pattern string
+		limit   int
+		want    []string
+	}{
+		{"*empt*/", 0, []string{"Empty/", "node_modules/Empty/", "src/Empty/"}},
+		{"**src/空 目*/", 0, []string{"src/空 目录/"}},
+		{"src/*/", 0, []string{"src/Empty/", "src/空 目录/"}},
+		{"**/Empty/", 2, []string{"Empty/", "node_modules/Empty/"}},
+		{"**/empty.go/", 0, nil},
+		{"../*/", 0, nil},
+		{"/", 0, nil},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			res, err := s.FindFiles(root, tc.pattern, tc.limit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Files) != 0 || !slices.Equal(res.Directories, tc.want) || res.Truncated != (tc.limit > 0) {
+				t.Fatalf("FindFiles(%q) = %+v, want directories %v", tc.pattern, res, tc.want)
+			}
+		})
+	}
+	files, err := s.FindFiles(root, "*empt*", 0)
+	if err != nil || len(files.Directories) != 0 || len(files.Files) != 1 || files.Files[0].Path != "src/Empty/empty.go" || files.Scanned != 1 {
+		t.Fatalf("普通 glob 应只列文件：%+v, %v", files, err)
 	}
 }
 

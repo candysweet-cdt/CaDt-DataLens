@@ -28,11 +28,9 @@ function makeDomain(overrides: any = {}) {
         el: {input: {focus: push('focus')}, newBtn: null},
         ui: {flash: push('flash')},
         backend: {OpenFolderDialog: overrides.folder ? async () => overrides.folder : undefined},
-        showContextMenu: overrides.noContextMenu ? null : push('contextMenu'),
         view: {
             kind: () => overrides.viewKind || 'session',
             set: push('setView'),
-            ensureOpen: push('ensureOpen'),
         },
         sessions: {
             current: () => currentSession,
@@ -62,7 +60,7 @@ function makeDomain(overrides: any = {}) {
             switchSession: push('switchSession'),
             saveConfig: push('saveConfig'),
         },
-        nodes: {newMore: null, newBtn: null, moreBtn: null},
+        nodes: {newBtn: null, moreBtn: null},
         ...overrides.ports,
     };
     return {domain: createSessionCreateDomain(ports), calls, madeSession, currentSession};
@@ -88,57 +86,21 @@ test('newNoWorkspaceSession：当前已是空沙盒时只复用，不新建', ()
     assert.match(String(argOf(calls, 'flash')), /已复用/);
 });
 
-test('showNewSessionMenu：没有宿主菜单时退化成直接新建', () => {
-    const {domain, calls} = makeDomain({noContextMenu: true});
-    domain.showNewSessionMenu();
-    assert.deepEqual(names(calls), ['newSession']);
-});
-
-test('showNewSessionMenu：两项入口都在（常规 / 沙盒），临时会话入口已移除', () => {
-    const anchor = {getBoundingClientRect: () => ({left: 10, bottom: 20})};
-    const {domain, calls} = makeDomain({ports: {nodes: {newMore: anchor, newBtn: null, moreBtn: null}}});
-    domain.showNewSessionMenu();
-    const items = argOf(calls, 'contextMenu')[0];
-    assert.deepEqual(items.map((item) => item.label), ['新建会话', '新建会话沙盒']);
-    assert.ok(items.every((item) => item.icon && !item.svg), '图标只给键名（icon-guard 规则）');
-});
-
-test('侧栏「新建会话」按钮最右边有「⋯」分体按钮，且排在「自动化」之前', () => {
+test('新建会话只有一个下拉按钮，独立键盘焦点，保留选择工作区、打开文件夹与沙盒', () => {
     const html = read('../../../index.html');
     const split = html.indexOf('class="ai-session-action-split"');
     const main = html.indexOf('id="ai-session-action-new"');
-    const more = html.indexOf('id="ai-session-action-more"');
     const auto = html.indexOf('id="ai-session-action-auto"');
-    assert.ok(split > 0 && main > split && more > main && auto > more,
-        '结构应为 split > 新建会话 > ⋯ > 自动化');
-    assert.ok(more - main < 900, '「⋯」必须紧跟在新建会话按钮里（同一个分体容器）');
-    const between = html.slice(main, more);
-    assert.ok(between.includes('新建会话'));
-    assert.ok(html.indexOf('</button>', main) < more, '⋯ 必须位于主体按钮之外（不能嵌套 button）');
-});
-
-test('「新建会话」按钮内部右侧有 ⌄（选工作区），且是 span 不是嵌套 button', () => {
-    const html = read('../../../index.html');
-    const main = html.indexOf('id="ai-session-action-new"');
-    const chev = html.indexOf('id="ai-session-action-chev"');
-    const closeMain = html.indexOf('</button>', main);
-    assert.ok(chev > main, '⌄ 必须在主体按钮内');
-    assert.ok(chev < closeMain, '⌄ 必须嵌在主体按钮内部（不是独立胶囊）');
-    const chevTag = html.slice(chev - 60, chev);
-    assert.ok(!/<button[^>]*$/.test(chevTag.replace(/<span[^>]*$/, '')), '⌄ 不能是 button（非法嵌套）');
-    assert.ok(/<span id="ai-session-action-chev"/.test(html), '⌄ 必须是 span');
-});
-
-test('⋯ 按钮绑定 showNewSessionMenu，菜单不再给出临时会话入口', () => {
+    assert.ok(split > 0 && main > split && html.indexOf('</button>', main) < auto);
+    assert.ok(!html.includes('id="ai-session-action-chev"'), '下拉通过 IconButton 创建');
+    assert.ok(!html.includes('id="ai-session-action-more"'));
     const panel = stripTypes(read('../../../src/ai/ai-panel.ts'));
-    assert.match(panel, /const sessionActionNewMoreBtn = document\.getElementById\('ai-session-action-more'\);/);
-    const chrome = read('../../../src/ai/panel/ai-panel-chrome-bindings.ts');
-    assert.match(chrome, /if \(nodes\.sessionActionNewMoreBtn\) \{\s*\n\s*nodes\.sessionActionNewMoreBtn\.addEventListener\('click', \(\) => \{\s*\n\s*deps\.ensureOpen\(\);\s*\n\s*deps\.sessionActions\.showMenu\(\);/);
+    assert.doesNotMatch(panel, /sessionActionNewMoreBtn|showNewSessionMenu|新建临时会话/);
     const create = read('../../../src/ai/compose/session-create-factory.ts');
-    assert.match(create, /label: '新建会话'/);
-    assert.match(create, /label: '新建会话沙盒'/);
+    assert.match(create, /onPickWorkspace: \(dir\) => adoptWorkspaceForNewSession\(dir\)/);
+    assert.match(create, /onOpenFolder: \(\) => pickWorkspaceForNewSession\(\)/);
+    assert.match(create, /onSandbox: \(\) => newNoWorkspaceSession\(\)/);
     assert.doesNotMatch(create, /新建临时会话/);
-    assert.doesNotMatch(panel, /新建临时会话/);
 });
 
 test('requestNewSession：有根就建常规会话，没根就建沙盒', () => {

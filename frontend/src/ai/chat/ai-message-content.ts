@@ -2,6 +2,7 @@ import {createAIImageView, type AIImageViewDeps} from './ai-image-view.ts';
 import {createAIImagePreview} from './ai-image-preview.ts';
 import {createAIFileRefEnhance} from '../tools/ai-file-ref-enhance.ts';
 import {createAIMessageAttachments} from './ai-message-attachments.ts';
+import {openComposerReference} from './composer-entity-open.ts';
 import {createAIMessageRender} from './ai-message-render.ts';
 import {createAIAppMessageRender} from './ai-app-message-render.ts';
 import {readRootCoversAny} from '../security/ai-read-roots.ts';
@@ -19,7 +20,6 @@ export type AIMessageContentDeps = {
     preview: Omit<Preview, 'backend'>;
     documents: Pick<Attachments, 'openAttachmentDoc' | 'openTargets'>;
     cards: Omit<Message, 'renderAppMessage' | 'appendUserImages' | 'appendUserVideos' | 'appendUserAttachmentCards'>;
-    markdown: Parameters<typeof createAIAppMessageRender>[0]['renderMarkdown'];
 };
 
 // 一份消息视图共享图片预览、文件检查和附件管线；应用卡与普通消息不再各自绑定预览或解析来源。
@@ -60,13 +60,20 @@ export function createAIMessageContent(deps: AIMessageContentDeps) {
     const appendUserAttachmentCards = (...args: Parameters<typeof messageAttachMod.appendUserAttachmentCards>) => messageAttachMod.appendUserAttachmentCards(...args);
 
     const appMessageRenderMod = createAIAppMessageRender({
-        appendUserVideos, buildImageStrip, renderMarkdown: deps.markdown,
+        appendUserVideos, buildImageStrip,
         openSession: deps.cards.openSession, sessionInfo: deps.cards.sessionInfo,
     });
     const renderAppMessage = (...args: Parameters<typeof appMessageRenderMod.renderAppMessage>) => appMessageRenderMod.renderAppMessage(...args);
 
     const messageRenderMod = createAIMessageRender({
         ...deps.cards, renderAppMessage, appendUserImages, appendUserVideos, appendUserAttachmentCards,
+        openInlineItem:item=>{
+            if(item.kind==='image') return showImagePreview(item as Parameters<typeof showImagePreview>[0]);
+            if(item.path && (item.kind==='reference' || item.kind==='selection_reference')) {
+                return openComposerReference(deps.documents.openTargets,item);
+            }
+            deps.documents.openAttachmentDoc(item);
+        },
     });
     const renderMessage = (...args: Parameters<typeof messageRenderMod.renderMessage>) => messageRenderMod.renderMessage(...args);
 

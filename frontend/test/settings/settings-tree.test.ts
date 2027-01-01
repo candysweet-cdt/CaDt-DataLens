@@ -48,7 +48,7 @@ test('危险分级：高（安全姿态）/ 中（资源保留）/ 低（观感�
     assert.equal(classifySettingsRisk('ai-opt-subagent-choice1'), 'high');
     assert.equal(classifySettingsRisk('ai-opt-default-scope'), 'high');
     assert.equal(classifySettingsRisk('plugin-path-mode'), 'high');
-    assert.equal(classifySettingsRisk('ai-opt-threshold'), 'medium');
+    assert.equal(classifySettingsRisk('ai-opt-autocompact'), 'medium');
     assert.equal(classifySettingsRisk('opt-activity-retention'), 'medium');
     assert.equal(classifySettingsRisk('opt-code-wrap'), 'low');
     assert.equal(classifySettingsRisk('ai-opt-chatfont'), 'low');

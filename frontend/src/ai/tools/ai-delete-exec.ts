@@ -8,7 +8,7 @@
 //
 // 闸门顺序（**不可调换**）：
 //   停止闸 → 主根隔离写闸（逐条判，任一 deny 整单拒）→ 子代理拒绝 → 风险合成 →
-//   逐条 decidePermission → deny 整单拒 / ask 整单弹卡 → 编排 owns 闸（逐条，fail-closed）→ 逐条删除
+//   逐条 decidePermission → deny 整单拒 / ask 整单弹卡 → 逐条删除
 //
 // 执行侧的两个硬约束：
 //   · 默认**一律进系统回收站**，只有「模型请求彻底删除且人工批准」或「用户卡上勾选」才走
@@ -34,7 +34,6 @@ export type AIDeleteExecDeps = {
     persistApproval: (session: SessionLike, toolMessage: ToolMessageLike) => void;
     /** 删除审批卡（与写入的卡不同：整单一张）。 */
     requestDeleteApproval: (session: SessionLike, toolMessage: ToolMessageLike, info: any) => Promise<any>;
-    orchestration: () => any;
     backend: () => any;
     notifyFileChanged: (path: string) => void;
     humanSizeBytes: (size: any) => string;
@@ -147,18 +146,6 @@ export function createAIDeleteExec(deps: AIDeleteExecDeps) {
             };
             deps.persistApproval(session, toolMessage);
             deps.refreshTool(session, toolMessage);
-        }
-        // 编排 owns 闸与写同源（fail-closed）：逐条判，任一拒绝整单停（已完成条目保留）
-        const orchestration = deps.orchestration();
-        if (orchestration && typeof orchestration.authorizeWrite === 'function') {
-            for (const entry of entries) {
-                const verdict = await orchestration.authorizeWrite(session, entry.path);
-                if (verdict && verdict.allowed === false) {
-                    return deny(session, toolMessage, info, '编排写闸拒绝',
-                        (verdict.message || '路径不在本批 owns 内，删除被拒绝') +
-                        '（条目 ' + entry.relPath + '，整单未执行）');
-                }
-            }
         }
         // 执行：彻底删除（模型 permanent 且人工批准 / 用户卡上勾选）走 DeleteEntryPermanent，
         // 其余一律进回收站。逐条独立，单条失败不中断其余，结果里汇总。

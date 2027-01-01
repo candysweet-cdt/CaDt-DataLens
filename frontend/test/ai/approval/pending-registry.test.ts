@@ -59,12 +59,9 @@ function makeEnv(options: any = {}) {
             if (!next.includes(root)) next.push(root);
             return next;
         },
-        onTurnWaiting: (session, waiting) => calls.push('turnWaiting:' + waiting),
         invalidateMessage: () => calls.push('invalidateMessage'),
         localClassifier: options.classifier ? () => options.classifier : undefined,
         resetTakeoverState: () => calls.push('resetTakeover'),
-        orchestrationEditorOf: (key) => (options.editorByKey || {})[key],
-        dropOrchestrationEditor: (key) => calls.push('dropEditor:' + key),
         newKey: (prefix) => {
             calls.push('newKey:' + prefix);
             return 'key-1';
@@ -93,7 +90,7 @@ test('hold：先入表再刷接管区，并返回等裁定的 Promise', async ()
     assert.equal(env.registry.size(), 1);
     assert.deepEqual(env.calls.slice(0, 6), [
         'persistSessions', 'refreshToolWrap', 'updateComposerTakeover', 'renderSessionList',
-        'waiting:AI 待审批', 'turnWaiting:true',
+        'waiting:AI 待审批',
     ]);
     // 裁定后 Promise 才结算
     env.registry.decide(tool, true, '');
@@ -242,7 +239,6 @@ test('decide：审计记 user 来源，结算顺序固定（落盘 → 刷新 �
     assert.ok(at('refreshToolWrap') < at('updateComposerTakeover'));
     assert.ok(at('updateComposerTakeover') < at('clearUnread'));
     assert.ok(at('clearUnread') < at('renderSessionList'));
-    assert.ok(at('turnWaiting:false') > at('refreshToolWrap'));
 });
 
 test('decide：只有三层结论分歧才回流分类器学习样本', async () => {
@@ -276,22 +272,17 @@ test('decide：只有三层结论分歧才回流分类器学习样本', async ()
 
 // ---------- 取消 ----------
 
-test('cancel：只取消目标会话，编排编辑器收尾 + 失效消息 + 结算为 cancelled', async () => {
-    const env = makeEnv({editorByKey: {t1: {cancelFromHost: () => env.calls.push('editorCancel')}}});
+test('cancel：只取消目标会话，失效消息 + 结算为 cancelled', async () => {
+    const env = makeEnv();
     const a = makeSession({id: 'a'});
     const b = makeSession({id: 'b'});
     const t1 = makeTool({toolCallId: 't1'});
     const t2 = makeTool({toolCallId: 't2'});
     await holdNow(env.registry, a, t1, {kind: 'write', path: 'a.js'});
     await holdNow(env.registry, b, t2, {kind: 'write', path: 'b.js'});
-    // 编排句柄挂在 t1 上
-    env.registry.get('t1').approval.kind = 'orchestration';
-
     env.registry.cancel('已停止', 'a');
     assert.equal(env.registry.size(), 1, '停 A 不能连坐 B');
-    assert.ok(env.calls.includes('editorCancel'));
     assert.ok(env.calls.includes('invalidateMessage'));
-    assert.ok(env.calls.some((c) => c === 'dropEditor:t1' || c.startsWith('dropEditor')));
     assert.equal(t1.status, 'done');
     assert.equal(t1.content, '已停止');
 });
@@ -315,7 +306,7 @@ test('register / get / table / values：补丁卡与状态条的窄门面一致'
     assert.deepEqual([...env.registry.values()], [entry]);
 });
 
-test('跨会话相同 toolCallId：互不覆盖，首卡开始等待、末卡结算才恢复编排', async () => {
+test('跨会话相同 toolCallId：互不覆盖', async () => {
     const env = makeEnv();
     const a = makeSession({id: 'a'});
     const b = makeSession({id: 'b'});
@@ -326,14 +317,11 @@ test('跨会话相同 toolCallId：互不覆盖，首卡开始等待、末卡结
     const pb = env.registry.hold(b, tb, {kind: 'write', path: 'b.js'});
     await Promise.resolve();
     assert.equal(env.registry.size(), 2, '第二个同 id 审批不能覆盖第一个');
-    assert.equal(env.calls.filter((c) => c === 'turnWaiting:true').length, 2, '各会话首次进入等待各通知一次');
     env.registry.decide(tb, true, '');
     assert.deepEqual(await pb, {approved: true, remember: '', permanent: false});
     assert.equal(env.registry.size(), 1);
-    assert.equal(env.calls.filter((c) => c === 'turnWaiting:false').length, 1, '会话 b 结算后只恢复 b');
     env.registry.decide(ta, false, '');
     assert.equal((await pa).approved, false);
-    assert.equal(env.calls.filter((c) => c === 'turnWaiting:false').length, 2);
 });
 
 test('hold 的异步钩子期间已停止：不登记悬空审批', async () => {
@@ -368,7 +356,7 @@ test('代号失效：原人工卡仍可明确批准或拒绝，不回流、不�
     }
 });
 
-test('register（命令/补丁直登记）共享等待计数：首卡开始、结算恢复一次', async () => {
+test('register（命令/补丁直登记）使用统一结算入口', async () => {
     const env = makeEnv();
     const session = makeSession();
     const tool = makeTool({toolCallId: 'direct'});
@@ -377,13 +365,11 @@ test('register（命令/补丁直登记）共享等待计数：首卡开始、�
     const settled = new Promise<any>((resolve) => {
         env.registry.register('direct', {session, toolMessage: tool, resolve, approval} as any);
     });
-    assert.equal(env.calls.filter((c) => c === 'turnWaiting:true').length, 1);
     env.registry.decide(tool, true, '');
     assert.equal((await settled).approved, true);
-    assert.equal(env.calls.filter((c) => c === 'turnWaiting:false').length, 1);
 });
 
-test('decide：停止竞态仍归还等待计数，只是不向编排发恢复事件', async () => {
+test('decide：停止竞态不影响下一张审批卡的结算', async () => {
     const options: any = {halted: false};
     const env = makeEnv(options);
     const tool = makeTool({toolCallId: 'halt-decide'});
@@ -392,17 +378,12 @@ test('decide：停止竞态仍归还等待计数，只是不向编排发恢复�
     options.halted = true;
     env.registry.decide(tool, true, '');
     assert.equal((await pending).approved, true);
-    assert.equal(env.calls.filter((c) => c === 'turnWaiting:true').length, 1);
-    assert.equal(env.calls.filter((c) => c === 'turnWaiting:false').length, 0, '停止路径不发恢复事件');
-    // 计数已归还：下一张正常卡的首卡通知仍从 true 开始
     options.halted = false;
     const t2 = makeTool({toolCallId: 'after-halt'});
     const p2 = env.registry.hold(makeSession(), t2, {kind: 'write', path: 'b.js'});
     await Promise.resolve();
-    assert.equal(env.calls.filter((c) => c === 'turnWaiting:true').length, 2);
     env.registry.decide(t2, true, '');
-    await p2;
-    assert.equal(env.calls.filter((c) => c === 'turnWaiting:false').length, 1);
+    assert.equal((await p2).approved, true);
 });
 
 test('register：跨会话同 toolCallId 不覆盖旧等待，两条各自结算一次', async () => {

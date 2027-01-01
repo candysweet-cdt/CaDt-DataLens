@@ -53,7 +53,6 @@ export interface AIPanelHost {
     docSvc: any;
     editorFonts: any;
     els: {aiPanel?: HTMLElement | null; abAi?: HTMLElement | null; tbAi?: HTMLElement | null};
-    ensureOrchestrationHost: any;
     failureNotifier: any;
     findDocByPath: any;
     fitActiveTerm: any;
@@ -68,6 +67,7 @@ export interface AIPanelHost {
     setEditorCollapsed: any;
     /** AI 浏览器首次创建是否切前台（main.ts 的 browserShouldAutoShow：内容区空 + 面板在本会话）。 */
     browserShouldAutoShow: SessionBrowserController['browserShouldAutoShow'];
+    ownsBackgroundBrowser: SessionBrowserController['ownsBackgroundBrowser'];
     /** 终端胶囊点击浏览器行：有 doc 切过去 / 无 doc 的后台实例挂成可见标签页。 */
     showBrowserTab: SessionBrowserController['showBrowserTab'];
     /** 终端胶囊关闭浏览器行：有 doc 走统一关闭 / 无 doc 直接关 Go 实例。 */
@@ -92,6 +92,7 @@ export interface AIPanelHost {
     openDesktopOpsTab: any;
     openModelPreview: any;
     openAppPageTab: any;
+    openComposerMemo?: (locator:string)=>unknown;
     openBgTermTab: any;
     openBrowserTab: any;
     openConfirmDialog: any;
@@ -101,13 +102,14 @@ export interface AIPanelHost {
     openFolderWorkspace: any;
     openGlobalSearch: any;
     openNameDialog: any;
-    openOrchestrationTab: any;
     openPath: any;
     openSettings: any;
     openSideChatTab: any;
     openComposerExpandTab: any;
     openTargets: any;
     openVirtualDoc: any;
+    createScratchFile?: (dir: string, ext: string, options: {content: string}) => Promise<string>;
+    switchMode?: (mode: string) => void;
     parentDirOf: any;
     pluginHostWiring: any;
     pluginToolsMod: any;
@@ -218,7 +220,6 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         // 窗口提问服务（state/ai-user-questions-service.ts）：在途提问的唯一所有者。
         // 同样是必需项——面板构造时缺它直接抛错，避免退回「宿主自己再存一张表」。
         userQuestions: host.userQuestions,
-        orchestration: host.ensureOrchestrationHost().adapter,
         settings: host.settings,
         // 工作区破坏防护（ai-wipeguard.ts）：写路径备份 / run_command 指纹保底 / 熔断判定
         wipeguard: host.wipeguardCtrl,
@@ -254,7 +255,7 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         enhanceSelect: (sel: any) => host.settingsUI.enhanceSelect(sel),
         getPluginLoadErrors: host.getPluginLoadErrors,
         refreshPlugins: () => host.loadPlugins(host.backend),
-        openTermTab: (...args: any[]) => host.openBgTermTab(...args), openOrchestrationTab: (...args: any[]) => host.openOrchestrationTab(...args),
+        openTermTab: (...args: any[]) => host.openBgTermTab(...args),
         // AI 终端桥（terminal 工具）：延迟求值——terminal-ui 工厂在本模块后段创建，
         // 创建期直接引用会 TDZ；getter 在工具调用时才读。注意 host.terminalHostApi 挂在
         // terminalMod 模块返回面（sessMod 转发），不在 host.terminalUI（那只是 dock 状态对象）——
@@ -269,6 +270,7 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         },
         // 「自动化」按钮 → 定时任务应用页面标签页（虚拟标签页改造后不再是设置模态框）
         openAppPageTab: (...args: any[]) => host.openAppPageTab(...args),
+        openComposerMemo: host.openComposerMemo,
         // 子代理详情视图：在内容区标签页打开（不遮挡面板；悬浮窗由面板自己退回覆盖层）
         openAgentTab: (...args: any[]) => host.openAgentTab(...args),
         // 智能体团队详情：内容区标签页（主代理 + 子代理树）
@@ -403,6 +405,13 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         // 箭头函数延迟求值：host.openBrowserTab 在 bridgeUI 解构（约 7342 行）后才可用，直接传会 TDZ。
         openBrowserTab: (url: any) => host.openBrowserTab(url, ''),
         // 终端胶囊「AI 浏览器」行的查看 / 关闭（mode=background 实例没有 doc，必须走宿主适配）
+        // 会话里持久化的 tabId 不是当前窗口的凭据；不通过打开或接管来验证归属。
+        ownsComposerBrowser: (id: string, sessionId: string) => {
+            if (!id || !sessionId) return false;
+            const doc = host.docSvc.docs.find((d: any) => d.id === id);
+            if (doc) return !!doc.browser && doc.aiSessionId === sessionId && !doc.browserAITakenOver && !doc.browserPersist;
+            return host.ownsBackgroundBrowser?.(id, sessionId) === true;
+        },
         showBrowserTab: host.showBrowserTab,
         closeBrowserTab: host.closeBrowserTab,
         confirm: host.openConfirmDialog,
@@ -412,6 +421,18 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         },
         setDragCursor: (...args: any[]) => host.setDragCursor(...args),
         openVirtualDoc: (...args: any[]) => host.openVirtualDoc(...args),
+        blockFiles: {
+            root: () => host.currentRoot() || '',
+            get scratch() {
+                const create = host.createScratchFile;
+                return create && ((ext: string, content: string) => create(host.currentRoot(), ext, {content}));
+            },
+            open: (name: string, text: string, mode: 'code' | 'table') => {
+                if (host.isEditorCollapsed?.()) host.setEditorCollapsed(false, 'manual');
+                const doc = host.openVirtualDoc(name, text);
+                if (doc && host.docSvc.file === doc) host.switchMode?.(mode);
+            },
+        },
         hasBlockingOverlay: host.hasBlockingOverlay,
         commandOutput: (id: any, handlers: any) => {
             const off = () => {

@@ -7,7 +7,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {createAIScrollLayout} from '../../../src/ai/chat/ai-scroll-layout.ts';
-import {setStickBottom, stickBottomOn} from '../../../src/ai/chat/ai-scroll-runtime.ts';
+import {conversationScrollState} from '../../../src/core/conversation/conversation-scroll-state.ts';
+import {inBrowser} from '../../_helpers/ui-browser.ts';
+import {readFileSync} from 'node:fs';
 
 // node 没有 rAF：接住回调，测试里手动放帧
 const rafQueue = [];
@@ -72,6 +74,31 @@ function makeEnv(overrides: any = {}) {
     return {layout, st, calls};
 }
 
+test('停靠与全屏：滚动条出现和消失时，文件卡片两侧与任务栏、输入框对齐', t =>
+    inBrowser(t, ['./src/ai/chat/ai-scroll-layout.ts'], async (api, check) => {
+        const panel=document.getElementById('ai-panel')!;
+        const messages=panel.querySelector<HTMLElement>('.ai-messages')!;
+        const card=messages.firstElementChild as HTMLElement;
+        const layout=api.createAIScrollLayout({nodes:()=>({panel,el:{messages}})});
+        for (const mode of ['ai-dock','ai-fullscreen']) {
+            panel.className=mode;
+            for (const width of ['1200px','560px']) {
+                panel.style.width=width;
+                for (const height of ['40px','800px','40px']) {
+                    card.style.height=height;
+                    layout.syncScrollbarGutter();
+                    const rect=card.getBoundingClientRect();
+                    for (const target of panel.querySelectorAll('.ai-composer,.ai-todos')) {
+                        const box=target.getBoundingClientRect();
+                        check(rect.left===box.left && rect.right===box.right, [mode,width,height,target.className,rect.right,box.right].join(' '));
+                    }
+                }
+            }
+        }
+    }, readFileSync(new URL('../../../src/styles/ai.css',import.meta.url),'utf8') +
+        '*{box-sizing:border-box} #ai-panel{display:block!important;--ai-fullscreen-width:920px} .ai-messages{height:200px} .ai-changes-card{flex:none}',
+        '<div id="ai-panel"><div class="ai-messages"><div class="ai-changes-card"></div></div><div class="ai-bottom-stack"><div id="ai-todos" class="ai-todos"></div><div class="ai-composer"></div></div></div>'));
+
 test('syncScrollbarGutter：实测槽宽写给面板，值没变就不重写', () => {
     const {layout, st} = makeEnv();
     layout.syncScrollbarGutter();
@@ -86,6 +113,10 @@ test('syncScrollbarGutter：Fluent 浮层滚动条实测为 0 时按 12px 让位
     st.messages.offsetWidth = 84; // 实测 0
     layout.syncScrollbarGutter();
     assert.equal(st.panel.style.setPropertyProps['--ai-sbw'], '12px');
+    assert.equal(st.panel.style.setPropertyProps['--ai-scrollbar-occupied'], '0px');
+    st.messages.offsetWidth = 94;
+    layout.syncScrollbarGutter();
+    assert.equal(st.panel.style.setPropertyProps['--ai-scrollbar-occupied'], '10px');
 });
 
 test('messagesBottomGap：距底距离共用一个口径，overscroll 归零', () => {
@@ -105,9 +136,8 @@ test('updateScrollButton：距底 ≤200 才亮起「回到底部」', () => {
 });
 
 test('syncMessagesUnderflow：写头部高度与留白；贴底态就地补回底部', () => {
-    setStickBottom(true);
     const {layout, st} = makeEnv();
-    assert.equal(stickBottomOn(), true);
+    assert.equal(conversationScrollState(st.messages).stickBottomOn(), true);
     layout.syncMessagesUnderflow();
     assert.equal(st.panel.style.setPropertyProps['--ai-head-h'], '40px');
     assert.equal(st.messages.style.paddingBottom, '172px', '堆叠区 160 + 12');
@@ -119,8 +149,8 @@ test('syncMessagesUnderflow：写头部高度与留白；贴底态就地补回�
 });
 
 test('syncMessagesUnderflow：未贴底且距底远时不抢滚动位置', () => {
-    setStickBottom(false);
     const {layout, st} = makeEnv();
+    conversationScrollState(st.messages).setStickBottom(false);
     st.messages.scrollTop = 50; // 距底 150，用户在读中间
     layout.syncMessagesUnderflow();
     assert.equal(st.messages.style.paddingBottom, '172px');
@@ -161,10 +191,13 @@ test('positionOverlays：composer 量到 0 宽（挤压段近 0）时不写水�
     assert.equal(st.scrollBtn.style.left, '220px', '0 宽量测不覆盖已有中心（挤压段脏几何）');
 });
 
-test('lastTop / setLastTop：chat-factory 经宿主端口读写同一份基准位置', () => {
-    const {layout} = makeEnv();
+test('贴底后同步当前视图基准，用户稍微上翻即可返回', () => {
+    const {layout,st} = makeEnv();
     layout.scrollToBottom(false);
-    assert.equal(layout.lastTop(), 200, 'scrollToBottom 后基准 = 新 scrollTop');
-    layout.setLastTop(42);
-    assert.equal(layout.lastTop(), 42);
+    const state=conversationScrollState(st.messages);
+    assert.equal(state.lastTop,200);
+    state.setStickBottom(false);
+    st.messages.scrollTop-=20;
+    layout.updateScrollButton();
+    assert.equal(st.scrollBtn.classList.contains('hidden'),false);
 });

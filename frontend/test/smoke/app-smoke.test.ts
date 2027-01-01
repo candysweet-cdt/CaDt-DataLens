@@ -248,6 +248,50 @@ test('命令面板：可搜索工具菜单的子项并打开操作记录标签�
     await page.waitFor(`document.querySelector('#tabs-host .tab.active')?.textContent.includes('操作记录')`);
 });
 
+test('分屏：双击标签或 AI 标题空白开合另一侧，双击关闭设置优先', async () => {
+    const {evaluate, waitFor, click, cdp} = state.page;
+    await readBootedAISessions(state.page);
+    await evaluate("window.__lens.openPaths(['mock://samples/sample.yaml'])");
+    await waitFor("window.__lens.file?.name === 'sample.yaml'");
+    if (await evaluate("document.querySelector('#ai-panel').classList.contains('hidden')")) await click('#tb-ai');
+    const visible = (selector: string) => `document.querySelector('${selector}').getBoundingClientRect().width > 0`;
+    const tab = '#tabs-host .tab.active .tab-name';
+    await waitFor(visible('#ai-head') + ' && ' + visible(tab));
+    // 发送完整的两次按下、松开。第一次会激活非当前标签，期间标签 DOM 可能被重建。
+    const doubleClick = async (selector: string) => {
+        const xy = await evaluate(`(() => {
+            const r = document.querySelector('${selector}').getBoundingClientRect();
+            return {x: r.left + r.width / 2, y: r.top + ${selector === '#ai-head' ? '2' : 'r.height / 2'}};
+        })()`);
+        for (const clickCount of [1, 2]) {
+            const mouse = {...xy, button: 'left', clickCount};
+            await cdp.send('Input.dispatchMouseEvent', {...mouse, type: 'mousePressed', buttons: 1});
+            await cdp.send('Input.dispatchMouseEvent', {...mouse, type: 'mouseReleased', buttons: 0});
+        }
+    };
+    const count = await evaluate('window.__lens.docs.length');
+    await doubleClick('#tabs-host .tab:not(.active) .tab-name');
+    assert.notEqual(await evaluate('window.__lens.file.name'), 'sample.yaml');
+    assert.equal(await evaluate(visible('#ai-head')), false);
+    await doubleClick(tab);
+    await waitFor(visible('#ai-head'));
+    await doubleClick('#ai-head');
+    assert.equal(await evaluate(visible(tab)), false);
+    await doubleClick('#ai-head');
+    await waitFor(visible(tab));
+    assert.equal(await evaluate('window.__lens.docs.length'), count);
+    assert.equal(await evaluate('window.__lens.aiPanel.getMode()'), 'dock');
+    await click('#opt-dblclick-close');
+    try {
+        await doubleClick(tab);
+        await waitFor('window.__lens.docs.length === ' + (count - 1));
+        assert.equal(await evaluate(visible('#ai-head')), true);
+    } finally {
+        await click('#opt-dblclick-close');
+        await click('#ai-close');
+    }
+});
+
 test('标题栏：窗口按钮通过运行时执行最小化、最大化和关闭', async () => {
     const page = state.page;
     await page.navigate(state.server.url + '?jsonl&winctl');
@@ -699,7 +743,6 @@ test('活动栏：单击/微抖只开面板，拖影跟手，Esc/越界不落盘
         await page.click('#onboarding-view [data-ob-skip]');
     }
     await page.waitFor("document.querySelector('#activity-bar').clientWidth > 0");
-    await page.evaluate("document.querySelector('#ab-chats').classList.add('dot-pending')");
     const ghost = '.drag-reorder-pointer-ghost';
     const slot = '#activity-bar .drag-reorder-slot';
     const noDrag = `!document.querySelector('${ghost}, ${slot}')`;
@@ -759,6 +802,8 @@ test('活动栏：单击/微抖只开面板，拖影跟手，Esc/越界不落盘
     assert.equal(await pressed(), prior);
     assert.deepEqual(await order(), original);
 
+    // 开关会话侧栏会刷新状态点。等单击断言结束再布置拖影要复制的状态。
+    await page.evaluate("document.querySelector('#ab-chats').classList.add('dot-pending')");
     const firstDrag = await pressCenter();
     const p1 = {x: firstDrag.x, y: firstDrag.y - 11};
     await mouse('mouseMoved', p1, true);
@@ -841,7 +886,8 @@ test('活动栏：触屏长按才起拖，轻滑不变成拖动', async () => {
 
     // 长按 ≥450ms 后再移动：进入拖动，把末尾的「更多」拖到最上，顺序真实变化
     const source = await center('#ab-more');
-    const top = await center('#ab-files');
+    // 上一项会持久化活动栏顺序，首个图标可能已经从文件切换成会话。
+    const top = await center('#activity-bar .ab-top .ab-btn');
     await touch('touchStart', source);
     await sleep(650);
     await page.waitFor(`!!document.querySelector('${ghost}')`, {timeoutMs: 3000});

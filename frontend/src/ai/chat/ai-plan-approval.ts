@@ -11,7 +11,20 @@ export function pendingPlanOf(session: any) {
     return plan;
 }
 
-// 审批卡的「同一条计划」标识：换计划（ts / 正文长度变化）即视为新卡，收起状态自动复位。
+// 视图共享同一会话的收起状态，不影响其他会话。
+export function createPlanDismissals(){
+    // key 尾部固定为时间和长度，前面的会话 ID 本身可以带冒号。
+    const owner=(key:string)=>key.replace(/:[^:]*:[^:]*$/,'');
+    const dismissed=new Map<string,string>();
+    return {
+        getDismissedPlanApproval:(key:string)=>dismissed.get(owner(key)) || '',
+        setDismissedPlanApproval:(key:string,id=owner(key))=>{
+            if(key) dismissed.set(id,key);
+            else dismissed.delete(id);
+        },
+    };
+}
+
 export function planApprovalKey(session: any, plan: any) {
     return session.id + ':' + (Number(plan.ts) || 0) + ':' + String(plan.markdown || '').length;
 }

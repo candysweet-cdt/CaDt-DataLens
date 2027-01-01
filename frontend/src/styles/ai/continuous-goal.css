@@ -1,3 +1,4 @@
+#ai-continuous-goal.hidden { display: none; }
 #ai-continuous-goal.goal-active,
 #ai-continuous-goal[aria-expanded="true"] {
     color: var(--accent);

@@ -2,7 +2,7 @@
 // state: send, resume, edit, export and persistence still use the full replay.
 import {el} from '../../core/dom.ts';
 import {createButton} from '../../core/ui/public.ts';
-import {setStickBottom} from '../chat/ai-scroll-runtime.ts';
+import {conversationScrollState} from '../../core/conversation/conversation-scroll-state.ts';
 
 type HistoryCandidate = {
     id: string;
@@ -11,11 +11,10 @@ type HistoryCandidate = {
     _archivedCount?: number;
     _historyBytes?: number;
     sideOf?: string;
-    orchestration?: unknown;
 };
 
 export function prefersPagedHistory(session: HistoryCandidate) {
-    return session._stub === true && !session.sideOf && !session.orchestration &&
+    return session._stub === true && !session.sideOf &&
         (Number(session._historyBytes || 0) >= 4*1024*1024 ||
             (Number(session._msgCount || 0) + Number(session._archivedCount || 0) >= 120));
 }
@@ -133,7 +132,7 @@ export function createPagedHistory(read: HistoryRead, onRail: () => void, onActi
 
     async function load(s: HistoryState, offset: number, selected?: number, fresh = false) {
         if (state !== s) return;
-        setStickBottom(false);
+        conversationScrollState(s.host).setStickBottom(false);
         try { s.job?.cancel?.(); } catch { /* freshness guard below */ }
         const previous = fresh ? '' : s.page?.generation ?? '';
         const job = read(s.id,previous,offset,PAGE_SIZE);
@@ -214,7 +213,7 @@ export function createPagedHistory(read: HistoryRead, onRail: () => void, onActi
         if (s.pending) return true;
         const card = s.cards.querySelector('[data-history-index="' + index + '"]');
         if (card) {
-            setStickBottom(false);
+            conversationScrollState(s.host).setStickBottom(false);
             s.cards.querySelector('.ai-history-selected')?.classList.remove('ai-history-selected');
             card.classList.add('ai-history-selected');
             card.scrollIntoView({block:'center',behavior:'instant'});

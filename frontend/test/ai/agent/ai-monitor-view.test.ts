@@ -1,9 +1,37 @@
 // 实际 Go 形状 ({id,delta}) 走 owner 的真实分派。监控不注册裸流或写操作。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {inBrowser} from '../../_helpers/ui-browser.ts';
 import {createAITurnRuntime} from '../../../src/ai/turn/ai-turn-runtime.ts';
 import {subscribeMonitor,normalizeReplayRow,collectMonitorRows,type MonitorRow} from '../../../src/ai/agent/ai-monitor-wire.ts';
 import {publishMember} from '../../../src/ai/agent/ai-monitor-owned.ts';
+
+test('会话监控和群聊监控仅排版助手公式，长记录不会挤掉公式', t => {
+    const css = ['node_modules/katex/dist/katex.min.css', 'src/styles/windows/aux-window.css', 'src/styles/windows/monitor.css']
+        .map(path => readFileSync(new URL('../../../' + path, import.meta.url), 'utf8')).join('\n');
+    inBrowser(t, ['./src/ai/agent/ai-monitor-view.ts'], async (api, check) => {
+        const host = document.createElement('div');
+        host.style.cssText = 'height:220px;width:240px';
+        document.body.append(host);
+        const content = '变量 \\(x\\)\n\\[\\frac{1}{x}\\]';
+        const messages = ['user', 'assistant', 'assistant', 'assistant'].map(role => ({role, content}));
+        const backend = {
+            AISessionRead: async () => messages.map(m => JSON.stringify({t: 'msg', m})).join('\n') + '\n',
+            AIGroupRead: async () => messages.map(m => JSON.stringify({kind: 'msg', ...m})).join('\n') + '\n',
+        };
+        for (const kind of ['session', 'group']) {
+            const view = api.createAIMonitorView({kind, sessionId: 'test-math', backend});
+            view.mount(host);
+            await view.reloadForTest();
+            check(host.querySelector('.monitor-row-user .monitor-row-text')?.textContent === content, '用户原文');
+            check(host.querySelectorAll('.monitor-row-assistant .katex').length === 6, '助手公式');
+            const row = host.querySelector<HTMLElement>('.monitor-row-assistant')!;
+            check(row.clientHeight >= row.scrollHeight, '滚动查看完整记录，不能把消息压扁');
+            view.dispose();
+        }
+    }, css);
+});
 
 const channels=new Map<string,Set<LocalPort>>();
 class LocalPort{
@@ -20,7 +48,7 @@ function windowMock(t:{after:(fn:()=>void)=>unknown}){
 test('来自 Go 批处理器的 id 匹配当前普通流；投影幂等、保留连字、别窗/压缩/标题/子代理不进入普通会话',t=>{
     windowMock(t);
     const rows:MonitorRow[]=[];const stop=subscribeMonitor({id:'s1',kind:'session'},r=>rows.push(r))!;
-    const runtime=createAITurnRuntime({current:()=>null,clearUnread(){},syncView(){},onTurnState(){},inner:async()=>{},flushNotices(){}});
+    const runtime=createAITurnRuntime({current:()=>null,view:{visible:()=>false,sync(){}},clearUnread(){},onTurnState(){},inner:async()=>{},flushNotices(){}});
     const make=(sid:string)=>({sessionId:sid,roundId:sid+'#4-1',assistant:{ts:42,content:'',status:'streaming',reasoning:''},finished:false,toolCalls:new Map()});
     const a=make('s1'),b=make('s10');a.assistant.reasoning='NOT_PUBLIC';a.toolCalls.set(0,{name:'File',arguments:'NOT_PUBLIC'});runtime.attachStream(a);runtime.attachStream(b);
     const handlers={'ai-chunk':(s:typeof a,p:{delta:string})=>s.assistant.content+=p.delta,'ai-done':()=>{}};

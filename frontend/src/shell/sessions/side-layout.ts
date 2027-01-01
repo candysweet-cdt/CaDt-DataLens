@@ -28,13 +28,15 @@ export function createSideLayoutCodec(deps:any) {
             if (spec?.kind !== 'sidechat' || !spec.ownerId) continue;
             try {
                 await deps.aiPanel?.bridgeSessionListReady?.();
-                await deps.aiPanel?.bridgeLoadSide(spec.sessionId);
                 const state = deps.aiPanel?.bridgeSideChatState(spec.sessionId);
-                if (!state?.work || state.stub || state.draft || state.ownerId !== spec.ownerId) continue;
+                if (!state?.work || state.draft || state.ownerId !== spec.ownerId) continue;
                 if (!state.inPlace) {
                     if (deps.sideLayout && !state.ownerGone) parked.push(spec);
                     continue;
                 }
+                await deps.aiPanel?.bridgeLoadSide(spec.sessionId);
+                const loaded = deps.aiPanel?.bridgeSideChatState(spec.sessionId);
+                if (!loaded?.work || loaded.stub || loaded.draft || loaded.ownerId !== spec.ownerId || !loaded.inPlace) continue;
                 const index = Number.isInteger(spec.groupIndex) ? spec.groupIndex : 0;
                 const rows = groups.get(index) || [];
                 rows.push(spec);

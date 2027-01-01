@@ -9,7 +9,6 @@ import {createSettingsPaneLifecycle} from './settings-pane-lifecycle.ts';
 import {createSettingsPaneStorage} from './settings-pane-storage.ts';
 import {createSettingsPaneWipeguard} from './settings-pane-wipeguard.ts';
 import {createSettingsPanePlanCleanup} from './settings-pane-plan-cleanup.ts';
-import {mountOrchestrationSettings} from './settings-pane-orchestration.ts';
 import type {ConfirmDialogFn} from '../../types/dialogs.d';
 
 type Lifecycle = Parameters<typeof createSettingsPaneLifecycle>[0];
@@ -75,15 +74,12 @@ export function createWindowPanes(ports: WindowPanePorts) {
     });
 
     // 搜索索引读取实时 DOM，故只在窗口启动时挂，不在每次打开设置时重复绑定。
-    let unmount: (() => void) | undefined;
+    let started = false;
     let disposed = false;
     function start() {
-        if (disposed || unmount) return;
+        if (disposed || started) return;
+        started = true;
         newFileMenu.renderNewFileMenuPane();
-        unmount = mountOrchestrationSettings(document.getElementById('settings-orchestration-root'), {
-            getSettings: () => ports.settings,
-            applySettings: () => ports.applySettings(),
-        });
     }
 
     let storageGeneration = 0;
@@ -92,8 +88,6 @@ export function createWindowPanes(ports: WindowPanePorts) {
         disposed = true;
         ++storageGeneration;
         settingsPanePlanCleanup.dispose();
-        unmount?.();
-        unmount = undefined;
     }
     async function renderStorage() {
         if (disposed) return;

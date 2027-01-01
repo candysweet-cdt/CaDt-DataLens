@@ -54,7 +54,7 @@ function makeStopDomain(backend: any) {
         actions: {},
         compact: {},
         round: {},
-        cards: {hasHost: () => false, hostOf: () => null},
+        cards: {hasHost: () => false, eachBody: () => undefined},
         backend,
     } as any);
 }

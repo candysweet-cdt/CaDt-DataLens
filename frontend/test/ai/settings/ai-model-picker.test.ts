@@ -34,7 +34,7 @@ test('筛选行：全部 / 收藏 / 最近使用 分段控件 + 右侧计数，�
     assert.match(js, /value: 'fav', label: '收藏'/, '收藏选项');
     assert.match(js, /value: 'recent', label: '最近使用'/, '最近使用选项');
     assert.match(js, /ariaLabel: '模型筛选'/, '筛选分段有无障碍名称');
-    assert.match(js, /if \(activeTab !== 'all'\)/, '收藏 / 最近使用走平铺分支');
+    assert.match(js, /if \(activeTab === 'fav' \|\| activeTab === 'recent'\)/, '只有收藏 / 最近使用走平铺分支');
     assert.match(js, /appendEntryRows\(listBox, hit\.account, \[hit\.entry\], true\)/, '平铺行开启 flat 模式');
     assert.match(js, /sub\.className = 'ai-model-picker-sub';/, '平铺行渲染供应商名副标题节点');
     assert.match(css, /\.ai-model-picker-filterrow \{[^}]*display:\s*flex/s, '筛选行横向布局');
@@ -109,9 +109,13 @@ test('底部思考强度：自动/手动分段 + 连续滑杆松手吸附，不�
     assert.match(js, /valueLabel\.textContent = autoMode \? model\.autoLabel : model\.stops\[idx\]\.label/, '首行读数在自动态显示自动/不设文案，手动显示档位文案');
     assert.doesNotMatch(js, /ai-model-picker-effort-cap/, '不再用 cap 方块补左端，避免与 fill 圆角拼接出凹口');
     assert.doesNotMatch(css, /\.ai-model-picker-effort-cap\b/, '旧 cap 方块样式已清理');
-    assert.match(css, /\.ai-model-picker-effort-rail \{[^}]*left:\s*28px;\s*right:\s*28px/s, '行程内缩 28px 让两端各留 14px 轨道圆头');
-    assert.match(css, /\.ai-model-picker-effort-fill \{[^}]*left:\s*-28px/s, 'fill 左端回伸 28px 与轨道左圆头齐平');
-    assert.match(js, /fillEl\.style\.width = 'calc\(' \+ pct \+ ' \+ 28px\)'/, 'fill 右端精确停在拇指中心，最左档仍露 14px 蓝色填充');
+    assert.match(css, /\.ai-model-picker-effort-track \{[^}]*left:\s*28px;\s*right:\s*28px/s, '背景轨道两端与滑块行程对齐');
+    assert.match(css, /\.ai-model-picker-effort-dots > span:first-child,\s*\.ai-model-picker-effort-dots > span:last-child\s*\{\s*visibility:\s*hidden;/s,
+        '首尾圆点不绘制，防止各有半颗圆点露在圆角端点外');
+    assert.match(css, /\.ai-model-picker-effort-rail \{[^}]*left:\s*28px;\s*right:\s*28px/s, '滑块保留原来内缩 28px 的行程');
+    assert.match(css, /\.ai-model-picker-effort-fill \{[^}]*left:\s*0;/s, '填充从轨道起点开始');
+    assert.match(js, /trackEl\.appendChild\(fillEl\)/, '填充的宽度以背景轨道为基准');
+    assert.equal((js.match(/fillEl\.style\.width = pct;/g) || []).length, 2, '拖动预览和松手落档都用同一填充比例');
     assert.match(css, /\.ai-model-picker-effort-ticks \{[^}]*margin:\s*0 28px/s, '刻度行程与圆钮行程对齐');
     assert.match(css, /\.ai-model-picker-slider \.ai-model-picker-range \{[^}]*padding:\s*0 14px/s, '原生 range 左右 padding 14px 与内缩行程对齐');
     assert.match(css, /\.ai-model-picker-effort-thumb \{[^}]*width:\s*28px/s, 'Codex 风格大圆钮');

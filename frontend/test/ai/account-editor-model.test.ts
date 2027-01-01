@@ -2,9 +2,42 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    accountWebSocketEnabled, supportsAccountWebSocket,
     canUseEffortSegment, editorEffortOptions, formatTokenAmount, parseTokenAmount,
     editorWindowValue, exactTokenLabel, modelMetaLine, baseUrlPlaceholder, createDefaultEditorModel,
 } from '../../src/core/ai-settings/account-editor-model.ts';
+
+test('WebSocket 优先：按协议与回环地址开放，Chat 不推导完整 URL', () => {
+    const responses = {provider: 'responses', baseURL: 'https://gateway.test/v1'};
+    assert.equal(supportsAccountWebSocket(responses), true);
+    assert.equal(supportsAccountWebSocket({...responses, fullUrl: true, baseURL: 'https://gateway.test/custom'}), true);
+    for (const preferWebSocket of [undefined, null, '', 0, 1, 'true', false, true]) {
+        assert.equal(accountWebSocketEnabled({...responses, preferWebSocket}), preferWebSocket === true);
+    }
+    for (const baseURL of ['', 'http://gateway.test/v1', 'wss://gateway.test', 'https://', 'https://a:bad',
+        'https://user@x.test/v1', 'https://x.test/#frag', 'https://x.test/?k=v', 'https://x.test/?']) {
+        assert.equal(supportsAccountWebSocket({...responses, baseURL}), false, baseURL);
+    }
+    const provider = 'openai';
+    for (const baseURL of ['https://opencode.ai/zen/go/v1', 'https://opencode.ai/inference/go/openai/v1']) {
+        assert.equal(supportsAccountWebSocket({provider, baseURL}), true);
+        assert.equal(supportsAccountWebSocket({provider, baseURL: baseURL + '/'}), true);
+        assert.equal(supportsAccountWebSocket({provider: 'anthropic', baseURL}), false);
+        assert.equal(supportsAccountWebSocket({provider, baseURL, fullUrl: true}), false);
+        assert.equal(supportsAccountWebSocket({provider, baseURL: baseURL + '/chat/completions', fullUrl: true}), false);
+    }
+    for (const baseURL of ['https://gateway.test/v1', 'https://api.example.org:8443/v1', 'http://localhost:8787/v1',
+        'http://127.0.0.1:11437', 'http://127.1.2.3/v1', 'http://[::1]:8080/v1']) {
+        for (const provider of ['openai', 'responses']) {
+            assert.equal(accountWebSocketEnabled({provider, baseURL, preferWebSocket: true}), true, baseURL);
+            assert.equal(accountWebSocketEnabled({provider, baseURL}), false);
+        }
+    }
+    for (const baseURL of ['http://localhost.example.org', 'http://127.0.0.1.example.org', 'http://[::2]',
+        'http://127.1', 'http://2130706433', 'http://192.168.1.2', 'https://a@b.test', 'http://127.0.0.1/?q=x']) {
+        assert.equal(accountWebSocketEnabled({provider, baseURL, preferWebSocket: true}), false, baseURL);
+    }
+});
 
 test('窗口 token 解析与格式化：K=1024、M=1048576，千分位提示', () => {
     assert.equal(parseTokenAmount('256K'), 262144);

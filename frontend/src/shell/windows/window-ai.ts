@@ -1,54 +1,30 @@
-// 窗口级 AI 启动顺序；不 import AI 或编排域。构造时不触碰 DOM、晚绑定的 bridgeUI、
-// 账号或模型。编排可以先收到派发，读取面板不等于创建面板。
+// 窗口级 AI 启动顺序；不 import AI 域。构造时不触碰 DOM、晚绑定的 bridgeUI、
+// 账号或模型。读取面板不等于创建面板。
 import {deliverAIStream, subscribeAIPanelEvents} from '../ai-panel-events.ts';
 import type {AIPanelEventsDeps} from '../ai-panel-events.ts';
-import type {WindowEvents} from './window-lifetime.ts';
 
 type Stream = {handleEvent: (name: string, payload: unknown) => void};
 type Panel = Stream & {boot: () => void; bootSettings: () => void; refreshSessionBadge: () => void};
 type Group = {runtime: Stream};
-type Host = {
-    bootstrapSessionProjections: () => Promise<unknown>;
-    subscribe: (events: WindowEvents) => void;
-};
-
-type StartupPorts<P, G, H> = {
+type StartupPorts<P, G> = {
     // 读写同一个窗口槽位，不能在启动器另存一份面板状态。
     panel: P | null;
     createPanel: () => P | null;
-    createHost: (getAI: () => P | null, ensureAI: () => P | null) => H;
     installSessionFollow: () => void;
     connectPanel: (panel: P) => void;
-    createGroup: (bootstrapSessionProjections: () => void) => G;
+    createGroup: () => G;
     exposeGroup: (group: G, emit: Stream['handleEvent']) => void;
     events: Omit<AIPanelEventsDeps, 'getAiPanel' | 'getAiGroupRuntime'>;
     // 独立设置窗为 true：面板照常构造，但只启动设置域，不启动会话运行时（见 ensureAiPanel）。
     settingsOnly: () => boolean;
 };
 
-export function createWindowAI<P extends Panel, G extends Group, H extends Host>(ports: StartupPorts<P, G, H>) {
+export function createWindowAI<P extends Panel, G extends Group>(ports: StartupPorts<P, G>) {
     let group: G | null = null;
-    let host: H | null = null;
     let initializing = false;
-    let subscribed = false;
     const getAiPanel = () => ports.panel;
     const getAiGroupRuntime = () => group?.runtime;
     const emit = (name: string, payload: unknown) => deliverAIStream(ports.panel, group?.runtime, name, payload);
-
-    function ensureOrchestrationHost(): H {
-        return host ??= ports.createHost(getAiPanel, ensureAiPanel);
-    }
-
-    function startOrchestration() {
-        if (subscribed) return;
-        subscribed = true;
-        ensureOrchestrationHost().subscribe(ports.events.appEvents);
-    }
-
-    function bootstrapSessionProjections() {
-        ensureOrchestrationHost().bootstrapSessionProjections()
-            .catch(e => console.warn('初始化编排会话投影失败', e));
-    }
 
     function ensureAiPanel(): P | null {
         if (ports.panel || initializing) return ports.panel;
@@ -71,7 +47,7 @@ export function createWindowAI<P extends Panel, G extends Group, H extends Host>
             panel.refreshSessionBadge();
             ports.installSessionFollow();
             ports.connectPanel(panel);
-            group = ports.createGroup(bootstrapSessionProjections);
+            group = ports.createGroup();
             ports.exposeGroup(group, emit);
             subscribeAIPanelEvents({...ports.events, getAiPanel, getAiGroupRuntime});
             return panel;
@@ -80,7 +56,7 @@ export function createWindowAI<P extends Panel, G extends Group, H extends Host>
         }
     }
     return {
-        ensureAiPanel, ensureOrchestrationHost, startOrchestration,
+        ensureAiPanel,
         get group() { return group; },
     };
 }

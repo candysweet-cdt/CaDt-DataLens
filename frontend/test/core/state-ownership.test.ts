@@ -156,11 +156,11 @@ test('R5 统计口径有效：ai-panel 的闭包状态必须被数到', () => {
     const panel = SERVICE_TARGETS.find((t) => t.file === 'ai/ai-panel.ts');
     assert.ok(panel, 'SERVICE_TARGETS 里少了 ai/ai-panel.ts');
     const actual = countHostState(readFileSync(join(SRC, panel.file), 'utf8'), join(SRC, panel.file));
-    // P3: 原闭包 42 个可变声明中有 3 个跟随审批域迁离（编辑器表、当前卡与折叠标志）。
+    // 专用审批编辑器表已随功能删除，审批工厂仅保留当前卡和折叠标志。
     // 哨兵仍按同一组功能的实际 AST 计数，绝不降低 40 的下限；同时单独限制宿主不得回涨。
     const workflow = join(SRC, 'ai/approval/approval-workflow.ts');
     const extracted = countHostState(readFileSync(workflow, 'utf8'), workflow);
-    assert.equal(extracted, 3, '审批状态应严格归属一个审批工厂');
+    assert.equal(extracted, 2, '审批工厂只持有当前卡标识和折叠状态');
     const hosts = join(SRC, 'ai/chat/ai-message-hosts.ts');
     const viewport = join(SRC, 'ai/chat/ai-message-viewport.ts');
     const hostState = countHostState(readFileSync(hosts, 'utf8'), hosts);
@@ -176,10 +176,20 @@ test('R5 统计口径有效：ai-panel 的闭包状态必须被数到', () => {
     assert.equal(input, 4, '组字状态、挂载标志、停止选项及计时器归属输入绑定');
     const budget = stateIn('ai/chat/ai-context-budget.ts');
     const compact = stateIn('ai/session/ai-compact-policy.ts');
+    // 面板的 dismissedPlanApproval 已迁为 createPlanDismissals 按会话维护的 Map。
+    const planDismissals = stateIn('ai/chat/ai-plan-approval.ts');
+    assert.equal(planDismissals, 1, '计划审批收起状态只归属计划审批模块');
     assert.equal(budget, 1, '组装 usage 锚点归属预算域');
     assert.equal(compact, 1, '自动压缩连击计数只归属压缩策略（实际溢出恢复由轮内原请求持有者负责）');
-    assert.ok(actual <= 27, '不得把迁出的审批、消息、输入、设置和预算状态重新堆回面板');
+    // 面板的 loadingEarlier 重入锁已迁为逐宿主的 scroll.paging。状态表替代原来的单个 let；
+    // 贴底、槽宽、平滑期、截图暂停原本就在滚动模块，不计入面板迁出量。
+    const scrollState = stateIn('core/conversation/conversation-scroll-state.ts');
+    assert.equal(scrollState, 5, '滚动模块只持有宿主状态表与四项滚动状态');
+    const chat = readFileSync(join(SRC, 'ai/compose/chat-factory.ts'), 'utf8');
+    assert.match(chat, /const scroll\s*=\s*conversationScrollState\(host\);\s*if\s*\(scroll\.paging\b/);
+    assert.match(chat, /scroll\.paging\s*=\s*true;\s*try\s*\{[\s\S]*?finally\s*\{\s*scroll\.paging\s*=\s*false;/);
+    assert.ok(actual <= 25, '不得把迁出的审批、消息、输入、设置和预算状态重新堆回面板');
     // 只计原有状态，不用新增的生命周期标志冲抵。
-    assert.ok(actual + extracted + (hostState - 1) + viewportState + display + (controls - 1) + (input - 3) + budget + compact >= 40,
+    assert.ok(actual + extracted + planDismissals + (hostState - 1) + viewportState + display + (controls - 1) + (input - 3) + budget + compact + (scrollState - 4) >= 40,
         'ai-panel 与其审批、消息工厂的原闭包声明计数异常：' + actual + '+' + extracted);
 });

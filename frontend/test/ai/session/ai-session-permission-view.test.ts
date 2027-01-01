@@ -10,6 +10,7 @@ import {createAISessionPermissionView} from '../../../src/ai/session/ai-session-
 function makeClassList() {
     const set = new Set();
     return {
+        add: (name) => set.add(name),
         toggle(name, on) { if (on) set.add(name); else set.delete(name); },
         contains: (name) => set.has(name),
         all: () => [...set],
@@ -101,6 +102,7 @@ test('权限胶囊：四档 → 图标/文案/下拉箭头三件套 + aria 与�
     assert.equal(label.textContent, '完全权限');
     assert.equal(chev.className, 'ai-chip-chev', '必须带下拉箭头，避免被当成开关');
     assert.equal(nodes.permission.attrs['aria-label'], '权限：完全权限');
+    assert.equal(nodes.permission.classList.contains('ai-permission-pill'), true);
     assert.equal(nodes.permission.classList.contains('active'), true);
     assert.equal(nodes.permission.classList.contains('danger'), true, 'full 是高危档，用警告红');
 });

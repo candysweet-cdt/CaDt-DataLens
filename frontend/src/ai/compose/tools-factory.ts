@@ -23,6 +23,7 @@ import {createAIToolCards} from '../tools/ai-tool-cards.ts';
 import {createAIToolRegistry, forwardEntries} from '../tools/ai-tool-registry.ts';
 import {createReminderToolHandlers} from '../chat/ai-reminders.ts';
 import {createReadToolHandlers} from '../tools/bundles/read-bundle.ts';
+import {createReferenceToolHandlers, type ReferenceBundleDeps} from '../tools/bundles/reference-bundle.ts';
 import {createMemoryToolHandlers} from '../tools/bundles/memory-bundle.ts';
 import {createBrowserToolHandlers} from '../tools/bundles/browser-bundle.ts';
 import {createTimerToolHandlers} from '../tools/bundles/timer-bundle.ts';
@@ -315,6 +316,7 @@ export type ToolsPorts = {
         renderMessages: (...args: any[]) => any;
         renderTodos: (...args: any[]) => void;
         renderScheduleSettings: (...args: any[]) => void;
+        workToolsChanged: (session:any) => void;
         refreshToolWrap: (...args: any[]) => void;
         flash: (...args: any[]) => any;
         isOpen: () => boolean;
@@ -373,6 +375,8 @@ export type ToolsPorts = {
         agentToolHandler: (...args: any[]) => any;
         advisorAvailable?: AdvisorBundleDeps['advisorAvailable'];
         consultAdvisor?: AdvisorBundleDeps['consultAdvisor'];
+        readComposerObject: ReferenceBundleDeps['readComposerObject'];
+        streamOf: ReferenceBundleDeps['streamOf'];
         // 偏好三件：模块拿不到 config 对象，写必须走宿主 mutate（落盘 + 重绘）
         prefsList: () => any[];
         prefsWorklogEnabled: () => boolean;
@@ -442,7 +446,6 @@ export type ToolsPorts = {
         health: () => any;
         permissionsReport: () => any;
         desktop: () => any;
-        orchestration: () => any;
         /** 生图 / 视频执行体（generate_image / generate_video / check_gen）。 */
         gen: () => any;
         /** propose_patch 执行体。 */
@@ -520,8 +523,6 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
 
     // 工具执行注册表（tool-action-registry P1）：薄分发工具查表直达，case 热区停止生长。
     // 新工具默认落域模块 bundle 后并入此处数组；switch case 仅用于存量工具。
-    // 原 switch 尾部两组薄分发（会话消息化 7 标签 → agentToolHandler、编排 4 标签 →
-    // orchestration.runTool）迁出于此，各自 case 内的守卫随迁进 run 闭包，异常语义逐字保持。
     const toolRegistry = createAIToolRegistry([
         createGoalToolHandlers({complete: (input, ctx) => {
             if (!ports.goalCompletion) throw new Error('当前版本不支持持续目标提交。');
@@ -532,16 +533,6 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
             (name, input, ctx) => {
                 if (typeof agentToolHandler !== 'function') throw new Error('当前版本不支持工具：' + name);
                 return agentToolHandler(name, input, ctx);
-            },
-        ),
-        forwardEntries(
-            ['orchestration_plan', 'orchestration_report', 'orchestration_status', 'orchestration_control'],
-            (name, input, ctx) => {
-                const orchestration = mods.orchestration();
-                if (!orchestration || typeof orchestration.runTool !== 'function') {
-                    throw new Error('当前版本不支持编排工具（宿主未接线）');
-                }
-                return orchestration.runTool(name, input, ctx);
             },
         ),
         // 任务提醒四工具（tool-action-registry P3 首批）：bundle 工厂落 chat/ai-reminders.js，
@@ -573,6 +564,11 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
             videoCapableOf: (...args: any[]) => videoCapableOf(...args),
             wipeguardRef: (...args: any[]) => wipeguardRef(...args),
         } as any),
+        createReferenceToolHandlers({
+            readComposerObject: host.readComposerObject,
+            streamOf: host.streamOf,
+            sessionById, currentScopeOf, requestActionApproval, redactToolText,
+        }),
         // 记忆 / 偏好 / 技能 / 通知 / 工作日志 / 会话检索六族（AP-15b）：执行体在
         // tools/bundles/memory-bundle.ts。这一族按「case 的闭包依赖面」选出来的——14 个工具
         // 只依赖 1~5 个宿主符号，而 app_control（18）/ background_command（17）那类属密集
@@ -672,11 +668,9 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
             todos: mods.todos(),
             session: {
                 persist: () => persistSessions(),
-                current: () => currentSession(),
             },
             view: {
-                isOpen: () => isOpen(),
-                render: () => renderTodos(),
+                render: renderTodos,
             },
         }),
         // T2：文件写路径三工具（write/edit/delete）。共用的「解析→校验→diff→落盘」链路
@@ -743,7 +737,6 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
         createPlanToolHandlers({
             session: {
                 byId: (...args: any[]) => sessionById(...args),
-                current: () => currentSession(),
                 persist: () => persistSessions(),
                 scopeOf: (...args: any[]) => currentScopeOf(...args),
             },
@@ -761,8 +754,8 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
                 set: (...args: any[]) => setPlanMode(...args),
             },
             view: {
-                isOpen: () => isOpen(),
-                renderMessages: (...args: any[]) => renderMessages(...args),
+                renderMessages,
+                workToolsChanged: ui.workToolsChanged,
             },
             desktop: {
                 mod: mods.desktop(),
@@ -893,7 +886,7 @@ export type ToolCardsPorts = {
         readOptionalText: (...args: any[]) => any;
         computeLineDiff: (...args: any[]) => any;
         thinkFoldState: Map<string, any>;
-        setDismissedPlanApproval: (value: boolean) => void;
+        setDismissedPlanApproval: (value:string,id:string) => void;
         assistantName: (...args: any[]) => string;
         sessionScopeRoot: (...args: any[]) => string;
     };
@@ -960,7 +953,7 @@ export function createToolCardsModule(ports: ToolCardsPorts) {
         computeLineDiff,
         thinkFoldState,
         subAgentTranscripts: mod.subagents.subAgentTranscripts,
-        setDismissedPlanApproval: (value: boolean) => setDismissedPlanApproval(value),
+        setDismissedPlanApproval,
         // 助手气泡头的角色标签：跟随个性化命名（默认名即「甜澄」），文本产物仍写 'AI'
         assistantName,
     } as any);

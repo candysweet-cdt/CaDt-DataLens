@@ -10,6 +10,7 @@
 // 本模块不 import ai 域：面板能力经 deps.aiPanel 的 bridge* 方法转发（薄桥在
 // ai/chat/ai-composer-expand-bridge.ts）。
 
+import {composerControl,composerInputHost} from '../../core/text/composer-editor.ts';
 import { createTextarea } from '../../core/ui/form-controls.ts';
 import { iconSvg } from '../../core/icons.ts';
 import { snapshotPasteFiles } from '../../core/clipboard.ts';
@@ -28,18 +29,20 @@ type ComposerExpandViewHandles = {
     banner: HTMLElement;
     bannerText: HTMLElement;
     bannerBtn: HTMLButtonElement;
-    input: HTMLTextAreaElement;
+    input: HTMLElement;
     attachBar: HTMLElement;
     attachBtn: HTMLButtonElement;
     hint: HTMLElement;
 };
 type ExpandState = {
+    textOnly?:boolean;
     ok: boolean;
     inPlace?: boolean;
     title?: string;
 };
 // AI 面板桥方法子集（bridge 域不 import ai 域；形状与 ai-composer-expand-bridge 对齐）。
 type ExpandAIPanelLike = {
+    bridgeComposerExpandMount?: (id:string,host:HTMLElement)=>{current:()=>boolean;dispose:()=>void}|null;
     bridgeComposerExpandState?: (sessionId: string) => ExpandState | null;
     bridgeComposerExpandRead?: (sessionId: string) => string | null;
     bridgeComposerExpandWrite?: (sessionId: string, text: string) => boolean;
@@ -48,8 +51,8 @@ type ExpandAIPanelLike = {
     bridgeComposerExpandAttachFromDataTransfer?: (sessionId: string, data: unknown) => Promise<unknown[]>;
     /** 从系统剪贴板的文件列表附加（资源管理器复制 / 剪切）；true = 已接管这次粘贴。 */
     bridgeComposerExpandAttachClipboard?: (sessionId: string) => Promise<boolean>;
-    bridgeComposerExpandEditMenu?: (sessionId: string, e: MouseEvent, input: HTMLTextAreaElement) => void;
-    bridgeComposerExpandPasteText?: (sessionId: string, text: string, input: HTMLTextAreaElement) => Promise<boolean> | null;
+    bridgeComposerExpandEditMenu?: (sessionId: string, e: MouseEvent, input: HTMLElement) => void;
+    bridgeComposerExpandPasteText?: (sessionId: string, text: string, input: HTMLElement) => Promise<boolean> | null;
     bridgeComposerExpandAddAttachment?: (sessionId: string, item: unknown) => boolean;
     bridgeComposerExpandRemoveAttachment?: (sessionId: string, id: unknown) => void;
     bridgeComposerExpandPickFiles?: (sessionId: string) => Promise<unknown[]>;
@@ -134,8 +137,10 @@ export function createBridgeComposerExpand(deps: BridgeComposerExpandDeps) {
         banner.append(bannerText, bannerBtn);
 
         // ---- 编辑区 ----
-        const input = createTextarea({ className: 'composer-expand-input', rows: 1, spellcheck: false }).control;
-        input.placeholder = '在这里写长消息…（内容与输入区实时同步）';
+        const plain = createTextarea({ className: 'composer-expand-input', rows: 1, spellcheck: false }).control;
+        plain.placeholder = '在这里写长消息…（内容与输入区实时同步）';
+        const input = composerInputHost(plain);
+        let shared: {current:()=>boolean;dispose:()=>void}|null = null;
 
         // ---- 底部附件条（与输入区共用 renderAttachmentChips） ----
         const attachBar = document.createElement('div');
@@ -170,8 +175,14 @@ export function createBridgeComposerExpand(deps: BridgeComposerExpandDeps) {
         function paintState(st: ExpandState) {
             const lost = st.ok && !st.inPlace;
             banner.classList.toggle('hidden', !lost);
-            input.disabled = !st.ok || lost;
-            attachBtn.disabled = !st.ok || lost;
+            if (input !== plain && !shared?.current()) {
+                shared?.dispose();
+                shared = st.ok && !lost ? api()?.bridgeComposerExpandMount?.(doc.composerExpand,input) ?? null : null;
+                if (!shared) input.contentEditable='false';
+            }
+            if (input===plain || shared) composerControl(input).disabled = !st.ok || lost;
+            attachRow.hidden=!!st.textOnly;
+            attachBtn.disabled = !st.ok || lost || (input!==plain && !shared);
             if (lost) {
                 bannerText.textContent = '这个会话已不在前台，展开编辑暂时只读';
                 bannerBtn.textContent = '回到该会话';
@@ -194,20 +205,21 @@ export function createBridgeComposerExpand(deps: BridgeComposerExpandDeps) {
         }
 
         function reconcileFromComposer() {
+            if (input!==plain) return;
             const panel = api();
             if (!panel || typeof panel.bridgeComposerExpandRead !== 'function') return;
             const text = panel.bridgeComposerExpandRead(doc.composerExpand);
             if (text == null) return;
-            if (text === input.value) return;
-            const selStart = input.selectionStart;
-            const selEnd = input.selectionEnd;
+            if (text === plain.value) return;
+            const selStart = plain.selectionStart;
+            const selEnd = plain.selectionEnd;
             syncingFromComposer = true;
             try {
-                input.value = text;
+                plain.value = text;
                 if (typeof selStart === 'number' && typeof selEnd === 'number') {
                     const clampedStart = Math.min(selStart, text.length);
                     const clampedEnd = Math.min(selEnd, text.length);
-                    try { input.setSelectionRange(clampedStart, clampedEnd); } catch { /* 选区恢复失败不拦同步 */ }
+                    try { plain.setSelectionRange(clampedStart, clampedEnd); } catch { /* 选区恢复失败不拦同步 */ }
                 }
             } finally {
                 syncingFromComposer = false;
@@ -223,30 +235,37 @@ export function createBridgeComposerExpand(deps: BridgeComposerExpandDeps) {
         }
 
         input.addEventListener('input', () => {
-            if (syncingFromComposer || disposed) return;
+            if (input!==plain || syncingFromComposer || disposed) return;
             const panel = api();
             if (!panel || typeof panel.bridgeComposerExpandWrite !== 'function') return;
-            panel.bridgeComposerExpandWrite(doc.composerExpand, input.value);
+            panel.bridgeComposerExpandWrite(doc.composerExpand, plain.value);
         });
 
         // 共享菜单的默认插入不会触发 paste；在展开页也必须走 composer 分派。
         input.addEventListener('contextmenu', e => {
             const panel = api();
-            if (disposed || input.disabled || !panel?.bridgeComposerExpandEditMenu) return;
+            if (disposed || attachBtn.disabled || !panel?.bridgeComposerExpandEditMenu) return;
             e.preventDefault();
             panel.bridgeComposerExpandEditMenu(doc.composerExpand, e, input);
         });
 
         input.addEventListener('paste', async (e: ClipboardEvent) => {
+            if (input!==plain) e.preventDefault();
             const data = e.clipboardData;
             if (!data) return;
             const panel = api();
-            if (disposed || !panel || input.readOnly || input.disabled) return;
+            if (disposed || !panel || attachBtn.disabled) return;
             const text = data.getData('text/plain');
+            if(state().textOnly){
+                e.preventDefault();
+                if(text) composerControl(input).pastePlain?.(text);
+                return;
+            }
             const hasFile = Array.from(data.items || []).some((item) => item && item.kind === 'file');
             const pasted = hasFile ? snapshotPasteFiles(data) : null;
             const pending = text && panel.bridgeComposerExpandPasteText?.(doc.composerExpand, text, input);
             if (pending || (hasFile && !text)) e.preventDefault();
+            if (!pending && shared && text) composerControl(input).pastePlain?.(text,data.getData('application/x-cadt-composer-cut'));
             if (!pasted) return;
             // 剪贴板里是文件列表（资源管理器复制 / 剪切）就先按路径附加：DataTransfer 的 File
             // 拿不到路径，非图片 / 视频会被附件通道整批丢掉（与面板输入区同一口径）。
@@ -294,6 +313,7 @@ export function createBridgeComposerExpand(deps: BridgeComposerExpandDeps) {
 
         doc.tabUnmount = () => {
             disposed = true;
+            shared?.dispose();
             observer.disconnect();
             const panelNow = api();
             if (panelNow && typeof panelNow.bridgeComposerExpandUnregisterOpen === 'function') {

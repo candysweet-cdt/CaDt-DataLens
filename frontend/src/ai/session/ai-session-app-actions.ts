@@ -9,7 +9,10 @@
 
 // 面板桥的最小接口（守卫判定 + 调用点覆盖到的四个方法；属性可选与运行时守卫同语义）。
 type SessionAppActionsPanel = {
-    bridgeNewSession?: (opts: Record<string, unknown>) => Promise<{ scope?: string; model?: { label?: string; }; group?: unknown; reasoning?: string; sent?: boolean; } | null>;
+    bridgeNewSession?: (opts: Record<string, unknown>) => Promise<{
+        scope?: string; model?: {label?: string}; group?: unknown;
+        reasoning?: string; contextWindow?: number; sent?: boolean | null;
+    } | null>;
     bridgeSetSessionGroup?: (id: unknown, group: unknown, callerSessionId?: string) => Promise<unknown>;
     bridgeSwitchSession?: (id: unknown) => Promise<Record<string, unknown> | null>;
     bridgeRenameSession?: (id: unknown, title: unknown, callerSessionId?: string) => Promise<unknown>;
@@ -27,7 +30,7 @@ export function createSessionAppActions(deps: { aiPanel: () => SessionAppActions
             const session = await aiPanel.bridgeNewSession({
                 title: p.title, message: p.message, focus,
                 scope: p.scope, model: p.model, group: p.group,
-                ...(p.reasoning !== undefined ? {reasoning: p.reasoning} : {}),
+                reasoning: p.reasoning, contextWindow: p.contextWindow,
                 callerSessionId: actx.callerSessionId,
             });
             const where = focus ? '并已切到该会话' : '（后台运行，面板当前会话未变）';
@@ -39,6 +42,7 @@ export function createSessionAppActions(deps: { aiPanel: () => SessionAppActions
             if (session && session.scope) opts.push('权限：' + session.scope);
             if (session && session.model && session.model.label) opts.push('模型：' + session.model.label);
             if (session?.reasoning) opts.push('思考：' + session.reasoning);
+            if (session?.contextWindow) opts.push('上下文窗口：' + session.contextWindow + ' tokens');
             if (session && session.group) opts.push('分组：' + session.group);
             return {created: session, note: sendPart + where + (opts.length ? '（' + opts.join('，') + '）' : '')};
         },

@@ -65,7 +65,7 @@ const PACKAGES = [
     {name: 'ai-throttle', files: ['ai/core/ai-throttle.ts']},
     {name: 'archive-notice', files: ['ai/session/ai-archive-notice.ts']},
     // S0-5：面板运行时缓存（滚动槽宽/平滑期、组装产出指标与留痕冷却）。
-    {name: 'scroll-runtime', files: ['ai/chat/ai-scroll-runtime.ts']},
+    {name: 'scroll-runtime', files: ['core/conversation/conversation-scroll-state.ts']},
     {name: 'build-metrics', files: ['ai/chat/ai-build-metrics.ts']},
     // S0-6：计划模式的工具策略（名单 + 前缀规则同一入口）。
     {name: 'plan-mode-guard', files: ['ai/tools/ai-plan-mode-guard.ts']},

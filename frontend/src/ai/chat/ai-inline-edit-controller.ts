@@ -19,6 +19,16 @@ import {inlineEditPayload, normalizeMessageAttachments} from './ai-inline-edit.t
 import {inlineEditOf as panelEdit, setInlineEdit as setPanelEdit} from './ai-inline-edit-state.ts';
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
 import {snapshotPasteFiles} from '../../core/clipboard.ts';
+import {createTextarea} from '../../core/ui/public.ts';
+import {composerControl,composerInputHost} from '../../core/text/composer-editor.ts';
+import {newId} from '../../core/id.ts';
+import {composerImageEqual,reuseComposerImage} from './composer-resources.ts';
+import {ComposerEditable} from './composer-editable.ts';
+import {openComposerReference} from './composer-entity-open.ts';
+import {composerMessageLayout,splitComposerMessage,type ComposerMessageLayout} from './composer-message.ts';
+import {projectComposer,type ComposerSessionSpan} from './composer-serialization.ts';
+import type {ComposerAtom} from './composer-document.ts';
+import type {ComposerDisplaySettings} from '../../core/ai-settings/composer-display.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
@@ -40,6 +50,7 @@ function midsOf(session: SessionLike): unknown[] {
 
 /** 编辑区附件条的渲染回调（与输入区同一组 handler）。 */
 type InlineAttachHandlers = {
+    allItems?: ComposerAtom[];
     onRemove?: (item: unknown) => void;
     onImageClick?: (item: unknown) => void;
     onQuoteClick?: (item: unknown) => void;
@@ -52,6 +63,7 @@ type InlineAttachSources = unknown;
 
 /** 起轮选项：本模块只给这四个（截断到原位、不截断用户正在编辑的那条、保滚动、带附件）。 */
 type InlineTurnOptions = {
+    composerLayout?:ComposerMessageLayout;
     truncateAt: number | null;
     allowPendingEdit: boolean;
     preserveScroll: boolean;
@@ -92,10 +104,14 @@ export type AIInlineEditDeps = {
      * 它们共同表达「编辑区复用输入区那套附件能力」，收在一起也让将来换实现只需改一处。
      */
     composer: {
+        settings?:ComposerDisplaySettings;
+        root?:(session:SessionLike)=>string;
+        openSession?:(id:string)=>void;
+        entityHost?:()=>Pick<ReturnType<typeof import('./ai-composer.ts').createAIComposer>,'entityActions'|'openEntity'|'navigate'>;
         /** 渲染附件 chip（与输入区同一份实现）。 */
         renderChips: (container: Element, items: unknown[], handlers: InlineAttachHandlers) => void;
         /** textarea 自适应高度。 */
-        autoGrow: (input: HTMLTextAreaElement) => void;
+        autoGrow: (input: HTMLElement) => void;
         /** 走文件选择框取附件（图片降采样 / 视频校验 / 文本读取降级）。 */
         pickFiles: (opts: unknown) => Promise<unknown[]>;
         /** 从剪贴板 / 拖放数据取附件。 */
@@ -120,7 +136,7 @@ export type AIInlineEditDeps = {
 
 export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {editing: ReturnType<typeof panelEdit>}) {
     const inlineEditOf = local ? () => local.editing : panelEdit;
-    const setInlineEdit: typeof setPanelEdit = local ? next => { local.editing = next; } : setPanelEdit;
+    const setInlineEdit: typeof setPanelEdit = local ? next => { local.editing?.rich?.dispose();local.editing = next; } : setPanelEdit;
     // 可编辑：用户亲手键入的一轮。注入类消息（系统注记 / 信箱通知 / 插话 / 应用消息 / 静默块）
     // 截断重发会把它们承载的语义一起砍掉，按黑名单排除。
     function canInlineEdit(message: MessageLike, session?: SessionLike) {
@@ -190,9 +206,11 @@ export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {ed
 
     function renderInlineAttachments(state: any) {
         if (!state || !state.attachEl) return;
-        deps.composer.renderChips(state.attachEl, state.items, {
+        deps.composer.renderChips(state.attachEl, state.items.filter((item:ComposerAtom)=>!state.rich?.isInline(item)), {
+            allItems:state.items,
             onRemove: (item: any) => {
-                state.items = state.items.filter((current: any) => current !== item);
+                state.items = state.items.filter((current: any) => current !== item &&
+                    !(item.resourceId && item.resourceId===current.resourceId && !state.rich?.isInline(current)));
                 renderInlineAttachments(state);
             },
             onImageClick: (item: any) => deps.showImagePreview(item),
@@ -204,15 +222,7 @@ export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {ed
             // 文本 chip 也走同一份只读预览（与输入区 / 已发送卡片一致）
             onFileClick: (item: any) => deps.openAttachmentDoc(item),
             // 路径引用点击跳源文件行列（与输入区同一出口）
-            onRefClick: (item: any) => {
-                if (typeof deps.openTargets !== 'function' || !item || !item.path) return;
-                const start = (item.range && item.range.start) || item.start || {};
-                deps.openTargets([{
-                    path: item.path,
-                    line: Number(start.line) || 0,
-                    column: Number(start.column) || 0,
-                }]);
-            },
+            onRefClick: item => openComposerReference(deps.openTargets,item as ComposerAtom),
         });
         // 旧消息的文本类附件已固化进环境块：给出说明，避免用户以为「我的文件没了」
         if (state.noteEl) {
@@ -224,24 +234,98 @@ export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {ed
         }
     }
 
+    function setupInlineDocument(state:any,plain:HTMLTextAreaElement) {
+        const input=deps.composer.settings ? composerInputHost(plain) : plain;
+        if(!deps.composer.settings) return input;
+        const root=()=>{
+            const session=deps.sessionById(state.sessionId);
+            return session && deps.composer.root ? deps.composer.root(session) : '';
+        };
+        const sessionLinks={openSession:deps.composer.openSession,sessionInfo:(id:string)=>{
+            const s=deps.sessionById(id);
+            return s?{title:s.title,archived:!!s.archivedAt}:null;
+        }};
+        const spans:ComposerSessionSpan[]=state.documentLinks || [];
+        if(!state.documentLinks) {
+            const items=state.items.map((item:ComposerAtom)=>({...item,id:item.id || newId('edit-')}));
+            const {parts,tray}=splitComposerMessage(state.text,items,{
+                settings:input===plain?{aiRichComposer:false}:deps.composer.settings,links:sessionLinks,layout:state.composerLayout,
+            });
+            const projection=projectComposer(parts,root(),spans);
+            state.text=projection.text;state.items=[...projection.items,...tray];
+        }
+        if(input===plain) {plain.value=state.text;return plain;}
+        const host=deps.composer.entityHost?.();
+        // 原地编辑可能在侧聊；过期的 sessionById 不能回退到面板会话。
+        const owner=()=>deps.sessionById(state.sessionId) ?? null;
+        const rich=new ComposerEditable(input,{
+            settings:deps.composer.settings,root,session:()=>state.sessionId,sessionLinks,items:()=>state.items,
+            layout:items=>{state.items=items;},
+            actions:host?.entityActions && {...host.entityActions,
+                openPath:host.entityActions.openPath && (path=>host.navigate({path,line:0,column:0},owner()))},
+            navigate:target=>host?.navigate(target,owner()),
+            tip:item=>item.sessionId || item.path || item.label,
+            open:item=>{
+                if(item.raw || item.kind==='video') return host?.openEntity(item,owner());
+                if(item.kind==='image') return deps.showImagePreview(item);
+                if(item.kind==='session' && item.sessionId) return deps.composer.openSession?.(item.sessionId);
+                if(item.kind===AI_QUOTE_KIND) {
+                    const doc=quoteFullDoc(item);
+                    return deps.openVirtualDoc(doc.name,doc.content,{readOnlyFixed:true,viewKind:'document'});
+                }
+                if(item.path && (item.kind==='reference'||item.kind==='selection_reference')) {
+                    return openComposerReference(deps.openTargets,item);
+                }
+                deps.openAttachmentDoc(item);
+            },
+            sync:(visible,removed)=>{
+                const ids=new Set(visible.map(item=>item.id));
+                state.items=[...visible,...state.items.filter((item:ComposerAtom)=>!removed.has(item.id) && !ids.has(item.id))];
+                renderInlineAttachments(state);
+            },
+        });
+        state.rich=rich;
+        rich.reset(state.text,spans);
+        state.text=composerControl(input).value;
+        return input;
+    }
+    function appendEditItems(state:any,added:unknown[]) {
+        for(const raw of added) {
+            let item={...raw as ComposerAtom,id:newId('edit-')};
+            if(item.kind==='image') {
+                if(!state.rich?.inline(item) && state.items.some((i:ComposerAtom)=>i.kind==='image' && composerImageEqual(i,item))) continue;
+                item=reuseComposerImage(item,state.items);
+            }
+            if(item.kind==='directory' && item.raw) {
+                if(!state.rich?.inline(item) || !state.rich.insert(item)) deps.flash('未插入目录路径，请检查输入框设置或组字状态',true);
+                continue;
+            }
+            if(!state.rich?.inline(item) || !state.rich.insert(item)) state.items.push(item);
+        }
+        renderInlineAttachments(state);
+    }
     function renderInlineEditor(state: any) {
         const wrap = state.wrap;
         wrap.innerHTML = '';
         const box = document.createElement('div');
         box.className = 'ai-edit';
 
-        const input = document.createElement('textarea');
-        input.className = 'ai-edit-input';
-        input.value = state.text || '';
-        input.rows = 2;
-        input.setAttribute('aria-label', '编辑消息');
+        const plain = createTextarea({rows:2}).control;
+        plain.className = 'ai-edit-input';
+        plain.value = state.text || '';
+        plain.rows = 2;
+        plain.setAttribute('aria-label', '编辑消息');
+        const input=setupInlineDocument(state,plain);
+        const port=composerControl(input);
         input.addEventListener('input', () => {
-            state.text = input.value;
+            state.text = port.value;
             deps.composer.autoGrow(input);
         });
+        input.addEventListener('compositionstart',()=>{state.composing=true;});
+        input.addEventListener('compositionend',()=>{state.composing=false;});
         input.addEventListener('keydown', (e: KeyboardEvent) => {
             // 输入法组词中的回车是「确认候选词」，不是发送（与输入区 handleComposerKey 同一判定）
-            if (e.isComposing || e.keyCode === 229) return;
+            if (e.isComposing || e.keyCode === 229 || state.composing || state.rich?.composing) return;
             if (e.key === 'Escape') {
                 e.preventDefault();
                 e.stopPropagation();
@@ -253,20 +337,26 @@ export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {ed
             if (e.shiftKey || e.altKey) return;
             e.preventDefault();
             e.stopPropagation();
+            if (e.repeat || inlineEditOf()!==state) return;
             // Ctrl/Cmd+Enter：跳过「丢弃后续对话」确认，直接保存
             saveInlineEdit(e.ctrlKey || e.metaKey);
         });
         input.addEventListener('paste', (e: ClipboardEvent) => {
+            if(state.busy || state.composing || state.rich?.composing || inlineEditOf()!==state) {e.preventDefault();return;}
             const data = e.clipboardData;
             if (!data || !data.items) return;
             const hasFile = Array.from(data.items).some((item: DataTransferItem) => item && item.kind === 'file');
-            if (!hasFile) return; // 纯文本粘贴走默认行为
+            if(port.pastePlain) {
+                e.preventDefault();
+                port.pastePlain(data.getData('text/plain'),data.getData('application/x-cadt-composer-cut'));
+            }
+            if (!hasFile) return;
             e.preventDefault();
             const currentImages = state.items.filter((item: any) => item.kind === 'image');
             // 同步抓走 File 快照：下面要 await 回读剪贴板文件列表，DataTransfer 在那之后就失效了
             // （贴图内容没有文件列表，只能靠这份快照，否则复制图片后粘贴整批丢）。
             const pasted = snapshotPasteFiles(data);
-            void (async () => {
+            void prepareEditAttachments(state,async () => {
                 // 剪贴板里是文件列表（资源管理器复制 / 剪切）就按路径附加：DataTransfer 的 File
                 // 拿不到路径，非图片 / 视频此前被整批静默丢掉；贴图内容（没有文件列表）走快照，
                 // 两条路与输入区 Ctrl+V 同一口径。
@@ -277,9 +367,8 @@ export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {ed
                     : await deps.composer.fromDataTransfer(pasted, {currentImages});
                 if (inlineEditOf() !== state) return;
                 if (!added.length) return;
-                for (const item of added) state.items.push(item);
-                renderInlineAttachments(state);
-            })();
+                appendEditItems(state,added);
+            });
         });
         box.appendChild(input);
 
@@ -325,8 +414,8 @@ export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {ed
         // 首帧再量一次：节点刚挂上时 scrollHeight 可能还是 0（宽度未定就换不了行）
         if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => deps.composer.autoGrow(input));
         input.focus();
-        const end = input.value.length;
-        input.setSelectionRange(end, end);
+        const end = (port.logicalText??port.value).length;
+        port.setSelectionRange(end, end);
     }
 
     /** 起轮闸门的共用判定：失败时按 reason 给三种不同的用户文案。 */
@@ -364,6 +453,9 @@ export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {ed
             // 有宿主却找不到目标节点（消息不在当前渲染窗口里）：不开始编辑。
             else if (host) return;
         }
+        if(message.composerLayout && message.images?.some((image:any)=>!image?.data)) {
+            deps.flash('原图尚未恢复，请先加载图片再编辑',true);return;
+        }
         const loaded = inlineAttachmentsOf(message);
         const state = {
             sessionId: session.id,
@@ -373,7 +465,7 @@ export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {ed
             mid: aiTextOf(message && message._mid),
             wrap,
             items: loaded.items,
-            text: loaded.body,
+            text: loaded.body,composerLayout:message.composerLayout,
             legacyPacked: loaded.legacyPacked,
             attachEl: null,
             noteEl: null,
@@ -399,8 +491,10 @@ export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {ed
             items: state.items.slice(),
             text: state.text,
             legacyPacked: state.legacyPacked,
-            selStart: input ? (input as HTMLTextAreaElement).selectionStart : (state.text || '').length,
-            selEnd: input ? (input as HTMLTextAreaElement).selectionEnd : (state.text || '').length,
+            // 重绘快照已有逐位置附件，不能再按已发送消息的唯一资源数组解码。
+            documentLinks:state.rich?.sessionSpans(),
+            selStart: input ? composerControl(input).selectionStart : (state.text || '').length,
+            selEnd: input ? composerControl(input).selectionEnd : (state.text || '').length,
         };
     }
 
@@ -426,7 +520,7 @@ export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {ed
             mid: snap.mid,
             wrap,
             items: snap.items,
-            text: snap.text,
+            text: snap.text,documentLinks:snap.documentLinks,composerLayout:snap.composerLayout,
             legacyPacked: snap.legacyPacked,
             attachEl: null,
             noteEl: null,
@@ -443,27 +537,41 @@ export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {ed
                 const end = (state.text || '').length;
                 const a = Math.max(0, Math.min(end, snap.selStart));
                 const b = Math.max(a, Math.min(end, snap.selEnd));
-                input.setSelectionRange(a, b);
+                composerControl(input).setSelectionRange(a, b);
             } catch (e) { /* 光标恢复失败不影响编辑内容 */ }
         }
     }
 
     // 「＋ 添加」：走 composer 的同一条附件链（图片降采样 / 视频校验 / 文本读取降级），
     // 只是结果进编辑区而不是输入区。
+    // 文件异步准备时不能提交半份消息。结束编辑后迟到的回包不触碰新编辑器。
+    async function prepareEditAttachments(state:any,run:()=>Promise<void>) {
+        if(inlineEditOf()!==state || state.busy || state.composing || state.rich?.composing) return;
+        state.preparing=(state.preparing||0)+1;
+        if(state.saveBtn) state.saveBtn.disabled=true;
+        try {await run();}
+        catch(error) {if(inlineEditOf()===state) deps.flash('添加附件失败：'+String((error as Error).message||error),true);}
+        finally {
+            state.preparing--;
+            if(state.saveBtn && inlineEditOf()===state) state.saveBtn.disabled=!!(state.preparing || state.busy);
+        }
+    }
     async function addInlineAttachments(state: any) {
         if (!state || state.busy) return;
-        const currentImages = state.items.filter((item: any) => item.kind === 'image');
-        const added = await deps.composer.pickFiles({currentImages});
-        if (!added.length) return;
-        if (inlineEditOf() !== state) return; // 期间已退出编辑态
-        for (const item of added) state.items.push(item);
-        renderInlineAttachments(state);
+        await prepareEditAttachments(state,async()=>{
+            const currentImages = state.items.filter((item: any) => item.kind === 'image');
+            const added = await deps.composer.pickFiles({currentImages});
+            if (!added.length) return;
+            if (inlineEditOf() !== state) return; // 期间已退出编辑态
+            appendEditItems(state,added);
+        });
     }
 
     // skipConfirm：Ctrl/Cmd+Enter 或 Ctrl/Cmd+点击发送时跳过「丢弃后续对话」的二次确认。
     function saveInlineEdit(skipConfirm?: boolean) {
         const state = inlineEditOf();
-        if (!state || state.busy) return;
+        if (!state || state.busy || state.composing || state.rich?.composing) return;
+        if(state.preparing || state.rich?.pending) {deps.flash('附件处理中，请稍后发送');return;}
         const session = deps.sessionById(state.sessionId);
         if (!session) {
             endInlineEdit();
@@ -480,7 +588,7 @@ export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {ed
             return;
         }
         state.index = targetIndex;
-        const payload = inlineEditPayload(state.items, state.text);
+        const payload = {...inlineEditPayload(state.items, state.text),...composerMessageLayout(state.text,state.items,state.rich?.sessionSpans())};
         if (!payload.value && !payload.images.length && !payload.videos.length && !payload.texts.length) {
             deps.flash('消息不能为空', true);
             return;
@@ -488,7 +596,13 @@ export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {ed
         // 非末条：之后的对话会被丢弃，先确认（取消则编辑态原样保留）；Ctrl/Cmd 捷径跳过
         const tail = Math.max(0, session.messages.length - state.index - 1);
         if (tail > 0 && !skipConfirm) {
+            const text=state.text,items=state.items.slice();
             deps.askConfirm('重新发送这条消息？将丢弃它之后的 ' + tail + ' 条对话。', () => {
+                if(inlineEditOf()!==state || state.busy) return;
+                if(state.preparing || state.composing || state.rich?.composing || text!==state.text ||
+                    items.length!==state.items.length || items.some((item:unknown,i:number)=>item!==state.items[i])) {
+                    deps.flash('编辑内容已变化，请重新确认发送',true);return;
+                }
                 void doSaveInlineEdit(state, session, payload);
             }, '重新发送', undefined, undefined, {keys: ['Enter']});
             return;
@@ -511,6 +625,7 @@ export function createAIInlineEditController(deps: AIInlineEditDeps, local?: {ed
             truncateAt: state.index,
             allowPendingEdit: false,
             preserveScroll: true,
+            ...(payload.composerLayout?{composerLayout:payload.composerLayout}:{}),
             attachments: {images: payload.images, videos: payload.videos, texts: payload.texts},
         });
         if (result && result.ok) {

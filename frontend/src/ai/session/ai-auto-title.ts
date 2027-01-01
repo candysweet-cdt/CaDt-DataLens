@@ -8,10 +8,14 @@
 //   T1 请求 id 不能带「会话id#」前缀 —— AIStop(会话id) 按前缀取消会把标题流一起杀掉；
 //   T2 失败（请求异常 / ai-error / ai-done 空回复）必须留日志，不许静默吞；
 //   T3 尝试次数封顶且失败**不减计数** —— 减回去会退化成每轮都重试，永远触不到上限。
+import {maskObjectLocators} from '../../core/ai-settings/composer-objects.ts';
 import {nextTitleJobId} from '../core/ai-seq.ts';
+import {helperErrorReporter, type HelperErrorNotify} from '../notify/ai-helper-error.ts';
 import {auxiliaryForcedOffRequest} from '../core/ai-config-model.ts';
 import {AI_TITLE_REGENERATE_SYSTEM_PROMPT, AI_TITLE_REFRESH_SYSTEM_PROMPT, AI_TITLE_SYSTEM_PROMPT} from '../core/ai-constants.ts';
 import {generatedTitle} from '../panel/pure-imports.ts';
+import {conversationKind,conversationPolicy,sideDefaultTitle} from '../../core/conversation-policy.ts';
+import {splitQuotePrefix} from '../chat/ai-quote.ts';
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import {trackAuxRequest} from '../usage/ai-aux-usage.ts';
@@ -97,6 +101,7 @@ export type AIAutoTitleDeps = {
      * null / 缺省 / 引用已失效 = 跟随会话自己的模型（失效回退默认）。
      */
     helperModelRef?: () => any;
+    notifyFailure?: HelperErrorNotify;
     /** 落标题后的两件后续：落盘 / 写对话日志（界面重绘走 ui 端口）。 */
     persistSessions: () => void;
     queueLogSave: (session: any) => void;
@@ -114,7 +119,9 @@ type TitleJob = {
     id: string; sessionId: string; mode: 'first' | 'refresh';
     /** 菜单「重新生成标题」发起的请求（非自动刷新）：结果没改到标题时必须给反馈，不能静默。 */
     explicit: boolean;
+    sideOwner?:string;
     buffer: string; titleBase: string; sourceText: string;
+    reportError?: (message: string) => void;
 };
 
 export function createAIAutoTitle(deps: AIAutoTitleDeps) {
@@ -135,6 +142,18 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         return splitTurnReminderPrefix(raw == null ? '' : String(raw)).body;
     });
 
+    function ownTitleText(m:any) {
+        if (!m || m.role!=='user' || m.systemNote || m.sideInherited || m.kind==='sidechat-context') return '';
+        return splitQuotePrefix(String(userTextOf(m)||'')).body.replace(/\[(?:(?:图片|附件|视频)\s*\d+|引用\d+：[^\]\n]*)\]/gu,'').trim();
+    }
+    function firstOwnText(session:any) {
+        for(const m of session.messages || []) {
+            const text=ownTitleText(m);
+            if(text) return text;
+        }
+        return '';
+    }
+
     // 标题请求失败：计数在发请求时已累加（代表「已尝试次数」），这里不再改动——
     // 保留计数才能形成「最多 AI_TITLE_MAX_ATTEMPTS 次」的封顶；减回去会变成每轮都重试。
     // 失败仍允许下一轮补（除非已达上限），日志留痕，别再静默吞。
@@ -147,10 +166,21 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         warn('[AI 标题] 会话 ' + job.sessionId + ' 生成失败（' + reason + '），标题保留为：' + job.titleBase);
     }
 
+    // 只认当前请求的异常；空回复、语言不符等内容校验失败仍只走 fail 留痕。
+    function requestFailed(job: TitleJob, message: string, server = false) {
+        if (jobs.get(job.sessionId) !== job) return;
+        jobs.delete(job.sessionId);
+        fail(job, server ? '服务端返回错误：' + message.slice(0, 120) : '请求异常：' + message);
+        job.reportError?.(message);
+        drain(job.sessionId);
+    }
+
     function finish(job: TitleJob) {
         if (jobs.get(job.sessionId) !== job) return; // 已被取代/清理的过期 job 不落标题
         jobs.delete(job.sessionId);
         const session = deps.sessionById(job.sessionId);
+        if(job.sideOwner && (!session || session.sideOf!==job.sideOwner ||
+            (!job.explicit && (session.titleSource==='user' || firstOwnText(session)!==job.sourceText)))) return;
         if (job.mode === 'refresh') {
             finishRefresh(job, session);
             drain(job.sessionId);
@@ -225,17 +255,32 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
      */
     function maybeAutoTitle(session: any) {
         const config = deps.getConfig() || {};
-        if (!session || typeof deps.sendChat !== 'function') return false;
+        if (!session || session.archivedAt) return false;
+        const rule=conversationPolicy[conversationKind(session)].title;
+        if(rule==='assignment') return false;
+        const side=rule==='firstOwnMessage';
+        let own='';
+        if(side) {
+            if(session.sideTitleDone || session.titleSource || session.title!==sideDefaultTitle) return false;
+            own=firstOwnText(session);
+            if(!own) return false;
+            session.sideTitleDone=true;
+            session.title=own.replace(/\s+/g,' ').slice(0,24);
+            deps.persistSessions();
+            deps.queueLogSave(session);
+            deps.ui.renderSessionList();
+        }
+        if(typeof deps.sendChat!=='function') return false;
         // 「随对话更新标题」（实验性，默认关）开启时接管：首条 + 最近 N 条，节流重算。
-        if (config.autoTitleRefresh === true) return maybeRefreshTitle(session);
+        if (!side && config.autoTitleRefresh === true) return maybeRefreshTitle(session);
         if (session.archivedAt) return false;
         if (!config.autoTitle) return false;
         if ((attempts.get(session.id) || 0) >= AI_TITLE_MAX_ATTEMPTS) return false;
-        const user = (session.messages || []).find((m: any) => m && m.role === 'user' && !m.systemNote);
+        const user = side ? own : (session.messages || []).find((m: any) => m && m.role === 'user' && !m.systemNote);
         if (!user) return false;
         // 标题只依据用户正文：开头的 <system-reminder> 环境块是宿主注入的每轮状态，不参与命名
         //（fallback 与落标题时的口径必须一致，否则「标题仍是首条消息截断」的判定永远不成立）
-        const text = String(userTextOf(user) || '').trim();
+        const text = side ? own : String(userTextOf(user) || '').trim();
         if (!text) return false;
         const fallback = text.replace(/\s+/g, ' ').trim().slice(0, 24);
         if (session.title !== fallback) return false;
@@ -251,13 +296,13 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         // 关键：id 不能带「会话id#」前缀，否则 AIStop(会话id) 的前缀匹配（chat.go:129）
         // 会把标题请求一起取消；用独立前缀与主对话流、压缩流、分类器流互相隔离。
         const id = nextTitleJobId();
-        const job: TitleJob = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'first', explicit: false, sourceText: text};
+        const job: TitleJob = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'first', explicit: false, sideOwner:session.sideOf, sourceText: text};
         jobs.set(session.id, job);
         // 任务框架写进用户消息（deepseek-harness 取法）：素材用 JSON 数组包住，弱指令跟随的模型也少答话。
         const requestMessages = [
             {role: 'system', content: AI_TITLE_SYSTEM_PROMPT},
             {role: 'user', content: 'Generate the session title from this JSON array of human messages:\n'
-                + JSON.stringify([text.slice(0, 4000)])},
+                + JSON.stringify([maskObjectLocators(text).slice(0, 4000)])},
         ];
         return startChat(session, job, ref, requestMessages);
     }
@@ -275,12 +320,14 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
             return false;
         }
         // 用户手动改名钉住：只有显式「重新生成标题」能越过（与 DSH 的 refresh() 解钉同义）
-        if (!force && session.titleSource === 'user') return false;
+        const rule=conversationPolicy[conversationKind(session)].title;
+        if(rule==='assignment' || (!force && (rule==='firstOwnMessage' || session.titleSource==='user'))) return false;
         /** 会话里最后一条用户消息（跳过 systemNote）；index 用于节流去重。 */
         function latestUserMessage() {
             const messages = session.messages || [];
             for (let i = messages.length - 1; i >= 0; i--) {
                 const m = messages[i];
+                if(session.sideOf && !ownTitleText(m)) continue;
                 if (m && m.role === 'user' && !m.systemNote) {
                     return {index: i, text: String(userTextOf(m) || '').trim()};
                 }
@@ -319,7 +366,7 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         if (!ref.profile) return false;
         state.ticks = 0;
         const id = nextTitleJobId();
-        const job: TitleJob = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'refresh', explicit: !!force, sourceText: inputs.join('\n')};
+        const job: TitleJob = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'refresh', sideOwner:session.sideOf, explicit: !!force, sourceText: inputs.join('\n')};
         jobs.set(session.id, job);
         // 锚定：自动刷新时「上一条标题也是模型生成的」才作为 currentTitle 传下去要求原样保留。
         // fallback（首条截断）与用户标题都不锚——前者值得被改写，后者已被上方钉住。
@@ -366,7 +413,7 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         const texts: string[] = [];
         for (const m of session.messages || []) {
             if (!m || m.role !== 'user' || m.systemNote) continue;
-            const text = String(userTextOf(m) || '').trim();
+            const text = maskObjectLocators(session.sideOf ? ownTitleText(m) : String(userTextOf(m) || '').trim());
             if (text) texts.push(text);
         }
         if (!texts.length) return [];
@@ -393,6 +440,7 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
             // 辅助任务模型（设置 → AI → 辅助任务模型）有效时用它，否则跟随会话自己的模型；
             // 引用失效由 resolveModelRefTarget 归一为 null，这里自动回退默认。
             const helper = typeof deps.helperModelRef === 'function' ? deps.helperModelRef() : null;
+            job.reportError = helperErrorReporter(deps.notifyFailure, 'title', job.sessionId, helper);
             const requestAccount = helper && helper.account && helper.entry ? helper.account : ref.profile;
             const requestEntry = helper && helper.account && helper.entry ? helper.entry : ref.entry;
             const baseConfig = deps.configForProfile(requestAccount, requestEntry);
@@ -415,17 +463,11 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
             });
             const titleSendMessages = applyOutboundPrivacy(requestMessages, {session, source: 'title'}, readPrivacyOwner(titleConfig)).messages;
             Promise.resolve(deps.sendChat!(requestId, titleConfig, titleSendMessages)).catch((e: any) => {
-                if (jobs.get(session.id) === job) {
-                    jobs.delete(session.id);
-                    fail(job, '请求异常：' + ((e && e.message) || e));
-                }
-                drain(job.sessionId);
+                requestFailed(job, String(e?.message || e));
             });
         } catch (e: any) {
             // 同步抛（后端桩缺失 / 配置炸）：按请求异常处理，别让它冒到起轮流程里
-            jobs.delete(session.id);
-            fail(job, '请求异常：' + ((e && e.message) || e));
-            drain(job.sessionId);
+            requestFailed(job, String(e?.message || e));
             return false;
         }
         return true;
@@ -445,9 +487,7 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         if (name === 'ai-chunk' && payload.delta) job.buffer += payload.delta;
         else if (name === 'ai-done') finish(job);
         else if (name === 'ai-error') {
-            jobs.delete(job.sessionId);
-            fail(job, '服务端返回错误：' + (String((payload && payload.message) || '').slice(0, 120) || '未知'));
-            drain(job.sessionId);
+            requestFailed(job, String(payload.message || '未知'), true);
         }
         return true;
     }

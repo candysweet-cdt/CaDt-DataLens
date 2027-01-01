@@ -1,19 +1,21 @@
 // 输入栏的事件只在 bindPanelInteractions 后生效。调用两次 mount 不会产生第二组发送/停止事件。
 import {iconSvg} from '../../core/icons.ts';
+import {createButton} from '../../core/ui/public.ts';
 import type {AIComposerDeps, createAIComposer} from './ai-composer.ts';
+import {closePredictionMenu} from './ai-prediction-menu.ts';
 import {createStopOptions} from './ai-stop-options.ts';
-import {stickBottomOn} from './ai-scroll-runtime.ts';
 
 type StopActions = Omit<Parameters<typeof createStopOptions>[0], 'stopBtn'>;
 export type AIInputBindingsDeps = {
     el: AIComposerDeps['el'];
     composer: Pick<ReturnType<typeof createAIComposer>,
         'resizeInput' | 'handleComposerKey' | 'handleComposerKeyUp' | 'handleInputPaste' | 'submitFromComposer'
-        | 'resetHistoryNavigation'>;
+        | 'resetHistoryNavigation'> & Partial<Pick<ReturnType<typeof createAIComposer>, 'adoptSuggestion' | 'reviewSuggestion'>>;
     stop: StopActions;
     layout: {
         positionOverlays: () => void;
         scrollToBottom: (smooth: boolean) => void;
+        following?:()=>boolean;
         updateSendState: () => void;
         updateSlash: () => void;
         hideSlash: () => void;
@@ -42,17 +44,17 @@ export function createAIInputBindings(deps: AIInputBindingsDeps) {
         const timer = setTimeout(() => { timers.delete(timer); fn(); }, ms);
         timers.add(timer);
     }
-    function onInput() {
+    function onInput(event: Event) {
         // 用户手动打字 / 粘贴（非程序回填）退出历史浏览态，保留当前已输入文本。
         composer.resetHistoryNavigation();
         // 先登记重排，保持与原先分开的两个 input 监听器相同的时序。
         later(() => {
             layout.positionOverlays();
-            if (stickBottomOn()) layout.scrollToBottom(false);
+            if (layout.following?.() !== false) layout.scrollToBottom(false);
         }, 0);
         composer.resizeInput();
         layout.updateSendState();
-        layout.updateSlash();
+        if ((event as CustomEvent)?.detail !== 'expand') layout.updateSlash();
         deps.invalidateSuggestion('input');
     }
     function onCompositionStart() {
@@ -62,6 +64,21 @@ export function createAIInputBindings(deps: AIInputBindingsDeps) {
     function onCompositionEnd() { inputComposing = false; }
     function onBlur() {
         later(() => { if (document.activeElement !== el.input) layout.hideSlash(); }, 150);
+    }
+    const suggestionKey=el.suggestion?.ownerDocument ? createButton({appearance:'plain',className:'ai-suggestion-key',label:'Tab'}) : null;
+    suggestionKey?.setAttribute('aria-label','采纳下一句建议，右键评价');
+    suggestionKey?.setAttribute('aria-haspopup','menu');
+    function review(e:MouseEvent) {
+        e.preventDefault(); e.stopPropagation();
+        closePredictionMenu();
+        if (suggestionKey && !inputComposing && !el.suggestion?.classList.contains('hidden')) {
+            composer.reviewSuggestion?.(suggestionKey);
+        }
+    }
+    function keepCaret(e:Event) {e.preventDefault();}
+    function adopt(e:Event) {
+        e.preventDefault();e.stopPropagation();
+        if(!inputComposing && !el.suggestion?.classList.contains('hidden')) composer.adoptSuggestion?.();
     }
     function send(e: MouseEvent) { composer.submitFromComposer(e); }
     function stopAll() { stop.stopGeneration(undefined, true); }
@@ -78,6 +95,13 @@ export function createAIInputBindings(deps: AIInputBindingsDeps) {
             el.input.addEventListener('paste', handleInputPaste);
             el.input.addEventListener('blur', onBlur);
         }
+        if(suggestionKey) {
+            el.suggestion.querySelector('.ai-suggestion-key')?.remove();
+            el.suggestion.append(suggestionKey);
+        }
+        suggestionKey?.addEventListener('mousedown',keepCaret);
+        suggestionKey?.addEventListener('click',adopt);
+        suggestionKey?.addEventListener('contextmenu',review);
         releaseButtons = bindTurnButtons(el,send,stopAll);
         if (el.stop) {
             stopOptions = createStopOptions({stopBtn: el.stop, ...stop});
@@ -104,6 +128,11 @@ export function createAIInputBindings(deps: AIInputBindingsDeps) {
             el.input.removeEventListener('paste', handleInputPaste);
             el.input.removeEventListener('blur', onBlur);
         }
+        closePredictionMenu();
+        suggestionKey?.removeEventListener('mousedown',keepCaret);
+        suggestionKey?.removeEventListener('click',adopt);
+        suggestionKey?.removeEventListener('contextmenu',review);
+        suggestionKey?.remove();
         releaseButtons?.();
         releaseButtons = undefined;
         el.chipQueue?.removeEventListener('click', layout.toggleMailbox);

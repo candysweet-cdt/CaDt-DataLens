@@ -20,6 +20,8 @@ export const AI_SCOPE_KEYS = ['read', 'edit', 'auto', 'full'];
 // 例外（auto 下官方插件直通、危险命令单次有效、页面脚本指纹放行）由谓词决定，不进表。
 export const SCOPE_POLICY = {
     fs_read:          {read: 'allow', edit: 'allow', auto: 'allow', full: 'allow'},
+    // 应用对象只读，但引用不是读取许可；摘要与正文都须本人逐次确认，full 也不豁免。
+    reference_read:   {read: 'ask',   edit: 'ask',   auto: 'ask',   full: 'ask'},
     fs_read_outside:  {read: 'ask',   edit: 'ask',   auto: 'allow', full: 'allow'},
     fs_write:         {read: 'deny',  edit: 'ask',   auto: 'allow', full: 'allow'},
     fs_write_outside: {read: 'deny',  edit: 'ask',   auto: 'ask',   full: 'allow'},
@@ -50,7 +52,6 @@ export const GROUP_CAPABILITY = {
     memory: null,
     env: null,
     task: null,
-    orchestration: null,
     desktop: null,
     session: null,
     cognition: null,
@@ -61,6 +62,7 @@ export const GROUP_CAPABILITY = {
 // 它们的档位语义由 pluginInstallRoute / pluginUninstallRoute 承担，表只做对账视图。
 // app_autostart 同理：它是 set_setting_row 的开机自启行（opt-auto-start），由 autoStartRoute 承担。
 export const TOOL_CAPABILITY_OVERRIDES = {
+    read_reference: 'reference_read',
     delete_path: 'fs_delete',
 
     browser_navigate: 'web_read',

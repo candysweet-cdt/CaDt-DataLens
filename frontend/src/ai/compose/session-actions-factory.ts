@@ -4,7 +4,7 @@
 // 同文件必冲突；而这八组共享的面很窄（会话事实 + 权限档 + 模型档案 + 提示口），独立成文件不影响内聚。
 //
 // 承接八组装配（原在 `ai-panel.js` 里逐键写死，约 160 行、散落两处）：
-//   导出 / 数据诊断 / 会话自省 / 环境自检 / 三个只读查询 / 会话命令 / 新建命令 / 编排执行会话
+//   导出 / 数据诊断 / 会话自省 / 环境自检 / 三个只读查询 / 会话命令 / 新建命令 / 无头执行会话
 //
 // 三条分工（改动前先读）：
 //   ① 本文件只做**装配**：函数体仍在 `session/*.ts`（及主文件的 hoisted 声明），一行逻辑都没搬。
@@ -23,7 +23,7 @@ import {createAIHealthReport} from '../session/ai-health-report.ts';
 import {createAISessionQueries} from '../session/ai-session-queries.ts';
 import {createAISessionCommands} from '../session/ai-session-commands.ts';
 import {createAISessionCreateCommand} from '../session/ai-session-create-command.ts';
-import {createAIOrchestrationSessions} from '../session/ai-orchestration-sessions.ts';
+import {createAIExecutionSessions} from '../session/ai-execution-sessions.ts';
 import {createCLISessionTarget} from '../session/ai-cli-session-target.ts';
 
 export type SessionActionsPorts = {
@@ -84,8 +84,9 @@ export type SessionActionsPorts = {
     models: {
         profileOf: (session: any) => any;
         entryOf: (session: any) => any;
-        /** 显式 model 的白名单校验（spawn / 新建 / 编排共用）；没点名返回 null。 */
+        /** 显式 model 的白名单校验（spawn / 新建 / 无头共用）；没点名返回 null。 */
         catalog?: import('../core/ai-config-model.ts').CatalogLookupSource;
+        choices: () => {ref: string; model: string; label: string}[];
         pick: (raw: unknown) => any;
         pin: (session: any, account: any, entry: any) => void;
         label: (account: any, entry: any) => string;
@@ -126,11 +127,10 @@ export type SessionActionsPorts = {
         add: (session: any) => void;
         remove: (session: any) => void;
     };
-    /** 起轮 / 停流 / 压缩：查询「忙不忙」与「能不能起」都走这里，口径必须与宿主一致。 */
+    /** 起轮 / 流状态 / 压缩：查询「忙不忙」与「能不能起」都走这里，口径必须与宿主一致。 */
     turn: {
         /** extra.crossSession：跨会话来源标记，透传到起轮 options（后台新建会话那条路径用）。 */
         start: (session: any, message: string, extra?: any) => Promise<any>;
-        stop: (stream: any) => void;
         stream: (sessionId: string) => any;
         /** 该会话是否正在压缩上下文（不是全局压缩）。 */
         compactingOf: (sessionId: string) => any;
@@ -181,8 +181,6 @@ export type SessionActionsPorts = {
         queueItems: () => any[];
         pendingCount: () => number;
     };
-    /** 编排信息归一（session.orchestration 的形状，纯函数）。 */
-    normalizeOrchestration: (value: unknown) => any;
     /** 无头续跑（--resume / --fork-session）需要的宿主能力：忙判定、跨窗租约、新会话骨架。 */
     cliTarget: {
         /** 本窗口是否在生成 / 压缩（不抢在飞的写入）。 */
@@ -211,8 +209,8 @@ export type SessionActionsDomain = {
     commands: any;
     /** bridgeNewSession。 */
     createCommand: any;
-    /** 编排执行会话的建 / 挂 / 弃 / 起轮 / 批量停。 */
-    orchestration: ReturnType<typeof createAIOrchestrationSessions>;
+    /** 无头执行会话的建 / 弃 / 起轮。 */
+    execution: ReturnType<typeof createAIExecutionSessions>;
     /** 无头运行的会话落点解析（--resume <id|latest> / --fork-session）。 */
     cliSessionTarget: any;
 };
@@ -231,7 +229,7 @@ export function createSessionActionsDomain(ports: SessionActionsPorts): SessionA
         if (log && typeof log.log === 'function') log.log(action, target, detail, {actor: 'ai', source: 'ai'});
     };
 
-    // 模型引用 {account, entry}：新建命令 / 编排会话 / 返回体摘要三处同一口径，缺任一项即没有。
+    // 模型引用 {account, entry}：新建命令 / 无头会话 / 返回体摘要三处同一口径，缺任一项即没有。
     const modelRefOf = (session: any) => {
         const profile = ports.models.profileOf(session);
         const entry = ports.models.entryOf(session);
@@ -342,9 +340,10 @@ export function createSessionActionsDomain(ports: SessionActionsPorts): SessionA
         messageCount: (session: any) => ports.sessions.messageCount(session),
         workspacePathOf: (session: any) => ports.scope.workspacePath(session),
         windowWorkspace: () => ports.scope.window(),
-        // 视图态 / 模型取值 / 配置投影：get_state 与 get_session_model 的成组依赖（B23）。
+        // 视图态 / 模型取值 / 配置投影：get_ai 与 CLI 的成组依赖（B23）。
         view: {open: () => ports.runtime.panelOpen(), mode: () => ports.runtime.mode(), scopeOf: (session: any) => ports.scope.of(session)},
         models: {profileOf: (session: any) => ports.models.profileOf(session), entryOf: (session: any) => ports.models.entryOf(session),
+            choices: () => ports.models.choices(),
             label: (account: any, entry: any) => ports.models.label(account, entry)},
         config: {
             activeProfileId: () => ports.state.config().activeProfileId,
@@ -397,8 +396,8 @@ export function createSessionActionsDomain(ports: SessionActionsPorts): SessionA
         backgroundReady: () => ports.readiness.background(),
     });
 
-    // 编排执行会话的生命周期（建 / 挂 / 弃 / 起轮 / 批量停）。
-    const orchestration = createAIOrchestrationSessions({
+    // 无头执行会话的生命周期（建 / 弃 / 起轮）。
+    const execution = createAIExecutionSessions({
         ui: ports.ui,
         sessionList: () => ports.sessions.list(),
         sessionById: (id: string) => ports.sessions.byId(id),
@@ -413,11 +412,9 @@ export function createSessionActionsDomain(ports: SessionActionsPorts): SessionA
         addSession: (session: any) => ports.registry.add(session),
         removeSession: (session: any) => ports.registry.remove(session),
         persist: () => ports.persist.sessions(),
-        normalizeOrchestration: (value: unknown) => ports.normalizeOrchestration(value),
         loadSession: (session: any) => ports.sessions.load(session),
-        startTurn: (session: any, prompt: string, options) => ports.turn.start(session, prompt, options),
+        startTurn: (session: any, prompt: string) => ports.turn.start(session, prompt),
         streamOf: (sessionId: string) => ports.turn.stream(sessionId),
-        stopGeneration: (stream: any) => ports.turn.stop(stream),
     });
 
     // 无头续跑的落点解析（P3）：归属、档位宽窄、占用、读盘、分叉五道判定都在模块里，
@@ -436,5 +433,5 @@ export function createSessionActionsDomain(ports: SessionActionsPorts): SessionA
         now: () => Date.now(),
     });
 
-    return {sessionExport, diagnostics, insight, health, queries, commands, createCommand, orchestration, cliSessionTarget};
+    return {sessionExport, diagnostics, insight, health, queries, commands, createCommand, execution, cliSessionTarget};
 }

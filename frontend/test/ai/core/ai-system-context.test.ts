@@ -593,6 +593,18 @@ test('附件块：随环境块注入（skill_manual / file_reference / selection
     assert.equal(meta.attachments.chars, 6); // 动作表(3) + x,y(3)，其余附件无正文
 });
 
+test('read_reference 只按实际下发的工具表注入对象读取和会话分工提示', async () => {
+    const rules = async (names: string[]) => {
+        const mod = createAISystemContext(makeCtx({ctx: {toolsForScope: () => names.map(name => ({name}))}}));
+        const content = await mod.assembleSystemContext({todos: [], workspace: 'D:/fixture'}, []);
+        return sectionOf(content.text, 'workspace_rules');
+    };
+    const text = await rules(['read_reference', 'session_read']);
+    assert.match(text, /object ref=.*read_reference.*approval.*session_read/);
+    assert.doesNotMatch(await rules(['session_read']), /read_reference/);
+    assert.doesNotMatch(await rules(['read_reference']), /session_read/);
+});
+
 test('workspace_rules 按档位给守则，计划模式附加只读约束', async () => {
     const mod = createAISystemContext(makeCtx());
     const read = await mod.assembleSystemContext({todos: []}, []);

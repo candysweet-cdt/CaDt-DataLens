@@ -1,9 +1,15 @@
+import {permitsDelegation} from '../../core/conversation-policy.ts';
 // ai-subagents.js：子代理域宿主（spawn_agent 运行时 / 收件箱 / 压缩 / 提问 / 后台命令桥 + 块模型纯函数）。
-// 详情视图与头部 HUD 已拆至 ai-agent-view.js / ai-head-hud.js。
+// 详情视图与头部 HUD 已拆至 agent-conversation.ts / ai-head-hud.js。
 import {makeReasoningOverride} from '../core/ai-session-reasoning.ts';
+import {resolveAdvisorModel} from '../core/ai-advisor-model.ts';
 // 块模型纯函数留守（ai-subagents.test.ts）。详情视图挂载点：主窗口是内容区标签页
 // （bridge-agent-view.js），悬浮窗退回面板内覆盖层 #ai-agent-view。
-import {createAIAgentView} from './ai-agent-view.ts';
+import type {AgentConversationPorts} from './agent-conversation.ts';
+import {agentTranscriptRow,readLegacyAgentTranscript} from './agent-transcript.ts';
+import {createAgentHistoryWriter} from './agent-history.ts';
+export {parseTranscriptLines} from './agent-transcript.ts';
+import {createAgentConversation} from './agent-conversation.ts';
 import {createAgentSlotQueue} from './agent-slot-queue.ts';
 import {
     AI_SUB_DEPTH_MAX, AI_SUB_ROUNDS_DEFAULT, resolveSubAgentRounds, resolveSubAgentLaunchRounds,
@@ -24,7 +30,7 @@ import {toolResultFailure} from '../chat/ai-tool-failure-guard.ts';
 import {createAgentIsolation, isSnapshot, snapshotMeta} from '../tools/isolation-provider.ts';
 import {addReadRoot} from '../security/ai-read-roots.ts';
 import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
-import {aiClampInt, aiEstimateToolsTokens, aiNowId, aiTextOf, AI_COMPACT_SYSTEM_PROMPT, AI_SCOPES} from '../core/ai-constants.ts';
+import {aiClampInt, aiEstimateToolsTokens, aiNowId, aiTextOf, AI_SCOPES} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
 import {aiStreamRetryBudget, shouldAutoRetryStream} from '../chat/ai-stream-retry.ts';
 import {encodeAgentEvent} from '../session/ai-session-store.ts';
@@ -33,7 +39,7 @@ import {presetPromptSections} from './ai-agent-preset.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIAppConfig, AIFlash} from '../core/ai-contract-types.ts';
 // 心跳周期按请求的空闲超时派生（写死 45s 会在 idle ≤ 45s 时跑输 Go 侧看门狗）。
-import {newOpencodeSessionId, toolHeartbeatIntervalMs} from '../core/ai-config-model.ts';
+import {inferenceRequestConfig, newOpencodeSessionId, resolveModelRefTarget, toolHeartbeatIntervalMs} from '../core/ai-config-model.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {SessionLike} from '../session/ai-session-normalize.ts';
 import type {Backend} from '../../types/backend.d.ts';
@@ -44,42 +50,23 @@ import {
 import {
     getAgentPreset, listAgentPresetIds, knownAgentToolNames,
     subagentProjectableToolNames,
-    HOST_PRESET_DEFAULT, HOST_PRESET_READ_ONLY,
+    HOST_PRESET_DEFAULT,
 } from './ai-agent-preset-registry.ts';
 import {AI_TOOL_DEFS, buildSpawnAgentDef} from '../tools/ai-tool-defs.ts';
 import {requestAgentWriteGrant} from './agent-write-grant.ts';
 import {inspectToolArguments} from '../tools/ai-tool-args.ts';
 import {buildSettlementNotice, buildAskNotice, buildBgJobExitNotice, createAIAgentNotices} from './ai-agent-notices.ts';
-import {compactTranscriptOf,compactRetainBudget,applyCompactToSession,compactThresholdOf,COMPACT_KEEP_TAIL} from '../chat/ai-compact.ts';
-import {prepareCheckpoint,saveCheckpointArchive,invalidSummary,raisedSummaryMaxTokens,finishCheckpoint,releasesContext,SUMMARY_TRUNCATED} from '../chat/ai-compact-checkpoint.ts';
+import {compactLimitsFor, compactRoundPressure} from '../chat/ai-compact-budget.ts';
+import {compactTranscriptOf,applyCompactToSession} from '../chat/ai-compact.ts';
+import {prepareSubCompact} from './ai-subagent-compact.ts';
+import {saveCheckpointArchive,invalidSummary,raisedSummaryMaxTokens,finishCheckpoint,releasesContext,SUMMARY_TRUNCATED} from '../chat/ai-compact-checkpoint.ts';
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 // 纯函数改 import（依赖倒置 R1）。
-import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateUsageFromPrompt} from '../chat/ai-token-estimate.ts';
-import {hasUsageTokens} from '../usage/ai-usage-record.ts';
+import {estimateApiMessagesContext, estimateApiMessagesTokens} from '../chat/ai-token-estimate.ts';
+import {normalizeRequestMetrics, recordUsageFact} from '../usage/ai-usage-record.ts';
 import {trackAuxRequest} from '../usage/ai-aux-usage.ts';
 import {sendChatWithPrivacy} from '../security/ai-privacy-gateway.ts';
 // 纯函数改 import（依赖倒置 R1）。
-import {outputReserveOf} from '../session/ai-session-model-ref.ts';
-
-// parseTranscriptLines：磁盘转录（JSONL，一行一条 {role,name,text}）→ 转录条目数组。
-// 格式契约的另一半在 finalizeSubAgent 的落盘处；坏行跳过而不是整份丢弃——重启后
-// 能显示多少算多少，总比「一条坏行让整段记录消失」好。
-export function parseTranscriptLines(text: any) {
-    const entries: any[] = [];
-    for (const line of String(text == null ? '' : text).split('\n')) {
-        if (!line.trim()) continue;
-        try {
-            const row = JSON.parse(line);
-            if (!row || typeof row !== 'object') continue;
-            entries.push({
-                role: String(row.role || ''),
-                name: String(row.name || ''),
-                text: String(row.text || ''),
-            });
-        } catch (e) {}
-    }
-    return entries;
-}
 
 // target 是否在 ancestorSessionId 的后代里（`agent_send` 的方向守卫）。
 // 从 lookup(target) 的**上级**开始追，因此天然排除自身。lookup(id) 返回该代理的 parentSessionId，
@@ -448,28 +435,19 @@ export function agentViewRuntimeText(snapshot: any) {
     return bits.join(' · ');
 }
 
-/**
- * createAISubagents 的依赖（S2 契约收口：any → 具体形状）。
- *
- * 五个键标成可选（组合工厂 B6 标注，运行时行为未变）：
- *   · agentDepth / session / stream / toolMessage 是**工具 ctx** 的键——
- *     `startSubAgent(ctx, input)` / `waitForInbox(input, ctx)` 的形参 `ctx` 遮蔽了工厂 ctx，
- *     这几个键只在那些函数里读，宿主侧从来没传过（反推类型时按 `ctx.xxx` 一并收了进来）；
- *   · openAgentTab / openTermTab 也是五个之一：悬浮窗没有内容区时宿主传 null，
- *     模块内用 `typeof === 'function'` 兜底。
- */
 /** 子代理模型档目标：账号配置 + 模型条目（选择器在 ai-panel，这里只认这两个键；null = 跟随派出方）。 */
 type SubAgentModelTarget = {account: Record<string, any>; entry: Record<string, any>} | null;
 
+// 这里只收宿主构造时注入的依赖。session、stream、toolMessage、agentDepth 随每次工具调用传入。
 export type AISubagentsDeps = {
+    conversation?:AgentConversationPorts;
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    /** 工具 ctx 的键（宿主从不注入）。 */
-    agentDepth?: unknown;
     /** 延时原语（空位等待 / 限流）。 */
     aiDelay: (ms: number) => Promise<unknown>;
     /** 子代理生命周期审计事件（S6 切片；事件正文由调用方组装）。 */
     auditEvent: (sessionId: string, event: unknown) => void;
+    trackAgentHistory?: (root:string, write:Promise<void>)=>void;
     /** Wails 绑定面（起轮 / 停止 / 作业 / 转录落盘的出口）。 */
     backend: Backend & {writeScopedCompactArchive?:Backend['AIArtifactWrite']};
     /** 组装 API 消息（与主会话同一条链）。 */
@@ -484,8 +462,6 @@ export type AISubagentsDeps = {
     currentSession: () => SessionLike | null;
     /** 面板 DOM 引用表。 */
     el: AIDomRefs;
-    /** 正文增强链（缺省 null：子代理围栏只剩源码占位）。 */
-    enhanceAnswerBody: ((node: HTMLElement, options?: {streaming?: boolean}) => void) | null;
     /** 懒加载会话补正文（详情头部状态兜底；缺省恒 true）。 */
     ensureSessionLoaded: (session: SessionLike) => Promise<boolean> | boolean;
     /** 会话的模型条目（请求组装 / read_video 裁剪）。 */
@@ -516,7 +492,7 @@ export type AISubagentsDeps = {
     /** 新建 assistant 消息（续写目标）。 */
     newAssistantMessage: (profile: unknown, entry: unknown) => Record<string, any>;
     /** 失败上报（消息中心；缺省静默兜底）。 */
-    notifyFailure: (title: string, detail: string, options?: {key?: string; kind?: string}) => void;
+    notifyFailure: (title: string, detail: string, options?: {key?: string; kind?: string; sessionId?:string}) => void;
     /** 详情视图标签页入口（悬浮窗为 null，退回面板覆盖层）。 */
     openAgentTab?: ((spec: Record<string, any>) => unknown) | null;
     /** 团队详情标签页入口。本模块不直接用，转交给 createAIHeadHud（HUD 弹层「查看详情」）；
@@ -544,16 +520,12 @@ export type AISubagentsDeps = {
     queueLanesOf: (sessionId: string) => {queue: boolean; steer: boolean};
     /** 能力确认卡（写档 preset 授权；null 兜底 = 跳过询问按拒绝处理）。 */
     requestActionApproval: (session: SessionLike, toolMessage: unknown, info: Record<string, any>) => Promise<{approved?: boolean; cancelled?: boolean} | null>;
-    /** 运行态快照落盘（session.agentRuns 随 meta 持久化）。 */
+    /** 运行态快照落盘与历史提交回执。 */
     saveAgentRun: (snapshot: unknown) => void;
-    /** 工具 ctx 的键（宿主从不注入）。 */
-    session?: unknown;
     sessionById: (id: string) => SessionLike | null;
     /** 头部弹层种类写口。 */
     setChipsPopKind: (kind: string) => void;
-    /** 工具 ctx 的键（宿主从不注入）。 */
-    stream?: unknown;
-    /** 子代理请求配置（专用模型档；缺省回落 configForProfile）。第三参 = 派单点已解析的模型档（省略才现场读设置）。 */
+    /** 子代理请求配置。模型已在派单时确定，普通和冷恢复都传子会话。 */
     subAgentConfigFor: (profile: unknown, entry?: unknown, target?: SubAgentModelTarget, session?: any) => unknown;
     catalog?: import('../core/ai-config-model.ts').CatalogLookupSource;
     subAgentModelChoices: (session?: any) => import('../core/ai-config-model.ts').SubAgentModelChoice[];
@@ -563,10 +535,6 @@ export type AISubagentsDeps = {
     subAgentModelTarget: () => SubAgentModelTarget;
     /** 工具参数错误文案（与主面板同一份）。 */
     toolArgsErrorText: (name: unknown, raw: unknown) => string;
-    /** 工具 ctx 的键（宿主从不注入）。 */
-    toolMessage?: unknown;
-    /** 工具行动词+图标映射（缺省 null，详情视图回退裸工具名）。 */
-    toolMeta: ((name: string, message: unknown) => Record<string, any>) | null;
     /** 会话视频能力（read_video 下发裁剪；缺省恒 true）。 */
     videoCapableOf: (session: unknown) => boolean;
 };
@@ -580,6 +548,12 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const ui = ctx.ui;
     const backend = ctx.backend;
     const flash = ctx.flash;
+    const history = createAgentHistoryWriter(backend, (text,sessionId)=>{
+        const owner=ctx.sessionById(sessionId);
+        if (ctx.currentSession()?.id===sessionId) flash(text,true);
+        notifyFailure('子代理执行记录保存失败','「'+(owner?.title || sessionId)+'」'+text,{key:'sub-history:'+sessionId,kind:'error',sessionId});
+    },ctx.trackAgentHistory);
+    const loadAgentTranscriptFromDisk = (root:string, id:string)=>readLegacyAgentTranscript(backend,root,id);
     const notifyFailure = typeof ctx.notifyFailure === 'function' ? ctx.notifyFailure : () => {};
     const openTermTab = ctx.openTermTab;
     const openBrowserTab = typeof ctx.openBrowserTab === 'function' ? ctx.openBrowserTab : null;
@@ -592,10 +566,6 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 详情视图的宿主出口：主窗口在内容区开标签页（bridge-agent-view.js），悬浮窗退回面板覆盖层
     const openAgentTab = typeof ctx.openAgentTab === 'function' ? ctx.openAgentTab : null;
     const isFloatWindow = typeof ctx.isFloatWindow === 'function' ? ctx.isFloatWindow : () => false;
-    // 正文增强链（代码复制钮 / 本地图片 / mermaid·echarts·svg 可视化卡片）：与主消息区同一条
-    const enhanceAnswerBody = typeof ctx.enhanceAnswerBody === 'function' ? ctx.enhanceAnswerBody : null;
-    // 工具行动词+图标映射：复用主消息区 toolMeta（经 ctx 注入），缺省时详情视图回退裸工具名
-    const toolMeta = typeof ctx.toolMeta === 'function' ? ctx.toolMeta : null;
     const currentSession = ctx.currentSession;
     const persistSessions = ctx.persistSessions;
     const sessionById = ctx.sessionById;
@@ -603,10 +573,18 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const profileOf = ctx.profileOf;
     // read_video 下发按会话视频能力裁剪（与主会话同判定）；缺省恒 true 兼容无该依赖的测试
     const videoCapableOf = typeof ctx.videoCapableOf === 'function' ? ctx.videoCapableOf : (() => true);
-    const configForProfile = ctx.configForProfile;
-    // 子代理请求配置（模型档）：设置 → AI 助手 → 子代理里指定了专用模型就走它，否则跟随
-    // 派出方的模型。缺省回退 configForProfile，兼容不含该依赖的测试上下文。
-    const subAgentConfigFor = typeof ctx.subAgentConfigFor === 'function' ? ctx.subAgentConfigFor : configForProfile;
+    const configForProfile: (profile: unknown, entry: unknown, session: unknown) => unknown = ctx.configForProfile;
+    const subAgentConfigFor = typeof ctx.subAgentConfigFor === 'function' ? ctx.subAgentConfigFor
+        : (profile: unknown, entry: unknown, _target: SubAgentModelTarget, session: unknown) => configForProfile(profile, entry, session);
+    function subFlowBase(sub: any, assistant: any, baseRound: number, target: SubAgentModelTarget) {
+        const profileCfg = subAgentConfigFor(sub.profile, sub.entry, target, sub.session);
+        return {
+            sessionId: sub.id, baseRound, roundNo: 0, roundId: sub.id + '#' + baseRound + '-0',
+            assistant, startedAt: Date.now(), thinkStartedAt: 0, roundStartedAt: 0, firstTokenAt: 0,
+            renderTimer: 0, finished: false, stopped: false, wrapUp: false,
+            toolCalls: new Map(), profileCfg, usage: null,
+        };
+    }
     // 子代理模型档目标（null = 跟随派出方）。缺省返回 null，兼容不含该依赖的测试上下文。
     const subAgentModelTarget = typeof ctx.subAgentModelTarget === 'function' ? ctx.subAgentModelTarget : () => null;
     // 本次派单点名的模型（白名单校验在 ai-panel 一侧完成；候选外的值直接抛错）。
@@ -715,13 +693,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 运行时动作经 extras 注入（运行时函数在后文定义，惰性箭头延迟解析）。留守侧调用点（subThrottleRender /
     // subTranscriptPush / 运行时刷新）与返回面经同名别名零改动。agentStateBadge 来自 hudMod（在 viewMod 之后
     // 创建），只能惰性转发；用显式签名保留类型。
-    const agentStateBadgeLazy = (state?: any): HTMLElement => agentStateBadge(state);
-    // TODO(依赖倒置 P1)：createAIAgentView 需要的 agentRegistry
-    // 不在本模块的 Deps 里——agent-view 用 ctx.agentRegistry 且**无兜底**（ai-agent-view.ts:38 直接取用），而 ai-subagents 的 agentRegistry 是它自己 new Map() 创建的、没放进 ctx。若 view.toolCallId 有值会崩（ai-agent-view.ts:504）。
-    // 这里显式断言是为了让 typecheck 过；**运行时行为未改**，待专门一批修。
-    const viewMod = createAIAgentView(ctx as any, {
-        agentMessageBlocks, agentRecordBlocks, agentTranscriptBlocks, agentBlockSig, canReviveRecord,
-        agvToolDefaultCollapsed,
+    const advisorModel = (session: SessionLike) => resolveAdvisorModel(session.advisorModelRef, getConfig(),
+        {profile: profileOf(session), entry: entryOf(session)})?.entry.model || '';
+    const viewMod = createAgentConversation({...ctx,agentRegistry}, {
+        canReviveRecord, advisorModel,
         subAgents, subAgentRecords, subAgentTranscripts,
         steerSubAgent,
         queueSubAgentMessage,
@@ -731,10 +706,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         // 详情视图的手动停止：级联停掉该代理派出的全部下级（自停 / 自动停止仍走 stopSubAgent）
         stopSubAgentDeep: stopSubTree,
         startSubCompact,
-        agentStateBadge: agentStateBadgeLazy,
-        // 重启后从磁盘补读转录（正文在 ai-artifacts，见 finalizeSubAgent 的落盘）
+        agentStateBadge: (state?: string, label?: string) => hudMod.agentStateBadge(state, label),
+        // 旧版 ai-artifacts 缓存兼容
         loadAgentTranscript: loadAgentTranscriptFromDisk,
-        toolMeta,
     });
     const agentViews = viewMod.agentViews;
     const scheduleAgentViewRender = viewMod.scheduleAgentViewRender;
@@ -782,21 +756,16 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         forgetBrowserTab: typeof ctx.forgetBrowserTab === 'function' ? ctx.forgetBrowserTab : null,
     }, {
         subAgents, subAgentRecords,
+        advisorModel,
         unseenInboxCount,
         openAgentView,
         onAgentsChanged: () => {
             if (teamMod) teamMod.refreshTeamViewsIfOpen();
+            for (const view of agentViews) if (view.advisor) scheduleAgentViewRender(view);
         },
     });
-    const sessionTitleOf = hudMod.sessionTitleOf;
-    const sessionTitleById = hudMod.sessionTitleById;
-    const updateHeadIdentity = hudMod.updateHeadIdentity;
-    const bgJobStateOf = hudMod.bgJobStateOf;
-    const rootSessionIdOf = hudMod.rootSessionIdOf;
-    const hudSessionId = hudMod.hudSessionId;
-    const bgEntryOwnerId = hudMod.bgEntryOwnerId;
-    const isBgEntryOfHud = hudMod.isBgEntryOfHud;
-    const hudBgEntries = hudMod.hudBgEntries;
+    const {sessionTitleOf, sessionTitleById, updateHeadIdentity, rootSessionIdOf, hudSessionId} = hudMod;
+    const {bgJobStateOf, bgEntryOwnerId, isBgEntryOfHud, hudBgEntries} = hudMod;
     const sessionHasLiveBgJob = hudMod.sessionHasLiveBgJob;
     const runningBgCount = hudMod.runningBgCount;
     const listAgentsForHud = hudMod.listAgentsForHud;
@@ -807,8 +776,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const noteHiddenBrowserActivity = hudMod.noteHiddenBrowserActivity;
     const hideChipsPop = hudMod.hideChipsPop;
     const positionChipsPop = hudMod.positionChipsPop;
-    // 惰性转发 hudMod 的徽标工厂：viewMod 创建时 hudMod 尚未就绪（见 agentStateBadgeLazy）。
-    const agentStateBadge = (state?: any): HTMLElement => hudMod.agentStateBadge(state);
+    const agentStateBadge = hudMod.agentStateBadge;
     const agentStatusIcon = hudMod.agentStatusIcon;
     const bgJobFirstLine = hudMod.bgJobFirstLine;
     const taskSnippet = hudMod.taskSnippet;
@@ -880,8 +848,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             if (allowed.has('ask_user') && caps?.interaction?.askParent !== false) text += '\n关键决策点可以用 ask_user 向主代理提问（由主代理决定答案，或转询用户）：等待回答期间你的轮次暂停，约 2 分钟没有回答就请基于现有上下文自行决定并继续。';
         }
         // 再派下层：层级允许 + 快照 delegation.canSpawn 双闸（快照只收窄不放宽，§3）。
-        if (subAgentCanSpawn(depth) && allowed.has('spawn_agent') && (!caps?.delegation?.maxDepth || depth + 2 <= caps.delegation.maxDepth)
-            && (!caps || caps.delegation.canSpawn !== false)) {
+        if (subAgentCanSpawn(depth) && allowed.has('spawn_agent')
+            && permitsDelegation({parentSessionId:true},caps?.delegation,depth)) {
             text += '\n需要并行 / 隔离调查时可以再用 spawn_agent 按授权派下一层子代理（并发数与层级受设置限制）；简单问题直接自己做。'
                 + '\n用 mode=\'background\' 派出后可以 wait_agent 等下一步输入：下级的完成通知会进你的收件箱，'
                 + '任一回报到达时 wait 立即返回，你在下一轮开头读到；不 wait 也可以，通知同样会在下一轮注入。'
@@ -928,8 +896,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const mode = sub.mode;
         // 再派下层：层级允许 + 快照 delegation.canSpawn 双闸（快照只收窄不放宽，§3）。
         const canSpawn = subAgentCanSpawn(depth) && has('spawn_agent')
-            && (!caps.delegation?.maxDepth || depth + 2 <= caps.delegation.maxDepth)
-            && (!caps.delegation || caps.delegation.canSpawn !== false);
+            && permitsDelegation({parentSessionId:true},caps.delegation,depth);
         // 顺序与旧实现一致：read_video 保持 splice(4,0) 位次契约（code_outline 注释同源）。
         const list = [
             AI_TOOL_DEFS.list_dir, AI_TOOL_DEFS.read_file, AI_TOOL_DEFS.read_image, AI_TOOL_DEFS.search_text,
@@ -1026,12 +993,13 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     }
 
     function subTranscriptPush(sub: any, entry: any) {
+        if (entry.role==='tool' || entry.role==='user') history.capture(sub);
         let list = subAgentTranscripts.get(sub.key);
         if (!list) {
             list = [];
             subAgentTranscripts.set(sub.key, list);
         }
-        list.push(entry);
+        list.push(entry.role==='tool' ? agentTranscriptRow(entry) : entry);
         while (list.length > 200) list.shift();
         // 工具行的出现/落定不经过 ai-chunk（长命令执行期间没有增量），详情视图得自己刷，
         // 否则「正在跑的工具」要等下一次正文增量才出现。300ms 节流在 scheduleAgentViewRender 里。
@@ -1125,24 +1093,13 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         }
     }
 
-    // preset 解析（§4 / §10.5 阶段零）：编排会话（Worker / 审查者 / 仲裁者）派生的一切子代理强制收窄为只读
-    // preset——宿主侧注入，不信任派单参数（阶段零硬前置：owns 写闸对子代理会话 fail-open，见 orchestration-ui.js
-    // authorizeWrite；「写闸认子代理 + fail-closed」是独立后续项，修好前强制收窄是唯一防线）。未注册的 preset 直接
-    // 失败，错误信息带合法候选清单（§4.2）。放在并发等待之前调用：fail-fast，没理由等空位等完再报错。
     function resolveSpawnPreset(input: any, parentSession: any) {
-        const orcRole = parentSession.orchestration && parentSession.orchestration.role
-            ? String(parentSession.orchestration.role) : '';
-        const forcedReadOnly = orcRole === 'work' || orcRole === 'review' || orcRole === 'arbiter';
-        if (forcedReadOnly && String(aiTextOf(input && input.isolation)).trim() === 'worktree') {
-            throw new Error('编排会话（' + orcRole + '）派生的子代理强制只读，不支持 isolation=worktree 隔离');
-        }
-        const requestedPresetId = forcedReadOnly ? HOST_PRESET_READ_ONLY : aiTextOf(input && input.preset).trim();
+        const requestedPresetId = aiTextOf(input && input.preset).trim();
         const presetEntry = getAgentPreset(requestedPresetId || HOST_PRESET_DEFAULT);
         if (!presetEntry) {
             throw new Error('preset「' + requestedPresetId + '」未注册或已卸载。可用 preset：'
                 + listAgentPresetIds().join('、'));
         }
-        if (forcedReadOnly) return presetEntry;
         const writableRoots = resolveAgentEditRoots(presetEntry.preset.id, input, parentSession);
         if (!writableRoots) return presetEntry;
         return {...presetEntry, preset: {...presetEntry.preset, fs: {...presetEntry.preset.fs, writableRoots}}};
@@ -1168,13 +1125,14 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const parentSession = ctx.session;
         const parentLiveSub = spawnCallerSession && spawnCallerSession.parentSessionId
             ? subAgents.get(spawnCallerSession.id) : null;
-        // 再派下层的快照闸（§3 delegation）：父代理快照 canSpawn=false（如编排强制收窄的
-        // 只读 preset）就不允许再派——层间传递只收窄不放宽。
         if (parentLiveSub && parentLiveSub.capabilities
             && parentLiveSub.capabilities.delegation && parentLiveSub.capabilities.delegation.canSpawn === false) {
             throw new Error('你的能力快照不允许再派子代理（只读授权）：请自己完成调查并在最终结论中汇报');
         }
         if (spawnCallerSession?.parentSessionId && !parentLiveSub?.capabilities) throw new Error('无法确认父级能力，拒绝再派');
+        if (!permitsDelegation(parentSession,parentLiveSub?.capabilities?.delegation,parentLiveSub?.depth)) {
+            throw new Error('当前会话类型或派单层级不允许派出子代理');
+        }
         const workspaceAtRequest = parentSession.workspace;
         const presetEntry = resolveSpawnPreset(input, parentSession);
         const maxRounds = resolveSubAgentLaunchRounds({
@@ -1222,7 +1180,12 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const profile = modelTarget ? modelTarget.account : profileOf(parentSession);
         const entry = modelTarget ? modelTarget.entry : entryOf(parentSession);
         if (!profile) throw new Error('无可用 AI 配置');
-        const reasoningOverride = makeReasoningOverride(input?.reasoning, profile, entry, reasoningCatalog);
+        // 仅同账号、同模型条目继承直接父会话的档位，派单时重新校验并生成独立快照。
+        const parentReasoning = parentSession.reasoningOverride;
+        const inheritedLevel = parentReasoning && parentReasoning.profileId === profile.id && parentReasoning.modelId === entry?.id
+            ? parentReasoning.level : undefined;
+        const reasoningOverride = makeReasoningOverride(
+            input?.reasoning === undefined ? inheritedLevel : input.reasoning, profile, entry, reasoningCatalog);
         const toolMessage = ctx.toolMessage;
         const parentCaps = parentLiveSub?.capabilities;
         if (workspaceAtRequest !== parentSession.workspace) throw new Error('授权范围已变更，请确认工作区');
@@ -1262,8 +1225,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         };
         toolMessage.agent = {
             key: sub.key,
-            // id / artifactDir：重启后详情视图靠它们从磁盘补读转录（ai-artifacts/<根会话>/sub-<id>.txt）。
-            // 落盘目录用根会话 id，删根会话时才能一并清掉嵌套代理的产物。
+            // 重启后凭根会话 id 和子代理 id 读取执行记录，也兼容旧版缓存。
             id: sub.id,
             artifactDir: rootSessionId || sub.parentSessionId,
             depth,
@@ -1277,13 +1239,6 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             summary: '',
             note: '',
         };
-        // 编排派生标记 + 私有写凭证（写闸 fail-closed）：父会话是编排批次会话（work/review/
-        // arbiter）或其派生的子代理时，子代理继承标记与执行票据，让 owns 写闸对它也生效——
-        // owns 边界不再单靠「阶段零强制只读」一层。票据是进程内存私有字段（下划线前缀，
-        // 不序列化），逐层传递；跨进程续跑后必失效，写闸据此 fail-closed 拒绝。
-        const orcDerived = !!(parentSession.orchestration || parentSession._orchestrationDerived);
-        const orcWriteToken = String(parentSession._orchestrationToken
-            || parentSession._orchestrationWriteToken || '');
         sub.session = {
             reasoningOverride,
             id: sub.id,
@@ -1297,8 +1252,6 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             // 子代理会话是手工字面量、不走那条路径，这里自己生成一次、整会话复用（含跨重启快照）。
             // 缺它时带 reasoning 的 OpenCode 系模型请求会漏头，opencode.ai 直接 HTTP 400。
             opencodeSessionId: newOpencodeSessionId(),
-            _orchestrationDerived: orcDerived,
-            _orchestrationWriteToken: orcWriteToken,
             workspace: parentSession.workspace || '',
             // 模型 pin 到本次派单实际要用的账号/条目（模型档或父会话）：上下文窗口最窄处
             // （contextWindowOf）与视频能力都从这里解析，不能在请求侧换模型而不改这里。
@@ -1400,9 +1353,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         sub.sandboxMode = sandboxPolicy ? sandboxPolicy.mode : '';
         toolMessage.agent.sandboxMode = sub.sandboxMode;
         toolMessage.agent.preset = sub.capabilities.preset;
-        const requested = aiTextOf(input.preset).trim() || HOST_PRESET_DEFAULT;
-        const reason = requested !== sub.capabilities.preset ? 'ORCHESTRATION_READ_ONLY 编排强制只读'
-            : !grantPresetWrite && !sub.worktree ? (parentLiveSub || !requestActionApproval ? 'NO_APPROVAL_CHANNEL 无审批通道' : 'USER_DENIED_WRITE 用户未批准写入')
+            const reason = !grantPresetWrite && !sub.worktree ? (parentLiveSub || !requestActionApproval ? 'NO_APPROVAL_CHANNEL 无审批通道' : 'USER_DENIED_WRITE 用户未批准写入')
             : parentCaps && preview.fs.mode !== presetEntry.preset.fs.mode ? '父级限制' : '';
         const source = sub.worktree ? '隔离策略' : reason ? '派单限制'
             : ['host.editor', 'host.workspace-write'].includes(sub.capabilities.preset) && parentSession.scope !== 'full' ? '本次派单审批'
@@ -1415,23 +1366,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             flash('子代理「' + sub.name + '」已获得完全权限，命令不进 OS 沙箱，可写工作区外路径。', true);
         }
         sub.flow = {
-            sessionId: sub.id,
-            baseRound: 1,
-            roundNo: 0,
-            roundId: sub.id + '#1-0',
-            assistant,
-            startedAt: Date.now(),
-            thinkStartedAt: 0,
-            roundStartedAt: 0,
-            firstTokenAt: 0,
-            renderTimer: 0,
-            finished: false,
-            stopped: false,
-            wrapUp: false,
-            toolCalls: new Map(),
-            profileCfg: reasoningOverride ? subAgentConfigFor(profile, entry, modelTarget, sub.session) : subAgentConfigFor(profile, entry, modelTarget),
+            ...subFlowBase(sub, assistant, 1, modelTarget),
             systemPrompt: subSystemPromptFor(depth, mode, sub.capabilities, !!sub.worktree),
-            usage: null,
         };
         // 注册之后到起轮之间的任何异常都必须回收已登记的子代理：否则调用方看到派单失败，
         // 子代理却在后台继续跑（实机走查：ctx.ui 遮蔽导致这里抛错，僵尸子代理要 agent_stop 才收）。
@@ -1487,6 +1423,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         // 收件箱消费（唯一消费点，§4.3）：先消费再判定预算 / 压缩，避免刚到的指令被
         // 压进摘要；wrapUp 收尾轮不消费（残余随终态进 records，结算文案会标注）。
         if (!s.wrapUp) consumeSubInbox(sub);
+        history.capture(sub);
         // 轮边界压缩（§4.10.2）：顺序固定为「先消费收件箱再判压缩」，否则刚到的指令会被
         // 压进摘要；预算已尽（wrapUp 在即）不再压缩，把剩余轮次留给收尾。
         // 不限轮次（maxRounds=0）必须照常压缩：`roundNo < 0` 恒假会把压缩整段跳过，
@@ -1503,7 +1440,13 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             // 万一模型仍幻觉出工具调用，runSubToolRound 直接拒绝并立即收尾——否则「拒绝 → 再请求 → 再幻觉」在收尾轮
             // 会没有轮次上限兜底。roundId 继续递增保唯一。
             s.wrapUp = true;
-            sub.session.messages.push({
+            // 续轮已预留空 assistant。把收尾指令插到它前面，避免遗留一直在生成的占位。
+            const slot = sub.session.messages.indexOf(s.assistant);
+            if (slot < 0) {
+                finalizeSubAgent(sub, 'error', '内部错误：子代理消息索引丢失');
+                return;
+            }
+            sub.session.messages.splice(slot, 0, {
                 role: 'user',
                 content: (overRounds
                     ? '轮次预算已用尽。'
@@ -1511,9 +1454,6 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     '不要再探索、不要调用任何工具：立即基于上面已完成的探索输出最终结论——要点 + 证据（path:line）。这是你返回给主代理的唯一结果。',
                 ts: Date.now(),
             });
-            const wrapAssistant = newAssistantMessage(sub.profile || profileOf(parentSessionOfSub(sub)), sub.entry || entryOf(parentSessionOfSub(sub)));
-            sub.session.messages.push(wrapAssistant);
-            s.assistant = wrapAssistant;
             runSubRound(sub);
             return;
         }
@@ -1540,8 +1480,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         s.estimatedPromptTokens = estimateApiMessagesTokens(apiMessages) + (tools.length ? aiEstimateToolsTokens(tools) : 0);
         const requestId = s.roundId;
         try {
-            const AISendChat = (id: string, cfg: any, msgs: any[], t: any, r: number) => sendChatWithPrivacy(backend, id, cfg, msgs, t, r, {session: sub.session, source: 'subagent'});
-            const request = AISendChat(s.roundId, s.profileCfg, apiMessages, tools, getConfig().retryMax);
+            const config = getConfig();
+            const cfg = inferenceRequestConfig(s.profileCfg, config.profiles, sub.id, 'subagent');
+            const request = sendChatWithPrivacy(backend, requestId, cfg, apiMessages, tools, config.retryMax,
+                {session: sub.session, source: 'subagent'});
             request?.catch?.((e: any) => {
                 if (s.roundId === requestId && s.closedRoundId !== requestId) finalizeSubAgent(sub, 'error', e?.message || String(e || '请求失败'));
             });
@@ -1564,6 +1506,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const idx = sub.session.messages.indexOf(s.assistant);
         if (idx < 0) return false;
         s.streamRetried = (s.streamRetried || 0) + 1;
+        s.assistant.status = 'error';
+        history.capture(sub,[{role:'retry',ts:Date.now(),content:payload?.message,attempt:s.streamRetried}]);
         sub.session.messages.splice(idx, 1);
         const assistant = newAssistantMessage(
             sub.profile || profileOf(parentSessionOfSub(sub)),
@@ -1632,7 +1576,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             if (invalidArgs) {
                 toolMessage.status = 'error';
                 toolMessage.content = invalidArgs;
-                subTranscriptPush(sub, {role: 'tool', name: call.name, text: invalidArgs.slice(0, 600)});
+                subTranscriptPush(sub, {role: 'tool', name: call.name, arguments:call.arguments, status:toolMessage.status, text: invalidArgs.slice(0, 600)});
                 continue;
             }
             // 执行前 guard（§5.2）：范围外工具确定性拒绝、不进审批链路（单调拒绝，后续
@@ -1642,7 +1586,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             if (!allowed.has(call.name)) {
                 toolMessage.status = 'error';
                 toolMessage.content = subToolDenyText(call.name, sub.capabilities);
-                subTranscriptPush(sub, {role: 'tool', name: call.name, text: toolMessage.content.slice(0, 600)});
+                subTranscriptPush(sub, {role: 'tool', name: call.name, arguments:call.arguments, status:toolMessage.status, text: toolMessage.content.slice(0, 600)});
                 logActivity('ai.tool', call.name, {status: 'denied', ms: 0, depth: sub.depth});
                 continue;
             }
@@ -1674,7 +1618,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 ...(sub.sandboxMode === 'danger-full-access' ? {sandbox: 'danger-full-access'} : {}),
                 ...(audit || {}),
             });
-            subTranscriptPush(sub, {role: 'tool', name: call.name, text: String(toolMessage.content || '').slice(0, 600)});
+            subTranscriptPush(sub, {role: 'tool', name: call.name, arguments:call.arguments, status:toolMessage.status, text: String(toolMessage.content || '').slice(0, 600)});
         }
         if (sub.state !== 'running' || s.stopped) {
             if (flushToolImages) flushToolImages(sub.session);
@@ -1693,57 +1637,6 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         s.assistant = assistant;
         s.thinkStartedAt = 0;
         runSubRound(sub);
-    }
-
-    // 子代理的 token 用量也计入使用统计：与主会话写同一张事实表，sessionId 用子代理会话 id。
-    // 子代理消息只活在内存与 ai-artifacts 转录里（会话 JSONL 只有最后一轮的汇总），
-    // 兜底扫描拿不到，所以必须在这里每轮流结束时实时上报。
-    function reportSubUsage(sub: any, assistant: any, usage: any, estimateHint?: {promptTokens?: number, toolCalls?: any}) {
-        if (!sub || !sub.id || !assistant) return;
-        const real = hasUsageTokens(usage);
-        if (!real) {
-            if (assistant.status === 'error' || assistant.status === 'stopped' || assistant.error || !estimateHint || !(estimateHint.promptTokens! > 0)) return;
-        }
-        const reportUsage = real ? usage : estimateUsageFromPrompt(estimateHint!.promptTokens, assistant, estimateHint!.toolCalls);
-        const api = backend && backend.AIUsageStatsRecord;
-        if (typeof api !== 'function' || !hasUsageTokens(reportUsage)) return;
-        let payload = '';
-        try {
-            payload = JSON.stringify({
-                sessionId: sub.id,
-                ts: Number(assistant.ts) || Date.now(),
-                usageEstimated: !real,
-                model: (assistant && assistant.model) || '',
-                modelAccount: (assistant && assistant.modelAccount) || '',
-                accountId: (assistant && assistant.modelAccountId) || '',
-                provider: (assistant && assistant.modelProvider) || '',
-                turnMs: Number(assistant && assistant.turnMs) || 0,
-                modelMs: Number(assistant && assistant.modelMs) || 0,
-                ttftMs: Number(assistant && assistant.firstTokenMs) || 0,
-                statusCode: Number(assistant && assistant.statusCode) || 0,
-                usage: {
-                    promptTokens: Number(reportUsage.promptTokens) || 0,
-                    completionTokens: Number(reportUsage.completionTokens) || 0,
-                    totalTokens: Number(reportUsage.totalTokens) || 0,
-                    cachedTokens: Number(reportUsage.cachedTokens) || 0,
-                    cacheWriteTokens: Number(reportUsage.cacheWriteTokens) || 0,
-                    // 库里只存「隐藏推理」：思考文本可见时不扣（与主会话 recordUsageFact 同口径）。
-                    reasoningTokens: assistant && typeof assistant.reasoning === 'string' && assistant.reasoning
-                        ? 0
-                        : Number(reportUsage.reasoningTokens) || 0,
-                },
-            });
-        } catch (e) {
-            return;
-        }
-        try {
-            const result = api.call(backend, payload);
-            if (result && typeof result.then === 'function') {
-                result.then(() => {}).catch(() => {});
-            }
-        } catch (e) {
-            // 统计上报是尽力而为：失败不影响子代理
-        }
     }
 
     function handleSubEvent(name: any, payload: any, sub: any) {
@@ -1811,9 +1704,13 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     s.assistant.firstTokenMs = s.firstTokenAt ? Math.max(0, s.firstTokenAt - s.roundStartedAt) : 0;
                     s.assistant.turnMs = s.assistant.modelMs;
                 }
-                if (s.assistant) Object.assign(s.assistant, {statusCode: Number(payload.statusCode) || 0, thinkMs: Number(payload.thinkMs) || 0});
-                reportSubUsage(sub, s.assistant, payload.usage,
-                    payload.finishReason === 'stopped' ? undefined : {promptTokens: s.estimatedPromptTokens, toolCalls: s.toolCalls});
+                // 子代理不进会话 JSONL，逐请求实时上报；仅统计副本带本轮 usage，避免沿用 s.usage。
+                if (s.assistant) {
+                    Object.assign(s.assistant, normalizeRequestMetrics(payload), {thinkMs: Number(payload.thinkMs) || 0});
+                    recordUsageFact(backend, sub.id, {...s.assistant, usage: payload.usage}, {
+                        promptTokens: s.estimatedPromptTokens, toolCalls: s.toolCalls, stopped: payload.finishReason === 'stopped',
+                    });
+                }
                 // 结束「进行中」转录条目
                 const list = subAgentTranscripts.get(sub.key);
                 const last = list && list.length ? list[list.length - 1] : null;
@@ -1863,6 +1760,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     // 形态，触发网关 reasoning_content 校验 400。
                     s.assistant.toolCalls = calls;
                     s.assistant.status = 'done';
+                    history.capture(sub);
                     runSubToolRound(sub, calls, argErrors);
                     return;
                 }
@@ -2037,7 +1935,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         } catch (e) {}
     }
 
-    // 运行态快照落盘（S6）：跨进程续跑的唯一依据。母会话侧落进 meta.json 的 agentRuns，
+    // 运行态快照落盘（S6）：跨进程续跑的唯一依据。由根会话的独立快照文件承载，
     // 剪枝 / 上限 / 校验都在 ai-agent-resume 里。失败只记诊断——快照丢了的后果是「续不上」，
     // 不该影响本次运行。
     function persistRun(sub: any, state?: any) {
@@ -2057,9 +1955,11 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     function finalizeSubAgent(sub: any, state: any, note?: any, options?: any) {
         if (sub.state !== 'running') return;
         sub.state = state;
-        auditAgent(sub, state === 'done' ? 'done' : 'stopped', state);
+        const s = sub.flow;
+        if (s.assistant?.status==='streaming') s.assistant.status=state;
         if (state === 'stopped') interruptRunningTools(sub);
         persistRun(sub, state);
+        auditAgent(sub, state === 'done' ? 'done' : 'stopped', state);
         sub.note = note || '';
         // 兜底：任何终态都不留挂起的提问（否则 ask_user 的 await 永远不返回）
         if (sub.inbox && sub.inbox.ask) settleSubAsk(sub, '', 'stopped');
@@ -2071,11 +1971,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             clearInterval(sub.heartbeat);
             sub.heartbeat = 0;
         }
-        const s = sub.flow;
         s.stopped = state !== 'done';
-        if (s.assistant && s.assistant.status === 'streaming') {
-            s.assistant.status = state === 'done' ? 'done' : state;
-        }
         try {
             if (backend.AIStop) backend.AIStop(sub.id);
         } catch (e) {}
@@ -2120,25 +2016,15 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         // 终态记录：done 可续（冷唤醒），error/stopped 不可续但仍可查（「停止并收集记录」）。
         // 转录一律保留至本运行期——原语 2 要拿它做「收集对话记录」；内存由 records LRU 兜底。
         pushSubAgentRecord(sub, state, summary);
+        const completed = subAgentRecords.get(sub.id);
+        history.capture(sub,[{role:'finish',ts:Date.now(),status:state,
+            content:summary===String(s.assistant?.content || '').trim() ? '' : summary}], info=>{
+            if (subAgents.has(sub.id) || subAgentRecords.get(sub.id)!==completed) return;
+            ctx.saveAgentRun?.({...info,historySaved:true});
+            refreshAgentViewIfOpen(sub.key);
+        });
         refreshHeadChips();
         refreshAgentViewIfOpen(sub.key);
-        // 转录落盘：内存里的转录只活到本进程退出，`agent_stop` 承诺的「收集过程记录」
-        // 因此重启即失效。这里顺手留一份到 ai-artifacts/<根会话>/sub-<agentId>.txt
-        // ——用**根会话** id 分桶：嵌套代理的 parentSessionId 是上层子代理的会话 id，
-        // 落在那里的话删根会话清不掉（读回时详情视图带 artifactDir，两边口径一致）。
-        // 随根会话删除、可被一键清缓存回收。纯留档，失败不影响结算，所以不 await。
-        try {
-            const list = subAgentTranscripts.get(sub.key) || [];
-            if (list.length && backend.AIArtifactWrite) {
-                const text = list.map((entry: any) => JSON.stringify({
-                    role: entry.role || '',
-                    name: entry.name || '',
-                    text: entry.text || '',
-                })).join('\n');
-                Promise.resolve(backend.AIArtifactWrite(
-                    sub.rootSessionId || sub.parentSessionId, 'sub-' + sub.id, text)).catch(() => {});
-            }
-        } catch (e) {}
         try {
             if (sub.resolve) sub.resolve({ok: state === 'done', text: summary, state});
         } catch (e) {}
@@ -2195,6 +2081,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 会话删除：它名下的终态记录与转录一并丢弃（records 是 LRU，但死会话的活引用没理由留着）
     function dropSubAgentRecordsOf(sessionId: any) {
         if (!sessionId) return 0;
+        history.cancel(sessionId);
+        for (const [key,rec] of agentRegistry) {
+            if (rec.rootSessionId===sessionId || rec.parentSessionId===sessionId) agentRegistry.delete(key);
+        }
         let n = 0;
         for (const [agentId, rec] of [...subAgentRecords]) {
             if (rec.parentSessionId !== sessionId && rec.rootSessionId !== sessionId) continue;
@@ -2371,25 +2261,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         sub.worktree = (sub.session && sub.session.worktree) || null;
         const assistant = newAssistantMessage(record.profile, record.entry);
         sub.flow = {
-            sessionId: sub.id,
-            baseRound: (Number(record.baseRound) || 1) + 1,
-            roundNo: 0,
-            roundId: sub.id + '#' + ((Number(record.baseRound) || 1) + 1) + '-0',
-            assistant,
-            startedAt: Date.now(),
-            thinkStartedAt: 0,
-            roundStartedAt: 0,
-            firstTokenAt: 0,
-            renderTimer: 0,
-            finished: false,
-            stopped: false,
-            wrapUp: false,
-            toolCalls: new Map(),
-            profileCfg: record.session.reasoningOverride ? subAgentConfigFor(record.profile, record.entry, null, record.session) : subAgentConfigFor(record.profile, record.entry),
+            ...subFlowBase(sub, assistant, (Number(record.baseRound) || 1) + 1, null),
             // 与上面的 mode 一致：复活即后台语义，系统提示词也必须按 background 生成
             // （想用 record.mode 会让「你是被阻塞等待的子代理，不能提问」那套措辞跟着回来）
             systemPrompt: subSystemPromptFor(record.depth, 'background', (record.session && record.session.capabilities) || null, !!sub.worktree),
-            usage: null,
         };
         // 终态记录移出（重新变 live）：事件路由、HUD、LRU 都以 subAgents 为准
         subAgentRecords.delete(sub.id);
@@ -2574,18 +2449,15 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         if (sub.compacting) return false;
         const manual = sub.compactRequested === true;
         if (!manual && getConfig().autoCompact !== true) return false;
-        if ((sub.session.messages || []).length <= COMPACT_KEEP_TAIL) {
-            sub.compactRequested = false;
-            return false;
-        }
         if (manual) {
             sub.compactRequested = false;
             return startSubCompact(sub, {auto: false});
         }
         const windowSize = contextWindowOf(sub.session);
         if (windowSize <= 0) return false;
-        const threshold = compactThresholdOf(getConfig());
-        const over = subContextTokens(sub) >= windowSize * threshold;
+        const {soft} = compactLimitsFor(sub.session, getConfig(), windowSize);
+        const byRounds = compactRoundPressure(sub.session, getConfig(), sub.flow?.assistant);
+        const over = byRounds || subContextTokens(sub) >= soft;
         if (!over) {
             // 这一轮没超阈：上次压缩起效了，连续计数清零（与主会话 autoCompactCount 同语义）
             sub.compactStreak = 0;
@@ -2593,7 +2465,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         }
         // 连续 2 次仍超阈：不再自动压缩，交给 AI_SUB_MESSAGES_MAX / wrapUp 收尾兜底
         if ((Number(sub.compactStreak) || 0) >= 2) return false;
-        return startSubCompact(sub, {auto: true});
+        return startSubCompact(sub, {auto: true, byRounds});
     }
 
     // 发起压缩。target 可以是运行中的 sub，也可以是 done 记录的 record（两者的 session /
@@ -2601,19 +2473,21 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     function startSubCompact(target: any, opts: any) {
         if (!target || !target.session) return false;
         const live = subAgents.get(target.id) || null;
-        if (live && live.compacting) return false;
+        if (live?.compacting || [...subCompacts.values()].some(job => job.subId === target.id)) return false;
         const profile = target.profile || (live ? live.profile : null);
         if (!profile || !backend.AISendChat) return false;
         const entry = target.entry || null;
         const id = target.id + '#compact-' + Date.now() + '-' + (++subCompactSeq);
-        const session=target.session,window=contextWindowOf(session),flowCfg=(live?.flow?.profileCfg)||subAgentConfigFor(profile,entry);
-        const result=prepareCheckpoint(session,compactRetainBudget(window,outputReserveOf(session,getConfig())),window,
-            Number(entry?.outputWindow),AI_COMPACT_SYSTEM_PROMPT,opts?.instruction||'',Number(flowCfg.maxTokens));
-        if(!result.ready){if(!opts?.auto)flash(result.error);return false;}
-        const planned=result.ready;
+        const session = target.session, window = contextWindowOf(session);
+        const flowCfg = live?.flow?.profileCfg || subAgentConfigFor(profile, entry, null, session);
+        const {planned,selection,error} = prepareSubCompact(session, live?.flow?.assistant, {
+            window, output:entry?.outputWindow, maxTokens:flowCfg.maxTokens, config:getConfig(),
+            auto:opts?.auto, byRounds:opts?.byRounds, instruction:opts?.instruction,
+        });
+        if (!planned) { if (!opts?.auto) flash(error); return false; }
         if(live)live.compacting=true;
         let retryLimit=planned.maxTokens;
-        const job={id,subId:target.id,buffer:'',startedAt:Date.now(),auto:!!opts?.auto,live:!!live,planned,retried:false,send:(reason='',truncated=false)=>{
+        const job={id,subId:target.id,buffer:'',startedAt:Date.now(),auto:!!opts?.auto,live:!!live,planned,selection,retried:false,send:(reason='',truncated=false)=>{
             const attempt=job.id, tail=reason ? '\n请重新完整生成摘要：'+reason : '';
             // 被输出上限截断：放大一次上限再试（仍受配置/模型输出窗口/窗口余量约束）。
             if (truncated) retryLimit = raisedSummaryMaxTokens(planned, tail);
@@ -2679,7 +2553,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const session = (sub && sub.session) || (record && record.session) || null;
         if(!session || !job.planned.valid(session)){failSubCompact(job.id,'待归档历史已改变，本次不修改');return;}
         const invalid=invalidSummary(text,{...payload,sawTool:job.sawTool},job.planned);
-        if(invalid&&!job.retried){subCompacts.delete(job.id);job.id+='-retry';job.buffer='';job.sawTool=false;job.retried=true;subCompacts.set(job.id,job);job.send(invalid, invalid === SUMMARY_TRUNCATED);return;}
+        if(invalid&&!job.retried){subCompacts.delete(job.id);job.id+='-retry';job.buffer='';job.sawTool=false;job.retried=true;subCompacts.set(job.id,job);job.send(invalid, invalid === SUMMARY_TRUNCATED || invalid === '大段归档的摘要过短');return;}
         const hard=invalid && !['缺「未完成与下一步」小节','摘要五个必需小节不完整','大段归档的摘要过短'].includes(invalid);
         if(!hard && backend.writeScopedCompactArchive && !job.archiveChecked){
             if(job.saving)return;job.saving=true;
@@ -2691,8 +2565,12 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const summary=finishCheckpoint(job.planned,text,{kind:job.auto?'auto':'manual',scope:'subagent'},!!invalid);
         if(!releasesContext(job.planned,summary)){failSubCompact(job.id,'压缩无法减少注入量');return;}
         subCompacts.delete(job.id);
-        applyCompactToSession(session,summary,job.planned.plan.cutoff);
-        persistRun(sub||record,(sub||record)?.state);
+        const cut = job.planned.plan.cutoff;
+        if (sub) history.capture(sub,[{role:'compact',ts:Date.now(),content:summary.text,cut}]);
+        if (job.selection.end(cut) !== cut)
+            session.messages = job.planned.session.messages.slice(0, cut).concat(job.selection.retained(cut));
+        applyCompactToSession(session,summary,cut);
+        if (sub || record?.state!=='done') persistRun(sub||record,(sub||record)?.state);
         if (sub) {
             sub.compacting = false;
             sub.compactFails = 0;
@@ -2727,12 +2605,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 : '子代理「' + record.name + '」的上下文已回收（终态记录超出上限），无法压缩');
         }
         const count = (record.session && record.session.messages || []).length;
-        if (count <= COMPACT_KEEP_TAIL) {
-            return '子代理「' + record.name + '」当前只有 ' + count + ' 条消息（≤' + COMPACT_KEEP_TAIL + '），无需压缩。';
-        }
-        if (record.session.summary) {
-            return '子代理「' + record.name + '」的上下文已经是压缩后的（已保留摘要），无需再压。';
-        }
+        if ([...subCompacts.values()].some(job => job.subId === agentId))
+            return '子代理「' + record.name + '」正在压缩上下文，本次请求已合并。';
         if(!startSubCompact(record,{auto:false}))return '未发起子代理压缩：无可释放的安全归档段或摘要请求无法开始。';
         return '已发起压缩子代理「' + record.name + '」的上下文（压缩前 ' + count + ' 条消息）。' +
             '完成后 agent_send 唤醒将以精简上下文继续；结果可在它的详情视图查看。';
@@ -3040,26 +2914,11 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         return out;
     }
 
-    // 磁盘转录补读：应用重启后内存缓存已空，但结算时落过一份到
-    // ai-artifacts/<父会话>/sub-<agentId>.txt（见 finalizeSubAgent），从那里还原过程记录。
-    // 返回 [{role, name, text}]，与 subTranscriptPush 的条目同形；读不到/文件被清返回 null。
-    async function loadAgentTranscriptFromDisk(parentSessionId: any, agentId: any) {
-        if (!backend.AIArtifactRead || !parentSessionId || !agentId) return null;
-        let text = '';
-        try {
-            text = await backend.AIArtifactRead(parentSessionId, 'sub-' + agentId);
-        } catch (e) {
-            return null;
-        }
-        const entries = parseTranscriptLines(text);
-        return entries.length ? entries : null;
-    }
-
     // ── 跨进程续跑（S6）──────────────────────────────────────────────────────
     //
     // 载入时把会话里的 agentRuns 快照重建成「可续」记录：session / profile / entry 三个
     // 活引用全部按 id 重新解析，转录来自快照。**不自动起轮**——用户可能并不想继续上次那件事，
-    // 自动续跑会消耗 token 且可能重复执行上次未完成的写操作。状态一律记 interrupted，
+    // 自动续跑会消耗 token 且可能重复执行上次未完成的写操作。运行中断记 interrupted，
     // 由用户/主代理显式触发 resumeAgentRun。
     function restoreAgentRuns(session: any) {
         if (!session || !session.id) return 0;
@@ -3069,10 +2928,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             if (subAgentRecords.has(run.id) || subAgents.has(run.id)) continue;
             const plan = resumePlanOf(run);
             const detail = run.run;
-            const profile = (typeof ctx.profileOf === 'function' && detail.profileId)
-                ? ctx.profileOf(detail.profileId) : null;
-            const entry = (profile && typeof ctx.entryOf === 'function')
-                ? ctx.entryOf(profile, detail.modelId) : null;
+            // profileOf / entryOf 的宿主参数是会话而非 id，不能让快照误命中窗口默认账号。
+            const {profiles, profileGroups} = getConfig();
+            const pinned = resolveModelRefTarget(detail.profileId + '|' + detail.modelId, profiles, profileGroups);
             subAgentRecords.set(run.id, {
                 id: run.id,
                 key: run.key,
@@ -3088,8 +2946,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 worktree: detail.worktree || null,
                 parentSessionId: run.parentSessionId,
                 rootSessionId: run.rootSessionId,
-                // 一律 interrupted：不假装还在跑，也不假装已完成。
-                state: 'interrupted',
+                state: run.state==='running' ? 'interrupted' : run.state,
                 summary: '',
                 note: plan.ok ? '进程重启，可续跑' : ('进程重启，不可续跑：' + plan.reason),
                 rounds: run.rounds,
@@ -3105,10 +2962,6 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     originSessionId: detail.originSessionId,
                     // 沿用快照里的 OpenCode 会话身份；旧快照（无该字段）补生成一个。
                     opencodeSessionId: detail.opencodeSessionId || newOpencodeSessionId(),
-                    // 编排派生标记随重建恢复；票据是进程内存私有的，跨进程续跑必然没有——
-                    // 写闸见 derived + 无票据会 fail-closed 拒绝（owns 边界不因续跑失效）。
-                    _orchestrationDerived: !!(session.orchestration || session._orchestrationDerived),
-                    _orchestrationWriteToken: '',
                     workspace: detail.workspace,
                     profileId: detail.profileId,
                     modelId: detail.modelId,
@@ -3121,8 +2974,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     capabilities: run.capabilities || null,
                     planMode: false,
                     messages: detail.messages,
-                    todos: [],
-                    changes: [],
+                    todos: detail.todos,
+                    changes: detail.changes,
                     approvedPaths: [],
                     readRoots: [],
                     summary: detail.summary || null,
@@ -3130,14 +2983,15 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     round: run.rounds,
                     worktree: detail.worktree || null,
                 },
-                profile: profile || null,
-                entry: entry || null,
+                profile: pinned?.account || null,
+                entry: pinned?.entry || null,
                 baseRound: run.baseRound,
                 continuable: plan.ok,
                 resumeAvailable: plan.ok,
                 resumeReason: plan.reason,
                 restoredAt: Date.now(),
             });
+            history.restore(subAgentRecords.get(run.id).session, session._agentHistory?.find((row:any)=>row.id===run.id));
             restored += 1;
         }
         if (restored) refreshHeadChips();

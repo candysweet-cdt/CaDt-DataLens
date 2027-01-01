@@ -20,11 +20,11 @@ type BudgetDeps = {
         busy: (id: string) => boolean;
     };
     view: {
-        isOpen: () => boolean;
+        isOpen: (id:string) => boolean;
         disposed: () => boolean;
-        attachments: () => unknown[];
+        attachments: (id:string) => unknown[];
         assemble: (session: BudgetSession, attachments: unknown[]) => Promise<PromptBundle>;
-        refresh: () => void;
+        refresh: (id:string) => void;
     };
 };
 
@@ -51,9 +51,9 @@ export function createAIContextBudget(deps: BudgetDeps) {
         return aiEstimateToolsTokens(deps.tools(session));
     }
 
-    function refreshSystemPromptEstimate(force = false): Promise<void> {
-        const session = sessions.current();
-        if (!session || view.disposed() || !view.isOpen() || sessions.busy(session.id)) return Promise.resolve();
+    function refreshSystemPromptEstimate(force = false, targetId?:string): Promise<void> {
+        const session = targetId ? sessions.byId(targetId) : sessions.current();
+        if (!session || view.disposed() || !view.isOpen(session.id) || sessions.busy(session.id)) return Promise.resolve();
         const id = session.id;
         const previous = cache.cachedAt(id);
         if (!force && Date.now() - previous < 2000) return Promise.resolve();
@@ -61,7 +61,7 @@ export function createAIContextBudget(deps: BudgetDeps) {
         if (running) return running;
 
         // 绑定此刻的附件列表；微任务执行前用户可能已切到 B，不能在 A 的请求里读 B 的附件。
-        const attachments = (view.attachments() || []).slice();
+        const attachments = (view.attachments(id) || []).slice();
         const job = Promise.resolve()
             .then(() => view.assemble(session, attachments))
             .then(bundle => {
@@ -69,7 +69,7 @@ export function createAIContextBudget(deps: BudgetDeps) {
                 if (view.disposed() || sessions.byId(id) !== session || sessions.busy(id)) return;
                 if (cache.jobOf(id) !== job || cache.cachedAt(id) !== previous) return;
                 cache.remember(id, bundle, 'estimate');
-                if (sessions.current() === session && view.isOpen()) view.refresh();
+                if ((targetId || sessions.current() === session) && view.isOpen(id)) view.refresh(id);
             })
             // 估算失败保留上次结果，不影响发送；下一次打开面板时可以再试。
             .catch(() => undefined)

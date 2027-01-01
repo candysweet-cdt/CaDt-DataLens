@@ -35,7 +35,6 @@ test('serializeVirtual：覆盖 TAB_KINDS 每一项，未知类型返回 null �
         composerExpand: baseVirtualDoc('composerExpand', 'composerExpand', {composerExpand: 's-4'}),
         // 真实形状：doc.groupMember 是复合键，agentId 在 groupMemberSpec 里
         groupmember: baseVirtualDoc('groupmember', 'groupMember', {groupMemberSpec: {groupId: 'g-1', agentId: 'a-1', name: '小明', groupTitle: '讨论组'}, groupMember: 'g-1:a-1'}),
-        orchestration: baseVirtualDoc('orchestration', 'orchestration', {orchestrationSpec: {id: 'b-1', title: '编排', workspace: 'D:/x'}}),
         apppage: baseVirtualDoc('apppage', 'appPage', {appPage: 'usage', appPageWorkspace: 'D:/x'}),
         dbTable: baseVirtualDoc('dbTable', 'dbTable', {dbTableSpec: {entryId: 'e-1', db: 'main', table: 'users'}}),
         dbConsole: baseVirtualDoc('dbConsole', 'dbConsole', {dbConsoleSpec: {entryId: 'e-2'}}),
@@ -44,11 +43,12 @@ test('serializeVirtual：覆盖 TAB_KINDS 每一项，未知类型返回 null �
         modelPreview: baseVirtualDoc('modelPreview', 'modelPreview', {modelText: 'solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid s'}),
         // 真实形状：doc.desktopOps 就是 sessionId（流水由会话消息派生，不存快照）
         desktopOps: baseVirtualDoc('desktopOps', 'desktopOps', {desktopOpsSpec: {sessionId: 's-9', title: '桌面控制'}}),
+        dlmapStudio: baseVirtualDoc('dlmapStudio', 'dlmapStudio', {mapSelection:'private.ts:1-5'}),
         // 截图标签：图只在内存仓里，重启后恢复不出来——刻意不进快照（见下方 excluded）
         captureImage: baseVirtualDoc('captureImage', 'captureImage', {captureImageSpec: {token: 'imgabc', name: '截图.png', url: '/__capture/imgabc.png', width: 10, height: 10}}),
     };
     // 刻意不进命名快照的类型：恢复不出来，存了只会多一个空标签页。
-    const excluded = new Set(['captureImage']);
+    const excluded = new Set(['captureImage','dlmapStudio']);
     for (const spec of TAB_KINDS) {
         const doc = docs[spec.kind];
         assert.ok(doc, '测试缺 ' + spec.kind + ' 的样例 doc');

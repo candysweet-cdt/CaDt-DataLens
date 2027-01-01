@@ -14,7 +14,9 @@ import {reasoningSnapshot} from '../core/ai-session-reasoning.ts';
 // 载入只把状态标成 interrupted 并标记可续，自动起轮会在用户不知情时消耗 token，且可能重复执行上次未完成的
 // 写操作——续跑必须由用户/主代理显式触发。
 
-import {aiClampInt} from '../core/ai-constants.ts';
+import {aiClampInt,AI_CHANGES_LIMIT} from '../core/ai-constants.ts';
+import {normalizeChange,normalizeTodos} from '../panel/pure-normalizers.ts';
+import {aiJoinPath} from '../core/ai-path.ts';
 import {snapshotMeta} from '../tools/isolation-provider.ts';
 import {serializeCapabilities, parseCapabilities} from './agent-capabilities.ts';
 
@@ -50,6 +52,36 @@ function trimMessages(messages: unknown): Array<Record<string, unknown>> {
     const head = list.slice(0, 1);
     const tail = list.slice(list.length - (AI_AGENT_RUN_MSG_MAX - 1));
     return head.concat(tail);
+}
+
+// 旧快照没有活动列表，只从已落盘的工具结果回填，不能把申请写入当成实际修改。
+function legacyChanges(run:any) {
+    const records:any[]=[];
+    for(const m of trimMessages(run.messages)) {
+        if(m.role!=='tool' || !m.approval || typeof m.approval!=='object') continue;
+        const a=m.approval as Record<string,any>;
+        if(a.state!=='approved') continue;
+        if(m.name==='propose_patch' && run.workspace && Array.isArray(a.result?.files)) {
+            for(const file of a.result.files) {
+                if(file?.status==='applied' && typeof file.relPath==='string' && file.relPath)
+                    records.push({...file,path:aiJoinPath(run.workspace,file.relPath),tool:m.name,time:m.ts});
+            }
+        } else if((m.name==='edit_file' || m.name==='write_file') && m.status==='done' &&
+            typeof m.content==='string' && m.content.startsWith('已应用更改：')) {
+            records.push({...a,tool:m.name,time:m.ts});
+        }
+    }
+    return records;
+}
+
+function snapshotActivity(session:any) {
+    const records=Array.isArray(session.changes)?session.changes:legacyChanges(session);
+    const changes=records.slice(-AI_CHANGES_LIMIT).map((row:any)=>{
+        const change=normalizeChange(row);
+        if(change && row.tool==='propose_patch') change.tool=row.tool;
+        return change;
+    }).filter(Boolean);
+    return {changes,todos:normalizeTodos(session.todos)};
 }
 
 /**
@@ -124,6 +156,7 @@ export function encodeAgentRun(sub: any, state?: string) {
                 }
                 : null,
             ...(session.summary?{summary:compactMetadata(session.summary)}:{}),
+            ...snapshotActivity(session),
             messages: trimMessages(session.messages),
         },
     };
@@ -192,6 +225,7 @@ export function normalizeAgentRuns(raw: any): any[] {
                     }
                     : null,
                 ...(run.summary?{summary:compactMetadata(run.summary)}:{}),
+                ...snapshotActivity(run),
                 messages: trimMessages(messages),
             },
         };

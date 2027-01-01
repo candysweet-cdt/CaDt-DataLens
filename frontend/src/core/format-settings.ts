@@ -1,8 +1,10 @@
+// @ts-check
 // core/format-settings.ts：格式默认值与默认设置数据（main.js 拆分 MB2）。
 // 纯数据 + 纯函数，无 DOM、无宿主闭包；newFileMenu 由宿主经 deps 注入，避免 core→explorer 反向依赖。
 import {pluginFormats} from './formats.ts';
 import {CODE_STYLE_AUTO} from './theme/theme-model.ts';
 import {DEFAULT_KEY_STYLE} from './keybindings.ts';
+import {normalizeComposerDisplay} from './ai-settings/composer-display.ts';
 
 export const formatDefs = [
     {id: 'json', name: 'JSON'},
@@ -129,6 +131,7 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         // 会话消息导航滑轨：面板够宽时显示用户消息刻度（默认开启，用户可在设置 → AI → 界面关闭）
         aiSessionRail: true,
         aiSendKey: 'enter',
+        ...normalizeComposerDisplay(),
         // composer 历史输入召回：只召回文本到输入框，不删会话消息；默认裸 ↑↓（空输入或浏览中触发）
         aiComposerHistory: true,
         aiComposerHistoryPrevKey: 'ArrowUp',
@@ -147,13 +150,6 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         // 认知索引（可选启用，默认关）：显式播种让 get_settings 能看到键——技能表教模型
         // 用 get_settings 查当前状态，缺省不存在会被误读成「版本不支持」。
         aiCognition: false,
-        // 多会话编排默认策略（审批卡可逐次覆盖；模型白名单是单次授权，不做全局设置）。
-        orchMaxParallel: 2,
-        orchMaxAttempts: 2,
-        orchBatchTimeoutSec: 1200,
-        orchAuditIdleSec: 7200,
-        orchFinalReview: false,
-        orchBudgetTokens: 0,
         aiShowUsage: true,
         // composer 状态栏额度胶囊（全局外显开关，默认关；需账号启用用量查询才有数据）
         aiShowQuotaPill: false,

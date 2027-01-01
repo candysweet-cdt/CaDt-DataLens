@@ -1,5 +1,5 @@
 // ai-session-normalize.ts：会话记录的**读回归一化**（N2 自 ai-panel.js 迁出）。
-import {normalizeAdvisorModelRef} from '../core/ai-advisor-model.ts';
+import {advisorSnapshot} from '../core/ai-advisor-model.ts';
 import {reasoningSnapshot} from '../core/ai-session-reasoning.ts';
 //
 // 与 chat/ai-message-normalize.ts 同族：给磁盘上来路不明的 JSON（旧版本写的、被手工改过的、
@@ -19,7 +19,6 @@ import {isConfigObject, normalizeCtxLimit, newOpencodeSessionId} from '../core/a
 import {
     normalizeArchivedUsage,
     normalizeSessionGroup,
-    normalizeSessionOrchestration,
     normalizeSessionTags,
 } from './ai-session-store.ts';
 import {normalizeChange, normalizeTodos} from '../panel/pure-normalizers.ts';
@@ -28,6 +27,7 @@ import {normalizeReminders} from '../chat/ai-reminders.ts';
 import {normalizeReadRoots} from '../security/ai-read-roots.ts';
 import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
 import {normalizeMessage} from '../chat/ai-message-normalize.ts';
+import {normalizeAgentRuns} from '../agent/ai-agent-resume.ts';
 
 import {sideModeOf,sideSourceOf} from './side-work.ts';
 
@@ -36,6 +36,9 @@ import {normalizeSessionPrivacyMode, normalizePrivacyLevel} from '../../core/ai-
 import {normalizeContinuousGoal} from '../core/ai-continuous-goal.ts';
 export function normalizeSession(raw: unknown, index = 0) {
     if (!isConfigObject(raw)) return null;
+    // 旧执行和审查会话只作为归档历史载入，不能因去掉旧权限边界而自动续跑。
+    const legacy = raw.orchestration;
+    const retired = isConfigObject(legacy) && (legacy.role === 'work' || legacy.role === 'review');
     const createdAt = Number(raw.createdAt) || Date.now();
     const messages = Array.isArray(raw.messages)
         ? raw.messages.map(normalizeMessage).filter(message => message !== null)
@@ -45,11 +48,12 @@ export function normalizeSession(raw: unknown, index = 0) {
         title: aiTextOf(raw.title) || ('会话 ' + (index + 1)),
         // 标题来源：'user' 表示用户手动改过名，自动标题（含「随对话更新」）不得覆盖。
         // 不写这一行，落盘 / 读回后钉住状态就丢了——重启后用户改的名字会被模型改写。
+        ...(raw.sideTitleDone===true ? {sideTitleDone:true} : {}),
         titleSource: raw.titleSource === 'user' || raw.titleSource === 'provider' ? raw.titleSource : '',
         createdAt,
         updatedAt: Number(raw.updatedAt) || createdAt,
         _recovered: messages.some(message => message._recovered),
-        scope: raw.scope === 'edit' || raw.scope === 'auto' || raw.scope === 'full' ? raw.scope : 'read',
+        scope: !retired && (raw.scope === 'edit' || raw.scope === 'auto' || raw.scope === 'full') ? raw.scope : 'read',
         workspace: aiTextOf(raw.workspace),
         // 无工作区会话标记：持久保留，不绑工作区、不注入工作区知识
         noWorkspace: raw.noWorkspace === true,
@@ -65,7 +69,7 @@ export function normalizeSession(raw: unknown, index = 0) {
         profileId: aiTextOf(raw.profileId),
         // 会话级模型：账号 + 条目 id（未选择时回落到窗口默认）
         modelId: aiTextOf(raw.modelId),
-        advisorModelRef: normalizeAdvisorModelRef(raw.advisorModelRef),
+        ...advisorSnapshot(raw),
         // 账号分组轮换（rotation 方案 §3.5）：会话跟随的组节点。与上面 group（用户自定义
         // 分组）无关；悬空 id（组已解散）在解析侧按「不跟随」兜底。
         accountGroupId: aiTextOf(raw.accountGroupId),
@@ -75,11 +79,14 @@ export function normalizeSession(raw: unknown, index = 0) {
         systemPrompt: aiTextOf(raw.systemPrompt),
         promptTemplateId: aiTextOf(raw.promptTemplateId),
         messages,
+        // 小快照仍内联。独立存储的快照在正文加载时补齐，列表刷新不能用空数组覆盖它。
+        ...(Array.isArray(raw.agentRuns) ? {agentRuns: normalizeAgentRuns(raw.agentRuns)} : {}),
         summary: isConfigObject(raw.summary) ? raw.summary : null,
         archived: Array.isArray(raw.archived) ? raw.archived : [],
         // 压缩归档的累计用量（只增不减）：统计行读它，归档出栈 / 重启后总量不回退。
         archivedUsage: normalizeArchivedUsage(raw.archivedUsage),
-        archivedAt: Number(raw.archivedAt) || 0,
+        archivedAt: Number(raw.archivedAt) || (retired ? createdAt : 0),
+        sideArchivedWithParent: !!raw.sideOf && !!Number(raw.archivedAt) && raw.sideArchivedWithParent === true,
         pinned: raw.pinned === true,
         // 会话自定义分组（工作区内归类）：随 meta 持久化，脏值归一成空串（= 未分组）
         group: normalizeSessionGroup(raw.group),
@@ -94,7 +101,7 @@ export function normalizeSession(raw: unknown, index = 0) {
         unread: raw.unread === 'error' ? 'error' : (raw.unread === 'done' || raw.unread === true ? 'done' : ''),
         planMode: raw.planMode === true,
         // 持续目标只存用户意图与终态；窗口运行权不随会话转移，重启后须用户恢复。
-        continuousGoal: normalizeContinuousGoal(raw.continuousGoal),
+        continuousGoal: retired ? null : normalizeContinuousGoal(raw.continuousGoal),
         // 会话级桌面控制启用（与 planMode 同族）：不写这一行，落盘 / 读回后字段就丢了，
         // 表现为「开了开关、装好了、胶囊也亮着，但 windows_control_mode 说尚未启用」
         desktopEnabled: raw.desktopEnabled === true,
@@ -152,8 +159,6 @@ export function normalizeSession(raw: unknown, index = 0) {
         sideOf: aiTextOf(raw.sideOf),
         sideChatMode: sideModeOf(raw),
         ...(raw.sideSource ? {sideSource:sideSourceOf(raw)} : {}),
-        // 编排归属（批次/仲裁角色）：随 meta 持久化；票据不落盘。
-        orchestration: normalizeSessionOrchestration(raw.orchestration),
         // 工作侧聊可共享创建时的隔离区登记；普通分支和投递不继承。
         worktree: normalizeWorktreeState(raw.worktree),
         // OpenCode 稳定会话标识：存量会话读盘时没有就补生成一个，下次保存即持久化。

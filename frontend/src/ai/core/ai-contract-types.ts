@@ -198,7 +198,6 @@ export interface AIAppConfig {
     prompts: AIAppPrompt[];
     preferences: AIAppPreference[];
     activePromptId: string;
-    autoCompactThreshold: number;
     autoCompact: boolean;
     autoTitle: boolean;
     /** 随对话更新标题（实验性，默认关）：按所有用户消息定期重算，只在主要任务变化时改动 */
@@ -216,7 +215,7 @@ export interface AIAppConfig {
     privacyMediaMode?: import('../../core/ai-settings/privacy-policy.ts').PrivacyMediaMode;
     /** 辅助任务模型（统一模型）：'账号id|模型id'；空串 = 跟随当前会话模型 */
     helperModel: string;
-    /** 辅助任务模型是否逐个配置（关 = 全部辅助任务用 helperModel） */
+    /** 关闭逐个配置时，仅标题和输入建议使用 helperModel，摘要跟随会话模型。 */
     helperPerTask: boolean;
     /** 逐个配置下各辅助任务的模型引用（'' = 跟随当前会话模型） */
     helperTaskModels: {title: string; summary: string; suggest: string};

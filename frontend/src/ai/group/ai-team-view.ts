@@ -65,7 +65,8 @@ export function createAITeamView(ctx: Dict, extras: Dict) {
             card.className = 'agentteam-card';
         }
         const head = el('div', 'agentteam-card-head');
-        head.appendChild(el('span', 'ai-agent-badge ai-agent-' + (agent.state || 'done'), stateLabel(agent.state)));
+        const tone = agent.state === 'idle' ? 'stopped' : agent.state || 'done';
+        head.appendChild(el('span', 'ai-agent-badge ai-agent-' + tone, agent.advisor?.label || stateLabel(agent.state)));
         head.appendChild(el('span', 'agentteam-name', agent.name || '子代理'));
         const metaBits = agentNodeMeta(agent);
         if (metaBits.length) head.appendChild(el('span', 'agentteam-card-meta-inline', metaBits.join(' · ')));

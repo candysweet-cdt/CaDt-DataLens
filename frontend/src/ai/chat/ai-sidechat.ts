@@ -1,7 +1,11 @@
+import {maskObjectLocators} from '../../core/ai-settings/composer-objects.ts';
+import {sideDefaultTitle,sideChatCreationError} from '../../core/conversation-policy.ts';
 // 工作侧聊共享主会话发送链路，独立持有草稿和权限。旧追问仍限制为文本问答。
 import {workSideAllowed,promoteWorkSide} from '../session/side-work.ts';
 import {forkSideHistory} from '../session/ai-session-fork.ts';
-import {createSideComposer} from './side-composer.ts';
+import {composerControl} from '../../core/text/composer-editor.ts';
+import {mountSessionInput} from './session-input-ports.ts';
+import type {ComposerSessionSpan} from './composer-serialization.ts';
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
 import {splitQuotePrefix} from './ai-quote.ts';
 import {aiTextOf, AI_WRITE_SCOPES} from '../core/ai-constants.ts';
@@ -40,6 +44,8 @@ type AISidechatCtx = {
     drafts?: ReturnType<typeof createSideDraftBook>;
     hydrate?:(s:any)=>Promise<unknown>;
     changingIsolation?:(id:string)=>boolean;
+    discardEmpty?:(session:any)=>void;
+    dropDraft?:(id:string)=>void;
     busy?: (id:string)=>boolean;
     registry?: {add:(s:any)=>unknown;remove:(s:any)=>unknown};
     getSessions: () => SideChatSession[];
@@ -49,8 +55,10 @@ type AISidechatCtx = {
     persistSessions: () => void;
     switchSession: (id: string, source?: string) => void;
     renderSessionList: () => void;
+    delivery?:{has:(id:string)=>boolean;delete:(id:string)=>void};
     readItems?:(id:string)=>any[];
-    setDraft: (id: string, text: string,items?:any[]) => void;
+    readLinks?:(id:string)=>ComposerSessionSpan[];
+    setDraft: (id: string, text: string,items?:any[],links?:ComposerSessionSpan[]) => void;
     appendParentDraft: (id: string, text: string) => boolean;
     flash: (message: string, isError?: boolean) => void;
     logActivity: (action: string, target: string, meta: Record<string, unknown>, opts?: { actor?: string; source?: string; }) => void;
@@ -85,7 +93,7 @@ export function sideChatSnapshot(source: readonly unknown[], through?: number) {
             (m.kind && m.kind !== 'sidechat-context') || typeof m.content !== 'string' || m.status === 'error') continue;
         const limit = Math.min(budget, 2200);
         // 环境块（含内嵌文本附件）存放在 user.content，不仅在结构化附件字段。
-        const body = m.role === 'user' ? splitQuotePrefix(splitTurnReminderPrefix(m.content).body).body : m.content;
+        const body = m.role === 'user' ? maskObjectLocators(splitQuotePrefix(splitTurnReminderPrefix(m.content).body).body) : m.content;
         const content = body.length > limit ? body.slice(0, limit - 1) + '…' : body;
         if (!content.trim()) continue;
         out.push({role: m.role, content, kind: 'sidechat-context', status: 'done'});
@@ -107,12 +115,23 @@ export function createAISidechat(ctx: AISidechatCtx) {
     const flash = ctx.flash;
     const logActivity = ctx.logActivity;
 
-    // 支线归属的母会话（扁平到一层）：从支线再开支线时仍归到同一个母会话。
+    // 解析所属主会话，供回传和旧问答升级使用。
     function rootOf(session: SideChatSession | null | undefined): SideChatSession | null {
         if (!session) return null;
         const sideOf = aiTextOf(session.sideOf).trim();
         if (!sideOf) return session;
         return sessionById(sideOf) || null;
+    }
+
+    // 标签页可能展示另一主会话。与会话列表的「新建侧聊」一致，先激活来源再核对归属。
+    async function openSideChatFromMessage(opts: Parameters<typeof openSideChat>[0]) {
+        const source = opts?.session;
+        if (source?.id && source !== currentSession()) {
+            if (sideChatCreationError(source) || sessionById(source.id) !== source) return;
+            await switchSession(source.id, 'side-create');
+            if (currentSession() !== source) return;
+        }
+        return openSideChat(opts);
     }
 
     // 新建支线并切过去。quote 非空时预填到新会话的输入草稿（切换后 loadComposerDraft 恢复）。
@@ -124,8 +143,10 @@ export function createAISidechat(ctx: AISidechatCtx) {
             flash('没有可挂靠的母会话', true);
             return null;
         }
-        if (isChatSession(source) || isChatSession(owner)) return null;
-        if (source.sideChatMode==='unsupported' || source._loadError || (source.sideChatMode==='work' && !workSideAllowed(source,sessionById))) {
+        // 旧问答升级时复制问答内容，但创建资格仍取所属主会话。
+        const error = sideChatCreationError(source.sideChatMode === 'ask' ? owner : source);
+        if (error) { flash(error, true); return null; }
+        if (source.archivedAt || source._loadError || isChatSession(source)) {
             flash('来源会话不可用，无法创建侧聊',true);
             return null;
         }
@@ -141,7 +162,7 @@ export function createAISidechat(ctx: AISidechatCtx) {
             flash('请先打开可用的主会话，并等待工作区切换结束', true);
             return null;
         }
-        const child = createSessionData(work ? '新会话' : '支线 · ' + (source.title || '新会话'));
+        const child = createSessionData(work ? sideDefaultTitle : '支线 · ' + (source.title || '新会话'));
         // 仅工作会话可以创建讨论支线。
         Object.assign(child, {workspace: source.workspace || '', group: source.group || '', noWorkspace: source.noWorkspace === true,
             profileId: source.profileId || '', modelId: source.modelId || '', accountGroupId: source.accountGroupId || '',
@@ -182,7 +203,7 @@ export function createAISidechat(ctx: AISidechatCtx) {
             ctx.drafts.set(child.id, draft);
             if (opts.question) setDraft(child.id, opts.question);
             const opened = ctx.openSideChatTab?.({sessionId:child.id, initialQuestion:opts.question, ownerId:owner.id,
-                title:opts.question?.slice(0,24) || '新侧聊', ownerTitle:owner.title || '', snapAt:Date.now()});
+                title:sideDefaultTitle, ownerTitle:owner.title || '', snapAt:Date.now()});
             if (!opened) {
                 ctx.drafts.delete(child.id);
                 setDraft(child.id, '');
@@ -254,7 +275,7 @@ export function createAISidechat(ctx: AISidechatCtx) {
 
     const transient = new Map<string,any[]>();
     const itemsOf=(id:string)=>ctx.readItems?.(id) || transient.get(id) || [];
-    const failed = new Map<string,{text:string;items:any[]}[]>();
+    const failed = ctx.delivery || new Set<string>();
     let mountSequence=0;
     const listeners = new Set<(id:string)=>void>();
     function onDetach(cb:(id:string)=>void) {
@@ -267,27 +288,21 @@ export function createAISidechat(ctx: AISidechatCtx) {
         failed.delete(id);
         ctx.drafts?.delete(id);
     }
-    const inputs = new Map<string,ReturnType<typeof createSideComposer>>();
-    function attachSidePaths(view:string,paths:string[]) {
+    const inputs = new Map<string,ReturnType<typeof mountSessionInput>>();
+    function attachSidePaths(view:string,paths:string[],dropPoint?:{x:number;y:number}) {
         const input=inputs.get(view);
-        if (!input) throw Error('侧聊已关闭，请重新拖放');
-        return input.attach(paths);
+        if (!input?.attach) throw Error('当前侧聊无法接收附件');
+        return input.attach(paths,dropPoint);
     }
-    function mountInput(id:string, host:any, ports:Parameters<typeof createSideComposer>[2]) {
+    function mountInput(id:string, host:any, ports:Parameters<typeof mountSessionInput>[2]) {
         const draft=ctx.drafts?.get(id);
-        const instance = createSideComposer(id,host,ports,{
+        const instance = mountSessionInput(id,host,ports,{
             initialQuote:draft?._pendingQuote,
-            failed:()=>failed.get(id) || [],
-            retain:entry=>{
-                if (!sessionById(id)) return;
-                failed.set(id,[...(failed.get(id)||[]),entry]);
-                for (const input of inputs.values()) if (input.id===id) input.recover();
-            },
-            pop:()=>{failed.get(id)?.shift(); if (!failed.get(id)?.length) failed.delete(id);},
-            load:()=>itemsOf(id),
-            save:items=>{ if (!ctx.readItems) transient.set(id,items);
-                saveDraft(id,host.input.value,items); },
+            load:()=>itemsOf(id),links:ctx.readLinks?.(id),
+            save:(items,links)=>{ if (!ctx.readItems) transient.set(id,items);
+                saveDraft(id,composerControl(host.input).value,items,false,links); },
         });
+        if(host.textOnly) return instance;
         if (draft?._pendingQuote) delete draft._pendingQuote;
         const view=id+'-'+(++mountSequence);
         host.input.closest('.ai-composer').dataset.dropComposer=view;
@@ -297,46 +312,54 @@ export function createAISidechat(ctx: AISidechatCtx) {
     }
 
     // 首次产生正文或附件草稿时登记为正常工作会话，复用会话日志和主输入框的草稿存储。
-    function saveDraft(id:string,text:string,items?:any[],explicit=false) {
+    function saveDraft(id:string,text:string,items?:any[],explicit=false,links?:ComposerSessionSpan[]) {
         const draft=ctx.drafts?.get(id);
-        if (draft && !draft._sending && (explicit || items?.length || text.trim())) {
-            draft.title=text.trim().slice(0,24) || '新侧聊';
+        if (draft && !draft._sending && (explicit || items?.length || text.trim()) && !sessionById(draft.sideOf)?.archivedAt) {
             if (ctx.registry) ctx.registry.add(draft);
             else getSessions().push(draft);
             ctx.drafts?.delete(id);
             persistSessions();
             renderSessionList();
         }
-        if (sessionById(id)) setDraft(id,text,items);
+        if (sessionById(id)) setDraft(id,text,items,links);
     }
 
     function closeDraft(id:string, text:string) {
         const draft = ctx.drafts?.get(id);
-        if (!draft) return;
+        const empty = !failed.has(id) && !text.trim() && !itemsOf(id).length && !ctx.busy?.(id) && !ctx.changingIsolation?.(id);
+        if (!draft) {
+            const session = sessionById(id);
+            if (empty && session?.sideOf && session.sideChatMode === 'work') ctx.discardEmpty?.(session);
+            return;
+        }
         if (draft._sending) {
             // 首发等待租约或模型预检时手动关页，失败后仍须能从列表找回。
             draft._closed = true;
             return;
         }
-        if (!failed.has(id) && !draft._fixedSource && !text.trim() && !itemsOf(id).length) ctx.drafts?.delete(id);
+        if (empty && !draft._pendingQuote) {
+            ctx.drafts?.delete(id);
+            transient.delete(id);
+            ctx.dropDraft?.(id);
+        }
         else {
             draft._closed = true;
-            draft.title = text.slice(0,24) || (itemsOf(id).length ? '侧聊附件' : '侧聊摘录');
         }
         renderSessionList();
     }
 
     function settings(id:string, key:string | undefined, value:string | undefined, ports:any) {
         const session:any = sessionById(id);
-        if (!session || session.sideChatMode !== 'work') return null;
+        if (!session || (session.sideOf && session.sideChatMode !== 'work') || session.sideChatMode==='unsupported') return null;
         const host = ports.host?.(id);
         const valid = () => (!ports.host || (host && ports.host(id) === host)) && sessionById(id) === session &&
-            currentSession()?.id === session.sideOf && !session._stub && workSideAllowed(session,sessionById) &&
+            (!session.sideOf || currentSession()?.id === session.sideOf) && !session._stub && !session.archivedAt && !session._loadError && workSideAllowed(session,sessionById) &&
             ((!ports.isSessionBusy(id) && !session._sending) || (key==='desktop' && value==='false'));
         if (key && valid()) {
             if (key === 'scope' && value) ports.permissionActions.setScope(value, session, valid,()=>ports.refresh?.(id));
             if (key === 'desktop') ports.permissionActions.setDesktopControlEnabled(session,value==='true',{valid});
-            if (key === 'plan') ports.permissionActions.setPlanMode(value === 'true', true, false, session);
+            if (key === 'visual' && isChatSession(session) && value) ports.permissionActions.setVisualMode(value,session);
+            if (key === 'plan' && (!isChatSession(session) || value==='false')) ports.permissionActions.setPlanMode(value === 'true', true, false, session);
         }
         return {scope:session.scope,plan:!!session.planMode};
     }
@@ -346,9 +369,8 @@ export function createAISidechat(ctx: AISidechatCtx) {
         if (!child) return send();
         if (child._sending) return {ok:false, reason:'busy'};
         const parent = sessionById(child.sideOf);
-        if (!parent || parent !== currentSession()) return {ok:false, reason:'parent'};
+        if (!parent || parent.archivedAt || parent !== currentSession()) return {ok:false, reason:'parent'};
         child._sending = true;
-        child.title = splitQuotePrefix(text).body.trim().slice(0,24) || text.slice(0,24) || '侧聊附件';
         if (ctx.registry) ctx.registry.add(child);
         else getSessions().push(child);
         let result;
@@ -395,5 +417,8 @@ export function createAISidechat(ctx: AISidechatCtx) {
             renderSessionList();
         }
     }
-    return {upgrade,hasFailed:(id:string)=>failed.has(id),saveDraft,attachSidePaths,detach,onDetach,sideDraftRows,reopenDraft,mountInput,settings, closeDraft, submitSide, rootOf, openSideChat, bringBackToParent, promoteSideChat, isSideChat};
+    function applyComposerDisplay() {
+        for(const input of inputs.values()) input.applyDisplay();
+    }
+    return {openSideChatFromMessage,applyComposerDisplay,upgrade,hasFailed:(id:string)=>failed.has(id),saveDraft,attachSidePaths,detach,onDetach,sideDraftRows,reopenDraft,mountInput,settings, closeDraft, submitSide, rootOf, openSideChat, bringBackToParent, promoteSideChat, isSideChat};
 }

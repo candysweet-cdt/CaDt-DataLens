@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import {setCompactRun} from '../../../src/ai/session/ai-compact-run.ts';
 
 import {createAITranscriptView} from '../../../src/ai/chat/ai-transcript-view.ts';
-import {setScrollHeld} from '../../../src/ai/chat/ai-scroll-runtime.ts';
+import {conversationScrollState} from '../../../src/core/conversation/conversation-scroll-state.ts';
 
 function makeEl() {
     const el: any = {
@@ -21,6 +21,7 @@ function makeEl() {
         scrollTop: 0,
         scrollHeight: 500,
         childNodes: [],
+        setAttribute(name: string, value: string) { el[name] = value; },
         classList: {remove() {}, add() {}},
         append(...nodes: any[]) { for (const node of nodes) el.appendChild(node); },
         appendChild(node: any) {
@@ -98,12 +99,12 @@ function makeEnv(options: any = {}) {
         updateContextCount: () => calls.push('updateContextCount'),
         updateScrollButton: () => calls.push('updateScrollButton'),
         updateComposerTakeover: () => calls.push('updateComposerTakeover'),
-        ensureProcessTicker: () => calls.push('ensureProcessTicker'),
+        ensureProcessTicker: (bar, id) => calls.push('ticker:' + id + ':' + bar.dataset.processStart),
         renderLoadFailureCard: () => makeEl(),
         emptyState: (kind) => { calls.push('empty:' + kind); return makeEl(); },
         profileOf: () => ({profile: true}),
-        renderWindowState: (_session, follow) => {
-            options.onWindow?.(follow);
+        renderWindowState: (_session, follow, host) => {
+            options.onWindow?.(follow, host);
             return options.bounds ?? {start: options.start || 0};
         },
         renderArchivedSummaryCard: () => {
@@ -334,6 +335,15 @@ test('空会话与无 profile 走空状态，不画轮次', () => {
     assert.ok(!empty.calls.includes('renderTurn'));
 });
 
+test('标签页单独压缩时，状态条向共享时钟登记自己的会话和起始时间', () => {
+    const env = makeEnv({incremental: true});
+    setCompactRun({id: 'job', sessionId: 's1', startedAt: 456, buffer: ''});
+    try {
+        env.view.renderSideChatInto(makeEl(), 's1');
+        assert.ok(env.calls.includes('ticker:s1:456'));
+    } finally { setCompactRun(null); }
+});
+
 test('独立压缩起止更新增量正文，已有回复流时只显示一条进度', () => {
     for (const live of [null, {startedAt: 123}]) {
         const env = makeEnv({incremental: true, live});
@@ -356,7 +366,7 @@ test('有流时画状态条并恢复限流/排队提示；无流时挂中断横�
     live.view.renderMessages();
     assert.ok(live.calls.includes('retry:等待'));
     assert.ok(live.calls.includes('queue:null'), '旧轮次的排队提示不重画');
-    assert.ok(live.calls.includes('ensureProcessTicker'));
+    assert.ok(live.calls.some(c => c.startsWith('ticker:s1:')));
 
     const idle = makeEnv();
     idle.view.renderMessages();
@@ -451,6 +461,7 @@ test('只有跟随时允许收起旧轮，上翻、编辑、选择文字和拼�
     panelHost.ownerDocument = {getSelection:()=>({isCollapsed:false,containsNode:(n:any)=>n===panelHost})};
     view.renderMessages(true);
     panelHost.ownerDocument = null;
+    const {setScrollHeld}=conversationScrollState(panelHost);
     setScrollHeld(true);
     try { view.renderMessages(true); } finally { setScrollHeld(false); }
     view.renderMessages(true);
@@ -462,11 +473,46 @@ test('支线按自身宿主判定贴底，不继承主面板状态，原位重�
     const {view} = makeEnv({incremental:true, onWindow:(follow:boolean) => flags.push(follow)});
     const host = makeEl();
     host.clientHeight = 200;
-    view.renderSideChatInto(host, 's1', false);
+    conversationScrollState(host).setStickBottom(false);
+    view.renderSideChatInto(host, 's1', true);
     host.scrollTop = 300;
+    conversationScrollState(host).setStickBottom(true);
     view.renderSideChatInto(host, 's1', false);
+    conversationScrollState(host).setStickBottom(false);
     view.renderSideChatInto(host, 's1', true);
     assert.deepEqual(flags, [false,true,false]);
+});
+
+test('回收判定拿到重绘前的实际宿主，支线和主面板分开测量', () => {
+    const roots: unknown[] = [];
+    const {view, panelHost} = makeEnv({onWindow:(_follow:boolean, host:unknown) => roots.push(host)});
+    const side = makeEl();
+    view.renderMessages();
+    view.renderSideChatInto(side, 's1');
+    view.renderMessages(true);
+    assert.equal(roots[0], panelHost);
+    assert.equal(roots[1], side);
+    assert.equal(roots[2], panelHost);
+});
+
+test('侧聊无正文时展示独立占位，展开来源或追加提问后恢复消息', () => {
+    for (const messages of [[], [{role:'user',content:'历史',sideInherited:true}], [{kind:'sidechat-context'}]] as any[][]) {
+        const {view,calls} = makeEnv({session:{messages,sideOf:'p'}});
+        const host = makeEl();
+        view.renderSideChatInto(host, 's1');
+        assert.ok(calls.includes('empty:side'));
+        assert.ok(!calls.includes('renderTurn'));
+        if (messages.length) {
+            const expanded = makeEl();
+            expanded.closest = () => expanded;
+            view.renderSideChatInto(expanded, 's1');
+            assert.ok(calls.includes('renderTurn'));
+        }
+        calls.length = 0;
+        messages.push({role:'user',content:'新问题'});
+        view.renderSideChatInto(host, 's1');
+        assert.ok(calls.includes('renderTurn'));
+    }
 });
 
 test('长历史侧聊只为可见窗口分组，展开后也按普通会话分页',()=>{

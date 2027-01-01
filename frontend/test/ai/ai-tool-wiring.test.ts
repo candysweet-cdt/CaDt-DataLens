@@ -22,6 +22,7 @@ import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS, createAIToolDefs} from '.
 import {ICONS} from '../../src/core/icons.ts';
 import {createReminderToolHandlers} from '../../src/ai/chat/ai-reminders.ts';
 import {createReadToolHandlers} from '../../src/ai/tools/bundles/read-bundle.ts';
+import {createReferenceToolHandlers} from '../../src/ai/tools/bundles/reference-bundle.ts';
 import {createMemoryToolHandlers} from '../../src/ai/tools/bundles/memory-bundle.ts';
 import {createBrowserToolHandlers} from '../../src/ai/tools/bundles/browser-bundle.ts';
 import {createTimerToolHandlers} from '../../src/ai/tools/bundles/timer-bundle.ts';
@@ -137,6 +138,9 @@ const registryKeys = new Set(
         // 只读工具七件（AP-15a）：bundle 工厂的键同样是裸标识符对象键，靠接线事实取键
         .concat(toolRegistryBlock.includes('createReadToolHandlers(')
             ? Object.keys(createReadToolHandlers({} as any))
+            : [])
+        .concat(toolRegistryBlock.includes('createReferenceToolHandlers(')
+            ? Object.keys(createReferenceToolHandlers({} as any))
             : [])
         // 记忆 / 偏好 / 技能 / 通知 / 工作日志 / 会话检索六族（AP-15b）：同上，接线事实取键
         .concat(toolRegistryBlock.includes('createMemoryToolHandlers(')
@@ -278,7 +282,7 @@ test('browser_evaluate：写权限档下发、read 档不下发、计划模式�
         externalToolsOn: () => true,
         desktopInstalledOn: () => false,
     });
-    // toolsForScope 的第三参是会话（下发桌面/编排工具时用），本档位判定与会话无关，显式补 undefined
+    // toolsForScope 的第三参是会话（下发桌面工具时用），本档位判定与会话无关，显式补 undefined
     const has = (scope, planMode) => api.toolsForScope(scope, planMode, undefined).some((t) => t.name === 'browser_evaluate');
     // 写权限档可见（执行分支弹审批卡，完全权限直通）
     assert.equal(has('edit', false), true, 'edit 档应下发 browser_evaluate');
@@ -292,12 +296,11 @@ test('browser_evaluate：写权限档下发、read 档不下发、计划模式�
     }
 });
 
-test('hidden_browser_read：跟随网页抓取来源开关；计划模式可用；子代理与编排角色不可见', () => {
+test('hidden_browser_read：跟随网页抓取来源开关；计划模式可用；子代理不可见', () => {
     const make = (externalOn) => createAIToolDefs({
         appControlOn: () => true,
         externalToolsOn: externalOn,
         desktopInstalledOn: () => false,
-        orchestrationInfoOf: (session) => (session && session.orchestration) || null,
     });
     const on = make(() => true);
     const off = make(() => false);
@@ -309,17 +312,17 @@ test('hidden_browser_read：跟随网页抓取来源开关；计划模式可用�
     // 来源开关为 off：两者一起消失
     assert.ok(!names(off, 'read', false, undefined).includes('hidden_browser_read'));
     assert.ok(!names(off, 'read', false, undefined).includes('web_fetch'));
-    // 编排 Worker / 审查者是 allow 名单制：不在名单里
-    for (const session of [
-        {id: 'w', scope: 'edit', orchestration: {role: 'work', owns: ['src/**']}},
-        {id: 'r', scope: 'read', orchestration: {role: 'review', owns: []}},
-    ]) {
-        assert.ok(!names(on, 'edit', false, session).includes('hidden_browser_read'), '编排角色不该拿到后台浏览器');
-    }
     // 子代理：allow 名单制，未登记即不可见。只看代码不看注释（注释里提到工具名不该误红）
     const subs = readFileSync(new URL('../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((line) => line.replace(/\/\/.*$/, '')).join('\n');
     assert.ok(!subs.includes('hidden_browser_read'), '子代理批量、无人值守，不该拿到后台浏览器');
+});
+
+test('read_reference：真实会话、流和访问层经宿主接入，子代理不下发', () => {
+    assert.match(panelSrc, /import \{readComposerObject\} from '.\/chat\/composer-object-access.ts'/);
+    assert.match(panelSrc, /createToolsDomain\(\{[\s\S]*?host: \{[\s\S]*?readComposerObject, streamOf,/);
+    assert.match(toolRegistryBlock, /createReferenceToolHandlers\(\{[\s\S]*?readComposerObject: host.readComposerObject,[\s\S]*?streamOf: host.streamOf,[\s\S]*?sessionById, currentScopeOf, requestActionApproval, redactToolText,/);
+    assert.doesNotMatch(subSrc, /AI_TOOL_DEFS\.read_reference\b/);
 });
 
 test('每个工具至少在一个权限档下发（四档 × 计划模式取并集）', () => {
@@ -332,16 +335,12 @@ test('每个工具至少在一个权限档下发（四档 × 计划模式取并�
         // 白名单桌面工具仍只在「已启用 + 控制模式」时注入
         desktopInstalledOn: () => true,
         desktopEnabledOn: () => true,
-        // 编排：report/control 按会话角色下发；四档并集测试要分别路过执行者 / 审查者 / 仲裁者。
-        orchestrationInfoOf: (session) => (session && session.orchestration) || null,
     });
     const sessions = [
         {id: 'plain'},
+        {id: 'workspace', mode: 'work', workspace: 'D:/fixture'},
         // 聊天会话：work_tools 入口只对 mode=chat 下发，并集要路过这一种会话形态
         {id: 'chat', mode: 'chat', noWorkspace: true},
-        {id: 'worker', scope: 'edit', orchestration: {role: 'work', owns: ['src/**']}},
-        {id: 'reviewer', scope: 'read', orchestration: {role: 'review', owns: []}},
-        {id: 'arbiter', orchestration: {role: 'arbiter', generation: 1}},
         // 持续目标只在当前运行宿主激活时给完成工具（重启不自动生效）
         {id: 'goal', continuousGoal: {id: 'g1', title: '目标', status: 'active', criteria: ['完成']}, _continuousGoalRun: 'g1'},
     ];
@@ -453,7 +452,6 @@ const PROSE_TOKENS = {
     oldString: 'edit_file 的参数，read_file 描述里提醒不要带行号',
     file: 'worktree_manage 的参数（conflict_detail 指定主根文件），其他工具描述里只是普通名词',
     ignore: 'cognition_edit 的参数；cognition_status 描述与 hint 指引去用它（Missing 噪音大的收窄出口）',
-    verify: 'orchestration_plan 的批次级验收字段；report / control 描述里只是说“会复跑验收/不要绕过验收”，不是入参',
 };
 
 test('描述里反引号标注的参数名必须已声明', () => {
@@ -518,6 +516,7 @@ test('执行分支不得读取未声明的参数', () => {
     // 独立 bundle 文件的 handler 不在构造块文本里：按 handler 体逐个对账它读的 input 字段
     // （AGENTS.md 的 AP-15 前置③：BUNDLE_SOURCES 补齐，否则独立 bundle 不参与参数校验）
     const BUNDLE_SOURCES = [
+        {file: 'ai/tools/bundles/reference-bundle.ts', keys: ['read_reference']},
         {file: 'ai/tools/bundles/read-bundle.ts', keys: ['list_dir', 'read_file', 'code_outline', 'read_image', 'read_video', 'search_text', 'glob']},
         // T1：认知索引 / 环境变量 / 待办。handler 签名同 read-bundle，input 字段对账直接复用。
         {file: 'ai/tools/bundles/cognition-bundle.ts', keys: ['cognition_read', 'cognition_edit', 'cognition_status']},

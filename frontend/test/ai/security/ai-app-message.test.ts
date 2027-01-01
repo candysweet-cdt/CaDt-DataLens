@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {APP_MESSAGE_ICONS, appMessageIcon, appMessageSource, detectAppMessage, normalizeAppMessage, normalizeAppSender, appMessageMarkdownEligible, APP_MSG_MD_MAX_CHARS} from '../../../src/ai/security/ai-app-message.ts';
+import {APP_MESSAGE_ICONS, appMessageIcon, appMessageSource, detectAppMessage, normalizeAppMessage, normalizeAppSender} from '../../../src/ai/security/ai-app-message.ts';
 import {readAllStyles} from '../../_helpers/css.ts';
 
 test('normalizeAppMessage 补齐默认值并截断超长字段', () => {
@@ -93,7 +93,6 @@ test('中断续跑指令按应用消息识别（进程强杀后点「继续回�
     assert.deepEqual(resumed, {kind: 'interrupted', label: '中断续跑', icon: ''});
     assert.equal(appMessageIcon(resumed), 'refresh');
     // 指令型：保持原文不渲染 Markdown
-    assert.equal(appMessageMarkdownEligible('interrupted', '请从中断处继续'), false);
 });
 
 test('会话投递的三种身份都能按前缀还原（用户投递 / 模型投递 / 用户广播）', () => {
@@ -116,7 +115,6 @@ test('非阻塞提问的回答按应用消息识别（前缀与 formatAsyncAnswe
     assert.deepEqual(declined, {kind: 'ask-answer', label: '提问回答 · 不回答', icon: ''});
     assert.equal(APP_MESSAGE_ICONS['ask-answer'], 'question');
     // 指令型：保持原文，不做 Markdown 渲染
-    assert.equal(appMessageMarkdownEligible('ask-answer', '问：x\n答：y'), false);
 });
 
 test('detectAppMessage：后台命令 / 后台终端的唤醒通知按前缀归类（与 build*Notice 同源）', () => {
@@ -131,27 +129,9 @@ test('detectAppMessage：后台命令 / 后台终端的唤醒通知按前缀归�
     assert.equal(APP_MESSAGE_ICONS.bgterm, 'terminal');
 });
 
-test('appMessageMarkdownEligible：仅结论型卡片渲染，指令型保持原文', () => {
-    // 结论型：子代理结算 / 提问、支线结论
-    assert.equal(appMessageMarkdownEligible('subagent', '结论：### 标题\n**加粗**'), true);
-    assert.equal(appMessageMarkdownEligible('subagent-ask', 'Q1：继续吗'), true);
-    assert.equal(appMessageMarkdownEligible('sidechat', '支线结论'), true);
-    // 指令型：git / 定时 / 计划 / 会话投递 / 工作区防护等一律原文（核对发给模型的字节）
-    assert.equal(appMessageMarkdownEligible('git', '工作区：D:/repo'), false);
-    assert.equal(appMessageMarkdownEligible('schedule', '请检查构建'), false);
-    assert.equal(appMessageMarkdownEligible('plan', '请执行计划'), false);
-    assert.equal(appMessageMarkdownEligible('session', '会议纪要'), false);
-    assert.equal(appMessageMarkdownEligible('session-user', '用户指令'), false);
-    assert.equal(appMessageMarkdownEligible('wipeguard', '73 个文件消失'), false);
-    assert.equal(appMessageMarkdownEligible('', ''), false);
-    // 超长结论退回原文，避免展开一次跑超长 markdown
-    assert.equal(appMessageMarkdownEligible('subagent', 'x'.repeat(APP_MSG_MD_MAX_CHARS)), true);
-    assert.equal(appMessageMarkdownEligible('subagent', 'x'.repeat(APP_MSG_MD_MAX_CHARS + 1)), false);
-});
-
 test('全局 .hidden 兜底规则存在且不带 !important（隐藏失效/误伤内联显示的护栏）', () => {
     const css = readAllStyles();
-    // 卡片渲染/原文视图靠 classList.toggle('hidden') 切换，依赖末尾的全局兜底。
+    // 卡片展开/收起靠 classList.toggle('hidden') 切换，依赖末尾的全局兜底。
     // 必须不带 !important，否则会压过内联 style.display 与既有 !important 显示逻辑。
     const globalRule = css.match(/^\.hidden\s*\{\s*display:\s*none\s*;?\s*\}/m);
     assert.ok(globalRule, 'style.css 末尾应有全局 .hidden { display:none } 兜底规则');

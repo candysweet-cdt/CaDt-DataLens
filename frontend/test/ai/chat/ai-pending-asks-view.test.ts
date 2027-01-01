@@ -171,3 +171,18 @@ test('弹层空态 / 胶囊图标 / 点击开关弹层', () => {
     assert.equal(env.calls.toggles.length, 1);
     assert.equal(env.calls.toggles[0], env.chip);
 });
+
+test('侧聊摘要的提问定位和关闭均绑定到本栏', () => {
+    const {view,calls} = makeEnv();
+    const session = {id:'side',messages:[{}, {toolCallId:'side-ask',ask:pendingAsk()}]};
+    const host = makeHost();
+    let jumped = -1;
+    view.renderPop(host,{showTitle:false,session,jumpToAsk:index=>{jumped=index;}});
+    assert.equal(host.children.length,1);
+    host.children[0].children[0].click();
+    host.children[0].children[1].click();
+    assert.equal(jumped,1);
+    assert.equal(calls.opened[0][1],session);
+    assert.equal(calls.dismissed[0][1],session);
+    assert.deepEqual(calls.jumped,[]);
+});

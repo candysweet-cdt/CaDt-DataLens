@@ -13,7 +13,7 @@ import (
 func TestAppServiceTableContract(t *testing.T) {
 	table := (&App{}).appServiceTable()
 	if len(table) == 0 {
-		t.Fatal("应用级服务表为空： orchestrator / MCP / 插件后台服务都没人拉起了")
+		t.Fatal("应用级服务表为空：MCP / 插件后台服务都没人拉起了")
 	}
 	index := map[string]int{}
 	for i, svc := range table {
@@ -34,7 +34,7 @@ func TestAppServiceTableContract(t *testing.T) {
 }
 
 // TestAppServiceStopOrder 把「收口顺序」的约定钉住：收口是逆序，所以声明顺序
-// 必须让 MCP 晚于插件后台服务（MCP 先停）、编排引擎最靠前（最后停）。
+// 必须让 MCP 晚于插件后台服务（MCP 先停）。
 func TestAppServiceStopOrder(t *testing.T) {
 	table := (&App{}).appServiceTable()
 	index := map[string]int{}
@@ -51,8 +51,5 @@ func TestAppServiceStopOrder(t *testing.T) {
 	}
 	if mcpAt <= pluginsAt {
 		t.Fatalf("收口按逆序执行：mcp(第 %d 项) 应晚于 plugin-services(第 %d 项) 才先停", mcpAt, pluginsAt)
-	}
-	if at, ok := index["orchestration"]; !ok || at != 0 {
-		t.Fatalf("编排引擎应排第 0 位（最后停）：实际 %d", at)
 	}
 }

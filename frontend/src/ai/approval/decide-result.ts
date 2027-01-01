@@ -27,12 +27,6 @@ export function approvalResultText(approval: ApprovalLike | null | undefined, ap
             ? (a.action === 'discard' ? '正在丢弃隔离工作区…' : '正在创建隔离工作区…')
             : '用户取消了隔离工作区操作';
     }
-    if (a.kind === 'orchestration') {
-        // 「继续编排」不是批准/拒绝二态：它是「让用户接着改计划」，文案自成一句
-        if (a.continue) return '已继续编排计划，等待你的修改意见';
-        if (approved) return a.mode === 'control' ? '已批准编排控制，正在执行…' : '已批准编排计划，正在创建…';
-        return a.mode === 'control' ? '用户取消了编排控制' : '用户取消了编排计划';
-    }
     // 兜底 = 写文件类审批
     return approved ? '正在应用更改…' : '用户放弃了本次更改';
 }
@@ -45,7 +39,6 @@ export function approvalAuditKind(approval: ApprovalLike | null | undefined): st
     if (a.kind === 'delete') return 'delete';
     if (a.kind === 'worktree') return 'worktree';
     if (a.kind === 'action') return 'action';
-    if (a.kind === 'orchestration') return 'orchestration';
     return 'write';
 }
 
@@ -56,8 +49,8 @@ export function approvalAuditSubject(approval: ApprovalLike | null | undefined):
         return isWebApproval(a) ? (webRuleSubject(a.command) || a.command) : a.command;
     }
     if (a.kind === 'worktree') return a.relPath || a.name || 'worktree';
+    if (a.kind === 'action' && a.actionName === 'read_reference') return 'read_reference';
     if (a.kind === 'action') return a.target || a.actionTitle || a.actionName || 'action';
-    if (a.kind === 'orchestration') return a.summary || a.title || 'orchestration-plan';
     return a.relPath || a.path || '';
 }
 

@@ -100,6 +100,7 @@ export function normalizePersona(raw: any) {
         assistantName: name,
         userLabel: clampTrim(src.userLabel, PERSONA_LABEL_MAX),
         replyStyle: styleOf(src.replyStyle).id,
+        mascotMode: src.mascotMode === 'quiet' || src.mascotMode === 'lively' ? src.mascotMode : 'natural',
         personaText: aiClampText(src.personaText, PERSONA_TEXT_MAX).trim(),
         customInstructions: aiClampText(src.customInstructions, PERSONA_INSTRUCTION_MAX).trim(),
     };

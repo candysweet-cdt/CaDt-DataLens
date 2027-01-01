@@ -65,6 +65,9 @@ func boundedRead(p string, limit int64) ([]byte, error) {
 func (s *Store) path(name string) string { return filepath.Join(s.root, name) }
 func (s *Store) body(k string) string    { return s.path(k + ".review") }
 func (s *Store) lock() (*sessionlock.FileLock, error) {
+	return s.lockWithin(2 * time.Second)
+}
+func (s *Store) lockWithin(wait time.Duration) (*sessionlock.FileLock, error) {
 	if !filepath.IsAbs(s.root) || filepath.Clean(s.root) == filepath.VolumeName(s.root)+string(os.PathSeparator) {
 		return nil, ErrInvalid
 	}
@@ -78,7 +81,7 @@ func (s *Store) lock() (*sessionlock.FileLock, error) {
 	if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 || (runtime.GOOS != "windows" && fi.Mode().Perm()&0077 != 0) {
 		return nil, ErrInvalid
 	}
-	return sessionlock.LockFile(s.path(".store.lock"), 2*time.Second)
+	return sessionlock.LockFile(s.path(".store.lock"), wait)
 }
 func (s *Store) load() (*index, error) {
 	b, e := boundedRead(s.path("receipts.index"), maxIndex)
@@ -149,9 +152,6 @@ func (i *index) apply(ownerKey string) {
 			if v.Pinned {
 				v.Pinned = false
 				i.Entries[k] = v
-			}
-			if v.Status == "partial" {
-				retire(i, k, "superseded")
 			}
 		}
 		keys = i.ordered(ownerKey)

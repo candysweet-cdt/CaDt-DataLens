@@ -82,10 +82,11 @@ test('ai-panel.ts：停止按钮默认点击行为零变化 + 创建悬浮选项
     assert.match(bindings, /createStopOptions\(\{stopBtn: el\.stop, \.\.\.stop\}/);
     assert.match(bindings, /releaseButtons\?\.\(\)/);
     assert.match(bindings, /el\.stop\?\.removeEventListener\('click', stop\)/);
-    assert.match(panel, /stopGeneration: \(\.\.\.args\) => stopGeneration\(\.\.\.args\)/);
+    const input=read('../../src/ai/chat/ai-input-stack.ts');
+    assert.match(input,/stop:\{stopGeneration,currentSessionId/);
     assert.match(panel, /runningBackgroundCountOf: \(id\) => subagentsMod\.runningBackgroundCountOf\(id\)/,
         '后台子代理数经 subagentsMod 惰性转发');
-    assert.match(panel, /hasLiveStream: \(\) =>/, '在飞流判定走 getter');
+    assert.match(input, /hasLiveStream:\(\)=>!!streams\.get\(currentSessionId\(\)\)/, '在飞流判定走 getter');
 });
 
 test('ai-panel.ts：stopGeneration 透传 options 给 stopSubAgentsOf，缺省行为不变', () => {

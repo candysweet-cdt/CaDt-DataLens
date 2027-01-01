@@ -9,7 +9,7 @@ import type {AIAppConfig} from '../core/ai-contract-types.ts';
 import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';
 import {helperModelRefFor} from '../../core/ai-settings/helper-models.ts';
 
-type Model = Pick<AINextSuggestionDeps, 'getConfig' | 'sendChat' | 'cancelChat' | 'configForProfile' | 'recordEffect'> & {
+type Model = Pick<AINextSuggestionDeps, 'getConfig' | 'sendChat' | 'cancelChat' | 'configForProfile' | 'recordEffect' | 'notifyFailure'> & {
     /** 按设置解析辅助任务模型目标：null = 未配置或失效，由本模块结合配置区分。 */
     helperModelTarget: (kind?: string) => {account?: any; entry?: any} | null;
 };
@@ -17,8 +17,9 @@ type Sessions = Pick<AINextSuggestionDeps, 'sessionById' | 'currentSession' | 'i
     busyOrStarting: (id: string) => boolean;
     agentsActive: () => boolean;
 };
+import {composerControl} from '../../core/text/composer-editor.ts';
 type Composer = {
-    input: HTMLTextAreaElement;
+    input: HTMLElement;
     suggestion: HTMLElement;
     attachmentCount: () => number;
     composing: () => boolean;
@@ -59,7 +60,7 @@ export function createPanelSuggestion(deps: PanelSuggestionDeps) {
         isOpen: sessions.isOpen,
         sourceModelRef: session => resolveSessionModelRef(session, model.getConfig()),
         inputState: () => ({
-            empty: !String(composer.input?.value || '').trim(),
+            empty: !composer.input || !String(composerControl(composer.input).value || '').trim(),
             attachments: composer.attachmentCount(),
             composing: composer.composing(),
         }),

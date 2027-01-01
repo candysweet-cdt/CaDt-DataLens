@@ -8,7 +8,7 @@
 // 纯函数、无 DOM、无闭包状态：面板侧只做 config 取值与薄转发。
 import type {AIAppConfig, AIAppProfile, AIAppModelEntry} from '../core/ai-contract-types.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
-import {effectiveContextWindow, findModelEntry, modelEntryOf} from '../core/ai-config-model.ts';
+import {modelSessionWindow, findModelEntry, modelEntryOf} from '../core/ai-config-model.ts';
 import {effectiveLastModelIdOf, effectiveModelsOf} from '../config/ai-account-groups.ts';
 
 export type SessionModelRef = {
@@ -68,7 +68,7 @@ export function resolveSessionModelRef(session: SessionModelBinding, config: Ses
 // 闭包那份只剩「session 缺省取 currentSession()」的薄转发，config 由调用方传入。
 export function sessionContextWindow(session: SessionModelBinding, config: SessionModelRefConfig) {
     const entry = resolveSessionModelRef(session, config).entry;
-    return effectiveContextWindow((entry && entry.contextWindow) || 128000, session && session.ctxLimit);
+    return modelSessionWindow(entry, session?.ctxLimit);
 }
 
 // 输出预留：模型条目自己的 outputWindow 优先，否则用配置的 maxTokens。

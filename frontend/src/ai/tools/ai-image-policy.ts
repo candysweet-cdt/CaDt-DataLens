@@ -127,12 +127,13 @@ function bytesOf(saved: unknown): number {
 // existing 为当前已附加的图片（已归一化的载荷，用它取源字节不现实——这里只数张数），
 // incoming 为待加入的原始文件（{size, type}），按文件名/大小/类型判断。
 // 返回 {ok:true} 或 {ok:false, code, reason}。
-export function checkSourceBatch(limits: ImageLimits | null | undefined, existingImages: unknown, incoming: unknown): { ok: boolean; code?: string; reason?: string; } {
+export function checkSourceBatch(limits: ImageLimits | null | undefined, existingImages: unknown, incoming: unknown, checkUniqueAfterEncoding=false): { ok: boolean; code?: string; reason?: string; } {
     const list = limits || DEFAULT_IMAGE_LIMITS;
     const current = Array.isArray(existingImages) ? existingImages.length : 0;
     const files = Array.isArray(incoming) ? incoming : [];
     if (!files.length) return {ok: true};
-    if (current + files.length > list.maxImagesPerMessage) {
+    // 允许判重的入口按单批限制解码工作量；编码后仍须校验唯一图数量与字节数。
+    if ((checkUniqueAfterEncoding?0:current) + files.length > list.maxImagesPerMessage) {
         return {
             ok: false,
             code: IMAGE_POLICY_CODE.TOO_MANY_IMAGES,

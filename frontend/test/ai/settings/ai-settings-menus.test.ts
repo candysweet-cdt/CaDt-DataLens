@@ -140,6 +140,7 @@ function makeEnv(over = {}) {
         },
         sessionActions: {
             newSession: () => calls.side.push('new'),
+            newChatSession: () => calls.side.push('newChat'),
             rename: () => {},
             remove: () => {},
             exportSession: () => {},
@@ -229,11 +230,22 @@ test('权限菜单：运行中「计划 / 隔离」置灰，桌面控制只按�
     assert.equal(items.find((item) => item.label === '桌面控制').disabled, true, '未安装才置灰');
 });
 
+test('工作会话在标签页仍保留隔离，并将操作交给标签页会话',()=>{
+    const env=makeEnv(), session=normalizeSession({...env.session,id:'tab'})!;
+    let target;
+    env.deps.worktree.createForSession=s=>{target=s;};
+    withFakeDom(()=>createAISettingsMenus(env.deps).showPermissionMenu({
+        anchor:env.deps.el.permission,session,option:()=>{},
+    }));
+    env.calls.menus[0].items.find(item=>item.label==='隔离工作区').action();
+    assert.equal(target,session);
+});
+
 test('工作侧聊权限菜单绑定自己的会话，隔离工作区入口不出现',()=>{
     const env=makeEnv(), calls=[];
     const before=env.session.scope;
     withFakeDom(()=>createAISettingsMenus(env.deps).showPermissionMenu({
-        anchor:env.deps.el.permission,session:normalizeSession({...env.session,id:'side',scope:'read'})!,
+        anchor:env.deps.el.permission,session:normalizeSession({...env.session,id:'side',sideOf:'parent',sideChatMode:'work',scope:'read'})!,
         option:(key,value)=>calls.push([key,value]),
     }));
     const items=env.calls.menus[0].items;
@@ -272,7 +284,7 @@ test('权限菜单：聊天会话多一行「聊天配图」子菜单（隐私�
     const items = env.calls.menus[0].items;
     // 位置：隐私保护之后、四档权限之前
     assert.deepEqual(labelsOf(items),
-        ['计划模式', '隔离工作区', '桌面控制', '隐私保护 · 关', '聊天配图 · 适中', '只读访问', '每次询问', '自动审批', '完全权限']);
+        ['桌面控制', '隐私保护 · 关', '聊天配图 · 适中', '只读访问', '每次询问', '自动审批', '完全权限']);
     const item = items.find(isVisual);
     assert.equal(item.icon, 'image');
     assert.deepEqual(item.submenu.map((sub) => sub.label), ['较多', '适中', '较少', '禁用']);
@@ -293,15 +305,18 @@ test('权限菜单：聊天会话多一行「聊天配图」子菜单（隐私�
 
 test('更多菜单（停靠档）：显示方式三项 + 过程区折叠 + 管理入口 + 设置页两个出口', () => {
     const env = makeEnv();
+    Object.assign(env.session, {messages:[{role:'user',content:'问题'}]});
     withFakeDom(() => {
         createAISettingsMenus(env.deps).showMoreMenu();
     });
     const items = env.calls.menus[0].items;
     const labels = labelsOf(items);
-    for (const label of ['显示方式', '新建侧聊', '提示词…', '记忆管理…', '技能管理…',
-        '会话数据诊断…', '对话日志目录…', '个性化设置…', '模型设置…']) {
+    for (const label of ['显示方式', '新建侧聊', '提示词与记忆', '技能管理…', '会话数据', '助手设置']) {
         assert.ok(labels.includes(label), '缺菜单项：' + label);
     }
+    const group = (name: string) => items.find(item => item.label === name).submenu;
+    assert.deepEqual(labelsOf(group('提示词与记忆')), ['提示词…', '记忆管理…']);
+    assert.deepEqual(labelsOf(group('会话数据')), ['会话数据诊断…', '对话日志目录…']);
     const modeMenu = items.find((item) => item.label === '显示方式');
     assert.equal(modeMenu.submenu.length, 6, '停靠 / 全屏 / 悬浮 + 分隔线 + 过程区始终折叠 + 过程步骤样式');
     assert.equal(modeMenu.submenu[0].checked, true, '当前停靠档要打勾');
@@ -310,9 +325,37 @@ test('更多菜单（停靠档）：显示方式三项 + 过程区折叠 + 管�
     assert.ok(styleItem && Array.isArray(styleItem.submenu), '缺「过程步骤样式」二级菜单');
     assert.deepEqual(styleItem.submenu.map((x) => x.label), ['胶囊卡片', '引用块']);
     // 设置页两个出口各带页签参数
-    items.find((item) => item.label === '个性化设置…').action();
-    items.find((item) => item.label === '模型设置…').action();
+    group('助手设置').find((item) => item.label === '个性化设置…').action();
+    group('助手设置').find((item) => item.label === '模型设置…').action();
     assert.deepEqual(env.calls.settings, ['open:persona', 'open:models']);
+});
+
+test('更多菜单：分屏时按停靠侧显示目标方向，只调用原有换侧动作', () => {
+    const {deps, calls} = makeEnv();
+    const menus = createAISettingsMenus(deps);
+    for (const [side, label, icon] of [['left', '移到右侧', 'panel-expand'], ['right', '移到左侧', 'panel-collapse']]) {
+        deps.settings.aiPanelSide = side;
+        withFakeDom(() => menus.showMoreMenu());
+        const entries = calls.menus.at(-1).items.filter((item) => /^移到[左右]侧$/.test(item.label));
+        assert.equal(entries.length, 1);
+        assert.equal(entries[0].label, label);
+        assert.equal(entries[0].icon, icon);
+        entries[0].action();
+    }
+    assert.deepEqual(calls.side, ['toggle', 'toggle']);
+    assert.deepEqual(calls.settings, [], '换侧不切显示方式');
+});
+
+test('更多菜单：面板占满、编辑区收起和全屏时不提供换侧', () => {
+    for (const state of ['ai-dock-fill', 'ai-editor-collapsed', 'fullscreen']) {
+        const parentElement = fakeEl();
+        parentElement.classList.add(state);
+        const {deps, calls} = makeEnv({panel: {parentElement}, layout: {mode: () => state === 'fullscreen' ? state : 'dock'}});
+        withFakeDom(() => createAISettingsMenus(deps).showMoreMenu());
+        const labels = labelsOf(calls.menus[0].items);
+        assert.ok(labels.includes('显示方式'));
+        assert.ok(!labels.some((label) => /^移到[左右]侧$/.test(label)), state);
+    }
 });
 
 test('更多菜单：「过程区始终折叠」写设置 + 保存 + 立即重绘', () => {
@@ -357,9 +400,81 @@ test('更多菜单（悬浮窗）：没有显示方式与群聊，改补会话�
         createAISettingsMenus(env.deps).showMoreMenu();
     });
     const labels = labelsOf(env.calls.menus[0].items);
-    assert.deepEqual(labels.slice(0, 5), ['新建会话', '重命名会话…', '删除会话', '导出会话…', '会话数据诊断…']);
+    assert.deepEqual(labels.slice(0, 4), ['新建会话', '重命名会话…', '导出会话…', '删除会话']);
+    assert.ok(labels.includes('会话数据'));
+    const rows = env.calls.menus[0].items.flatMap(i => [i, ...(i.submenu || [])]);
+    assert.equal(rows.filter(i => i.label === '会话数据诊断…').length, 1);
+    assert.equal(rows.find(i => i.label === '删除会话').danger, true);
     assert.ok(!labels.includes('显示方式'), '悬浮窗下不提供显示方式切换');
+    assert.ok(!labels.some((label) => /^移到[左右]侧$/.test(label)), '悬浮窗不提供换侧');
     assert.ok(!labels.includes('群聊'), '悬浮窗下没有侧栏群聊入口');
+});
+
+test('更多菜单：聊天只在工作工具开启期间显示工作项，紧凑头部也不能补回 Git', () => {
+    const head = fakeEl('div');
+    head.classList.add('ai-head-compact');
+    const chat = {mode: 'chat', noWorkspace: false, workTools: false};
+    const {deps, calls} = makeEnv({currentSession: () => chat, panel: {querySelector: () => head}});
+    const menus = createAISettingsMenus(deps);
+    for (const enabled of [false, true, false]) {
+        chat.workTools = enabled;
+        withFakeDom(() => menus.showMoreMenu());
+        const items = calls.menus.at(-1).items;
+        const labels = labelsOf(items);
+        for (const label of ['Git 操作', '技能管理…', '会话数据']) {
+            assert.equal(labels.includes(label), enabled, label);
+        }
+        assert.ok(!labels.includes('新建侧聊') && !labels.includes('通知运行中的会话…'));
+        assert.ok(labels.includes('提示词与记忆') && labels.includes('助手设置'));
+        const display = items.find(item => item.label === '显示方式').submenu;
+        if (enabled) {
+            assert.deepEqual(labelsOf(display).slice(-2), ['过程区始终折叠', '过程步骤样式']);
+        } else {
+            assert.deepEqual(display.map(item => item.label), ['停靠分屏', '全屏', '在独立悬浮窗打开']);
+        }
+    }
+});
+
+test('更多菜单：悬浮窗纯聊天保留会话操作，新建时继续进入聊天', () => {
+    const {deps, calls} = makeEnv({currentSession: () => ({mode: 'chat'}), layout: {floatWindow: () => true}});
+    withFakeDom(() => createAISettingsMenus(deps).showMoreMenu());
+    const items = calls.menus[0].items;
+    assert.deepEqual(labelsOf(items), ['新建聊天', '重命名会话…', '导出会话…', '删除会话', '提示词与记忆', '助手设置']);
+    items[0].action();
+    assert.deepEqual(calls.side, ['newChat']);
+});
+
+test('标签页菜单只操作目标会话，切换后旧菜单不能创建支线', () => {
+    const targets:unknown[]=[];
+    const {deps,calls}=makeEnv({
+        cross:{openSideChat:({session})=>targets.push(session)},
+        sessionActions:{diagnostics:session=>targets.push(session)},
+    });
+    const menus=createAISettingsMenus(deps);
+    const tab={id:'tab',messages:[{role:'user'}]};
+    let target:any=tab;
+    const open=()=>{
+        withFakeDom(()=>menus.showConversationMenu(fakeEl() as any,()=>target,[]));
+        return calls.menus.at(-1).items;
+    };
+    const items=open();
+    const create=items.find(i=>i.label==='新建侧聊').action;
+    create();
+    items.find(i=>i.label==='会话数据').submenu[0].action();
+    target={id:'chat',mode:'chat',workTools:false};
+    create();
+    assert.deepEqual(targets,[tab,tab]);
+    assert.deepEqual(labelsOf(open()),['提示词与记忆','助手设置']);
+});
+
+test('更多菜单：首发后才出现新建侧聊，清空后再次隐藏', () => {
+    const {deps, calls, session} = makeEnv();
+    const menus = createAISettingsMenus(deps);
+    for (const hasSent of [false, true, false]) {
+        Object.assign(session,{messages:hasSent ? [{role:'user'}] : []});
+        withFakeDom(() => menus.showMoreMenu());
+        assert.equal(labelsOf(calls.menus.at(-1).items).includes('新建侧聊'),hasSent);
+    }
 });
 
 test('更多菜单（紧凑头部）：补回换侧与 Git 操作（Git 按钮可见时）', () => {
@@ -374,13 +489,13 @@ test('更多菜单（紧凑头部）：补回换侧与 Git 操作（Git 按钮�
     });
     const items = env.calls.menus[0].items;
     const labels = labelsOf(items);
-    assert.ok(labels.includes('换到另一侧'));
+    assert.deepEqual(labels.filter((label) => /^移到[左右]侧$/.test(label)), ['移到右侧']);
     assert.ok(labels.includes('Git 操作'));
     assert.ok(labels.includes('群聊'), '非浮窗时群聊入口在显示方式之后');
     const git = items.find((item) => item.label === 'Git 操作');
     git.submenu[0].action();
     assert.deepEqual(env.calls.side, ['git:status'], 'Git 动作走宿主的 runGitAction');
-    items.find((item) => item.label === '换到另一侧').action();
+    items.find((item) => item.label === '移到右侧').action();
     assert.deepEqual(env.calls.side.slice(1), ['toggle']);
 });
 
@@ -570,4 +685,19 @@ test('用量明细：再次打开先收掉上一份（不叠层、不漏句柄�
         assert.notEqual(env.handles.usageEl, first);
         assert.equal(env.handles.usageHandle.entry.el, env.handles.usageEl, '栈里只留新的一份');
     });
+});
+
+test('聊天标签配图仅投递给目标会话，面板当前会话不变', () => {
+    const env=makeEnv();
+    const options:string[]=[];
+    withFakeDom(()=>{
+        createAISettingsMenus(env.deps).showPermissionMenu({
+            anchor:env.deps.el.permission,session:{...env.deps.currentSession(),id:'chat',mode:'chat',scope:'read',planMode:false},
+            option:(name,value)=>options.push(name+'='+value),
+        });
+    });
+    const items=env.calls.menus[0].items;
+    assert.ok(!labelsOf(items).includes('计划模式'));
+    items.find(item=>item.label?.startsWith('聊天配图')).submenu[3].action();
+    assert.deepEqual(options,['visual=off']);
 });

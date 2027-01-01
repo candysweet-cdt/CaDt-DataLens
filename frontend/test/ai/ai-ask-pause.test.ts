@@ -376,7 +376,7 @@ test('快超时高亮：≤10 秒且未暂停时挂 urgent，暂停时移除', (
 });
 
 test('收起态留白：composer 在收起态降 min-height', () => {
-    assert.match(css, /\.ai-composer:has\(> #ai-takeover > \.ai-takeover-bar\) \{[^}]*min-height: 0/,
+    assert.match(css, /\.ai-composer:has\(> \.ai-takeover > \.ai-takeover-bar\) \{[^}]*min-height: 0/,
         '收起态细条时输入框容器不再被 96px 撑高');
 });
 

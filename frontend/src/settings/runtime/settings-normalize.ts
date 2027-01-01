@@ -18,6 +18,7 @@ import {normalizeMdPreviewWidth} from '../../core/md-preview-width.ts';
 import {isValidKeyStyleId, DEFAULT_KEY_STYLE} from '../../core/keybindings.ts';
 import {WRITING_FONTS, WRITING_PAPERS} from '../../core/writing.ts';
 import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from '../../core/code-shot.ts';
+import {normalizeComposerDisplay} from '../../core/ai-settings/composer-display.ts';
 import {normalizeChatVisualMode} from '../../core/ai-settings/chat-visual-mode.ts';
 
 export interface UiFontFace {
@@ -201,6 +202,7 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     }
     s.aiPanelSide = s.aiPanelSide === 'right' ? 'right' : 'left';
     s.aiSendKey = s.aiSendKey === 'ctrl-enter' ? 'ctrl-enter' : 'enter';
+    Object.assign(s, normalizeComposerDisplay(s));
     // composer 历史输入召回：只保留启停开关，键位固定 ↑/↓（2026-12-28 移除键位自定义；强制归一回默认，清掉存量自定义值防残留）
     s.aiComposerHistory = s.aiComposerHistory !== false;
     s.aiComposerHistoryPrevKey = 'ArrowUp';

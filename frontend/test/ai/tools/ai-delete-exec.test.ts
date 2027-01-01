@@ -27,7 +27,6 @@ function makeEnv(over = {}) {
         decidePermission: () => ({decision: 'allow', source: 'auto', rule: ''}),
         persistApproval: () => calls.push('persistApproval'),
         requestDeleteApproval: async () => { calls.push('ask'); return {approved: true}; },
-        orchestration: () => null,
         backend: () => ({
             DeleteEntryRecycle: async (path) => { calls.push('recycle:' + path); deleted.push(path); },
             DeleteEntryPermanent: async (path) => { calls.push('permanent:' + path); deleted.push(path); },
@@ -208,18 +207,5 @@ test('隔离写闸：逐条判，任一条 deny 整单拒', async () => {
     const out = await mod.applyDelete(session({worktree: {name: 'wt'}}), toolMessage(),
         info([entry(), entry({path: 'D:/ws/b.ts', relPath: 'b.ts'})]));
     assert.equal(out, '主根只读：请走 worktree_manage export');
-    assert.deepEqual(deleted, []);
-});
-
-test('编排 owns 闸：任一条不在本批 owns 内 → 整单停并点名该条目', async () => {
-    const {deps, deleted} = makeEnv({
-        orchestration: () => ({
-            authorizeWrite: async (s, path) => (path.includes('b.ts') ? {allowed: false, message: '路径不在本批 owns 内'} : {allowed: true}),
-        }),
-    });
-    const mod = createAIDeleteExec(deps);
-    const out = await mod.applyDelete(session(), toolMessage(),
-        info([entry(), entry({path: 'D:/ws/b.ts', relPath: 'b.ts'})]));
-    assert.match(out, /路径不在本批 owns 内（条目 b\.ts，整单未执行）/);
     assert.deepEqual(deleted, []);
 });

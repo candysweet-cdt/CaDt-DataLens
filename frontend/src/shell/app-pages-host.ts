@@ -138,7 +138,6 @@ type AppPagePorts = {
         bridgeMountAgents(root: HTMLElement): ReturnType<Mount>;
         bridgeMountToolDiagnostics(root: HTMLElement): ReturnType<Mount>;
     } | null;
-    mountBoard: Mount;
     mountPlugins: (root: HTMLElement) => ReturnType<Mount>;
     plugins: Record<string, (root: HTMLElement, workspace?: string) => unknown>;
     devtools: Record<string, Mount>;
@@ -155,7 +154,6 @@ export function createAppPageMounters(appPagesHost: ReturnType<typeof createAppP
     return {
         ...plugins,
         'usage-stats': (root) => ports.usageStats.mount(root) ?? undefined,
-        'orchestration': ports.mountBoard,
         'patches': (root, ws) => appPagesHost.makePatchesPane(ws).mount(root, ws),
         'activity': (root) => ports.activity.mount(root) ?? undefined,
         // 首次进入可能早于面板打开。ensure 只在点击时工作，与窗口的惰性入口共享同一面板。

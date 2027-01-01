@@ -1119,6 +1119,45 @@ const mockBackend: any = {
         mockAISessions.set(key, item);
         return null;
     },
+    async AISessionWriteMetaWithRuns(id: string, data: string, runs: string) {
+        const item = mockAISessions.get(id);
+        if (!item) throw new Error('session-gone: 会话已被删除');
+        if (runs) item.agentRuns = runs;
+        item.meta = data;
+        return 0;
+    },
+    async AISessionReadAgentRuns(id: string) {
+        const runs = mockAISessions.get(id)?.agentRuns;
+        if (!runs) throw new Error('会话缺少子代理快照');
+        return runs;
+    },
+    async AISessionAppendAgentHistory(id: string, agent: string, payload: string) {
+        const item = mockAISessions.get(id);
+        if (!item) throw new Error('session-gone: 会话已被删除');
+        const {key, info, events} = JSON.parse(payload);
+        const history = item.agentHistory ||= new Map();
+        const prev = history.get(agent);
+        if (prev?.key === key) return;
+        const batches = prev?.batches || [];
+        batches.push(events);
+        history.set(agent, {key, info, batches});
+    },
+    async AISessionListAgentHistory(id: string) {
+        const history = mockAISessions.get(id)?.agentHistory;
+        return history ? Array.from(history.values(), (row: any) => JSON.stringify(row.info)) : [];
+    },
+    async AISessionReadAgentHistory(id: string, agent: string, before: number) {
+        const rows = mockAISessions.get(id)?.agentHistory?.get(agent)?.batches;
+        if (!rows) return '';
+        const end = before || rows.length, start = Math.max(0, end - 64);
+        return JSON.stringify({before: start, batches: rows.slice(start, end)});
+    },
+    async AISessionClearAgentHistory(id: string) {
+        const item = mockAISessions.get(id);
+        if (!item) return;
+        delete item.agentRuns;
+        delete item.agentHistory;
+    },
     
     // mock：会话回合租约。window.__mockSessionLeaseBusy=true 可模拟另一窗口正在跑。
     
@@ -1144,6 +1183,7 @@ const mockBackend: any = {
         window.__mockSessionLeases[key] = (window.__mockSessionLeases[key] || 0) + 1;
         return {
             acquired: true,
+            writeStamp: 'mock-turn',
             busy: false,
             owner: {pid: 1, label: String(label || 'mock')},
             stat: await this.AISessionStat(key),
@@ -2633,6 +2673,24 @@ const mockBackend: any = {
         const pat = String(pattern || '*').trim() || '*';
         const limit = Math.max(1, Math.min(Number(maxResults) || 300, 1000));
         const files = [];
+        if (pat.endsWith('/')) {
+            // 目录模式仅从 mockTree 的目录节点取相对路径，包括空目录；不再由文件名推断。
+            const prefix = String(root).replace(/\/+$/, '') + '/';
+            const directories: string[] = [];
+            const ignored = new Set(['.git', '.svn', '.hg', '.idea', '.vscode', 'node_modules', '__pycache__',
+                '.pytest_cache', '.mypy_cache', '.gradle', '.cache', '.venv', 'venv', 'site-packages']);
+            let scanned = 0;
+            for (const key of Object.keys(mockTree).sort()) {
+                if (!key.startsWith(prefix) || pat === '/') continue;
+                const path = key.slice(prefix.length);
+                if (path.toLowerCase().split('/').some(part => ignored.has(part)) ||
+                    /^\.cadt\/(?:worktree|release-probes)(?:\/|$)/i.test(path)) continue;
+                scanned++;
+                if (mockGlobMatch(pat.slice(0, -1), path, path.split('/').at(-1))) directories.push(path + '/');
+                if (directories.length >= limit) break;
+            }
+            return {files: [], directories: directories.sort(), truncated: directories.length >= limit, scanned};
+        }
         for (const item of Object.values(mockFiles) as any[]) {
             const name = String(item.name || '');
             if (!mockGlobMatch(pat, name, name)) continue;
@@ -5573,62 +5631,6 @@ const mockBackend: any = {
         }
         throw new Error('写入路径 "' + target + '" 不在任何可写根内（writableRoots：' + roots.join('、') + '）');
     },
-    // 编排 mock：让浏览器 dev 能打开审批卡 / 看板，不模拟真实调度（没有模型会话）。
-    _orch: [],
-    async OrchestrationPlanPreview(reqJSON: any) {
-        const plan = JSON.parse(reqJSON || '{}');
-        return {
-            valid: Array.isArray(plan.batches) && plan.batches.length > 0,
-            errors: Array.isArray(plan.batches) && plan.batches.length > 0 ? [] : ['至少需要一个批次'],
-            warnings: [], plan: plan,
-            waves: (plan.batches || []).map((b: any) => [b.id]),
-            reviewEnabled: !!(plan.policy && plan.policy.review),
-            finalReviewEnabled: !!(plan.policy && plan.policy.finalReview),
-            finalReviewCount: (plan.policy && plan.policy.finalReviewCount) || 0,
-            auditMinMs: 7200000,
-        };
-    },
-    async OrchestrationCreate(reqJSON: any) {
-        const plan = JSON.parse(reqJSON || '{}');
-        const id = 'orch-mock-' + (this._orch.length + 1);
-        this._orch.push({
-            id, title: plan.title, goal: plan.goal, status: 'running',
-            workspaces: [plan.workspace], parentSessionId: plan.parentSessionId,
-            policy: plan.policy || {}, stats: {dispatched: 0, done: 0, failed: 0, rework: 0, tokensUsed: 0, rounds: 0},
-            batches: (plan.batches || []).map((b: any) => ({
-                id: b.id, title: b.title, kind: 'work', spec: b.spec, owns: b.owns || [],
-                dependsOn: b.dependsOn || [], verify: b.verify || [], status: 'pending', attempts: 0,
-                writeLog: [], history: [],
-            })),
-            arbitrationQueue: [], audit: {},
-        });
-        return {id, status: 'running'};
-    },
-    async OrchestrationList() {
-        return this._orch.map((o: any) => ({
-            id: o.id, title: o.title, goal: o.goal, workspace: o.workspaces[0],
-            parentSessionId: o.parentSessionId, status: o.status,
-            totalWork: o.batches.length, doneWork: o.batches.filter((b: any) => b.status === 'done').length,
-            failedWork: o.batches.filter((b: any) => b.status === 'failed').length,
-            createdAt: 0, updatedAt: 0, hasAttention: false,
-        }));
-    },
-    async OrchestrationGet(id: any) {
-        const o = this._orch.find((x: any) => x.id === id);
-        if (!o) throw new Error('编排不存在');
-        return {orchestration: o, batches: o.batches, recentEvents: []};
-    },
-    async OrchestrationClaimBatch() { return {ok: false, reason: 'mock 不派发真实会话'}; },
-    async OrchestrationStartBatch() { throw new Error('mock 不派发真实会话'); },
-    async OrchestrationAbortStart() {},
-    async OrchestrationReport() { return {accepted: true, message: 'mock 回报已受理'}; },
-    async OrchestrationAuthorizeWrite() { return {allowed: true}; },
-    async OrchestrationTurnEvent() {},
-    async OrchestrationControl() { return {ok: true, status: 'running', message: 'mock 已受理'}; },
-    async OrchestrationUserControl() { return {ok: true, status: 'running'}; },
-    async OrchestrationDelete(id: any) { this._orch = this._orch.filter((o: any) => o.id !== id); },
-    async OrchestrationSetArbiter() {},
-    async OrchestrationReportArbiterUsage() {},
 
     // ==================== 审查补齐族（全量审查 P1） ====================
     // dev mock 曾缺 54 个绑定，缺失者在浏览器 dev 模式触达即 `undefined is not a function`
@@ -5657,7 +5659,7 @@ const mockBackend: any = {
     async RunningSessionCount() { return 0; },
     async ResolveSessionWorkspace(id: any) { return String((window.__mockSessionWorkspace || '') || ''); },
     async AISessionIndexPath() { return 'mock://appdata/ai-index.db'; },
-    async AISessionObserve(id:string) { return this.AISessionWatch(id); },
+    async AISessionObserve(_id:string,_enabled:boolean) { /* 模拟环境没有磁盘监听。 */ },
     async AISideReviewRead(_id:string, turn:string, _workspace:string) { return {status:'missing',turn}; },
     async AISessionWatch(id: any) {
         window.__mockSessionWatched = window.__mockSessionWatched || new Set();
@@ -5687,8 +5689,9 @@ const mockBackend: any = {
         if (window.__mockMemoWatch) delete window.__mockMemoWatch[String(scope) + '|' + String(workspace || '')];
     },
     // ---- AI 产物 / 工作日志 / 配置备份 ----
-    async AITurnReviewBegin() { return ''; },
-    async AITurnReviewSave() { return {attempted:false}; },
+    async AISaveFileChecked(w: any) {
+        return {saved: await this.SaveFileChecked(w.path, w.content, w.eol, w.bom, w.encoding, w.expected)};
+    },
     async AITurnReviewSeal(_session: string, turn: string) { return {status:'missing', turn}; },
     async AITurnReviewRead(_session: string, turn: string) { return {status:'missing', turn}; },
     async AITurnReviewPolicy() {},

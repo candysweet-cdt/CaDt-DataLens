@@ -120,6 +120,68 @@ function publishOnce(h: Harness, text = '补上测试') {
     return req.id;
 }
 
+test('评价绑定单次预测，主面板和侧聊可改评、撤回；关闭的菜单不能串到新会话',async()=>{
+    const h=makeHarness();
+    const events:any[]=[];
+    h.deps.recordEffect=(raw:string)=>{events.push(JSON.parse(raw));};
+    const side=h.suggestion.mountView('s1',h.deps);
+    const id=publishOnce(h);
+    assert.doesNotMatch(JSON.stringify(events),/补上测试/);
+    const editor=h.suggestion.review()!;
+    await editor.set('close');
+    assert.equal(side.review()?.reason,'close');
+    assert.equal(events.at(-1).review.id,id);
+    assert.equal(h.suggestion.snapshot().showing,'补上测试');
+    await side.review()!.set('intent');
+    assert.equal(events.at(-1).review.surface,'side');
+    assert.equal(h.suggestion.review()?.reason,'intent');
+    await editor.set();
+    assert.deepEqual(events.at(-1),{suggestionEvent:'unreview',review:{id}});
+    h.suggestion.dismiss();
+    await assert.rejects(editor.set('exact'),/已失效/);
+    assert.equal(events.filter(r=>r.review).length,3);
+    side.dispose();
+});
+
+test('刚评价即修改后发送，串行写入最终结果；不记录实际正文、会话标识或账号',async()=>{
+    const h=makeHarness({helper:{account:{name:'private-account'},entry:{model:'aux'}}});
+    const samples:any[]=[];
+    h.deps.recordEffect=(raw:string)=>{const {review}=JSON.parse(raw);if (review) samples.push(review);};
+    publishOnce(h);
+    const saved=h.suggestion.review()!.set('exact');
+    h.suggestion.adopt();
+    const finish=h.suggestion.prepareSend('补上测试和内部日志');
+    h.suggestion.invalidate('send');
+    finish!();
+    await saved;
+    await new Promise(resolve=>setImmediate(resolve));
+    const result=samples.at(-1);
+    assert.equal(result.outcome,'edited');
+    assert.equal(result.sharedChars,4);
+    assert.equal(result.target,'helper');
+    assert.equal(result.sourceModel,'m1');
+    assert.equal(result.model,'aux');
+    assert.doesNotMatch(JSON.stringify(samples),/内部日志|private-account|sessionId|baseURL|函数少了/);
+});
+
+test('评价失败不变更已保存的选项，撤回完成后不因采纳复活',async()=>{
+    const h=makeHarness();
+    let fail=false;
+    const writes:string[]=[];
+    h.deps.recordEffect=(raw:string)=>{const msg=JSON.parse(raw);if (msg.review) writes.push(msg.suggestionEvent);return fail?'写入失败':'';};
+    publishOnce(h);
+    await h.suggestion.review()!.set('repeat');
+    fail=true;
+    await assert.rejects(h.suggestion.review()!.set('close'),/写入失败/);
+    assert.equal(h.suggestion.review()?.reason,'repeat');
+    fail=false;
+    const removed=h.suggestion.review()!.set();
+    h.suggestion.adopt();
+    await removed;
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(writes,['review','review','unreview']);
+});
+
 test('预测共用一份记录，Tab 只采纳本输入框对应的会话，卸载清除覆盖层',()=>{
     const h=makeHarness(), session=h.state.current;
     h.state.current={...session,id:'other'};
@@ -134,6 +196,30 @@ test('预测共用一份记录，Tab 只采纳本输入框对应的会话，卸�
     side.dispose();
     assert.equal(seen.at(-1),'');
     assert.equal(side.adopt(),null);
+});
+
+test('输入建议：独立模型错误和超时才通知，取消、过滤、跳过及跟随来源不弹', () => {
+    for (const mode of ['source', 'skip', 'cancel', 'filter', 'empty', 'error', 'timeout']) {
+        const h = makeHarness({helper: mode === 'source' ? null : {account: {id: 'aux'}, entry: {model: 'm2'}}});
+        const notices = [];
+        h.deps.notifyFailure = (...args) => notices.push(args);
+        if (mode === 'skip') h.state.idle = false;
+        const req = sendOnce(h);
+        if (mode === 'skip') assert.equal(req, undefined);
+        else {
+            if (mode === 'timeout') h.fireTimers();
+            if (mode === 'cancel') h.suggestion.handleStreamEvent('ai-error', {id: req.id, message: '预测请求未完成'});
+            if (mode === 'filter') h.suggestion.handleStreamEvent('ai-toolcall', {id: req.id});
+            if (mode === 'empty') h.suggestion.handleStreamEvent('ai-done', {id: req.id, naturalEnd: true});
+            // 已结束任务的迟到事件不得再次通知。
+            h.suggestion.handleStreamEvent('ai-error', {id: req.id, message: 'HTTP 503'});
+        }
+        assert.equal(notices.length, ['error', 'timeout'].includes(mode) ? 1 : 0, mode);
+        if (notices.length) {
+            assert.match(notices[0][0], /输入建议/);
+            assert.match(notices[0][1], mode === 'timeout' ? /超时/ : /HTTP 503/);
+        }
+    }
 });
 
 // ===== 发起条件 =====

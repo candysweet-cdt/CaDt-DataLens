@@ -1,9 +1,10 @@
 /* AI 面板右侧摘要面板（方案 docs/unfinished-plans/ai-summary-panel.md）。
-   纯文字手风琴分区，不出现胶囊外框；「变更」固定在底部，列表在底栏文档流内向上展开。
+   标题固定，分区和文件变更共用滚动区；展开全部时不再限制列表高度。
    并排态层级用 --ai-z-summary；抽屉态层级由 core/ui/overlay-stack.ts 内联分配，dispose 后自动还原。 */
 
-#ai-summary-panel {
+:is(#ai-summary-panel, .conversation-summary) {
     position: absolute;
+    box-sizing: border-box;
     top: 0;
     right: 0;
     bottom: 0;
@@ -15,65 +16,127 @@
     border-left: 1px solid var(--border);
     z-index: var(--ai-z-summary);
     color: var(--text);
+    --sum-gutter: 14px;
+    --sum-rule: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+    --sum-tint: color-mix(in srgb, var(--text) 4%, transparent);
+    container-type: inline-size;
     font-family: var(--font-sans);
     font-size: var(--fs-12);
 }
 
-#ai-panel.ai-summary-open > #ai-summary-panel { display: flex; }
+.conversation-view.ai-summary-open > :is(#ai-summary-panel, .conversation-summary) { display: flex; }
+.conversation-view.ai-summary-open > .ai-bottom-stack > .ai-todos,
+.conversation-view.ai-summary-open > .ai-todos { display: none; }
 
-/* 并排态（非抽屉、非群聊）才给聊天列让位；抽屉态保留聊天区原宽。 */
-#ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > .ai-head,
-#ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-agent-view,
-#ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-group-host,
-#ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-messages {
-    margin-right: var(--ai-summary-w, 300px);
+/* 并排时从会话内容区扣除右栏。消息、任务和输入框在剩余空间内沿用相同的居中规则。 */
+.conversation-view {
+    box-sizing: border-box;
+    --ai-summary-offset: 0px;
 }
-#ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-messages { min-width: 0; }
-/* 居中列（工作模式与聊天模式通用）：#ai-messages 的 padding 百分比相对面板宽 W 求值，
-   ai.css 的 `#ai-panel.ai-dock .ai-messages` 不扣摘要宽 S，盒子右移 S 后被压窄 S
-   （消息列比同样右移的输入框窄 300px）。扣掉 S 后才与输入框等宽对齐。
-   原先这里只写了 .ai-chat-mode，工作模式打开摘要时消息列会被凭空压窄。 */
-#ai-panel.ai-summary-open.ai-dock:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-messages,
-#ai-panel.ai-summary-open.ai-fullscreen:not(.ai-summary-drawer):not(.ai-group-mode) > #ai-messages {
-    padding-left: max(11px, calc((100% - var(--ai-summary-w, 300px) - var(--ai-fullscreen-width, 100%)) / 2));
-    padding-right: max(11px, calc((100% - var(--ai-summary-w, 300px) - var(--ai-fullscreen-width, 100%)) / 2));
+.conversation-view.ai-summary-open:not(.ai-summary-drawer, .ai-group-mode) {
+    --ai-summary-offset: var(--ai-summary-w, 300px);
+    padding-right: var(--ai-summary-offset);
 }
-#ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > .ai-bottom-stack {
-    right: var(--ai-summary-w, 300px);
+/* 绝对定位的底栏和操作按钮以整个宿主为参照，单独让出右栏。 */
+#ai-panel.ai-summary-open > .ai-bottom-stack { right: var(--ai-summary-offset); }
+#ai-panel.ai-summary-open > .ai-scroll-btn { left: calc((100% - var(--ai-summary-offset)) / 2); }
+
+.conversation-view:not(#ai-panel):not(.ai-agent-view) { position: relative; }
+.ai-agent-view-details { display: contents; }
+.agent-history-bar[hidden], .agent-history-bar [hidden] { display: none; }
+.agent-history-bar button, .ai-agent-view-details > button:not(.ai-icon-btn) {
+    min-height: var(--ctl-h-sm);
+    padding: 0 var(--sp-3);
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: var(--fs-13)/1.4 var(--font-sans);
+    white-space: nowrap;
+    border-radius: var(--r-sm);
+    cursor: pointer;
 }
-#ai-panel.ai-summary-open:not(.ai-summary-drawer):not(.ai-group-mode) > .ai-scroll-btn {
-    left: calc((100% - var(--ai-summary-w, 300px)) / 2);
+:is(.agent-history-bar button, .ai-agent-view-details > button:not(.ai-icon-btn)):enabled:hover {
+    background: var(--hover);
+    color: var(--text);
 }
+.agent-history-bar button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+.agent-history-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: var(--sp-2) var(--agv-gutter, 12px);
+    border-bottom: 1px solid var(--border);
+    color: var(--muted);
+    font-size: var(--fs-12);
+}
+.agent-history-bar span { flex: 1; overflow-wrap: anywhere; }
+.agent-saved-message .ai-user-bubble { white-space: pre-wrap; }
+.agent-saved-message summary { cursor: pointer; color: var(--muted); font-size: var(--fs-13); }
+.agent-saved-message pre { margin: var(--sp-2) 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.agent-saved-message details pre {
+    padding: var(--sp-3);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    font: var(--fs-13)/1.6 var(--mono, monospace);
+    max-height: 55vh;
+    overflow: auto;
+}
+.sidechat-root > .conversation-summary-btn {
+    position: absolute;
+    top: 8px;
+    right: calc(var(--ai-summary-offset) + 16px);
+    width: 32px;
+    height: 28px;
+    background: var(--chat-bg);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: var(--r-full);
+    box-shadow: var(--elev-1);
+}
+.sidechat-root:has(> .conversation-summary-btn:not(.hidden)) > .sidechat-more {
+    right: calc(var(--ai-summary-offset) + 52px);
+}
+.sidechat-root:has(> .conversation-summary-btn:not(.hidden)) :is(.sidechat-banner, .sidechat-source-box:not(:empty)) {
+    padding-right: 94px;
+}
+.sidechat-root:has(> .conversation-summary-btn:not(.hidden)) .sidechat-body > :first-child:not(.empty-state) { margin-top: 42px; }
+.sidechat-root > .conversation-summary-btn:hover { background: var(--hover); color: var(--text); }
 
 /* 摘要实际可见时标题栏胶囊隐藏（DOM 保留原位，业务刷新器照常更新其数据）。 */
 #ai-panel.ai-summary-open #ai-head-chips { display: none; }
 
-/* 窄宽（抽屉）态：Codex 同款悬浮圆角卡片——挂在标题栏下方、右缘内缩，
+/* 分屏或宽度不足时共用悬浮卡片，挂在标题栏下方、右缘内缩，
    带细描边与浮层阴影，高度随内容收拢、内部滚动，聊天区不铺暗色遮罩。 */
-#ai-panel.ai-summary-drawer > #ai-summary-panel {
+.conversation-view.ai-summary-drawer > :is(#ai-summary-panel, .conversation-summary) {
     top: calc(var(--ai-head-h, 44px) + var(--sp-2));
     bottom: auto;
     right: var(--sp-4);
     height: auto;
     min-width: 0;
-    max-height: calc(100% - var(--ai-head-h, 44px) - var(--sp-6));
+    max-height: min(60%, 480px, calc(100% - var(--ai-head-h, 44px) - var(--sp-6)));
     border: 1px solid var(--line, var(--border));
     border-radius: var(--r-lg);
     box-shadow: var(--elev-2);
     overflow: hidden;
 }
-#ai-panel.ai-summary-drawer .ai-summary-body { flex: 0 1 auto; }
+.conversation-view.ai-summary-drawer > :is(#ai-summary-panel, .conversation-summary) > .ai-summary-body { flex: 0 1 auto; }
 
 #ai-summary-btn[aria-expanded="true"],
-#ai-summary-btn.active {
+#ai-summary-btn.active,
+.conversation-summary-btn.active {
     background: var(--accent-weak);
     color: var(--accent);
 }
 
+#ai-summary-btn.hidden,
+.conversation-summary-btn.hidden,
 #ai-panel.ai-group-mode #ai-summary-btn,
-#ai-panel.ai-group-mode > #ai-summary-panel { display: none; }
+#ai-panel.ai-group-mode > :is(#ai-summary-panel, .conversation-summary) { display: none; }
 body.ai-float-window.ai-float-collapsed #ai-summary-btn,
-body.ai-float-window.ai-float-collapsed #ai-summary-panel { display: none; }
+body.ai-float-window.ai-float-collapsed :is(#ai-summary-panel, .conversation-summary) { display: none; }
 
 .ai-summary-resizer {
     position: absolute;
@@ -85,7 +148,7 @@ body.ai-float-window.ai-float-collapsed #ai-summary-panel { display: none; }
     z-index: var(--ai-z-rail-hover);
     display: none;
 }
-#ai-panel.ai-summary-open:not(.ai-summary-drawer) .ai-summary-resizer { display: block; }
+.conversation-view.ai-summary-open:not(.ai-summary-drawer) > :is(#ai-summary-panel, .conversation-summary) > .ai-summary-resizer { display: block; }
 
 .ai-summary-head {
     flex: none;
@@ -94,38 +157,41 @@ body.ai-float-window.ai-float-collapsed #ai-summary-panel { display: none; }
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 var(--sp-4);
+    padding: 0 var(--sum-gutter);
 }
 .ai-summary-title { font-weight: 600; font-size: var(--fs-14); color: var(--text); }
 .ai-summary-body {
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+    overscroll-behavior: contain;
+    padding: 0 var(--sum-gutter) 10px;
 }
 
-/* Codex 式分组：小号灰色文字标签 + 组间留白，组间、标签下、底栏上均不画分割线。 */
-.ai-sum-sec { border: 0; margin-top: var(--sp-7); }
-.ai-sum-sec:first-child { margin-top: 0; }
+.ai-sum-sec { border-top: var(--sum-rule); }
 .ai-sum-sec.hidden { display: none; }
-.ai-sum-sec-head {
+.ai-sum-sec-head, .ai-sum-changes-btn {
     width: 100%;
     display: flex;
     align-items: center;
-    gap: var(--sp-2);
-    padding: var(--sp-1) var(--sp-4);
+    gap: 6px;
+    min-height: 48px;
+    padding: 10px 0;
     border: 0;
-    border-radius: 0;
+    border-radius: var(--r-xs);
     box-shadow: none;
     background: transparent;
     text-align: left;
     color: var(--muted);
     font: inherit;
-    font-size: var(--fs-12);
     cursor: pointer;
 }
-.ai-sum-sec-head:hover { background: transparent; color: var(--text); }
-.ai-sum-sec-head:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: -1px; border-radius: var(--r-xs); }
-.ai-sum-sec-name { flex: none; font-weight: 500; color: inherit; }
+.ai-sum-sec-head:disabled, .ai-sum-changes-btn:disabled { cursor: default; opacity: 1; }
+.ai-sum-sec-head > svg, .ai-sum-changes-ico { display: flex; flex: none; }
+.ai-sum-sec-name, .ai-sum-changes-label { flex: none; font-size: var(--fs-13); font-weight: 600; color: var(--text); }
+.ai-sum-sec-head:hover:enabled, .ai-sum-changes-btn:hover:enabled { color: var(--text); }
+.ai-sum-sec-head:hover:enabled .ai-sum-sec-name, .ai-sum-changes-btn:hover:enabled .ai-sum-changes-label { color: var(--accent); }
+:is(#ai-summary-panel, .conversation-summary) button:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
 .ai-sum-sec-meta {
     flex: 1 1 auto;
     min-width: 0;
@@ -140,8 +206,56 @@ body.ai-float-window.ai-float-collapsed #ai-summary-panel { display: none; }
 }
 .ai-sum-sec-chev { flex: none; display: inline-flex; color: var(--muted); opacity: .7; }
 .ai-sum-sec-chev svg { width: 12px; height: 12px; display: block; }
-.ai-sum-sec-body { padding: var(--sp-2) var(--sp-3) 0; }
-.ai-sum-sec-body.hidden { display: none; }
+.ai-sum-sec-body { padding-bottom: 14px; }
+.ai-sum-sec-body.hidden, .ai-sum-team-progress.hidden { display: none; }
+.ai-sum-side-row { display: flex; align-items: center; gap: 4px; }
+.ai-sum-side-row > .ai-session-stop { position: static; flex: none; width: 22px; height: 22px; }
+.ai-sum-side-row:is(:hover, :focus-within) > .ai-session-stop { opacity: 1; }
+.ai-sum-side {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 7px 6px;
+    text-align: left;
+    font: inherit;
+    color: var(--text);
+    border: 0;
+    border-radius: var(--r-sm);
+    background: transparent;
+}
+.ai-sum-side > :first-child { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ai-sum-side-statuses { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.ai-sum-side-statuses:empty { display: none; }
+.ai-sum-side:enabled { cursor: pointer; }
+.ai-sum-side:enabled:hover { background: var(--hover); color: var(--accent); }
+.ai-sum-sec[data-open="true"] .ai-sum-sec-head { min-height: 41px; padding-bottom: 6px; }
+.ai-sum-team-progress.app-progress { height: 3px; margin: 0 0 5px; border-radius: var(--r-full); background: var(--hover); }
+.ai-sum-team-progress .app-progress-fill { background: var(--green); }
+:is(#ai-summary-panel, .conversation-summary) .ai-agent-tree-row { align-items: flex-start; padding: 6px 0 6px calc(var(--ai-lv, 0) * 12px); gap: 3px; }
+:is(#ai-summary-panel, .conversation-summary) .ai-agent-tree-row[data-nested="1"]::before { left: calc(6px + (var(--ai-lv, 1) - 1) * 12px); }
+:is(#ai-summary-panel, .conversation-summary) .ai-agent-tree-row .ai-chips-row-main { align-items: flex-start; font-size: var(--fs-12); line-height: 1.5; }
+:is(#ai-summary-panel, .conversation-summary) .ai-agent-tree-row .ai-chips-main { gap: 2px; }
+:is(#ai-summary-panel, .conversation-summary) .ai-agent-tree-row .ai-chips-go { padding-top: 3px; }
+.ai-sum-avatar { flex: none; display: grid; place-items: center; width: 28px; height: 28px; background: var(--sum-tint); border-radius: var(--r-md); }
+.ai-sum-agent-line, .ai-sum-agent-state, .ai-sum-agent-state > span { display: flex; align-items: center; gap: 5px; }
+.ai-sum-agent-line { justify-content: space-between; }
+.ai-sum-agent-line .ai-chips-name { font-size: var(--fs-13); }
+.ai-sum-agent-state { flex: none; gap: 4px; color: var(--muted); }
+.ai-sum-agent-state:has(.ai-agent-done) { color: var(--green); }
+.ai-sum-agent-state:has(.ai-agent-running) { color: var(--accent); }
+.ai-sum-agent-state:has(.ai-agent-error) { color: var(--red); }
+:is(#ai-summary-panel, .conversation-summary) .ai-sum-agent-state .ai-agent-badge { margin: 0; }
+.ai-sum-agent-task { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.ai-sum-agent-task:empty, :is(#ai-summary-panel, .conversation-summary) .ai-agent-tree-row .ai-chips-sub:empty { display: none; }
+.ai-sum-team-bar .ai-chips-pop-action {
+    display: flex; align-items: center; justify-content: center; gap: 5px; width: 100%; min-height: 25px;
+    margin-top: 5px; border: 1px solid var(--border); border-radius: var(--r-full); color: var(--muted); font: inherit;
+}
+.ai-sum-team-bar .ai-chips-pop-action span { display: flex; }
+.ai-sum-team-bar .ai-chips-pop-action:hover { background: var(--hover); color: var(--text); }
 
 /* 自定义分区（桌面控制、隔离区）的纯文字正文与纯文字动作 */
 .ai-sum-kv {
@@ -164,12 +278,12 @@ body.ai-float-window.ai-float-collapsed #ai-summary-panel { display: none; }
 .ai-sum-action-btn:hover { color: var(--accent); background: transparent; }
 
 /* 复用列表里的徽标/档位小标签在摘要内全部压平为纯文字（保留语义文字色，去掉底色/圆角/边框/胶囊内边距）。 */
-#ai-summary-panel .ai-chip { display: none; }
-#ai-summary-panel .ai-agent-badge,
-#ai-summary-panel .ai-queue-pop-badge,
-#ai-summary-panel .ai-timer-badge,
-#ai-summary-panel .ai-sched-badge,
-#ai-summary-panel .ai-mailbox-kind {
+:is(#ai-summary-panel, .conversation-summary) .ai-chip { display: none; }
+:is(#ai-summary-panel, .conversation-summary) .ai-agent-badge,
+:is(#ai-summary-panel, .conversation-summary) .ai-queue-pop-badge,
+:is(#ai-summary-panel, .conversation-summary) .ai-timer-badge,
+:is(#ai-summary-panel, .conversation-summary) .ai-sched-badge,
+:is(#ai-summary-panel, .conversation-summary) .ai-mailbox-kind {
     background: transparent;
     background-color: transparent;
     border: 0;
@@ -185,47 +299,17 @@ body.ai-float-window.ai-float-collapsed #ai-summary-panel { display: none; }
     overflow: hidden;
     text-overflow: ellipsis;
 }
-#ai-summary-panel .ai-chips-pop-title:not(:has(button)) { display: none; }
+:is(#ai-summary-panel, .conversation-summary) .ai-chips-pop-title:not(:has(button)) { display: none; }
 
-/* 底部「变更」dock：列表在按钮上方、同处纵向 flex 文档流，向上生长、独立滚动。 */
-.ai-summary-foot {
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    border-top: 0;
-    background: var(--chat-bg);
-}
-.ai-sum-changes-list {
-    flex: 0 1 auto;
-    min-height: 0;
-    overflow: auto;
-    max-height: var(--ai-sum-changes-max, 300px);
-}
-.ai-sum-changes-list.hidden { display: none; }
-.ai-sum-changes-btn {
-    flex: none;
-    width: 100%;
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    padding: var(--sp-3) var(--sp-4);
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    box-shadow: none;
-    color: var(--text);
-    font: inherit;
-    cursor: pointer;
-    text-align: left;
-}
-.ai-sum-changes-btn:hover:not(:disabled) { background: var(--hover); }
-.ai-sum-changes-btn:disabled { cursor: default; color: var(--muted); opacity: 1; }
-.ai-sum-changes-btn:disabled #ai-changes-count { color: var(--muted); }
-.ai-sum-changes-ico { flex: none; display: inline-flex; color: var(--muted); }
-.ai-sum-changes-ico svg { width: 14px; height: 14px; display: block; }
-.ai-sum-changes-label { flex: none; font-weight: 500; }
-#ai-changes-count { flex: none; color: var(--text); font-variant-numeric: tabular-nums; }
+/* 文件变更：默认限制列表高度；展开全部时交给摘要外层滚动。 */
+.ai-summary-foot { border-top: var(--sum-rule); }
+.ai-sum-changes-list.hidden, .ai-sum-folder-files.hidden { display: none; }
+.ai-sum-changes-btn[aria-expanded="true"] { min-height: 42px; padding-bottom: 6px; }
+#ai-changes-count, .conversation-summary [id$="-ai-changes-count"] { flex: none; font-variant-numeric: tabular-nums; }
+.ai-sum-change-view.seg-ctl { padding: 0; background: transparent; border: 0; margin-bottom: 5px; }
+.ai-sum-change-view .seg-ctl-thumb { background: var(--hover); border: 0; border-radius: var(--r-full); box-shadow: none; }
+.ai-sum-change-view.seg-ctl .seg-ctl-item { padding: 2px 12px; font-size: var(--fs-12); border-radius: var(--r-full); }
+.ai-sum-change-rows:not(.is-full) { max-height: var(--ai-sum-changes-max, 300px); overflow: auto; }
 .ai-sum-changes-stat {
     margin-left: auto;
     display: inline-flex;
@@ -238,25 +322,45 @@ body.ai-float-window.ai-float-collapsed #ai-summary-panel { display: none; }
 .ai-sum-changes-chev { flex: none; display: inline-flex; color: var(--muted); }
 .ai-sum-changes-chev svg { width: 12px; height: 12px; display: block; }
 
-#ai-summary-panel .ai-change-row {
+:is(#ai-summary-panel, .conversation-summary) .ai-change-row, .ai-sum-folder, .ai-sum-all-changes {
     width: 100%;
+    min-height: 29px;
     display: flex;
     align-items: center;
-    gap: var(--sp-2);
-    padding: var(--sp-2) var(--sp-3);
+    gap: 6px;
+    padding: 4px 0;
     border: 0;
-    border-radius: 0;
+    border-radius: var(--r-xs);
     background: transparent;
     color: var(--text);
     font: inherit;
     text-align: left;
     cursor: pointer;
 }
-#ai-summary-panel .ai-change-row:hover { background: var(--hover); }
-#ai-summary-panel .ai-change-path {
+:is(#ai-summary-panel, .conversation-summary) .ai-change-row:hover, .ai-sum-folder:hover, .ai-sum-all-changes:hover { background: var(--hover); }
+.ai-sum-folder-arrow, .ai-sum-folder-icon, .ai-sum-all-changes > svg, .ai-sum-all-changes > span:last-child { flex: none; display: flex; color: var(--muted); }
+:is(#ai-summary-panel, .conversation-summary) .ai-sum-folder-files .ai-change-row { padding-left: 17px; }
+.ai-sum-all-changes { border-top: var(--sum-rule); min-height: 42px; margin-top: 10px; padding-top: 9px; border-radius: 0; }
+.ai-sum-all-changes > span:last-child { margin-left: auto; }
+.ai-sum-changes-stat { min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
+@container (max-width: 279px) {
+    .ai-summary-head, .ai-summary-body { --sum-gutter: 10px; }
+    .ai-sum-sec-head, .ai-sum-changes-btn { gap: 4px; }
+    .ai-sum-avatar { width: 22px; height: 22px; }
+    :is(#ai-summary-panel, .conversation-summary) .ai-agent-tree-row[data-nested] .ai-sum-avatar { display: none; }
+    .ai-sum-sec-meta { white-space: normal; }
+}
+:is(#ai-summary-panel, .conversation-summary) .ai-change-path {
     flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.sidechat-root > .sidechat-more.conversation-goal {
+    right: calc(var(--ai-summary-offset, 0px) + 52px);
+}
+.sidechat-root:has(> .conversation-summary-btn:not(.hidden)) > .sidechat-more.conversation-goal {
+    right: calc(var(--ai-summary-offset, 0px) + 88px);
 }

@@ -38,7 +38,9 @@ test('ai-composer.js：keyup 结算触发停止，与停止按钮同一条路径
 
 test('ai-panel.ts：输入框 keyup 监听 + composerMod 转发 + ctx 注入 stopGeneration', () => {
     const src = stripTypes(read('ai/chat/ai-input-bindings.ts') + read('ai/chat/ai-input-stack.ts'));
-    assert.match(read('ai/ai-panel.ts'), /composer: composerMod/);
+    assert.match(read('ai/ai-panel.ts'), /composerMod\.connectView\(/);
+    assert.match(read('ai/chat/session-input-ports.ts'), /composer\.connectView\(/);
+    assert.match(src,/composer:\s*editor,stop:\s*host\.stop/);
     assert.match(src, /el\.input\.addEventListener\('keyup', handleComposerKeyUp\);/,
         'keyup 与 keydown 同挂输入框——只有 composer 聚焦时手势才生效');
     assert.match(src, /const \{handleComposerKey, handleComposerKeyUp, handleInputPaste\} = composer;/,

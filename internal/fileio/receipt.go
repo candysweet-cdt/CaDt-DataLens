@@ -4,6 +4,7 @@ package fileio
 // lock over arbitrary OS writers and is not an API for reversing mutations.
 import (
 	"bytes"
+	"datalens/internal/appdata"
 	"datalens/internal/chardec"
 	"errors"
 	"os"
@@ -21,37 +22,39 @@ type WriteReceipt struct {
 	BeforeExists                               bool
 }
 type receiptCapture struct {
-	absent, attempted bool
-	allowed           func() bool
-	receipt           *WriteReceipt
+	absent  bool
+	observe bool
+	valid   func() bool
+	receipt *WriteReceipt
 }
 
 func receiptText(raw []byte) bool { return utf8.Valid(raw) && bytes.IndexByte(raw, 0) < 0 }
 
-// SaveTextWithReceipt is a Go-only entry. expectAbsent is a real no-replace
-// condition, not SaveFileChecked's legacy empty-string unconditional save.
-// Only ErrReceiptUnavailable guarantees that no mutation was attempted.
-func SaveTextWithReceipt(path, content, eol string, bom bool, encoding, expected string, expectAbsent bool, allowed func() bool) (*SaveFileResult, *WriteReceipt, error) {
-	switch strings.ToLower(strings.TrimSpace(encoding)) {
-	case "", "auto", "utf-8", "utf8", "us-ascii":
-	default:
-		return nil, nil, ErrReceiptUnavailable
+// CheckedTextWrite 的版本条件、写权和可选回执彼此独立。仅 Go 调用，不接受前端提供的前态。
+type CheckedTextWrite struct {
+	Path, Content, EOL, Encoding, Expected string
+	BOM, Absent, Observe                   bool
+}
+
+func SaveTurnText(w CheckedTextWrite, valid func() bool) (*SaveFileResult, *WriteReceipt, error) {
+	if appdata.BlocksTurnReview(w.Path, false) {
+		return nil, nil, appdata.ErrPrivateReview
 	}
-	if allowed == nil || (!expectAbsent && !strings.HasPrefix(expected, "v1:")) || (expectAbsent && expected != "") || len(content) > receiptLimit || !allowed() {
-		return nil, nil, ErrReceiptUnavailable
+	if valid == nil || w.Absent != (strings.TrimSpace(w.Expected) == "") {
+		return nil, nil, errors.New("缺少写入版本条件或写权")
 	}
-	raw, err := chardec.BuildDocumentBytes(content, eol, bom, encoding)
+	raw, err := chardec.BuildDocumentBytes(w.Content, w.EOL, w.BOM, w.Encoding)
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(raw) > receiptLimit || !receiptText(raw) {
-		return nil, nil, ErrReceiptUnavailable
+	observe := w.Observe && (w.Absent || strings.HasPrefix(w.Expected, "v1:")) && len(raw) <= receiptLimit && receiptText(raw)
+	switch strings.ToLower(strings.TrimSpace(w.Encoding)) {
+	case "", "auto", "utf-8", "utf8", "us-ascii":
+	default:
+		observe = false
 	}
-	capture := receiptCapture{absent: expectAbsent, allowed: allowed}
-	saved, err := saveCheckedReceipt(path, raw, expected, &capture)
-	if capture.attempted && errors.Is(err, ErrReceiptUnavailable) {
-		return nil, nil, errors.New("write outcome unconfirmed")
-	}
+	capture := receiptCapture{absent: w.Absent, observe: observe, valid: valid}
+	saved, err := saveCheckedReceipt(w.Path, raw, w.Expected, &capture)
 	return saved, capture.receipt, err
 }
 

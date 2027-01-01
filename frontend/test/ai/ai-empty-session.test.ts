@@ -52,8 +52,8 @@ test('空会话切走即删：switchSession 与 newSession 都先存草稿再删
     //（见 ai-draft-hygiene.test.ts），真实跨会话切换仍是「先存草稿再删空会话」。
     // 切换流程搬进 session/ai-session-navigation.ts（实现唯一），切片改指那里
     const nav = read(join('ai', 'session', 'ai-session-navigation.ts'));
-    const switchBlock = nav.match(/const previous = deps\.sessions\.current\(\);[\s\S]*?const sameSession = !!\(previous && previous\.id === id\);\s*if \(previous && !sameSession\) \{[\s\S]*?\n        \}/);
-    assert.ok(switchBlock, 'switchSession 里应有 previous 处理块（含 sameSession 守卫）');
+    const switchBlock = nav.match(/view\.switchSession\(id,\{\s*previousId:previous\?\.id[^}]*save:\(\)=>\{[^}]+\}/);
+    assert.ok(switchBlock, '公共切换流程在离开旧会话时保存草稿');
     assert.match(switchBlock[0], /deps\.drafts\.save\(previous\.id\);/);
     assert.match(switchBlock[0], /deps\.drafts\.discardVirgin\(previous\);/);
     assert.ok(
@@ -93,7 +93,7 @@ test('草稿按工作区暂存：槽键统一为归一化工作区路径', () =>
     const stash = mod.match(/function stashWorkspace\(session: SessionLike\) \{[\s\S]*?\n    \}/);
     assert.ok(stash, '缺少 stashWorkspace');
     assert.match(stash[0], /const key = deps\.workspaceKeyOf\(session\);/);
-    assert.match(stash[0], /workspaceDrafts\.set\(key, \{text, attachments\}\);/);
+    assert.match(stash[0], /workspaceDrafts\.set\(key, \{text, attachments,\.\.\.fields\}\);/);
 
     const take = mod.match(/function takeWorkspace\(session: SessionLike\) \{[\s\S]*?\n    \}/);
     assert.ok(take, '缺少 takeWorkspace');
@@ -127,7 +127,7 @@ test('图片附件随草稿走：stash 复制附件，回填时恢复', () => {
 });
 
 test('复用当前空会话时也接回工作区草稿，但不覆盖正在写的输入', () => {
-    assert.match(sessionFactory, /typing: \(\) => [^\n]*el\.input\.value[^\n]*composer\(\)\.getAttachments\(\)\.length > 0/);
+    assert.match(sessionFactory, /typing: \(\) => [^\n]*composerControl\(el\.input\)\.value[^\n]*composer\(\)\.getAttachments\(\)\.length > 0/);
     const reuse = read('ai/session/ai-session-activation.ts').match(/if \(!view\.typing\(\) && sessions\.isVirgin\(current\)\) drafts\.load\(current\.id, current\);/);
     assert.ok(reuse, '复用分支应先判断输入框是否已有内容，再把工作区草稿接回来');
 });

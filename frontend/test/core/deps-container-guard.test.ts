@@ -37,8 +37,6 @@ const BASELINE = new Map([
     // ：`ai/chat/ai-takeover.ts|AITakeoverDeps|pendingApprovals` 已从本表删除——
     // 该字段不再是容器（原 `Map` → 显式 `{set, get}` 写/读口），守卫判据不再命中；
     // 顺带纠正原注释「不写」的不实：takeover 确实经 `registerPendingApproval` 写它。
-    ['ai/agent/ai-agent-view.ts|AIAgentViewDeps|agentRegistry',
-        '✅只读：只 .get(view.toolCallId) 查归属，不写（注释见于本文件 505 行）'],
     // 2026-12-05 S2 契约收口：agentRegistry 从 any 收成 Map 后本守卫第一次看见它。
     // HUD 只 for..of 遍历它拼列表条目（listAgentsForHud），注册 / 写入全部在 ai-subagents 的
     // 派单路径（本模块是唯一所有者），HUD 拿的是同源活引用的只读面。

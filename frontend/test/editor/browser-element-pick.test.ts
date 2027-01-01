@@ -1,17 +1,16 @@
 // browser-element-pick.test.ts：拾取会话的通道优先级 / 轮询兜底 / 超时 / 收尾分支。
 //
-// 全部用假 backend 与缩短的窗口（liveGraceMs / pollIntervalMs / nullGiveupMs），
+// 用假 backend 和模拟时钟推进宽限期与轮询，flush 等当前 Promise 链执行完。
 // 不依赖 WebView2；Go 侧的 MessageCallback 见 internal/browser/browser_pick_test.go。
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {setImmediate as flush} from 'node:timers/promises';
 import {
     decodePoll,
     normalizeShotDataUrl,
     startBrowserElementPick,
 } from '../../src/editor/views/browser-element-pick.ts';
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 type FakeBackend = {
     calls: {start: number; stop: number; eval: number};
@@ -39,7 +38,8 @@ function fakeBackend(evalResult: (index: number) => string): FakeBackend {
 
 const windowOpts = {liveGraceMs: 5, pollIntervalMs: 5, timeoutMs: 200};
 
-test('实时消息优先：宽限期内交付且不再轮询', async () => {
+test('实时消息优先：宽限期内交付且不再轮询', async (t) => {
+    t.mock.timers.enable({apis: ['setTimeout']});
     const backend = fakeBackend(() => 'null');
     let picked: any = null;
     let cancelled = '';
@@ -55,31 +55,42 @@ test('实时消息优先：宽限期内交付且不再轮询', async () => {
             cancelled = reason;
         },
     });
-    await wait(5);
+    await flush();
+    t.mock.timers.tick(5);
     assert.equal(session.deliverLive({picks: [{selector: '#a'}]}), true);
-    await wait(10);
+    await flush();
+    t.mock.timers.tick(windowOpts.timeoutMs);
+    await flush();
     assert.equal(cancelled, '');
     assert.equal(picked && picked.picks.length, 1);
     assert.equal(backend.calls.stop, 1, '收尾必须调用 BrowserStopPick');
     assert.equal(backend.calls.eval, 0, '实时已到达，不应再轮询');
 });
 
-test('轮询兜底：宽限期内没有实时消息时读到结果', async () => {
+test('轮询兜底：宽限期内没有实时消息时读到结果', async (t) => {
+    t.mock.timers.enable({apis: ['setTimeout']});
     const backend = fakeBackend(() => JSON.stringify({picks: [{selector: '#b'}], done: true}));
-    let picked: any = null;
+    const picked: unknown[] = [];
+    const cancelled: string[] = [];
     startBrowserElementPick({
         docId: 'd2',
         backend,
         ...windowOpts,
-        onPicked: (payload) => {
-            picked = payload;
-        },
-        onCancelled: () => {},
+        onPicked: (payload) => { picked.push(payload.picks); },
+        onCancelled: (reason) => { cancelled.push(reason); },
     });
-    await wait(60);
-    assert.ok(picked, '轮询应交付结果');
-    assert.equal(backend.calls.eval > 0, true);
-    assert.equal(backend.calls.stop, 1);
+    await flush(); // arm 等待 BrowserStartPick 后才登记宽限定时器
+    t.mock.timers.tick(windowOpts.liveGraceMs - 1);
+    assert.equal(backend.calls.eval, 0, '宽限期内优先等实时消息');
+    t.mock.timers.tick(1);
+    t.mock.timers.tick(0); // 宽限回调再调度首次轮询
+    await flush();
+    assert.deepEqual(picked, [[{selector: '#b'}]], '首次轮询应交付选中的元素');
+    assert.deepEqual(backend.calls, {start: 1, eval: 1, stop: 1});
+    t.mock.timers.tick(windowOpts.timeoutMs);
+    await flush();
+    assert.equal(backend.calls.eval, 1, '交付后不再轮询');
+    assert.deepEqual(cancelled, []);
 });
 
 test('取消：页面里按 Esc 后轮询读到 cancelled', async (t) => {
@@ -93,12 +104,10 @@ test('取消：页面里按 Esc 后轮询读到 cancelled', async (t) => {
         onPicked: () => { assert.fail('不应交付'); },
         onCancelled: reason => { cancelled = reason; },
     });
-    await Promise.resolve();
-    await Promise.resolve();
+    await flush();
     t.mock.timers.tick(windowOpts.liveGraceMs);
     t.mock.timers.tick(1);
-    await Promise.resolve();
-    await Promise.resolve();
+    await flush();
     assert.equal(cancelled, 'cancelled');
     assert.equal(backend.calls.stop, 1);
     session.stop();
@@ -106,7 +115,6 @@ test('取消：页面里按 Esc 后轮询读到 cancelled', async (t) => {
 test('页面刷新：连续 null 超过窗口判定为 lost', async (t) => {
     // 用假时钟钉住轮询节奏：真 sleep(120) 在高并发跑 1700+ 测试时可能连两轮 null 都没跑完就到期。
     t.mock.timers.enable({apis: ['setTimeout', 'Date']});
-    const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
     const backend = fakeBackend(() => 'null');
     let cancelled = '';
     const session = startBrowserElementPick({
@@ -141,7 +149,6 @@ test('超时：一直没选中也不取消', async (t) => {
     // 假时钟钉住 timeoutMs 与轮询节奏：高负载下真实定时器的微任务续体可能晚于 wait() 才注册，
     // 导致 40ms 超时定时器晚于 120ms 的断言定时器到期（2026-12-28 并发跑全量时偶发）。
     t.mock.timers.enable({apis: ['setTimeout', 'Date']});
-    const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
     const backend = fakeBackend(() => JSON.stringify({picks: [], cancelled: false}));
     let cancelled = '';
     startBrowserElementPick({
@@ -185,7 +192,7 @@ test('注入失败：BrowserStartPick 抛错时走 error 并清理', async () =>
             cancelled = reason;
         },
     });
-    await wait(10);
+    await flush();
     assert.equal(cancelled, 'error');
 });
 
@@ -198,7 +205,7 @@ test('stop 幂等：重复调用只发一次 BrowserStopPick', async () => {
         onPicked: () => {},
         onCancelled: () => {},
     });
-    await wait(2);
+    await Promise.resolve(); // 等注入完成，保持在宽限期内
     session.stop();
     session.stop();
     assert.equal(backend.calls.stop, 1);

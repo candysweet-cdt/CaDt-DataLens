@@ -281,14 +281,9 @@ test('流式重建保活接线：主消息区与子代理视图都在 innerHTML 
     assert.ok(parkAt > 0 && parkAt < htmlAt, '整段重写前先摘出图片节点');
     assert.ok(restoreAt > htmlAt && restoreAt < resolveAt,
         '移植必须早于 resolveAIImages（已解析节点带 aiResolved，解析器会跳过它）');
-    const agent = stripTypes(readFileSync(new URL('../../../src/ai/agent/ai-agent-view.ts', import.meta.url), 'utf8'));
-    const paint = agent.slice(agent.indexOf('function paintAgentMarkdown'));
-    const paintPark = paint.indexOf('parkImagesForRerender(node)');
-    const paintHtml = paint.indexOf('renderMarkdown(text');
-    const paintRestore = paint.indexOf('restoreParkedImages(parkedImages, node)');
-    const paintEnhance = paint.indexOf('enhanceAnswerBody(node');
-    assert.ok(paintPark > 0 && paintPark < paintHtml, '子代理视图同样先摘后写');
-    assert.ok(paintRestore > paintHtml && paintRestore < paintEnhance, '写完先移植再跑正文增强链');
+    const agent = stripTypes(readFileSync(new URL('../../../src/ai/agent/agent-conversation.ts', import.meta.url), 'utf8'));
+    assert.match(agent,/ctx\.conversation\.transcript\.render\(view\.ui\.body,data,/,'子代理使用同一转录链');
+    assert.doesNotMatch(agent,/innerHTML\s*=.*renderMarkdown/,'不再单独覆盖消息 HTML');
     const chat = stripTypes(readFileSync(new URL('../../../src/ai/compose/chat-factory.ts', import.meta.url), 'utf8'));
     const think = chat.slice(chat.indexOf('function renderThinkBody'));
     const thinkPark = think.indexOf('parkImagesForRerender(body)');

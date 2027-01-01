@@ -36,7 +36,7 @@ export type AIInitAgentsMdDeps = {
     /** 只读查询：当前会话与面板可见性。 */
     sessions: {
         current: () => any;
-        isOpen: () => boolean;
+        visible: (id:string) => boolean;
     };
     /** 在途保护：生成中 / 压缩中不允许再开一轮。 */
     guard: {
@@ -62,8 +62,8 @@ export type AIInitAgentsMdDeps = {
     };
     /** 用户反馈与消息区重绘。 */
     ui: {
-        note: (text: string, isError?: boolean) => void;
-        renderMessages: (keepScroll: boolean) => void;
+        note: (text: string, isError:boolean, id?:string) => void;
+        renderMessages: (keepScroll: boolean,id:string) => void;
     };
 };
 
@@ -71,19 +71,19 @@ export function createAIInitAgentsMd(deps: AIInitAgentsMdDeps) {
     async function run(target?:any): Promise<void> {
         const session = target?.session || deps.sessions.current();
         if (target ? !target.valid() : deps.guard.busy()) {
-            deps.ui.note('请先停止当前生成，再生成 AGENTS.md。', true);
+            deps.ui.note('请先停止当前生成，再生成 AGENTS.md。', true, session?.id);
             return;
         }
         const project = target ? target.root : deps.workspace.projectRoot();
         if (!project) {
-            deps.ui.note('没有工作区，无法生成 AGENTS.md。', true);
+            deps.ui.note('没有工作区，无法生成 AGENTS.md。', true, session?.id);
             return;
         }
         const path = deps.workspace.join(project, 'AGENTS.md');
         try {
             const read = await deps.files.readText(path, 1024);
             if (read && read.text != null) {
-                deps.ui.note('AGENTS.md 已存在：' + path + '\n如需修改请直接在编辑器中打开。', true);
+                deps.ui.note('AGENTS.md 已存在：' + path + '\n如需修改请直接在编辑器中打开。', true, session?.id);
                 return;
             }
         } catch (e) {
@@ -122,7 +122,7 @@ export function createAIInitAgentsMd(deps: AIInitAgentsMdDeps) {
             ts: Date.now(),
         };
         session.messages.push(assistantMessage, toolMessage);
-        if (deps.sessions.isOpen() && deps.sessions.current() === session) deps.ui.renderMessages(true);
+        if (deps.sessions.visible(session.id)) deps.ui.renderMessages(true,session.id);
         const result = await deps.write.apply(session, toolMessage, {
             tool: 'write_file',
             // /init 是用户显式命令触发、由应用代发的写入：不受隔离会话「主根只读」约束
@@ -144,7 +144,7 @@ export function createAIInitAgentsMd(deps: AIInitAgentsMdDeps) {
         toolMessage.content = result;
         deps.persist.sessions();
         deps.persist.log(session);
-        if (deps.sessions.isOpen() && deps.sessions.current() === session) deps.ui.renderMessages(true);
+        if (deps.sessions.visible(session.id)) deps.ui.renderMessages(true,session.id);
     }
 
     return {run};

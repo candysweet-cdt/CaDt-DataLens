@@ -8,7 +8,7 @@ import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
 import {normalizeActivePlan} from '../core/ai-plan-file.ts';
 import {normalizeContinuousGoal} from '../core/ai-continuous-goal.ts';
 import {normalizeSessionTags} from './ai-session-tags.ts';
-import {normalizeAdvisorModelRef} from '../core/ai-advisor-model.ts';
+import {advisorSnapshot} from '../core/ai-advisor-model.ts';
 import {normalizeSessionPrivacyMode, normalizePrivacyLevel} from '../../core/ai-settings/privacy-policy.ts';
 
 export {normalizeSessionTags} from './ai-session-tags.ts';
@@ -89,6 +89,9 @@ export function messageFingerprint(message: any) {
         Number(message.modelMs) || 0,
         Number(message.firstTokenMs) || 0,
         Number(message.statusCode) || 0,
+        textOf(message.transport),
+        textOf(message.connectionReuse),
+        Number(message.sentBytes) || 0,
         Number(message.thinkMs) || 0,
         Number(message.finishedAt) || 0,
         textOf(message.truncated),
@@ -628,27 +631,6 @@ export function interruptedTurnIds(replay: any) {
 // 会话自定义分组名归一：trim + 上限截断，空/脏值一律归 ''（= 未分组）。
 // 与 normalizeSession（读回）和 buildSessionMeta（写盘）共用单一口径，避免两处判定漂移。
 export const AI_SESSION_GROUP_MAX = 24;
-// 编排归属（会话 → 批次）：只存稳定的业务字段；执行票据 executionToken 绝不落盘，
-// 只活在当前进程内存里，重启后旧票据作废由 supervisor 按 stalled 重派。
-export function normalizeSessionOrchestration(value: any) {
-    const raw = value && typeof value === 'object' ? value : null;
-    if (!raw) return null;
-    const id = textOf(raw.id).trim();
-    const role = textOf(raw.role).trim();
-    if (!id || !['work', 'review', 'arbiter'].includes(role)) return null;
-    return {
-        id,
-        batchId: textOf(raw.batchId).trim(),
-        attempt: Math.max(0, Number(raw.attempt) || 0),
-        role,
-        parentSessionId: textOf(raw.parentSessionId).trim(),
-        generation: Math.max(0, Number(raw.generation) || 0),
-        owns: Array.isArray(raw.owns) ? raw.owns.filter((p: any) => typeof p === 'string' && p).slice(0, 64) : [],
-        // 计划内顺序（work 用批次下标，review 用 x.5，终审用 1000+）；旧会话缺省 0。
-        order: Math.max(0, Number(raw.order) || 0),
-    };
-}
-
 export function normalizeSessionGroup(value: any) {
     return textOf(value).trim().slice(0, AI_SESSION_GROUP_MAX);
 }
@@ -677,6 +659,7 @@ export function buildSessionMeta(session: any) {
         // 标题来源（'user' = 用户手动改名，钉住不允许自动更新；'provider' = 模型生成；
         // '' = 首条截断的兜底）。随 meta 持久化：重开应用后仍要能认出「这个名字是用户起的」，
         // 否则「随对话更新标题」会把用户自己改的名字覆盖掉。
+        ...(session?.sideTitleDone ? {sideTitleDone:true} : {}),
         titleSource: session && (session.titleSource === 'user' || session.titleSource === 'provider')
             ? session.titleSource
             : '',
@@ -704,7 +687,7 @@ export function buildSessionMeta(session: any) {
         visualMode: session && session.mode === 'chat' ? textOf(session.visualMode) : '',
         profileId: textOf(session && session.profileId),
         modelId: textOf(session && session.modelId),
-        advisorModelRef: normalizeAdvisorModelRef(session?.advisorModelRef),
+        ...advisorSnapshot(session),
         // 账号分组轮换（docs/unfinished-plans/ai-api-key-rotation.md）：会话跟随的组节点。
         // 与上面的 group（用户自定义分组）无关；组解散后残留的悬空 id 在解析侧按不跟随处理。
         accountGroupId: textOf(session && session.accountGroupId),
@@ -736,6 +719,7 @@ export function buildSessionMeta(session: any) {
         browserBackgroundGrant: (session && session.browserBackgroundGrant) === true,
         round: Number(session && session.round) || 0,
         archivedAt: Number(session && session.archivedAt) || 0,
+        ...(session?.sideOf ? {sideArchivedWithParent: !!session.archivedAt && session.sideArchivedWithParent === true} : {}),
         pinned: !!(session && session.pinned),
         // 会话自定义分组（工作区内归类）：随 meta 持久化，与 normalizeSession 同一归一口径
         group: normalizeSessionGroup(session && session.group),
@@ -789,8 +773,6 @@ export function buildSessionMeta(session: any) {
         ...(session?.sideChatMode === 'work' ? {sideWorkVersion:1, sideChatMode:'ask'} :
             session?.sideOf && session.sideChatMode === 'ask' ? {sideChatMode:'ask'} :
             String(session?.id || '').startsWith('side-v1-') ? {sideWorkVersion:0, sideChatMode:'', sidePromoted:true} : {}),
-        // 编排归属：只落稳定元数据（票据在 session._orchestrationToken，不序列化）。
-        orchestration: normalizeSessionOrchestration(session && session.orchestration),
         // OpenCode 稳定会话标识：随 meta 持久化，重启后沿用同一 ID（否则每次读盘都会重新生成）。
         opencodeSessionId: textOf(session && session.opencodeSessionId),
         // 隔离 worktree 会话态（唯一归属凭证；fork/支线/投递新建的会话没有该字段 → null，
@@ -815,7 +797,7 @@ export function preserveSuspiciousMeta(meta: any, diskMeta: any, opts?: any) {
     const out = meta;
     // 缺失不是清除；清除由会话显式存成空串。
     if (session && typeof session.advisorModelRef !== 'string' && typeof diskMeta.advisorModelRef === 'string') {
-        out.advisorModelRef = normalizeAdvisorModelRef(diskMeta.advisorModelRef);
+        Object.assign(out, advisorSnapshot(diskMeta));
     }
     // 权限档：以「会话对象上的原始值」判可疑——meta 里的 'read' 是 buildSessionMeta 的兜底
     // 产物，光看 meta 分不出「用户真的设成 read」与「读侧没读出来」。非法/缺失才沿用磁盘值。

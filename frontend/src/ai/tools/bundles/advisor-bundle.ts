@@ -1,4 +1,5 @@
 // advisor-bundle.ts：顾问工具的执行闸与宿主转发。模型选择、隐私检查、预算及流归属由宿主管理。
+import {supportsAdvisorSession} from '../../core/ai-advisor-model.ts';
 import type {SessionLike} from '../../core/ai-contract-types.ts';
 import {toolErrorText} from '../../chat/ai-tool-failure-guard.ts';
 
@@ -20,7 +21,7 @@ export function createAdvisorToolHandlers(deps: AdvisorBundleDeps) {
                 return toolErrorText('INVALID_ARGUMENT', '请提供非空的咨询问题；补充背景须为文本。', true);
             }
             const session = ctx?.session;
-            if (!session || session.planMode || ctx.agentDepth || (session.sideOf && session.sideChatMode === 'ask') || !deps.consultAdvisor) {
+            if (!supportsAdvisorSession(session) || session.planMode || ctx.agentDepth || !deps.consultAdvisor) {
                 return toolErrorText('ADVISOR_UNAVAILABLE', '当前会话无法咨询顾问。');
             }
             try {

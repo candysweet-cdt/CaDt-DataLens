@@ -2,6 +2,8 @@
 // 从 terminal-ui.js 拆出；terminalUI 状态、shell 标签、cwd/theme、runGitCommit 由宿主经 deps 注入。
 import {awaitHandoff, handoffOutput} from './session/term-handoff.ts';
 import {iconSvg} from '../core/icons.ts';
+import {newId} from '../core/id.ts';
+import {bindObjectDrag, objectSourceActions, type ObjectTarget} from '../core/ai-settings/composer-objects.ts';
 import {termKeyAction} from './term-keys.ts';
 import {matchLinks, linkRangeInRows, linkHitAt} from './term-links.ts';
 
@@ -23,6 +25,7 @@ type TerminalSessionsDeps = {
     setDragCursor?: (...args: any[]) => void;
     settings: Record<string, any>;
     termCwd?: () => string;
+    readonly workspaceFolder?: string;
     termTheme: () => any;
     terminalUI: Record<string, any>;
     toggleTerminalPanel: (...args: any[]) => void;
@@ -44,14 +47,15 @@ const outgoing = new Map<string,{returned: boolean}>();
 const pendingTermOut = new Map(); // id -> {buf, at}
 // popoutLabels：弹出期间记住页签名（含用户自定义名），接回时原样恢复——
 // 否则接回按 shell 名重起标签，「本地」会变成「PowerShell 7」（用户实测）。
-type PopoutLabel = {label:string; custom:boolean; aiSessionId:string};
+type PopoutLabel = {label:string; custom:boolean; aiSessionId:string; objectRoot?:string};
 const popoutLabels = new Map<string,PopoutLabel>();
-function rememberPopout(id:string, s:{customName:string;defaultLabel:string;aiSessionId:string}) {
+function rememberPopout(id:string, s:{customName:string;defaultLabel:string;aiSessionId:string;objectRoot?:string}) {
     if (!popoutLabels.has(id) && popoutLabels.size >= 256) {
         const oldest=popoutLabels.keys().next().value;
         if(oldest!==undefined)popoutLabels.delete(oldest);
     }
     popoutLabels.set(id,{label:s.customName||s.defaultLabel,custom:!!s.customName,aiSessionId:s.aiSessionId});
+    if (s.objectRoot) popoutLabels.get(id)!.objectRoot = s.objectRoot;
 }
 function forgetClosedPopout(id:string) {
     const pending=outgoing.get(id); if(pending) pending.returned=true;
@@ -240,6 +244,8 @@ async function createTermSession(shell: any = '', meta: any = null) {
         deps.flash('当前版本不支持内置终端', true);
         return null;
     }
+    // 活动工作区可在 await 期间切换。没有绑定工作区时不能用活动文件父目录猜归属。
+    const objectRoot = deps.workspaceFolder || '';
     let created;
     try {
         created = await deps.backend.TermCreate(termDefaultCols(), termDefaultRows(), shell, deps.termCwd?.() || '');
@@ -253,7 +259,7 @@ async function createTermSession(shell: any = '', meta: any = null) {
         Promise.resolve(deps.backend.RegisterEventOwner('term', id)).catch(() => {});
     }
     const usedShell = created.shell || shell || 'powershell';
-    attachTermSession(id, usedShell, {explicitShell: !!shell, aiSessionId: meta && meta.sessionId});
+    attachTermSession(id, usedShell, {explicitShell: !!shell, aiSessionId: meta && meta.sessionId, objectRoot});
     return {id, shell: usedShell};
 }
 
@@ -350,6 +356,7 @@ function attachTermSession(id: any, usedShell: any, opts: any = {}) {
     });
     document.getElementById('term-tabs')!.appendChild(tab);
     const session = {id, term, fit, host, tab, shell: usedShell, cwd: String(opts.cwd || ''), baseName,
+        objectRoot: String(opts.objectRoot || ''), instance: newId('term-', {suffixLength: 18}),
         defaultLabel: label.textContent, defaultTitle: label.title, customName: '', aiSessionId: '',
         syncedCols: 0, syncedRows: 0, resizeTimer: null, focusTimer: undefined as ReturnType<typeof setTimeout> | undefined};
     // AI 来源标记（terminal 工具 open 传入发起会话 id）：term-exit 时 main.js 据此把
@@ -357,6 +364,7 @@ function attachTermSession(id: any, usedShell: any, opts: any = {}) {
     if (opts.aiSessionId) session.aiSessionId = opts.aiSessionId;
     if (opts.customName) session.customName = opts.customName;
     deps.terminalUI.sessions.set(id, session);
+    if (session.objectRoot && !deps.detached) bindObjectDrag(tab, () => termTargets(session));
     if (!opts.skipPendingFlush) flushPendingTermOut(id);
     deps.terminalUI.order.push(id);
     // 终端区域右键菜单：指向链接时前置链接动作（复制/内置浏览器/默认程序），
@@ -499,6 +507,7 @@ async function attachResumedTermSession(id: string, shell: string) {
         const s = attachTermSession(id, usedShell, {
             label: remembered && remembered.label,
             customName: remembered && remembered.custom ? remembered.label : '',
+            objectRoot: remembered?.objectRoot,
             explicitShell: !remembered, skipPendingFlush: true, cwd: replay.cwd, aiSessionId:remembered?.aiSessionId,
         });
         // Before registration only history (not a second raw replay) is authoritative.
@@ -528,6 +537,7 @@ function noteTermExit(id: string, code: number, end: number, incomplete: boolean
         const s = deps.terminalUI.sessions.get(id);
         if (!s || s.exitShown) return;
         s.exitShown = true;
+        s.exitCode = code;
         s.term.write('\r\n\x1b[90m[进程已退出，代码 ' + code + (incomplete ? '；末尾输出未确认完整' : '') + ']\x1b[0m');
     };
     if (stream && !legacy.has(id) && Number.isSafeInteger(end)) stream.endAt(end, display);
@@ -641,6 +651,19 @@ async function showTermShellMenu() {
 }
 if (deps.els.termPanelClose) deps.els.termPanelClose.addEventListener('click', () => deps.toggleTerminalPanel(false));
 
+// 只投影当前窗口仍持有的页签；交接期间拒绝访问。收回后重新签发实例代际，
+// 既不以 term-N 认领同号进程，也不向候选/定位点传递用户改名、工作目录或屏幕内容。
+function termTargets(s: any): ObjectTarget[] {
+    if (!s?.objectRoot || !s.instance || deps.detached || outgoing.has(s.id) || attaching.has(s.id) ||
+        deps.terminalUI.sessions.get(s.id) !== s) return [];
+    const shell = deps.TERM_SHELL_LABELS[s.shell] || '终端';
+    return [{kind: 'term', id: s.id, version: s.instance, label: `${shell} · ${s.id}`, root: s.objectRoot,
+        ...(s.aiSessionId ? {sessionId: s.aiSessionId} : {})}];
+}
+function termObjectMenu(s: any) {
+    return objectSourceActions(termTargets(s)).map(({label, icon, run}) => ({label, icon, action: run}));
+}
+
 // 终端区域右键菜单：指向链接时前置「复制链接 / 内置浏览器打开 / 默认程序打开」，
 // 下面照常给 复制选中（无选中置灰）/ 粘贴 / 清屏
 function showTermAreaMenu(s: any, x: any, y: any, linkUrl: any) {
@@ -662,10 +685,11 @@ function showTermAreaMenu(s: any, x: any, y: any, linkUrl: any) {
         {label: '复制', icon: 'copy', shortcut: 'Ctrl+C', disabled: !hasSel,
             action: () => { try { deps.copyText(s.term.getSelection(), '选中内容'); } catch (e) {} }},
         {label: '粘贴', icon: 'paste', shortcut: 'Ctrl+V', action: () => pasteClipboardTo(s.term)},
+        ...termObjectMenu(s),
         {sep: true},
         {label: '清屏', icon: 'eraser', action: () => { try { s.term.clear(); s.term.focus(); } catch (e) {} }},
     );
-    deps.ctxMenu.open(items, x, y);
+    deps.ctxMenu.open(items, x, y, {variant: 'command'});
 }
 
 // 终端标签页右键菜单（JetBrains 风格）：新建/重命名/清屏/关闭
@@ -677,8 +701,8 @@ async function showTermTabMenu(id: any, x: any, y: any) {
         deps.ctxMenu.open([
             {label: '清屏', icon: 'eraser', action: () => { s.term.clear(); s.term.focus(); }},
             {label: '收回主窗口', icon: 'new-window', action: () => deps.rt.WindowClose()},
-            {label: '关闭会话', icon: 'close', action: () => closeTermSession(id)},
-        ], x, y);
+            {label: '关闭会话', icon: 'close', danger: true, action: () => closeTermSession(id)},
+        ], x, y, {variant: 'compact'});
         return;
     }
     const others = [...deps.terminalUI.sessions.values()].filter((v: any) => v.id !== id);
@@ -701,13 +725,17 @@ async function showTermTabMenu(id: any, x: any, y: any) {
     }
     items.push(
         {label: '重命名标签页', icon: 'rename', action: () => renameTermSession(s)},
+        ...termObjectMenu(s),
         {label: '清屏', icon: 'eraser', action: () => { try { s.term.clear(); s.term.focus(); } catch (e) {} }},
         {sep: true},
-        {label: '关闭', shortcut: 'Shift+点击', icon: 'close', action: () => closeTermSession(id)},
-        {label: '关闭其他标签页', disabled: !others.length, action: () => { for (const o of others) closeTermSession(o.id); }},
-        {label: '关闭所有标签页', action: () => { for (const o of [...deps.terminalUI.sessions.values()]) closeTermSession(o.id); }},
+        {label: '关闭', icon: 'close', defaultSubKey: 'term-close-tab', defaultSub: 'current', submenu: [
+            {label: '当前标签页', subId: 'current', shortcut: 'Shift+点击', icon: 'close', action: () => closeTermSession(id)},
+            {sep: true},
+            {label: '关闭其他标签页', danger: true, disabled: !others.length, action: () => { for (const o of others) closeTermSession(o.id); }},
+            {label: '关闭所有标签页', danger: true, action: () => { for (const o of [...deps.terminalUI.sessions.values()]) closeTermSession(o.id); }},
+        ]},
     );
-    deps.ctxMenu.open(items, x, y);
+    deps.ctxMenu.open(items, x, y, {variant: 'command'});
 }
 
 // ===== 重命名与宿主 API =====
@@ -747,6 +775,11 @@ function terminalHostApi() {
             deps.toggleTerminalPanel(true);
             activateTermSession(created.id);
             return created;
+        },
+        composerTerminals() {
+            return [...deps.terminalUI.sessions.values()].flatMap(s => termTargets(s).map(reference => ({
+                target: reference, exited: s.exitShown === true, exitCode: s.exitCode,
+            })));
         },
         list() {
             return [...deps.terminalUI.sessions.values()].map((s: any) => ({

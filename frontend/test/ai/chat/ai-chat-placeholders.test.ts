@@ -69,9 +69,24 @@ test('空态（正常）：看板娘带 data-default-src，副标题含助手名
     assert.equal(mascot.dataset.defaultSrc, '/brand/mascot-empty.webp',
         'mascot-wardrobe 插件靠 data-default-src 做换装与恢复');
     assert.equal(mascot.draggable, false);
-    assert.equal(byTag(box, 'strong')[0].textContent, '开始新的对话');
-    assert.equal(byTag(box, 'span')[0].textContent, '甜澄在这儿 · 输入问题开始对话');
+    const title = byTag(box, 'strong')[0].textContent;
+    assert.match(title, /^(今天想构建什么|今天想先完成哪件事|.+想做点什么)？$/);
+    assert.equal(byTag(ui.emptyState(), 'strong')[0].textContent, title);
+    assert.equal(byTag(box, 'span')[0].textContent, '甜澄已准备就绪，与你一起完成下一项工作。');
     assert.equal(byTag(box, 'button').length, 0, '正常空态不该有按钮');
+});
+
+test('改名只影响主会话副标题，聊天和侧聊共用看板娘', () => {
+    const {ui} = makeEnv({assistantName: '小橘'});
+    assert.equal(byTag(ui.emptyState(), 'span')[0].textContent, '小橘已准备就绪，与你一起完成下一项工作。');
+    const chat = ui.emptyState('chat');
+    assert.equal(chat.children[0].className, 'ai-empty-mascot');
+    assert.match(chat.children[1].textContent, /聊|新发现/);
+    assert.equal(chat.children.length, 2);
+    const side = ui.emptyState('side');
+    assert.equal(side.children[0].className, 'ai-empty-mascot');
+    assert.equal(side.children[1].textContent, '侧边聊天');
+    assert.equal(side.children[2].textContent, '随时展开新的讨论，不打断主会话的工作');
 });
 
 test('拒载卡（整理失败）：标题 + 原始错误 + 「重试整理」', () => {

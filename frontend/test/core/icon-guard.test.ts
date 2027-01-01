@@ -1,6 +1,6 @@
-// 图标护栏（icon-consolidation 方案 P0，定）：core/icons.js 是全项目唯一
+// 图标护栏（icon-consolidation 方案 P0，定）：core/icons.ts 是全项目唯一
 // 通用 UI 图标注册表（规范见 docs/icon-guidelines.md），本护栏把「规范存在、执行失效」
-// 变成「靠机制」，五条规则：
+// 变成「靠机制」。
 // ① 业务代码禁止内联 <svg> 字面量——图标一律 iconSvg()；合理例外域直接豁免，
 // 其余存量进按文件计数的基线，只许减不许增；
 // ② 菜单数据禁止遗留 Segoe MDL2 码位——任何带引号的 'E8C8' 一类字面量都算
@@ -10,6 +10,8 @@
 // ⑤ 字面量键引用必须已注册：iconSvg('x') / icon: 'x' 里的键名要在 ICONS 中——
 // 未知键 iconSvg 静默返回空串、图标无声消失（复审：explorer 的 tree 键
 // 漏登记导致树视图按钮渲染为空，npm test 全绿也看不见，靠这条守）。
+// ⑥ 运行时尺寸仅允许指定档位；静态模板另保留紧凑按钮的 10px。
+// ⑦ index.html 只用 cadt-icon，校验首帧图标和展开后的类名及属性。
 // 基线机制仿 form-controls-factory.test.ts：迁移一处就把对应数字调小，**永远不要调大**；
 // 新文件出现命中直接失败（基线里没有该文件）。
 // 用 `PRINT_ICON_BASELINE=1 node --test test/core/icon-guard.test.ts` 重新打印当前快照。
@@ -19,6 +21,7 @@ import {readFileSync, readdirSync, existsSync} from 'node:fs';
 import {join, dirname, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {ICONS, iconSvg, resolveIconName} from '../../src/core/icons.ts';
+import {expandStaticIcons} from '../../scripts/static-icons.ts';
 
 const FRONTEND = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SRC = join(FRONTEND, 'src');
@@ -285,6 +288,40 @@ test('注册表图形不得含硬编码颜色 / 嵌套 <svg> / 空图形（curre
     }
     assert.equal(iconSvg('__no_such_icon__'), '', '未知键应返回空串（不渲染占位符）');
     assert.equal(resolveIconName('E8C8'), 'copy', '遗留码位映射应保持可用（外部插件菜单数据兼容）');
+});
+
+test('静态图标与运行时共用注册表，保留尺寸、类名和同级内容', () => {
+    const input = '<button><cadt-icon name="plus"></cadt-icon><span>新增</span>'
+        + '<cadt-icon name="chevron-down" size="10" class="ws-chev"></cadt-icon></button>';
+    assert.equal(expandStaticIcons(input), '<button>' + iconSvg('plus') + '<span>新增</span>'
+        + iconSvg('chevron-down', 10).replace('<svg ', '<svg class="ws-chev" ') + '</button>');
+    assert.throws(() => expandStaticIcons('<cadt-icon name="missing-icon"></cadt-icon>'), /未注册/);
+    assert.throws(() => expandStaticIcons('<cadt-icon name="constructor"></cadt-icon>'), /未注册/);
+    for (const invalid of ['size="0"', 'size="13"', 'class="x" onclick="x"', 'size="12px"']) {
+        assert.throws(() => expandStaticIcons(`<cadt-icon name="close" ${invalid}></cadt-icon>`), /格式错误/);
+    }
+});
+
+test('主窗口不再手写 SVG，所有占位符都生成装饰性图标', () => {
+    const source = readFileSync(join(FRONTEND, 'index.html'), 'utf8');
+    assert.doesNotMatch(source, /<svg\b/i);
+    const count = source.match(/<cadt-icon\b/g)?.length;
+    const html = expandStaticIcons(source);
+    assert.ok(count);
+    assert.equal(html.match(/<svg\b[^>]*aria-hidden="true"/g)?.length, count);
+    assert.doesNotMatch(html, /cadt-icon/);
+    assert.equal(expandStaticIcons(html), html);
+    for (const [id, name] of [
+        ['ai-float-collapse', 'chevron-up'], ['ai-float-fullscreen', 'fullscreen-enter'],
+        ['ai-session-action-send', 'deliver'], ['ai-send', 'arrow-up'], ['ai-stop', 'stop'],
+        ['ab-structure', 'tree'], ['ab-git-graph', 'git-graph'], ['ab-ai', 'sparkles'],
+    ]) {
+        const button = html.match(new RegExp(`id="${id}"[^>]*>[\\s\\S]*?</button>`))?.[0];
+        assert.ok(button?.includes(ICONS[name]), `${id} 的首帧应使用 ${name}`);
+    }
+    for (const name of ['ai-stat-icon', 'mcfg-eye-on', 'mcfg-eye-off', 'ws-chev', 'ai-ctx-banner-icon']) {
+        assert.ok(html.includes(`<svg class="${name}"`), name);
+    }
 });
 
 // ---- 规则 ⑥：iconSvg 尺寸档位 ----

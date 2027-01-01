@@ -17,10 +17,10 @@ function profiles() {
     ];
 }
 
-test('helper-models 纯函数：开关关闭取统一模型，开启取各任务模型（空串 = 跟随会话）', () => {
+test('统一模型只用于标题和输入建议，摘要默认跟随会话模型', () => {
     const base = {helperModel: 'p1|m1', helperPerTask: false, helperTaskModels: {title: 'p2|m3', summary: '', suggest: 'p1|m2'}};
     assert.equal(helperModelRefFor(base, 'title'), 'p1|m1');
-    assert.equal(helperModelRefFor(base, 'summary'), 'p1|m1');
+    assert.equal(helperModelRefFor(base, 'summary'), '');
     assert.equal(helperModelRefFor(base, 'suggest'), 'p1|m1');
 
     const on = {...base, helperPerTask: true};
@@ -29,10 +29,18 @@ test('helper-models 纯函数：开关关闭取统一模型，开启取各任务
     assert.equal(helperModelRefFor(on, 'suggest'), 'p1|m2');
     assert.equal(helperModelRefFor(on, 'other'), 'p1|m1', '非辅助任务 kind 仍取统一模型');
 
-    assert.deepEqual(inheritHelperTaskModels('p2|m3'), {title: 'p2|m3', summary: 'p2|m3', suggest: 'p2|m3'});
+    assert.deepEqual(inheritHelperTaskModels('p2|m3'), {title: 'p2|m3', summary: '', suggest: 'p2|m3'});
     const src = {title: '  p1|m2 ', summary: 42, extra: 'bad'};
     assert.deepEqual(normalizeHelperTaskModels(src), {title: 'p1|m2', summary: '', suggest: ''});
     assert.equal(src.title, '  p1|m2 ', '归一不修改入参');
+});
+
+test('单独指定的摘要模型只在逐个配置开启时生效，即使与统一模型相同也保留', () => {
+    for (const summary of ['p1|m1', 'p2|m3']) {
+        const cfg = normalizeAIConfig({profiles: profiles(), helperModel: 'p1|m1', helperPerTask: true, helperTaskModels: {summary}});
+        assert.equal(helperModelRefFor(cfg, 'summary'), summary);
+        assert.equal(helperModelRefFor({...cfg, helperPerTask: false}, 'summary'), '');
+    }
 });
 
 test('normalizeAIConfig：helperPerTask / helperTaskModels 默认关闭、有效保留、失效回收', () => {

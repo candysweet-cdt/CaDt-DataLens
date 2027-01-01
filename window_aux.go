@@ -1150,7 +1150,7 @@ func (a *App) expireSettingsDirectory(t *settingsDirectoryTicket, deadline time.
 
 func settingsDirectoryDestination(page string) bool {
 	switch page {
-	case "orchestration", "external-tools", "agents", "cognition", "plugins", "http-client",
+	case "external-tools", "agents", "cognition", "plugins", "http-client",
 		"codec-toolbox", "usage-stats", "schedules", "activity", "patches":
 		return true
 	}
@@ -1173,7 +1173,7 @@ func (a *App) prepareSettingsDirectory(ctx context.Context, request string, now 
 		return nil, errors.New("设置来源已改变")
 	}
 	spec := st.Startup()
-	if spec.Workspace == "" && (page == "orchestration" || page == "cognition" || page == "patches") {
+	if spec.Workspace == "" && (page == "cognition" || page == "patches") {
 		return nil, errors.New("请先在来源编辑窗口打开具体工作区")
 	}
 	t := &settingsDirectoryTicket{
@@ -1352,7 +1352,7 @@ func (a *App) resolveSettingsOwnerDestination(ctx context.Context, request strin
 		"control-ai-opt-local-clear", "control-ai-opt-local-export":
 		// Navigation only: fixed settings controls, never selector or action input.
 	case "onboarding", "memory-manager", "classifier-manager", "inject-preview", "project-rules-editor",
-		"orchestration", "external-tools", "agents", "cognition", "plugins", "http-client",
+		"external-tools", "agents", "cognition", "plugins", "http-client",
 		"codec-toolbox", "usage-stats", "schedules", "activity", "patches":
 		// Fixed built-in destinations, always bound to their displayed generation.
 	case "run-selftest-py", "run-selftest-js", "run-selftest-ts", "run-selftest-go", "run-selftest-java",

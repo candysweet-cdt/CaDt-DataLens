@@ -25,6 +25,7 @@ import {createButton} from '../../core/ui/public.ts';
 import {turnDurationMs} from '../panel/pure-imports.ts';
 import {groupTurns, turnStartMs} from '../panel/pure-metrics.ts';
 import {quoteStepSummary} from './ai-step-trace.ts';
+import {isAgentPost,projectAgentDialogues} from './ai-agent-dialogue.ts';
 import {anchorScrollDelta} from './ai-scroll-follow.ts';
 import {shouldEnsureBody, turnProcessDefaultExpanded} from './ai-always-collapse.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
@@ -87,7 +88,7 @@ export type AITranscriptBlocksDeps = {
     fillArchivedSidecar: (session: SessionLike, retry?: boolean) => void;
 };
 
-// 摘要只来自 quoteStepSummary。保留按钮的完整纯文本名称，只突出失败次数。
+// 工具摘要来自 quoteStepSummary。保留按钮的完整纯文本名称，只突出失败次数。
 function renderStepSummary(node: HTMLElement, text: string) {
     const failure = /\d+ 次失败/.exec(text);
     if (!failure) {
@@ -124,7 +125,8 @@ export function processItemKind(message: any): 'step' | 'prose' {
     //   ② 其余自动注入的应用消息（后台命令结束 / 会话投递 / 定时任务 / 截图等）——过程里的一步，
     //      连带上截图 / 视频的一起收进竖线（媒体块仍留在行内，不压成单行文字）。
     if (message.role === 'user' && message.app) {
-        if (isShortcutMessage(message)) return 'prose';
+        // 代理之间的指令和回报独立成段，避免被工具步骤的单行摘要吞掉。
+        if (isAgentPost(message.app) || isShortcutMessage(message)) return 'prose';
         return 'step';
     }
     if (message.role !== 'assistant') return 'prose';
@@ -205,7 +207,9 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
     function renderTurn(group: GroupLike, session: SessionLike, isLastGroup: boolean, parent: Element | null, extraOptions?: any) {
         const host = parent || deps.msgHost();
         if (!host) return;
-        const turnOptions = extraOptions || {};
+        // 一个渲染轮次只配对一次。保留消息原序、下标和归档边界，成功配对的工具回执随提问显示。
+        const {notices, paired} = projectAgentDialogues(group);
+        const turnOptions = notices.size ? {...extraOptions, agentNotices: notices} : (extraOptions || {});
         // 插入目标与交互宿主分离（M1）：整轮可以先画进 DocumentFragment，折叠头的续段查找
         // 必须指向最终宿主，滚动补偿必须用实际滚动容器——否则 fragment 被插空后点折叠头
         // 找不到任何 .ai-process，连本段都不会切换（加载更早路径的既有缺陷）。
@@ -225,11 +229,15 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
             }
         }
         const processAll = (finalItem ? group.items.filter((item: ItemLike) => item !== finalItem) : group.items.slice())
-            .filter((item: ItemLike) => item.message.kind !== 'changes-summary' && item.message.kind !== 'turn-review-summary');
+            .filter((item: ItemLike) => !paired.has(item.index) &&
+                item.message.kind !== 'changes-summary' && item.message.kind !== 'turn-review-summary');
         const streamingFinal = turnRunning && finalItem && live.assistant === finalItem.message;
         // 最终回答是否有正文可展示（流式/出错/停止都算；纯工具调用的 done 不算）。
         // 正文按 trim 判空：只有 "\n\n" 的思考轮不算「有正文」，否则会抽成一条空白最终回答。
-        const finalHasBody = !!(finalItem && (aiTextOf(finalItem.message.content).trim() || finalItem.message.status !== 'done'));
+        // 轮次已结束但没有正文（例如停在工具步骤）也要留一条外部节点承载操作栏。
+        // 工具请求的 done 不代表整轮结束，仅使用 finishStream 写入的 finishedAt。
+        const finalHasBody = !!(finalItem && (aiTextOf(finalItem.message.content).trim() ||
+            finalItem.message.status !== 'done' || (!turnRunning && Number(finalItem.message.finishedAt) > 0)));
         // 最终回答的思考链平时挂在「最后一个 items 段」的折叠体里；轮次进行中若最终回答本身
         // 不渲染（纯工具调用、等待终端执行/审批），也必须挂过去，否则思考链会在工具执行期间消失。
         const finalReasoning = !!(finalItem && finalItem.message.reasoning && deps.settings.aiShowThinking !== false &&
@@ -351,7 +359,10 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     // 重建（整轮替换 DOM）后按块键恢复上次的滚动状态：上翻阅读中保持原位、
                     // 贴底跟随中继续跟；没有记录的新块仍默认贴底。
                     const savedScroll = stepBlockScroll.get(blockKey);
-                    const summary = quoteStepSummary(run);
+                    const tools = quoteStepSummary(run);
+                    const asks = notices.size && run.reduce((total, e) =>
+                        total + (notices.get(e.index)?.dialogues.length || 0), 0);
+                    const summary = asks ? [tools, asks + ' 次子代理提问'].filter(Boolean).join('，') : tools;
                     const labelText = summary || (run.some((e) => e.message.role === 'assistant') ? '思考过程' : '过程步骤');
                     const head = createButton({label: labelText, appearance: 'plain', className: 'ai-step-block-head'});
                     head.textContent = '';
@@ -514,8 +525,9 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                 head.disabled = !canToggle;
                 const chev = document.createElement('span');
                 chev.className = 'ai-process-chev';
-                chev.innerHTML = iconSvg('chevron-down');
-                if (!canToggle) chev.style.visibility = 'hidden';
+                const status = finalItem?.message.status;
+                chev.innerHTML = iconSvg(canToggle ? 'chevron-down' :
+                    status === 'stopped' ? 'square' : status === 'error' ? 'circle-x' : 'check');
                 const label = document.createElement('span');
                 label.className = 'ai-process-label';
                 // 流式时计时器在底部状态条（.ai-streaming-bar），fold 头只显示状态文本
@@ -594,19 +606,33 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
             {archived: true, aiIndexBase, reviewOwner: session}));
     }
 
-    /** 压缩标记行（对齐 DSH）：一行界标，原文就在上方正文里，点它看摘要。 */
+    /**
+     * 压缩标记行（对齐 DSH）：一条居中分隔线（左右横线 + [图标] 上下文已压缩，与模型切换留痕同款）。
+     * 只有文字与图标区域可点（打开只读摘要标签页）；横线只是版式，不可点。
+     */
     function renderCompactMarker(session: SessionLike, host: Element,
             info: {summary: string; tip: string; openable: boolean}) {
-        const row = document.createElement('button');
-        row.type = 'button';
+        const row = document.createElement('div');
         row.className = 'ai-compact-row';
+        const openable = info.openable && typeof deps.openCompactSummary === 'function';
+        // 可点：走 core/ui 工厂建按钮（分层红线禁裸建 button）；不可点：纯版式节点。
+        const label: HTMLElement = openable
+            ? createButton({label: '上下文已压缩', appearance: 'plain', className: 'ai-compact-label',
+                onClick: () => deps.openCompactSummary(session)})
+            : document.createElement('span');
+        if (openable) {
+            label.textContent = '';
+            label.dataset.tipAction = '点击查看摘要';
+        } else {
+            label.className = 'ai-compact-label';
+        }
         const icon = document.createElement('span');
         icon.className = 'ai-compact-icon';
         icon.innerHTML = iconSvg('archive', 14);
         const title = document.createElement('span');
         title.className = 'ai-compact-title';
         title.textContent = '上下文已压缩';
-        row.append(icon, title);
+        label.append(icon, title);
         if (info.summary) {
             const sep = document.createElement('span');
             sep.className = 'ai-compact-sep';
@@ -614,16 +640,10 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
             const summary = document.createElement('span');
             summary.className = 'ai-compact-summary';
             summary.textContent = info.summary;
-            row.append(sep, summary);
+            label.append(sep, summary);
         }
         if (info.tip) row.dataset.tip = info.tip;
-        if (info.openable && typeof deps.openCompactSummary === 'function') {
-            row.dataset.tipAction = '点击查看摘要';
-            row.addEventListener('click', () => deps.openCompactSummary(session));
-        } else {
-            row.disabled = true;
-            row.setAttribute('aria-disabled', 'true');
-        }
+        row.appendChild(label);
         host.appendChild(row);
     }
 
@@ -662,25 +682,13 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
             host.appendChild(err);
         }
         // 标记行只留界标本身：条数 / tokens / 耗时等具体统计不展示（明细在会话日志与摘要里）。
+        // turnOrigin（切点落在一轮中途）仍随摘要落盘，但不再在界标上拼提示文案、也不再放「查看原问题」按钮。
         const storageArchive = session.storageArchive;
-        let summary = '';
-        if (storageArchive && storageArchive.moved) {
+        const summary = storageArchive && storageArchive.moved
             // 存储降级归档：与上下文压缩无关，单独标注，避免再被误认为「凭空压缩」。
-            summary = '本地存储告急 · 降级归档 ' + storageArchive.moved + ' 条（与上下文压缩无关）';
-        }
-        const origin = session.summary?.turnOrigin;
-        if (origin) summary = summary ? summary + ' · 接续已归档的回合' : '接续已归档的回合';
+            ? '本地存储告急 · 降级归档 ' + storageArchive.moved + ' 条（与上下文压缩无关）'
+            : '';
         renderCompactMarker(session, host, {summary, tip: '', openable: !!summaryText});
-        if (!origin) return;
-        const locate = (messages: any[], base: number) => {
-            const index = messages.findIndex(m => m.role === 'user' && !m.steer && !m.systemNote && !m.notice && !m.app &&
-                (origin.mid ? m._mid === origin.mid : origin.startedAt && Number(m.turnStartedAt || m.ts) === origin.startedAt));
-            return index < 0 ? null : base + index;
-        };
-        const target = locate(archived, MEMORY_ARCHIVE_BASE) ?? locate(sidecarMessages, SIDECAR_ARCHIVE_BASE);
-        if (target !== null) host.appendChild(createButton({label: '查看原问题', className: 'ai-load-earlier-btn',
-            onClick: () => host.querySelector('[data-ai-archive-idx="' + target + '"]')?.scrollIntoView({block: 'center'})}));
-
     }
 
     return {renderTurn, renderArchivedSummaryCard};

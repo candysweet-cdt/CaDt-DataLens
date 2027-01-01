@@ -140,7 +140,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         if (!isDesktopToolName(name)) return null;
         if (!desktop.mod.enabledOn(session)) {
             return '桌面控制未开启：请用户在权限面板打开「桌面控制」，'
-                + '或用 app_control 的 request_desktop_control 向用户申请（需要用户在审批卡上批准）。';
+                + '或用 app_control 的 request_desktop_control 申请（完全权限直接授权，其他档需用户批准）。';
         }
         if (!desktop.mod.activeOn(session)) {
             return '桌面工具 ' + name + ' 需要先进入控制模式：调用 windows_control_mode（action=enter），'
@@ -268,8 +268,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
             kind: 'write',
             rules,
             subject: name,
-            // 桌面控制：会话级启用 + 已进入控制模式时免逐次审批（授权那一步已经过危险审批卡 /
-            // 二次确认），项目规则 deny 优先不变（decidePermission 里 deny 先于 sessionAllow 判定）
+            // 桌面控制：会话级启用 + 已进入控制模式时免逐次审批，项目规则 deny 优先不变（decidePermission 里 deny 先于 sessionAllow 判定）
             sessionAllow: !!(session && (matchCommandRule(permissions.commandRulesFor(session), name, 'MCP 工具')
                 || (isDesktopToolName(name) && desktop.mod.enabledOn(session) && desktop.mod.activeOn(session)))),
         });

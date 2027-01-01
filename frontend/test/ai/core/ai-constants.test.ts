@@ -114,20 +114,20 @@ test('aiFindAttachedImageByRef: 找不到与非法入参一律 null', () => {
 
 test('aiCtxBannerShow: 达阈值提醒，关闭后按 +5% 档位重新提醒', () => {
     // 阈值内不提醒
-    assert.equal(aiCtxBannerShow(0.79, 0.8, null), false);
-    assert.equal(aiCtxBannerShow(0.8, 0.8, null), true, '正好踩线即提醒');
+    assert.equal(aiCtxBannerShow(0.79, null), false);
+    assert.equal(aiCtxBannerShow(0.8, null), true, '正好踩线即提醒');
     // 未关闭过：达阈值即提醒
-    assert.equal(aiCtxBannerShow(0.83, 0.8, null), true);
+    assert.equal(aiCtxBannerShow(0.83, null), true);
     // 关闭时 83%：83–87% 不再打扰，88% 起重新提醒（Math.round(87.5)=88，87.4 才取整 87）
-    assert.equal(aiCtxBannerShow(0.83, 0.8, 83), false);
-    assert.equal(aiCtxBannerShow(0.874, 0.8, 83), false, '87.4% 取整 87，仍在静默档');
-    assert.equal(aiCtxBannerShow(0.875, 0.8, 83), true, '87.5% 取整 88，越过静默档');
-    assert.equal(aiCtxBannerShow(0.88, 0.8, 83), true);
+    assert.equal(aiCtxBannerShow(0.83, 83), false);
+    assert.equal(aiCtxBannerShow(0.874, 83), false, '87.4% 取整 87，仍在静默档');
+    assert.equal(aiCtxBannerShow(0.875, 83), true, '87.5% 取整 88，越过静默档');
+    assert.equal(aiCtxBannerShow(0.88, 83), true);
     // 压缩后回落到阈值下自然隐藏（关闭态不影响显隐判定本身）
-    assert.equal(aiCtxBannerShow(0.5, 0.8, 83), false);
+    assert.equal(aiCtxBannerShow(0.5, 83), false);
     // 非法输入兜底：percent 非数值视为不达阈值
-    assert.equal(aiCtxBannerShow(NaN, 0.8, null), false);
-    assert.equal(aiCtxBannerShow(undefined, 0.8, null), false);
+    assert.equal(aiCtxBannerShow(NaN, null), false);
+    assert.equal(aiCtxBannerShow(undefined, null), false);
 });
 
 test('aiCtxBannerState: 三档文案与门禁状态', () => {
@@ -291,29 +291,14 @@ test('aiFormatBytes: B/KB/MB/GB/TB 进制，≥100 档取整，非法值按 0', 
     assert.equal(aiFormatBytes(2048 * 1024 * 1024 * 1024), '2.0 TB');
 });
 
-test('内置编排技能 orchestrate：名字唯一、description 含主动推荐信号、正文覆盖发起与仲裁关键字段', () => {
+test('内置技能名称唯一', () => {
     const names = AI_BUILTIN_SKILLS.map((s) => s.name);
     assert.equal(new Set(names).size, names.length, '内置技能名不能重复');
-    const skill = AI_BUILTIN_SKILLS.find((s) => s.name === 'orchestrate');
-    assert.ok(skill, '缺内置编排技能 orchestrate');
-    // description 会进系统提示词 <skills> 段——必须写明「何时主动推荐」，AI 才会自己提
-    assert.ok(/主动推荐|主动建议/.test(skill.description), 'description 必须带主动推荐信号');
-    assert.ok(/分几批做|并行做|你来指挥|用编排跑/.test(skill.description), 'description 要含用户常见触发措辞');
-    assert.ok(/orchestrate/.test(skill.description) || /斜杠/.test(skill.description), 'description 要提示斜杠入口');
-    // 正文必须覆盖四个编排工具与关键纪律，否则 skill 只是空壳
-    for (const tool of ['orchestration_plan', 'orchestration_status', 'orchestration_control']) {
-        assert.ok(skill.content.includes(tool), '正文缺工具 ' + tool);
-    }
-    for (const field of ['owns', 'dependsOn', 'verify', 'spec']) {
-        assert.ok(skill.content.includes(field), '正文缺批次字段 ' + field);
-    }
-    assert.ok(/审查/.test(skill.content) && /返工|重派/.test(skill.content), '正文要讲清审查门与返工');
-    assert.ok(/群聊|spawn_agent/.test(skill.content), '正文要区分编排与群聊/子代理');
 });
 
 // 双份护栏：同一技能若既硬编码在 AI_BUILTIN_SKILLS 又有 docs/skills/<name>/SKILL.md，
 // 两者 rank 都是 600、硬编码先到先得——改 md 静默不生效（cadt-datalens 踩过）。
-// 内置技能文件化后，源码里只该留「有硬依赖」的那几项（app-operations / inline-visual / orchestrate）。
+// 内置技能文件化后，源码里只该留「有硬依赖」的那几项（app-operations / inline-visual）。
 test('AI_BUILTIN_SKILLS 与文件化内置技能 docs/skills/* 无重名', () => {
     const dir = fileURLToPath(new URL('../../../../docs/skills/', import.meta.url));
     const dirs = readdirSync(dir, {withFileTypes: true})
@@ -327,10 +312,10 @@ test('AI_BUILTIN_SKILLS 与文件化内置技能 docs/skills/* 无重名', () =>
 });
 
 // 反向护栏：「无重名」只保证不多，把 inline-visual 之类整条删掉它照样绿。
-// 所以正面钉住「源码里该留哪三项」，并钉住 inline-visual 的正文仍取自 VISUAL_RULES 单一来源。
-test('AI_BUILTIN_SKILLS 只留三项硬编码技能，inline-visual 正文仍取 VISUAL_RULES', () => {
-    assert.deepEqual(AI_BUILTIN_SKILLS.map((s) => s.name), ['app-operations', 'inline-visual', 'orchestrate'],
-        '源码里只该留这三项；其余技能走 docs/skills/*/SKILL.md');
+// 所以正面钉住「源码里该留哪两项」，并钉住 inline-visual 的正文仍取自 VISUAL_RULES 单一来源。
+test('AI_BUILTIN_SKILLS 只留两项硬编码技能，inline-visual 正文仍取 VISUAL_RULES', () => {
+    assert.deepEqual(AI_BUILTIN_SKILLS.map((s) => s.name), ['app-operations', 'inline-visual'],
+        '源码里只该留这两项；其余技能走 docs/skills/*/SKILL.md');
     const inline = AI_BUILTIN_SKILLS.find((s) => s.name === 'inline-visual');
     assert.equal(inline.content, VISUAL_RULES.inlineVisual,
         'inline-visual 正文必须与 core/visual-spec.js 的 VISUAL_RULES 单一来源一致');

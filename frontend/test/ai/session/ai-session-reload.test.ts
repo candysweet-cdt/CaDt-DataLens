@@ -68,6 +68,7 @@ function makeEnv(over: any = {}) {
         },
         isBusy: (id) => !!(over.busy && over.busy.includes(id)),
         ui: {
+            sideVisible:over.sideVisible,refreshSide:over.refreshSide,
             flash: (message, isError) => { calls.flash.push({message, isError: !!isError}); },
             renderList: () => { calls.renderList += 1; calls.order.push('renderList'); },
             renderMessages: (keep) => { calls.renderMessages.push(keep); calls.order.push('renderMessages'); },
@@ -531,4 +532,13 @@ test('侧车同尺寸换代和第一次生成也进入有保护的重读；仅 l
     await live.mod.handleResourceChange(payload('s1', ['session.v1.jsonl']));
     assert.deepEqual(live.calls.dropPages, []);
     assert.deepEqual(live.calls.reload, [live.session]);
+});
+
+test('普通标签独立监听磁盘，主面板停留在别处时不重绘主面板',async()=>{
+    const refreshed:string[]=[];
+    const {mod,calls}=makeEnv({activeId:'other',current:null,sideVisible:(id:string)=>id==='s1',refreshSide:(id:string)=>refreshed.push(id)});
+    await mod.handleResourceChange({...payload(),kind:'ai-session-tab'});
+    assert.equal(calls.reload.length,1);
+    assert.deepEqual(calls.renderMessages,[]);
+    assert.deepEqual(refreshed,['s1']);
 });

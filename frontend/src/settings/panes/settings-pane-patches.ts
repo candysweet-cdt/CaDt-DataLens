@@ -8,6 +8,8 @@
 // 现代化重设计：卡片列表 + 状态筛选 + 搜索 + 排序 + 详情抽屉（复用 patch-view 的 diff
 // 渲染思路）+ 整行可点打开补丁视图。分页在前端做（Go PatchList 一次取足够多），不改后端契约。
 
+import {bindObjectSource} from '../../core/ai-settings/composer-objects.ts';
+import {fsPathEquals} from '../../core/path-key.ts';
 import {createInput, createSelect} from '../../core/ui/public.ts';
 import {pageHeader, commandBar, filterChips, statusBadge, stateBlock, relativeTime, iconButton, detailDrawer} from '../../core/ui-kit.ts';
 
@@ -197,6 +199,10 @@ export function createSettingsPanePatches(deps: PatchPaneDeps) {
         const row = document.createElement('div');
         row.className = 'patch-store-row';
         row.dataset.tip = '点击查看补丁详情';
+        const owner = root();
+        if (owner && meta.id && meta.patchPath && fsPathEquals(meta.root, owner)) {
+            bindObjectSource(row, () => [{kind: 'patch', root: owner, id: meta.id, label: meta.summary || '补丁'}]);
+        }
 
         const time = document.createElement('span');
         time.className = 'ps-time';

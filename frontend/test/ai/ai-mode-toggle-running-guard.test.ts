@@ -9,6 +9,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {readAllStyles} from '../_helpers/css.ts';
 import {stripTypes} from '../_helpers/source-normalize.ts';
+import {expandStaticIcons} from '../../scripts/static-icons.ts';
+import {ICONS} from '../../src/core/icons.ts';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = stripTypes(read('../../src/ai/ai-panel.ts'));
@@ -20,7 +22,7 @@ const worktree = read('../../src/ai/tools/ai-worktree.ts');
 // B39：setPlanMode 的函数体搬进 session/ai-session-permission-actions.ts（主文件只剩转发）
 const permissionActions = read('../../src/ai/session/ai-session-permission-actions.ts');
 const css = readAllStyles();
-const html = read('../../index.html');
+const html = expandStaticIcons(read('../../index.html'));
 
 test('底栏仅显示开启的会话模式，按钮使用固定图标和短名称', () => {
     for (const [id, label] of [['ai-plan', '计划'], ['ai-worktree', '隔离']]) {
@@ -28,6 +30,7 @@ test('底栏仅显示开启的会话模式，按钮使用固定图标和短名�
         assert.ok(button, `找不到 ${id}`);
         assert.match(button, /class="ai-pill ai-mode-pill"/);
         assert.match(button, /<svg[^>]*aria-hidden="true"/);
+        assert.ok(button.includes(ICONS[id === 'ai-plan' ? 'compass' : 'folder']));
         assert.match(button, new RegExp(`<span>${label}</span>`));
     }
     assert.match(css, /\.ai-mode-pill \{ display: none; \}/);

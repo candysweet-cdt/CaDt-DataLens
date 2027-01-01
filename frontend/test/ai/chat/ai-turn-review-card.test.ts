@@ -71,6 +71,10 @@ test('legacy card labels current Git diff; tracked card never falls back to Git 
         assert.equal(docs.length,2);
         assert.deepEqual(repoCalls,['a.txt']);
         assert.deepEqual(notices,['本轮差异已过期']);
+        assert.equal(review.textContent,'本轮差异已过期');
+        review.click();
+        await wait();
+        assert.equal(readCalls.length,2,'过期卡片不能反复发起读取');
         assert.equal(modern.all.length,nodes);
     } finally {
         globalThis.document = prior;

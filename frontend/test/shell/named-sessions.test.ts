@@ -44,7 +44,6 @@ function makeDeps(overrides: any = {}) {
             openAgentTeamTab: (...a) => calls.virtual.push(['team', ...a]),
             openSideChatTab: (...a) => calls.virtual.push(['sidechat', ...a]),
             openGroupMemberTab: (...a) => calls.virtual.push(['groupmember', ...a]),
-            openOrchestrationTab: (...a) => calls.virtual.push(['orchestration', ...a]),
             openDbTableTab: (...a) => calls.virtual.push(['dbTable', ...a]),
             openDbConsoleTab: (...a) => calls.virtual.push(['dbConsole', ...a]),
             openDbRedisKeyTab: (...a) => calls.virtual.push(['dbRedisKey', ...a]),

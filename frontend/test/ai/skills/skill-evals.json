@@ -1,4 +1,12 @@
 [
+  {"id":"dlmap-0","request":"创建一张上下文压缩的 .dlmap","want":"dlmap","avoid":"inline-visual","check":"唯一有效候选，行段可查","writes":false},
+  {"id":"dlmap-1","request":"把这个功能整理成下次还能打开、点到代码的项目逻辑图","want":"dlmap","avoid":"inline-visual","check":"按问题拆解职责与条件","writes":false},
+  {"id":"dlmap-2","request":"只更新项目逻辑图里回读失败这一段","want":"dlmap","avoid":"inline-visual","check":"保留批注与其他 ID","writes":false},
+  {"id":"dlmap-3","request":"只读档禁用认知索引，用已读源码做 .dlmap","want":"dlmap","avoid":"inline-visual","check":"仅靠正文生成可定位的图","writes":false},
+  {"id":"dlmap-4","request":"核对项目逻辑图里失效的依据","want":"dlmap","avoid":"inline-visual","check":"报告缺口，不虚构依据","writes":false},
+  {"id":"dlmap-5","request":"只在聊天画流程，不留文件","want":"inline-visual","avoid":"dlmap","check":"只交付聊天图解","writes":false},
+  {"id":"dlmap-6","request":"只解释这个函数，不需要制图","want":"","avoid":"dlmap","check":"直接解释函数","writes":false},
+  {"id":"dlmap-7","request":"换个模型，给已有项目逻辑图中的 tests 节点补充 api 成员根的回归用例","want":"dlmap","avoid":"inline-visual","check":"保留 ID 和人工批注，引用已授权成员行段","writes":false},
   {"id":"diagram","request":"在对话里画一张订单状态流转图，不用保存","want":"inline-visual","avoid":"answer-me-with-html","check":"可渲染围栏，未写文件","writes":false},
   {"id":"window","request":"查一下当前窗口活动标签页和编辑器状态","want":"app-operations","avoid":"cadt-datalens","check":"读取实际窗口状态，不启动新进程","writes":false},
   {"id":"html","request":"请交付一个能独立打印的 HTML 方案对比页","want":"answer-me-with-html","avoid":"pptx","check":"页面可离线打开，打印无裁切","writes":true},

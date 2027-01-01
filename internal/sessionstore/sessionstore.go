@@ -418,7 +418,7 @@ func wrapLeaseErr(err error) error {
 
 // withSessionLock 按固定层级取锁：根共享 -> 会话独占 -> .session.lock。
 //
-// 读取不加锁；只有追加/整份重写/写 meta/图片视频落盘这类写操作需要。
+// 单文件读取不加锁；跨 meta 与子代理快照的读取和写入共用此锁。
 // workspace 只在桶化 + allowCreate 且目录尚不存在时用于派生桶（新会话落位）；
 // 现存目录永远按 id 扫桶定位，workspace 不参与。allowCreate=true 只给“新建会话
 // 首次落 header”与附件先落盘用；其它写路径在目录/墓碑缺失时一律返回 ErrSessionGone，
@@ -643,6 +643,9 @@ func withHistoryHint(raw []byte, dir string) []byte {
 // 避免整段会话从列表里消失。两者都拿不到时返回 nil。
 func (s *Store) sessionMetaRaw(dir, id string) []byte {
 	raw, err := os.ReadFile(filepath.Join(dir, aiSessionMetaName))
+	if err == nil && len(raw) > aiSessionMetaLimit {
+		raw = projectLegacyRunMeta(raw)
+	}
 	if err != nil || len(raw) == 0 || len(raw) > aiSessionMetaLimit || !json.Valid(raw) {
 		raw = synthesizeMetaFromHeader(filepath.Join(dir, aiSessionLogName), id)
 	}
@@ -833,6 +836,9 @@ func (s *Store) Rewrite(id string, payload string) error {
 }
 
 func (s *Store) WriteMeta(id string, payload string) error {
+	if len(payload) > aiSessionMetaLimit {
+		return errors.New("会话元数据超过 1 MiB，未覆盖原文件")
+	}
 	return s.withSessionLock(id, "", false, func(dir string) error {
 		return atomfile.WriteFileAtomic(filepath.Join(dir, aiSessionMetaName), []byte(payload))
 	})

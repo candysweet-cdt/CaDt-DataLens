@@ -5,6 +5,7 @@
 //    （矢量放大不失真，适合看长流程图）；⑤ 正文 Markdown 图片按宿主定位到子代理详情页或面板。
 // 两份内存态（imagePreviewMenu 单例、hostLightboxes WeakMap）只服务本模块，随迁。
 // deps：panel（宿主容器）/ flash / backend（存图两个方法）/ 对话框三件（modal 档）。
+import {conversationOverlayHost,ownConversationPreview} from '../../core/conversation/conversation-lifecycle.ts';
 import {copyImageUrlToClipboard} from '../../core/image-clipboard.ts';
 import {createImageLightbox} from '../../core/ui/image-lightbox.ts';
 import {createContextMenu} from '../../core/ui/contextmenu.ts';
@@ -29,6 +30,7 @@ type ImageLightboxHandle = {
         origin?: HTMLElement | null;
     }) => void;
     close: () => void;
+    dismiss:()=>void;
 };
 type AIImagePreviewDeps = {
     panel: () => HTMLElement;
@@ -44,7 +46,7 @@ type AIImagePreviewDeps = {
  */
 export function createAIImagePreview(deps: AIImagePreviewDeps) {
     // 图片预览：复制到剪贴板 / 另存为；右键图片也弹同一组操作
-    let imagePreviewMenu: {open: (items: unknown[], x: number, y: number) => void} | null = null;
+    let imagePreviewMenu: ReturnType<typeof createContextMenu> | null = null;
 
     /**
      * 图片对象（data 为 dataURL）
@@ -94,7 +96,7 @@ export function createAIImagePreview(deps: AIImagePreviewDeps) {
         imagePreviewMenu.open([
             {label: '复制图片', icon: 'copy', action: () => { void copyPreviewImage(image); }},
             {label: '另存为…', icon: 'save', action: () => { void savePreviewImage(image); }},
-        ], x, y);
+        ], x, y, {variant: 'compact'});
     }
 
     /**
@@ -125,6 +127,7 @@ export function createAIImagePreview(deps: AIImagePreviewDeps) {
 
     // 面板内全屏看图：查看层铺满图片所在容器（AI 面板 / 子代理详情标签页），不覆盖窗口其他区域。
     // 每个宿主只建一个实例——查看层挂了 window 级 Esc/resize 监听且不会解绑，重复创建会泄漏。
+    const releases=new WeakMap<HTMLElement,()=>void>();
     const hostLightboxes = new WeakMap<HTMLElement, ImageLightboxHandle>();
 
     /**
@@ -134,10 +137,12 @@ export function createAIImagePreview(deps: AIImagePreviewDeps) {
         let box = hostLightboxes.get(host);
         if (!box) {
             box = createImageLightbox(host, {
+                onClosed:()=>releases.get(host)?.(),
                 onContextMenu: (target: PreviewImage, x: number, y: number) => showImagePreviewMenu(target, x, y),
             }) as ImageLightboxHandle;
             hostLightboxes.set(host, box);
         }
+        releases.set(host,ownConversationPreview(host,box.dismiss));
         return box;
     }
 
@@ -155,7 +160,7 @@ export function createAIImagePreview(deps: AIImagePreviewDeps) {
      */
     function showImageFullscreen(image: PreviewImage, origin?: HTMLElement | null): void {
         if (!image || !image.data) return;
-        lightboxForHost(deps.panel()).open(image, aiImageSrc(image), ((image && image.name) || '图片') +
+        lightboxForHost(conversationOverlayHost(origin) || deps.panel()).open(image, aiImageSrc(image), ((image && image.name) || '图片') +
             (image.width && image.height ? ' · ' + image.width + '×' + image.height : ''),
             origin ? {origin} : {});
     }
@@ -167,10 +172,10 @@ export function createAIImagePreview(deps: AIImagePreviewDeps) {
      * 静态 SVG 元素
      * 灯箱标题
      */
-    function openWidgetFullscreen(svg: unknown, label: string): void {
+    function openWidgetFullscreen(svg: unknown, label: string,origin?:HTMLElement): void {
         if (!svg) return;
         // 矢量放大不失真：fitMaxScale 放开到灯箱上限（8），否则小图在全屏里缩在框中央
-        lightboxForHost(deps.panel()).open(null, svgToDataUrl(svg), label || '可视化', {fitMaxScale: 8});
+        lightboxForHost(conversationOverlayHost(origin) || deps.panel()).open(null, svgToDataUrl(svg), label || '可视化', {fitMaxScale: 8});
     }
 
     // 正文 Markdown 图片限高展示，点击进查看层看原图；本地图片仍可右键复制 / 另存为。
@@ -182,7 +187,7 @@ export function createAIImagePreview(deps: AIImagePreviewDeps) {
         if (!src || img.classList.contains('ai-img-broken')) return;
         const image = aiImageFromSrc(src, img.dataset.aiLocalName || img.alt);
         const size = img.naturalWidth && img.naturalHeight ? ' · ' + img.naturalWidth + '×' + img.naturalHeight : '';
-        const host = (img.closest('.agentview-pane') as HTMLElement | null) || deps.panel();
+        const host = conversationOverlayHost(img) || deps.panel();
         lightboxForHost(host).open(image, src, ((image && image.name) || '图片') + size, {origin: img});
     }
 

@@ -7,11 +7,11 @@ import {createAIToolRegistry, forwardEntries} from '../../../src/ai/tools/ai-too
 test('聚合：各 bundle 的键都能查到，查不到返回 undefined，has 对应成立', () => {
     const registry = createAIToolRegistry([
         {agent_tree: () => 'tree', agent_send: () => 'send'},
-        {orchestration_plan: () => 'plan'},
+        {submit_plan: () => 'plan'},
     ]);
     // handler 签名要 (input, ctx)，本用例只验查表 → 补齐空实参
     assert.equal(registry.get('agent_tree')(undefined, undefined), 'tree');
-    assert.equal(registry.get('orchestration_plan')(undefined, undefined), 'plan');
+    assert.equal(registry.get('submit_plan')(undefined, undefined), 'plan');
     assert.equal(registry.get('不存在'), undefined);
     assert.equal(registry.has('agent_send'), true);
     assert.equal(registry.has('不存在'), false);

@@ -9,9 +9,10 @@
 //     「已有结果」，然后按错误前提继续干活。
 //  2. **旧数据要有回退路径**：没有 silent 字段的历史消息按内容识别机械注入块；
 //     没有 app 元数据的按固定前缀识别；没有 answers 的按旧版单问题字段还原。
-//  3. **kind 必须原样保住**：worktree / action / orchestration 的载荷重开后仍要能渲染，
+//  3. **kind 必须原样保住**：worktree / action 的载荷重开后仍要能渲染，
 //     否则审批卡退回「在工作目录执行文件操作」这种错误文案。
 
+import {normalizeRequestMetrics} from '../usage/ai-usage-record.ts';
 import {checkedCompactEvidence} from './ai-compact-evidence.ts';
 import {
     aiNormalizeImage,
@@ -28,9 +29,12 @@ import {
     AI_BG_LIVE_MAX_CHARS,
 } from '../core/ai-constants.ts';
 import {isConfigObject} from '../core/ai-config-model.ts';
+import {normalizeAdvisorModelRef} from '../core/ai-advisor-model.ts';
 import {detectAppMessage, normalizeAppMessage} from '../security/ai-app-message.ts';
 import {isSilentInjection} from '../session/ai-session-store.ts';
+import {validBgJobInstance} from '../agent/ai-bg-jobs.ts';
 import {normalizeMessageAttachments} from './ai-inline-edit.ts';
+import {normalizeComposerLayout,type ComposerMessageLayout} from './composer-message.ts';
 import {normalizeChangesSummary, normalizeEnvAsk, normalizeGuard} from '../panel/pure-normalizers.ts';
 // 生成任务快照的读路径归一化（v3：job 由能力后端返回，字段收缩在这里做一次）。
 function normalizeGenSnapshot(raw: any) {
@@ -99,7 +103,7 @@ export function normalizeClassifyInfo(raw: any) {
 }
 
 export function normalizeApproval(raw: any) {
-    if (!raw || typeof raw !== 'object') return null;
+    if (!raw || typeof raw !== 'object' || raw.kind === 'orchestration') return null;
     const state = ['pending', 'approved', 'denied', 'cancelled', 'failed'].includes(raw.state) ? raw.state : 'cancelled';
     // worktree（AI 主动 create/discard）与 action（高危动作审批）要保住自己的 kind 与载荷：
     // 重开会话后工具卡的结果文案依赖这些字段；其余仍归一成 file/command。
@@ -107,7 +111,7 @@ export function normalizeApproval(raw: any) {
         ? 'command'
         : (raw.kind === 'worktree' ? 'worktree'
             : (raw.kind === 'action' ? 'action'
-                : (raw.kind === 'orchestration' ? 'orchestration' : 'file')));
+            : 'file'));
     // Preserve the decision (intent) separately from the worker's result.
     // Data from history cannot recreate a live desktop approval challenge.
     const desktop = kind === 'action' && (raw.actionName || raw.action) === 'desktop_application';
@@ -122,8 +126,6 @@ export function normalizeApproval(raw: any) {
         else if (raw.web === true && raw.tool === 'read_image') tool = 'read_image';
     } else if (kind === 'action') {
         tool = 'app_control';
-    } else if (kind === 'orchestration') {
-        tool = 'orchestration_plan';
     } else {
         tool = raw.tool === 'edit_file' ? 'edit_file' : 'write_file';
     }
@@ -146,8 +148,6 @@ export function normalizeApproval(raw: any) {
         target: raw.kind === 'action' ? aiTextOf(raw.target) : '',
         oldValue: raw.kind === 'action' ? aiTextOf(raw.oldValue) : '',
         newValue: raw.kind === 'action' ? aiTextOf(raw.newValue) : '',
-        title: raw.kind === 'orchestration' ? aiTextOf(raw.title) : '',
-        summary: raw.kind === 'orchestration' ? aiTextOf(raw.summary) : '',
         risk: ['low', 'medium', 'high'].includes(raw.risk) ? raw.risk : 'medium',
         warnings: raw.kind === 'action' && Array.isArray(raw.warnings)
             ? raw.warnings.map((item: any) => aiTextOf(item)).filter(Boolean).slice(0, 6)
@@ -289,7 +289,7 @@ export function normalizeAsk(raw: any) {
 }
 
 // ===== 消息归一化主体（normalizeMessage：分类信息并入 + 询问卡片解析） =====
-export type SessionTranscriptMessage = {
+export type SessionTranscriptMessage = Partial<ReturnType<typeof normalizeRequestMetrics>> & {
     compactEvidence?: unknown;
     activityStatus?: string;
     persistBudgeted?: boolean;
@@ -314,12 +314,16 @@ export type SessionTranscriptMessage = {
     app?: ReturnType<typeof normalizeAppMessage>;
     images?: NonNullable<ReturnType<typeof aiNormalizeImage>>[];
     videos?: NonNullable<ReturnType<typeof aiNormalizeVideo>>[];
+    composerLayout?:ComposerMessageLayout;
     attachments?: ReturnType<typeof normalizeMessageAttachments>;
     // 助手与工具状态共用卡片基类型，但具体状态在两个分支独立归一。
     status?: 'running' | 'pending' | 'streaming' | 'stopped' | 'done' | 'error';
     toolCallId?: string;
     name?: string;
     advisorName?: string;
+    advisorRef?: string;
+    advisorSessionId?: string;
+    advisorPrompt?: string;
     arguments?: string;
     interrupted?: boolean;
     approval?: ReturnType<typeof normalizeApproval>;
@@ -329,7 +333,7 @@ export type SessionTranscriptMessage = {
         key: string; id: string; depth: number; artifactDir: string; sandboxMode: string; name: string; task: string;
         state: 'running' | 'done' | 'error' | 'stopped'; startedAt?: number; preset?: string; permissionSummary?: string; rounds: number; ms: number; tokens: number; summary: string; note: string;
     };
-    bg?: {jobId: string; state: 'exited' | 'stopped'; code: number | null};
+    bg?: {jobId: string; instance?: string; state: 'exited' | 'stopped'; code: number | null};
     gen?: ReturnType<typeof normalizeGenSnapshot>;
     bgLog?: string;
     reasoning?: string;
@@ -343,6 +347,8 @@ export type SessionTranscriptMessage = {
     thinkMs?: number;
     finishedAt?: number;
     turnMs?: number;
+    modelMs?: number;
+    firstTokenMs?: number;
     error?: string;
     toolCalls?: Array<{id: string; name: string; arguments: string}>;
     usage?: {
@@ -367,6 +373,8 @@ export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null 
     if (raw.sideInherited === true) message.sideInherited = true;
     if (raw.kind === 'sidechat-context' && role !== 'tool') message.kind = 'sidechat-context';
     if (role === 'user') {
+        const layout=normalizeComposerLayout(raw.composerLayout);
+        if(layout) message.composerLayout=layout;
         message.turnStartedAt = Number(raw.turnStartedAt) || 0;
         message.systemNote = raw.systemNote === true;
         // 插话（steer）标记：随 JSONL 落盘，重放 / 懒加载补正文后仍要保留——
@@ -425,8 +433,11 @@ export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null 
                 message.app = detected;
             }
         }
+        // 布局下标必须指向原数组：坏图保留无数据的位置，绝不能把后图提前一位。
         message.images = Array.isArray(raw.images)
-            ? raw.images.map(aiNormalizeImage).filter(item => item !== null).slice(0, AI_IMAGE_LIMIT)
+            ? raw.images.map((img,i)=>aiNormalizeImage(img) ?? (layout && i<AI_IMAGE_LIMIT ? {
+                id:'missing-'+i,mime:'',name:'图片未恢复',data:'',width:0,height:0,logFile:'',file:'',
+            }:null)).filter(item => item !== null).slice(0, AI_IMAGE_LIMIT)
             : [];
         message.videos = Array.isArray(raw.videos)
             ? raw.videos.map(aiNormalizeVideo).filter(item => item !== null).slice(0, AI_VIDEO_LIMIT)
@@ -441,7 +452,12 @@ export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null 
         if (raw.persistBudgeted === true) message.persistBudgeted = true;
         if (typeof raw.activityStatus === 'string') message.activityStatus = raw.activityStatus;
         message.name = aiTextOf(raw.name);
-        if (message.name === 'consult_advisor' && aiTextOf(raw.advisorName)) message.advisorName = aiTextOf(raw.advisorName).slice(0, 200);
+        if (message.name === 'consult_advisor' && aiTextOf(raw.advisorName)) {
+            message.advisorName = aiTextOf(raw.advisorName).slice(0, 200);
+            message.advisorRef = normalizeAdvisorModelRef(raw.advisorRef);
+            message.advisorSessionId = aiTextOf(raw.advisorSessionId);
+            if (typeof raw.advisorPrompt === 'string') message.advisorPrompt = raw.advisorPrompt;
+        }
         message.arguments = safeToolArguments(raw.arguments == null ? '' : String(raw.arguments));
         message.status = raw.status === 'running' || raw.status === 'pending' || raw.status === 'error' ? raw.status : 'done';
         message.interrupted = raw.interrupted === true ||
@@ -523,6 +539,7 @@ export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null 
         if (isConfigObject(raw.bg)) {
             message.bg = {
                 jobId: aiTextOf(raw.bg.jobId),
+                ...(validBgJobInstance(raw.bg.instance) ? {instance: raw.bg.instance} : {}),
                 state: raw.bg.state === 'exited' ? 'exited' : 'stopped',
                 code: raw.bg.code == null ? null : Number(raw.bg.code),
             };
@@ -560,6 +577,9 @@ export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null 
         message.thinkMs = Number(raw.thinkMs) || 0;
         message.finishedAt = Number(raw.finishedAt) || 0;
         message.turnMs = Math.max(0, Number(raw.turnMs) || 0);
+        message.modelMs = Math.max(0, Number(raw.modelMs) || 0);
+        message.firstTokenMs = Math.max(0, Number(raw.firstTokenMs) || 0);
+        Object.assign(message, normalizeRequestMetrics(raw));
         message.status = raw.status === 'stopped' || raw.status === 'error' || raw.status === 'streaming' ? raw.status : 'done';
         if (message.status === 'streaming') {
             // 流式消息不落盘；能读到说明上次进程在生成中被杀，按“已中断”收尾。

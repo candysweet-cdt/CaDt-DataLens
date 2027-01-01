@@ -3,6 +3,7 @@
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AISessionLoadOutcome, AISessionPersistenceDeps} from './ai-session-persistence.ts';
 
+import type {createConversationLifecycle} from '../../core/conversation/conversation-lifecycle.ts';
 export type AISessionPresentationDeps = {
     sessions: {
         current: () => any;
@@ -13,6 +14,7 @@ export type AISessionPresentationDeps = {
     };
     ui: Pick<AIUiPort, 'renderMessages' | 'renderSessionList' | 'renderProfileSelect' | 'updateComposerState' | 'updateSendState'>;
     chrome: {
+        controller?: () => Pick<ReturnType<typeof createConversationLifecycle>, 'activeId' | 'switchSession' | 'refresh'>;
         isOpen: () => boolean;
         syncStreamView: () => void;
         setStreamingUI: () => void;
@@ -27,7 +29,6 @@ export type AISessionPresentationDeps = {
         dedupe: () => void;
         adopt: () => boolean;
         hydrate: () => void;
-        replay: () => void;
         /** 启动恢复的活动会话里若有待答的非阻塞提问，弹回接管区；没有提问卡的宿主不传。 */
         reopenPendingAsk?: () => void;
     };
@@ -38,6 +39,17 @@ export function createAISessionPresentation(deps: AISessionPresentationDeps) {
 
     // 新建、切换、删除兜底与重载都走这条链：不能留下上个会话的发送状态或胶囊。
     function syncActiveSessionUI(keepScroll?: boolean) {
+        const controller = chrome.controller?.();
+        const id=sessions.current()?.id || '';
+        if(controller && controller.activeId()!==id){
+            controller.switchSession(id,{refresh:()=>paint(keepScroll)});
+            return;
+        }
+        if(controller) controller.refresh(()=>paint(keepScroll));
+        else paint(keepScroll);
+    }
+
+    function paint(keepScroll?:boolean){
         const session = sessions.current();
         chrome.syncStreamView();
         ui.renderMessages(keepScroll === true);
@@ -70,7 +82,6 @@ export function createAISessionPresentation(deps: AISessionPresentationDeps) {
         boot.reopenPendingAsk?.();
         if (outcome.source === 'disk') {
             boot.hydrate();
-            boot.replay();
         }
     }
 

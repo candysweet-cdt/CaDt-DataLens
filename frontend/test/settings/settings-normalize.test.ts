@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {normalizeSettings} from '../../src/settings/runtime/settings-normalize.ts';
 import {createDefaultSettings} from '../../src/core/format-settings.ts';
+import {COMPOSER_ENTITY_SPECS,COMPOSER_INLINE_OPTIONS,composerDisplayPolicy} from '../../src/core/ai-settings/composer-display.ts';
 import {voiceInputPreferences} from '../../src/settings/panes/voice-input-settings.ts';
 import {SETTINGS_WINDOW_MODE_KEY, useSeparateSettingsWindow} from '../../src/settings/runtime/settings-window-mode.ts';
 
@@ -133,6 +134,66 @@ test('新聊天默认配图：默认较多，合法档原样保留，脏值回�
     // 脏值不静默禁用配图，也不抛错
     const {deps} = makeDeps({stored: {aiChatVisualMode: 'lots'}});
     assert.equal(normalizeSettings(deps).aiChatVisualMode, 'rich');
+});
+
+test('输入框：静态清单保留旧元组，默认值与缺键归一化一致，所有开关独立生效', () => {
+    const defaults=createDefaultSettings({defaultNewFileMenu:()=>({})});
+    const legacy=normalizeSettings(makeDeps().deps);
+    assert.deepEqual(COMPOSER_INLINE_OPTIONS.map(([kind,key])=>[kind,key]),[
+        ['file','aiInlineFile'],['paste','aiInlinePaste'],['reference','aiInlineReference'],
+        ['selection_reference','aiInlineSelectionReference'],['message_quote','aiInlineQuote'],
+        ['skill','aiInlineSkill'],['session','aiInlineSession'],
+    ]);
+    const forms={
+        atom:'image video file paste reference selection_reference message_quote element skill',
+        text:'session url path directory location markdown internal commit issue block plugin patch plan git agent term job browser',
+        preview:'mediaPreview webPreview', decoration:'color timestamp regexp',
+    };
+    for(const [form,kinds] of Object.entries(forms)) {
+        assert.deepEqual(COMPOSER_ENTITY_SPECS.filter(s=>s.form===form).map(s=>s.kind).sort(),kinds.split(' ').sort());
+    }
+    assert.equal(new Set(COMPOSER_ENTITY_SPECS.map(s=>s.key)).size,COMPOSER_ENTITY_SPECS.length);
+    const policy=composerDisplayPolicy();
+    assert.equal(policy.enabled('unknown'),false);
+    for(const {kind,key,form} of COMPOSER_ENTITY_SPECS) {
+        const on=kind!=='plugin';
+        assert.equal(defaults[key],kind==='image'?'thumbnail':on,key);
+        assert.equal(legacy[key],defaults[key],key);
+        assert.equal(policy.enabled(kind),on,kind);
+        const stored={[key]:kind==='image'?'tray':!on};
+        const next=composerDisplayPolicy(normalizeSettings(makeDeps({stored}).deps));
+        assert.equal(next.enabled(kind),!on,kind);
+        assert.notEqual(next.signature,policy.signature,key);
+        assert.equal((on?policy:next).inline({kind}),form==='atom'||form==='text',kind);
+        assert.equal(next.inline({kind:'file',source:'paste'}),kind!=='paste');
+        for(const other of COMPOSER_ENTITY_SPECS) if(other.kind!==kind) {
+            assert.equal(next.enabled(other.kind),policy.enabled(other.kind),key+' 不影响 '+other.key);
+        }
+    }
+});
+
+test('输入框：总开关不重置子项，图片三档与插件显式开启可持久化', () => {
+    const dirty=normalizeSettings(makeDeps({stored:{aiInlinePlugin:'true',aiComposerImageMode:'bad'}}).deps);
+    assert.equal(dirty.aiInlinePlugin,false);
+    assert.equal(dirty.aiComposerImageMode,'thumbnail');
+    const signatures=new Set<string>();
+    for(const mode of ['chip','tray','thumbnail']) {
+        const stored={aiRichComposer:false,aiComposerImageMode:mode,aiInlinePlugin:true,aiInlineFile:false,aiInlineUrl:false};
+        const saved=JSON.parse(JSON.stringify(normalizeSettings(makeDeps({stored}).deps)));
+        const restored=normalizeSettings(makeDeps({stored:saved}).deps);
+        const off=composerDisplayPolicy(restored);
+        assert.equal(off.mode,mode);
+        assert.ok(COMPOSER_ENTITY_SPECS.every(({kind})=>!off.enabled(kind) && !off.inline({kind})));
+        const on=composerDisplayPolicy({...restored,aiRichComposer:true});
+        assert.notEqual(off.signature,on.signature);
+        assert.equal(on.enabled('image'),mode!=='tray');
+        assert.equal(on.enabled('plugin'),true);
+        assert.equal(on.enabled('url'),false);
+        assert.equal(on.enabled('file'),false);
+        assert.equal(on.inline({kind:'file',source:'paste'}),true);
+        signatures.add(on.signature);
+    }
+    assert.equal(signatures.size,3);
 });
 
 test('数值夹取：editorLineHeight 超出 1.2–2 被夹回', () => {

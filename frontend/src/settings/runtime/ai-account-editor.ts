@@ -17,7 +17,7 @@ import {
     editorWindowValue, exactTokenLabel, formatTokenAmount,
 } from '../../core/ai-settings/account-editor-model.ts';
 import {
-    createEffortControl, createInlineActionButton, createNewAccountButton, createPullModelsButton,
+    createAccountWebSocketSwitch, createEffortControl, createInlineActionButton, createNewAccountButton, createPullModelsButton,
     ensureAccountPrivacyRowControls,
     mountEditorViewSegment, mountKeyCopyButton, mountModelSearch, mountSupplierSearch,
     renderModelListRows, renderSupplierList,
@@ -50,6 +50,7 @@ type Draft = {
     baseURL: string;
     temperature: number;
     fullUrl: boolean;
+    preferWebSocket: boolean;
     privacyEnabled: boolean;
     privacyLevel: PrivacyLevel;
     proxy: string;
@@ -91,6 +92,7 @@ export function createAIAccountEditor(deps: Deps) {
     let switchToken = 0;
     let tabsCtl: ReturnType<typeof mountEditorViewSegment> | null = null;
     let effortCtl: ReturnType<typeof createEffortControl> | null = null;
+    let webSocket: ReturnType<typeof createAccountWebSocketSwitch> | null = null;
     let keyCopy: {sync: () => void} | null = null;
     let acctModelsBtn: HTMLButtonElement | null = null;
 
@@ -165,6 +167,15 @@ export function createAIAccountEditor(deps: Deps) {
         // 模型平台下拉（模型目录 v2 的 catalogPlatform）：动态挂到「接口协议」字段后
         // （与主窗口同款 #dlg-model-editor 模板；index.html 静态模板不在本批改动面）。
         ensureCatalogPlatformField();
+        const baseURL = byId('ai-opt-baseurl');
+        if (baseURL && !webSocket) {
+            webSocket = createAccountWebSocketSwitch('standalone', enabled => {
+                if (!draft) return;
+                draft.preferWebSocket = enabled;
+                draft.dirty = true;
+            });
+            baseURL.after(webSocket.row);
+        }
     }
 
     function ensureCatalogPlatformField() {
@@ -367,6 +378,7 @@ export function createAIAccountEditor(deps: Deps) {
             baseURL: view.baseURL,
             temperature: view.temperature,
             fullUrl: view.fullUrl,
+            preferWebSocket: view.preferWebSocket === true,
             privacyEnabled: view.privacyEnabled === true,
             privacyLevel: normalizePrivacyLevel(view.privacyLevel),
             proxy: view.proxy || 'system',
@@ -409,6 +421,7 @@ export function createAIAccountEditor(deps: Deps) {
             baseURL: '',
             temperature: 0.7,
             fullUrl: false,
+            preferWebSocket: false,
             privacyEnabled: false,
             privacyLevel: 'l2',
             proxy: 'system',
@@ -584,6 +597,7 @@ export function createAIAccountEditor(deps: Deps) {
 
     function updateBaseUrlMeta() {
         if (!draft) return;
+        webSocket?.sync(draft);
         const baseURL = byId<HTMLInputElement>('ai-opt-baseurl');
         if (baseURL) baseURL.placeholder = baseUrlPlaceholder(draft.provider, draft.fullUrl);
         const tip = byId('ai-opt-baseurl-tip');
@@ -707,12 +721,13 @@ export function createAIAccountEditor(deps: Deps) {
         if (!draft) return null;
         const d = draft;
         const before = JSON.stringify([
-            d.name, d.provider, d.catalogPlatform, d.baseURL, d.temperature, d.fullUrl, d.proxy, d.apiKey,
+            d.name, d.provider, d.catalogPlatform, d.baseURL, d.temperature, d.fullUrl, d.preferWebSocket, d.proxy, d.apiKey,
             d.extraBodyText, d.systemPromptInject, d.headersText, activeEntry(d)?.id, activeEntry(d)?.model, d.privacyEnabled, d.privacyLevel,
         ]);
         const name = byId<HTMLInputElement>('ai-opt-name');
         if (name) d.name = String(name.value || '');
         const provider = byId<HTMLSelectElement>('ai-opt-provider');
+        const endpoint = {provider: d.provider, baseURL: d.baseURL.trim(), fullUrl: d.fullUrl};
         if (provider) d.provider = provider.value;
         const platform = byId<HTMLSelectElement>('ai-opt-catalog-platform');
         if (platform && d.catalogPlatformEditable) d.catalogPlatform = String(platform.value || '').trim();
@@ -722,6 +737,12 @@ export function createAIAccountEditor(deps: Deps) {
         if (temp) d.temperature = Math.min(2, Math.max(0, Number(temp.value) || 0));
         const fullUrl = byId<HTMLInputElement>('ai-opt-fullurl');
         if (fullUrl) d.fullUrl = fullUrl.checked === true;
+        if (endpoint.provider !== d.provider || endpoint.baseURL !== d.baseURL || endpoint.fullUrl !== d.fullUrl) {
+            d.preferWebSocket = false;
+            webSocket?.sync(d);
+        } else if (webSocket) {
+            d.preferWebSocket = !webSocket.control.disabled && webSocket.control.checked === true;
+        }
         const privacyCtl = ensureAccountPrivacyRowControls();
         if (privacyCtl) {
             d.privacyEnabled = privacyCtl.switchControl.checked === true;
@@ -765,7 +786,7 @@ export function createAIAccountEditor(deps: Deps) {
             }
         }
         const after = JSON.stringify([
-            d.name, d.provider, d.catalogPlatform, d.baseURL, d.temperature, d.fullUrl, d.proxy, d.apiKey,
+            d.name, d.provider, d.catalogPlatform, d.baseURL, d.temperature, d.fullUrl, d.preferWebSocket, d.proxy, d.apiKey,
             d.extraBodyText, d.systemPromptInject, d.headersText, entry?.id, entry?.model, d.privacyEnabled, d.privacyLevel,
         ]);
         if (after !== before) d.dirty = true;
@@ -779,6 +800,8 @@ export function createAIAccountEditor(deps: Deps) {
                 model: m.model.trim(),
                 contextWindow: m.contextWindow,
                 outputWindow: m.outputWindow,
+                defaultCtxLimit: m.defaultCtxLimit,
+                roundLimit: m.roundLimit,
                 rpm: m.rpm,
                 modalities: {...m.modalities},
                 reasoningMode: m.reasoningMode,
@@ -799,6 +822,7 @@ export function createAIAccountEditor(deps: Deps) {
             clearKey: d.apiKey.trim() === '',
             temperature: d.temperature,
             fullUrl: d.fullUrl,
+            preferWebSocket: d.preferWebSocket,
             privacyEnabled: d.privacyEnabled,
             privacyLevel: d.privacyLevel,
             proxy: d.proxy,
@@ -1080,6 +1104,7 @@ export function createAIAccountEditor(deps: Deps) {
         on<HTMLSelectElement>('ai-opt-provider', 'change', (el) => {
             if (!draft) return;
             draft.provider = el.value;
+            draft.preferWebSocket = false;
             draft.dirty = true;
             updateBaseUrlMeta();
             syncReasoningVisibility();
@@ -1099,10 +1124,17 @@ export function createAIAccountEditor(deps: Deps) {
             const val = byId('ai-opt-temp-val');
             if (val) val.textContent = String(draft.temperature);
         });
-        on<HTMLInputElement>('ai-opt-baseurl', 'input', (el) => { if (draft) { draft.baseURL = el.value; draft.dirty = true; } });
+        on<HTMLInputElement>('ai-opt-baseurl', 'input', (el) => {
+            if (!draft) return;
+            draft.baseURL = el.value;
+            draft.preferWebSocket = false;
+            draft.dirty = true;
+            webSocket?.sync(draft);
+        });
         on<HTMLInputElement>('ai-opt-fullurl', 'change', (el) => {
             if (!draft) return;
             draft.fullUrl = el.checked;
+            draft.preferWebSocket = false;
             draft.dirty = true;
             updateBaseUrlMeta();
         });

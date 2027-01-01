@@ -55,6 +55,21 @@ func (s *Service) AISessionRead(id string) (string, error) {
 	return store.Read(id)
 }
 
+// AISessionReadAgentRuns 与 meta 的原子切换互斥，旧版内联快照沿用相同读口。
+func (s *Service) AISessionReadAgentRuns(id string) (string, error) {
+	store, err := s.store()
+	if err != nil {
+		return "", err
+	}
+	var runs []byte
+	err = store.withSessionLock(id, "", false, func(dir string) error {
+		var readErr error
+		runs, readErr = readAgentRuns(dir)
+		return readErr
+	})
+	return string(runs), err
+}
+
 // AISessionReadForce 读取正文且不做体积检查：真空角落（live 段自身超限）的
 // 「临时加载」专用，前端只在拒载卡片上显式提供该入口（方案 §5.4）。
 func (s *Service) AISessionReadForce(id string) (string, error) {
@@ -172,6 +187,25 @@ func (s *Service) AISessionWriteMeta(id string, data string) error {
 		s.deps.Hooks.MetaChanged(id, data)
 	}
 	return nil
+}
+
+// AISessionWriteMetaWithRuns 在同一会话锁内提交快照和列表元数据。
+func (s *Service) AISessionWriteMetaWithRuns(id string, data string, runs string) (int, error) {
+	store, err := s.store()
+	if err != nil {
+		return 0, err
+	}
+	var saved []byte
+	var slot int
+	err = store.withSessionLock(id, "", false, func(dir string) error {
+		var writeErr error
+		saved, slot, writeErr = writeMetaWithRuns(dir, data, runs)
+		return writeErr
+	})
+	if err == nil && s.deps.Hooks.MetaChanged != nil {
+		s.deps.Hooks.MetaChanged(id, string(saved))
+	}
+	return slot, err
 }
 
 // AISessionSaveImage 把会话图片写进 <id>/images/，返回相对路径 images/<name>。

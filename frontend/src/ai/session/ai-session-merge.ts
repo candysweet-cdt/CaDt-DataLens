@@ -15,12 +15,14 @@
 
 import {BODY_DERIVED_KEYS} from './ai-session-hydration.ts';
 import {sessionMetaMatches} from '../panel/pure-imports.ts';
-import {normalizeAdvisorModelRef} from '../core/ai-advisor-model.ts';
+import {advisorSnapshot} from '../core/ai-advisor-model.ts';
 import {normalizeSessionTags} from './ai-session-tags.ts';
 
 export function hasPendingAdvisorMeta(session: Record<string, any>): boolean {
-    return typeof session.advisorModelRef === 'string' &&
-        normalizeAdvisorModelRef(session.advisorModelRef) !== normalizeAdvisorModelRef(session._metaDisk?.advisorModelRef);
+    if (typeof session.advisorModelRef !== 'string') return false;
+    const live = advisorSnapshot(session);
+    const disk = advisorSnapshot(session._metaDisk);
+    return live.advisorModelRef !== disk.advisorModelRef || live.advisorReasoningLevel !== disk.advisorReasoningLevel;
 }
 
 function keepAdvisorMeta(session: Record<string, any>, readStartedAt: number) {
@@ -56,12 +58,12 @@ export function mergeLoadedSessions(memory: Array<Record<string, any>> | null, n
         if (!disk || !disk.id) continue;
         const live = memoryById.get(disk.id);
         if (!live) continue;
-        if (keepAdvisorMeta(live, readStartedAt)) disk.advisorModelRef = normalizeAdvisorModelRef(live.advisorModelRef);
+        if (keepAdvisorMeta(live, readStartedAt)) Object.assign(disk, advisorSnapshot(live));
         if (!(Number(live._metaWrittenAt) > readStartedAt)) continue;
         const meta = metaOf(live);
         if (!meta || typeof meta !== 'object') continue;
         for (const key of Object.keys(meta)) {
-            if (key === 'advisorModelRef' || BODY_DERIVED_KEYS.has(key)) continue;
+            if (key === 'advisorModelRef' || key === 'advisorReasoningLevel' || BODY_DERIVED_KEYS.has(key)) continue;
             disk[key] = meta[key];
         }
         // 空 tags 不落 meta 键：内存本轮清空标签时也要同步成 []，不能让 disk.tags 旧数组留下
@@ -98,7 +100,6 @@ export function metasDiffer(metas: Array<any>, sessions: Array<any>): boolean {
         const session = sessions.find((item) => item.id === meta.id);
         // 两边都有：只看列表看得见的字段（内存里正文可能领先磁盘，那不是「变了」）
         if (session && !sessionMetaMatches(meta, session)) return true;
-        if (session && normalizeAdvisorModelRef(meta.advisorModelRef) !== normalizeAdvisorModelRef(session.advisorModelRef)) return true;
     }
     for (const session of sessions) {
         if (diskIds.has(session.id)) continue;
@@ -123,9 +124,9 @@ export function overlayHydrated(memory: Array<Record<string, any>> | null, stubs
         // 已水合：保留内存对象（正文与索引都在），只把磁盘 meta 字段搬进来。
         // 正文派生键跳过——它们的真值取自内存正文，不能被磁盘 meta 的旧值覆盖。
         const keepMemoryMeta = Number(live._metaWrittenAt) > readStartedAt;
-        if (!keepAdvisorMeta(live, readStartedAt)) live.advisorModelRef = normalizeAdvisorModelRef(disk.advisorModelRef);
+        if (!keepAdvisorMeta(live, readStartedAt)) Object.assign(live, advisorSnapshot(disk));
         for (const key of Object.keys(disk)) {
-            if (key === 'advisorModelRef' || STUB_INTERNAL_KEYS.has(key) || BODY_DERIVED_KEYS.has(key)) continue;
+            if (key === 'advisorModelRef' || key === 'advisorReasoningLevel' || STUB_INTERNAL_KEYS.has(key) || BODY_DERIVED_KEYS.has(key)) continue;
             if (keepMemoryMeta) continue;
             live[key] = disk[key];
         }

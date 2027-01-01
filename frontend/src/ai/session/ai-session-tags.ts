@@ -225,7 +225,6 @@ export function tagBadgeLayout(tags: readonly string[] | undefined | null, rowCo
 export type TagBadgeFlags = {
     pinned?: boolean;
     schedCount?: number;
-    hasOrchBadges?: boolean;
     overLimit?: boolean;
 };
 
@@ -241,7 +240,6 @@ export function tagRowContentWidth(listWidthPx: number, flags: TagBadgeFlags = {
     const reserved = 113
         + (flags.pinned ? 20 : 0)
         + schedCount * 44
-        + (flags.hasOrchBadges ? 100 : 0)
         + (flags.overLimit ? 40 : 0);
     return Math.max(120, Math.floor(listWidthPx) - reserved);
 }

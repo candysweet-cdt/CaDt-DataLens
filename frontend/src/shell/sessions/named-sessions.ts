@@ -6,6 +6,7 @@
 // 不自己 splice deps.docs / 不直接 remove pane：关闭一律走 deps.closeDocsWithConfirm → closeDocNow
 // 的 tabUnmount 契约；虚拟标签重建一律走各域 openXxxTab 创建点。
 
+import {dlmapLocator,restoreDlmapPaths} from '../../core/dlmap/storage.ts';
 import {createSideLayoutCodec} from './side-layout.ts';
 import {defaultMediaMode} from '../../core/formats.ts';
 import {
@@ -73,6 +74,11 @@ export function createNamedSessions(depsInput: any) {
                 active: (docs.find((d: any) => d.id === g.activeId && d.path) || entries[0])?.path || '',
             });
         }
+        const maps:Record<string,any>={}
+        for(const d of docs){
+            const loc=dlmapLocator(d,deps.workspaceFolder||'')
+            if(loc)maps[d.path]=loc
+        }
         const modes: Record<string, any> = {};
         const views: Record<string, any> = {};
         for (const d of docs) {
@@ -101,7 +107,7 @@ export function createNamedSessions(depsInput: any) {
             name: String(name == null ? '' : name).trim() || ('会话 ' + new Date(now).toLocaleString()),
             createdAt: now,
             updatedAt: now,
-            workspace: deps.workspaceFolder || '',
+            workspace: deps.workspaceFolder || '', ...(Object.keys(maps).length?{maps}:{}),
             groups,
             split: deps.splitRoot ? serializeSplit(deps.splitRoot, gidToIdx) : null,
             modes,
@@ -185,8 +191,6 @@ export function createNamedSessions(depsInput: any) {
                 case 'desktopOps':
                     if (typeof t.openDesktopOpsTab === 'function') t.openDesktopOpsTab({sessionId: spec.sessionId, title: spec.title});
                     break;
-                case 'orchestration':
-                    if (typeof t.openOrchestrationTab === 'function') t.openOrchestrationTab({id: spec.batchId, title: spec.title, workspace: spec.workspace});                    break;
                 case 'dbTable':
                 case 'dbConsole':
                 case 'dbRedisKey': {
@@ -243,8 +247,9 @@ export function createNamedSessions(depsInput: any) {
             }
             // 工作区切换：守卫已过，按既有路径打开。
             if (snap.workspace && !deps.workspaceFolder && typeof deps.openFolderWorkspace === 'function') {
-                deps.openFolderWorkspace(snap.workspace);
+                await deps.openFolderWorkspace(snap.workspace);
             }
+            if(snap.maps)snap=await restoreDlmapPaths(snap,deps.backend)
             // 注入视图：必须在 openPathsHere 之前——activateDoc 在宏任务里读后即删 pending
             // 项，晚注入会让先打开的文件拿不到保存的光标/滚动（与 session-restore 同顺序）。
             if (deps.pendingDocViews && deps.knownDocViews) {
@@ -268,6 +273,11 @@ export function createNamedSessions(depsInput: any) {
                 deps.setFocusedGroupId(g.id);
                 idxToGid.set(index, g.id);
                 if (gspec.paths?.length) await deps.openPathsHere(gspec.paths);
+                for(const path of gspec.paths||[])if(snap.maps?.[path]?.view){
+                    const d=deps.findDocByPath(path)
+                    if(d?.mapRestore)d.mapRestore(snap.maps[path].view)
+                    else if(d)d.mapPending=snap.maps[path].view
+                }
                 let activeDoc = gspec.active && deps.findDocByPath(gspec.active);
                 activeDoc=await sideLayout.mount(rows,g,activeDoc);
                 if (activeDoc && deps.groupOfDoc(activeDoc.id) === g && g.activeId !== activeDoc.id) {
@@ -314,7 +324,7 @@ export function createNamedSessions(depsInput: any) {
             return false;
         }
 
-        const dirty = (deps.docs || []).some((d: any) => d.dirty);
+        const dirty = (deps.docs || []).some((d: any) => d.dirty || d.mapReview);
         if (dirty) {
             // 有未保存修改必须先征得同意；缺确认能力时拒绝打开，绝不静默丢弃用户修改。
             if (typeof deps.openConfirmDialog !== 'function') {

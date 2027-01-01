@@ -72,11 +72,11 @@ test('点击发送：Ctrl+点击 = 插话，Ctrl+Shift+点击 = 抢占', () => {
     assert.match(submit, /handleSlashText\(trimmed\)/);
 });
 
-test('斜杠技能调用排队走 plain 旁路：/ 开头的待发消息不再转回 handleSlashText', () => {
+test('排队、插话及抢占只截获固定命令，普通斜杠正文不再转回 handleSlashText', () => {
     for (const fn of ['function enqueueComposerMessage(opts: any) {', 'function interjectComposerMessage(opts: any) {',
         'function preemptComposerMessage(opts: any) {']) {
         const body = sliceFunction(queue, fn);
-        assert.match(body, /!\(opts && opts\.plain\) && text\.startsWith\('\/'\)/, fn + ' 缺少 plain 旁路');
+        assert.match(body, /!\(opts && opts\.plain\) && composerCommandOf\(text\)/, fn + ' 缺少固定命令判定');
     }
     const send = sliceFunction(composer, 'async function sendComposerMessage(text: any, ev?: any) {');
     assert.match(send, /enqueueComposerMessage\(\{plain: true, text\}\)/);
@@ -138,7 +138,7 @@ test('wait_agent 唤醒语义：排队不打扰等待，只有 steer 唤醒并�
     const enqueue = sliceFunction(queue, 'function enqueueComposerMessage(opts: any) {');
     const shared = sliceFunction(queue,'function enqueuePayload(');
     assert.ok(enqueue.includes('enqueuePayload('));
-    assert.ok(sliceFunction(queue,'function queueSide(').includes('enqueuePayload('));
+    assert.ok(sliceFunction(queue,'function queueComposerPayload(').includes('enqueuePayload('));
     assert.equal((enqueue+shared).includes('notify'), false, '排队不打扰等待');
     // 停止收尾窗口内排队也要登记待冲刷：shouldFlush 只认 interjectPending
     assert.match(shared, /!liveSteerableStream\(session\.id\)\) interjectPending\.add\(session\.id\)/);
@@ -188,7 +188,7 @@ test('队列行按钮：按 delivery 切换插话 / 排队，改投是同步 set
 test('takeQueuedItem：计划审批卡「正显示」才拦队列，收起后与手动发送同口径放行', () => {
     // 实测：pending 计划曾把队列冲刷永远钉住（plan 模式抢占消息停在排队框）
     const guard = sliceFunction(queue, 'function takeQueuedItem(sessionId: any, opts?: any) {');
-    assert.match(guard, /getDismissedPlanApproval\(\) !== planApprovalKey\(session, pendingPlan\)/);
+    assert.match(guard, /getDismissedPlanApproval\(planApprovalKey\(session,\s*pendingPlan\)\) !== planApprovalKey\(session, pendingPlan\)/);
     // 待回答（ask 卡）仍然无条件拦：它必须被回答或取消，没有「收起」语义。
     // B21 起提问归窗口服务，队列只要存在性判断（不再交付整条记录）。
     assert.match(guard, /hasPendingAsk\(sessionId\)/);
@@ -232,9 +232,9 @@ test('队列行拖动排序：3×3 手柄 + 内核意图消费（同车道限制
     // 手柄必须在行首（最左边）
     assert.match(queue, /row\.append\(handle, badge, text, edit, interject, preempt, remove\)/);
     // 拖动中不重绘：行 DOM 被换掉会让拖拽卡死
-    const render = sliceBetween(queue, 'function renderMessageQueue() {', 'const items = currentQueueItems()');
+    const render = sliceBetween(queue, 'function mountSessionQueue(', 'queueViews.add(refresh)');
     assert.match(render, /isDragging\(\)/);
-    assert.match(render, /queueRenderPending = true/);
+    assert.match(render, /queueSorter\(.*renderMessageQueue,refresh\)/);
     // 视觉契约：让位走 transform，不再用 margin 插槽
     const css = readAllStyles();
     assert.match(css, /\.ai-queue-row \{ transition: transform/);
@@ -358,21 +358,21 @@ test('finishStream / stopGeneration：停止与自然结束统一降级排队（
     assert.match(stop, /stopSubAgentsOf\(sessionId, options\)/);
 });
 
-test('输入区提示：按键说明只在 placeholder / tooltip，hint 不重复', () => {
-    // hint（生成中状态行、排队条数行）不再显示按键提示：手势说明已在 placeholder 与发送按钮 tooltip 给出
+test('输入区提示：生成中保留常规占位，按键说明只在发送按钮提示中显示', () => {
     const render = sliceBetween(queue, 'function renderMessageQueue() {', 'function enqueueComposerMessage(opts: any) {');
     assert.doesNotMatch(render, /Enter 排队|Ctrl\+Enter 插话|Ctrl\+Shift\+Enter 抢占/);
     // 文案按会话模式生成，具体返回值由 ai-message-queue.test.ts 覆盖。
-    assert.match(render, /if \(!items\.length\) \{\s*el\.hint\.textContent = composerGenerationHint\(session\);/);
+    assert.match(render, /ctx\.refreshActivity\?\.\(\)/);
+    assert.doesNotMatch(render, /el\.hint/);
+    assert.match(queue, /if\(!items\.length\) return '';/);
     const streaming = sliceBetween(turn, 'function setStreamingUI(): void {', 'function setCtxGate(next: any): void {');
-    // 只看 hint 赋值部分（placeholder 的调用之后），确认 hint 本身不带按键提示
-    const hintPart = streaming.slice(streaming.indexOf('updateSendState();'));
-    assert.doesNotMatch(hintPart, /Enter 排队|Ctrl\+Enter 插话|Ctrl\+Shift\+Enter 抢占/);
-    assert.match(hintPart, /el\.hint\.textContent = composerGenerationHint\(viewing, running\);/);
-    assert.match(streaming, /input\.placeholder\s*=[\s\S]*?'输入消息：Enter 排队 · Ctrl\+Enter 插话 · Ctrl\+Shift\+Enter 抢占'/);
-    assert.match(streaming, /正在压缩上下文：消息将排队/);
+    assert.doesNotMatch(streaming, /\.placeholder\s*=|Enter 排队|Ctrl\+Enter 插话|Ctrl\+Shift\+Enter 抢占/);
+    assert.match(streaming, /updateSendState\(\);/);
+    const stack=read('../../src/ai/chat/ai-input-stack.ts');
+    assert.match(stack,/composerActivityHint\(compacting,queueMod\.itemsForSession\(id\)\)/);
+    assert.match(stack,/activities\.delete\(surface\.syncActivity\)/);
     // 发送按钮 tooltip：生成中且有内容时显示三行简洁文案
-    const sendBtn = sliceBetween(turn, 'function syncSendStopButtons(busy: boolean): void {', 'function setStreamingUI(): void {');
+    const sendBtn = sliceBetween(turn, 'function syncSendStopButtons(busy: boolean,', 'function setStreamingUI(): void {');
     assert.match(sendBtn, /发送消息 Enter\\n插话 Ctrl \+ Enter\\n抢占 Ctrl \+ Shift \+ Enter/);
 });
 
@@ -382,9 +382,9 @@ test('formatSteerMessage：文案合同（while you were working / mid-turn）',
 });
 
 test('上下文弹层「压缩上下文」按钮：生成中改为排队态，仅本会话提交时禁用', () => {
-    const sync = sliceFunction(turn, 'function syncCtxCompactButton(): void {');
+    const sync = sliceFunction(turn, 'function syncCtxCompactButton(');
     // 其他会话占槽时仍可排队，本会话可单独取消摘要
-    assert.match(sync, /const viewing = currentSession\(\);/);
+    assert.match(sync, /viewing=currentSession\(\)/);
     assert.match(sync, /const oneShot = compactOf\(viewing\?\.id\);/);
     assert.doesNotMatch(sync, /anyStreaming\(\)/);
     assert.match(sync, /el\.ctxPopCompact\.disabled = !!oneShot\?\.committing/);
@@ -404,7 +404,7 @@ test('上下文弹层「压缩上下文」按钮：生成中改为排队态，�
     // 流开始/结束（setStreamingUI）与弹层打开（paintCtxPop）两处都要同步，覆盖弹层开着时别的会话起轮
     const streaming = sliceFunction(turn, 'function setStreamingUI(): void {');
     assert.match(streaming, /syncCtxCompactButton\(\)/);
-    const paint = sliceFunction(chatFactory, 'function paintCtxPop(session: any, systemText: string): void {');
+    const paint = sliceFunction(chatFactory, 'function paintCtxPop(session: any, systemText: string,');
     assert.match(paint, /syncCtxCompactButton\(\)/);
     // startCompact 门禁同口径：生成按目标会话 streamOf，oneShot 仍全局。
     // S7 起函数体在 ai/session/ai-compact-flow.ts——断言跟着走，不合并源。
@@ -461,7 +461,8 @@ test('停止后暂停队列：横幅 + 【继续】按钮 + 用户主动提交�
 
 test('接线：composer 拿到 preempt，队列壳导出 steer 车道与手势 API', () => {
     const input = stripTypes(read('../../src/ai/chat/ai-input-stack.ts'));
-    assert.match(input, /preemptComposerMessage: \(\.\.\.args\) => queueMod\.preemptComposerMessage\(\.\.\.args\)/);
+    assert.match(input, /preemptComposerMessage:\s*o\s*=>\s*outbox\.deliver\(o\?\.text,\s*'preempt'\)/);
+    assert.match(read('../../src/ai/chat/composer-delivery.ts'),/queue\(\)\.queueComposerPayload\(id,outgoing,payload\.attachments,intent,/);
     const shell = makeShell();
     for (const api of ['preemptComposerMessage', 'preemptQueuedItem', 'interjectComposerMessage', 'enqueueComposerMessage',
         'hasSteer', 'drainSteer', 'restoreItems', 'setDelivery', 'reorderSession', 'fallbackSteerToQueue', 'clearSteer', 'snapshot']) {

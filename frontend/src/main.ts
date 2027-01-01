@@ -143,8 +143,6 @@ import {
 import termsText from '../../docs/legal/terms.md?raw';
 import privacyText from '../../docs/legal/privacy.md?raw';
 import {createBridgeUI} from './bridge/bridge-ui.ts';
-import {createOrchestrationHost} from './orchestration/orchestration-ui.ts';
-import './orchestration/orchestration.css';
 // 桌面控制标签页（段列表 + 操作流水，每会话一个）
 import './ai/desktop/desktop-ops.css';
 import {createAIGroupWiring} from './ai/group/ai-group-wiring.ts';
@@ -732,19 +730,13 @@ function openCtxMenu(items: any, x: any, y: any, options: any) {
 bindEditableContextMenuFallback(openCtxMenu as any, {get backend() { return backend; }});
 let palette: any = null;
 let aiPanel: ReturnType<typeof createAIPanel> | null = null;
-// 单窗口、单面板。启动器仅保存工厂与晚绑定出口；编排宿主可在面板之前创建。
+// 单窗口、单面板。启动器仅保存工厂与晚绑定出口。
 const aiStartup = createWindowAI<
-    ReturnType<typeof createAIPanel>, ReturnType<typeof createAIGroupWiring>, ReturnType<typeof createOrchestrationHost>
+    ReturnType<typeof createAIPanel>, ReturnType<typeof createAIGroupWiring>
 >({
     get panel() { return aiPanel; },
     set panel(panel) { aiPanel = panel; },
     createPanel: createWindowPanel,
-    createHost: (getAI, ensureAI) => createOrchestrationHost({
-        backend, getAI, ensureAI, getSettings: () => settings, getWorkspace: () => currentRoot() || '',
-        flash, openAppPageTab: (...args) => (openAppPageTab as any)(...args),
-        openOrchestrationTab: (...args) => (openOrchestrationTab as any)(...args),
-        confirmAction: openConfirmDialog,
-    }),
     installSessionFollow: () => installSessionFollow(windowLifetime.add),
     connectPanel: panel => {
         window.__lens.aiPanel = panel;
@@ -755,7 +747,7 @@ const aiStartup = createWindowAI<
             openMicrophoneSettings: () => rt.BrowserOpenURL('ms-settings:privacy-microphone'),
         });
     },
-    createGroup: bootstrapSessionProjections => createAIGroupWiring({
+    createGroup: () => createAIGroupWiring({
         backend, getAiPanel: () => aiPanel, currentRoot, flash,
         openConfirmDialog: (message, action, okLabel, title, variant, options) =>
             openConfirmDialog(message, action, okLabel, title, variant, options),
@@ -765,7 +757,6 @@ const aiStartup = createWindowAI<
             if (openGroupMemberTabHook) openGroupMemberTabHook(spec);
             else flash('成员详情视图不可用：界面尚未就绪');
         },
-        bootstrapSessionProjections,
     }),
     exposeGroup: (group, emit) => {
         window.__lens.aiGroupRuntime = group.runtime;
@@ -783,7 +774,7 @@ const aiStartup = createWindowAI<
     // 独立设置窗：AI 面板只启动设置域，不启动会话运行时（不参与定时任务抢占、不留会话监听）。
     settingsOnly: () => settingsEntry,
 });
-const {ensureAiPanel, ensureOrchestrationHost} = aiStartup;
+const {ensureAiPanel} = aiStartup;
 // 成员页签出口在 bridgeUI 装配后回填。
 let openGroupMemberTabHook: any = null;
 
@@ -1538,7 +1529,6 @@ const editorGroupsMod = createEditorGroups({
     get createDesktopOpsView() { return createDesktopOpsView; },
     get createCaptureImageView() { return createCaptureImageView; },
     get createGroupMemberView() { return createGroupMemberView; },
-    get createOrchestrationView() { return createOrchestrationView; },
     get createBgTermView() { return createBgTermView; },
     get createAppPageView() { return createAppPageView; },
     get createDbTabView() { return createDatabaseTabView; },
@@ -2336,9 +2326,9 @@ function createWindowPanel() {
         settingsUI, applySettings, openSettings, openConfirmDialog, openNameDialog,
         activityLog, messageCenter, failureNotifier, aiPromptCacheService: aiPromptCacheSvc,
         get userQuestions() { return services.get('ai-user-questions'); },
-
+        get ownsBackgroundBrowser() { return sessionBrowser.ownsBackgroundBrowser; },
         // 面板创建后才装配群聊；侧栏和群聊视图始终与运行时成组读取。
-        getPanel: () => aiPanel, ensureOrchestrationHost,
+        getPanel: () => aiPanel,
         get aiGroupRuntime() { return aiStartup.group?.runtime; },
         get aiGroupSidebar() { return aiStartup.group?.sidebar; },
         get aiGroupView() { return aiStartup.group?.view; },
@@ -2350,7 +2340,7 @@ function createWindowPanel() {
         get closeBrowserTab() { return sessionBrowser.closeBrowserTabById; },
 
         // 编辑器、工作区与插件。
-        selectedText, findDocByPath, closeDocNow, handleAIWorkspaceFileChanged,
+        selectedText, findDocByPath, closeDocNow, handleAIWorkspaceFileChanged, get createScratchFile() { return createScratchFile; }, get switchMode() { return switchMode; },
         renderMarkdownHtml, renderMermaidBlocks, flash, baseNameOf, showBranchMenu,
         currentRoot, currentSessionScopeRoot, applyViewRoot, viewRootMod, switchRootLight,
         decideSessionOpen, isMultiWorkspace, workspaceHiddenCtl, openTargets, openPath,
@@ -2380,10 +2370,9 @@ function createWindowPanel() {
         get openAgentTeamTab() { return openAgentTeamTab; },
         get openDesktopOpsTab() { return openDesktopOpsTab; },
         get openModelPreview() { return openModelPreviewTab; },
-        get openAppPageTab() { return openAppPageTab; },
+        get openAppPageTab() { return openAppPageTab; }, openComposerMemo: (locator:string) => memoJumpHook?.(locator),
         get openBgTermTab() { return openBgTermTab; },
         get openBrowserTab() { return openBrowserTab; },
-        get openOrchestrationTab() { return openOrchestrationTab; },
         get openSideChatTab() { return openSideChatTab; },
         get openComposerExpandTab() { return openComposerExpandTab; },
         get openVirtualDoc() { return openVirtualDoc; }, hasBlockingOverlay: () => overlayStack.hasOpenExcept(['bar']),
@@ -2686,7 +2675,6 @@ const {
 const appPageMounters = createAppPageMounters(appPagesHost, {
     activity: windowPanes.activity, usageStats: windowPanes.usageStats, externalTools: windowPanes.externalTools,
     ensureAiPanel,
-    mountBoard: (root, ws) => ensureOrchestrationHost().mountBoard(root, ws || currentRoot() || '', undefined),
     mountPlugins: root => writingUI?.mountCenter?.(root) ?? undefined,
     plugins: pluginHostWiring.pluginPageMounters(),
     devtools: devtoolsPageMounters({
@@ -2973,7 +2961,7 @@ const namedSessions = createNamedSessions(() => ({
     editorGroups: editorGroupsMod.editorGroups, sideLayout:editorGroupsMod.sideLayout,
     groupDocs,
     splitRoot: editorGroupsMod.splitRoot,
-    folder: wsSvc.folder,
+    folder: wsSvc.folder, workspaceFolder: wsSvc.folder,
     currentMode: docSvc.currentMode,
     isWorkspaceHidden: workspaceHiddenCtl.isWorkspaceHidden,
     knownDocViews,
@@ -3006,7 +2994,6 @@ const namedSessions = createNamedSessions(() => ({
         openSideChatTab,
         openComposerExpandTab,
         openGroupMemberTab,
-        openOrchestrationTab,
         openDbTableTab,
         openDbConsoleTab,
         openDbRedisKeyTab,
@@ -3631,10 +3618,6 @@ const bridgeUI = createBridgeUI({
     // 应用页面标签页按工作区开多份（认知索引 / 补丁库）要用到当前根（getter：根会随会话切换变化）。
     // 「是否多工作区」不再单独注入：bridge 域直接用 core/root-scope 的唯一实现。
     get currentRoot() { return currentRoot; },
-    // 编排看板：独立标签页与应用页面共用同一个挂载器（域实例惰性创建）
-    get orchestrationMount() {
-        return (root: any, workspace: any, options: any) => ensureOrchestrationHost().mountBoard(root, workspace, options && options.selected);
-    },
     // 标题栏窗口模式 chip：bridge-ui 置位 __harnessWindow 之后回调一次（顶层那次早于置位）
     get renderWindowMode() { return renderWindowMode; },
     // 启动恢复 / 模式切换后：把文件树跟到当前会话（切换回调只覆盖「换会话」，测不到这条）
@@ -3713,9 +3696,9 @@ const bridgeUI = createBridgeUI({
         ownerGeneration: generation => { settingsOwnerGeneration = generation; },
         workspace: path => { setWindowWorkspaceFolderForSearch(path); windowPanes.syncPlanWorkspace(); },
         onNavigate: fn => {
-            windowLifetime.appEvents.onWindow('settings-window-navigate', () => {
+            windowLifetime.appEvents.onWindow('settings-window-navigate', needsPaint => {
                 windowPanes.suspendPlanWorkspace();
-                fn();
+                fn(needsPaint === true);
             });
         },
         apply: applySettings, open: openSettings, locate: openSettingsAtRow, reveal: () => backend.SettingsWindowFirstPaint(),
@@ -3781,8 +3764,6 @@ const {
     createDesktopOpsView, createCaptureImageView, openCaptureImageTab,
     createGroupMemberView,
     openGroupMemberTab,
-    createOrchestrationView,
-    openOrchestrationTab,
     createBgTermView,
     createAppPageView,
     openAppPageTab,
@@ -4008,10 +3989,8 @@ function memoPendingChanged() {
     updateBackendDirty();
 }
 
-// 编排常驻订阅放到组合根末尾：冷启动恢复可能在 AI 面板未打开时派发，但此时各域常量必须已就绪。
-// 设置辅助窗复用编辑器壳，但不拥有编排订阅或首次引导；引导会遮住独立设置。
+// 设置辅助窗复用编辑器壳，但不拥有首次引导；引导会遮住独立设置。
 if (await auxWindowKind !== 'settings') {
-    if (!window.__aiFloatWindow) aiStartup.startOrchestration(); // 编排派发由主窗口承载（浮窗同跑 main.ts 但没有主窗口作用域）
 
     // 首次启动：AppData/onboarding.json 不存在或 done=false 就弹（判定在后端，前端只读）。
     try {

@@ -144,8 +144,12 @@ export function createBrowserSnapshots(deps:BrowserBundleDeps) {
         if(result.status!=='done' || !result.value.ok || key!==JSON.stringify([target.id,target.pageEpoch,params,identityOf(deps,ctx)]))
             throw new Error('快照目标已变化、范围不唯一或不可用，未返回过期内容');
         const value=result.value;
-        const data:any={title:value.title,url:value.url,text:value.text,controls:value.controls,links:value.links,
-            nextCursor:value.more && cursor+limit<=1000 ? cursor+limit : undefined};
+        // 只保存观察契约内的字段，完整快照和差量共用这一份投影。
+        const controls = Array.isArray(value.controls) ? value.controls.map(({tag,label,selector,ref,disabled}:any) =>
+            ({tag,label,selector,ref,disabled})) : [];
+        const links = Array.isArray(value.links) ? value.links.map(({text,href}:any) => ({text,href})) : [];
+        const data={title:value.title,url:value.url,text:value.text,controls,links,
+            truncated: !!value.more, nextCursor:value.more && cursor+limit<=1000 ? cursor+limit : undefined};
         const raw=JSON.stringify(data);
         if(raw.length>32000) throw new Error('页面内容过长，请调低 limit 或缩小 root');
         if(base?.data===raw) return JSON.stringify({snapshot:base.token,unchanged:true});

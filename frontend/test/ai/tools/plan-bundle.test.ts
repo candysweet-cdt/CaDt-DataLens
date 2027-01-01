@@ -13,7 +13,6 @@ function make(opts: any = {}) {
     const deps = {
         session: {
             byId: (id) => (o.inSessions ? {id} : null),
-            current: () => o.current || null,
             persist: () => { log.persisted += 1; },
             scopeOf: () => o.scope || 'edit',
         },
@@ -30,8 +29,8 @@ function make(opts: any = {}) {
             set: (enabled) => { log.setPlan.push(enabled); return o.setPlanOk !== false; },
         },
         view: {
-            isOpen: () => o.open !== false,
-            renderMessages: () => { log.rendered += 1; },
+            workToolsChanged: o.workToolsChanged,
+            renderMessages: (target) => { if (o.open!==false && target===o.current) log.rendered += 1; },
         },
         desktop: {
             mod: {
@@ -311,7 +310,8 @@ test('windows_control_mode enter：计划模式拦下、键盘钩子闸拦下、
 });
 
 test('work_tools：进入 / 收回 / 查询只改会话自己的 workTools 标志并落盘', async () => {
-    const {handlers, log} = make({});
+    const updates:boolean[]=[];
+    const {handlers, log} = make({workToolsChanged:()=>updates.push(session.workTools)});
     // 桩会话：workTools 是执行体挂上去的标志，不在字面量的推断类型里，故标 any
     const session: any = {id: 'c1', mode: 'chat'};
     assert.match(await handlers.work_tools({action: 'status'}, {session}), /只有聊天工具/);
@@ -324,6 +324,7 @@ test('work_tools：进入 / 收回 / 查询只改会话自己的 workTools 标�
     assert.match(await handlers.work_tools({action: 'exit'}, {session}), /已收回工作工具/);
     assert.equal(session.workTools, false);
     assert.match(await handlers.work_tools({action: 'exit'}, {session}), /无需退出/);
+    assert.deepEqual(updates,[true,false],'实际开关变化才通知面板和聊天标签刷新');
     await assert.rejects(() => handlers.work_tools({action: 'open'}, {session}), /action 必须是 enter \/ exit \/ status/);
     await assert.rejects(() => handlers.work_tools({action: 'enter'}, {}), /缺少会话上下文/);
 });

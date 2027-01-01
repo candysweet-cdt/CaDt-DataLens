@@ -146,7 +146,6 @@ test('写侧命中附加目录真实文件：主目录同名文件不变，审�
         isPathApproved: () => false,
         persistApproval: () => {},
         requestApproval: async () => ({approved: true}),
-        orchestration: () => null,
         backend: () => ({
             SaveFileChecked: async (target: string, content: string) => {
                 fs.writeFileSync(target, content);

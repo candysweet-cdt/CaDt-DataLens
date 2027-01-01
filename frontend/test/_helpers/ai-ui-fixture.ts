@@ -29,7 +29,7 @@ export async function verifyAISurfaces(check: (truthy: unknown, label: string) =
     const list = createAISessionList({
         sessionListEl: find('#ai-session-list'), aiWorkspaceKey: (s: string) => String(s), aiWorkspaceName: () => '测试工作区',
         windowWorkspacePath: () => ws, sessionWorkspacePath: () => ws, focusedWorkspaceKey: () => ws,
-        ui: {updateHeadHud() {}}, backend: {}, el: {}, sessionUseDisk: () => false, isOpen: () => true,
+        ui: {updateHeadHud() {}}, backend: {}, el: {}, sessionUseDisk: () => false, reading: (id:string) => id===current,
         getSessions: () => sessions, currentSession: () => sessions.find(s => s.id === current),
         sessionById: (id: string) => sessions.find(s => s.id === id), ensureOpen() {}, persistSessions() {},
         switchSession(id: string) { events.push('switch:' + id); current = id; }, streams,
@@ -255,7 +255,7 @@ async function verifyWorkspaceGroupReorder(): Promise<number> {
     const list = createAISessionList({
         sessionListEl: listEl, aiWorkspaceKey: (s: string) => String(s), aiWorkspaceName: (path: unknown) => String(path || '').split('/').pop() || '',
         windowWorkspacePath: () => '', sessionWorkspacePath: (s: {id: string}) => wsOf.get(s.id) ?? '', focusedWorkspaceKey: () => '',
-        ui: {updateHeadHud() {}}, backend: {}, el: {}, sessionUseDisk: () => false, isOpen: () => true,
+        ui: {updateHeadHud() {}}, backend: {}, el: {}, sessionUseDisk: () => false, reading: (id:string) => id===sessions[0]?.id,
         getSessions: () => sessions, currentSession: () => sessions[0], sessionById: (id: string) => sessions.find(s => s.id === id),
         ensureOpen() {}, persistSessions() {}, switchSession() {}, streams: new Map<string, unknown>(),
         sessionHasLiveBgJob: () => false, showContextMenu: () => {}, flash() {},

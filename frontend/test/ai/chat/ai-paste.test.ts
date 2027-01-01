@@ -91,7 +91,8 @@ test('粘贴转附件带 source=previewKind 标记，供 chip / 卡片点开只�
     // ≤64KB：content 直接是正文（随消息走）
     assert.match(composerSrc, /kind: 'file', label, content: value, source: 'paste', previewKind: 'text'/);
     // >64KB：落盘 + 路径引用，content 只是说明；预览须按 path 读全文
-    assert.match(composerSrc, /content: pasteFileAttachmentText\(path, value\.length, countPasteLines\(value\)\)/);
+    assert.match(composerSrc, /lines:\s*countPasteLines\(value\)/);
+    assert.match(composerSrc, /content: pasteFileAttachmentText\(path, value\.length, textStats\.lines\)/);
     assert.match(composerSrc, /source: 'paste',\s*previewKind: 'text',/);
     // 输入区 file chip 绑定点击预览
     assert.match(composerSrc, /onFileClick: \(item: any\) => openAttachmentDoc && openAttachmentDoc\(item\)/);

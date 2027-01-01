@@ -22,7 +22,7 @@ function makeEnv(over: any = {}) {
     const deps = {
         sessions: {
             current: () => session,
-            isOpen: () => over.isOpen !== false,
+            visible: (id:string):boolean => over.visible?.(id) ?? (over.isOpen !== false && deps.sessions.current()?.id===id),
         },
         guard: {busy: () => !!over.busy},
         workspace: {

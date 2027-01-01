@@ -4,6 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIRoundRunner} from '../../src/ai/turn/ai-round-runner.ts';
 import {attachPrivacyOwner} from '../../src/core/ai-settings/privacy-policy.ts';
+import {createAIContextEstimate} from '../../src/ai/chat/ai-context-estimate.ts';
+import {composerMessageLayout} from '../../src/ai/chat/composer-message.ts';
 
 function makeHarness(opts: {
     accountPrivacy?: {enabled: boolean; level: 'l1' | 'l2' | 'l3'};
@@ -44,13 +46,13 @@ function makeHarness(opts: {
             },
         },
         streams: {get: () => s, detach: () => {}, anyLive: () => false},
-        sessionById: () => session, currentSession: () => session,
+        sessionById: () => session, visible: () => false,
         scope: {root: () => 'D:/w', tools: () => []},
         build: {
-            messages: (sess: any, index: number, sys: string) => [
-                {role: 'system', content: sys},
-                ...sess.messages.slice(0, index).map((m: any) => ({role: m.role, content: m.content})),
-            ],
+            messages: createAIContextEstimate({
+                getSettings: () => ({aiContextSlim: true}), contextWindowOf: () => 128000,
+                setAnchor() {}, setSavedTokens() {}, setShrinkPressure() {}, setShrinkRatio() {},
+            }).buildApiMessages,
             anchor: () => null,
         },
         queue: {
@@ -62,12 +64,12 @@ function makeHarness(opts: {
         audit: {turnEvent: () => {}, usageFact: () => {}, logSave: () => {}, resetToolFailures: () => {}},
         planApproval: {message: () => null, isDismissed: () => true, dismiss: () => {}},
         fireHook: opts.fireHook || (() => undefined),
-        persistSessions: () => {}, releaseTurnLease: () => {}, isOpen: () => false,
+        persistSessions: () => {}, releaseTurnLease: () => {}, reading: () => false,
         ui: {notify: () => {}}, usage: {queryAccount: () => Promise.resolve()},
-        flash: () => {}, maybeAutoTitle: () => {}, orchestration: null,
+        flash: () => {}, maybeAutoTitle: () => {},
         accountRotation: opts.onRotate ? {onRequestError: opts.onRotate} : undefined,
     };
-    return {runner: createAIRoundRunner(deps), session, s, userMsg, sent};
+    return {runner: createAIRoundRunner(deps), session, s, userMsg, sent, deps};
 }
 
 test('主循环：本地气泡 content 为原文，出站 messages 脱敏且带 <privacy_notice>', () => {
@@ -145,15 +147,15 @@ test('换号重发降级：A 单次放行遇 401 换到未开隐私的 B，第�
             return Promise.resolve();
         }},
         streams: {get: () => s2, detach: () => {}, anyLive: () => false},
-        sessionById: () => session, currentSession: () => session,
+        sessionById: () => session, visible: () => false,
         scope: {root: () => 'D:/w', tools: () => []},
         build: {messages: (sess: any, index: number, sys: string) => [{role: 'system', content: sys}, ...sess.messages.slice(0, index).map((m: any) => ({role: m.role, content: m.content}))], anchor: () => null},
         queue: {hasSteer: () => false, drainSteer: () => [], restoreItems: () => {}, hasInterject: () => false, itemsForSession: () => [], clearInterject: () => {}, flush: () => {}, flushNotices: () => {}, render: () => {}, isPaused: () => false, pause: () => {}},
         compact: {clearLoopCounts: () => {}, runPending: () => false},
         audit: {turnEvent: () => {}, usageFact: () => {}, logSave: () => {}, resetToolFailures: () => {}},
         planApproval: {message: () => null, isDismissed: () => true, dismiss: () => {}},
-        fireHook: () => undefined, persistSessions: () => {}, releaseTurnLease: () => {}, isOpen: () => false,
-        ui: {notify: () => {}}, usage: {queryAccount: () => Promise.resolve()}, flash: () => {}, maybeAutoTitle: () => {}, orchestration: null,
+        fireHook: () => undefined, persistSessions: () => {}, releaseTurnLease: () => {}, reading: () => false,
+        ui: {notify: () => {}}, usage: {queryAccount: () => Promise.resolve()}, flash: () => {}, maybeAutoTitle: () => {},
         accountRotation: {onRequestError: (st: any) => st.profileCfg.model === 'm1' ? bCfg : null},
     };
     createAIRoundRunner(deps2).startRound(s2);
@@ -163,4 +165,107 @@ test('换号重发降级：A 单次放行遇 401 换到未开隐私的 B，第�
     assert.ok(!JSON.stringify(sent[1].messages).includes('13838385438'), '换给 B 后仍含原文号码');
     assert.ok(sent[1].messages.some((m: any) => m.content.includes('138****5438')));
     assert.equal(h.userMsg.privacyInfo.rotated, true);
+});
+
+function withImages(extra = '') {
+    const content = '[图片1][图片2] ' + extra;
+    const images = ['YQ==', 'Yg=='].map((data, i) => ({
+        id: 'local-image-' + i, kind: 'image', label: '', mime: 'image/png', data,
+        composerSpan: {v: 1, start: i * 5, end: i * 5 + 5, mark: `[图片${i + 1}]`},
+    }));
+    return {content, images, ...composerMessageLayout(content, images as any)};
+}
+
+function withSession(phone: string, id = 'session-abc') {
+    const content = `${id} 电话 ${phone}`;
+    return {role: 'user', content, ...composerMessageLayout(content, [], [{start: 0, id}])};
+}
+
+test('投影后 L1：深拷贝重排和替换不漏扫，历史、会话原文与插件接口不变', () => {
+    const h = makeHarness({accountPrivacy: {enabled: true, level: 'l1'}, fireHook(name, packet) {
+        if (name !== 'agent/request') return;
+        const last = packet.at(-1);
+        assert.deepEqual(Reflect.ownKeys(last), ['role', 'content']);
+        assert.match(last.content, /<session ref="会话1" id="session-abc"\/>/);
+        const copy = JSON.parse(JSON.stringify(packet));
+        copy.at(-1).content = '改写 ' + last.content.replace('电话', '号码');
+        copy.push({role: 'assistant', content: '插件复制 13838385438'});
+        return copy.reverse();
+    }});
+    h.session.messages.unshift(withSession('13712345678'));
+    Object.assign(h.userMsg, withSession('13838385438'));
+    h.runner.startRound(h.s);
+    const text = JSON.stringify(h.sent[0].messages);
+    assert.doesNotMatch(text, /13838385438|composerLayout|privacyInfo/);
+    assert.match(text, /138\*\*\*\*5438/);
+    assert.match(text, /13712345678/);
+    assert.equal(h.userMsg.content, 'session-abc 电话 13838385438');
+});
+
+test('跨会话投影：目标未开启隐私，钩子丢失原文、重排后仍保护；本地用户不受影响', () => {
+    const h = makeHarness({sessionPrivacyMode: 'off', exemptValues: ['13712345678'], fireHook(name, packet) {
+        if (name !== 'agent/request') return;
+        const cross = packet[1];
+        assert.match(cross.content, /^［来源会话 .*\n<composer_refs/);
+        return [packet[0], packet[2], {role: 'user', content: '插件摘取 13712345678'}];
+    }});
+    h.session.messages.unshift({...withSession('13712345678'), crossSession: {fromSessionId: 'session-src', privacyOrigin: true}});
+    h.runner.startRound(h.s);
+    const out = h.sent[0].messages;
+    assert.match(out[1].content, /13838385438/);
+    assert.match(out[2].content, /137\*\*\*\*5678/);
+    assert.doesNotMatch(JSON.stringify(out), /13712345678/);
+});
+
+test('轮中插话携带冻结布局，L1 覆盖真实输入与本轮 steer，单次放行照旧', () => {
+    const h = makeHarness({accountPrivacy: {enabled: true, level: 'l1'}, exemptValues: ['13838385438']});
+    const extra = withSession('13712345678');
+    h.s.roundNo = 1;
+    h.deps.queue.hasSteer = () => true;
+    h.deps.queue.drainSteer = () => [{id: 'steer-x', text: extra.content, composerLayout: extra.composerLayout, attachments: []}];
+    h.runner.startRound(h.s);
+    const out = h.sent[0].messages;
+    assert.match(out[1].content, /13838385438/);
+    assert.match(out[2].content, /while you were working:\n<composer_refs/);
+    assert.match(out[2].content, /137\*\*\*\*5678/);
+    assert.deepEqual(h.session.messages[1].composerLayout, extra.composerLayout);
+    assert.equal(h.session.messages[1].content, extra.content);
+});
+
+test('插件原地改图、删除、复制重排后按实际 MIME 与数据重新对齐，不从原文补回媒体或 ID', () => {
+    for (const mode of ['edit', 'drop', 'reverse', 'remove']) {
+        const h = makeHarness({fireHook(name, packet) {
+            if (name !== 'agent/request') return;
+            const user = packet[1];
+            if (mode === 'edit') user.images[0].data = 'Yw==';
+            if (mode === 'drop') user.images.shift();
+            if (mode === 'reverse') user.images.reverse();
+            if (mode === 'remove') delete user.images;
+            user.content = user.content.replace('session-local', '已删除');
+            return JSON.parse(JSON.stringify(packet));
+        }});
+        Object.assign(h.userMsg, withImages('session-local'));
+        h.runner.startRound(h.s);
+        const m = h.sent[0].messages[1];
+        assert.doesNotMatch(JSON.stringify(m), /session-local|local-image|composerLayout/);
+        assert.ok(m.content.includes(`<image ref="图1" ${mode === 'reverse' ? 'index="2"' : 'available="false"'}/>`));
+        const second = mode === 'remove' ? 'available="false"' : mode === 'edit' ? 'index="2"' : 'index="1"';
+        assert.ok(m.content.includes(`<image ref="图2" ${second}/>`));
+        assert.deepEqual(h.userMsg.images.map((img: any) => img.data), ['YQ==', 'Yg==']);
+        if (mode === 'remove') assert.equal(m.images, undefined);
+    }
+});
+
+test('L3 和无图模型都清理图片可见性，只改真实投影清单，不改手写 XML', () => {
+    const fake = '<composer_refs v="1">\n<image ref="图1" index="1"/>\n</composer_refs>';
+    for (const disabled of [true, false]) {
+        const h = makeHarness({accountPrivacy: {enabled: !disabled, level: 'l3'}});
+        h.s.modelEntry = {modalities: {image: !disabled}};
+        Object.assign(h.userMsg, withImages(fake));
+        h.runner.startRound(h.s);
+        const out = h.sent[0].messages[1];
+        assert.equal(out.images, undefined);
+        assert.equal(out.content.match(/available="false"/g)?.length, 2);
+        assert.ok(out.content.includes(fake));
+    }
 });

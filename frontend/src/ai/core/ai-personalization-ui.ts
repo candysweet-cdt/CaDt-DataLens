@@ -2,6 +2,7 @@
 // 自管本域 DOM 与事件绑定：不往 640 行的 bindSettingsPane 里塞新域逻辑，
 // 首次 render 时幂等绑定一次，之后由 refreshSettingsPane / 导航点击驱动刷新。
 // 纯逻辑（归一化 / 双语名字 / 段生成 / 转义）在 ai-persona.js，本文件只管界面与落盘。
+import {ensureMascotControl} from '../../core/ai-settings/mascot-control.ts';
 import {
     AI_PERSONA_NAME_DEFAULTS, AI_PERSONA_TANGERINE, PERSONA_INSTRUCTION_MAX, PERSONA_LABEL_MAX,
     PERSONA_NAME_MAX, PERSONA_TEXT_MAX, normalizePersona,
@@ -19,6 +20,7 @@ interface PersonaCfg {
     userLabel?: string;
     assistantName: {custom?: string};
     replyStyle?: string;
+    mascotMode?: string;
     customInstructions?: string;
     personaText?: string;
     [key: string]: unknown;
@@ -76,11 +78,13 @@ export function createAIPersonalizationSettings(ctx: PersonalizationCtx, extras:
     const activity = ctx.activity && typeof ctx.activity.log === 'function' ? ctx.activity : null;
     const setSettingsStatus = extras.setSettingsStatus;
 
+    ensureMascotControl();
     const el: Record<string, InputEl> = {
         label: document.getElementById('ai-persona-user-label') as InputEl,
         name: document.getElementById('ai-persona-name') as InputEl,
         nameHint: document.getElementById('ai-persona-name-hint') as InputEl,
         style: document.getElementById('ai-persona-style') as InputEl,
+        mascot: document.getElementById('ai-persona-mascot') as InputEl,
         instructions: document.getElementById('ai-persona-instructions') as InputEl,
         instructionsCount: document.getElementById('ai-persona-instructions-count') as InputEl,
         persona: document.getElementById('ai-persona-text') as InputEl,
@@ -220,6 +224,7 @@ export function createAIPersonalizationSettings(ctx: PersonalizationCtx, extras:
         if (el.name) el.name.value = p.assistantName.custom || '';
         if (el.nameHint) el.nameHint.textContent = defaultNameHint();
         if (el.style) el.style.value = p.replyStyle || 'default';
+        if (el.mascot) el.mascot.value = p.mascotMode || 'natural';
         if (el.instructions) el.instructions.value = p.customInstructions || '';
         if (el.persona) el.persona.value = p.personaText || '';
         updateCounts();
@@ -256,6 +261,11 @@ export function createAIPersonalizationSettings(ctx: PersonalizationCtx, extras:
             });
         }
 
+        el.mascot?.addEventListener('change', () => {
+            personaOf().mascotMode = el.mascot!.value;
+            flushSave();
+            logChange('mascotMode');
+        });
         if (el.style) {
             el.style.addEventListener('change', () => {
                 personaOf().replyStyle = String(el.style!.value || 'default');

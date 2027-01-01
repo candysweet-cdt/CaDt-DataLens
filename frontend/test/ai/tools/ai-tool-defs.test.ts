@@ -6,6 +6,10 @@ import assert from 'node:assert/strict';
 import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS, CHAT_TOOL_SURFACE, buildSpawnAgentDef, createAIToolDefs} from '../../../src/ai/tools/ai-tool-defs.ts';
 import {externalCapabilityUsable} from '../../../src/ai/tools/ai-external-tools.ts';
 import {prepareToolCall} from '../../../src/ai/tools/ai-tool-contract.ts';
+import {memberToolDefs} from '../../../src/ai/group/ai-group-tools.ts';
+import {registerAgentRun, unregisterAgentRun} from '../../../src/ai/session/ai-agent-run-guard.ts';
+import {isPlanModeDeniedTool} from '../../../src/ai/tools/ai-plan-mode-guard.ts';
+import {capabilityOfTool, resolveScopePolicy} from '../../../src/ai/security/permission-policy.ts';
 
 test('spawn_agent：默认目标与具名模型分别下发思考档位，无候选仍可指定', () => {
     const choices = Object.assign([{ref: 'p|m', model: 'm', label: 'M', reasoning: ['low', 'high']}], {defaultReasoning: ['none', 'on']});
@@ -33,6 +37,7 @@ test('内置工具的可选枚举不能只有一个强制选项，数组必须�
     for (const def of Object.values(AI_TOOL_DEFS)) visit(def.parameters, def.name, true);
     assert.deepEqual(AI_TOOL_DEFS.worktree_manage.parameters.properties.provider.enum, ['auto', 'snapshot']);
     assert.ok(AI_TOOL_DEFS.session_list.parameters.properties.state.enum.includes('all'));
+    assert.deepEqual(AI_TOOL_DEFS.session_list.parameters.properties.relation.enum, ['all', 'children', 'parent', 'siblings']);
 });
 
 test('spawn_agent 显式关闭隔离、自动选择后端，旧调用仍可省略', () => {
@@ -234,6 +239,40 @@ test('list_dir：depth 参数递归列子目录，缺省仍是单层', () => {
         '描述要明确「一次递归代替逐层调用」的行为指引');
 });
 
+test('read_reference：仅绑定本地工作区的主会话四档逐次审批，计划模式仍可只读', () => {
+    const api = createAIToolDefs({appControlOn: () => false});
+    const owner = {id: 'ref-owner', workspace: 'D:/project', mode: 'work'};
+    const has = (s: unknown, scope = 'full', plan = false) => api.toolsForScope(scope, plan, s).some(t => t.name === 'read_reference');
+    const def = AI_TOOL_DEFS.read_reference;
+    assert.deepEqual(def.parameters.required, ['ref']);
+    assert.deepEqual(Object.keys(def.parameters.properties), ['ref', 'view', 'offset', 'limit']);
+    assert.equal(def.parameters.additionalProperties, false);
+    assert.deepEqual(def.parameters.properties.view.enum, ['summary', 'content']);
+    assert.match(def.description, /session_read/);
+    assert.equal(AI_TOOL_CATALOG.read_reference.group, 'read');
+    assert.equal(isPlanModeDeniedTool('read_reference'), false);
+    assert.ok(!memberToolDefs().some((t: any) => t.name === 'read_reference'));
+    for (const scope of ['read', 'edit', 'auto', 'full']) {
+        assert.equal(resolveScopePolicy(capabilityOfTool('read_reference', 'read'), scope), 'ask');
+        for (const plan of [false, true]) {
+            assert.ok(has(owner, scope, plan));
+            assert.match(api.toolCatalogText(scope, plan, owner), /- read_reference: .*approval/);
+        }
+    }
+    assert.ok(has({...owner, workspace: '/fixture'}));
+    assert.ok(!has(owner, 'unknown'));
+    for (const extra of [{sideOf: 'main', sideChatMode: 'work'}, {parentSessionId: 'main'}, {agentParentId: 'main'},
+        {groupId: 'group'}, {mode: 'group'}, {archivedAt: 1}, {readOnly: true}, {mode: 'chat', workTools: true}, {noWorkspace: true},
+        {workspace: ''}, {workspace: '../local'}, {workspace: 'https://host/'}, {workspace: '//host/share'},
+        {workspace: 'D:/project/../other'}, {workspace: 'mock://demo'}]) {
+        const other = {...owner, ...extra};
+        assert.equal(has(other), false, JSON.stringify(extra));
+        assert.doesNotMatch(api.toolCatalogText('full', false, other), /read_reference/);
+    }
+    registerAgentRun({sessionId: owner.id, runId: 'cli', root: owner.workspace, allowlist: ['read_reference']});
+    try { assert.equal(has(owner), false); } finally { unregisterAgentRun(owner.id); }
+});
+
 test('read_file：仅 path 必填，四个窗口字段可选，描述给出三种最短写法', () => {
     const def = AI_TOOL_DEFS.read_file;
     assert.deepEqual(def.parameters.required, ['path']);
@@ -405,6 +444,14 @@ test('工具描述的中文字符总量不回升（英文化护栏，基线只�
 });
 
 
+test('toolCatalogText：仅向有会话投递能力的模型提示关系查询和追问限制', () => {
+    const api = createAIToolDefs({appControlOn: () => false});
+    const text = api.toolCatalogText('full', false, undefined);
+    for (const relation of ['children', 'parent', 'siblings']) assert.ok(text.includes('"' + relation + '"'));
+    assert.ok(text.includes('Ask-mode side chats cannot call tools to reply'));
+    assert.ok(!api.toolCatalogText('read', false, undefined).includes('session_list(relation='));
+});
+
 test('toolCatalogText：工具纠错规则已写入 Dispatch rules，旧的单句规则已替换', () => {
     const text = createAIToolDefs({appControlOn: () => false}).toolCatalogText('full', false, undefined);
     for (const rule of [
@@ -441,7 +488,7 @@ test('聊天工具面：聊天会话默认只下发聊天面 + work_tools 入口
     // 工作态工具在聊天面里一个都不出现
     for (const tool of ['edit_file', 'delete_path', 'run_command', 'background_command', 'terminal', 'todo_write',
         'propose_patch', 'worktree_manage', 'spawn_agent', 'agent_tree', 'wait_agent', 'session_list', 'session_send',
-        'code_outline', 'write_worklog', 'env_list', 'env_create', 'orchestration_plan', 'windows_control_mode']) {
+        'code_outline', 'write_worklog', 'env_list', 'env_create', 'windows_control_mode']) {
         assert.ok(!list.includes(tool), '聊天面不应下发 ' + tool);
     }
     // 聊天里会用到的照常给
@@ -476,22 +523,33 @@ test('聊天工具面：进入工作面后 = 当前档位的完整工具表；�
     assert.deepEqual(api.toolsForScope('edit', false, {id: 'legacy'}).map((t) => t.name).sort(), workNames.slice().sort());
     // 目录从 toolsForScope 反推：工作态的组与工具链整段消失
     const catalog = api.toolCatalogText('edit', false, chat);
-    for (const gone of ['- edit_file:', '- run_command:', '- orchestration_plan:', '- worktree_manage:', 'Terminal and processes']) {
+    for (const gone of ['- edit_file:', '- run_command:', '- worktree_manage:', 'Terminal and processes']) {
         assert.ok(!catalog.includes(gone), '聊天面的目录不应出现：' + gone);
     }
     assert.ok(catalog.includes('work_tools'), '目录要列出 work_tools 入口');
     assert.ok(api.toolCatalogText('edit', false, {...chat, workTools: true}).includes('- edit_file:'), '开启后目录跟随出现 edit_file');
 });
 
+test('顾问仅限工作会话：聊天即使有旧配置并展开工作工具也不下发、不列入目录', () => {
+    const api = createAIToolDefs({appControlOn: () => true, externalToolsOn: () => true, advisorAvailable: () => true});
+    const session = {id: 'c1', mode: 'chat', advisorModelRef: 'a2|strong'};
+    for (const workTools of [false, true]) {
+        const chat = {...session, workTools};
+        assert.ok(!api.toolsForScope('edit', false, chat).some(t => t.name === 'consult_advisor'));
+        assert.ok(!api.toolCatalogText('edit', false, chat).includes('consult_advisor'));
+    }
+    assert.ok(api.toolsForScope('edit', false, {...session, mode: 'work'}).some(t => t.name === 'consult_advisor'));
+});
+
 test('每个工具都要归类：聊天面（CHAT_TOOL_SURFACE）或工作面（这里显式登记）', () => {
     // 新增工具时二选一：进 CHAT_TOOL_SURFACE（聊天会话默认可见），或登记进下面的工作面清单
-    // （聊天会话调用 work_tools 进入后才可见）。两边都不在 → 本测试红，逼一次明确决定，
+    // （进入工作面后仍受会话类型限制，例如顾问仅限工作会话）。两边都不在 → 本测试红，逼一次明确决定，
     // 而不是悄悄漏进或漏出聊天面。运行时工具（MCP / 插件 / 桌面）不在 AI_TOOL_DEFS 里，一律按工作面处理。
     const workSurface = [
         'agent_compact', 'agent_send', 'agent_stop', 'agent_tree', 'background_command', 'check_command',
-        'code_outline', 'cognition_edit', 'cognition_read', 'cognition_status', 'delete_path', 'edit_file',
-        'env_create', 'env_list', 'orchestration_control', 'orchestration_plan', 'orchestration_report',
-        'orchestration_status', 'propose_patch', 'run_command', 'session_list', 'session_send', 'spawn_agent',
+        'code_outline', 'cognition_edit', 'cognition_read', 'cognition_status', 'consult_advisor', 'delete_path', 'edit_file',
+        'env_create', 'env_list',
+        'propose_patch', 'read_reference', 'run_command', 'session_list', 'session_send', 'spawn_agent',
         'stop_command', 'terminal', 'todo_write', 'wait_agent', 'windows_control_mode', 'worktree_manage', 'write_worklog',
     ].sort();
     // work_tools 是入口本身：不属于聊天面白名单，对聊天会话始终下发

@@ -241,8 +241,9 @@ test('思考循环卡：超时标失败红点 + 通知，手动停止不标', ()
 
 test('会话列表：setSessionUnread 的 force 绕过「正看着该会话就不标未读」', () => {
     assert.match(sessionListSrc, /function setSessionUnread\(session: any, kind: any, opts\?: \{force\?: boolean\}\)/);
-    assert.match(sessionListSrc, /if \(!\(opts && opts\.force === true\) && isOpen\(\) && currentSession\(\) === session\) \{/,
+    assert.match(sessionListSrc, /if \(!\(opts && opts\.force === true\) && reading\(session\.id\)\) \{/,
         'force=true 时不能走「正在看就清掉未读」的抑制分支');
+    assert.match(panelSrc, /reading:\s*messageHosts\.reading/, '面板和标签页共用实际可见性判断');
     assert.match(panelSrc, /markSessionFailed: \(s\) => setSessionUnread\(s, 'error', \{force: true\}\)/,
         'turn 域经端口拿 force 写口，不在回合模块里直接改 session.unread');
     assert.match(panelSrc, /markFailed: \(s\) => setSessionUnread\(s, 'error', \{force: true\}\)/,

@@ -143,9 +143,9 @@ test.after(() => {
 function createHarness(viewed) {
     const el = {messages: makeNode('ai-messages')};
     const notes = createAIMessageNotes({
-        current: () => viewed.id === null ? null : {id: viewed.id},
+        view: () => ({selectedId: viewed.id ?? undefined, renderedId: viewed.id ?? ''}),
         messages: () => el.messages as unknown as HTMLElement,
-        stickBottomOn: () => false, scrollToBottom() {},
+        scrollToBottom() {},
     });
     const api = {...notes, paintRetryNote, paintQueueNote, tickRetryNote};
     const makeBar = () => {

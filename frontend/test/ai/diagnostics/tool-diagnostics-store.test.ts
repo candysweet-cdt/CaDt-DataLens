@@ -9,6 +9,14 @@ import {
 } from '../../../src/ai/diagnostics/tool-diagnostics-store.ts';
 import {createToolDiagnosticsHost} from '../../../src/ai/diagnostics/tool-diagnostics-host.ts';
 
+test('read_reference：诊断记录不保留原始或归一化的一次性编号', () => {
+    const store = createToolDiagnosticsStore();
+    const ref = 'R0123456789abcdef';
+    store.recordDone({tool: 'read_reference', args: {ref}, semanticArgs: {ref, view: 'summary'}});
+    store.recordRejected({tool: 'read_reference', args: {ref}, issue: {code: 'INVALID_OPTION', rule: 'view', fields: ['view']}});
+    assert.doesNotMatch(JSON.stringify(store.snapshot()), /R0123456789abcdef/);
+});
+
 test('redactDiagnosticArgs：敏感键脱敏、长串截断、绝对路径只留 basename', () => {
     const long = 'x'.repeat(260);
     const out: any = redactDiagnosticArgs({

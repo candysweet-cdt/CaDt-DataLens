@@ -32,7 +32,7 @@ export type AIAskCardsDeps = {
     decideEnvCreation: (toolMessage: unknown, approved: boolean, values?: string) => unknown;
     /** 未提交草稿（活引用，归窗口提问服务；主面板与支线共享同一份）。 */
     draftOf: (entry: unknown) => AIAskAnswer[];
-    el: AIDomRefs;
+    el: Pick<AIDomRefs,'takeover'>;
     /** 跳过提问（记为 skipped，模型看得到「用户跳过」）。 */
     skipAsk: (entry: unknown) => unknown;
     /** 异步提问卡右上角「×」：只收起让出接管区，问题仍待答（与 skipAsk 的「不回答」是两回事）。 */
@@ -65,6 +65,12 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
     const askNavAction = extras.askNavAction;
     // 折叠/展开走宿主分发器（与审批卡同口径：重定位浮层 + stickBottom 跟随）
     const updateComposerTakeover = extras.updateComposerTakeover;
+
+    // 同一窗口可以同时有多个可见的输入框。后台提问不能把正在别处输入的文字带进答题卡。
+    function canFocusCard() {
+        const active = document.activeElement?.closest('.ai-composer');
+        return !active || active.contains(el.takeover);
+    }
 
     function askTakeoverKey(entry: any) {
         return entry.toolMessage.toolCallId || entry.key;
@@ -178,7 +184,7 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
         card.append(head, body);
         el.takeover.appendChild(card);
         setTimeout(() => {
-            if (input.isConnected) input.focus();
+            if (input.isConnected && canFocusCard()) input.focus();
         }, 50);
     }
 
@@ -472,7 +478,7 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
         el.takeover.appendChild(card);
         // 整卡重建后把焦点还回导航项，保证「选完一题按右键→再上下选」这种连续操作不中断。
         // 首次渲染也聚焦首项，让键盘用户一进来就能直接操作。
-        if (navCount) {
+        if (navCount && canFocusCard()) {
             const target = card.querySelector('[data-ask-opt="' + draft.focusOi + '"]');
             if (target) (target as HTMLElement).focus({preventScroll: true});
         }

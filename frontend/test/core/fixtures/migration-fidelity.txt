@@ -1,0 +1,496 @@
+// 56217539:frontend/src/ai/ai-panel.js (blob 29f9fd7e623b6c36cce9a465a8c34b70aa5665c7)
+
+function releaseTurnLease(sessionId, onReleased) {
+        const id = String(sessionId || '').trim();
+        if (!id || !backend.AISessionLeaseRelease) {
+            if (typeof onReleased === 'function') onReleased();
+            return;
+        }
+        let state = leaseReleaseStates.get(id);
+        if (!state) {
+            state = {timer: 0, running: false, callbacks: new Set()};
+            leaseReleaseStates.set(id, state);
+        }
+        if (typeof onReleased === 'function') state.callbacks.add(onReleased);
+        // 已有释放循环或待执行重试时只登记回调，绝不取消旧调用仍需执行的释放。
+        if (state.running || state.timer) return;
+        state.running = true;
+
+        const finish = () => {
+            if (leaseReleaseStates.get(id) !== state) return;
+            leaseReleaseStates.delete(id);
+            state.running = false;
+            if (state.timer) clearTimeout(state.timer);
+            state.timer = 0;
+            const callbacks = Array.from(state.callbacks);
+            state.callbacks.clear();
+            for (const callback of callbacks) {
+                try { callback(); } catch (e) { /* 单个恢复回调失败不影响其他回调 */ }
+            }
+            try { flushAgentNotices(id); } catch (e) { /* 投递尽力而为，不拦租约收尾 */ }
+        };
+        const schedule = () => {
+            if (leaseReleaseStates.get(id) !== state || state.timer) return;
+            state.timer = setTimeout(() => {
+                state.timer = 0;
+                if (leaseReleaseStates.get(id) === state) attempt();
+            }, 3000);
+        };
+        const attempt = () => {
+            if (leaseReleaseStates.get(id) !== state) return;
+            const wait = (sessionStore && typeof sessionStore.whenIdle === 'function')
+                ? sessionStore.whenIdle(id)
+                : Promise.resolve({ok: true});
+            Promise.resolve(wait).then((res) => {
+                if (res && res.ok === false) {
+                    if (String(res.error || '').includes('session-gone')) {
+                        leaseWarned.delete(id);
+                        return Promise.resolve().then(() => backend.AISessionLeaseRelease(id)).then(finish).catch(schedule);
+                    }
+                    const session = sessionById(id);
+                    if (session && sessionStore && typeof sessionStore.persistSession === 'function') {
+                        Promise.resolve(sessionStore.persistSession(session)).catch(() => {});
+                    }
+                    if (!leaseWarned.has(id)) {
+                        leaseWarned.add(id);
+                        try { showNote('会话保存失败，已阻止其他窗口写入：' + (res.error || '未知错误'), true); } catch (e) {}
+                    }
+                    schedule();
+                    return;
+                }
+                leaseWarned.delete(id);
+                return Promise.resolve().then(() => backend.AISessionLeaseRelease(id)).then(finish).catch((e) => {
+                    try { console.warn('AISessionLeaseRelease 失败', id, e); } catch (err) {}
+                    schedule();
+                });
+            }).catch(schedule);
+        };
+        attempt();
+    }
+
+function releaseLeaseNow(sessionId) {
+        const id = String(sessionId || '').trim();
+        if (!id || !backend.AISessionLeaseRelease) return Promise.resolve(true);
+        // 早期取消/失败路径也要可靠释放；瞬时错误先快速重试，仍失败则交给统一租约重试器。
+        return new Promise((resolve) => {
+            let attempts = 0;
+            const attempt = () => {
+                Promise.resolve().then(() => backend.AISessionLeaseRelease(id)).then(() => resolve(true)).catch((e) => {
+                    attempts += 1;
+                    if (attempts < 4) {
+                        setTimeout(attempt, 200);
+                        return;
+                    }
+                    try { console.warn('AISessionLeaseRelease 提前释放失败，转统一重试', id, e); } catch (err) {}
+                    // 不提前 resolve(false)：调用方必须等租约真正释放后才能继续冲队列或重试。
+                    releaseTurnLease(id, () => resolve(true));
+                });
+            };
+            attempt();
+        });
+    }
+
+// ae4c9936:frontend/src/ai/ai-panel.js (blob 9154a07e98e257150fd2826ad4da5701fc49bec2)
+
+async function browserActGate(ctx, toolName, input, tab) {
+        const session = ctx && ctx.session;
+        if (!session || !tab) return '';
+        const scope = currentScopeOf(session);
+        const denied = policyDenyText(toolName, 'web_act', scope);
+        if (denied) return denied;
+        if (resolveScopePolicy('web_act', scope) !== 'ask') return '';
+        const origin = await browserOriginOf(tab, backend.BrowserState ? (id) => backend.BrowserState(id) : null);
+        const allowed = Array.isArray(session.browserActAllowOrigins) ? session.browserActAllowOrigins : [];
+        if (origin && allowed.includes(origin)) return '';
+        const answer = await requestActionApproval(session, ctx.toolMessage, buildActionApprovalSpec('browser_act', {
+            origin,
+            toolName,
+            summary: browserActSummary(toolName, input),
+        }));
+        if (answer.error) return '页面操作审批失败：' + answer.error;
+        if (answer.approved) return '';
+        return answer.cancelled ? '用户已停止生成，页面操作未执行。' : '用户拒绝了本次页面操作，未执行。';
+    }
+
+async function ensureBrowserTab(session) {
+        if (!browserHost) throw new Error('浏览器宿主不可用');
+        if (session.browserTabId) {
+            try {
+                const st = await backend.BrowserState(session.browserTabId);
+                if (st && st.id) return {id: session.browserTabId, state: st};
+            } catch (e) {}
+            session.browserTabId = '';
+        }
+        const opened = await runHostAppAction('open_browser_tab', {
+            url: 'about:blank',
+            profileKey: 'sess-' + session.id,
+        });
+        session.browserTabId = opened && opened.browserTab ? opened.browserTab.id : '';
+        if (!session.browserTabId) throw new Error('浏览器标签页创建失败');
+        // 惰性重建的标签是会话自建的，不再是用户接管的标签（用户可能已手动关掉旧标签）
+        session.browserTabAdopted = false;
+        persistSessions();
+        return {id: session.browserTabId, state: null};
+    }
+
+function browserEvalObject(raw) {
+        // WebView2 ExecuteScript 的返回就是「脚本结果值的 JSON 序列化」——不是 CDP
+        // Runtime.evaluate 的 {result:{value}} 包装（CallCDP 通道已禁用，见
+        // browser_windows.go BrowserEval 上方注释）。此前按 CDP 形态解包导致
+        // 恒为 undefined：browser_evaluate 的 .slice、browser_click 的「点击失败」
+        // browser_snapshot 的 reading 'title' 都是这一个根因（2026-11-14）。
+        // 脚本若 return JSON.stringify(...) 会得到二次编码的字符串，这里再解一层。
+        let outer;
+        try {
+            outer = JSON.parse(raw);
+        } catch (e) {
+            throw new Error('脚本结果解析失败（外层）');
+        }
+        if (typeof outer === 'string') {
+            try {
+                return JSON.parse(outer);
+            } catch (e) {
+                return outer;
+            }
+        }
+        return outer;
+    }
+
+function browserSnapshotText(page) {
+        const lines = [
+            '页面：' + (page.title || '（无标题）') + ' — ' + (page.url || ''),
+        ];
+        const text = String(page.text || '').replace(/\s+/g, ' ').trim();
+        if (text) {
+            lines.push('文本摘要：' + (text.length > 1500 ? text.slice(0, 1500) + '…（已截断）' : text));
+        }
+        if (Array.isArray(page.inputs) && page.inputs.length) {
+            lines.push('可交互元素：');
+            for (const el of page.inputs.slice(0, 30)) {
+                lines.push('- ' + el.tag + (el.type ? '[' + el.type + ']' : '') +
+                    (el.id ? '#' + el.id : '') + (el.name ? '[name=' + el.name + ']' : '') +
+                    (el.value ? ' 值=' + el.value : '') + (el.selector ? ' 选择器=' + el.selector : ''));
+            }
+        }
+        if (Array.isArray(page.links) && page.links.length) {
+            lines.push('链接（前 ' + Math.min(page.links.length, 30) + ' 个）：');
+            for (const link of page.links.slice(0, 30)) {
+                if (link.text || link.href) lines.push('- ' + (link.text || '(无文本)') + ' → ' + link.href);
+            }
+        }
+        if (lines.length === 1) lines.push('（页面为空）');
+        return lines.join(String.fromCharCode(10));
+    }
+
+// eddd0ec5:frontend/src/ai/ai-panel.js (blob 6540e6bcb79cfa8b38fcf676024daba4f0359f83)
+
+function desktopDispatchGate(name, session) {
+        if (!isDesktopToolName(name)) return null;
+        if (!desktopMod.enabledOn(session)) {
+            return '桌面控制未开启：请用户在权限面板打开「桌面控制」，'
+                + '或用 app_control 的 request_desktop_control 向用户申请（需要用户在审批卡上批准）。';
+        }
+        if (!desktopMod.activeOn(session)) {
+            return '桌面工具 ' + name + ' 需要先进入控制模式：调用 windows_control_mode（action=enter），'
+                + '下一轮请求即可调用；任务结束记得 action=exit 交还控制权。';
+        }
+        return null;
+    }
+
+async function invokeMcpToolWithApproval(name, input, ctx, approvalText) {
+        const session = ctx && ctx.session;
+        // 桌面闸先行（收口在此：executeMcpTool 主路径与 invokeExternalMcp 能力来源绑定两个
+        // 调用方共用，2026-11-21 审查 P1-1——能力路由曾绕过派发闸直达审批链）；denied 形状
+        // 让能力来源路由「不回退、直接作答」，与用户拒绝同车道
+        const gate = desktopDispatchGate(name, session);
+        if (gate) return {ok: false, denied: true, message: gate};
+        const scope = currentScopeOf(session);
+        const rules = await ensureProjectRules(false);
+        const decision = decidePermission({
+            scope,
+            kind: 'write',
+            rules,
+            subject: name,
+            // 桌面控制：会话级启用 + 已进入控制模式时免逐次审批（授权那一步已经过危险审批卡 /
+            // 二次确认），项目规则 deny 优先不变（decidePermission 里 deny 先于 sessionAllow 判定）
+            sessionAllow: !!(session && (matchCommandRule(commandRulesFor(session), name, 'MCP 工具')
+                || (isDesktopToolName(name) && desktopMod.enabledOn(session) && desktopMod.activeOn(session)))),
+        });
+        logPermission('write', name, decision.decision, decision.source, decision.rule);
+        if (decision.decision === 'deny') {
+            return {ok: false, denied: true, message: '项目权限规则禁止调用：' + name + '（规则 ' + decision.rule + '）'};
+        }
+        if (decision.decision === 'ask') {
+            if (!session || !ctx.toolMessage) throw new Error('MCP 工具缺少会话上下文，无法请求审批');
+            const argsPreview = JSON.stringify(input || {}).slice(0, 2048);
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: approvalText || (name + (argsPreview === '{}' ? '' : ' ' + argsPreview)),
+                cwd: 'MCP 工具',
+                tool: 'run_command',
+            });
+            if (!answer.approved) {
+                return {
+                    ok: false,
+                    denied: true,
+                    message: answer.cancelled
+                        ? '用户已停止生成，未调用 MCP 工具。'
+                        : '用户未允许调用：' + name,
+                };
+            }
+        }
+        const startedAt = Date.now();
+        const route = mcpMod.routeInfo(name);
+        try {
+            const text = await mcpMod.callTool(name, input);
+            mcpLogActivity(route, name, input, 'ok', Date.now() - startedAt);
+            return {ok: true, text};
+        } catch (e) {
+            mcpLogActivity(route, name, input, 'error', Date.now() - startedAt);
+            throw e;
+        }
+    }
+
+async function executeMcpTool(name, input, ctx) {
+        const result = await invokeMcpToolWithApproval(name, input, ctx);
+        return result.ok ? result.text : result.message;
+    }
+
+async function executePluginTool(name, input, ctx) {
+        const tool = pluginToolsMod ? pluginToolsMod.getPluginTool(name) : null;
+        if (!tool) throw new Error('插件工具不存在或插件已卸载：' + name);
+        const session = ctx && ctx.session;
+        const scope = currentScopeOf(session);
+        // 下发时已按授权过滤，这里再判一次：档位可能在回合中途变化、插件可能被卸载、
+        // 授权也可能被用户改动——执行前重判是最后一道闸。
+        if (!pluginToolsMod.toolIsAvailable(tool, pluginToolAuth(), scope, !!(session && session.planMode))) {
+            throw new Error('插件工具未授权或当前档位不可用：' + name + '（设置 → 安全与权限 → 插件工具）');
+        }
+        const rules = await ensureProjectRules(false);
+        const decision = decidePermission({
+            scope,
+            kind: 'write',
+            rules,
+            subject: name,
+            sessionAllow: !!(session && matchCommandRule(commandRulesFor(session), name, '插件工具')),
+        });
+        logPermission('write', name, decision.decision, decision.source, decision.rule);
+        if (decision.decision === 'deny') {
+            throw new Error('项目权限规则禁止调用：' + name + '（规则 ' + decision.rule + '）');
+        }
+        if (decision.decision === 'ask') {
+            if (!session || !ctx.toolMessage) throw new Error('插件工具缺少会话上下文，无法请求审批');
+            const argsPreview = JSON.stringify(input || {}).slice(0, 2048);
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: '插件「' + tool.pluginName + '」· ' + tool.name
+                    + (argsPreview === '{}' ? '' : ' ' + argsPreview),
+                cwd: '插件工具 · ' + tool.pluginId,
+                tool: 'plugin_tool',
+            });
+            if (!answer.approved) {
+                throw new Error(answer.cancelled
+                    ? '用户已停止生成，未调用插件工具。'
+                    : '用户未允许调用插件工具：' + name);
+            }
+        }
+        // 超时保护：插件可能卡在外部请求上。超时只丢弃结果、不强制中断插件侧逻辑
+        //（插件可能在做不可中断的外部调用），与设计稿 D7 一致。
+        //
+        // 长任务（2026-11-29）：声明 longRunning 的工具**不套超时**——正因为「超时只丢结果、
+        // 不中断插件」，跑满上限时副作用已经发生而结果被静默扔掉，比超时本身更危险。
+        // 这类工具立刻返回任务句柄文本，完成后经 ctx.taskDone 投回会话（见 notifyPluginTaskDone）。
+        const pluginCtx = withCtx(pluginCtxBase({
+            pluginId: tool.pluginId,
+            pluginName: tool.pluginName,
+            // 与会话同源（同 AIContext 的 workspace）：插件工具读 workspace 拿到的
+            // 必须是它被派活时所在的那个仓库，而不是窗口根。
+            workspace: sessionScopeRoot(session) || '',
+            sessionId: session && session.id ? session.id : '',
+            origin: PLUGIN_CTX_ORIGINS.tool,
+        }), {
+            scope,
+            signal: ctx && ctx.signal,
+            // 只有长任务工具拿得到：普通工具给 undefined，避免「以为提示发出去了」。
+            taskDone: tool.longRunning ? (text) => notifyPluginTaskDone(tool, session, text) : undefined,
+        });
+        if (tool.longRunning) {
+            return formatPluginToolResult(await tool.execute(input, pluginCtx));
+        }
+        let timer = 0;
+        try {
+            const timeout = new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error(
+                    '插件工具超时（' + Math.round(tool.timeoutMs / 1000) + ' 秒）：' + name)), tool.timeoutMs);
+            });
+            const result = await Promise.race([
+                Promise.resolve(tool.execute(input, pluginCtx)),
+                timeout,
+            ]);
+            return formatPluginToolResult(result);
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+    }
+
+function notifyPluginTaskDone(tool, session, text) {
+        if (!session) return false;
+        const body = String(text == null ? '' : text).trim() || '（无输出）';
+        const receipt = deliverAgentNotice(session, {
+            kind: 'plugin-task',
+            label: '插件任务 · ' + tool.name,
+            content: '[' + tool.pluginName + ' · ' + tool.name + ' 已完成]\n' + body,
+        });
+        return !!(receipt && receipt.ok);
+    }
+
+function formatPluginToolResult(result) {
+        if (result == null) return '（插件工具无输出）';
+        if (typeof result === 'string') return result;
+        if (typeof result === 'object' && typeof result.text === 'string') {
+            const hasImages = Array.isArray(result.images) && result.images.length > 0;
+            return hasImages
+                ? result.text + '\n\n（该工具还返回了 ' + result.images.length + ' 张图片，当前版本未注入对话）'
+                : result.text;
+        }
+        try {
+            return JSON.stringify(result);
+        } catch (e) {
+            return String(result);
+        }
+    }
+
+async function invokeExternalMcp(capability, input, ctx) {
+        const binding = String((externalToolsConfig.mcpBindings || {})[capability] || '');
+        if (!binding) throw new Error('未绑定 MCP 工具（应用页面 → 外部工具）');
+        if (!externalMcpToolNames().includes(binding)) {
+            throw new Error('绑定的 MCP 工具不可用：' + binding + '（服务器被禁用 / 删除，或工具未勾选）');
+        }
+        return await invokeMcpToolWithApproval(binding, input, ctx,
+            'MCP 能力来源 · ' + capability + ' → ' + binding);
+    }
+
+async function approveExternalProviderUpload(toolName, ctx, command) {
+        const session = ctx && ctx.session;
+        const host = externalProviderHost();
+        const rules = await ensureProjectRules(false);
+        const sessionRule = session
+            ? matchCommandRule(commandRulesFor(session), host, aiPathKey('网络请求'))
+            : null;
+        const decision = decidePermission({
+            scope: currentScopeOf(session),
+            kind: 'web',
+            rules,
+            subject: host,
+            sessionAllow: !!sessionRule,
+        });
+        logPermission('web', host, decision.decision, decision.source, decision.rule);
+        if (decision.decision === 'deny') {
+            throw new Error('项目权限规则禁止上传到外部服务：' + host + '（规则 ' + decision.rule + '）');
+        }
+        if (decision.decision === 'ask') {
+            if (!session || !ctx || !ctx.toolMessage) throw new Error('外部工具缺少会话上下文，无法请求审批');
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: command,
+                cwd: '外部服务上传 · ' + host,
+                tool: toolName,
+            });
+            if (!answer.approved) {
+                return answer.cancelled ? '用户已停止生成，未上传。' : '用户未允许上传到外部服务：' + host;
+            }
+        }
+        return '';
+    }
+
+async function approveExternalWrite(toolName, ctx, command) {
+        const session = ctx && ctx.session;
+        const rules = await ensureProjectRules(false);
+        const sessionRule = session
+            ? matchCommandRule(commandRulesFor(session), toolName, aiPathKey('生成请求'))
+            : null;
+        const decision = decidePermission({
+            scope: currentScopeOf(session),
+            kind: 'write',
+            rules,
+            subject: toolName,
+            sessionAllow: !!sessionRule,
+        });
+        logPermission('write', toolName, decision.decision, decision.source, decision.rule);
+        if (decision.decision === 'deny') {
+            throw new Error('项目权限规则禁止语音合成（规则 ' + decision.rule + '）');
+        }
+        if (decision.decision === 'ask') {
+            if (!session || !ctx || !ctx.toolMessage) throw new Error('语音合成缺少会话上下文');
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: command,
+                cwd: '生成请求',
+                tool: toolName,
+            });
+            if (!answer.approved) {
+                return answer.cancelled ? '用户已停止生成，未执行。' : '用户未允许语音合成。';
+            }
+        }
+        return '';
+    }
+
+// 2033f732:frontend/src/ai/ai-panel.js (blob 5e05f58a0aa3acfc19cb8268f0c9c883e92c1d0f)
+
+function aiThinkScrollState(body) {
+        let st = thinkScrollFollow.get(body);
+        if (!st) {
+            st = {pinned: true, expectedTop: 0, bound: false};
+            thinkScrollFollow.set(body, st);
+        }
+        return st;
+    }
+
+// 4621873f:frontend/src/ai/ai-panel.js (blob 49d13beb0cbcb3e732411ca32b8e970b28fb8ec8)
+
+function notifyArchiveOverflow(dropped) {
+        const now = Date.now();
+        if (now - archiveOverflowAt < AI_FAILURE_NOTICE_COOLDOWN_MS) return; // 30 秒内不重复打扰
+        archiveOverflowAt = now;
+        try {
+            const detail = '最旧的 ' + dropped + ' 条已被丢弃；建议先「导出 Markdown」留存历史';
+            if (typeof flash === 'function') flash('已归档消息超过 ' + AI_ARCHIVE_LIMIT + ' 条上限，' + detail, true);
+            // A 级：历史消息被丢弃是不可逆的，必须醒目提示（已有 30s 局部节流）。
+            notifyFailure('已归档消息超过上限被丢弃', detail, {key: 'archive-overflow', kind: 'error'});
+        } catch (e) {}
+    }
+
+// f8493e8a:frontend/src/ai/ai-panel.js (blob 9d399fbf7b11bd63987338622fbdfa62291c99f9)
+
+function currentScopeOf(session) {
+        const scope = session && session.scope;
+        return AI_SCOPES.includes(scope) ? scope : 'read';
+    }
+
+function contextWindowOf(session) {
+        const target = session === undefined ? currentSession() : session;
+        const entry = entryOf(target);
+        return effectiveContextWindow((entry && entry.contextWindow) || 128000, target && target.ctxLimit);
+    }
+
+function turnStartAt(session, assistantIndex) {
+        for (let i = Math.min(assistantIndex, session.messages.length - 1); i >= 0; i--) {
+            // 与 groupTurns / 会话列表排序键同一套边界判定（isTurnBoundaryMessage）：
+            // steer、systemNote、信箱 notice、轮中自动附加的截图都不是回合起点——否则
+            // turnMs 会从注入时刻起算，末尾显示的耗时被截短。
+            const message = session.messages[i];
+            if (isTurnBoundaryMessage(message)) return Number(message.turnStartedAt) || Number(message.ts) || 0;
+        }
+        return 0;
+    }
+
+// f8493e8a:frontend/src/ai/settings/ai-manage-dialogs.ts (blob 20dfe4e32ea6992fd746349057b8b0225b8b2ff9)
+
+function estimateApiMessagesContext(messages: any, anchor: any) {
+        const list = Array.isArray(messages) ? messages : [];
+        let measured = 0;
+        let from = 0;
+        if (anchor && Number.isInteger(anchor.index) && anchor.index >= 0 && anchor.index < list.length) {
+            measured = usageContextTokens(anchor.usage);
+            if (measured > 0) from = anchor.index + 1;
+        }
+        let estimated = 0;
+        for (let i = from; i < list.length; i++) estimated += estimateMessageTokens(list[i]);
+        return {tokens: measured + estimated, measured, estimated};
+    }
