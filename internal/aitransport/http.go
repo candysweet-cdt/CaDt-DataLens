@@ -1151,9 +1151,13 @@ func aiResponsesTools(tools []ToolDef) []any {
 		if len(params) == 0 || !json.Valid(params) {
 			params = json.RawMessage(`{}`)
 		}
-		out = append(out, map[string]any{
+		item := map[string]any{
 			"type": "function", "name": tool.Name, "description": tool.Description, "parameters": params,
-		})
+		}
+		if desktopReadTools[tool.Name] {
+			item["strict"] = false
+		}
+		out = append(out, item)
 	}
 	return out
 }
@@ -1437,6 +1441,16 @@ func aiAppendAnthropicTurn(out *[]map[string]any, role string, blocks []any) {
 	*out = append(*out, map[string]any{"role": role, "content": blocks})
 }
 
+// desktopReadTools 桌面执行器（windows 来源，见 internal/desktopmcp 的 workerCatalog）的只读工具。
+// 参数 schema 含可选字段与自由形状（Find 的 verify、AppRead 的 range / max_chars），
+// OpenAI 兼容与 Responses 协议下显式 strict:false，避免网关按默认严格模式校验拒收；
+// schema 原样转发、不改写（只读参数的归一化由执行器兜底）。
+var desktopReadTools = map[string]bool{
+	"mcp__windows__Observe": true,
+	"mcp__windows__Find":    true,
+	"mcp__windows__AppRead": true,
+}
+
 func aiOpenAITools(tools []ToolDef) []map[string]any {
 	out := make([]map[string]any, 0, len(tools))
 	for _, tool := range tools {
@@ -1444,13 +1458,17 @@ func aiOpenAITools(tools []ToolDef) []map[string]any {
 		if err != nil {
 			continue
 		}
+		function := map[string]any{
+			"name":        tool.Name,
+			"description": tool.Description,
+			"parameters":  schema,
+		}
+		if desktopReadTools[tool.Name] {
+			function["strict"] = false
+		}
 		out = append(out, map[string]any{
-			"type": "function",
-			"function": map[string]any{
-				"name":        tool.Name,
-				"description": tool.Description,
-				"parameters":  schema,
-			},
+			"type":     "function",
+			"function": function,
 		})
 	}
 	return out

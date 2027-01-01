@@ -12,6 +12,7 @@ import (
 	"desktopprobe/apppolicy"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"os"
@@ -781,6 +782,58 @@ func (s *probeServer) toolSnapshot(args map[string]any) callResult {
 	return callResult{Content: blocks}
 }
 
+// findReadMode：Find 的只读查询模式（any_match / native_buttons / 缓存年龄 / 历史快照）。
+// 这些互斥组合的校验与其余参数错误一样先于窗口查找——窗口引用失效不该盖住参数错误。
+type findReadMode struct {
+	anyMatch, native bool
+	recentMs         int
+	snapshotID       int
+	snapshot         bool
+}
+
+func readFindMode(args map[string]any, action string, f findOpts, nthGiven bool) (findReadMode, error) {
+	var m findReadMode
+	if value, given := args["any_match"]; given {
+		enabled, ok := value.(bool)
+		if !ok {
+			return m, errors.New("any_match 必须是布尔值")
+		}
+		if enabled {
+			if action != "list" || !f.Exact || f.Regex || nthGiven || args["limit"] != nil || args["native_buttons"] != nil || args["max_age_ms"] != nil || args["snapshot_id"] != nil {
+				return m, errors.New("any_match 仅支持 exact=true 的实时 list，不接受其他查找模式、limit 或 nth")
+			}
+			m.anyMatch = true
+		}
+	}
+	if _, given := args["native_buttons"]; given {
+		enabled, ok := args["native_buttons"].(bool)
+		if !ok {
+			return m, errors.New("native_buttons 必须是布尔值")
+		}
+		if enabled {
+			if _, recent := args["max_age_ms"]; recent || action != "list" || args["snapshot_id"] != nil || nthGiven {
+				return m, errors.New("原生标题只支持实时 list")
+			}
+			m.native = true
+		}
+	}
+	if _, given := args["max_age_ms"]; given {
+		ms, valid := intArgOK(args, "max_age_ms")
+		if !valid || ms < 1 || ms > 3000 || action != "list" || args["snapshot_id"] != nil || nthGiven {
+			return m, errors.New("max_age_ms 必须为 1..3000，仅支持 UIA list，不能指定 snapshot_id 或 nth")
+		}
+		m.recentMs = ms
+	}
+	if args["snapshot_id"] != nil {
+		id, ok := intArgOK(args, "snapshot_id")
+		if !ok || action != "list" {
+			return m, errors.New("snapshot_id 必须是整数且仅支持 list")
+		}
+		m.snapshotID, m.snapshot = id, true
+	}
+	return m, nil
+}
+
 func (s *probeServer) toolFind(args map[string]any) callResult {
 	query := strings.TrimSpace(strArg(args, "query"))
 	if query == "" {
@@ -788,10 +841,6 @@ func (s *probeServer) toolFind(args map[string]any) callResult {
 	}
 	if query == "" {
 		return errResult("query 不能为空")
-	}
-	win, err := s.toolWindow(strArg(args, "window"))
-	if err != nil {
-		return errResult(err.Error())
 	}
 	action := strings.ToLower(strings.TrimSpace(strArg(args, "action")))
 	if action == "" {
@@ -810,10 +859,10 @@ func (s *probeServer) toolFind(args map[string]any) callResult {
 	}
 	verify, err := parseVerify(args["verify"])
 	if err != nil {
-		return errResult(err.Error())
+		return paramError(err.Error())
 	}
 	if verify != nil && action == "list" {
-		return errResult("verify 仅用于执行动作")
+		return paramError("verify 仅用于执行动作")
 	}
 	nth, nthGiven := intArgOK(args, "nth")
 	if args["nth"] != nil && (!nthGiven || nth < 0) {
@@ -842,57 +891,40 @@ func (s *probeServer) toolFind(args map[string]any) callResult {
 		Max:         scanLimit,
 		Interactive: true,
 	}
-	if value, given := args["any_match"]; given {
-		enabled, ok := value.(bool)
-		if !ok {
-			return errResult("any_match 必须是布尔值")
-		}
-		if enabled {
-			if action != "list" || !f.Exact || f.Regex || nthGiven || args["limit"] != nil || args["native_buttons"] != nil || args["max_age_ms"] != nil || args["snapshot_id"] != nil {
-				return errResult("any_match 仅支持 exact=true 的实时 list，不接受其他查找模式、limit 或 nth")
-			}
-			return s.findAny(win, f)
-		}
+	mode, modeErr := readFindMode(args, action, f, nthGiven)
+	if modeErr != nil {
+		return paramError(modeErr.Error())
 	}
-	if _, given := args["native_buttons"]; given {
-		enabled, ok := args["native_buttons"].(bool)
-		if !ok {
-			return errResult("native_buttons 必须是布尔值")
-		}
-		if enabled {
-			if _, recent := args["max_age_ms"]; recent || action != "list" || args["snapshot_id"] != nil || nthGiven {
-				return errResult("原生标题只支持实时 list")
-			}
-			hits, err := nativeButtons(win, f)
-			if err != nil {
-				return errResult(err.Error())
-			}
-			var out strings.Builder
-			fmt.Fprintf(&out, "%d native button caption(s), read only", len(hits))
-			for _, n := range hits {
-				x, y := n.Rect.Center()
-				fmt.Fprintf(&out, "\n%q at (%d,%d)", n.Name, x, y)
-			}
-			return textResult(out.String())
-		}
+	// 参数全部校验通过后才查窗口：窗口引用失效不该盖住参数错误（占位 verify、互斥字段等）。
+	win, err := s.toolWindow(strArg(args, "window"))
+	if err != nil {
+		return errResult(err.Error())
 	}
-	if _, given := args["max_age_ms"]; given {
-		ms, valid := intArgOK(args, "max_age_ms")
-		if !valid || ms < 1 || ms > 3000 || action != "list" || args["snapshot_id"] != nil || nthGiven {
-			return errResult("max_age_ms 必须为 1..3000，仅支持 UIA list，不能指定 snapshot_id 或 nth")
-		}
-		return s.findRecent(win, f, time.Duration(ms)*time.Millisecond)
+	if mode.anyMatch {
+		return s.findAny(win, f)
 	}
-	if args["snapshot_id"] != nil {
-		id, ok := intArgOK(args, "snapshot_id")
-		if !ok || action != "list" {
-			return errResult("snapshot_id 必须是整数且仅支持 list")
-		}
-		matches, err := s.index.search(win, id, f, time.Now())
+	if mode.native {
+		hits, err := nativeButtons(win, f)
 		if err != nil {
 			return errResult(err.Error())
 		}
-		return textResult(fmt.Sprintf("snapshot_id=%d (historical)\n", id) + formatFindMatches(query, matches))
+		var out strings.Builder
+		fmt.Fprintf(&out, "%d native button caption(s), read only", len(hits))
+		for _, n := range hits {
+			x, y := n.Rect.Center()
+			fmt.Fprintf(&out, "\n%q at (%d,%d)", n.Name, x, y)
+		}
+		return textResult(out.String())
+	}
+	if mode.recentMs > 0 {
+		return s.findRecent(win, f, time.Duration(mode.recentMs)*time.Millisecond)
+	}
+	if mode.snapshot {
+		matches, err := s.index.search(win, mode.snapshotID, f, time.Now())
+		if err != nil {
+			return errResult(err.Error())
+		}
+		return textResult(fmt.Sprintf("snapshot_id=%d (historical)\n", mode.snapshotID) + formatFindMatches(query, matches))
 	}
 	c, err := s.client()
 	if err != nil {

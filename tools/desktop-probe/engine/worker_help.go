@@ -57,7 +57,7 @@ func shortenWorkerHelp(t *toolDef, props map[string]any) {
 	}
 	if t.Name != "WaitFor" {
 		for key, desc := range map[string]string{
-			"window":        "Foreground or win@... (legacy title regex).",
+			"window":        "win@... or title regex. Omit=foreground",
 			"since_id":      "Previous complete tree ID (30s).",
 			"form_controls": "Native fields only; no values or labels.",
 			"max_age_ms":    "Allow UIA cache, 1–3000ms.",

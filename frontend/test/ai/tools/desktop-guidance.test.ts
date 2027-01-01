@@ -10,6 +10,17 @@ const prefix = 'mcp__windows__';
 const tools = ['Wait','WaitFor','Observe','Click','Batch','Find','App','Type','Scrape','Verify','Screenshot','Act'].map(n => prefix+n);
 const ok = {text:'ok', isError:false};
 
+test('只读参数按可见工具给最小示例，避免默认填满互斥字段', () => {
+    const profile = desktopTaskProfile('查看浏览器');
+    const guide = desktopGuidance(profile, ['Observe','Find','AppRead'].map(n => prefix+n));
+    assert.match(guide, /省略 window/);
+    assert.match(guide, /cursor.*budget/);
+    assert.match(guide, /Find\(query=.*list.*verify/);
+    assert.match(guide, /AppRead\(window=.*capabilities/);
+    assert.doesNotMatch(desktopGuidance(profile, [prefix+'AppRead']), /省略 window|cursor|Find\(/);
+    assert.doesNotMatch(desktopGuidance(profile, [prefix+'Find']), /AppRead|cursor/);
+});
+
 test('按任务选择静态示例，限制数量与授权，忽略页面与自动附件', () => {
     for (const [task, expected] of [['打开应用','App'],['浏览器','Find'],['登录','Type'],['日志','Batch'],['文件','Find'],['失败','Observe']]) {
         const guide = desktopGuidance(desktopTaskProfile(task), tools);

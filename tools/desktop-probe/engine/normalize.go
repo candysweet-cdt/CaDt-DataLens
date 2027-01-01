@@ -52,8 +52,60 @@ func normalizeFlat(fields map[string]any) {
 	}
 }
 
+// 只清理只读模式下无效的占位字段。不得全局删除零值：写操作的 nth=0 指向首项，
+// verify 决定是否回读；真实游标、快照和窗口引用也不能静默改为实时查询。
+func normalizeReadArgs(name string, args map[string]any) {
+	switch name {
+	case "Observe":
+		for _, key := range []string{"cursor", "relocate"} {
+			if text, ok := args[key].(string); ok && strings.TrimSpace(text) == "" {
+				delete(args, key)
+			}
+		}
+		if args["vision_if_empty"] == false {
+			delete(args, "vision_if_empty")
+		}
+		if args["cursor"] != nil || args["relocate"] != nil || args["vision_if_empty"] != nil {
+			return
+		}
+	case "Find":
+		if workerMutation(name, args) {
+			return
+		}
+		// list 只列候选，不执行动作或验证。正数快照仍须通过有效期和同窗校验。
+		delete(args, "verify")
+		for _, key := range []string{"snapshot_id", "nth", "max_age_ms"} {
+			if n, ok := intArgOK(args, key); ok && n == 0 {
+				delete(args, key)
+			}
+		}
+		if args["after"] != nil && args["after"] != "none" || args["snapshot_id"] != nil {
+			return
+		}
+	case "AppRead":
+		switch args["operation"] {
+		case nil, "capabilities", "controls", "folder", "tabs":
+			delete(args, "range")
+			delete(args, "max_chars")
+		case "range":
+			delete(args, "max_chars")
+		case "page":
+			delete(args, "range")
+		}
+		return
+	default:
+		return
+	}
+	// 旧版帮助把 Foreground 写得像枚举值。仅在普通文本查询兼容这个精确拼写，
+	// 其余标题正则（含 ^Foreground$）、截图、显式绑定和写操作都不改目标。
+	if args["window"] == "Foreground" {
+		delete(args, "window")
+	}
+}
+
 func normalizeArgs(name string, args map[string]any) {
 	normalizeFlat(args)
+	normalizeReadArgs(name, args)
 	if raw, ok := args["after"].(string); ok && supportsAfter(name) {
 		trimmed := strings.TrimSpace(raw)
 		if strings.HasPrefix(trimmed, "{") {
@@ -119,7 +171,8 @@ var examples = map[string]string{
 	"Type":        `{"text":"内容","query":"输入框名称"}、{"text":"内容","clear":true,"loc":[100,200]} 或 {"secret":"cred_1"}`,
 	"Scroll":      `{"direction":"down","wheel_times":3} 或 {"mode":"until_visible","target":"错误日志"}`,
 	"Move":        `{"loc":[100,200]} 或 {"loc":[300,400],"drag":true}`,
-	"Find":        `{"query":"保存","exact":true,"action":"click"} 或 {"query":"保存","action":"list"}`,
+	"Find":        `{"query":"保存","action":"list"}（只读，不传 verify、nth；max_age_ms 与 snapshot_id 二选一）`,
+	"AppRead":     `{"window":"标题","operation":"capabilities"}（仅 page 用 max_chars，仅 range 用 range）`,
 	"Snapshot":    `{"use_vision":true,"scope":"auto"}`,
 	"Observe":     `{"intent":"auto"} 或 {"intent":"detail","query":"日志"}`,
 	"WaitFor":     `{"condition":"text_exists","text":"登录成功"} 或 {"condition":"title_contains","text":"首页"}`,

@@ -152,11 +152,11 @@ func (s *probeServer) observe(args map[string]any, bound *windowInfo) callResult
 		switch k {
 		case "window", "intent", "query", "cursor", "relocate":
 			if _, ok := v.(string); !ok {
-				return errResult(k + " 必须是字符串")
+				return paramError(k + " 必须是字符串")
 			}
 		case "budget", "max_age_ms", "vision_if_empty":
 		default:
-			return errResult("未知 Observe 参数 " + k)
+			return paramError("未知 Observe 参数 " + k)
 		}
 	}
 	budget := 4000
@@ -170,8 +170,11 @@ func (s *probeServer) observe(args map[string]any, bound *windowInfo) callResult
 	if raw, ok := args["cursor"]; ok {
 		o := &s.observation
 		_, hasBudget := args["budget"]
-		if len(args) > 2 || (len(args) == 2 && !hasBudget) || o.cursor == "" || raw != o.cursor || time.Since(o.at) >= 30*time.Second {
-			return errResult("分页参数或游标无效")
+		if len(args) > 2 || (len(args) == 2 && !hasBudget) {
+			return paramError("分页只传 cursor 和可选 budget；首次观察请省略 cursor")
+		}
+		if o.cursor == "" || raw != o.cursor || time.Since(o.at) >= 30*time.Second {
+			return errResult("游标无效或已过期，请省略 cursor 重新观察")
 		}
 		win, err := inspectWindow(o.win.HWND)
 		if err != nil || !sameWindow(win, o.win) {
@@ -186,18 +189,21 @@ func (s *probeServer) observe(args map[string]any, bound *windowInfo) callResult
 	switch intent {
 	case "auto", "detail", "form", "buttons", "status", "adaptive", "context":
 	default:
-		return errResult("未知观察意图")
+		return paramError("未知观察意图")
 	}
 	age, err := snapshotReuseAge(args)
 	if err != nil {
-		return errResult(err.Error())
+		return paramError(err.Error())
 	}
 	vision, valid := args["vision_if_empty"].(bool)
 	if _, given := args["vision_if_empty"]; given && (!valid || intent != "adaptive" || args["query"] != nil) {
-		return errResult("vision_if_empty 仅用于无查询的 adaptive 观察")
+		return paramError("vision_if_empty 仅用于无查询的 adaptive 观察")
 	}
 	if age > 0 && (intent == "status" || intent == "buttons" || intent == "adaptive" || intent == "context") {
-		return errResult("该观察模式只支持实时读取")
+		return paramError("该观察模式只支持实时读取，请省略 max_age_ms")
+	}
+	if _, given := args["relocate"]; given && (len(args) != 2 || strings.TrimSpace(strArg(args, "window")) == "") {
+		return paramError("relocate 仅接受明确 window")
 	}
 	win, err := s.toolWindow(strArg(args, "window"))
 	if err != nil {
@@ -208,9 +214,6 @@ func (s *probeServer) observe(args map[string]any, bound *windowInfo) callResult
 		return errResult("观察目标变化")
 	}
 	if key, ok := args["relocate"].(string); ok {
-		if len(args) != 2 || strings.TrimSpace(strArg(args, "window")) == "" {
-			return errResult("relocate 仅接受明确 window")
-		}
 		return s.relocateForm(win, key)
 	}
 	if intent == "context" {

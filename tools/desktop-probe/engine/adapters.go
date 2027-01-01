@@ -54,20 +54,25 @@ func appJSON(data any) callResult {
 func (s *probeServer) toolAppRead(args map[string]any) callResult {
 	pattern, ok := args["window"].(string)
 	if !ok || strings.TrimSpace(pattern) == "" {
-		return errResult("需要明确 window")
+		return paramError("需要明确 window")
 	}
 	op := "capabilities"
 	if raw, given := args["operation"]; given {
 		op, ok = raw.(string)
 		if !ok {
-			return errResult("operation 需要字符串")
+			return paramError("operation 需要字符串")
+		}
+		switch op {
+		case "capabilities", "controls", "folder", "tabs", "page", "range":
+		default:
+			return paramError("未知 AppRead operation")
 		}
 	}
 	for k := range args {
 		if k == "window" || k == "operation" || op == "range" && k == "range" || op == "page" && k == "max_chars" {
 			continue
 		}
-		return errResult("不支持的参数 " + k)
+		return paramError("未知参数 " + k)
 	}
 	win, err := s.toolWindow(pattern)
 	if err != nil || foregroundWindow() != win.HWND {

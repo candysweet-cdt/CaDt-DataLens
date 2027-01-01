@@ -8,6 +8,48 @@ import (
 	"testing"
 )
 
+func TestDesktopReadToolContracts(t *testing.T) {
+	tools := []ToolDef{
+		{Name: "mcp__windows__Observe", Parameters: json.RawMessage(`{"type":"object","properties":{"cursor":{"type":"string"}}}`)},
+		{Name: "mcp__windows__Find", Parameters: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"verify":{"type":"object"}},"required":["query"]}`)},
+		{Name: "mcp__windows__AppRead", Parameters: json.RawMessage(`{"type":"object","properties":{"window":{"type":"string"},"range":{"type":"string"}},"required":["window"]}`)},
+		{Name: "mcp__windows__Click", Parameters: json.RawMessage(`{"type":"object","properties":{}}`)},
+		{Name: "mcp__other__Find", Parameters: json.RawMessage(`{"type":"object","properties":{}}`)},
+	}
+	for _, protocol := range []string{"openai", "responses", "anthropic"} {
+		t.Run(protocol, func(t *testing.T) {
+			cfg := Config{Provider: protocol, BaseURL: "https://contract.invalid/v1", APIKey: "dummy", Model: "example"}
+			req, err := testTransport().buildChatRequest(context.Background(), cfg, []Message{{Role: "user", Content: "contract"}}, tools)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer req.Body.Close()
+			var payload map[string]any
+			if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+				t.Fatal(err)
+			}
+			contracts := newToolContracts(protocol, payload)
+			for i, tool := range tools {
+				c := contracts[tool.Name]
+				if c == nil {
+					t.Fatal(tool.Name)
+				}
+				wantFalse := i < 3 && protocol != "anthropic"
+				if (c.Strict != nil) != wantFalse || (c.Strict != nil && *c.Strict) {
+					t.Errorf("%s strict=%v, want explicit false: %t", tool.Name, c.Strict, wantFalse)
+				}
+				var original any
+				if err := json.Unmarshal(tool.Parameters, &original); err != nil {
+					t.Fatal(err)
+				}
+				if string(mustJSON(t, extractToolSchema(t, protocol, payload, tool.Name))) != string(mustJSON(t, original)) {
+					t.Errorf("%s 参数契约被改写", tool.Name)
+				}
+			}
+		})
+	}
+}
+
 func TestToolContractTrace(t *testing.T) {
 	tools := []ToolDef{{Name: "spawn_agent", Description: "private description", Parameters: json.RawMessage(`{"type":"object","properties":{"task":{"description":"hidden"},"name":{},"provider":{}},"required":["name","task"]}`)}}
 	for _, p := range []string{"openai", "responses", "anthropic"} {
