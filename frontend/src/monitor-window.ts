@@ -1,6 +1,7 @@
 // 薄组合根：通用生命周期由 shell 提供；监控域仅获得只读历史、只读投影、前置原窗和关闭。
 import {launchReadOnlyWindow} from './shell/windows/entries/read-only.ts';
 import {createAIMonitorView} from './ai/agent/ai-monitor-view.ts';
+import 'katex/dist/katex.min.css';
 import './styles/windows/monitor.css';
 launchReadOnlyWindow('会话监控',async({backend,rt,lifetime},close)=>{
     const info=await backend.GetStartupMonitorSession();

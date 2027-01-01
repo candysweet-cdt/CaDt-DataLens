@@ -2833,12 +2833,55 @@ aside[data-sidebar-view] > :is(#git-panel, #structure-panel, #ai-sessions-panel,
 }
 /* mermaid 图表容器 */
 .md-preview .md-mermaid {
+    position: relative;
+    min-width: 0;
     margin: 14px 0;
     text-align: center;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
 }
-.md-preview .md-mermaid svg {
+/* 分屏预览的上内边距只有 18px，首个图块需要留足浮动工具栏的高度。 */
+.md-preview > .md-mermaid:first-child { margin-top: 22px; }
+.md-diagram-body {
+    overflow: auto;
+    max-height: min(1080px, 200vh);
+}
+.md-preview .md-diagram-body { padding: 10px 12px; }
+.md-preview .md-diagram-body > svg {
     max-width: 100%;
     height: auto;
+}
+.md-preview .md-mermaid .ai-widget-src { text-align: left; color: var(--text); }
+.md-preview .md-mermaid .ai-widget-src pre { margin: 0; }
+.md-mermaid-error .md-diagram-body, .ai-widget-error .ai-widget-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.diagram-export-menu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--panel2);
+    color: var(--text);
+    box-shadow: var(--elev-2);
+}
+.diagram-export-menu button {
+    display: block;
+    width: 100%;
+    border: none;
+    border-radius: 6px;
+    padding: 7px 12px;
+    text-align: left;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: var(--fs-13);
+}
+.diagram-export-menu button:is(:hover,:focus-visible) { background: var(--hover); }
+@media print {
+    .md-preview .md-mermaid .ai-widget-actions { display: none; }
+    .md-diagram-body { max-height: none; overflow: visible; }
+    .md-diagram-body > svg { min-width: 0 !important; }
 }
 .md-preview .md-mermaid-error {
     color: #f75464;

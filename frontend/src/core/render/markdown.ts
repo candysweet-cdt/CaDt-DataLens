@@ -1,8 +1,10 @@
+// @ts-check
 // 共享 Markdown 渲染层：从 main.js 抽出（docs/finished-plans/reading-mode.md §10.2）。
 // 阅读模式与主界面 md 预览共用同一实例与 sanitize 规则，避免两套安全配置漂移。
 // main.js 侧保留 mermaid 脚本加载（依赖视图状态），通过 deps 注入占位函数。
 
 import MarkdownIt from 'markdown-it';
+import {installAIMath} from './markdown-ai-math.ts';
 import DOMPurify from 'dompurify';
 import hljs from './view-highlight.ts';
 import elixirLang from 'highlight.js/lib/languages/elixir';
@@ -459,6 +461,7 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
             return looksLikeMathSource(source) ? 'warn' : 'ignore';
         },
     });
+    installAIMath(markdownRenderer);
     // validateLink 默认把 C:/ 开头的本地图片/链接路径当未知协议丢掉 src；
     // 放行后危险协议（javascript:/vbscript:/data:）仍由 DOMPurify 的 URI 白名单兜底过滤。
     // 注意必须走 md.set() 写进 options——直接给实例赋 validateLink 属性不生效。

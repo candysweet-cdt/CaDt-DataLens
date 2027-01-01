@@ -25,6 +25,13 @@ test('独立便签入口只装配一个模块脚本并保留主题与启动提�
     assert.ok(html.includes('id="view-start"') && html.includes('href="./memo.html"'));
 });
 
+test('独立 Markdown 窗口引入 KaTeX 样式，避免公式的 MathML 与排版文本重叠', () => {
+    for (const path of ['monitor-window.ts', 'bridge/memo/memo-window.ts', 'shell/windows/entries/preview-window.ts']) {
+        const entry = readFileSync(new URL('../../src/' + path, import.meta.url), 'utf8');
+        assert.match(entry, /import ['"]katex\/dist\/katex\.min\.css['"]/, path);
+    }
+});
+
 test('独立调试台只开一个远程读者，透传偏移、导出、菜单和本窗关闭',async t=>{
     const calls: unknown[]=[];
     const win: Record<string, unknown>={};
@@ -56,9 +63,10 @@ test('独立调试台只开一个远程读者，透传偏移、导出、菜单�
     assert.equal(options.relay,undefined);
     assert.deepEqual(await options.remote(7),{offset:8});
     options.showContextMenu(['item'],1,2);
+    options.showContextMenu(['log'],3,4,{variant:'compact'});
     await options.onExport('log','text');
     await options.onClose();
-    assert.deepEqual(calls,['open',[['item'],1,2],['log','text'],'close']);
+    assert.deepEqual(calls,['open',[['item'],1,2],[['log'],3,4,{variant:'compact'}],['log','text'],'close']);
 });
 
 test('入口脚本唯一，内联 import 和额外脚本被拒绝',()=>{

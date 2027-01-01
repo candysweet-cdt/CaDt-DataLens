@@ -248,6 +248,7 @@ function themeAxis(axis: OptNode, colors: ThemeColors): void {
 
     const label = ensureObject(axis, 'axisLabel');
     if (label) {
+        label.hideOverlap ??= true;
         const fallback = isCategory ? colors.text : colors.muted;
         if (label.color === undefined) label.color = fallback;
         enforceReadableText(label, 'color', colors, fallback);
@@ -262,6 +263,8 @@ function themeAxis(axis: OptNode, colors: ThemeColors): void {
     // 分类轴默认不画分割线，别凭空造出来；数值轴的分割线是默认可见的，填主题边框色。
     if (axis.splitLine !== false && (axis.splitLine !== undefined || AXIS_TYPE_VALUE.has(type))) {
         themeLineStyle(axis, 'splitLine', colors.chartGrid);
+        const grid = axis.splitLine?.lineStyle;
+        if (grid && typeof grid === 'object' && !Array.isArray(grid)) grid.type ??= 'dashed';
     }
 }
 
@@ -295,6 +298,9 @@ function themeLegend(option: OptNode, colors: ThemeColors): void {
     const list = Array.isArray(legend) ? legend : [legend];
     for (const item of list) {
         if (!item || typeof item !== 'object') continue;
+        item.itemGap ??= 16;
+        item.itemWidth ??= 18;
+        item.itemHeight ??= 11;
         const style = ensureObject(item, 'textStyle');
         if (style) {
             if (style.color === undefined) style.color = colors.text;
@@ -428,6 +434,48 @@ function themeVisualMap(option: OptNode, colors: ThemeColors): void {
     }
 }
 
+// 静态 SVG 和可交互的 ECharts 共用默认值。保留显式样式，不平滑原始数据或修改量程。
+function themeSeriesShapes(option: OptNode, colors: ThemeColors): void {
+    const list = Array.isArray(option.series) ? option.series : [option.series];
+    for (const s of list) {
+        if (!s || typeof s !== 'object') continue;
+        const style = (defaults: OptNode) => {
+            const item = ensureObject(s, 'itemStyle');
+            if (item) for (const [key, value] of Object.entries(defaults)) item[key] ??= value;
+        };
+        switch (s.type) {
+            case 'bar':
+                if (!s.stack) style({borderRadius: 5});
+                s.barMaxWidth ??= 56;
+                break;
+            case 'radar':
+            case 'line': {
+                const line = ensureObject(s, 'lineStyle');
+                if (line) { line.width ??= 2.5; line.cap ??= 'round'; line.join ??= 'round'; }
+                s.symbol ??= 'circle';
+                s.symbolSize ??= 7;
+                style({borderColor: colors.panel2, borderWidth: 1.5});
+                break;
+            }
+            case 'pie':
+                style({borderColor: colors.panel2, borderWidth: 2, borderRadius: 4});
+                s.avoidLabelOverlap ??= true;
+                break;
+            case 'heatmap':
+                style({borderColor: colors.panel2, borderWidth: 1, borderRadius: 3});
+                break;
+            case 'scatter':
+                style({borderColor: colors.panel2, borderWidth: 1, opacity: .82});
+                break;
+            case 'sankey': {
+                const line = ensureObject(s, 'lineStyle');
+                if (line) { line.color ??= 'gradient'; line.opacity ??= .38; }
+                break;
+            }
+        }
+    }
+}
+
 // 交互配置：静态 SVG 里全是死配置——tooltip / axisPointer 不输出任何东西（实测 SSR 产物里
 // 连 tooltip 的 DOM 都没有），dataZoom / toolbox / brush / timeline 反而会画出滑块与按钮占掉
 // 绘图区（dataZoom 直接缩小网格）。模型仍会习惯性照抄网页版模板，这里统一剥掉，
@@ -460,6 +508,8 @@ export function applyThemeToOption(option: OptNode, {colors, series}: ReturnType
     if (!option.backgroundColor) option.backgroundColor = 'transparent';
     if (!option.textStyle) option.textStyle = {};
     if (!option.textStyle.color) option.textStyle.color = colors.text;
+    // SSR 会把字体串直接放入双引号属性，用无引号的 CSS 字体族名，避免截断 XML。
+    option.textStyle.fontFamily ??= 'Segoe UI, Microsoft YaHei UI, sans-serif';
     if (!option.color) {
         option.color = [...series];
     }
@@ -467,6 +517,7 @@ export function applyThemeToOption(option: OptNode, {colors, series}: ReturnType
     themeAxes(option, colors);
     themeTitle(option, colors);
     themeLegend(option, colors);
+    themeSeriesShapes(option, colors);
     themeSeriesLabels(option, colors);
     themeSeriesMarks(option, colors);
     themeRadar(option, colors);
@@ -503,10 +554,11 @@ export async function renderEchartsToSvg(code: unknown, themeId: unknown): Promi
     const validated = validateEchartsOption(code);
     if (!validated.ok) throw new Error(validated.error);
     const option = validated.option;
-    const cacheKey = (themeId || '') + ':' + code;
+    const palette = resolveChartColors();
+    const cacheKey = (themeId || '') + ':' + JSON.stringify(palette) + ':' + code;
     const hit = cache.get(cacheKey);
     if (hit !== undefined) return hit;
-    applyThemeToOption(option, resolveChartColors());
+    applyThemeToOption(option, palette);
     const echarts = await ensureEcharts();
     const chart = echarts.init(null, null, {renderer: 'svg', ssr: true, width: SSR_WIDTH, height: SSR_HEIGHT});
     let svg;

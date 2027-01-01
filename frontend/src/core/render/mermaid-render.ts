@@ -6,6 +6,14 @@ import DOMPurify from 'dompurify';
 import {newId} from '../id.ts';
 import {resolveChartColors, svgSanitizeConfig} from './visual-spec.ts';
 import {createLruCache} from './render-cache.ts';
+import {decorateMermaidFlow} from './mermaid-flowchart.ts';
+import {decorateMermaidClass, decorateMermaidEr, decorateMermaidMindmap, decorateMermaidSequence, decorateMermaidState} from './mermaid-diagrams.ts';
+import {decorateMermaidGantt, decorateMermaidPie} from './mermaid-charts.ts';
+import {mermaidAppearanceOverride, mermaidDiagramColors, prepareMermaidSvg, type MermaidDiagramColors} from './mermaid-theme.ts';
+import {prepareMermaidInput} from './mermaid-input.ts';
+import {mermaidModelStyles} from './mermaid-models.ts';
+import {mermaidPlotStyles} from './mermaid-plots.ts';
+import {mermaidReadingStyles} from './mermaid-reading.ts';
 
 const cache = createLruCache(30);
 let renderQueue = Promise.resolve();
@@ -48,7 +56,7 @@ function ensureMermaid() {
     return loadPromise;
 }
 
-export function createMermaidConfig({colors, darkMode, series}: ReturnType<typeof resolveChartColors>) {
+export function createMermaidConfig({colors, darkMode, series}: ReturnType<typeof resolveChartColors>, code = '') {
     // Mermaid 会从主题色推导深浅，要求输入具体的十六进制颜色。
     const fallback = resolveChartColors(null, darkMode).colors;
     const hex = (key: string) => /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(colors[key]) ? colors[key] : fallback[key];
@@ -68,9 +76,24 @@ export function createMermaidConfig({colors, darkMode, series}: ReturnType<typeo
     }
     return {
         startOnLoad: false,
+        // 报错由卡片回显源码和行号，避免引擎另在文档末尾挂一张错误图。
+        suppressErrorRendering: true,
         securityLevel: 'strict',
         theme: 'base',
         fontFamily: '"Segoe UI", "Microsoft YaHei UI", sans-serif',
+        // 内置 Dagre 的类图也读 flowchart.rankSpacing。36px 恰好让继承箭头的起始线段退化为零，方向会横转。
+        flowchart: {padding: 12, nodeSpacing: 48, rankSpacing: /^[ \t]*classDiagram(?:-v2)?\b/im.test(code) ? 56 : 36, diagramPadding: 18},
+        sequence: {width: 124, height: 52, actorMargin: 44, diagramMarginX: 18, diagramMarginY: 16, boxMargin: 12},
+        class: {hideEmptyMembersBox: true},
+        mindmap: {padding: 14},
+        // 甘特图原生取临时容器宽度，缓存和两处预览可能得到不同刻度。固定绘图宽度，显示按栏宽缩放。
+        gantt: {useWidth: 760, barHeight: 28, barGap: 10, fontSize: 14, sectionFontSize: 14, leftPadding: 102, rightPadding: 80},
+        state: {padding: 13, radius: 11},
+        er: {fontSize: 16, minEntityWidth: 148, minEntityHeight: 56, entityPadding: 20},
+        block: {padding: 20},
+        packet: {bitWidth: 26, rowHeight: 38, paddingY: 9},
+        journey: {leftMargin: 130, taskMargin: 32, width: 138, diagramMarginX: 28},
+        c4: {diagramMarginX: 26, diagramMarginY: 10, c4ShapeMargin: 36},
         themeVariables: {
             darkMode,
             background,
@@ -92,6 +115,9 @@ export function createMermaidConfig({colors, darkMode, series}: ReturnType<typeo
             noteBorderColor: accent,
             signalColor: line,
             signalTextColor: text,
+            // 在引擎测量标签框前调字号，防止提交名被旋转后的色块裁掉。
+            commitLabelFontSize: '13px',
+            tagLabelFontSize: '12px',
             pieStrokeColor: background,
             pieStrokeWidth: '1px',
             pieOuterStrokeColor: line,
@@ -139,8 +165,7 @@ export function createMermaidConfig({colors, darkMode, series}: ReturnType<typeo
                 yAxisTickColor: line,
                 yAxisLineColor: line,
             },
-            // —— mindmap：节点文字默认用「深色字」，压在浅色块上看不清。
-            // mindmap 的节点底色来自 cScaleN（系列色），文字应走系列色上的字色。
+            // 原生 mindmap 兜底。增强版按分支和深度单独设置文字色。
             mindmapTextColor: onSeries,
         },
     };
@@ -163,9 +188,58 @@ export function patchMermaidSvg(svg: string, colors: ReturnType<typeof resolveCh
     return out;
 }
 
+type Decorator = (svg: SVGSVGElement, colors: MermaidDiagramColors, source: string) => void;
+const diagramStyles: Record<string, Decorator> = {
+    flowchart: decorateMermaidFlow, sequence: decorateMermaidSequence, class: decorateMermaidClass,
+    stateDiagram: decorateMermaidState, er: decorateMermaidEr, gantt: decorateMermaidGantt,
+    pie: decorateMermaidPie, mindmap: decorateMermaidMindmap,
+    ...mermaidModelStyles, ...mermaidPlotStyles, ...mermaidReadingStyles,
+};
+
+// 不同图型会重复使用 arrowhead 等固定 ID。仅重写当前 SVG 内实际存在的引用。
+function scopeDefinitions(svg: SVGSVGElement, colors: MermaidDiagramColors) {
+    const refs = new Map<string, string>();
+    for (const def of svg.querySelectorAll<SVGElement>('marker[id],linearGradient[id]')) {
+        if (!/^[\w-]+$/.test(def.id) || def.id.startsWith(svg.id)) continue;
+        const prev = def.id;
+        def.id = svg.id + '-' + prev;
+        refs.set('url(#' + prev + ')', 'url(#' + def.id + ')');
+        if (def.localName === 'marker') {
+            for (const path of def.querySelectorAll('path')) {
+                if (path.getAttribute('fill') !== 'none') path.style.fill = colors.line;
+                if (path.hasAttribute('stroke')) path.style.stroke = colors.line;
+            }
+        }
+    }
+    if (!refs.size) return;
+    for (const edge of svg.querySelectorAll('[marker-start],[marker-end],[stroke^="url("],[fill^="url("]')) {
+        for (const key of ['marker-start','marker-end','stroke','fill']) {
+            const ref = refs.get(edge.getAttribute(key) || '');
+            if (ref) edge.setAttribute(key, ref);
+        }
+    }
+}
+
+// 只按引擎声明的图型分派。样式在净化后的 SVG 上一次完成，AI、Markdown 和离线导出均可直接使用。
+function styleDiagram(svg: SVGSVGElement, code: string, config: ReturnType<typeof createMermaidConfig>, series: string[]) {
+    svg.style.display = 'block';
+    svg.style.marginInline = 'auto';
+    const kind = svg.classList.contains('flowchart') ? 'flowchart' : svg.getAttribute('aria-roledescription');
+    if (!kind || !Object.hasOwn(diagramStyles, kind)) return false;
+    if (kind === 'mindmap' && !svg.querySelector('.mindmap-nodes')) return false;
+    if (mermaidAppearanceOverride(code)) return true;
+    prepareMermaidSvg(svg);
+    const colors = mermaidDiagramColors(config.themeVariables, series);
+    diagramStyles[kind](svg, colors, code);
+    if (['timeline','journey','requirement','sankey','c4'].includes(kind)) scopeDefinitions(svg, colors);
+    return true;
+}
+
 // 预览图内联在同一个文档中，每次生成独立 SVG id。卡片在独立的 Shadow DOM 中，可以复用缓存。
 export async function renderMermaidToSvg(code: string, themeId: string, cacheResult = true): Promise<string> {
-    const config = createMermaidConfig(resolveChartColors());
+    // 排队期间可能切换主题，渲染、着色和缓存必须来自同一份主题快照。
+    const palette = resolveChartColors();
+    const config = createMermaidConfig(palette, code);
     const cacheKey = cacheResult ? themeId + ':' + JSON.stringify(config.themeVariables) + ':' + code : '';
     const cached = cacheResult ? cache.get(cacheKey) : undefined;
     if (cached !== undefined) return cached;
@@ -174,11 +248,19 @@ export async function renderMermaidToSvg(code: string, themeId: string, cacheRes
         if (hit !== undefined) return hit;
         const mermaid = await ensureMermaid();
         mermaid.initialize(config);
-        const {svg} = await mermaid.render(newId('mmd-'), code);
-        const clean = DOMPurify.sanitize(svg, svgSanitizeConfig());
-        // patch 放在 sanitize 之后：sanitize 会把 #eee 之类的默认色替换成主题变量值
-        // （mindmap 的 .section-N text 实测从 #eee 变成 #161c25），必须在最终产物上改。
-        const patched = patchMermaidSvg(clean, resolveChartColors());
+        const input = prepareMermaidInput(code);
+        const {svg} = await mermaid.render(newId('mmd-'), input.code);
+        // 字符串输入且未开启 WHOLE_DOCUMENT 时，RETURN_DOM 返回承载净化结果的 body。
+        const clean = DOMPurify.sanitize(svg, {...svgSanitizeConfig(), RETURN_DOM: true}) as HTMLElement;
+        const root = clean.querySelector('svg');
+        if (root && input.names.size) {
+            for (const label of root.querySelectorAll('.node-labels text')) {
+                label.textContent = (label.textContent || '').replace(/DLNode\d+_\d+/g, id => input.names.get(id) ?? id);
+            }
+        }
+        const styled = root && styleDiagram(root, code, config, palette.series);
+        // 旧版图表保留硬编码色值的兜底补丁。
+        const patched = styled ? clean.innerHTML : patchMermaidSvg(clean.innerHTML, palette);
         if (cacheResult) cache.set(cacheKey, patched);
         return patched;
     });

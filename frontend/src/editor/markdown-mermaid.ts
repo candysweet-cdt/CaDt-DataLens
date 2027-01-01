@@ -3,6 +3,11 @@
 // 从 writing-ui.js 拆出（放 editor/ 与 markdown.js 同域）。
 
 import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '../core/render/markdown.ts';
+import {prepareDiagramView, type DiagramExport} from '../core/render/diagram-view.ts';
+import {saveDiagramExport} from '../core/render/diagram-export.ts';
+import {mermaidErrorDetail} from '../core/render/mermaid-input.ts';
+import {buildWidgetActions, svgToDataUrl} from '../core/render/widget.ts';
+import {createImageLightbox} from '../core/ui/public.ts';
 
 // 活动文档的最小面（writing-ui 的 doc；本模块只用到预览容器与路径）。
 type MarkdownMermaidDocLike = {
@@ -13,6 +18,7 @@ type MarkdownMermaidDeps = {
     settings: { mdLineNumbers?: unknown; };
     currentTheme: () => { id: string; };
     backend: import('../types/backend').Backend;
+    flash?: (message: string, error?: boolean) => void;
 };
 /** @param  deps */
 export function createMarkdownMermaid(deps: MarkdownMermaidDeps) {
@@ -32,6 +38,45 @@ function renderMermaidPlaceholder(text: string) {
 }
 
 let themeObserver: MutationObserver | null = null;
+let lightbox: ReturnType<typeof createImageLightbox> | undefined;
+
+function showDiagram(block: HTMLElement, code: string, svg: string, failure?: string) {
+    const open = !!failure || block.classList.contains('show-src');
+    const body = document.createElement('div');
+    body.className = 'md-diagram-body';
+    if (failure) body.textContent = failure;
+    else {
+        body.innerHTML = svg;
+        prepareDiagramView(body);
+    }
+    block.classList.toggle('md-mermaid-error', !!failure);
+    block.replaceChildren(body);
+    // 计划审批、工具卡等嵌入面沿用只读静态图。
+    if (!block.closest('.md-preview')) return;
+    const source = document.createElement('div');
+    source.className = 'ai-widget-src';
+    source.hidden = !open;
+    const pre = document.createElement('pre');
+    pre.textContent = code;
+    source.append(pre);
+    block.append(source);
+    const flash = deps.flash || ((message: string) => { body.title = message; });
+    const actions = buildWidgetActions(block, 'mermaid', 'diagram', code, {
+        diagramSvg: () => svg,
+        copyText: async () => {
+            try {
+                await deps.backend.CopyText(code);
+                flash('已复制 Mermaid 源码');
+            } catch (e) { flash('复制失败 · ' + String(e), true); }
+        },
+        openFullscreen: svg ? () => {
+            lightbox ??= createImageLightbox(document.body);
+            lightbox.open(null, svgToDataUrl(svg), 'Mermaid · 图示', {fitMaxScale: 8});
+        } : undefined,
+        saveAs: svg ? ({diagramExport}: {diagramExport: DiagramExport}) => saveDiagramExport(deps.backend, diagramExport, flash) : undefined,
+    });
+    block.append(actions);
+}
 
 // 已挂载的 Markdown 预览也响应主题变化，包括分屏和跨窗设置同步。
 async function renderMermaidBlocks(root: HTMLElement | null | undefined): Promise<void> {
@@ -60,13 +105,10 @@ async function renderMermaidBlocks(root: HTMLElement | null | undefined): Promis
             if (block.dataset.rendered !== themeId || deps.currentTheme().id !== themeId) continue;
             const svg = await renderMermaidToSvg(msrc, themeId, false);
             if (block.dataset.rendered !== themeId) continue;
-            block.classList.remove('md-mermaid-error');
-            block.innerHTML = svg;
+            showDiagram(block, msrc, svg);
         } catch (e) {
             if (block.dataset.rendered !== themeId) continue;
-            const err =  (e) as ({ message?: unknown; } | null | undefined);
-            block.classList.add('md-mermaid-error');
-            block.textContent = 'mermaid 图表渲染失败：' + String(err && err.message || e);
+            showDiagram(block, msrc, '', mermaidErrorDetail(e, msrc));
         }
     }
 }

@@ -86,6 +86,8 @@ test('assembleGraphSvg 产出静态 SVG：含节点矩形与箭头 marker，无�
     assert.ok(svg.includes('marker-end="url(#gw-ar)"'));
     assert.ok(svg.includes('>前端</text>'));
     assert.ok(svg.includes('>依赖</text>'));
+    assert.ok(svg.includes('x="227" y="22"'), '双点路径在中间标注关系');
+    assert.ok(svg.includes('near-1 near-2') && svg.includes('.vertex-1:hover'), '交互聚焦只引用局部序号');
     assert.ok(svg.includes('fill="' + COLORS.panel2 + '"'));
     assert.ok(!/<script/i.test(svg), '产物不得含脚本');
 });

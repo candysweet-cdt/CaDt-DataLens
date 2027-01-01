@@ -76,6 +76,14 @@ test('sizedWords 字号落在 minFont..maxFont，最大词拿 maxFont', () => {
     }
 });
 
+test('词频相同保持同字号，偏斜分布的次要词仍有层级', () => {
+    const equal = sizedWords([{text:'甲',value:5}, {text:'乙',value:5}]);
+    assert.equal(equal[0].size, equal[1].size);
+    assert.ok(equal[0].size > WORDCLOUD_LIMITS.minFont);
+    const ranked = sizedWords([{text:'甲',value:1000}, {text:'乙',value:10}, {text:'丙',value:1}]);
+    assert.ok(ranked[1].size > ranked[2].size);
+});
+
 test('packWordCloudLayout 铺开且不压字（无 canvas 兜底）', () => {
     const words = sizedWords([
         {text: '解析', value: 30}, {text: '缓存', value: 24}, {text: 'lazy', value: 18},

@@ -12,6 +12,7 @@ body.monitor-only {display:flex;flex-direction:column;height:100vh;overflow:hidd
     box-sizing: border-box;
 }
 .monitor-row {
+    flex: none;
     border: 1px solid var(--border);
     border-radius: var(--r-md);
     background: var(--panel);

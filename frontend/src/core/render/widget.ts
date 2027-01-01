@@ -19,6 +19,8 @@ import {SHADOW_STYLE, VISUAL_BUDGET, WIDGET_LANGS, resolveThemeColors, svgSaniti
 import {BUILTIN_UI_THEMES} from '../theme/theme-model.ts';
 import {escapeHtml} from '../escape.ts';
 import {createBlockToolbar} from '../ui/public.ts';
+import {diagramExportMenu, prepareDiagramView} from './diagram-view.ts';
+import {mermaidErrorDetail} from './mermaid-input.ts';
 // 限额与 Shadow 基础样式来自 core/visual-spec.js（规范单一来源，代码与提示词共用一份预算）。
 const MAX_WIDGET_CHARS = VISUAL_BUDGET.maxWidgetChars;
 const MAX_WIDGETS_PER_MESSAGE = VISUAL_BUDGET.maxPerMessage;
@@ -28,8 +30,8 @@ const MAX_WIDGET_CSS_CHARS = VISUAL_BUDGET.maxCssChars;
 // chart 是 echarts 的兼容别名；显式 kind= 修饰优先于按语言推导的默认形态。
 export const WIDGET_KINDS = new Set(['diagram', 'chart', 'mockup', 'card']);
 const KIND_LABELS: Record<string, any> = {diagram: '图示', chart: '图表', mockup: '示意', card: '卡片'};
-const LANG_LABELS: Record<string, any> = {svg: 'SVG', html: 'HTML', mermaid: 'Mermaid', echarts: 'ECharts', graph: 'Graph', wordcloud: 'WordCloud', model: '3D', gallery: '图集'};
-const LANG_DEFAULT_KIND: Record<string, any> = {svg: 'diagram', mermaid: 'diagram', echarts: 'chart', graph: 'diagram', wordcloud: 'chart', model: 'diagram', html: 'card', gallery: 'card'};
+const LANG_LABELS: Record<string, any> = {svg: 'SVG', html: 'HTML', mermaid: 'Mermaid', echarts: 'ECharts', plot: '函数图', plot3d: '三维函数图', graph: 'Graph', wordcloud: 'WordCloud', model: '3D', gallery: '图集'};
+const LANG_DEFAULT_KIND: Record<string, any> = {svg: 'diagram', mermaid: 'diagram', echarts: 'chart', plot: 'chart', plot3d: 'chart', graph: 'diagram', wordcloud: 'chart', model: 'diagram', html: 'card', gallery: 'card'};
 
 // 语言归一化：chart 是 echarts 的兼容别名；不在集合里返回空串。
 function normalizeWidgetLang(lang: any) {
@@ -140,6 +142,9 @@ export function svgStandalone(svg: any) {
         const inner = closeIdx > afterOpen ? body.slice(afterOpen, closeIdx) : body.slice(afterOpen);
         let openTag = openMatch[0];
         if (!/xmlns=/i.test(openTag)) openTag = openTag.replace(/^<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+        if (inner.includes('xlink:') && !openTag.includes('xmlns:xlink=')) {
+            openTag = openTag.replace(/^<svg/i, '<svg xmlns:xlink="http://www.w3.org/1999/xlink"');
+        }
         if (!SVG_SIZE_ATTRS.test(openTag)) {
             const vb = openTag.match(/viewBox\s*=\s*"([^"]*)"/i) || openTag.match(/viewBox\s*=\s*'([^']*)'/i);
             const nums = vb ? vb[1].trim().split(/[\s,]+/).map(Number) : [];
@@ -336,6 +341,7 @@ function fillShadow(host: any, code: any, lang: any) {
     if (lang === 'svg') {
         fitTinySvg(shadow);
         fitTallSvg(shadow);
+        prepareDiagramView(shadow);
     }
 }
 
@@ -359,8 +365,9 @@ function mountShadow(host: any, code: any, lang: any, opts: any) {
     fillShadow(host, code, lang);
 }
 
-function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
-    const srcPanel = node.querySelector('.ai-widget-src');
+export function buildWidgetActions(node: HTMLElement, lang: string, kind: string, code: string, opts: any) {
+    const srcPanel = node.querySelector<HTMLElement>('.ai-widget-src');
+    const currentSvg = (): string => opts.diagramSvg ? opts.diagramSvg() : ASYNC_RENDERERS[lang] ? cards.get(node)?.svg || '' : code;
 
     // 卡头操作钮走通用浮动工具条（core/ui/block-toolbar.ts，纯渲染图标钮）：
     // 源码 / 复制 / 全屏或预览 / 另存为，动作与回调都在这里决定，组件只负责渲染。
@@ -404,19 +411,34 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
             tip: '在灯箱中放大查看',
             className: 'ai-widget-fullscreen-btn',
             onClick: () => {
-                const svg = ASYNC_RENDERERS[lang] ? (cards.get(node)?.svg || '') : code;
+                const svg = currentSvg();
                 if (!svg) {
                     if (typeof opts.fullscreenPending === 'function') opts.fullscreenPending();
                     return;
                 }
-                opts.openFullscreen(svg, (LANG_LABELS[lang] || 'SVG') + ' · ' + (KIND_LABELS[kind] || '图示'));
+                opts.openFullscreen(svg, (LANG_LABELS[lang] || 'SVG') + ' · ' + (KIND_LABELS[kind] || '图示'),node);
             },
         });
     }
     // 另存为：异步卡片导出渲染后的 SVG（源码只是文本 / JSON，离线打不开），svg / html 卡导源码。
     // 导出 SVG 走 svgStandalone 独立文档化：良构化（foreignObject 里未闭合的 <br> 会让 XML 解析
     // 只画出第一个错误之前的半张图）+ 补固有尺寸 + 注入卡片基础样式，离线打开与全屏灯箱一致。
-    if (typeof opts.saveAs === 'function') {
+    if (isSvgLike && typeof opts.saveAs === 'function') {
+        widgetActions.push({
+            icon: 'export', tip: '导出 SVG / 高清 PNG', className: 'ai-widget-export-btn',
+            onClick: (button: HTMLButtonElement) => diagramExportMenu(button, (format, transparent) => {
+                let svg = currentSvg();
+                if (!svg) { opts.fullscreenPending?.(); return; }
+                if (lang === 'svg') {
+                    // 手绘围栏导出与卡片相同的净化结果，保留写在根元素前的样式。
+                    const extracted = extractWidgetCss(svg);
+                    svg = '<style>' + extracted.css + '</style>' + sanitizeWidgetHtml(extracted.code, 'svg');
+                }
+                void opts.saveAs({lang, kind, diagramExport: {svg, format, transparent, node}});
+            }),
+        });
+    }
+    if (typeof opts.saveAs === 'function' && !opts.diagramSvg) {
         widgetActions.push({
             icon: 'save',
             tip: '保存到工作区 .cadt/answers/',
@@ -433,7 +455,12 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
             },
         });
     }
-    const actions = createBlockToolbar(widgetActions, {className: 'ai-widget-actions'});
+    return createBlockToolbar(widgetActions, {className: 'ai-widget-actions'});
+}
+
+function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
+    const srcPanel = node.querySelector('.ai-widget-src');
+    const actions = buildWidgetActions(node, lang, kind, code, opts);
     // 卡头不再渲染语言 / 类型标签，操作钮浮在卡片上边框之外的上方（绝对定位、不进文档流、
     // 卡内不预留空间；包层定位与显隐在 styles/ai.css 的 .ai-widget 段）。浮条必须挂在卡片
     // 根上：挂进 body 会被 body 的 contain:paint 盖住、点击吃不进来；卡片本身也不能
@@ -665,7 +692,7 @@ async function renderStatic(node: HTMLElement, card: CardRecord) {
         node.classList.add('ai-widget-error');
         const panel = node.querySelector<HTMLElement>('.ai-widget-src');
         if (panel) panel.hidden = false;
-        body.textContent = '渲染失败，已显示源码：' + (err as Error).message;
+        body.textContent = lang === 'mermaid' ? mermaidErrorDetail(err, source) : '渲染失败，已显示源码：' + (err as Error).message;
     }
 }
 
@@ -787,7 +814,7 @@ export function enhanceWidgets(root: any, opts: any = {}) {
                 return;
             }
             node.classList.remove('ai-widget-pending');
-            if (node.dataset.widgetSpec !== '1' || mode !== lang || !['model','echarts'].includes(mode)) {
+            if (node.dataset.widgetSpec !== '1' || mode !== lang || !['model','echarts','plot','plot3d'].includes(mode)) {
                 node.dataset.widgetStatus = 'fallback';
                 node.querySelector('.ai-widget-src').hidden = false;
                 return;

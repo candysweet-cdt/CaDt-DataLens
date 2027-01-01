@@ -51,6 +51,11 @@
     position: relative;
     overflow: auto;
 }
+.aux-window-body .katex-display {
+    padding: .3em 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
 .light-view-meta {
     flex: none;
     padding: 5px 12px;

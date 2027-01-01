@@ -1,13 +1,18 @@
 // widget-fence.ts：动态模式仅来自明确标记，不从源码内容猜测。
 // markdown-it 也会产出未闭合的 fence token；以原文末行和实际消费的内容行数互证。
 // 例外是 html / htm：活卡是默认形态（对齐 ZCode / Codex 的内嵌 HTML），static 才是显式退回。
-export type WidgetMode = 'static' | 'html' | 'model' | 'echarts';
+export type WidgetMode = 'static' | 'html' | 'model' | 'echarts' | 'plot' | 'plot3d';
 export type FenceMeta = {mode: WidgetMode; closed: boolean; specVersion: 0 | 1; fence?: string};
 
 export function widgetMode(info: string, lang: string): WidgetMode | null {
     const tags = info.trim().toLowerCase().split(/\s+/).slice(1);
     if (tags.includes('no-widget')) return null;
     if (lang === 'html' || lang === 'htm') return liveHtmlMode(tags);
+    // plot 只接受声明式数据，默认可交互；宿主按「图表卡片交互」决定是否只画静态图。
+    if (lang === 'plot' || lang === 'plot3d') {
+        const flags = tags.filter(t => t !== 'kind=chart');
+        return tags.length - flags.length <= 1 && (!flags.length || (flags.length === 1 && flags[0] === 'interactive')) ? lang : null;
+    }
     if (!tags.some(t => /^(interactive|dynamic|version|mode)(?:=|$)/.test(t))) return 'static';
     const mode = tags.filter(t => t === 'interactive').length;
     const kinds = tags.filter(t => /^kind=(diagram|chart|mockup|card)$/.test(t)).length;

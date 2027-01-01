@@ -11,7 +11,9 @@ export type WidgetHost = {
     notify: (message: string) => void;
 };
 export type WidgetState =
+    | {version: 1; mode: 'plot3d'; yaw: number; pitch: number; zoom: number; wire: boolean; values: readonly number[]}
     | {version: 1; mode: 'model'; yaw: number; pitch: number}
+    | {version: 1; mode: 'plot'; x: readonly [number, number]; y: readonly [number, number]; values: readonly number[]; shown: readonly boolean[]}
     | {version: 1; mode: 'echarts'; from: number; to: number; shown: readonly boolean[]};
 export type WidgetView = {
     read: () => WidgetState;
@@ -19,7 +21,7 @@ export type WidgetView = {
     visible: (on: boolean) => void;
     resize?: () => void;
     theme: () => void;
-    snapshot: () => string | null;
+    snapshot: (transparent?: boolean) => string | null;
     dispose: () => void;
     reset: () => void;
 };

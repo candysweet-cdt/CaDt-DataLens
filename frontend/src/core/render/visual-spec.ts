@@ -21,6 +21,7 @@ export const VISUAL_BUDGET = {
     maxWidgetChars: 200 * 1024,
     maxCssChars: 24 * 1024,
     liveSeries: 8, livePoints: 2000, liveLabel: 128,
+    plotCurves: 6, plotSliders: 6,
     liveCharts: 2, parkedStates: 128, canvasPixels: 2_000_000, maxDpr: 2,
     modelCovers: 12, modelCoverBytes: 32 * 1024 * 1024,
     galleryMaxItems: 60,
@@ -31,7 +32,7 @@ export const VISUAL_BUDGET = {
 
 // 可视化围栏语言清单（单一来源）：widget.js 的卡片渲染与 AI 工具名的「围栏误用」识别共用。
 // 这些是正文围栏的语言标记，不是可调用工具；模型偶尔会把它们误发成 function_call。
-export const WIDGET_LANGS = new Set(['svg', 'html', 'htm', 'mermaid', 'echarts', 'chart', 'graph', 'wordcloud', 'model', 'gallery']);
+export const WIDGET_LANGS = new Set(['svg', 'html', 'htm', 'mermaid', 'echarts', 'chart', 'plot', 'plot3d', 'graph', 'wordcloud', 'model', 'gallery']);
 
 // 活 HTML 卡片（widget-live.ts）里页面可以加载的 CDN 白名单：对齐 ZCode 的内联宿主，去掉它自家的 zcode.z.ai。
 // 只作用于 script / style / img / font / media；提示词里报给模型的清单也取自这里（单一来源）。
@@ -144,8 +145,9 @@ export const SHADOW_STYLE = [
     '.t{font:400 14px/1.4 var(--font-sans,system-ui,sans-serif);fill:var(--text)}',
     '.ts{font:400 12px/1.4 var(--font-sans,system-ui,sans-serif);fill:var(--muted)}',
     '.th{font:500 14px/1.4 var(--font-sans,system-ui,sans-serif);fill:var(--text)}',
-    '.box{fill:var(--surface-muted);stroke:var(--border);stroke-width:.5}',
-    '.arr{fill:none;stroke:var(--muted);stroke-width:1.5;marker-end:url(#arrowhead)}',
+    '.box{fill:var(--node-bg,var(--surface-muted));stroke:var(--node-border,var(--border));stroke-width:1.2}',
+    ':where(rect.box:not([rx]):not([ry])){rx:10px;ry:10px}',
+    '.arr{fill:none;stroke:var(--muted);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round;marker-end:url(#arrowhead)}',
     '.leader{fill:none;stroke:var(--muted);stroke-width:.5;stroke-dasharray:3 3}',
     ...NODE_IDENTITIES.map(([name, n]) =>
         '.c-' + name + '{--node-bg:color-mix(in srgb,var(--viz-series-' + n + ') 16%,var(--panel2));' +
@@ -156,6 +158,17 @@ export const SHADOW_STYLE = [
     'input[type=checkbox]::after{content:"";position:absolute;left:3px;top:1px;width:4px;height:7px;border:solid #fff;border-width:0 2px 2px 0;border-radius:1px;transform:rotate(45deg) scale(0);transition:transform .16s ease}',
     'input[type=checkbox]:checked::after{transform:rotate(45deg) scale(1)}',
     'a{color:var(--accent,#4f8cff)}',
+    // 同时供静态卡、活卡使用。低权重默认样式，作者可按图覆盖。
+    ':where(button,select,textarea,input:not([type]),input:is([type=text],[type=number],[type=search])){' +
+        'font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:5px 10px}',
+    ':where(button:enabled,select:enabled){cursor:pointer}',
+    ':where(button:enabled:hover){background:var(--panel);border-color:var(--accent)}',
+    ':where(input,progress){accent-color:var(--accent)}',
+    ':where(button,input,textarea,select,a):focus-visible{outline:2px solid var(--accent);outline-offset:2px}',
+    ':where(button,input,textarea,select):disabled{opacity:.55}',
+    ':where(th,td){border-bottom:1px solid var(--border);padding:6px 9px;text-align:start}',
+    ':where(th){background:var(--panel);font-weight:600}',
+    ':where(.viz-card){background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:14px}',
 ].join('');
 
 // 活 HTML 卡片的基础样式：内边距对齐静态卡的 .ai-widget-body；svg 不再限高——iframe 按内容撑高，
@@ -288,6 +301,8 @@ export const VISUAL_ROUTING = [
     ['关系 / 流程 / 层级 / 时序', '```mermaid 声明式图，或 ```svg 手绘卡片'],
     ['柱 / 线 / 饼 / 桑基 / 象限等常规图表', '```mermaid（xychart-beta / pie / sankey-beta），大数据量或复杂坐标系用 ```echarts'],
     ['多维 / 大数据量 / 需精确数值与无障碍描述', '```echarts（option JSON，应用侧 SSR 出静态 SVG）'],
+    ['三维函数曲面 / 二元函数', '```plot3d（z = f(x,y)，可拖动旋转、缩放和调参）'],
+    ['一元函数图像 / 曲线对比 / 参数变化', '```plot（每行一个等式，自动采样，可缩放、拖动和调参）'],
     ['界面 / 布局示意 / 要点对比', '```html 卡片'],
     ['节点 + 边的关系图（不想手排坐标）', '```graph（应用侧 ELK 自动布局）'],
     ['词频 / 关键词权重', '```wordcloud'],
@@ -395,8 +410,10 @@ const VISUAL_BODY = [
     '## 2. 可以用的表达方式（选哪种由你按内容决定）',
     '',
     '- ```svg：手绘的静态图——流程、结构、场景示意、概念图解都行。必须有 viewBox，不写死宽高；颜色只用主题变量（见第 5 节）。',
-    '- ```mermaid：声明式图，坐标交给引擎（flowchart / sequenceDiagram / stateDiagram / mindmap / xychart-beta / pie 等）。默认不设配色，应用按主题上色；sankey-beta 与 quadrantChart 不支持中文节点名。',
+    '- ```mermaid：声明式图，坐标交给引擎（flowchart / sequenceDiagram / stateDiagram / mindmap / xychart-beta / pie 等）。默认不设配色，应用按主题上色。sankey-beta 与 quadrantChart 可直接使用中文标签。',
     '- ```echarts：option 写成纯 JSON，应用渲染成静态图并注入主题色。不写函数、注释、动画、配色；tooltip / dataZoom 会被剥掉；画布 640×360，文字放在网格内。',
+    '- ```plot3d：二元函数曲面用它。只写一条 z = a*sin(sqrt(x^2+y^2))，另起行写 x = [-10,10]、y = [-10,10] 和可选滑块 a = 1 [0,3,0.1]。语法同 plot，可选 z = [-3,3] 固定高度范围。',
+    '- ```plot：画一元函数优先用它。每行一个等式，如 y = a*sin(x)、y = cos(x)、x = [-2pi, 2pi]、a = 1 [-3, 3, 0.1]（初值和滑块范围，步长可省）。可选 y = [-4, 4]。支持 + - * / ^、pi、e、sin/cos/tan（弧度）、exp、ln、log10、sqrt、abs 等。不要写脚本或 LaTeX。',
     '- ```graph：节点 + 边的 JSON（nodes / edges，algorithm 可选 layered / force / stress），自动布局。',
     '- ```wordcloud：{"words":[{"text","value"}]}，权重越高字越大。',
     '- ```model：ASCII STL / OBJ 文本，渲染成静态 3D 快照；```model interactive 可点击旋转。',
@@ -407,7 +424,7 @@ const VISUAL_BODY = [
     '',
     '## 3. 围栏怎么写',
     '',
-    '- 语言标记只认 svg / html（htm 也行）/ mermaid / echarts / graph / wordcloud / model / gallery；写成其它语言就是普通代码块。',
+    '- 语言标记只认 svg / html（htm 也行）/ mermaid / echarts / plot / plot3d / graph / wordcloud / model / gallery；写成其它语言就是普通代码块。',
     '- 一个围栏 = 一张卡片；一条回答最多 ' + VISUAL_BUDGET.maxPerMessageRecommended + ' 张，只留最关键的（单条上限 ' + VISUAL_BUDGET.maxPerMessage + ' 张，单块上限 ' + Math.round(VISUAL_BUDGET.maxWidgetChars / 1024) + ' KB）。',
     '- HTML 和 SVG 会边写边预览，HTML 脚本在回答结束后运行。尽量先写可见结构，再写脚本；每张图用一个完整围栏。',
     '- 想让它保持代码形态：围栏信息里加 no-widget，如 ```html no-widget。',
@@ -633,7 +650,7 @@ const ECHARTS_TEMPLATE = [
     '图型限制（实测踩过的坑）：',
     '- 桑基图（sankey）、漏斗图（funnel）、treemap、sunburst、仪表盘（gauge）、关系图（graph）默认就显示标签，不用写 label；标签颜色由应用注入。',
     '- 雷达图（radar）的系列填充由应用注入半透明系列色；要自定义就写 areaStyle.color。',
-    '- mermaid 的 sankey-beta 与 quadrantChart 解析器不支持中文节点名 / 轴名（会报 Parse error），这两个图型请用英文或拼音；其余 mermaid 图型中文正常。',
+    '- Mermaid 的 sankey-beta 支持中文节点名，每行写 来源,去向,数值，名称含逗号时加双引号。quadrantChart 的中文轴名、象限名和数据点名建议用双引号包裹。',
 ].join('\n');
 
 
@@ -689,6 +706,23 @@ const MODEL_TEMPLATE = [
 
 const LIVE_TEMPLATE = [
     '## 15. 主回答的动态卡片（其他界面仅显示静态图或源码，必须闭合围栏）',
+    '- plot3d 默认可旋转、缩放、切换线框，x 和 y 默认范围均为 [-5,5]，z 自动估算。只画一张曲面，参数名保留 x、y、z、e。',
+    '```plot3d',
+    'z = a*sin(b*x)*cos(b*y)',
+    'x = [-5,5]',
+    'y = [-5,5]',
+    'z = [-3,3]',
+    'a = 1 [0,3,0.1]',
+    'b = 1 [0.1,3,0.1]',
+    '```',
+    '- plot 默认可交互。最多 ' + VISUAL_BUDGET.plotCurves + ' 条 y = 表达式、' + VISUAL_BUDGET.plotSliders + ' 个滑块（单字母名，保留 x、y、e）。x 默认 [-5, 5]，y 缺省按初始曲线估算。范围与初值只用常量。log 与 ln 都是自然对数，另有 log2、log10、asin、acos、atan、cbrt、floor、ceil、round、sign。',
+    '```plot',
+    'y = a*sin(x)',
+    'y = cos(x)',
+    'x = [-2pi, 2pi]',
+    'y = [-3.5, 3.5]',
+    'a = 1 [-3, 3, 0.1]',
+    '```',
     '- 用 ```model interactive 代替普通 model 标记，仍只写 ASCII STL / OBJ。用户点击后可旋转，预览页视角独立。',
     '- 下例为图例与区间联动的完整允许字段。折线和柱形必须等长；散点图改用双 value 轴和 [x,y] 点对。系列名唯一非空；最多 ' +
         VISUAL_BUDGET.liveSeries + ' 个系列、' + VISUAL_BUDGET.livePoints + ' 个点；不添加 tooltip、样式、链接或其他 option。',

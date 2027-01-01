@@ -93,10 +93,12 @@ export function chartOption(spec: ChartSpec, state: ChartState, live: boolean) {
 
 // SSR 的 SVG 样式表只描述悬停。仅把固定的字体展示属性投影为 SVG 属性，
 // 再用公共独立文档检查，预览和另存共享同一个结果。
-function staticChart(lib: Awaited<ReturnType<typeof ensureEcharts>>, spec: ChartSpec, state: ChartState) {
+function staticChart(lib: Awaited<ReturnType<typeof ensureEcharts>>, spec: ChartSpec, state: ChartState, transparent = false) {
     const chart = lib.init(null, null, {renderer:'svg', ssr:true, width:680, height:340});
     try {
-        chart.setOption(chartOption(spec, state, false));
+        const option = chartOption(spec, state, false);
+        if (transparent) option.backgroundColor = 'transparent';
+        chart.setOption(option);
         const doc = new DOMParser().parseFromString(chart.renderToSVGString(), 'image/svg+xml');
         for (const style of doc.querySelectorAll('style')) style.remove();
         for (const el of doc.querySelectorAll<SVGElement>('[style]')) {
@@ -203,7 +205,7 @@ export async function mountLiveChart(host: WidgetHost, spec: ChartSpec): Promise
             } catch { fallback(); }
         },
         reset() { state = initialChartState(spec); preview('静态预览'); },
-        snapshot() { readRange(); return staticChart(lib, spec, state); },
+        snapshot(transparent) { readRange(); return staticChart(lib, spec, state, transparent); },
         dispose() { closed = true; release(); },
     };
 }

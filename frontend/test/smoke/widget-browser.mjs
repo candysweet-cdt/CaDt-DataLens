@@ -24,7 +24,7 @@ await build({root, configFile:false, publicDir:false, logLevel:'error', build:{
     rollupOptions:{input:join(root,'test/smoke/widget-fixture.mjs'),
         output:{entryFileNames:'entry.js',assetFileNames:'[name][extname]'}},
 }});
-for (const path of ['three/three.module.min.js','echarts/echarts.min.js']) {
+for (const path of ['three/three.module.min.js','echarts/echarts.min.js','mermaid/mermaid.min.js']) {
     await mkdir(join(site,'vendor',path.split('/')[0]), {recursive:true});
     await copyFile(join(root,'public/vendor',path),join(site,'vendor',path));
 }

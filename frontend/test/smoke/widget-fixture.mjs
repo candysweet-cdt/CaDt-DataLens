@@ -5,9 +5,11 @@ import {ensureThree} from '../../src/core/render/three-loader.ts';
 import {parseModelText} from '../../src/core/render/model-parse.ts';
 import {loadWailsRuntime} from '../../src/core/wails-runtime.ts';
 import {createMarkdownRenderer} from '../../src/core/render/markdown.ts';
+import {createMarkdownMermaid} from '../../src/editor/markdown-mermaid.ts';
+import {BUILTIN_UI_THEMES} from '../../src/core/theme/theme-model.ts';
 import {createAIToolCards} from '../../src/ai/tools/ai-tool-cards.ts';
 import {createEditorModelView} from '../../src/editor/views/editor-model-view.ts';
-import {parkWidgetsForRerender} from '../../src/core/render/widget.ts';
+import {parkWidgetsForRerender, svgToDataUrl, widgetSvgSource} from '../../src/core/render/widget.ts';
 import '../../src/styles/ai.css';
 import '../../src/styles/app.css';
 
@@ -48,6 +50,11 @@ HTMLCanvasElement.prototype.getContext = function(kind, ...args) {
 const session = {id:'fixture-session'};
 const message = {role:'assistant', content:''};
 const writes = [], notices = [], images = [], opened = [];
+const exportsSaved = [];
+const diagramBackend = {
+    SaveFileDialog: async name => name,
+    SaveDataURL: async (path, data) => exportsSaved.push({path,data}),
+};
 let workspace = 'fixture:/root', beforeWrite = () => {};
 const {renderMarkdownHtml} = createMarkdownRenderer();
 const renderMarkdown = s => renderMarkdownHtml(s, {aiWidgets:true});
@@ -57,7 +64,7 @@ const tools = createAIToolCards({
     settings, copyText: () => {}, appendActions: () => {}, resolveAIImages: () => {},
     flash: text => notices.push(text), openWidgetFullscreen: svg => images.push(svg), openModelPreview: () => {},
     openExternal: url => opened.push(url),
-    backend:{AIEnsureDir: async () => beforeWrite(), SaveFileChecked: async (path, text) => writes.push({path,text})},
+    backend:{...diagramBackend, AIEnsureDir: async () => beforeWrite(), SaveFileChecked: async (path, text) => writes.push({path,text})},
     ui:{renderMarkdown},
 });
 const wrap = document.createElement('section');
@@ -496,6 +503,345 @@ async function checkRuntimeGuard(rt) {
     assert(after === before + 1, 'sandboxed frame reached the runtime (' + before + ' -> ' + after + ') attacks=' + JSON.stringify(attacks) + ' hits=' + JSON.stringify(hits));
     return {count: after, attacks, hits};
 }
+// 内置 Mermaid 升级时，节点 id、边标记或样式结构变化都可能让纯逻辑测试通过却丢失实际效果。
+async function checkMermaid() {
+    const doc = document.documentElement;
+    const initial = doc.style.cssText;
+    const setTheme = id => {
+        const theme = BUILTIN_UI_THEMES.find(t => t.id === id);
+        for (const [name, value] of Object.entries(theme.vars)) doc.style.setProperty(name, value);
+        doc.style.colorScheme = theme.colorScheme;
+        doc.dataset.theme = id;
+    };
+    let copied = '';
+    const md = createMarkdownMermaid({settings:{}, backend:{...diagramBackend, CopyText: async src => { copied = src; }},
+        currentTheme:() => ({id:doc.dataset.theme})});
+    const preview = document.createElement('div');
+    preview.className = 'md-preview';
+    document.body.append(preview);
+    const aiSvg = () => wrap.querySelector('.ai-widget-body')?.shadowRoot?.querySelector('svg');
+    const mdSvg = () => preview.querySelector('.md-mermaid svg');
+    const color = (svg, n) => getComputedStyle(svg.querySelectorAll('.node .label-container')[n]).fill;
+    const ready = () => aiSvg() && mdSvg();
+    const show = async (code, expectError = false) => {
+        const content = fence('mermaid', code);
+        render(content);
+        preview.innerHTML = md.renderMarkdownHtml(content);
+        await md.renderMermaidBlocks(preview);
+        await until(expectError ? () => wrap.querySelector('.ai-widget-error') : ready, 'mermaid AI / Markdown');
+    };
+    const pair = async (code, inspect) => {
+        setTheme('light');
+        await show(code);
+        const key = svg => JSON.stringify(inspect(svg));
+        const light = key(aiSvg());
+        assert(light === key(mdSvg()), 'different light diagrams: ' + code);
+        const ids = [aiSvg().id, mdSvg().id];
+        setTheme('dark');
+        await until(() => ready() && aiSvg().id !== ids[0] && mdSvg().id !== ids[1], 'mermaid change: ' + code);
+        const dark = key(aiSvg());
+        assert(dark !== light && dark === key(mdSvg()), 'different or stale dark diagrams: ' + code);
+        const image = new Image();
+        image.src = svgToDataUrl(widgetSvgSource(wrap.querySelector('.ai-widget')));
+        await image.decode();
+        const box = aiSvg().viewBox.baseVal;
+        assert(Math.abs(image.naturalWidth - box.width) < 1 && Math.abs(image.naturalHeight - box.height) < 1, 'standalone SVG lost size');
+    };
+    try {
+        await pair('flowchart TD\n A[入口] --> B[左]\n A --> C[右]\n B --> D[出口]\n C --> D', svg => {
+            assert(svg.dataset.flowStyle === 'branches' && svg.style.backgroundImage.includes('gradient'), 'branch style');
+            assert(color(svg, 1) !== color(svg, 2), 'branch colors');
+            assert(svg.querySelector('.node rect').getAttribute('rx') && svg.querySelector('.nodeLabel').textContent === '入口', 'rounded node and label');
+            assert([...svg.querySelectorAll('.flowchart-link')].every(p => p.getAttribute('d').includes('Q')), 'fork and join');
+            const box = svg.getBoundingClientRect(), parent = (svg.parentElement || svg.getRootNode().host).getBoundingClientRect();
+            assert(box.width > 0 && Math.abs(box.left + box.right - parent.left - parent.right) < 2, 'centered Mermaid');
+            return [0,1,2].map(i => color(svg,i));
+        });
+        await show('graph LR\n A -->|继续| B{选择}\n B --> A\n B --> C[结束]\n style C fill:#ffeecc,color:#331100');
+        for (const svg of [aiSvg(), mdSvg()]) {
+            assert(svg.dataset.flowStyle === 'reading' && !svg.style.backgroundImage, 'cycle uses reading style');
+            assert(svg.querySelector('.node polygon') && svg.querySelector('.edgeLabels').textContent.includes('继续'), 'decision and edge label');
+            assert(color(svg, 2) === 'rgb(255, 238, 204)', 'author color overridden');
+        }
+        await pair('sequenceDiagram\n autonumber\n participant A as 客户端\n participant B as 服务\n A->>+B: 请求\n B-->>-A: 返回\n Note over A,B: 完成', svg => {
+            const style = selector => getComputedStyle(svg.querySelector(selector));
+            const top = style('rect.actor-top[name=A]').fill;
+            assert(top === style('rect.actor-bottom[name=A]').fill && top !== style('rect.actor-top[name=B]').fill, 'actor identity');
+            assert(style('text.actor tspan').stroke === 'none' && style('text.actor tspan').fill !== top, 'actor label contrast');
+            assert(style('.messageLine1').strokeDasharray !== 'none' && svg.querySelector('rect.note').rx.baseVal.value > 0, 'sequence message / note');
+            for (const attr of ['marker-start','marker-end']) {
+                const ref = svg.querySelector('.messageLine0').getAttribute(attr);
+                assert(ref.startsWith('url(#' + svg.id + '-') && svg.querySelector(ref.slice(4,-1)), 'missing sequence marker: ' + ref);
+            }
+            return [top,style('text.actor tspan').fill,style('.sequenceNumber').fill,style('.actor-line').stroke];
+        });
+        await pair('classDiagram\n class View {\n <<interface>>\n +render()\n }\n View <|.. Preview\n Preview --> File : 读取\n style File fill:#ffeecc,color:#331100', svg => {
+            const card = svg.querySelector('.dl-class-card');
+            const [body, title] = card.querySelectorAll('.label-container path');
+            assert(body.getAttribute('d').includes('Q') && body.style.fill !== title.style.fill, 'class header');
+            assert(card.querySelector('.methods-group').textContent.includes('render'), 'class members');
+            const link = svg.querySelector('.relation[marker-start*="extension"]');
+            assert(link.classList.contains('edge-pattern-dashed') && link.getPointAtLength(1).y > link.getPointAtLength(0).y, 'class extension');
+            assert(getComputedStyle(svg.querySelector('[id^="classId-File-"] .label-container path')).fill === 'rgb(255, 238, 204)', 'class author color');
+            return [body.style.fill,title.style.fill,getComputedStyle(card.querySelector('.label-group .nodeLabel')).color];
+        });
+        await pair('mindmap\n  root((阅读计划))\n    科学\n      物理\n    文学\n      小说', svg => {
+            const root = svg.querySelector('.section-root circle');
+            const [first, leaf] = svg.querySelectorAll('.mindmap-node.section-0 .node-bkg');
+            assert(root && first.getAttribute('rx') && leaf.style.fill !== first.style.fill, 'mindmap hierarchy');
+            assert(first.style.stroke === leaf.style.stroke && first.style.stroke !== svg.querySelector('.section-1 .node-bkg').style.stroke, 'mindmap branches');
+            const width = depth => parseFloat(getComputedStyle(svg.querySelector('.edge-depth-' + depth)).strokeWidth);
+            assert(width(0) < 4 && width(0) > width(1), 'mindmap edge hierarchy');
+            return [root.style.fill,first.style.fill,leaf.style.fill,getComputedStyle(svg.querySelector('.section-root text')).fill];
+        });
+        await checkMermaidCharts(pair);
+        await checkOtherDiagrams(pair);
+        const sample = 'flowchart LR\n A[文档] --> B[摘要]';
+        await show(sample);
+        preview.querySelector('.ai-widget-src-btn').click();
+        preview.querySelector('.ai-widget-copy-btn').click();
+        assert(preview.querySelector('.ai-widget-src pre').textContent.trim() === sample && copied.trim() === sample, 'markdown source');
+        preview.querySelector('.ai-widget-fullscreen-btn').click();
+        await until(() => query('.img-lightbox:not(.hidden) img')?.naturalWidth, 'markdown lightbox');
+        query('.img-lightbox-close').click();
+        await checkDiagramExport(preview, 0);
+        await checkDiagramExport(preview, 1);
+        await checkDiagramExport(wrap, 2);
+        await checkDiagramExport(wrap, 3);
+        await show('flowchart LR\n A[broken', true);
+        assert(preview.querySelector('.md-mermaid-error pre') && wrap.querySelector('.ai-widget-error'), 'syntax fallback');
+        assert(!document.querySelector('body > div[id^="dmmd-"]'), 'Mermaid left an error diagram outside the cards');
+        render(fence('svg', '<style>.box{fill:teal}</style><svg width="96" viewBox="0 0 1000 200"><rect class="box" x="200" y="50" width="100" height="100"/></svg>'));
+        await until(aiSvg, 'hand-drawn SVG');
+        assert(aiSvg().getBoundingClientRect().width === 96, 'author width on hand-drawn SVG');
+        await checkDiagramExport(wrap, 1);
+    } finally {
+        preview.remove();
+        render('plain text');
+        doc.style.cssText = initial;
+        delete doc.dataset.theme;
+    }
+}
+async function checkDiagramExport(host, index) {
+    const count = exportsSaved.length;
+    host.querySelector('.ai-widget-export-btn').click();
+    query('.diagram-export-menu:popover-open').children[index].click();
+    await until(() => exportsSaved.length > count, 'diagram export ' + index);
+    const {path,data} = exportsSaved.at(-1);
+    const img = new Image();
+    img.src = data;
+    await img.decode();
+    assert(img.naturalWidth > 0 && path.endsWith(index < 2 ? '.svg' : '.png'), 'export format');
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const alpha = ctx.getImageData(0,0,1,1).data[3];
+    assert(alpha === (index % 2 ? 0 : 255), 'diagram background ' + index + ': ' + alpha);
+}
+
+async function checkOtherDiagrams(pair) {
+    const samples = [
+        ["xychart",".bar-plot-0 rect",".dl-value","fill","xychart-beta\n title \"耗时对比\"\n x-axis [\"导入\",\"检索\",\"保存\"]\n y-axis \"时间\" 0 --> 100\n bar [72,45,35]\n line [45,25,17]"],
+        ["timeline",".dl-date rect",".timeline-node text","stroke","timeline\n title 开发计划\n section 设计\n 2024 : 新建\n      : 评审\n section 上线\n 2025 : 发布\n 2026 : 迭代"],
+        ["journey","circle.face","rect.journey-section","fill","journey\n title 文档检索\n section 工作区\n   打开文件: 4: 用户\n   搜索项目: 3: 用户, 系统\n section 导出\n   查看结果: 5: 用户\n   分享: 2: 系统"],
+        ["gitGraph",".branchLabelBkg",".arrow","fill","gitGraph\n    commit\n    branch feature\n    checkout feature\n    commit\n    checkout main\n    merge feature"],
+        ["quadrantChart",".data-point circle",".quadrant rect","fill","quadrantChart\n title Priority\n x-axis 低 --> 高\n y-axis Easy --> Hard\n quadrant-1 优先处理\n quadrant-2 Second\n quadrant-3 Third\n quadrant-4 Fourth\n 查询: [0.7, 0.4]\n Update: [0.2, 0.5]"],
+        ["sankey",".node rect",".node-labels text","fill","sankey-beta\n入口,导入,45\n入口,编辑,55\n导入,导出,45\n编辑,导出,55"],
+        ["architecture",".architecture-service svg rect",".edge","fill","architecture-beta\n  service db(database)[Database]\n  service server(server)[Server]\n  db:R -- L:server\n  service store(disk)[Storage]\n  server:R -- L:store"],
+        ["block",".dl-block rect",".nodeLabel","fill","block-beta\n  columns 2\n  a[\"文档\"] b[\"下载\"]\n c[\"材料\"] d[\"输出\"]\n a-->b\n c-->d"],
+        ["c4",".person-man rect",".person-man path[stroke]","fill","C4Context\ntitle 工作空间\nPerson(user, \"读者\", \"阅读资料\")\nSystem(app, \"文档\", \"编辑内容\")\nSystemDb(db, \"索引\", \"搜索\")\nSystemQueue(q, \"队列\", \"消息\")\nRel(user, app, \"打开\")\nRel(app, db, \"检索\")"],
+        ["requirement",".reqTitle",".reqBox","fill","requirementDiagram\nrequirement search {\n  id: 1\n  text: \"Find documents\"\n  risk: high\n  verifymethod: test\n}\nelement index {\n type: service\n}\nindex - satisfies -> search"],
+        ["packet",".packetBlock",".packetLabel","fill","packet-beta\n0-15: \"Source\"\n16-31: \"Target\"\n32-63: \"Data\""],
+    ];
+    for (const [kind, first, second, property, code] of samples) {
+        await pair(code, svg => {
+            assert(svg.getAttribute('aria-roledescription') === kind, 'diagram kind: ' + kind);
+            const a = svg.querySelector(first), b = svg.querySelector(second);
+            assert(a && b, 'missing enhanced element: ' + kind);
+            if (kind === 'xychart') assert(b.textContent === '72' && svg.querySelectorAll('.plot circle').length === 3, 'xy values');
+            if (kind === 'sankey') assert(b.textContent.includes('入口') && svg.querySelector('linearGradient').id.startsWith(svg.id), 'sankey labels and references');
+            if (kind === 'quadrantChart') assert(svg.textContent.includes('查询') && svg.textContent.includes('优先处理'), 'quadrant labels');
+            if (kind === 'journey') assert(svg.querySelector('.task .label')?.textContent === '打开文件', 'journey label');
+            if (kind === 'gitGraph') assert(getComputedStyle(svg.querySelector('.commit-label')).fontSize === '13px', 'git label size');
+            if (kind === 'packet') {
+                // 切到窄栏后只让图内横向滚动，不能挤宽正文或压扁字段名。
+                const body = svg.parentElement || svg.getRootNode().host;
+                body.style.width = '330px';
+                body.scrollLeft = 50;
+                assert(body.clientWidth < 370 && body.scrollWidth > 600 && body.scrollLeft === 50, 'wide diagram in a narrow pane');
+            }
+            if (kind === 'c4') {
+                const paths = [...svg.querySelectorAll('.person-man path[stroke]')];
+                assert(paths.length === 4 && paths.every((p, i) => i % 2 ? getComputedStyle(p).fill === 'none' : !!p.style.fill), 'C4 storage shapes');
+            }
+            return [getComputedStyle(a)[property], getComputedStyle(b).fill];
+        });
+    }
+}
+
+async function checkMermaidCharts(pair) {
+    await pair('gantt\n dateFormat YYYY-MM-DD\n todayMarker off\n section 设计\n 需求 :done, req, 2026-12-10, 3d\n 设计 :active, ui, after req, 2d\n 开发 :crit, dev, after ui, 4d\n 正式上线 :milestone, ship, after dev, 0d', svg => {
+        const bars = [...svg.querySelectorAll('rect.task')];
+        const fills = bars.map(bar => getComputedStyle(bar).fill);
+        assert(new Set(fills).size === 4 && bars[0].rx.baseVal.value >= 6, 'gantt task styles');
+        const flag = svg.querySelector('rect.milestone').getBoundingClientRect();
+        const label = svg.querySelector('text.milestoneText').getBoundingClientRect();
+        assert(label.right < flag.left || label.left > flag.right, 'gantt milestone label');
+        const tick = getComputedStyle(svg.querySelector('.grid .tick text')).fill;
+        assert(tick !== 'rgb(0, 0, 0)', 'gantt date ink');
+        return [fills, tick, svg.getAttribute('viewBox')];
+    });
+    await pair('pie showData\n title 阅读时长\n "文学" : 60\n "科学" : 40', svg => {
+        const circle = svg.querySelector('.pieOuterCircle');
+        const title = svg.querySelector('.pieTitleText');
+        assert(circle.r.baseVal.value < 110 && title.getAttribute('y') === '6', 'pie center');
+        assert(svg.querySelector('.legend').textContent.includes('60') && svg.querySelector('.slice').textContent === '60%', 'pie original values');
+        return [circle.style.fill, getComputedStyle(title).fill, getComputedStyle(svg.querySelector('.pieCircle')).fill];
+    });
+    await pair('pie\n "主要" : 100\n "次要" : 0.2\n "空" : 0', svg => {
+        const small = [...svg.querySelectorAll('.legend .slice')];
+        assert(small.length === 3 && small[1].textContent === '<1%' && small[2].textContent === '0%', 'small pie labels');
+        const last = small[2].getBoundingClientRect();
+        assert(last.right <= svg.getBoundingClientRect().right && last.top > small[1].getBoundingClientRect().bottom, 'pie legend fit');
+        return [small[0].style.fill, svg.getAttribute('viewBox')];
+    });
+    await pair('stateDiagram-v2\n [*] --> Start\n Start --> End : 通过\n End --> [*]\n note right of Start\n 启动\n end note\n classDef warn fill:#ffeecc,color:#331100\n class End warn', svg => {
+        const ink = selector => getComputedStyle(svg.querySelector(selector)).fill;
+        const box = svg.querySelector('.dl-state rect.basic');
+        const end = svg.querySelector('[id*="_end-"]');
+        assert(box.rx.baseVal.value >= 8 && svg.querySelector('.edgeLabels').textContent.includes('通过'), 'state transition');
+        assert(ink('.warn rect.basic') === 'rgb(255, 238, 204)', 'state author color');
+        assert(ink('.statediagram-note path') !== ink('.statediagram-note .nodeLabel'), 'state note');
+        assert(end.querySelector(':scope > g > path').style.fill !== end.querySelector(':scope > g > g > path').style.fill, 'state end ring');
+        return [box.style.fill, ink('.state-start'), getComputedStyle(svg.querySelector('.transition')).stroke];
+    });
+    await pair('erDiagram\n USER ||..o{ BOOKMARK : "收藏"\n USER {\n int id PK\n string name\n }\n BOOKMARK {\n int user_id FK\n }', svg => {
+        const field = svg.querySelector('[id$="-attr-1-name"]');
+        const keys = svg.querySelectorAll('[id$="-attr-1-key"]');
+        const card = svg.querySelector('.dl-entity .entityBox');
+        assert(card.rx.baseVal.value && field.textContent === 'id' && field.style.fill !== card.style.fill, 'ER table');
+        assert(keys[0].style.fill !== keys[1].style.fill && getComputedStyle(svg.querySelector('.attributeBoxOdd')).fill === 'none', 'ER fields');
+        const link = svg.querySelector('.relationshipLine');
+        assert(link.hasAttribute('stroke-dasharray') && svg.querySelector('.relationshipLabel').textContent === '收藏', 'ER relation');
+        for (const attr of ['marker-start','marker-end']) {
+            const ref = link.getAttribute(attr);
+            assert(ref.startsWith('url(#' + svg.id + '-') && svg.querySelector(ref.slice(4,-1)), 'missing ER marker: ' + ref);
+        }
+        return [field.style.fill, keys[0].style.fill, card.style.fill, link.style.stroke];
+    });
+}
+// 隐藏窗口不激活函数图，这时由已生成的静态图表提供快照，函数图只保存声明。
+async function checkPlotFiles(source, snapshotCard) {
+    const count = writes.length;
+    query('[data-widget-lang="plot"] .ai-widget-decl-btn').click();
+    snapshotCard.querySelector('.ai-widget-save-btn').click();
+    await until(() => writes.length === count + 2, 'plot source and snapshot writes');
+    const files = writes.slice(count);
+    assert(files.some(f => f.path.endsWith('.txt') && f.text.trim() === source.trim()), 'plot declaration changed');
+    const svg = files.find(f => f.path.endsWith('.svg'))?.text;
+    // ECharts 每次导出的内部 id 不同，对比实际的曲线和图例。plot 的快照还要逐字相同。
+    const drawing = text => [...new DOMParser().parseFromString(text, 'image/svg+xml').querySelectorAll('path,text')]
+        .map(el => el.getAttribute('d') || el.textContent).join('|');
+    const expected = widgetSvgSource(snapshotCard);
+    assert(svg && drawing(svg) && drawing(svg) === drawing(expected), 'wrong snapshot saved');
+    if (snapshotCard.dataset.widgetLang === 'plot') assert(svg === expected, 'plot snapshot changed');
+}
+async function checkPlot() {
+    const source = 'y=a*sin(x)\ny=cos(x)\na=1[-3,3,0.1]\nx=[-2pi,2pi]\ny=[-3,3]';
+    const src = fence('plot', source);
+    const path = () => query('.ai-plot-stage path')?.getAttribute('d');
+    const snapshot = () => widgetSvgSource(query('.ai-widget'));
+    render(src.split('~~~\n\n')[0], true);
+    assert(!query('.ai-plot-stage'), 'unfinished plot mounted');
+    render(src);
+    await until(path, 'plot mount');
+    const first = path(), stage = query('.ai-plot-stage');
+    const rect = stage.getBoundingClientRect();
+    const point = {clientX:rect.left + rect.width/2, clientY:rect.top + rect.height/2, pointerId:1, isPrimary:true};
+    const wheel = () => stage.dispatchEvent(new WheelEvent('wheel', {...point, deltaY:-100, cancelable:true}));
+    assert(wheel(), 'plot stole scroll without focus');
+    stage.dispatchEvent(new PointerEvent('pointermove', point));
+    assert(query('.ai-plot-stage circle') && !snapshot().includes('<circle'), 'plot hover or clean snapshot');
+    stage.dispatchEvent(new PointerEvent('pointerdown', point));
+    stage.dispatchEvent(new PointerEvent('pointermove', {...point, clientX:point.clientX + 30}));
+    stage.dispatchEvent(new PointerEvent('pointercancel', point));
+    await until(() => path() !== first, 'plot drag');
+    const panned = path();
+    assert(!wheel(), 'plot wheel not captured');
+    await until(() => path() !== panned, 'plot zoom');
+    stage.dispatchEvent(new KeyboardEvent('keydown', {key:'Home'}));
+    await until(() => path() === first, 'plot keyboard reset');
+    slide(query('.ai-plot-param input'), 2);
+    await until(() => path() !== first, 'plot slider');
+    const modified = path();
+    query('.ai-plot-key:last-child').click();
+    await until(() => document.querySelectorAll('.ai-plot-stage path').length === 1, 'plot legend');
+    const image = snapshot();
+    assert(image.includes('a = 2') && !image.includes('cos(x)') && image.includes(modified), 'plot snapshot lost state');
+    await checkPlotFiles(source, query('.ai-widget'));
+    await checkDiagramExport(wrap, 0);
+    await checkDiagramExport(wrap, 3);
+    render(src + 'after');
+    await until(() => path() === modified && query('.ai-plot-param input')?.value === '2', 'plot restore');
+    query('.ai-plot-tools [aria-label="重置视图和参数"]').click();
+    await until(() => path() === first && query('.ai-plot-param input')?.value === '1', 'plot reset');
+    settings.aiWidgetChart = false;
+    render(src);
+    await until(() => path() && !query('.ai-plot-tools'), 'static plot');
+    assert(!query('.ai-plot-param') && !query('.ai-plot-stage[tabindex]'), 'static plot still interactive');
+    delete settings.aiWidgetChart;
+    render(fence('plot', 'y = window.alert(x)'));
+    await until(() => query('[data-widget-status="fallback"]'), 'plot whitelist');
+    assert(!query('.ai-plot-stage') && !query('.ai-widget-src').hidden, 'plot fallback');
+    render('end plot');
+}
+async function checkSurface() {
+    const source = fence('plot3d', 'z=a*sin(x)*cos(y)\na=1[0,3,0.1]\nz=[-3,3]');
+    const stage = () => query('.ai-surface-stage canvas');
+    const snapshot = () => widgetSvgSource(query('.ai-widget'));
+    render(source);
+    await until(() => stage()?.width > 1 && snapshot(), 'plot3d mount');
+    const canvas = stage(), initial = snapshot();
+    assert(initial.includes('data:image/png;base64,'), 'surface snapshot');
+    const box = canvas.getBoundingClientRect();
+    const p = {clientX:box.left+box.width/2,clientY:box.top+box.height/2,isPrimary:true,pointerId:1};
+    canvas.dispatchEvent(new PointerEvent('pointermove', p));
+    await until(() => query('.ai-surface-readout').textContent.includes('z ≈'), 'surface raycast');
+    canvas.dispatchEvent(new PointerEvent('pointerdown', p));
+    canvas.dispatchEvent(new PointerEvent('pointermove', {...p,clientX:p.clientX+60}));
+    canvas.dispatchEvent(new PointerEvent('pointerup', p));
+    const rotated = snapshot();
+    assert(rotated !== initial, 'surface drag');
+    canvas.dispatchEvent(new WheelEvent('wheel', {deltaY:-90,cancelable:true}));
+    const zoomed = snapshot();
+    assert(zoomed !== rotated, 'surface wheel');
+    slide(query('.ai-plot-param input'), 2);
+    const updated = snapshot();
+    assert(updated !== zoomed, 'surface slider');
+    query('.ai-plot-tools button').click();
+    if (!params.has('cold')) assert(snapshot() !== updated, 'surface wireframe');
+    await checkDiagramExport(wrap, 3);
+    wrap.style.display = 'none';
+    await until(() => canvas.width === 1 && active() === 0, 'surface release');
+    wrap.style.display = '';
+    await until(() => canvas.width > 1 && snapshot(), 'surface return');
+    assert(query('.ai-plot-param input').value === '2', 'lost surface slider');
+    canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}));
+    assert(query('.ai-plot-param input').value === '1' && query('.ai-plot-tools button').getAttribute('aria-pressed') === 'false', 'surface reset');
+    settings.aiWidgetChart = false;
+    render(source);
+    await until(() => stage()?.width > 1 && !query('.ai-plot-tools'), 'static surface');
+    assert(!query('.ai-plot-param') && stage().tabIndex < 0, 'static surface still interactive');
+    delete settings.aiWidgetChart;
+    if (!params.has('cold')) {
+        render(source.repeat(2));
+        await until(() => document.querySelectorAll('.ai-surface-stage canvas').length === 2 &&
+            [...document.querySelectorAll('.ai-surface-stage canvas')].every(el => el.width > 1) &&
+            [...document.querySelectorAll('.ai-surface-readout')].every(el => !el.textContent), 'two surfaces share renderer');
+        assert(peak === 1, 'surface exceeded WebGL budget');
+    }
+    render('end surface');
+    await until(() => active() === 0, 'surface dispose');
+}
 async function checkChart() {
     render(fence('echarts interactive', {...chart, tooltip:{}}));
     await until(() => query('[data-widget-status="fallback"]'), 'chart whitelist');
@@ -516,6 +862,7 @@ async function checkChart() {
     await until(() => query('.ai-widget-chart canvas'), 'visible chart restore');
     const back = window.echarts.getInstanceByDom(query('.ai-widget-chart > div'));
     assert(back.getOption().legend[0].selected.First === false && back.getOption().dataZoom[0].startValue === 1, 'offscreen legend / zoom');
+    await checkDiagramExport(wrap, 3);
     query('.ai-widget-fullscreen-btn').click();
     query('.ai-widget-save-btn').click();
     await wait(25);
@@ -620,8 +967,12 @@ async function checkModel() {
 // A genuinely hidden Wails window must not activate cards. Measure the actual GPU
 // separately with the production scene/lease kernel, without faking document.hidden.
 async function checkHiddenNative() {
-    render(fence('chart interactive',chart) + fence('model interactive',model) + fence('html', '<script>parent.postMessage({hiddenLive:true},"*")</script>'));
-    await until(() => query('.ai-widget-chart img') && query('.ai-widget-model-stage'), 'native static views');
+    const plot = 'y = sin(x)';
+    render(fence('chart interactive',chart) + fence('model interactive',model) + fence('plot', plot)
+        + fence('html', '<script>parent.postMessage({hiddenLive:true},"*")</script>'));
+    await until(() => query('.ai-widget-chart img') && query('.ai-widget-model-stage') && query('.ai-plot-stage'), 'native static views');
+    assert(!query('.ai-plot-stage svg'), 'hidden plot sampled before it was visible');
+    await checkPlotFiles(plot, query('[data-widget-lang="echarts"]'));
     assert(created === 0 && !query('.ai-widget-live canvas') && !query('.ai-widget-html-frame'), 'background UI mounted a context');
     const THREE = await ensureThree();
     let previous = null;
@@ -647,8 +998,11 @@ async function run() {
     if (document.body.dataset.native && document.hidden && !visibleMode) await checkHiddenNative();
     else {
         await checkLiveHtml();
+        await checkPlot();
+        if (!native && !params.size) await checkMermaid();
         if (!params.has('cold')) { await checkChart(); }
         await checkModel();
+        await checkSurface();
         await checkLiveHtmlEdge();
         await checkLeakChannels();
     }

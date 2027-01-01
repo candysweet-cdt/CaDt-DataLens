@@ -134,10 +134,11 @@ test('VISUAL_RULES.inlineVisual 含 mermaid 速查与 echarts 模板（阶段 3�
     const text = VISUAL_RULES.inlineVisual;
     assert.ok(text.includes('## 10. mermaid 声明式图速查'));
     assert.ok(text.includes('xychart-beta'));
-    assert.ok(text.includes('sankey-beta'));
+    assert.ok(text.includes('sankey-beta 支持中文节点名'));
+    assert.ok(!text.includes('不支持中文节点名'));
     assert.ok(text.includes('## 11. echarts 声明式图表'));
     assert.ok(text.includes('禁止 rich 字段'));
-    assert.ok(text.includes('/ mermaid / echarts / graph / wordcloud / model / gallery；写成其它语言'));
+    assert.ok(text.includes('/ mermaid / echarts / plot / plot3d / graph / wordcloud / model / gallery；写成其它语言'));
     assert.ok(text.includes('## 16. 多图围栏（```gallery，一个围栏并列引用多张图片）'));
     assert.ok(text.includes('```gallery grid cols=3 rows=2'));
 });

@@ -1348,6 +1348,11 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 .ai-md > :first-child { margin-top: 0; }
 .ai-md > :last-child { margin-bottom: 0; }
 .ai-md p { margin: 0 0 8px; }
+:is(.ai-md, .gc-bubble, .gm-msg-content) .katex-display {
+    padding: .3em 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
 .ai-md h1,
 .ai-md h2,
 .ai-md h3,
@@ -1745,6 +1750,8 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
     pointer-events: none;
     transition: opacity var(--dur-1) var(--ease-out);
 }
+.md-mermaid:hover > .ai-widget-actions,
+.md-mermaid:focus-within > .ai-widget-actions,
 .ai-widget:hover > .ai-widget-actions,
 .ai-widget:focus-within > .ai-widget-actions {
     opacity: 1;
@@ -1788,6 +1795,50 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 .ai-widget-live .ai-widget-model-controls[hidden], .ai-widget-model-stage[hidden] { display: none; }
 .ai-widget-model-controls label { display: grid; gap: 3px; flex: 1 1 160px; min-width: 0; font-size: var(--fs-12); }
 .ai-widget-chart { height: 320px; position: relative; }
+/* plot 用图例切换曲线，舞台尺寸先于懒绘制确定，避免离屏卡片回到视口时顶动对话。 */
+.ai-plot-head, .ai-plot-legend, .ai-plot-tools, .ai-plot-key {
+    display: flex; align-items: center; gap: 4px;
+}
+.ai-plot-head, .ai-plot-legend { flex-wrap: wrap; }
+.ai-plot-legend { flex: 1 1 160px; min-width: 0; gap: 4px 12px; }
+.ai-plot-tools { margin-left: auto; gap: 1px; }
+.ai-plot-key, .ai-plot-param, .ai-plot-fixed {
+    font: var(--fs-12) Consolas, monospace; color: var(--text); font-variant-numeric: tabular-nums;
+}
+.ai-plot-key {
+    gap: 6px; padding: 3px 4px; border-radius: var(--r-sm); background: transparent; border: 0;
+    min-width: 0; overflow-wrap: anywhere; text-align: left; white-space: normal;
+}
+.ai-plot-key::before { content: ''; flex: none; width: 16px; height: 3px; border-radius: var(--r-full); background: var(--curve-color); }
+button.ai-plot-key:enabled { cursor: pointer; }
+button.ai-plot-key:enabled:hover { background: var(--panel2); }
+button.ai-plot-key:disabled { opacity: 1; }
+.ai-plot-key[aria-pressed="false"] { opacity: .54; text-decoration: line-through; }
+.ai-plot-stage {
+    position: relative; width: 100%; aspect-ratio: 2; min-height: 218px; max-height: 380px;
+    margin-top: 6px; user-select: none;
+}
+.ai-plot-stage[tabindex] { cursor: crosshair; touch-action: none; }
+.ai-plot-stage.dragging { cursor: grabbing; }
+.ai-plot-stage:focus-visible, .ai-plot-key:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ai-plot-stage > svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
+.ai-plot-params {
+    display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); gap: 6px 18px;
+    margin-top: 6px; padding: 9px 4px 2px; border-top: 1px solid var(--border);
+}
+.ai-plot-param { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: var(--fs-13); }
+.ai-plot-param .fc-slider-value { min-width: 3ch; text-align: right; }
+.ai-plot-fixed { white-space: pre-wrap; }
+.ai-widget[data-widget-lang="plot3d"] .ai-plot-legend { flex-basis: 200px; font: var(--fs-13) Consolas, monospace; overflow-wrap: anywhere; }
+.ai-plot-tools .ai-widget-control[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+.ai-surface-stage { position: relative; width: 100%; aspect-ratio: 1.55; min-height: 240px; max-height: 440px; }
+.ai-surface-stage canvas { position: absolute; width: 100%; height: 100%; inset: 0; }
+.ai-surface-stage canvas[tabindex] { cursor: grab; touch-action: none; }
+.ai-surface-stage canvas[tabindex]:active { cursor: grabbing; }
+.ai-surface-readout {
+    min-height: 1.6em; color: var(--muted); font: var(--fs-12)/1.6 Consolas, monospace;
+    white-space: pre-wrap; text-align: center; overflow-wrap: anywhere;
+}
 .ai-widget-live img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .ai-widget-body {
     padding: 10px 12px;

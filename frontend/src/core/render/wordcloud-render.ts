@@ -4,7 +4,7 @@
 // 布局、应用自拼 SVG，最后还有不依赖 canvas 的纯函数螺旋布局兜底。
 // 三条路都不产生可执行代码、不放宽边界。
 
-import {resolveThemeColors} from './visual-spec.ts';
+import {resolveChartColors} from './visual-spec.ts';
 import {createLruCache} from './render-cache.ts';
 import {createLogger} from '../logger.ts';
 
@@ -46,7 +46,8 @@ export function validateWordCloudSpec(text: any) {
 
 // paletteFor 按权重排名给色：权重高靠前（accent 优先），主题注入具体色值。
 export function paletteFor(sortedWords: any, colors: any) {
-    const palette = [colors.accent, colors.green, colors.warn, colors.red, colors.muted];
+    const palette = [colors.accent, colors.series?.[1] || colors.green, colors.series?.[2] || colors.warn,
+        colors.series?.[3] || colors.red, colors.muted];
     return new Map(sortedWords.map((w: any, i: any) => [
         w.text,
         palette[Math.min(palette.length - 1, Math.floor((i / Math.max(1, sortedWords.length)) * palette.length))],
@@ -111,7 +112,7 @@ export function packWordCloudLayout(words: any, size?: any) {
     return placed.map((p: any) => ({text: p.text, size: p.size, x: p.x, y: p.y}));
 }
 
-// sizedWords 把 {text,value} 线性映射成字号 {text,size}（纯函数，供测试）。
+// 用平方根压缩极端词频差，避免一个高频词把其余词都压到最小字号。
 export function sizedWords(sorted: any) {
     const max = sorted[0] ? sorted[0].value : 1;
     const min = sorted.length > 1 ? sorted[sorted.length - 1].value : max;
@@ -119,7 +120,8 @@ export function sizedWords(sorted: any) {
     return sorted.map((w: any) => ({
         text: w.text,
         size: WORDCLOUD_LIMITS.minFont +
-            Math.round(((w.value - min) / span) * (WORDCLOUD_LIMITS.maxFont - WORDCLOUD_LIMITS.minFont)),
+            Math.round((min === max ? .72 : Math.sqrt((w.value - min) / span)) *
+                (WORDCLOUD_LIMITS.maxFont - WORDCLOUD_LIMITS.minFont)),
     }));
 }
 
@@ -143,11 +145,12 @@ export function assembleWordCloudSvg(layout: any, colors: any) {
         Math.round(maxX - minX) + ' ' + Math.round(maxY - minY) +
         '" role="img" aria-label="词云：' + layout.length + ' 个词">');
     parts.push('<title>词云</title>');
+    parts.push('<style>text{font-family:"Segoe UI","Microsoft YaHei UI",sans-serif}text:hover{text-decoration:underline}</style>');
     for (const w of layout) {
         const fill = palette.get(w.text) || colors.text;
         parts.push('<text x="' + Math.round(w.x) + '" y="' + Math.round(w.y) +
             '" font-size="' + Math.round(w.size) + '" text-anchor="middle" dominant-baseline="central"' +
-            ' fill="' + fill + '">' + escapeText(w.text) + '</text>');
+            ' font-weight="' + (w.size >= 24 ? 600 : 400) + '" fill="' + fill + '">' + escapeText(w.text) + '</text>');
     }
     parts.push('</svg>');
     return parts.join('');
@@ -169,13 +172,13 @@ function escapeText(text: any) {
 export async function renderWordCloudToSvg(code: any, themeId: any) {
     const {ok, words, error} = validateWordCloudSpec(code);
     if (!ok) throw new Error(error);
-    const cacheKey = (themeId || '') + ':' + code;
+    const {colors, series} = resolveChartColors();
+    const cacheKey = (themeId || '') + ':' + JSON.stringify({colors, series}) + ':' + code;
     const hit = cache.get(cacheKey);
     if (hit !== undefined) return hit;
-    const colors = resolveThemeColors();
     const sorted = (words || []).slice().sort((a: any, b: any) => b.value - a.value);
     const layout = await layoutWithD3Cloud(sorted);
-    const svg = assembleWordCloudSvg(layout, colors);
+    const svg = assembleWordCloudSvg(layout, {...colors, series});
     cache.set(cacheKey, svg);
     return svg;
 }
@@ -233,7 +236,8 @@ async function layoutWithD3Cloud(sorted: any) {
             const layout = new CloudLayout().size([640, 360]).random(random);
             const placed: any[] = [];
             for (const w of words) {
-                const sprite = layout.getSprite(w.text, {size: w.size, padding: 3, rotate: 0});
+                const sprite = layout.getSprite(w.text, {size: w.size, padding: 4, rotate: 0,
+                    font: '"Segoe UI","Microsoft YaHei UI",sans-serif', weight: w.size >= 24 ? 600 : 400});
                 const hit = sprite ? layout.place(sprite) : null;
                 if (!hit) break;
                 // place() 坐标以画布中心为原点，平移到 640×360 画布内

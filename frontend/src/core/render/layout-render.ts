@@ -3,7 +3,7 @@
 // ELK 1.57 MiB 懒加载；实例复用仅限成功路径——Promise.race 超时后 worker 任务无法取消，
 // 必须弃用该实例下次重建。ELK 不可用或超时退化为简单分层兜底布局。
 
-import {resolveThemeColors} from './visual-spec.ts';
+import {resolveChartColors} from './visual-spec.ts';
 import {createLruCache} from './render-cache.ts';
 
 export const GRAPH_LIMITS = {maxNodes: 150, maxEdges: 300, timeoutMs: 3000};
@@ -62,7 +62,7 @@ function measureNode(label: any) {
     let units = 0;
     for (const ch of String(label)) units += /[\u2E80-\uFFFD]/.test(ch) ? 1.8 : 1;
     const width = Math.max(64, Math.min(220, Math.round(units * 7.4) + 26));
-    return {width, height: 34};
+    return {width, height: 40};
 }
 
 // simpleLayeredLayout 简单分层兜底（纯函数）：无入边的节点放第一层，其后按邻接逐层下推；
@@ -121,30 +121,61 @@ export function assembleGraphSvg(spec: any, positions: any, edgePaths: any, colo
     const pad = 14;
     minX -= pad; minY -= pad; maxX += pad; maxY += pad;
     const parts: any[] = [];
-    parts.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + minX + ' ' + minY + ' ' +
+    parts.push('<svg xmlns="http://www.w3.org/2000/svg" class="dl-graph" viewBox="' + minX + ' ' + minY + ' ' +
         (maxX - minX) + ' ' + (maxY - minY) + '" role="img" aria-label="关系图：' +
         spec.nodes.length + ' 节点 ' + spec.edges.length + ' 边">');
     parts.push('<title>关系图（' + spec.algorithm + ' 布局）</title>');
+    // 交互选择器只使用局部序号，避免将作者的节点 id 拼进 CSS。
+    const indexes = new Map<string, number>(spec.nodes.map((n: {id: string}, i: number) => [n.id, i]));
+    const incoming = new Set<string>(), outgoing = new Set<string>();
+    const near = spec.nodes.map((_: unknown, i: number) => new Set([i]));
+    for (const e of edgePaths) {
+        const a = indexes.get(e.from), b = indexes.get(e.to);
+        if (a === undefined || b === undefined) continue;
+        incoming.add(e.to);
+        outgoing.add(e.from);
+        near[a].add(b);
+        near[b].add(a);
+    }
+    let focus = '';
+    if (near.length <= 80) {
+        for (let i = 0; i < near.length; i++) {
+            focus += '.dl-graph:has(.vertex-' + i + ':hover) .part:not(.near-' + i + '){opacity:.28}';
+        }
+    }
+    parts.push('<style>.dl-graph text{font-family:"Segoe UI","Microsoft YaHei UI",sans-serif}' +
+        '.dl-graph .vertex:hover rect{stroke-width:2}' + focus + '</style>');
     parts.push('<defs><marker id="gw-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
         '<path d="M0 0 10 5 0 10z" fill="' + colors.muted + '"/></marker></defs>');
     for (const e of edgePaths) {
         const d = e.points.map((pt: any, i: any) => (i ? 'L' : 'M') + Math.round(pt.x) + ' ' + Math.round(pt.y)).join(' ');
-        parts.push('<path d="' + d + '" fill="none" stroke="' + colors.muted + '" stroke-width="1.4" marker-end="url(#gw-ar)"/>');
-        if (e.label) {
-            const mid = e.points[Math.floor(e.points.length / 2)] || e.points[0];
+        parts.push('<g class="part near-' + indexes.get(e.from) + ' near-' + indexes.get(e.to) + '">');
+        parts.push('<path d="' + d + '" fill="none" stroke="' + (colors.chartAxis || colors.muted) +
+            '" stroke-linejoin="round" stroke-width="1.4" marker-end="url(#gw-ar)"/>');
+        if (e.label && e.points.length > 1) {
+            const j = Math.floor(e.points.length / 2), a = e.points[j-1], b = e.points[j];
+            const mid = {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2};
             parts.push('<text x="' + Math.round(mid.x) + '" y="' + Math.round(mid.y - 5) +
-                '" font-size="10" text-anchor="middle" fill="' + colors.muted + '">' +
+                '" font-size="11" paint-order="stroke" stroke-width="4" stroke="' + colors.panel2 +
+                '" text-anchor="middle" fill="' + colors.text + '">' +
                 escapeText(e.label) + '</text>');
         }
+        parts.push('</g>');
     }
     for (const n of spec.nodes) {
         const p = positions.get(n.id);
         if (!p) continue;
+        const i = indexes.get(n.id)!;
+        const key = !incoming.has(n.id) || !outgoing.has(n.id);
+        const face = key ? colors.diagramHighlight : colors.diagramGroup;
+        parts.push('<g class="part vertex vertex-' + i + ' near-' + [...near[i]].join(' near-') + '">');
         parts.push('<rect x="' + Math.round(p.x) + '" y="' + Math.round(p.y) +
             '" width="' + Math.round(p.width) + '" height="' + Math.round(p.height) +
-            '" rx="8" fill="' + colors.panel2 + '" stroke="' + colors.border + '" stroke-width="1.2"/>');
+            '" rx="10" fill="' + (face || colors.panel2) + '" stroke="' +
+            (key && colors.chartAxis ? colors.chartAxis : colors.border) + '" stroke-width="1.2"/>');
         parts.push('<text x="' + Math.round(p.x + p.width / 2) + '" y="' + Math.round(p.y + p.height / 2 + 4.5) +
-            '" font-size="12" text-anchor="middle" fill="' + colors.text + '">' + escapeText(n.label) + '</text>');
+            '" font-size="13" font-weight="' + (key ? 600 : 400) + '" text-anchor="middle" fill="' +
+            colors.text + '">' + escapeText(n.label) + '</text></g>');
     }
     parts.push('</svg>');
     return parts.join('');
@@ -184,12 +215,12 @@ function ensureElk() {
 }
 
 // runElkLayout 调 ELK 布局；超时弃实例（worker 任务无法取消）并抛错，由调用方走兜底。
-async function runElkLayout(spec: any, sizes: any) {
+export async function runElkLayout(spec: any, sizes: any) {
     const elk = await ensureElk();
     const options = {'elk.spacing.nodeNode': '28'};
     if (spec.algorithm === 'layered') {
         (options as Record<string, any>)['elk.algorithm'] = 'layered';
-        (options as Record<string, any>)['elk.layered.spacing.nodeNodeBetweenLayers'] = '44';
+        (options as Record<string, any>)['elk.layered.spacing.nodeNodeBetweenLayers'] = spec.edges.some((e: any) => e.label) ? '80' : '48';
         (options as Record<string, any>)['elk.edgeRouting'] = 'ORTHOGONAL';
     } else {
         (options as Record<string, any>)['elk.algorithm'] = spec.algorithm;
@@ -216,7 +247,7 @@ async function runElkLayout(spec: any, sizes: any) {
         const points = [section.startPoint].concat(section.bendPoints || [], [section.endPoint])
             .filter(Boolean).map((pt: any) => ({x: pt.x, y: pt.y}));
         const specEdge = spec.edges[Number(String(edge.id).slice(1))] || {};
-        edgePaths.push({from: specEdge.from, to: specEdge.to, label: specEdge.label, points});
+        edgePaths.push({from: specEdge.from, to: specEdge.to, label: specEdge.label, points, index:Number(String(edge.id).slice(1))});
     }
     return {positions, edgePaths};
 }
@@ -225,7 +256,8 @@ async function runElkLayout(spec: any, sizes: any) {
 export async function renderGraphToSvg(code: any, themeId: any) {
     const {ok, spec, error} = validateGraphSpec(code);
     if (!ok || !spec) throw new Error(error);
-    const cacheKey = (themeId || '') + ':' + code;
+    const {colors} = resolveChartColors();
+    const cacheKey = (themeId || '') + ':' + JSON.stringify(colors) + ':' + code;
     const hit = cache.get(cacheKey);
     if (hit !== undefined) return hit;
     const sizes = new Map();
@@ -268,7 +300,6 @@ export async function renderGraphToSvg(code: any, themeId: any) {
             ]});
         }
     }
-    const colors = resolveThemeColors();
     const svg = assembleGraphSvg(spec, positions, edgePaths, colors);
     if (/<script/i.test(svg)) throw new Error('布局产物包含脚本，已拒绝');
     cache.set(cacheKey, svg);

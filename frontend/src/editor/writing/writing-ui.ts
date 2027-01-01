@@ -330,11 +330,10 @@ function updateTabDirty(doc: any) {
 
 // 写作模式 / markdown+mermaid（editor/）/ 底部弹出层（editor/）已拆为兄弟模块。
 // 经 Object.create 委托原 deps（getter 惰性），只补它们要调用的宿主能力。
-const wmDeps = Object.create(deps);
-wmDeps.flash = flash;
-const wmMod = createWritingMode(wmDeps);
-
-const mmMod = createMarkdownMermaid(deps as unknown as Parameters<typeof createMarkdownMermaid>[0]);
+const writingDeps = Object.create(deps);
+writingDeps.flash = flash;
+const wmMod = createWritingMode(writingDeps);
+const mmMod = createMarkdownMermaid(writingDeps);
 
 const fmDeps = Object.create(deps);
 fmDeps.viewOptionsFor = viewOptionsFor;

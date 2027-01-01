@@ -387,6 +387,7 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         // 且可视化卡片的 mount 只针对最终回答，思考里的占位永远不会挂载，会一直卡在「正在生成可视化…」。
         // opts.visualOff=true 是聊天会话的「禁用配图」档：主回答同样不出卡片，但表格复制照常。
         renderMarkdown: (text: any, opts: any) => host.renderMarkdownHtml(text, {
+            aiMath: true,
             aiWidgets: (opts && (opts.widgets === false || opts.visualOff === true)) ? false : host.settings.aiInlineWidgets !== false,
             // 表格「复制原始 Markdown」：渲染期把表格源码 base64 存进 data-md-table，
             // 按钮在 ai-tool-cards 的 enhanceAITables 里挂。思考链不挂按钮（同 widgets=false

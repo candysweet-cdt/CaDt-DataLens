@@ -10,6 +10,26 @@ const DARK_PALETTE = resolveChartColors(null, true);
 const COLORS = LIGHT_PALETTE.colors;
 const DARK = DARK_PALETTE.colors;
 
+test('图表默认样式在两种主题下兼容显式值、堆叠柱和禁用网格', () => {
+    for (const palette of [LIGHT_PALETTE, DARK_PALETTE]) {
+        const data = applyThemeToOption({xAxis: {splitLine:false}, yAxis:{type:'value'}, series:[
+            {type:'bar'}, {type:'bar', stack:'all'}, {type:'line', symbolSize:0, lineStyle:{width:4}},
+            {type:'heatmap'}, {type:'pie', itemStyle:{borderRadius:0}}, {type:'scatter'}, {type:'radar'},
+        ]}, palette);
+        assert.equal(data.xAxis.splitLine, false);
+        assert.equal(data.yAxis.splitLine.lineStyle.type, 'dashed');
+        const [bar, stacked, line, heat, pie, scatter, radar] = data.series;
+        assert.equal(bar.itemStyle.borderRadius, 5);
+        assert.equal(stacked.itemStyle?.borderRadius, undefined);
+        assert.equal(line.lineStyle.width, 4);
+        assert.equal(line.symbolSize, 0);
+        assert.equal(heat.itemStyle.borderColor, palette.colors.panel2);
+        assert.equal(pie.itemStyle.borderRadius, 0);
+        assert.equal(scatter.itemStyle.opacity, .82);
+        assert.equal(radar.symbol, 'circle');
+    }
+});
+
 test('validateEchartsOption 拒绝非 JSON / 非对象 / 超限', () => {
     assert.equal(validateEchartsOption('not json').ok, false);
     assert.equal(validateEchartsOption('[1,2]').ok, false);

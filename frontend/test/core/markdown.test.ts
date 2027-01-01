@@ -4,9 +4,136 @@
 // 用法：npm test（package.json 的 test 脚本里显式列出本文件）
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {inBrowser} from '../_helpers/ui-browser.ts';
 
 import {createCodeHighlightCache, decodeMermaidSource, encodeMermaidSource, slugifyHeading, createMarkdownRenderer, resolveHighlightLanguage, tableSourceSlice} from '../../src/core/render/markdown.ts';
+
+test('AI 面板的行内和独立公式经过净化仍可排版，窄面板只滚动公式', t => {
+    const css = ['node_modules/katex/dist/katex.min.css', 'src/styles/ai.css']
+        .map(path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8')).join('\n');
+    inBrowser(t, ['./src/core/render/markdown.ts', './src/shell/ai-panel-deps.ts'], async (api, check) => {
+        const host = document.createElement('div');
+        host.className = 'ai-md';
+        host.style.width = '160px';
+        document.body.append(host);
+        const {renderMarkdownHtml} = api.createMarkdownRenderer();
+        const panel = api.buildAIPanelDeps({
+            els: {aiPanel: host}, pluginHostWiring: {}, mockScenario: new Set(), settings: {}, renderMarkdownHtml,
+        });
+        const source = String.raw`从年龄 \(a\) 到年龄 \(b\)
+\[
+T=\int_a^b\frac{1}{t}\,dt=\ln\frac{b}{a}
+\]
+于是
+\[ x=\sqrt{3\times80}\approx15.49 \]`;
+        host.innerHTML = panel.renderMarkdown(source, {visualOff: true});
+        check(host.querySelectorAll('.katex').length === 4, '行内变量与独立公式都要识别');
+        check(host.querySelectorAll('.katex-display').length === 2, '单行与多行公式各自独立显示');
+        check(host.querySelector('.mfrac') && host.querySelector('.sqrt') && !host.querySelector('.katex-error'),
+            '分式与根号应生成 KaTeX 排版');
+        const display = host.querySelector<HTMLElement>('.katex-display')!;
+        check(display.scrollWidth > display.clientWidth && getComputedStyle(display).overflowX === 'auto' &&
+            host.scrollWidth === host.clientWidth, '长公式可以横向滚动，不撑宽正文');
+    }, css);
+});
+
+test('AI 公式保留 TeX 转义，与既有美元公式、代码和普通 Markdown 隔离', () => {
+    const md = createMarkdownRenderer().markdownRenderer;
+    const env = {aiMath: true};
+    const tex = String.raw`\int_a^b\frac{1}{t}\,dt`;
+    assert.equal(md.renderInline('从\\(a\\)到\\(b\\)', env), md.renderInline('从$a$到$b$'));
+    assert.equal(md.renderInline('\\(' + tex + '\\)', env), md.renderInline('$' + tex + '$'));
+    assert.equal(md.render('$$x$$\n\n$y$', env), md.render('$$x$$\n\n$y$'));
+    assert.equal(md.renderInline('\\(a\\) 与 \\[b\\]'), '(a) 与 [b]');
+    for (const text of [
+        '(a) [说明](https://example.org) [1, 2]',
+        '`\\(a\\)` 与 `\\[b\\]`',
+        '~~~tex\n\\[x\\]\n~~~',
+        '\\[\n~~~tex\n\\]\n~~~',
+        String.raw`\\(a\\) 与 \\[b\\]`,
+        '未完成 \\(a\n\n\\[\nx=1\n\n**后文**',
+    ]) {
+        assert.equal(md.render(text, env), md.render(text), text);
+    }
+});
+
+test('AI 显示公式保留段落结构，多行公式里的运算符不拆成列表', () => {
+    const md = createMarkdownRenderer().markdownRenderer;
+    const env = {aiMath: true};
+    const html = md.render('结果 \\[x^2\\]。', env);
+    assert.match(html, /katex-display/);
+    assert.equal(html.match(/<p\b/g)?.length, 1);
+    const tokens = md.parse('上文\n\\[\nx\n+ y\n- z\n\\]\n下文', env);
+    const block = tokens.find((token: {type: string}) => token.type === 'math_block');
+    assert.equal(block.content, 'x\n+ y\n- z');
+    assert.deepEqual(block.map, [1, 6]);
+    assert.equal(md.renderInline('未闭合 \\(a 与 \\(b\\)', env), '未闭合 (a 与 ' + md.renderInline('$b$'));
+});
+
+test('AI 美元公式不能吞掉句尾、下一段或流式输出中的代码', () => {
+    const md = createMarkdownRenderer().markdownRenderer;
+    for (const source of [
+        '$$x^2$$。', '$$x^2$$   ', '$$x^2$$ 之后的**结论**', '结果 $$x^2$$，以及 $$y$$。',
+        '$$\nx^2\n$$。', '$$\nx\n+ y\n$$。', '\\[\nx\n+ y\n\\]。',
+    ]) {
+        const html = md.render(source + '\n\n**下文**', {aiMath: true});
+        assert.match(html, /katex-display/, source);
+        assert.doesNotMatch(html, /katex-error|<p>[^\n]*<p class="katex-block"/, source);
+        assert.match(html, /<strong>下文<\/strong>/, source);
+        if (source.endsWith('。')) assert.match(html, /。/, source);
+        if (source.includes('结论')) assert.match(html, /<strong>结论<\/strong>/);
+    }
+    const partial = md.render('$$\nx\n\n**继续**\n\n~~~js\nconst s = "$$";\n~~~', {aiMath: true});
+    assert.doesNotMatch(partial, /katex/);
+    assert.match(partial, /<strong>继续<\/strong>/);
+    assert.match(partial, /language-js/);
+    assert.equal(md.render('今天 $12，明天 $15', {aiMath: true}), '<p>今天 $12，明天 $15</p>\n');
+});
+
+test('AI 回复中的价格、代码与带括号的 Windows 路径不会劫持公式', () => {
+    const md = createMarkdownRenderer().markdownRenderer;
+    const env = {aiMath: true};
+    const formula = '$\\frac{1}{t}$';
+    assert.equal(md.renderInline('标价 $10，公式 ' + formula, env), '标价 $10，公式 ' + md.renderInline(formula));
+    assert.equal(md.renderInline('标价 $10，符号 `$`', env), '标价 $10，符号 <code>$</code>');
+    assert.equal(md.renderInline('$`1+1`$ 和 $10 + 2$', env), md.renderInline('$1+1$ 和 $10 + 2$'));
+    const path = String.raw`C:\Users\(old)\[docs]\a.md`;
+    assert.equal(md.renderInline(path + ' 与 \\(x\\)', env), path + ' 与 ' + md.renderInline('$x$'));
+    assert.equal(md.renderInline('A:\\(\\frac{1}{t}\\)', env), 'A:' + md.renderInline(formula));
+    const table = md.render('| 标价 | 公式 |\n|---|---|\n|$10|' + formula + '|', env);
+    assert.match(table, /<td>\$10<\/td>/);
+    assert.match(table, /class="mfrac"/);
+});
+
+test('AI 表格里绝对值和条件概率不分栏，复制仍返回原始竖线', () => {
+    const md = createMarkdownRenderer().markdownRenderer;
+    const src = String.raw`| 运算 | \(|x|\) | 说明 |
+|---|---|---|
+| 绝对值 | $|a-b|$ | 距离 |
+| 条件概率 | \(P(A|B)\) | 条件 |
+| 代码 | ` + '`a\\|b` | 示例 |';
+    const html = md.render(src, {src, aiTableCopy: true, aiMath: true});
+    assert.equal(html.match(/<td>/g)?.length, 9);
+    assert.equal(html.match(/class="katex"/g)?.length, 3);
+    assert.match(html, /<td>距离<\/td>/);
+    assert.match(html, /<td>条件<\/td>/);
+    assert.match(html, /<code>a\|b<\/code>/);
+    assert.equal(decodeMermaidSource(/data-md-table="([^"]+)"/.exec(html)![1]), src);
+    const other = '| 价格 | 说明 |\n|---|---|\n| $10 | $20 |\n\n~~~md\n' + src + '\n~~~';
+    assert.equal(md.render(other, {aiMath: true}), md.render(other));
+});
+
+test('AI 仅渲染已闭合的 math 围栏，LaTeX 代码示例仍保留源码', () => {
+    const md = createMarkdownRenderer().markdownRenderer;
+    const source = '~~~math\n\\sqrt{2}';
+    const complete = source + '\n~~~';
+    assert.match(md.render(complete, {aiMath: true, src: complete}), /katex-display/);
+    assert.match(md.render(complete), /<pre>/);
+    for (const src of [source, complete.replace('math', 'latex'), complete.replace('math', 'tex')]) {
+        assert.match(md.render(src, {aiMath: true, src}), /<pre>/);
+    }
+});
 
 test('长历史围栏可延迟着色，正文先完整转义，行号、别名、普通预览不受影响', () => {
     const source = 'const html = "<i>例子</i>";\nlet x = 1;';
