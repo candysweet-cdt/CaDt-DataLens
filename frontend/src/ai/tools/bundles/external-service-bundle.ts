@@ -156,7 +156,7 @@ export function createExternalServiceToolHandlers(deps: ExternalServiceBundleDep
                 if (current.builtin !== 'bing' || !backend.WebSearch) {
                     throw new Error('内置搜索实现不可用（请重新构建或更新应用）');
                 }
-                // 第 4 参数 = 该后端的「走系统代理」设置（「服务高级 · bing」，缺省关 = 直连优先）。
+                // 第 4 参数 = 该后端的「走系统代理」设置（缺省关，仅直连）。
                 const result = await backend.WebSearch(query, maxResults, timeoutMs, current.systemProxy === true);
                 return formatWebSearchOutput(query, result, current);
             });

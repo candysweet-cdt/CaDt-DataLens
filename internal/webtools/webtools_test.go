@@ -521,7 +521,6 @@ func TestWebSearchResultsRelevant(t *testing.T) {
 }
 
 func TestWebSearchRunFallsBackOnPollutedResults(t *testing.T) {
-	terms := webSearchTerms("keyruo.com API 中转")
 	polluted := []map[string]string{{
 		"title":   "暨南大学读研是什么体验？ - 知乎",
 		"url":     "https://www.zhihu.com/question/330736079",
@@ -537,9 +536,9 @@ func TestWebSearchRunFallsBackOnPollutedResults(t *testing.T) {
 
 	t.Run("代理污染则换直连", func(t *testing.T) {
 		var tried []webRoute
-		got, _, err := webSearchRun(context.Background(), "keyruo.com API 中转", "https://www.bing.com/search?q=keyruo.com", terms,
+		got, _, err := webSearchRun(context.Background(), "keyruo.com API 中转",
 			[]webRoute{webRouteSystem, webRouteDirect},
-			func(route webRoute) (*webResponse, []map[string]string, error) {
+			func(route webRoute, _ string) (*webResponse, []map[string]string, error) {
 				tried = append(tried, route)
 				if route == webRouteSystem {
 					return okResp, polluted, nil
@@ -562,21 +561,21 @@ func TestWebSearchRunFallsBackOnPollutedResults(t *testing.T) {
 	})
 
 	t.Run("全部路线都污染则报错而非返回垃圾", func(t *testing.T) {
-		_, _, err := webSearchRun(context.Background(), "keyruo.com API 中转", "https://www.bing.com/search?q=keyruo.com", terms,
+		_, _, err := webSearchRun(context.Background(), "keyruo.com API 中转",
 			[]webRoute{webRouteSystem, webRouteDirect},
-			func(route webRoute) (*webResponse, []map[string]string, error) {
+			func(route webRoute, _ string) (*webResponse, []map[string]string, error) {
 				return okResp, polluted, nil
 			}, time.Now())
-		if err == nil || !strings.Contains(err.Error(), "缓存污染") {
-			t.Fatalf("err = %v，应报缓存污染", err)
+		if err == nil || !strings.Contains(err.Error(), "与搜索词无关") {
+			t.Fatalf("err = %v，应报结果无关", err)
 		}
 	})
 
 	t.Run("代理请求失败则换直连", func(t *testing.T) {
 		var tried []webRoute
-		got, _, err := webSearchRun(context.Background(), "keyruo.com API 中转", "https://www.bing.com/search?q=keyruo.com", terms,
+		got, _, err := webSearchRun(context.Background(), "keyruo.com API 中转",
 			[]webRoute{webRouteSystem, webRouteDirect},
-			func(route webRoute) (*webResponse, []map[string]string, error) {
+			func(route webRoute, _ string) (*webResponse, []map[string]string, error) {
 				tried = append(tried, route)
 				if route == webRouteSystem {
 					return nil, nil, errResp
@@ -592,9 +591,9 @@ func TestWebSearchRunFallsBackOnPollutedResults(t *testing.T) {
 	})
 
 	t.Run("全部路线失败返回首个错误", func(t *testing.T) {
-		_, _, err := webSearchRun(context.Background(), "keyruo.com API 中转", "https://www.bing.com/search?q=keyruo.com", terms,
+		_, _, err := webSearchRun(context.Background(), "keyruo.com API 中转",
 			[]webRoute{webRouteSystem, webRouteDirect},
-			func(route webRoute) (*webResponse, []map[string]string, error) {
+			func(route webRoute, _ string) (*webResponse, []map[string]string, error) {
 				return nil, nil, errResp
 			}, time.Now())
 		if !errors.Is(err, errResp) {
@@ -604,9 +603,9 @@ func TestWebSearchRunFallsBackOnPollutedResults(t *testing.T) {
 
 	t.Run("空结果不算污染", func(t *testing.T) {
 		calls := 0
-		got, _, err := webSearchRun(context.Background(), "keyruo.com API 中转", "https://www.bing.com/search?q=keyruo.com", terms,
+		got, _, err := webSearchRun(context.Background(), "keyruo.com API 中转",
 			[]webRoute{webRouteSystem, webRouteDirect},
-			func(route webRoute) (*webResponse, []map[string]string, error) {
+			func(route webRoute, _ string) (*webResponse, []map[string]string, error) {
 				calls++
 				return okResp, nil, nil
 			}, time.Now())
@@ -621,9 +620,9 @@ func TestWebSearchRunFallsBackOnPollutedResults(t *testing.T) {
 	t.Run("ctx 已取消直接返回取消", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		_, _, err := webSearchRun(ctx, "keyruo.com", "https://www.bing.com/search?q=keyruo.com", terms,
+		_, _, err := webSearchRun(ctx, "keyruo.com",
 			[]webRoute{webRouteSystem, webRouteDirect},
-			func(route webRoute) (*webResponse, []map[string]string, error) {
+			func(route webRoute, _ string) (*webResponse, []map[string]string, error) {
 				t.Fatal("ctx 已取消时不应再发起尝试")
 				return nil, nil, nil
 			}, time.Now())
@@ -633,20 +632,105 @@ func TestWebSearchRunFallsBackOnPollutedResults(t *testing.T) {
 	})
 }
 
-// TestWebSearchRoutes：默认直连优先（避免经代理出口拿到代理地区语言的结果），
-// 后端打开「走系统代理」才代理优先；未配置代理时只走直连一条。
+func TestWebSearchShortQuery(t *testing.T) {
+	for _, tt := range []struct{ query, want string }{
+		{"史铁生 我与地坛 七节 结构 每节内容 全文解析", "史铁生 我与地坛"},
+		{`"我与地坛" "宇宙以其不息的欲望将一个歌舞炼为永恒" 第七节 原文`, `"我与地坛"`},
+		{"我与地坛 史铁生 散文 赏析", "我与地坛 史铁生"},
+		{"我与地坛 史铁生", ""},
+		{"我与地坛 史铁生 site:edu.cn", ""},
+		{"我与地坛 史铁生 -百科", ""},
+		{"我 与 地坛", ""},
+		{`"我与 地坛" 赏析`, ""},
+		{"Go RSS 搜索 结果", ""},
+	} {
+		if got := webSearchShortQuery(tt.query); got != tt.want {
+			t.Errorf("%q 得到 %q，期望 %q", tt.query, got, tt.want)
+		}
+	}
+}
+
+func TestWebSearchShortFallback(t *testing.T) {
+	const query, short = "我与地坛 史铁生 散文 赏析", "我与地坛 史铁生"
+	miss := []map[string]string{{"title": "我（汉语汉字）"}, {"title": "我的世界"}}
+	hit := []map[string]string{{"title": "史铁生《我与地坛》原文"}}
+	for _, tt := range []struct {
+		name                 string
+		proxy, direct, retry []map[string]string
+		wantCalls            int
+		wantQuery            string
+	}{
+		{"代理命中不补搜", hit, miss, nil, 1, query},
+		{"代理无关后直连原词优先于短词", miss, hit, nil, 2, query},
+		{"原词均无关后直连补搜", miss, miss, hit, 3, short},
+		{"补搜只命中被删的词不采纳", miss, miss, []map[string]string{{"title": "散文赏析"}}, 3, ""},
+		{"补搜为空不冒充成功", miss, miss, nil, 3, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			got, _, err := webSearchRun(context.Background(), query, []webRoute{webRouteSystem, webRouteDirect}, func(route webRoute, text string) (*webResponse, []map[string]string, error) {
+				calls++
+				if calls > 3 || route != []webRoute{webRouteSystem, webRouteDirect, webRouteDirect}[calls-1] || text != []string{query, query, short}[calls-1] {
+					t.Fatalf("第 %d 次尝试异常：%v %q", calls, route, text)
+				}
+				return &webResponse{}, [][]map[string]string{tt.proxy, tt.direct, tt.retry}[calls-1], nil
+			}, time.Now())
+			if calls != tt.wantCalls || (err != nil) != (tt.wantQuery == "") {
+				t.Fatalf("calls=%d err=%v", calls, err)
+			}
+			if err == nil && (got["query"] != query || got["searchedQuery"] != tt.wantQuery) {
+				t.Fatalf("查询词记录不符：%v", got)
+			}
+		})
+	}
+}
+
+func TestWebSearchDirectOnly(t *testing.T) {
+	const query = "我与地坛 史铁生 散文 赏析"
+	dialErr := errors.New("直连失败")
+	for _, tt := range []struct {
+		name    string
+		failure error
+		calls   int
+	}{
+		{"直连失败立即返回", dialErr, 1},
+		{"原词跑题只直连补搜", nil, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			attempt := func(route webRoute, text string) (*webResponse, []map[string]string, error) {
+				calls++
+				if route != webRouteDirect {
+					t.Fatal("关闭后不得使用系统代理")
+				}
+				if tt.failure != nil {
+					return nil, nil, tt.failure
+				}
+				if text == query {
+					return &webResponse{}, []map[string]string{{"title": "我的世界"}}, nil
+				}
+				return &webResponse{}, []map[string]string{{"title": "史铁生《我与地坛》"}}, nil
+			}
+			_, _, err := webSearchRun(context.Background(), query, webSearchRoutes(false), attempt, time.Now())
+			if calls != tt.calls || !errors.Is(err, tt.failure) {
+				t.Fatalf("calls=%d err=%v", calls, err)
+			}
+		})
+	}
+}
+
 func TestWebSearchRoutes(t *testing.T) {
 	routes := webSearchRoutes(false)
+	if len(routes) != 1 || routes[0] != webRouteDirect {
+		t.Fatalf("关闭时只能直连：%v", routes)
+	}
+	routes = webSearchRoutes(true)
 	if aitransport.SystemProxy() == nil {
 		if len(routes) != 1 || routes[0] != webRouteDirect {
 			t.Fatalf("未配置代理时应只走一条直连路线：%v", routes)
 		}
 		return
 	}
-	if len(routes) != 2 || routes[0] != webRouteDirect || routes[1] != webRouteSystem {
-		t.Fatalf("默认应直连优先：%v", routes)
-	}
-	routes = webSearchRoutes(true)
 	if len(routes) != 2 || routes[0] != webRouteSystem || routes[1] != webRouteDirect {
 		t.Fatalf("打开「走系统代理」应代理优先：%v", routes)
 	}

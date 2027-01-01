@@ -70,6 +70,15 @@ test('web_search：空查询拒绝；无可用后端报错；内置 Bing 执行'
     });
     const out = await handlers.web_search({query: 'q'}, {});
     assert.match(out, /T/);
+    assert.doesNotMatch(out, /补搜/);
+});
+
+test('web_search：Bing 缩短搜索词时回显原词和实际搜索词', async () => {
+    const {handlers} = make({
+        backend: {WebSearch: async () => ({searchedQuery: '我与地坛 史铁生', results: [{title: '我与地坛'}]})},
+    });
+    const out = await handlers.web_search({query: '我与地坛 史铁生 散文 赏析'}, {});
+    assert.match(out, /搜索「我与地坛 史铁生 散文 赏析」.*短词「我与地坛 史铁生」补搜/);
 });
 
 test('web_search：MCP 后端结果取 text；model 点名不存在时报可用清单', async () => {
@@ -213,8 +222,10 @@ test('web_search：后端「走系统代理」作为第 4 参数传给 WebSearch
     const seen: any[] = [];
     const backend = {WebSearch: async (...args: any[]) => { seen.push(args); return {results: []}; }};
     await make({backend}).handlers.web_search({query: 'q'}, {});
-    assert.equal(seen[0][3], false, '缺省不走系统代理（直连优先）');
-    await make({backend, chain: {backends: [{name: 'bing', builtin: 'bing', systemProxy: true}], autoFallback: false}})
-        .handlers.web_search({query: 'q'}, {});
-    assert.equal(seen[1][3], true, '打开「走系统代理」时透传 true');
+    assert.equal(seen[0][3], false, '缺省仅直连');
+    for (const systemProxy of [true, false]) {
+        await make({backend, chain: {backends: [{name: 'bing', builtin: 'bing', systemProxy}], autoFallback: false}})
+            .handlers.web_search({query: 'q'}, {});
+    }
+    assert.deepEqual(seen.map(args => args[3]), [false, true, false], '关闭后不沿用此前开启的代理设置');
 });

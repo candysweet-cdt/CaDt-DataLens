@@ -117,13 +117,13 @@ func Search(query string, maxResults int) (map[string]interface{}, error) {
 }
 
 // SearchCtx 同 Search，超时由 ctx 决定（无 deadline 时回落 webRequestTimeout）。
-// 出口默认直连优先（见 SearchCtxPreferProxy）。
+// 出口默认仅直连（见 SearchCtxPreferProxy）。
 func SearchCtx(ctx context.Context, query string, maxResults int) (map[string]interface{}, error) {
 	return SearchCtxPreferProxy(ctx, query, maxResults, false)
 }
 
-// SearchCtxPreferProxy 同 SearchCtx，preferSystemProxy 指定出口偏好：
-//   - false（默认）：直连优先，系统代理只作直连失败 / 被缓存污染时的兜底；
+// SearchCtxPreferProxy 同 SearchCtx，preferSystemProxy 控制是否允许使用系统代理：
+//   - false（默认）：仅直连，失败或结果无关时也不走系统代理；
 //   - true：系统代理优先，直连兜底（「服务高级 · bing」的「走系统代理」开关打开时）。
 //
 // Bing RSS 经代理出口时结果语言跟着代理节点地区走（日本节点全给日语结果），
@@ -144,8 +144,13 @@ func SearchCtxPreferProxy(ctx context.Context, query string, maxResults int, pre
 	if n > webSearchMaxResults {
 		n = webSearchMaxResults
 	}
-	endpoint := "https://www.bing.com/search?format=rss&count=" + strconv.Itoa(n) + "&q=" + url.QueryEscape(q)
-	result, _, err := webSearchRun(ctx, q, endpoint, webSearchTerms(q), webSearchRoutes(preferSystemProxy), func(route webRoute) (*webResponse, []map[string]string, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, webRequestTimeout)
+		defer cancel()
+	}
+	result, _, err := webSearchRun(ctx, q, webSearchRoutes(preferSystemProxy), func(route webRoute, text string) (*webResponse, []map[string]string, error) {
+		endpoint := "https://www.bing.com/search?format=rss&count=" + strconv.Itoa(n) + "&q=" + url.QueryEscape(text)
 		return webSearchAttempt(ctx, route, endpoint, n)
 	}, started)
 	return result, err
@@ -163,32 +168,60 @@ const (
 	webRouteDirect
 )
 
-// webSearchRoutes 返回搜索依次尝试的出口路线：一条路线失败或被缓存污染时自动换另一条。
-// preferSystemProxy=true 时系统代理优先、直连兜底；false（默认）直连优先、代理兜底
-// （见 webRouteDirect 的注释）。未配置系统代理时只走直连一条。
-// 不做跨调用记忆：出口偏好由「服务高级 · bing」的「走系统代理」开关决定，行为可预期。
+// 关闭时不读取系统代理，也不将它列为失败后的备选路线。
 func webSearchRoutes(preferSystemProxy bool) []webRoute {
-	if aitransport.SystemProxy() == nil {
-		return []webRoute{webRouteDirect}
-	}
-	if preferSystemProxy {
+	if preferSystemProxy && aitransport.SystemProxy() != nil {
 		return []webRoute{webRouteSystem, webRouteDirect}
 	}
-	return []webRoute{webRouteDirect, webRouteSystem}
+	return []webRoute{webRouteDirect}
 }
 
-// webSearchRun 按路线依次执行搜索，返回第一条与查询词相关的结果及其路线；
-// 结果与查询词相关性不达标视为 Bing RSS 缓存污染，换下一条路线；
-// 所有路线都污染则如实报错，不把无关内容交给调用方（否则会污染 AI 上下文）。
-func webSearchRun(ctx context.Context, query, endpoint string, terms []string, routes []webRoute,
-	attempt func(route webRoute) (*webResponse, []map[string]string, error), started time.Time) (map[string]interface{}, webRoute, error) {
+// 仅对空格分词的中文长查询取开头两个词；带引号的首个短语保持完整。
+// 不切断词语，不改写含站点、排除项等检索语法的查询。
+func webSearchShortQuery(query string) string {
+	words := strings.Fields(query)
+	if len(words) < 3 {
+		return ""
+	}
+	for _, word := range words {
+		text := word
+		if len(word) > 2 && strings.HasPrefix(word, `"`) && strings.HasSuffix(word, `"`) {
+			text = word[1 : len(word)-1]
+		}
+		for _, r := range text {
+			if !unicode.Is(unicode.Han, r) {
+				return ""
+			}
+		}
+	}
+	if strings.HasPrefix(words[0], `"`) {
+		if utf8.RuneCountInString(words[0]) >= 5 {
+			return words[0]
+		}
+		return ""
+	}
+	if utf8.RuneCountInString(words[0]) < 2 || utf8.RuneCountInString(words[1]) < 2 {
+		return ""
+	}
+	return strings.Join(words[:2], " ")
+}
+
+// 先在所有出口尝试原词。直连有时只返回首字释义，才允许最后用短词直连补搜一次。
+func webSearchRun(ctx context.Context, query string, routes []webRoute,
+	attempt func(webRoute, string) (*webResponse, []map[string]string, error), started time.Time) (map[string]interface{}, webRoute, error) {
+	terms := webSearchTerms(query)
 	var firstErr error
-	var pollutedResp *webResponse
-	for _, route := range routes {
+	var polluted bool
+	var short string
+	for i := 0; i < len(routes) || (i == len(routes) && short != ""); i++ {
+		route, text := webRouteDirect, short
+		if i < len(routes) {
+			route, text = routes[i], query
+		}
 		if ctx.Err() != nil {
 			return nil, route, fmt.Errorf("搜索已取消：%w", ctx.Err())
 		}
-		resp, results, err := attempt(route)
+		resp, results, err := attempt(route, text)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, route, fmt.Errorf("搜索已取消：%w", ctx.Err())
@@ -198,22 +231,27 @@ func webSearchRun(ctx context.Context, query, endpoint string, terms []string, r
 			}
 			continue
 		}
-		if len(results) > 0 && !webSearchResultsRelevant(terms, results) {
-			if pollutedResp == nil {
-				pollutedResp = resp
+		if len(results) == 0 && short != "" {
+			continue
+		}
+		if !webSearchResultsRelevant(terms, results) || (text != query && !webSearchResultsRelevant(webSearchTerms(text), results)) {
+			polluted = true
+			if route == webRouteDirect && text == query {
+				short = webSearchShortQuery(query)
 			}
 			continue
 		}
 		return map[string]interface{}{
-			"query":     query,
-			"engine":    "bing",
-			"endpoint":  resp.FinalURL,
-			"results":   results,
-			"elapsedMs": time.Since(started).Milliseconds(),
+			"query":         query,
+			"searchedQuery": text,
+			"engine":        "bing",
+			"endpoint":      resp.FinalURL,
+			"results":       results,
+			"elapsedMs":     time.Since(started).Milliseconds(),
 		}, route, nil
 	}
-	if pollutedResp != nil {
-		return nil, 0, errors.New("Bing 返回的结果与搜索词无关（疑似缓存污染），已丢弃本次结果；请换个关键词重试，或改用其他搜索来源")
+	if polluted {
+		return nil, 0, errors.New("Bing 返回的结果与搜索词无关，已丢弃；请只搜核心词或改用其他搜索来源")
 	}
 	if firstErr != nil {
 		return nil, 0, firstErr

@@ -671,11 +671,10 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             advField('入参重命名（规范入参名 → 远端字段名，JSON）', renameInput.element),
             advField('附加字段（固定附加，JSON）', extraInput.element),
         );
-        // 内置 Bing 的出口偏好：关（默认）= 直连优先，开 = 系统代理优先。
-        // 经代理出口时 Bing 按代理节点地区给结果（日本节点全给日语结果），直连则跟查询语言走。
+        // 仅内置 Bing 使用；关闭时原词、重试和补搜都只直连。
         let proxySwitch: any = null;
         if (backend.builtin === 'bing') {
-            const proxyRow = cfgRow('走系统代理', '关：直连优先，结果语言跟查询语言走；开：系统代理优先，语言随代理节点地区');
+            const proxyRow = cfgRow('走系统代理', '关：仅直连；开：优先使用系统代理，失败时直连');
             proxySwitch = createSwitch({checked: backend.systemProxy === true});
             proxyRow.append(proxySwitch.element);
             body.appendChild(proxyRow);

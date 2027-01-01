@@ -165,7 +165,7 @@ type Backend struct {
 	Rename  map[string]string `json:"rename,omitempty"`
 	Extra   map[string]any    `json:"extra,omitempty"`
 	// SystemProxy 仅内置搜索（bing）使用：true = 系统代理优先（直连兜底）；
-	// 缺省 / false = 直连优先（代理兜底）——代理出口会让结果语言跟着代理节点地区走。
+	// 缺省 / false = 仅直连，失败时也不使用系统代理。
 	SystemProxy bool `json:"systemProxy,omitempty"`
 }
 

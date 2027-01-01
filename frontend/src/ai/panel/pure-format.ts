@@ -46,7 +46,9 @@ export function formatWebSearchOutput(query: any, result: any, backend?: any) {
     const via = backendName && backendName.toLowerCase() !== builtinName.toLowerCase()
         ? '后端 ' + backendName + ' · ' + engineLabel
         : engineLabel;
-    const lines = ['搜索「' + query + '」（' + via + '）：共 ' + results.length + ' 条', ''];
+    const searched = String(result.searchedQuery || query);
+    const label = searched === query ? via : via + ' · 已改用短词「' + searched + '」补搜';
+    const lines = ['搜索「' + query + '」（' + label + '）：共 ' + results.length + ' 条', ''];
     results.forEach((item: any, index: any) => {
         lines.push((index + 1) + '. ' + (item.title || '（无标题）'));
         if (item.url) lines.push('   ' + item.url);

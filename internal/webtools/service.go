@@ -55,7 +55,7 @@ func webCallContext(ms int) (context.Context, context.CancelFunc) {
 }
 
 // WebSearch 内置 Bing RSS 搜索。useSystemProxy 来自后端的 systemProxy 设置：
-// true = 系统代理优先（直连兜底）；false（默认）= 直连优先（代理兜底），见 SearchCtxPreferProxy。
+// true = 系统代理优先（直连兜底）；false（默认）= 仅直连，见 SearchCtxPreferProxy。
 func (s *Service) WebSearch(query string, maxResults int, timeoutMs int, useSystemProxy bool) (map[string]interface{}, error) {
 	ctx, cancel := webCallContext(timeoutMs)
 	defer cancel()
