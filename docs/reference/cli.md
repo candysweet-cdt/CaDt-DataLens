@@ -158,7 +158,7 @@ CaDt-DataLens.exe agent "<prompt>" --resume <会话id|latest> [--fork-session]
 
 - 终态对象带 `model_ref` 与 `permission`，脚本可断言「这次到底用了什么配置」；取不到时字段整条消失，不写空串。
 - 工具面按档位收口且**两道**：`read` = `list_dir` / `read_file` / `search_text`；`auto` / `full` 另加 `write_file` / `edit_file`，`--allow-commands` 再加 `run_command`。执行入口还会复查工具名与路径越界（越界返回拒绝文案而不是静默）。
-- **无头写档：唯一受控出口是 `--resume`**。全新运行仍固定只读；`--resume` 指向一条**会话档位本身就是 `auto` / `full`** 的持久会话时，无头请求的档位只要不比它更宽就放行——写权限来自用户此前在面板里对该会话的授权动作，命令行自己升不上去（编排的「不能比发起会话更宽」防线原样生效）。
+- **无头写档：唯一受控出口是 `--resume`**。全新运行仍固定只读；`--resume` 指向一条**会话档位本身就是 `auto` / `full`** 的持久会话时，无头请求的档位只要不比它更宽就放行——写权限来自用户此前在面板里对该会话的授权动作，命令行自己升不上去。
 - **配置诊断**（`--show-config`）的信封形如 `{"version":1,"type":"config","repo_root":"…","workspace":"…","sources":[{id,path,exists,readable,bytes,parseError?,precedence_rank,wins_for_keys,shadowed_keys,contributes,encrypted?}],"memory_files":[{path,source,scope_path,exists,entries,outside_project}],"warnings":[...]}`；JSON 字段名是脚本契约，改名要用例先行。
 - **命令通道仍受 Git 守卫**：`--allow-commands` 放进去的 `run_command` / `background_command` 与 GUI 面板走同一条链——若命令工作目录或会话根命中 `config.json` 的 `gitGuard.roots`，起进程前会先跑 `tools/hooks/git-guard.mjs`，拦截或守卫不可用都表现为「工具返回拒绝文案、进程没起」。无头形态没有第二套豁免，也不提供从命令行关掉它的开关（见 `docs/collaboration/git-workflow.md` §7.1）。
 - JSON 终态对象：`{"version":1,"type":"result","run_id":"…","status":"ok","exit_code":0,"elapsed_ms":7457,"model_ref":"账号|模型","permission":"read","answer":"…"}`；失败时以脱敏限长的 `message` 取代 `answer`。诊断只写 stderr，不进协议字段。

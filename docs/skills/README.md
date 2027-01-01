@@ -4,6 +4,7 @@
 
 | 目录 | 用途 | 分发方式 |
 | --- | --- | --- |
+| `dlmap/` | 按源码创建和增量维护可点击的项目逻辑图 | 应用内置技能 |
 | `cadt-datalens/` | 教 AI agent（Claude Code、ZCode、Qoder、OpenCode 等）用命令行调用 CaDt-DataLens 打开和定位本地文件 | 「设置 → 系统集成 → 注册全局 Agent Skill」复制到用户技能目录；同时作为应用内置技能释放到应用数据目录 |
 | `cadt-file-layout/` | 内置 AI 助手的文件目录规范：产物落盘位置、三层分区、命名约定、硬禁区与可删除清单 | 应用内置技能，首次列出技能时释放到应用数据目录 |
 | `reverse-engineer-anything/` | REA：对原生二进制、托管程序、Electron/JavaScript、固件、浏览器目标做逆向分析，并按需生成 AgentEnv 环境包 | 应用内置技能，首次列出技能时释放到应用数据目录 |
@@ -129,7 +130,7 @@
 - `cadt-file-layout`：改 `SKILL.md` 时同步 `reference/paths.md`、`reference/layout-details.md` 与脚本规范，核对实际落盘逻辑。
 - 内置技能：以适配应用为主（例如补一句"用 `run_command` 执行脚本""产物写到工作区"），其余内容尽量与上游保持一致，方便后续同步。
 - 新增内置技能：在 `docs/skills/` 下建目录（至少含一个 `SKILL.md`），把目录名加进 `skills.go` 的 `appBuiltinSkillDirs`；版本标记包含清单，清单变化会自动触发重新释放。`TestBuiltinSkillAssetsPresent` 校验 frontmatter 的 `name:` 与目录名一致、且目录内至少一个文件。
-- 技能文案与源码：历史上一批技能正文硬编码在 `ai-constants.ts` 的 `AI_BUILTIN_SKILLS`，现已全部文件化；只剩 `app-operations`（动作表被四方对账守卫静态解析）、`inline-visual`（正文取自 `core/visual-spec.ts` 单一来源）、`orchestrate`（被单测按名断言）三项留在源码。同一技能**不能既硬编码又文件化**——rank 相同时硬编码恒胜出，md 改了不生效；`ai-constants.test.ts` 有护栏拦这种情况。
+- 技能文案与源码：历史上一批技能正文硬编码在 `ai-constants.ts` 的 `AI_BUILTIN_SKILLS`，现已全部文件化；只剩 `app-operations`（动作表被四方对账守卫静态解析）、`inline-visual`（正文取自 `core/visual-spec.ts` 单一来源）两项留在源码。同一技能**不能既硬编码又文件化**——rank 相同时硬编码恒胜出，md 改了不生效；`ai-constants.test.ts` 有护栏拦这种情况。
 
 ## 索引和验证
 

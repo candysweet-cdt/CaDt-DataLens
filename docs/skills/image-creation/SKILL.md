@@ -3,7 +3,7 @@ name: image-creation
 description: 生成、编辑图片与参考图验收。用户要实际图片时使用，配置服务用 cadt-gen-models，精确统计图用 inline-visual。
 metadata:
   cadt-category: "设计"
-  cadt-summary: "生成、编辑图片与参考图验收"
+  cadt-summary: "用已配置的模型直接生成、编辑图片与验收参考图"
   cadt-tools: "generate_image"
 ---
 

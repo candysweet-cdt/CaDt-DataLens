@@ -3,7 +3,7 @@ name: cadt-gen-models
 description: 帮用户配置生图/视频生成条目（generate_image / generate_video 的服务商配置）：检查预设、工具来源与能力绑定，密钥由用户在设置里填写
 metadata:
   cadt-category: "配置"
-  cadt-summary: "配置图片与视频生成服务"
+  cadt-summary: "仅配置或排查图片与视频生成服务，直接生图无需加载"
   cadt-tools: "app_control"
 ---
 

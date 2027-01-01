@@ -35,12 +35,12 @@ You can view and edit files without configuring a model. When you use a remote m
 ### Agent host
 
 - **Workspace awareness**: every turn the AI receives all open tabs (files, the built-in browser, and app views such as plan / diff / memo / terminal), the active file, view mode, caret line/column, selection and visible line range — so "this part" or "here" needs no explaining. To look elsewhere: `get_editor` for the caret / selection / visible range of any tab, `get_content` for the live editor buffer (including unsaved edits), `get_state` for the full tab list, `screenshot` for a region-level layout check. Asking about the data while the AI can see it saves a round of description, for both development and learning.
-- **App pages**: usage stats, multi-session orchestration, external tools, agents, activity log, scheduled tasks, patch library, HTTP client and toolbox are ordinary tabs in the content area — side by side with file tabs, not modal dialogs.
+- **App pages**: usage stats, external tools, agents, activity log, scheduled tasks, patch library, HTTP client and toolbox are ordinary tabs in the content area — side by side with file tabs, not modal dialogs.
 - **Tools and infrastructure**: multi-terminal design (one terminal per session, so concurrent coding does not clash), built-in search tools, cognition index and automatic file outlines.
 - **MCP and desktop control**: built-in MCP client (with one-click local OCR / TTS / ASR samples) and desktop control — the AI can drive third-party native windows (screenshot / click / type / scroll / clipboard) with per-tool grants and a persistent banner while control mode is on; plugins can register AI tools (up to 50 per plugin, 200 globally, handed out after per-layer authorization).
 - **Aligned with mainstream harnesses**: lifecycle hooks, sub-agent sandbox, worktree isolation, multi-agent group chat roundtable, scheduled tasks and timers, session fork / rewind, explicit model configuration.
 - **Built-in browser tab**: harness-style browser automation.
-- **Novel parts**: a dependency-graph-scheduled multi-session orchestration pipeline (waves + file ownership + independent review), and an on-device classifier based on linear / ONNX (low scores fall back to human approval; model and threshold can be retrained).
+- **Novel parts**: an on-device classifier based on linear / ONNX (low scores fall back to human approval; model and threshold can be retrained).
 
 Details: [Agent host capabilities](docs/features/agent-host.md) (Chinese).
 
@@ -86,8 +86,8 @@ Details: [Data safety and permissions](docs/features/security.md) (Chinese).
 | ![Database](docs/screenshots/database.png) | ![Maven](docs/screenshots/maven.png) |
 | **Run panel**: run with `F5`, ANSI colors, GBK transcoding, clickable errors | **Git graph**: swimlane topology, ref tree, commit details and diff |
 | ![Run panel](docs/screenshots/run-panel.png) | ![Git graph](docs/screenshots/git-graph.png) |
-| **HTTP client**: any method, environments, cURL import, collections and history | **Multi-session orchestration**: dependency waves, file-ownership isolation, independent review |
-| ![HTTP client](docs/screenshots/api-client.png) | ![Orchestration](docs/screenshots/orchestration.png) |
+| **HTTP client**: any method, environments, cURL import, collections and history |  |
+| ![HTTP client](docs/screenshots/api-client.png) |  |
 | **Usage stats**: token heatmap, daily trend, model share | **Activity log**: state-changing operations from the user and the AI |
 | ![Usage stats](docs/screenshots/usage-stats.png) | ![Activity log](docs/screenshots/activity-log.png) |
 | **External tools**: search / fetch / OCR / speech, each with a selectable source | **Desktop control**: the AI drives third-party windows, one grant per tool |

@@ -35,7 +35,7 @@
 | **视图模式**（mode） | 同一个 doc 的呈现方式：`tree` / `code` / `text` / `preview` / `split` / `table` / `image` 等，存在 `doc.mode` 与 `DocService.currentMode` | ✅ 「视图下拉」「视图选项」 | `doc.mode`；`viewOptionsFor`（由 `main.js` 注入 `editor-groups` 的 deps，见 `editor-groups.ts:106`）；`suppressesViewOptions`（`core/tab-kinds.ts:89`） |
 | **视图工厂** | 为某类视图构建面板 DOM 的函数，命名 `createXxxView(doc)`，返回前把清理函数挂到 `doc.tabUnmount` | ❌ 「渲染器」「组件」 | `VIRTUAL_TAB_VIEWS`（`editor-groups.ts:312`）里逐个箭头；工厂本体在各域（如 `frontend/src/bridge/bridge-memo-view.ts`） |
 | **卸载契约**（tabUnmount） | 关闭标签页的唯一统一出口：`closeDocNow` 只调 `doc.tabUnmount()` | ❌ 「destroy」「cleanup」另起一套 | `editor-groups.ts:1872-1878` |
-| **应用页面** | 一类「功能页面」形态的虚拟标签页（使用统计 / 定时任务 / 操作记录 / 补丁库 / 外部工具 / 智能体 / 编排 / 认知索引 / 接口调试 / 工具箱）。一个 kind 按 `doc.appPage` 细分标题与图标 | ✅ 「应用页面」（UI 文案即此）<br>❌ 「设置页」「面板页」 | 清单单一来源 `APP_PAGES`（`frontend/src/core/app-pages.ts:27`）、`appPageOf`（`:50`）、`appPageTabTitle`（`:80`）；kind 项 `appPage`（`core/tab-kinds.ts` 的 `TAB_KINDS`）；视图工厂 `frontend/src/bridge/bridge-app-page-view.ts` |
+| **应用页面** | 一类「功能页面」形态的虚拟标签页（使用统计 / 定时任务 / 操作记录 / 补丁库 / 外部工具 / 智能体 / 认知索引 / 接口调试 / 工具箱）。一个 kind 按 `doc.appPage` 细分标题与图标 | ✅ 「应用页面」（UI 文案即此）<br>❌ 「设置页」「面板页」 | 清单单一来源 `APP_PAGES`（`frontend/src/core/app-pages.ts:27`）、`appPageOf`（`:50`）、`appPageTabTitle`（`:80`）；kind 项 `appPage`（`core/tab-kinds.ts` 的 `TAB_KINDS`）；视图工厂 `frontend/src/bridge/bridge-app-page-view.ts` |
 | **停靠区**（park） | 应用页面的一段常驻 DOM（藏在 `index.html` 尾部），开关标签页时由 mount/unmount 搬进搬出，**保持节点身份** | ✅ 「park」在标识符里 | `#extcap-park`（`frontend/index.html:3123`）、`#agents-park`（`:3168`） |
 | **标签页 doc 工厂** | 造无路径 doc 的两个入口：文件 doc 用 `createDoc`，虚拟标签页用 `createVirtualTabDoc`（marker 与 key 必须成对） | ❌ 各域手写公共字段块（已禁止，理由见 `virtual-tab-doc.ts` 文件头） | `frontend/src/editor/editor-util.ts:291`、`frontend/src/core/virtual-tab-doc.ts:24` |
 
@@ -78,7 +78,7 @@
 
 | 项 | 现状 | 为什么不确定 |
 |---|---|---|
-| ~~视图型标签页是 **7 类**还是 **12 类**~~<br>✅ 已裁决（2026-12-05） | 按「不写死数字」处理：`frontend/src/core/tab-kinds.ts:7` 的注释已改为「本表登记的那几类」并注明「类数以 `TAB_KINDS` 数组长度为准，写数字必过期」。当前 `TAB_KINDS` 共 12 项（browser / memo / terminal / agent / team / sidechat / groupmember / orchestration / appPage / dbTable / dbConsole / dbRedisKey） | 两种口径（过期注释 / 刻意只算早期那一族）都能自圆其说，于是绕开口径之争：注释不再声明类数，需要数字时以数组长度为唯一真源。当时的标签页方案存档里写的「7 类」只是历史记载，不再作为口径 |
+| ~~视图型标签页是 **7 类**还是 **12 类**~~<br>✅ 已裁决（2026-12-05） | 按「不写死数字」处理：`frontend/src/core/tab-kinds.ts:7` 的注释已改为「本表登记的那几类」并注明「类数以 `TAB_KINDS` 数组长度为准，写数字必过期」。 | 两种口径（过期注释 / 刻意只算早期那一族）都能自圆其说，于是绕开口径之争：注释不再声明类数，需要数字时以数组长度为唯一真源。当时的标签页方案存档里写的「7 类」只是历史记载，不再作为口径 |
 | ~~`frontend/src/core/service.ts` 指向的 `shell/services.ts`~~<br>✅ 已修（2026-12-07） | 原注释说「具体有哪些服务由 `shell/services.ts` 的 `Services` 类型声明」，但 `frontend/src/shell/services.ts` **不存在**；已改为指向 `main.ts` 的 `AppServiceMap`（真实声明处）。同文件导出的 `pickService`（`:34`）与 `ServiceRegistry`（`:28`）仍全仓无引用 | 注释指向已对齐。剩下的是「这两个导出算不算死代码」——容器实际走 `Container<AppServiceMap>` 泛型，不经过它们；是否删除需维护者定 |
 | 「标签」是否收敛 | AI 动作文案固定用「标签」（`close_tab` / 「关闭标签」，`frontend/src/ai/core/app-action-catalog.ts:49`），文档与 UI 长文案用「标签页」 | 动作名属于对外契约（模型已按此训练出习惯），改名有成本；本表暂按「两处合法」处理，是否统一需维护者定 |
 | `Feature` 的两处注释 | `core/service.ts:32`（「仅供 Feature / 组合根使用」）与 `settings/settings-wordcount.ts:5`（「分节即 Feature 边界」） | 都是从 dsh/Cordis 借来的词，但两处所指不同（前者≈消费方，后者≈模块边界），且仓库没有这一层。改写方向需确认（本表已把它列为禁用词） |
