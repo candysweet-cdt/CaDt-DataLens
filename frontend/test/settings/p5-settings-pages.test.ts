@@ -173,9 +173,15 @@ test('源码守卫：core 共享纯逻辑、候选禁用危险项、危险动作
     assert.match(legacyPlan, /export \* from '\.\.\/\.\.\/core\/settings\/plan-cleanup\.ts'/, '计划清理旧路径只做转发');
 });
 
-test('AI 各页（真 DOM）：个性化/上下文读改存重开、失败重试、冲突合并、模型脱敏、权限策略与禁用守卫', t => {
-    inBrowser(t, MODULES, async ({verifyAIPagesPersonaAndContext, verifyAIPagesModelsPermissionsAndGuards}, check) => {
+// 两组各自创建并释放宿主，分开运行，避免累计等待耗尽同一页的虚拟时间预算。
+test('AI 个性化与上下文（真 DOM）：读改存重开、失败重试、冲突合并', t => {
+    inBrowser(t, MODULES, async ({verifyAIPagesPersonaAndContext}, check) => {
         await verifyAIPagesPersonaAndContext(check);
+    }, '', '', STRICT);
+});
+
+test('AI 模型与权限（真 DOM）：模型脱敏、权限策略与禁用守卫', t => {
+    inBrowser(t, MODULES, async ({verifyAIPagesModelsPermissionsAndGuards}, check) => {
         await verifyAIPagesModelsPermissionsAndGuards(check);
     }, '', '', STRICT);
 });
