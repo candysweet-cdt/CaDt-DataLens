@@ -211,6 +211,9 @@ func (a *App) createRegisteredWindow(st *windowState) *application.WebviewWindow
 		if spec.Mode == windowreg.ModeSettings {
 			a.settingsOpenMu.Lock()
 			defer a.settingsOpenMu.Unlock()
+			if !a.allowSettingsReveal(st, win) {
+				return
+			}
 		}
 		// 正在退出（hideWindowsBeforeTeardown 把窗口藏了）：别再把窗口塞回屏幕。
 		if a.teardownDone.Load() || st.ForceClosed() {
@@ -273,6 +276,8 @@ func windowOptionsFor(spec windowSpec, initialRect windowgeom.Rect, hasInitialRe
 		opts.URL = "/debug-console.html"
 	case windowreg.ModeSettings:
 		opts.URL = windowreg.SettingsBootURL()
+		// 主题由首屏 HTML 同步解析。合成第一帧前不铺宿主的深灰底，避免浅色主题闪黑。
+		opts.BackgroundType = application.BackgroundTypeTransparent
 	case windowreg.ModeCapture:
 		opts.URL = "/capture.html"
 	case windowreg.ModePin:
@@ -310,6 +315,11 @@ func windowOptionsFor(spec windowSpec, initialRect windowgeom.Rect, hasInitialRe
 	return opts
 }
 
+// 与复用分开：只有首次静态文档导航可以主动显示窗口，不能用重载打断用户。
+func (a *App) claimSettingsBoot(st *windowState, win *application.WebviewWindow) bool {
+	return a.allowSettingsReveal(st, win) && st.MarkShownOnce()
+}
+
 // windowReady 在首屏导航完成后显示窗口（v2 OnDomReady 的等价时机）。
 func (a *App) windowReady(st *windowState) {
 	if a.convert != nil || agentcli.Active(a.agentService) {
@@ -334,14 +344,19 @@ func (a *App) windowReady(st *windowState) {
 		}
 		maximised = rect.Maximised
 	}
-	// 设置窗不在导航完成时抢跑显示：此刻 JS 还没装配完设置面板，Show 只会露出启动占位壳。
-	// 首屏路由渲染并绘制后由 SettingsWindowFirstPaint 显示；上方 8 秒兜底计时器负责异常强显。
+	// 静态设置骨架已带主题，无需等待主模块、设置数据和目标面板装配。
+	// 与隐藏串行，避免导航完成恰好落在关闭后；重载不重复抢焦点。
 	if spec.Mode == windowreg.ModeSettings {
+		a.settingsOpenMu.Lock()
+		defer a.settingsOpenMu.Unlock()
+		if !a.claimSettingsBoot(st, win) {
+			return
+		}
+	} else if !st.MarkShownOnce() {
 		return
 	}
-	// 显示只做一次：托盘隐藏的窗口遇到 reload（HMR / location.reload）时
-	// 不能被重新弹出（审查 P2-4）。ManualShow 的窗口（截图遮罩）另由宿主统一显示。
-	if st.MarkShownOnce() && !spec.StartHidden && !windowreg.PolicyFor(spec.Mode).ManualShow {
+	// 托盘隐藏的窗口遇到 reload（HMR / location.reload）时不能被重新弹出。
+	if !spec.StartHidden && !windowreg.PolicyFor(spec.Mode).ManualShow {
 		if spec.Mode == windowModeMain {
 			showWindowWhenReady(win, maximised)
 		} else if maximised {

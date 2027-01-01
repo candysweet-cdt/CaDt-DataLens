@@ -132,12 +132,14 @@ func (a *App) OpenSettingsWindow(ctx context.Context, pane, row string) error {
 		st.SetSettingsRoute(origin, ws, pane, row, a.winReg.Get(origin))
 		a.invalidateSettingsOwnerActions(st, nil, "设置窗口路由已变化，已取消本轮会话操作")
 		if w := st.Window(); w != nil {
+			needsPaint := wasHidden || !w.IsVisible()
 			if wasHidden {
 				resumeCachedWindowPaint(w)
+			} else if !needsPaint {
+				activateWindow(w)
 			}
-			// 不在这里立刻 activateWindow：复用窗的 DOM 可能还带着上次状态或待导航路由，
-			// 先 Show 会先露旧页/空壳；等前端 navigate 渲染完回调 SettingsWindowFirstPaint 再显示。
-			emitWindowEventTo(w, "settings-window-navigate", nil)
+			// 缓存窗先合成骨架或新页面再显示，不能露出上一次的工作区。
+			emitWindowEventTo(w, "settings-window-navigate", needsPaint)
 		}
 		return nil
 	}
@@ -145,9 +147,14 @@ func (a *App) OpenSettingsWindow(ctx context.Context, pane, row string) error {
 	return nil
 }
 
-// SettingsWindowFirstPaint 由设置窗前端在首屏路由渲染并绘制完成后调用，把原生窗口显示并置前。
-// 首开（windowReady 对设置窗跳过导航完成即 Show）与复用隐藏窗（OpenSettingsWindow 不提前 Show）
-// 都走这里；已隐藏途中（HideSettings 已置位）或关窗审查期间的迟到回调不允许把窗口重新唤醒。
+// 调用方持 settingsOpenMu。首开、复用和超时兜底都不能唤醒已隐藏或已换代的窗口。
+func (a *App) allowSettingsReveal(st *windowState, w *application.WebviewWindow) bool {
+	return st != nil && st.Window() == w && a.winReg.Get(w.Name()) == st &&
+		st.Startup().Mode == windowreg.ModeSettings && !st.SettingsHidden() && !st.ForceClosed() &&
+		!a.settingsSaveReview.Active() && !a.quitRequested.Load() && !a.teardownDone.Load()
+}
+
+// SettingsWindowFirstPaint 复用窗口时由前端在首个安全画面就绪后请求激活。
 func (a *App) SettingsWindowFirstPaint(ctx context.Context) {
 	if a.winReg == nil {
 		return
@@ -158,14 +165,9 @@ func (a *App) SettingsWindowFirstPaint(ctx context.Context) {
 	}
 	a.settingsOpenMu.Lock()
 	defer a.settingsOpenMu.Unlock()
-	if a.settingsSaveReview.Active() || a.quitRequested.Load() || a.teardownDone.Load() {
-		return
+	if a.allowSettingsReveal(a.winReg.Get(w.Name()), w) && !w.IsVisible() {
+		activateWindow(w)
 	}
-	st := a.winReg.Get(w.Name())
-	if st == nil || st.Window() != w || st.Startup().Mode != windowreg.ModeSettings || st.SettingsHidden() || st.ForceClosed() {
-		return
-	}
-	activateWindow(w)
 }
 
 // OpenSettingsOwnerPage delivers a fixed UI destination to the originating editor.

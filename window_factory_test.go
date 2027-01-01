@@ -279,19 +279,24 @@ func TestWindowModeOptionsAndBounds(t *testing.T) {
 	}
 }
 
-func TestSettingsWindowDefersShowUntilFirstPaint(t *testing.T) {
+func TestSettingsWindowShowsThemedShellOnce(t *testing.T) {
 	a := &App{winReg: windowreg.New[*application.WebviewWindow]()}
 	st := a.winReg.Add(windowSpec{Name: "settings", Mode: windowreg.ModeSettings})
-	w := application.NewWindow(application.WebviewWindowOptions{Name: "settings", Hidden: true})
-	st.SetWindow(w)
-	// windowReady 不得直接 Show（测试环境无原生窗口，调用 w.Show 会暴露误走显示分支），
-	// 也不得消耗 shownOnce。
-	a.windowReady(st)
-	if st.SettingsHidden() {
-		t.Fatal("windowReady 不应把设置窗标记为隐藏")
+	opts := windowOptionsFor(st.Startup(), windowgeom.Rect{}, false)
+	if !opts.Hidden || opts.BackgroundType != application.BackgroundTypeTransparent {
+		t.Fatal("主题首帧前不能露出默认深色背景")
 	}
-	if !st.MarkShownOnce() {
-		t.Fatal("设置窗 windowReady 不应提前消耗 shownOnce（应留给首屏渲染后显示）")
+	w := application.NewWindow(opts)
+	st.SetWindow(w)
+	a.quitRequested.Store(true)
+	a.windowReady(st) // 退出期间不能消耗首次显示机会
+	a.quitRequested.Store(false)
+	if !a.claimSettingsBoot(st, w) {
+		t.Fatal("静态导航完成即应显示骨架，不等面板回调")
+	}
+	a.windowReady(st) // 重载不再 Show；测试环境没有原生窗口
+	if a.claimSettingsBoot(st, w) {
+		t.Fatal("不能重复显示或抢焦点")
 	}
 
 	// 隐藏途中（HideSettings 已置位）的迟到 reveal 不得唤醒窗口。

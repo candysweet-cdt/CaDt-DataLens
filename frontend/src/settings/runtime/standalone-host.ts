@@ -54,7 +54,7 @@ export function settleSnapshotForClose(writer: Pick<ReturnType<typeof createSnap
 
 type HostDeps = {
     getRoute(): Promise<Route | null>;
-    onNavigate(fn: () => void): void;
+    onNavigate(fn: (needsPaint?: boolean) => void): void;
     workspace(value: string): void;
     ownerGeneration?(value: string | undefined): void;
     closeReview?: Pick<SettingsSaveReviewDeps, 'events' | 'vote'>;
@@ -66,9 +66,26 @@ type HostDeps = {
     isMaximised?(): Promise<boolean>;
     /** 状态栏提示的可见出口：设置窗里 #app 被整体隐藏，flash 只写状态栏，用户看不到。 */
     toast?(text: string, isError: boolean): void;
-    /** 首屏/导航路由已渲染并画完一帧后通知原生窗显示（首开与复用隐藏窗共用）。 */
+    /** 隐藏复用时，骨架或目标页面已替换上一工作区的画面。 */
     reveal?(): void | Promise<void>;
 };
+
+// 控制器恢复绘制后让出一帧。与取路由并行：快路径直接画内容，慢路径先画骨架。
+async function revealCachedSettings(d: HostDeps, current: () => boolean) {
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+        await new Promise<void>(resolve => {
+            const finish = () => {
+                globalThis.clearTimeout(timeout);
+                globalThis.cancelAnimationFrame?.(frame);
+                resolve();
+            };
+            // 隐藏的 WebView2 可能没有帧回调。
+            const timeout = globalThis.setTimeout(finish, 80);
+            let frame = globalThis.requestAnimationFrame(() => { frame = globalThis.requestAnimationFrame(finish); });
+        });
+    }
+    if (current()) await d.reveal?.();
+}
 export async function startStandaloneSettings(d: HostDeps): Promise<void> {
     document.body.classList.add('settings-window');
     // flash 只写主窗口状态栏（#st-message 在被隐藏的 #app 里）：把它的变化镜像到可见出口，
@@ -164,8 +181,12 @@ export async function startStandaloneSettings(d: HostDeps): Promise<void> {
         }
     }
     let epoch = 0, first = true;
-    const navigate = async () => {
+    const navigate = async (needsPaint = false) => {
         const own = ++epoch;
+        if (needsPaint) {
+            document.documentElement.classList.add('app-booting');
+            void revealCachedSettings(d, () => own === epoch).catch(error => console.warn('显示设置窗口失败', error));
+        }
         navigating = true;
         d.ownerGeneration?.(undefined);
         const route = await d.getRoute().catch(error => {
@@ -176,7 +197,7 @@ export async function startStandaloneSettings(d: HostDeps): Promise<void> {
         d.workspace(route?.workspace || '');
         navigating = false;
         acceptOwnerGeneration(route?.generation);
-        const reopening = !first;
+        const initialRoute = first;
         if (first) {first = false; d.apply();}
         // Never interpolate renderer or CLI input into a CSS selector.
         const pane = Array.from(document.querySelectorAll<HTMLElement>('.snav-item[data-pane], .settings-pane[data-pane]'))
@@ -187,26 +208,15 @@ export async function startStandaloneSettings(d: HostDeps): Promise<void> {
         if (target) d.locate(pane, target);
         else d.open(pane);
         document.documentElement.classList.remove('app-booting');
+        const retry = document.querySelector<HTMLAnchorElement>('#settings-start a');
+        if (retry) retry.hidden = true;
         if (!target) dlg?.focus({preventScroll:true});
-        // 复用时宿主已请求恢复控制器，visibilitychange 可能晚于导航事件。
-        // 跨过一次实际绘制机会再露出外窗。隐藏时可能没有帧，限时器独立于两次回调。
-        if ((reopening || !document.hidden) && typeof globalThis.requestAnimationFrame === 'function') {
-            await new Promise<void>(resolve => {
-                const finish = () => {
-                    globalThis.clearTimeout(timeout);
-                    globalThis.cancelAnimationFrame?.(frame);
-                    resolve();
-                };
-                const timeout = globalThis.setTimeout(finish, 80);
-                let frame = globalThis.requestAnimationFrame(() => {
-                    frame = globalThis.requestAnimationFrame(finish);
-                });
-            });
+        // 首开加载途中被关闭又重开时，导航事件可能早于订阅。只补发一次，原生侧检查可见性。
+        if (initialRoute && !needsPaint && route?.generation && route.generation !== '0') {
+            await revealCachedSettings(d, () => own === epoch);
         }
-        if (own !== epoch) return; // 等帧期间又有更新的导航，交给最新那次去显示
-        try { await d.reveal?.(); } catch (error) { console.warn('显示设置窗口失败', error); }
     };
     // Subscribe before consuming the snapshot. A request arriving mid-boot cannot be lost.
-    d.onNavigate(() => { void navigate().catch(error => console.warn('切换设置页失败', error)); });
+    d.onNavigate(needsPaint => { void navigate(needsPaint).catch(error => console.warn('切换设置页失败', error)); });
     await navigate();
 }

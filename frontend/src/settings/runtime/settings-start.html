@@ -1,0 +1,67 @@
+<!-- 两个设置入口共用的首屏；构建时内联，不等应用脚本和样式下载。 -->
+<style>
+    html.app-booting, html.app-booting body { margin: 0; background: var(--settings-content-bg, var(--panel)); }
+    html.app-booting body > :not(#settings-start), html:not(.app-booting) #settings-start { display: none !important; }
+    #settings-start {
+        --placeholder: color-mix(in srgb, var(--text) 13%, transparent);
+        position: fixed; inset: 0; overflow: hidden; user-select: none;
+        display: grid; grid-template-columns: clamp(184px, 18.5%, 208px) 1fr; grid-template-rows: 42px 1fr;
+        background: var(--settings-content-bg, var(--panel)); color: var(--text);
+        font: 14px var(--ui-font, "Microsoft YaHei UI", sans-serif);
+    }
+    #settings-start * { box-sizing: border-box; }
+    #settings-start .boot-caption {
+        grid-column: 1 / -1; display: flex; align-items: center; gap: 16px;
+        padding: 14px 20px 2px; --wails-draggable: drag;
+    }
+    #settings-start .boot-caption span { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #settings-start a { --wails-draggable: no-drag; flex: none; color: var(--text); font-size: 13px; }
+    #settings-start .boot-nav { background: var(--settings-nav-bg, var(--panel)); padding: 10px; }
+    #settings-start .boot-nav::before {
+        content: ''; display: block; height: 32px; margin: 0 8px 20px 0; border-radius: var(--r-md, 8px);
+        background: var(--surface-3, var(--placeholder));
+    }
+    #settings-start i { display: flex; align-items: center; gap: 12px; }
+    #settings-start i::before, #settings-start i::after, #settings-start .boot-content::before {
+        content: ''; display: block; background: var(--placeholder); border-radius: 5px;
+    }
+    #settings-start .boot-nav i { height: 36px; padding-inline: 10px; }
+    #settings-start .boot-nav i::before { width: 15px; height: 15px; }
+    #settings-start .boot-nav i::after { width: 46%; height: 10px; }
+    #settings-start .boot-nav i:nth-child(3n+1)::after { width: 32%; }
+    #settings-start .boot-nav i:nth-child(4n)::after { width: 57%; }
+    #settings-start .boot-nav i:is(:first-child, :nth-child(8))::before { display: none; }
+    #settings-start .boot-nav i:nth-child(8) { margin-top: 12px; }
+    #settings-start .boot-content { padding: 20px 34px 20px 26px; }
+    #settings-start .boot-content::before { width: 64px; height: 13px; margin: 5px 0 16px; }
+    #settings-start .boot-card {
+        background: var(--card-bg, var(--panel2)); box-shadow: inset 0 0 0 1px var(--card-edge, transparent);
+        border-radius: var(--r-lg, 12px); padding: 4px 18px; margin-bottom: 16px;
+    }
+    #settings-start .boot-card + .boot-card { margin-top: 64px; }
+    #settings-start .boot-card i { height: 66px; justify-content: space-between; }
+    #settings-start .boot-card i::before { width: 16%; height: 11px; }
+    #settings-start .boot-card i:nth-child(even)::before { width: 25%; }
+    #settings-start .boot-card i::after { width: 36px; height: 20px; border-radius: 12px; }
+    #settings-start .boot-card i:is(:nth-child(2), :nth-child(4), :nth-child(5))::after { width: 28%; height: 30px; border-radius: 6px; }
+    @media (prefers-reduced-motion: no-preference) {
+        #settings-start i { animation: settings-breathe 1s ease-in-out .25s infinite alternate; }
+        @keyframes settings-breathe { to { opacity: .56; } }
+    }
+</style>
+<div id="settings-start" role="status" aria-label="正在打开设置">
+    <div class="boot-caption"><span>设置</span><a href="" hidden>重新加载</a></div>
+    <div class="boot-nav" aria-hidden="true">
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+    </div>
+    <div class="boot-content" aria-hidden="true">
+        <div class="boot-card"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="boot-card"><i></i><i></i><i></i></div>
+    </div>
+</div>
+<script>
+    // 启动脚本加载失败时仍能从本窗口重试。成功后的复用不显示过期链接。
+    setTimeout(() => {
+        if (document.documentElement.classList.contains('app-booting')) document.querySelector('#settings-start a').hidden = false;
+    }, 5000);
+</script>

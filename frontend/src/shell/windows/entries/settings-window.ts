@@ -470,7 +470,7 @@ async function boot() {
         ownerGeneration: generation => { settingsOwnerGeneration = generation; },
         workspace: path => { workspaceObj.folder = path || null; },
         onNavigate: fn => {
-            windowLifetime.appEvents.onWindow('settings-window-navigate', () => { fn(); });
+            windowLifetime.appEvents.onWindow('settings-window-navigate', needsPaint => fn(needsPaint === true));
         },
         apply: () => settingsUI.applySettings(),
         open: (pane: string) => settingsUI.openSettings(pane),

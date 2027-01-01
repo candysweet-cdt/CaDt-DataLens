@@ -356,7 +356,7 @@ test('directory waits for one activation; global pages do not depend on local wo
     assert.deepEqual(egress, ['9/claim', '9/mounted', '10/claim', '10/failed']);
 });
 
-test('独立设置窗无帧时限时显示，隐藏复用时等绘制且只显示最新导航', {timeout: 1500}, async t => {
+test('设置窗首开由原生导航显示，复用时先画安全帧，旧请求不抢焦点', {timeout: 1500}, async t => {
     const frame = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
     const frames: FrameRequestCallback[] = [];
     Object.defineProperty(globalThis, 'requestAnimationFrame', {configurable: true, value: (cb: FrameRequestCallback) => frames.push(cb)});
@@ -372,35 +372,77 @@ test('独立设置窗无帧时限时显示，隐藏复用时等绘制且只显�
     const calls: string[] = [];
     Object.defineProperty(globalThis, 'document', {configurable: true, value: {
         body: {classList: {add() {}}},
-        documentElement: {classList: {remove: (v: string) => calls.push('remove ' + v)}},
+        documentElement: {classList: {add: v => calls.push('add ' + v), remove: v => calls.push('remove ' + v)}},
         querySelector: () => null,
         querySelectorAll: () => [{dataset: {pane: 'models'}}],
         getElementById: () => null,
     }});
-    let navigate!: () => void;
+    let navigate!: (needsPaint?: boolean) => void;
+    let route = Promise.resolve({workspace: '', pane: 'models'});
     await startStandaloneSettings({
-        onNavigate: fn => { navigate = fn; }, getRoute: async () => ({workspace: '', pane: 'models'}),
+        onNavigate: fn => { navigate = fn; }, getRoute: () => route,
         workspace: () => {}, apply: () => calls.push('apply'),
         open: (pane: string) => calls.push('open ' + pane), locate: () => {},
         minimize() {}, maximize() {},
         reveal: () => { calls.push('reveal'); },
     });
-    assert.deepEqual(calls, ['apply', 'open models', 'remove app-booting', 'reveal']);
-    frames.length = 0;
-    calls.length = 0;
-    Object.defineProperty(document, 'hidden', {value: true});
+    assert.deepEqual(calls, ['apply', 'open models', 'remove app-booting']);
+    assert.equal(frames.length, 0);
     const tick = () => new Promise<void>(resolve => setImmediate(resolve));
-    navigate();
+    calls.length = 0;
+    navigate(false);
     await tick();
-    navigate();
-    await tick();
+    assert.deepEqual(calls, ['open models', 'remove app-booting'], '已显示时跳页不闪骨架');
+    calls.length = 0;
+    let finish!: (r: {workspace: string; pane: string}) => void;
+    route = new Promise(resolve => { finish = resolve; });
+    navigate(true);
+    navigate(true);
+    assert.deepEqual(calls, ['add app-booting', 'add app-booting']);
     assert.equal(frames.length, 2);
     frames.splice(0).forEach(cb => cb(0));
     await tick();
     assert.ok(!calls.includes('reveal'));
     frames.splice(0).forEach(cb => cb(16));
     await tick();
-    assert.equal(calls.filter(call => call === 'reveal').length, 1);
+    assert.deepEqual(calls, ['add app-booting', 'add app-booting', 'reveal'], '路由仍在等待，先显示骨架');
+    finish({workspace: '', pane: 'models'});
+    await tick();
+    assert.deepEqual(calls.slice(3), ['open models', 'remove app-booting']);
+    calls.length = 0;
+    navigate(true);
+    await new Promise(resolve => setTimeout(resolve, 110));
+    assert.deepEqual(calls, ['add app-booting', 'open models', 'remove app-booting', 'reveal'], '无帧也能显示');
+});
+
+test('设置窗接管首屏时保留匹配的插件主题快照，切回内置主题时撤掉快照样式', async t => {
+    const {createSettingsTheme} = await import('../../src/settings/controls/settings-theme.ts');
+    const {THEME_SNAPSHOT_KEY} = await import('../../src/core/theme/theme-snapshot.ts');
+    const theme = {v: 1, id: 'mint-test', colorScheme: 'light', bg: '#d9f4eb', vars: {'--panel': '#d9f4eb'}};
+    const storage = new Map([[THEME_SNAPSHOT_KEY, JSON.stringify(theme)]]);
+    const style = {textContent: '', remove() { this.textContent = ''; }};
+    const root = {dataset: {theme: theme.id}};
+    const setGlobal = (key: string, value: unknown) => {
+        const old = Object.getOwnPropertyDescriptor(globalThis, key);
+        Object.defineProperty(globalThis, key, {configurable: true, value});
+        t.after(() => {
+            if (old) Object.defineProperty(globalThis, key, old);
+            else Reflect.deleteProperty(globalThis, key);
+        });
+    };
+    setGlobal('document', {body: {classList: {contains: v => v === 'settings-window'}}, documentElement: root,
+        head: {querySelector: () => style}});
+    setGlobal('localStorage', {getItem: key => storage.get(key), removeItem: key => storage.delete(key)});
+    const settings = {theme: theme.id};
+    const controls = createSettingsTheme({settings: () => settings, backend: () => null} as any);
+    controls.applyTheme();
+    assert.equal(root.dataset.theme, theme.id);
+    assert.match(style.textContent, /--panel: #d9f4eb/);
+    assert.equal(storage.get(THEME_SNAPSHOT_KEY), JSON.stringify(theme));
+    settings.theme = 'light';
+    controls.applyTheme();
+    assert.equal(root.dataset.theme, 'light');
+    assert.equal(style.textContent, '');
 });
 
 test('设置窗 closeDialogs 保留可见界面直到原生窗隐藏，普通弹层仍隐藏 DOM', async t => {

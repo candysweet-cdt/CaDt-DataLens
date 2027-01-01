@@ -35,6 +35,12 @@ const themeBootstrap = JSON.stringify({
     uiVars: UI_THEME_VARS,
 });
 
+// 两个设置入口都在正文之前插入主题骨架，不依赖运行时组件或额外请求。
+function withSettingsStart(html) {
+    const shell = readFileSync(new URL('./src/settings/runtime/settings-start.html', import.meta.url), 'utf8');
+    return html.replace('<!-- settings-start -->', () => shell);
+}
+
 // 两个入口共用一份静态控件和挂载点。设置窗在构建期取正文，跳过主窗的
 // JSONEditor / Ace / xterm 同步脚本、启动闪屏和 5 秒强制显示主界面的计时器。
 function settingsEntry() {
@@ -51,7 +57,7 @@ function settingsEntry() {
                 if (!settings) return html.replace('<!-- shared-theme -->', () => theme);
                 const body = source.match(/<!-- shared-app-start -->([\s\S]*?)<!-- shared-app-end -->/)?.[1];
                 if (!theme || !body) throw new Error('找不到设置窗共用的主题或应用正文');
-                return html.replace('<!-- shared-theme -->', () => theme)
+                return withSettingsStart(html).replace('<!-- shared-theme -->', () => theme)
                     .replace('<!-- shared-app -->', () => body.replaceAll('<img ', '<img loading="lazy" '));
             },
         },
@@ -80,7 +86,7 @@ function settingsStandaloneEntry() {
                 }
                 if (end < 0) throw new Error('设置对话框族边界不完整');
                 const body = source.slice(start, end);
-                return html.replace('<!-- shared-theme -->', () => theme)
+                return withSettingsStart(html).replace('<!-- shared-theme -->', () => theme)
                     .replace('<!-- settings-modal -->', () => body.replaceAll('<img ', '<img loading="lazy" '));
             },
         },

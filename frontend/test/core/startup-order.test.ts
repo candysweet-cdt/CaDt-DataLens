@@ -25,6 +25,22 @@ test('设置窗只预加载主模块及静态依赖，保留动态分支懒加�
     assert.equal(plugin.transformIndexHtml('other', {path:'/memo.html', bundle}), 'other');
 });
 
+test('两个设置入口在面板前内联主题和骨架，允许慢启动重载', async () => {
+    const {loadConfigFromFile} = await import('vite');
+    const loaded = await loadConfigFromFile({command:'build', mode:'production'}, join(frontend, 'vite.config.js'));
+    for (const [file, name] of [['settings.html', 'cadt-settings-entry'], ['settings-standalone.html', 'cadt-settings-standalone']]) {
+        const entry = loaded?.config.plugins?.find((p: any) => p.name === name) as any;
+        const html = entry.transformIndexHtml.handler(readFileSync(join(frontend, file), 'utf8'), {path: '/' + file});
+        const boot = html.indexOf('<script data-boot-theme>');
+        const skeleton = html.indexOf('id="settings-start"');
+        assert.ok(boot >= 0 && boot < skeleton && skeleton < html.indexOf('id="dlg-settings"'), file);
+        for (const token of ['--settings-content-bg', '--settings-nav-bg', '--card-bg']) {
+            assert.ok(html.slice(0, skeleton).includes('var(' + token), file + ': ' + token);
+        }
+        assert.match(html, /<a [^>]*hidden>重新加载<\/a>/);
+    }
+});
+
 test('打开方式同步走显式 setter，不赋值给 const 快照', () => {
     assert.ok(settingsUi.includes('function setSyncedOpenMode(value: string | null)'));
     assert.ok(settingsUi.includes('setSyncedOpenMode, setTheme'));
