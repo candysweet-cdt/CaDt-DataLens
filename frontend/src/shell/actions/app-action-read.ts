@@ -111,12 +111,11 @@ export function createAppReadActions(deps: AppReadDeps): Record<string, (p: any,
             const startLine = Math.max(1, Math.round(Number(p.startLine) || 1));
             const endLine = p.endLine != null && p.endLine !== '' ? Math.max(startLine, Math.round(Number(p.endLine))) : 0;
             const maxChars = Math.max(1000, Math.min(60000, Math.round(Number(p.maxChars) || 20000)));
-            let content = endLine ? allLines.slice(startLine - 1, endLine).join('\n') : text;
-            let truncated = endLine ? endLine < allLines.length : text.length > maxChars;
-            if (content.length > maxChars) {
-                content = content.slice(0, maxChars);
-                truncated = true;
-            }
+            const last = Math.min(endLine || allLines.length, allLines.length);
+            const selected = allLines.slice(startLine - 1, last).join('\n');
+            const content = selected.slice(0, maxChars);
+            const truncated = last < allLines.length || selected.length > maxChars;
+            const actualEnd = startLine > last ? null : startLine + content.split('\n').length - 1;
             return {
                 name: doc.name,
                 path: doc.path || '',
@@ -124,7 +123,8 @@ export function createAppReadActions(deps: AppReadDeps): Record<string, (p: any,
                 totalLines: allLines.length,
                 totalChars: text.length,
                 startLine,
-                endLine: endLine || undefined,
+                endLine: actualEnd,
+                requestedEndLine: endLine || undefined,
                 truncated,
                 content,
             };
@@ -152,7 +152,8 @@ export function createAppReadActions(deps: AppReadDeps): Record<string, (p: any,
                 tiles: report.tiles || [],
                 cacheBytes: Number(report.cacheBytes) || 0,
                 dataBytes: Number(report.dataBytes) || 0,
-                truncated: !!report.truncated,
+                truncated: !!report.truncated || items.length > 120,
+                totalItems: items.length,
                 pending: report.pending || [],
                 scannedAt: Number(report.scannedAt) || 0,
                 items: items.slice(0, 120),

@@ -500,11 +500,12 @@ export function createEditorUtil(deps: EditorUtilDeps) {
         .catch((e: any) => deps.flash('用默认应用打开失败：' + e, true));
     }
 
-    function reopenClosedTab() {
-    const entry = deps.closedTabs.pop();
-    if (!entry) return;
-    deps.activityLog.log('tab.reopen', entry.name, {});
-    deps.openPath(entry.path);
+    async function reopenClosedTab() {
+        const entry = deps.closedTabs.pop();
+        if (!entry) return null;
+        deps.activityLog.log('tab.reopen', entry.name, {});
+        await deps.openPath(entry.path);
+        return entry.path;
     }
 
     return {

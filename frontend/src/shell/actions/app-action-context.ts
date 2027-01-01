@@ -547,7 +547,7 @@ export function createAppStateActions(deps: AppStateActionsDeps) {
             const terminalUI = deps.terminalUI();
             const lines = Math.max(1, Math.min(200, Math.round(Number(p.lines) || 40)));
             const sessions: any[] = [];
-            for (const session of terminalUI.sessions.values()) {
+            for (const session of terminalUI?.sessions?.values() ?? []) {
                 sessions.push({
                     id: session.id,
                     label: session.customName || session.defaultLabel || session.baseName || '',
@@ -555,10 +555,13 @@ export function createAppStateActions(deps: AppStateActionsDeps) {
                     active: session.id === terminalUI.activeId,
                 });
             }
-            const target = p.id ? terminalUI.sessions.get(String(p.id)) : (terminalUI.sessions.get(terminalUI.activeId) || null);
+            const target = terminalUI?.sessions?.get(p.id ? String(p.id) : terminalUI.activeId);
+            const buffer = target?.term?.buffer?.active;
             return {
                 open: !!(terminalUI && terminalUI.open),
-                activeId: terminalUI.activeId || '',
+                activeId: terminalUI?.activeId || '',
+                tailAvailable: !!buffer,
+                truncated: !!buffer && buffer.length > lines,
                 sessions,
                 tailSessionId: target ? target.id : '',
                 tail: target ? appActionTermTail(target.term, lines) : '',
@@ -573,6 +576,7 @@ export function createAppStateActions(deps: AppStateActionsDeps) {
                 mode: explorer && explorer.getMode ? explorer.getMode() : '',
                 root: (explorer && explorer.getRoot ? explorer.getRoot() : '') || '',
                 selectionCount: selection.length,
+                truncated: selection.length > 50,
                 selection: selection.slice(0, 50).map((item: any) => ({path: item.path, name: item.name, isDir: !!item.isDir})),
             };
         },
@@ -582,8 +586,11 @@ export function createAppStateActions(deps: AppStateActionsDeps) {
             const changes: any[] = [];
             for (const [path, state] of gitStateCache.map) changes.push({path, state});
             changes.sort((a: any, b: any) => a.path.localeCompare(b.path));
-            const counts = {};
-            for (const change of changes) (counts as Record<string, number>)[change.state] = ((counts as Record<string, number>)[change.state] || 0) + 1;
+            const counts: Record<string, number> = {};
+            for (const change of changes) counts[change.state] = (counts[change.state] || 0) + 1;
+            // 后端在缓存之前已经分别限制已跟踪和未跟踪条数。
+            const untrackedTotal = gitStateCache.untrackedTotal ?? counts.untracked ?? 0;
+            const changesTotal = gitStateCache.changesTotal ?? (changes.length - (counts.untracked || 0));
             const activeKey = file && file.path ? String(file.path).replace(/\\/g, '/') : '';
             return {
                 available: !!(gitStateCache.available && gitStateCache.dir),
@@ -591,9 +598,16 @@ export function createAppStateActions(deps: AppStateActionsDeps) {
                 branch: gitStateCache.branch || '',
                 reason: gitStateCache.reason || '',
                 counts,
-                total: changes.length,
+                repoRoot: gitStateCache.repoRoot || gitStateCache.dir || '',
+                head: gitStateCache.head || '',
+                stale: !!gitStateCache.stale,
+                changesTotal,
+                untrackedTotal,
+                total: changesTotal + untrackedTotal,
+                loaded: changes.length,
+                countsPartial: !!gitStateCache.truncated,
                 changes: changes.slice(0, 300),
-                truncated: changes.length > 300,
+                truncated: !!gitStateCache.truncated || changes.length > 300,
                 activeFileState: activeKey ? (gitStateCache.map.get(activeKey) || '') : '',
             };
         },

@@ -37,23 +37,30 @@ export function createAppTabActions(deps: AppTabsDeps): Record<string, (p: any, 
         close_tab: (p) => {
             const target = p.target == null ? 'active' : p.target;
             if (target === 'all') {
-                deps.closeDocsWithConfirm(deps.docs().slice(), '关闭全部标签页？未保存的修改将丢弃。');
-                return {closing: 'all', count: deps.docs().length};
+                const targets = deps.docs().slice();
+                const count = targets.length;
+                const pendingConfirmation = targets.some(doc => doc.dirty);
+                deps.closeDocsWithConfirm(targets, '关闭全部标签页？未保存的修改将丢弃。');
+                return {closing: 'all', count, pendingConfirmation};
             }
             if (target === 'unmodified') {
                 const list = deps.docs().filter((doc: any) => !doc.dirty);
                 deps.closeDocsWithConfirm(list.slice(), '关闭全部未修改标签页？');
-                return {closing: 'unmodified', count: list.length};
+                return {closing: 'unmodified', count: list.length, pendingConfirmation: false};
             }
             const doc = deps.appActionResolveDoc(target);
             if (!doc) throw new Error('找不到标签：' + target);
             const info = deps.appActionDocInfo(doc);
             deps.requestCloseDoc(doc);
-            return {closing: info, note: info.dirty ? '该标签有未保存修改，已弹出确认框等待用户选择' : '已关闭'};
+            // 空白草稿可能有 dirty 标记但会直接关闭，按请求后的实际状态报告。
+            const pendingConfirmation = deps.docs().includes(doc);
+            return {closing: info, pendingConfirmation, note: pendingConfirmation ? '该标签有未保存修改，已弹出确认框等待用户选择' : '已关闭'};
         },
-        reopen_closed_tab: (p) => {
-            deps.reopenClosedTab();
-            return {active: deps.appActionDocInfo(deps.file())};
+        reopen_closed_tab: async () => {
+            const requestedPath = await deps.reopenClosedTab();
+            const reopened = requestedPath ? deps.findDocByPath(requestedPath) : null;
+            return {active: deps.appActionDocInfo(deps.file()), requestedPath: requestedPath || null,
+                reopened: reopened ? deps.appActionDocInfo(reopened) : null};
         },
         move_tab: (p) => {
             const src = deps.appActionResolveDoc(p.source);
