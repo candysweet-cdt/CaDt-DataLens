@@ -249,6 +249,16 @@ function Update-PortableExe {
 
 # ---------- 主流程 ----------
 try {
+    # 本地重建先同步绑定类型；跳过测试也要使用最新声明。独立门禁仍只检查。
+    Write-Host "同步前端绑定类型（backend.d.ts）" -ForegroundColor Cyan
+    Push-Location $root
+    try {
+        & node scripts/gen-backend-types.mjs
+        if ($LASTEXITCODE -ne 0) { throw "生成 backend.d.ts 失败（退出码 $LASTEXITCODE）" }
+    } finally {
+        Pop-Location
+    }
+
     if (-not $SkipTest) {
         Remove-Item $testLog -ErrorAction SilentlyContinue
         Write-Host "[1/2] 测试门（输出同时写入 $testLog）" -ForegroundColor Cyan
@@ -266,9 +276,7 @@ try {
         $prevEAP = $ErrorActionPreference
         $ErrorActionPreference = "Continue"
 
-        # 绑定面一致性：d.ts 由 testdata/app_bindings_baseline.txt 生成，后端改了绑定面却没
-        # 重跑生成器时这里当场红（typecheck 只验 d.ts 自洽，验不出它与基线脱节）。当前位于 Go
-        # 测试之前、前端测试之前，失败计入 feFail 走同一套失败摘要与「跳过强行构建」流程。
+        # 生成后仍校验一致性，防止测试开始前绑定源或生成产物再次变化。
         Write-Host ""
         Write-Host "—— 绑定类型一致性（gen-backend-types --check）——" -ForegroundColor DarkGray
         Push-Location $root
