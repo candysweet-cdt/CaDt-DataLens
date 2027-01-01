@@ -8,6 +8,7 @@ require (
 	desktopprobe v0.0.0
 	git.sr.ht/~jackmordaunt/go-toast/v2 v2.0.3
 	github.com/aymanbagabas/go-pty v0.2.3
+	github.com/coder/websocket v1.8.14
 	github.com/wailsapp/go-webview2 v1.0.22
 	github.com/wailsapp/wails/v3 v3.1.0
 	golang.org/x/sys v0.49.0
@@ -17,7 +18,6 @@ require (
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
-	github.com/coder/websocket v1.8.14 // indirect
 	github.com/creack/pty v1.1.24 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/ebitengine/purego v0.11.1 // indirect

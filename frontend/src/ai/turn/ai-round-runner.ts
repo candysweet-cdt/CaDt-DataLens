@@ -19,7 +19,7 @@ import {AI_DEFAULT_SYSTEM_PROMPT, aiEstimateToolsTokens, aiIsContextOverflowErro
 import {planModeBlock} from '../core/ai-system-context.ts';
 import {isDiscussionSideChat} from '../session/ai-session-scope.ts';
 import {visualDisabled} from '../session/ai-session-visual-mode.ts';
-import {normalizeUsageConfig} from '../core/ai-config-model.ts';
+import {inferenceRequestConfig, normalizeUsageConfig} from '../core/ai-config-model.ts';
 import {hasCompleteToolPairs, prepareRoundCompact, projectCompactHistory, shrinkOverflowHistory} from './ai-round-compact.ts';
 import {estimateApiMessagesContext, estimateApiMessagesTokens} from '../chat/ai-token-estimate.ts';
 import {planApprovalKey} from '../chat/ai-plan-approval.ts';
@@ -585,27 +585,34 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         const requestId = s.roundId;
         // 断点续写提示已并入本次 apiMessages：发出即消费，之后的工具续轮 / 下一轮不再重复携带。
         s.continuationPrompt = undefined;
-        if (!s.bridgeAnswer) previous.set(s, {
-            assistant: s.assistant, size: apiMessages.length, prefix: finalPacket ?? packetPrefix(s, apiMessages),
-        });
-        const result = deps.backend.AISendChat(requestId, s.profileCfg, apiMessages, s.tools, deps.getConfig().retryMax);
-        if (result && typeof result.then === 'function') {
-            result.catch((e: any) => {
-                // 工具续轮沿用同一个流对象，迟到的拒绝还需要按请求 ID 校验归属。
-                if (!ownsTurn(s) || s.roundId !== requestId || s.closedRoundId === requestId) return;
-                handleRoundSendError(((e as any) && (e as any).message) || String(e || '请求失败'), s, apiMessages);
+        const failed = (error: unknown) => {
+            // 工具续轮沿用同一个流对象，迟到的拒绝还需要按请求 ID 校验归属。
+            if (!ownsTurn(s) || s.roundId !== requestId || s.closedRoundId === requestId) return;
+            handleRoundSendError(error, s, apiMessages);
+        };
+        try {
+            if (!s.bridgeAnswer) previous.set(s, {
+                assistant: s.assistant, size: apiMessages.length, prefix: finalPacket ?? packetPrefix(s, apiMessages),
             });
+            const config = deps.getConfig();
+            const cfg = inferenceRequestConfig(s.profileCfg, config.profiles, s.sessionId, s.bridgeAnswer ? null : 'chat');
+            const result = deps.backend.AISendChat(requestId, cfg, apiMessages, s.tools, config.retryMax);
+            if (result && typeof result.then === 'function') result.catch(failed);
+        } catch (error) {
+            failed(error);
         }
     }
 
     // 发送失败处理：账号分组轮换端口有机会换成员原样重发（apiMessages / roundId 不变；
     // onRequestError 每次标记一个成员失效，成员有限 → 环必然终止）；无端口 / 无成员可切时
     // 照旧走错误收尾。
-    function handleRoundSendError(message: any, s: any, apiMessages: any[]) {
+    function handleRoundSendError(error: any, s: any, apiMessages: any[]) {
+        const message = error?.message || String(error || '请求失败');
         if (s.stopped) {
             s.assistant.status = 'stopped';
             return finishStream(s);
         }
+        if (error?.noReplay === true) return finishStreamError(message, s, true);
         if (deps.accountRotation && !s.firstTokenAt && !s.toolCalls.size) {
             const retryCfg = deps.accountRotation.onRequestError(s, message);
             if (retryCfg) {
@@ -674,7 +681,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         finishStream(s);
     }
 
-    function finishStreamError(message: any, target: any) {
+    function finishStreamError(message: any, target: any, noReplay = false) {
         const current = target;
         if (!ownsTurn(current)) return;
         // 插桩点 agent/request-error（Cordis waterfall）：请求失败时，插件可改写错误文案；
@@ -685,10 +692,13 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         });
         if (typeof hooked === 'string') text = hooked;
         const session = deps.sessionById(current.sessionId);
-        // 仅重试未产生输出的物理请求，禁止重发用户轮。
-        const recover = !!session && !current.stopped && !current.overflowRecovered &&
-            aiIsContextOverflowError(String(message));
-        if (session && aiIsContextOverflowError(String(message))) {
+        // 上游可能已处理请求。即使没有首字也不能压缩后重发或让持续模式自动续跑。
+        if (noReplay) {
+            current.goalFailure = {...current.goalFailure, kind: 'fatal'};
+            current.overflowRecovered = true;
+        }
+        if (!noReplay && session && aiIsContextOverflowError(String(message))) {
+            const recover = !current.stopped && !current.overflowRecovered;
             current.overflowRecovered = true;
             if (recover && deps.compact.startBoundary && !current.bridgeAnswer && !current.assistant.content && !current.assistant.reasoning && !current.assistant.thinking &&
                 !current.toolCalls.size && !current.firstTokenAt) {

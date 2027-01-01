@@ -53,6 +53,15 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 	cacheControlDropped := false
 	// 同一请求所有重试共享排队预算：避免 retryMax × 30 分钟叠加成数小时。
 	queueBudget := &queueBudget{}
+	slotTaken := false
+	if cfg.PreferWebSocket && t.deps.AcquireSocket != nil {
+		turn := wsTurn{t: t, cfg: cfg, id: id, emit: emit, touch: touch, budget: queueBudget, retries: retryMax}
+		if handled, err := turn.try(ctx, messages, tools); handled {
+			return err
+		}
+		slotTaken = turn.slotTaken
+		retryMax = turn.retries
+	}
 	wireCtx, stopWire := context.WithCancel(ctx)
 	defer stopWire()
 	for attempt := 0; ; attempt++ {
@@ -68,14 +77,18 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 		// 本地限流：RPM 超阈值、或正处在 429 回灌的冻结期，就在客户端排队。
 		// 每次重试都重新取名额（重试本身也是一次请求）。排队中持续喂看门狗并上报
 		// ai-queue 事件，详见 ratelimit.go。
-		if err := acquireSlot(ctx, cfg, id, emit, touch, queueBudget); err != nil {
-			return fmt.Errorf("请求 AI 接口失败：%w", err)
+		if !slotTaken {
+			if err := acquireSlot(ctx, cfg, id, emit, touch, queueBudget); err != nil {
+				return fmt.Errorf("请求 AI 接口失败：%w", err)
+			}
 		}
+		slotTaken = false
 
 		client := &http.Client{Transport: t.chatHTTP}
 		if cfg.BoundRoute {
 			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		}
+		req, metrics := traceHTTP(req)
 		resp, err := client.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -226,35 +239,7 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 				predictPatchIssue(cfg.ExtraBody) == ""
 		}
 		contracts, _ := req.Context().Value(wireToolKey{}).(map[string]*wireToolContract)
-		wrapped := func(event string, payload any) {
-			switch event {
-			case EventToolCall:
-				if p, ok := payload.(ToolCallPayload); ok && p.Name != "" {
-					p.Contract = contracts[p.Name]
-					payload = p
-				}
-				batcher.send(event, payload)
-			case EventThink, EventChunk:
-				if p, ok := payload.(ChunkPayload); ok {
-					batcher.add(event, p.Delta)
-					return
-				}
-				batcher.send(event, payload)
-			case EventDone, EventError:
-				batcher.flushNow()
-				if event == EventDone {
-					// 请求日志要显示状态码：成功流的响应码只有这一层拿得到，补进 done 载荷。
-					if p, ok := payload.(DonePayload); ok {
-						p.StatusCode = resp.StatusCode
-						p.SourceReusable = reusable()
-						payload = p
-					}
-				}
-				batcher.send(event, payload)
-			default:
-				batcher.send(event, payload)
-			}
-		}
+		wrapped := wireEmitter(batcher, contracts, resp.StatusCode, reusable(), metrics(resp))
 		var streamErr error
 		switch ProviderOf(cfg) {
 		case ProviderAnthropic:
@@ -287,6 +272,41 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 		}
 		return aiStreamErrorText(streamErr)
 	}
+}
+
+// wireEmitter 统一两种传输的批处理、实际工具契约与一次性结算。
+func wireEmitter(batcher *aiChunkBatcher, contracts map[string]*wireToolContract, status int, reusable bool, metrics wireMetrics) Emitter {
+	return func(event string, payload any) {
+		switch event {
+		case EventToolCall:
+			if p, ok := payload.(ToolCallPayload); ok && p.Name != "" {
+				p.Contract = contracts[p.Name]
+				payload = p
+			}
+			batcher.send(event, payload)
+		case EventThink, EventChunk:
+			if p, ok := payload.(ChunkPayload); ok {
+				batcher.add(event, p.Delta)
+				return
+			}
+			batcher.send(event, payload)
+		case EventDone, EventError:
+			batcher.flushNow()
+			if event == EventDone {
+				// 请求日志要显示状态码：成功流的响应码只有这一层拿得到，补进 done 载荷。
+				if p, ok := payload.(DonePayload); ok {
+					p.StatusCode = status
+					p.Transport, p.ConnectionReuse, p.SentBytes = metrics.transport, metrics.reuse, metrics.bytes
+					p.SourceReusable = reusable
+					payload = p
+				}
+			}
+			batcher.send(event, payload)
+		default:
+			batcher.send(event, payload)
+		}
+	}
+
 }
 
 // ===== 重试与错误判定 =====
@@ -476,54 +496,11 @@ func aiMaxTokensLimitFromError(body []byte) int {
 
 // ===== URL 与请求构造 =====
 func (t *Transport) buildChatRequest(ctx context.Context, cfg Config, messages []Message, tools []ToolDef) (*http.Request, error) {
+	endpoint, payload, err := buildWirePayload(cfg, messages, tools)
+	if err != nil {
+		return nil, err
+	}
 	provider := ProviderOf(cfg)
-	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
-
-	var (
-		endpoint string
-		payload  map[string]any
-		err      error
-	)
-	messages, err = wireToolHistory(messages)
-	if err != nil {
-		return nil, err
-	}
-	switch provider {
-	case ProviderAnthropic:
-		endpoint = AnthropicMessagesURL(base, cfg.FullURL)
-		payload, err = aiBuildAnthropicBody(cfg, messages, tools)
-	case ProviderResponses:
-		endpoint = aiResponsesURL(base, cfg.FullURL)
-		payload, err = aiBuildResponsesBody(cfg, messages, tools)
-	default:
-		endpoint = aiOpenAIChatURL(base, cfg.FullURL)
-		payload, err = aiBuildOpenAIBody(cfg, messages, tools)
-	}
-	if err != nil {
-		return nil, err
-	}
-	// 账号级「系统提示词注入」：在协议构造之后、补丁之前拼到系统提示词最前面
-	// （补丁本就不能覆盖 messages/system/instructions 这些载体键）。
-	aiApplySystemInject(payload, provider, cfg.SystemPromptInject)
-	// 自定义推理映射（reasoningBody）先合并，再由插件 provider 的请求体补丁覆盖；
-	// 骨架字段由 aiApplyReasoningBody 拒绝。
-	aiApplyReasoningBody(payload, cfg.ReasoningBody)
-	// 插件 provider 的每轮请求体补丁统一在这里合并；stream 恒为 true，SSE 解码依赖流式响应。
-	aiApplyBodyPatch(payload, cfg.ExtraBody)
-	// 只读能力投影与关闭意图位绝不透传到请求体（插件补丁也不能把它们塞进去）。
-	delete(payload, "catalogControl")
-	delete(payload, "catalogOffRequested")
-	// 预测请求在补丁之后落最终约束并回读校验：补丁不能覆盖工具开关、输出预算与缓存策略。
-	if cfg.PredictNext {
-		if err := predictFinalize(payload, provider, tools, cfg.ExtraBody, cfg); err != nil {
-			return nil, err
-		}
-	} else if cfg.CatalogControl != nil {
-		// v2 主请求按意图编码：验证投影、显式关闭走共享的协议编码纯函数、检查四键互斥。
-		if err := applyMainControl(payload, provider, cfg); err != nil {
-			return nil, err
-		}
-	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -540,6 +517,60 @@ func (t *Transport) buildChatRequest(ctx context.Context, cfg Config, messages [
 		return nil, configFailure(err)
 	}
 	return req, nil
+}
+
+// buildWirePayload 统一处理历史配对、协议投影、注入与校验，传输层只负责封装。
+func buildWirePayload(cfg Config, messages []Message, tools []ToolDef) (string, map[string]any, error) {
+	provider := ProviderOf(cfg)
+	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+
+	var (
+		endpoint string
+		payload  map[string]any
+		err      error
+	)
+	messages, err = wireToolHistory(messages)
+	if err != nil {
+		return "", nil, err
+	}
+	switch provider {
+	case ProviderAnthropic:
+		endpoint = AnthropicMessagesURL(base, cfg.FullURL)
+		payload, err = aiBuildAnthropicBody(cfg, messages, tools)
+	case ProviderResponses:
+		endpoint = aiResponsesURL(base, cfg.FullURL)
+		payload, err = aiBuildResponsesBody(cfg, messages, tools)
+	default:
+		endpoint = aiOpenAIChatURL(base, cfg.FullURL)
+		payload, err = aiBuildOpenAIBody(cfg, messages, tools)
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	// 账号级「系统提示词注入」：在协议构造之后、补丁之前拼到系统提示词最前面
+	// （补丁本就不能覆盖 messages/system/instructions 这些载体键）。
+	aiApplySystemInject(payload, provider, cfg.SystemPromptInject)
+	// 自定义推理映射（reasoningBody）先合并，再由插件 provider 的请求体补丁覆盖；
+	// 骨架字段由 aiApplyReasoningBody 拒绝。
+	aiApplyReasoningBody(payload, cfg.ReasoningBody)
+	// 插件 provider 的每轮请求体补丁统一在这里合并；stream 恒为 true，SSE 解码依赖流式响应。
+	aiApplyBodyPatch(payload, cfg.ExtraBody)
+	// 只读能力投影与关闭意图位绝不透传到请求体（插件补丁也不能把它们塞进去）。
+	delete(payload, "catalogControl")
+	delete(payload, "catalogOffRequested")
+	// 预测请求在补丁之后落最终约束并回读校验：补丁不能覆盖工具开关、输出预算与缓存策略。
+	if cfg.PredictNext {
+		if err := predictFinalize(payload, provider, tools, cfg.ExtraBody, cfg); err != nil {
+			return "", nil, err
+		}
+	} else if cfg.CatalogControl != nil {
+		// v2 主请求按意图编码：验证投影、显式关闭走共享的协议编码纯函数、检查四键互斥。
+		if err := applyMainControl(payload, provider, cfg); err != nil {
+			return "", nil, err
+		}
+	}
+
+	return endpoint, payload, nil
 }
 
 // fullOrURL：FullURL 打开时把 base 原样当完整端点（仅剥尾部斜杠），否则按协议拼路径。

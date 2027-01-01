@@ -7,6 +7,7 @@ import (
 	"desktopprobe/engine"
 	"errors"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,6 +100,7 @@ import (
 	"datalens/internal/wipeguard"
 	"datalens/internal/workspacemark"
 	"datalens/internal/workspaceprofile"
+	"datalens/internal/wsconn"
 )
 
 const appVersion = "v1.5.0"
@@ -189,6 +191,7 @@ type App struct {
 	*fsops.FS                                    // 目录与条目操作（internal/fsops）
 	*debugconsole.Console                        // 调试控制台日志（internal/debugconsole）
 	*aichat.Chat                                 // AI 对话与流注册表（internal/aichat）
+	sockets                *wsconn.SocketPool    // 仅内部使用，不提升为前端绑定
 	*integration.Registrar                       // Windows 文件关联 / 右键菜单 / PATH（internal/integration）
 	*mcpsamples.Samples                          // 内置 MCP 示例（internal/mcpsamples）
 	*sessionstore.Service                        // AI 会话磁盘存储（internal/sessionstore）
@@ -591,7 +594,12 @@ func NewApp() *App {
 		Emit:       emitBridgeWake,
 		Logf:       writeAppLog,
 	})
+	a.sockets = wsconn.NewSocketPool(16)
 	transport := aitransport.New(aitransport.Deps{
+		HasSocket: a.sockets.HasSocket,
+		AcquireSocket: func(req *http.Request, rt http.RoundTripper, key string, idle time.Duration, limit int64) (aitransport.WSLease, *http.Response, error) {
+			return a.sockets.Acquire(req, rt, key, idle, limit)
+		},
 		Logf:           writeAppLog,
 		Version:        appVersion,
 		LogsDir:        applog.Dir,

@@ -102,6 +102,9 @@ func TestPredictOpenAIChatBodyAndNaturalEnd(t *testing.T) {
 	if !done.NaturalEnd {
 		t.Fatal("正常 stop + 有正文应标记自然结束")
 	}
+	if done.Transport != "http" || done.ConnectionReuse != "new" || done.SentBytes <= 0 {
+		t.Fatalf("预测请求必须记录独立 HTTP 连接和请求体大小：%+v", done)
+	}
 	if done.StatusCode != http.StatusOK {
 		t.Fatalf("statusCode = %d", done.StatusCode)
 	}

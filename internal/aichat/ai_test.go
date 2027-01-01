@@ -403,6 +403,60 @@ func TestAISendChatStopCancels(t *testing.T) {
 	t.Fatalf("stream entry did not clean up")
 }
 
+// 顾问请求不能因为 AISendChat 已返回而被当成「已停止」取消。
+func TestAdvisorStreamSurvivesSendReturn(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		time.Sleep(60 * time.Millisecond)
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"第二意见\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	id := aitransport.AdvisorIDPrefix + "survives-send-return"
+	chunks := make(chan string, 4)
+	done := make(chan aitransport.DonePayload, 1)
+	errs := make(chan aitransport.ErrorPayload, 1)
+	chat := newTestChat(Deps{Emit: func(event string, payload any) {
+		switch event {
+		case aitransport.EventChunk:
+			chunks <- payload.(aitransport.ChunkPayload).Delta
+		case aitransport.EventDone:
+			done <- payload.(aitransport.DonePayload)
+		case aitransport.EventError:
+			errs <- payload.(aitransport.ErrorPayload)
+		}
+	}})
+	cfg := aitransport.Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "m", Proxy: "direct", APIKey: "test"}
+	if err := chat.AISendChat(id, cfg, []aitransport.Message{{Role: "user", Content: "q"}}, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer chat.AIStop(id)
+	select {
+	case p := <-done:
+		if p.FinishReason == "stopped" {
+			t.Fatalf("顾问请求在 AISendChat 返回后被立即取消：%+v", p)
+		}
+	case p := <-errs:
+		t.Fatalf("顾问请求失败：%+v", p)
+	case <-time.After(5 * time.Second):
+		t.Fatal("顾问请求未结束")
+	}
+	text := ""
+	collect:
+	for {
+		select {
+		case d := <-chunks:
+			text += d
+		default:
+			break collect
+		}
+	}
+	if text != "第二意见" {
+		t.Fatalf("顾问正文 = %q", text)
+	}
+}
+
 func TestAISendChatContainsStreamPanic(t *testing.T) {
 	for _, test := range []struct {
 		name  string

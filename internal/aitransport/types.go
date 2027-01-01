@@ -62,8 +62,8 @@ const (
 	// 另外三次恰好卡在旧的 8 秒上被掐断。20 秒留出余量，晚到的建议仍可采纳（TTL 180 秒）。
 	PredictTimeout = 20 * time.Second
 	// AdvisorIDPrefix 是独立顾问请求的标识。前缀不含会话 id，避免主会话的停止前缀误杀顾问。
+	// 顾问与普通请求共用同一个空闲超时（cfg.IdleTimeoutSec），不另设总期限。
 	AdvisorIDPrefix = "ai-advisor-"
-	AdvisorTimeout  = 30 * time.Second
 )
 
 // ErrPredictTimeout 是预测请求超过总期限的哨兵（绑定层据此静默收尾，不向主会话报错）。
@@ -134,14 +134,19 @@ func resolveIdleTimeout(sec int) time.Duration {
 // Config 由前端 Profile 组装；API Key 只存在于前端内存与请求头（落盘走前端 DPAPI
 // 加密的 ai-config.json），Go 侧不写入日志、不落盘。
 type Config struct {
-	Provider     string            `json:"provider"`
-	BaseURL      string            `json:"baseURL"`
-	APIKey       string            `json:"apiKey"`
-	Model        string            `json:"model"`
-	Temperature  float64           `json:"temperature"`
-	MaxTokens    int               `json:"maxTokens"`
-	Proxy        string            `json:"proxy,omitempty"`
-	ExtraHeaders map[string]string `json:"extraHeaders,omitempty"`
+	// 仅正式推理发送点投影；不进入请求体、上游请求头或限流分桶。
+	PreferWebSocket bool              `json:"preferWebSocket,omitempty"`
+	WSSessionID     string            `json:"wsSessionId,omitempty"`
+	WSProfileID     string            `json:"wsProfileId,omitempty"`
+	WSPurpose       string            `json:"wsPurpose,omitempty"`
+	Provider        string            `json:"provider"`
+	BaseURL         string            `json:"baseURL"`
+	APIKey          string            `json:"apiKey"`
+	Model           string            `json:"model"`
+	Temperature     float64           `json:"temperature"`
+	MaxTokens       int               `json:"maxTokens"`
+	Proxy           string            `json:"proxy,omitempty"`
+	ExtraHeaders    map[string]string `json:"extraHeaders,omitempty"`
 	// FullURL 把 BaseURL 视作完整端点：原样使用、不再拼接协议路径
 	// （/chat/completions、/v1/messages、/responses）。给端点路径不标准的网关用
 	// （参考 cc-switch 的 isFullUrl）。打开后模型列表仍按 OpenAI 兼容口径推导。
@@ -301,6 +306,10 @@ type DonePayload struct {
 	Usage             *aiUsage `json:"usage,omitempty"`
 	// StatusCode 是这条成功流对应的 HTTP 状态码（请求日志展示用；重试后记最终成功的响应）。
 	StatusCode int `json:"statusCode,omitempty"`
+	// 最终成功的那次 HTTP 请求体或 WS 业务帧，不含握手、重试及协议开销。
+	Transport       string `json:"transport,omitempty"`
+	ConnectionReuse string `json:"connectionReuse,omitempty"`
+	SentBytes       int64  `json:"sentBytes,omitempty"`
 	// NaturalEnd 表示**协议层明确的自然结束**：有终止信号、未被截断、没有拒答、
 	// 没有未结清的工具调用、正文非空。它从归一化之前的原始事件判定——现有
 	// finishReason 缺省或兜底成 stop，拿它反推会把截断与中止误判成自然完成。
@@ -318,6 +327,7 @@ type InterruptedToolError struct{ error }
 func (e *InterruptedToolError) Unwrap() error { return e.error }
 
 type ErrorPayload struct {
+	NoReplay        bool   `json:"noReplay,omitempty"`
 	ToolCallStarted bool   `json:"toolCallStarted,omitempty"`
 	Id              string `json:"id"`
 	Message         string `json:"message"`

@@ -20,7 +20,7 @@ type Interrupted = {
     roundStartedAt: number;
     renderTimer?: ReturnType<typeof setTimeout> | 0;
 };
-type Failure = {id?: string; retryable?: boolean; message?: string; toolCallStarted?: boolean};
+type Failure = {id?: string; retryable?: boolean; noReplay?: boolean; message?: string; toolCallStarted?: boolean};
 type Recovery = Pick<StreamTurnPort, 'newAssistantMessage' | 'startRound' | 'cancelLoopGuard'> & {
     owns: (stream: Interrupted) => boolean;
     retryMax: () => unknown;
@@ -30,7 +30,7 @@ type Recovery = Pick<StreamTurnPort, 'newAssistantMessage' | 'startRound' | 'can
 export function createStreamRecovery(sessions: StreamSessionsPort, ui: Pick<StreamUiPort,
     'renderMessages' | 'setStreaming' | 'showNote'>, turn: Recovery) {
     return function retryTruncated(current: Interrupted, payload: Failure) {
-        if (!payload?.id || payload.id !== current.roundId || !turn.owns(current) || current.finished) return false;
+        if (!payload?.id || payload.noReplay === true || payload.id !== current.roundId || !turn.owns(current) || current.finished) return false;
         const budget = aiStreamRetryBudget(turn.retryMax());
         if (!shouldAutoRetryStream({retryable: payload.retryable, stopped: current.stopped,
             retried: current.streamRetried, budget}) || aiIsContextOverflowError(payload.message || '')) return false;

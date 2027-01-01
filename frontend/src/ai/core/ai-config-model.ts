@@ -5,7 +5,7 @@
 // 旧版本 exe 回滚后仍能读到一份可用配置；新逻辑一律以 models[] 为准。
 import {USAGE_OAUTH_PROVIDER_IDS, USAGE_PLAN_IDS, USAGE_TEMPLATE_KEYS} from '../usage/ai-usage-templates.ts';
 import {newId} from '../../core/id.ts';
-import {parseTokenAmount as parseEditorTokenAmount, formatTokenAmount as formatEditorTokenAmount} from '../../core/ai-settings/account-editor-model.ts';
+import {accountWebSocketEnabled, parseTokenAmount as parseEditorTokenAmount, formatTokenAmount as formatEditorTokenAmount} from '../../core/ai-settings/account-editor-model.ts';
 import {attachPrivacyOwner} from '../../core/ai-settings/privacy-policy.ts';
 import {
     OPENAI_REASONING_LEVELS, isExplicitAutoReasoning, isOpenAIReasoningLevel,
@@ -93,10 +93,20 @@ export function effectiveContextWindow(baseWindow: number | string | undefined, 
     return limit > 0 ? Math.min(limit, base) : base;
 }
 
-// 该模型窗口下可选择的档位（严格小于模型窗口的固定档）；空数组 = 隐藏整个设置。
-export function ctxLimitTiersFor(baseWindow: number | string | undefined) {
+// 会话显式选档优先，其次取模型默认档。两者都未设置时使用完整能力窗口。
+export function modelSessionWindow(entry: {contextWindow?: number; defaultCtxLimit?: number} | null | undefined, override?: number) {
+    return effectiveContextWindow(entry?.contextWindow || 128000, override || entry?.defaultCtxLimit);
+}
+
+// 除固定档外保留本会话正在使用的自定义上限，便于在小窗口模型上也能切回默认。
+export function ctxLimitTiersFor(baseWindow: number | string | undefined, currentLimit = 0) {
     const base = Math.max(0, Math.round(Number(baseWindow)) || 0);
-    return CTX_LIMIT_TIERS.filter((tier) => tier < base);
+    const tiers = CTX_LIMIT_TIERS.filter((tier) => tier < base);
+    if (currentLimit > 0 && currentLimit < base && !tiers.includes(currentLimit)) {
+        tiers.push(currentLimit);
+        tiers.sort((a, b) => a - b);
+    }
+    return tiers;
 }
 
 // ===== 模态与模型条目 =====
@@ -159,6 +169,10 @@ export function normalizeModelEntry(raw: unknown, idGen?: (() => string) | null)
         thinkingBudget: clampNumber(source.thinkingBudget, THINKING_BUDGET_MIN, THINKING_BUDGET_MAX, 8000),
         // 每分钟请求数上限（0 = 不限）：超出在 Go 侧排队，避免并发把接口打到 429。
         // 这是**偏好**不是能力，所以不进 model-catalog（那张表只管事实）。
+        ...(normalizeCtxLimit(source.defaultCtxLimit) >= CONTEXT_WINDOW_MIN
+            ? {defaultCtxLimit: normalizeCtxLimit(source.defaultCtxLimit)} : {}),
+        ...(Number.isSafeInteger(source.roundLimit) && Number(source.roundLimit) > 0
+            ? {roundLimit: Number(source.roundLimit)} : {}),
         rpm: clampNumber(source.rpm, 0, 6000, 0),
         // 用户给这条模型写的备注（模型选择器行内小字 / 设置编辑器末行）：纯偏好，
         // 不进 model-catalog，也不参与请求。缺字段 = 空串，零迁移。
@@ -869,6 +883,29 @@ export type ModelRequestConfig = {
     idleTimeoutSec: number;
 };
 
+// 实际收件人不等同于限流桶 accountId（散账号为空）。与隐私底线一样用 Symbol 随浅拷贝传递，
+// 不进入 JSON、预测快照或通用请求字段；不缓存开关，轮换后身份自然跟着新 cfg 走。
+const REQUEST_PROFILE_ID = Symbol('requestProfileId');
+function attachRequestOwner(cfg: ModelRequestConfig, account?: Partial<AIAppProfile> | null) {
+    return attachPrivacyOwner({...cfg, [REQUEST_PROFILE_ID]: account?.pluginAI ? '' : account?.id || ''}, account);
+}
+
+// 仅在正式推理最后一道发送边界调用。禁用、桥接及缺失账号均不带任何 WS 字段；
+// Go 反序列化字段名不区分大小写，不能信任插件或旧请求对象已有的传输选项。
+export function inferenceRequestConfig(cfg: ModelRequestConfig, profiles: readonly AIAppProfile[] | undefined,
+    sessionId: string, purpose: 'chat' | 'subagent' | null) {
+    const next = {...cfg};
+    for (const key of Object.keys(next)) {
+        if (/^(preferWebSocket|wsSessionId|wsProfileId|wsPurpose)$/i.test(key)) Reflect.deleteProperty(next, key);
+    }
+    const id = (cfg as ModelRequestConfig & {[REQUEST_PROFILE_ID]?: string})?.[REQUEST_PROFILE_ID];
+    if (!purpose || !sessionId?.trim() || !id?.trim()) return next;
+    const profile = profiles?.find(p => p.id === id);
+    if (!profile || profile.pluginAI || !accountWebSocketEnabled(profile) || profile.provider !== cfg.provider ||
+        profile.baseURL !== cfg.baseURL || (profile.fullUrl === true) !== cfg.fullUrl) return next;
+    return {...next, preferWebSocket: true, wsSessionId: sessionId, wsProfileId: id, wsPurpose: purpose};
+}
+
 export function configForModel(account: Partial<AIAppProfile> | null | undefined, entry: Partial<AIAppModelEntry> | null | undefined, idleTimeoutSec?: number | string, catalogHit?: CatalogLookup): ModelRequestConfig {
     const provider = account?.provider === 'anthropic' || account?.provider === 'responses' ? account.provider : 'openai';
     const mode = entry ? normalizeReasoningMode(entry.reasoningMode) : 'default';
@@ -884,7 +921,7 @@ export function configForModel(account: Partial<AIAppProfile> | null | undefined
             entry,
             source: catalogHit,
         });
-        return attachPrivacyOwner({
+        return attachRequestOwner({
             provider,
             baseURL: account ? String(account.baseURL || '') : '',
             apiKey: account ? String(account.apiKey || '') : '',
@@ -976,7 +1013,7 @@ export function configForModel(account: Partial<AIAppProfile> | null | undefined
             thinking = !!(entry && entry.thinking === true) || forcedThinking || (!!catalogHit && (effortOn || bodyOn));
         }
     }
-    return attachPrivacyOwner({
+    return attachRequestOwner({
         provider,
         baseURL: account ? String(account.baseURL || '') : '',
         apiKey: account ? String(account.apiKey || '') : '',

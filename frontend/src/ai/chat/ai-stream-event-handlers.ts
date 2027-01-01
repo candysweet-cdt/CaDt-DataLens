@@ -46,7 +46,7 @@ export type StreamUiPort = {
 // 回合引擎（ai/turn/* 的入口）：流收尾 / 续轮 / 工具批次 / 循环守卫 / 服务端降档。
 export type StreamTurnPort = {
     finish: (stream: any) => void;
-    finishError: (message: string, stream: any) => void;
+    finishError: (message: string, stream: any, noReplay?: boolean) => void;
     startRound: (stream: any) => void;
     scheduleRender: (stream: any) => void;
     reportUsage: (sessionId: string, assistant: any, estimateHint?: {promptTokens?: number, toolCalls?: any, stopped?: boolean}) => void;
@@ -271,8 +271,9 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
     }
 
     function onError(current: any, payload: any, onScreen: boolean) {
+        const noReplay = payload?.noReplay === true;
         current.goalFailure = {
-            kind: payload?.failureKind === 'fatal' ||
+            kind: noReplay || payload?.failureKind === 'fatal' ||
                 /(?:does not support|do not support|not supported).{0,24}tool(?:s| calls?)?|tool(?:s| calls?) (?:is|are) not supported/i.test(String(payload?.message || '')) ? 'fatal' : 'transient',
             code: payload?.failureCode || '', retryAfterMs: Number(payload?.retryAfterMs) || 0,
         };
@@ -284,8 +285,8 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
             deps.turn.finish(current);
             return;
         }
-        if (deps.turn.retryTruncated(current, payload)) return;
-        deps.turn.finishError(payload.message || '请求失败', current);
+        if (!noReplay && deps.turn.retryTruncated(current, payload)) return;
+        deps.turn.finishError(payload.message || '请求失败', current, noReplay);
     }
 
     return {

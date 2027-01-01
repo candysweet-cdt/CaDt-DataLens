@@ -512,10 +512,12 @@ func (t *Transport) streamPredict(ctx context.Context, cancel context.CancelCaus
 	// 用的是「兼容降级」而不是 429/5xx 的重试预算；任意顺序总计最多 3 次 HTTP，
 	// 两条都试过仍失败才如实报错（预测失败只影响这条建议，主对话与用户输入都不受影响）。
 	var resp *http.Response
+	var metrics func(*http.Response) wireMetrics
 	for attempt := 0; ; attempt++ {
 		if attempt >= 3 {
 			return errors.New("预测请求兼容降级次数超限")
 		}
+		req, metrics = traceHTTP(req)
 		resp, err = client.Do(req)
 		if err != nil {
 			return err
@@ -581,6 +583,8 @@ func (t *Transport) streamPredict(ctx context.Context, cancel context.CancelCaus
 			batcher.flushNow()
 			if p, ok := payload.(DonePayload); ok {
 				p.StatusCode = resp.StatusCode
+				m := metrics(resp)
+				p.Transport, p.ConnectionReuse, p.SentBytes = m.transport, m.reuse, m.bytes
 				payload = p
 			}
 			batcher.send(event, payload)

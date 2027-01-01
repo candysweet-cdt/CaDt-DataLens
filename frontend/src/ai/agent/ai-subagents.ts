@@ -1553,7 +1553,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 只替换未执行工具的半截助手消息。工具执行或压缩期间，旧请求已封闭，迟到错误不得重发。
     function retrySubAgentRound(sub: any, payload: any) {
         const s = sub.flow;
-        if (sub.state !== 'running' || s.stopped) return false;
+        if (payload?.noReplay === true || sub.state !== 'running' || s.stopped) return false;
         const budget = aiStreamRetryBudget(getConfig().retryMax);
         if (!shouldAutoRetryStream({
             retryable: !!(payload && payload.retryable),

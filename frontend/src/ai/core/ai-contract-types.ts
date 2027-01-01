@@ -89,6 +89,8 @@ export interface AIAppProfile {
     extraHeaders: Record<string, unknown>;
     /** 完整 URL：true 时把 baseURL 当完整端点原样使用，不再拼接协议路径 */
     fullUrl?: boolean;
+    /** 账号级传输偏好；仅兼容端点且显式为 true 时开启。 */
+    preferWebSocket?: boolean;
     /** 平台键（模型目录 v2 的 catalogPlatform，可空串 = 通用）：不按 vendor / 显示名 / URL 猜 */
     catalogPlatform?: string;
     /** 请求体覆盖：用户手填的 JSON 对象，每轮合并进请求体（缺省 {} = 不覆盖） */

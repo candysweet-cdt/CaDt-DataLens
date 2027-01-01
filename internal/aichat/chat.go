@@ -77,12 +77,8 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 		return err
 	}
 
+	// 顾问请求与普通请求共用同一个空闲超时（cfg.IdleTimeoutSec，即设置里的模型超时），不另设总期限。
 	ctx, cancel := context.WithCancelCause(context.Background())
-	if strings.HasPrefix(sessionId, aitransport.AdvisorIDPrefix) {
-		deadline, stopAdvisor := context.WithTimeoutCause(ctx, aitransport.AdvisorTimeout, errors.New("顾问咨询超时"))
-		defer stopAdvisor()
-		ctx = deadline
-	}
 	entry := &aiStreamEntry{ctx: ctx, cancel: cancel}
 
 	aiStreams.Lock()
@@ -131,12 +127,10 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 			c.emitPanickedStream(sessionId)
 		case doneSent:
 			c.logf("info", "AI 请求结束（%s）", time.Since(started).Round(time.Millisecond))
-		case errors.Is(cause, aitransport.ErrIdleTimeout) && !errors.Is(err, aitransport.ErrStreamTruncated):
+		case errors.Is(cause, aitransport.ErrIdleTimeout) && !errors.Is(err, aitransport.ErrStreamTruncated) && (err == nil || !aitransport.NewErrorPayload(sessionId, err).NoReplay):
 			// cause 是带实际秒数的 idleTimeoutError；用户看到的文案要说清具体阈值。
 			c.emit(sessionId, aitransport.EventError, aitransport.NewErrorPayload(sessionId, cause))
 			c.logf("error", "AI 流中断：%v", cause)
-		case errors.Is(cause, context.DeadlineExceeded) && strings.HasPrefix(sessionId, aitransport.AdvisorIDPrefix):
-			c.emit(sessionId, aitransport.EventError, aitransport.ErrorPayload{Id: sessionId, Message: "顾问咨询超时"})
 		case errors.Is(cause, context.Canceled):
 			if !c.emit(sessionId, aitransport.EventDone, aitransport.DonePayload{Id: sessionId, FinishReason: "stopped"}) {
 				c.emitPanickedStream(sessionId)
@@ -147,7 +141,7 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 			var interrupted *aitransport.InterruptedToolError
 			p := aitransport.NewErrorPayload(sessionId, err)
 			p.ToolCallStarted = toolStarted || errors.As(err, &interrupted)
-			p.Retryable = errors.Is(err, aitransport.ErrStreamTruncated) || errors.Is(err, aitransport.ErrStreamUpstreamError)
+			p.Retryable = !p.NoReplay && (errors.Is(err, aitransport.ErrStreamTruncated) || errors.Is(err, aitransport.ErrStreamUpstreamError))
 			c.emit(sessionId, aitransport.EventError, p)
 			c.logf("error", "AI 请求失败（%s）：%v", time.Since(started).Round(time.Millisecond), err)
 		default:

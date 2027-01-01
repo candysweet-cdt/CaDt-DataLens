@@ -1304,9 +1304,12 @@ func (a *App) teardownAppServices() {
 	}
 	a.closeCaptureDelay() // 还在等的延迟截图气泡：应用都要退了，别把它留在屏幕上
 	a.stopTray()
-	// 应用级服务按启动的逆序收口（表在 app_lifecycle.go：MCP 子进程先关，
-	// 编排引擎最后停）。此前这里是手写的五行，与启动侧各写各的。
+	// 应用级服务按启动的逆序收口（见 app_lifecycle.go）。
 	a.stopAppServices()
+	// 浮窗也能单独发起推理，不能依赖首个主窗口才启动的服务表。
+	if a.sockets != nil {
+		a.sockets.Close()
+	}
 	if a.bridgeBox != nil {
 		a.bridgeBox.Close()
 	}

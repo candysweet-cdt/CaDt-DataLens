@@ -61,6 +61,7 @@ var goLeafPackages = map[string]bool{
 // gitinfo 的绑定签名公开 isolation 的 DTO；隔离的权限规则路径和进程锁复用
 // aipermissions / sessionlock；管家复用 aitransport 的流、模型与工具协议。
 var goEnginePackages = map[string]bool{
+	"wsconn":          true, // 独占租约、连接回收与读写，不依赖具体上层协议
 	"remoteworkspace": true, // 远程只读协议的有状态合成引擎（默认关闭；无 App/监听绑定）
 	"activity":        true, "agentcli": true, "aiartifact": true, "aibacking": true, "aicatalog": true, "presetcatalog": true,
 	"aichat": true, "aiconfig": true, "aigen": true, "aigroups": true,

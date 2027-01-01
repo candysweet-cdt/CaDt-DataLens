@@ -294,6 +294,8 @@ func streamOpenAISSE(body io.Reader, id string, emit Emitter, touch func()) erro
 // responsesStreamEvent：只解析 Responses SSE 里会映射到 ai-* 事件的字段。
 // 网关普遍会在 data JSON 里带 type；event: 行即使存在也不影响，这里逐行只读 data:。
 type responsesStreamEvent struct {
+	Param        string          `json:"param"`
+	Status       json.RawMessage `json:"status"`
 	Type         string          `json:"type"`
 	Delta        string          `json:"delta"`
 	Text         string          `json:"text"`
@@ -306,6 +308,7 @@ type responsesStreamEvent struct {
 	Arguments    string          `json:"arguments"`
 	Item         *responsesItem  `json:"item"`
 	Response     *struct {
+		ID                string          `json:"id"`
 		Status            string          `json:"status"`
 		Output            []responsesItem `json:"output"`
 		IncompleteDetails *struct {
@@ -538,151 +541,36 @@ func responsesEventError(ev responsesStreamEvent) error {
 	return failure.failure(cmp.Or(strings.TrimSpace(ev.Message), "Responses 流式响应失败（"+ev.Type+"）"))
 }
 
-// streamResponsesSSE 把 Responses 事件流归一成现有的 ai-chunk / ai-think /
-// ai-toolcall / ai-done。完整工具调用统一在终态发送。
-func streamResponsesSSE(body io.Reader, id string, emit Emitter, touch func()) (err error) {
-	var thinking streamThinkTime
-	emit = thinking.wrap(streamProgressEmitter(emit, touch))
+// streamResponsesSSE 仅拆 SSE 信封；WS 与 SSE 共用协议状态机。
+func streamResponsesSSE(body io.Reader, id string, emit Emitter, touch func()) error {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64<<10), 4<<20)
 
-	finishReason := "stop"
-	completed := false
-	out := responsesText{seen: make(map[[2]int]bool), chunk: func(text string) {
-		emit(EventChunk, ChunkPayload{Id: id, Delta: text})
-	}}
-	var usage aiUsage
-	var calls responsesCalls
-	sawArguments := false
-	defer func() {
-		if err != nil && (len(calls) != 0 || sawArguments) {
-			err = &InterruptedToolError{err}
-		}
-	}()
-	emitDone := func() error {
-		if len(calls) > 0 && finishReason == "stop" {
-			if err := calls.send(id, emit); err != nil {
-				return err
+	return consumeResponses(id, emit, touch, func() (ev responsesStreamEvent, done bool, err error) {
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !strings.HasPrefix(line, "data:") {
+				continue
 			}
-			finishReason = "tool"
-		}
-		payload := DonePayload{
-			Id:           id,
-			FinishReason: finishReason,
-			NaturalEnd:   completed && len(calls) == 0 && !out.refused && len(out.seen) > 0,
-		}
-		if usage.TotalTokens > 0 || usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.CachedTokens > 0 {
-			payload.Usage = &usage
-		}
-		emit(EventDone, payload)
-		return nil
-	}
+			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if data == "" {
+				continue
+			}
+			if data == "[DONE]" {
+				return ev, true, nil
+			}
 
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "" {
-			continue
-		}
-		if data == "[DONE]" {
-			return emitDone()
-		}
-		var ev responsesStreamEvent
-		if err := json.Unmarshal([]byte(data), &ev); err != nil {
-			return fmt.Errorf("解析 Responses 流式响应失败：%w", err)
-		}
-		if err := responsesEventError(ev); err != nil {
-			return err
-		}
-		if ev.Response != nil && ev.Response.Usage != nil {
-			u := ev.Response.Usage
-			usage.PromptTokens = max(usage.PromptTokens, u.InputTokens)
-			usage.CompletionTokens = max(usage.CompletionTokens, u.OutputTokens)
-			usage.TotalTokens = max(usage.TotalTokens, u.TotalTokens, usage.PromptTokens+usage.CompletionTokens)
-			if u.InputDetails != nil {
-				usage.CachedTokens = max(usage.CachedTokens, u.InputDetails.CachedTokens)
+			if err := json.Unmarshal([]byte(data), &ev); err != nil {
+				return ev, false, fmt.Errorf("解析 Responses 流式响应失败：%w", err)
 			}
-			if u.OutputDetails != nil {
-				usage.ReasoningTokens = max(usage.ReasoningTokens, u.OutputDetails.ReasoningTokens)
-			}
+			return ev, false, nil
 		}
-		index := 0
-		if ev.Index != nil {
-			index = *ev.Index
+		if err := scanner.Err(); err != nil {
+			return ev, false, err
 		}
-		part := [2]int{index, ev.ContentIndex}
-		switch ev.Type {
-		case "response.output_text.delta", "response.refusal.delta":
-			out.add(part, ev.Delta, ev.Type == "response.refusal.delta", false)
-		case "response.output_text.done":
-			out.add(part, ev.Text, false, true)
-		case "response.refusal.done":
-			out.add(part, ev.Refusal, true, true)
-		case "response.reasoning_text.delta", "response.reasoning_summary_text.delta":
-			if ev.Delta != "" {
-				emit(EventThink, ChunkPayload{Id: id, Delta: ev.Delta})
-			}
-		case "response.reasoning_text.done", "response.reasoning_summary_text.done", "response.reasoning_summary_part.done":
-			thinking.stop()
-		case "response.output_item.added", "response.output_item.done":
-			if ev.Item != nil {
-				done := ev.Type == "response.output_item.done"
-				if done || ev.Item.Type == "function_call" || ev.Item.Type == "message" {
-					thinking.stop()
-				}
-				if ev.Item.Type == "function_call" && (ev.Item.Name != "" || ev.Item.CallId != "" || ev.Item.Arguments != "") {
-					touch()
-				}
-				calls.merge(*ev.Item, ev.Index, done, ev.Type)
-				if done {
-					out.message(index, *ev.Item)
-				}
-			}
-		case "response.function_call_arguments.delta":
-			thinking.stop()
-			if ev.Delta != "" {
-				touch()
-			}
-			sawArguments = true
-		case "response.function_call_arguments.done":
-			thinking.stop()
-			if ev.Arguments != "" {
-				touch()
-			}
-			calls.merge(responsesItem{Type: "function_call", ID: ev.ItemID, Arguments: ev.Arguments}, ev.Index, true, ev.Type)
-		case "response.completed", "response.incomplete":
-			completed = ev.Type == "response.completed"
-			if r := ev.Response; r != nil {
-				switch r.Status {
-				case "failed", "cancelled":
-					return fmt.Errorf("Responses 流式响应失败（%s）", r.Status)
-				case "incomplete":
-					completed = false
-				}
-				if !completed && r.IncompleteDetails != nil && r.IncompleteDetails.Reason == "content_filter" {
-					return errors.New("Responses 输出被内容过滤器中止")
-				}
-				for i, item := range r.Output {
-					calls.merge(item, &i, true, ev.Type)
-					out.message(i, item)
-				}
-			}
-			if !completed {
-				finishReason = "length"
-			}
-			return emitDone()
-		case "error", "response.failed", "response.cancelled":
-			return errors.New("Responses 流式响应失败（" + ev.Type + "）")
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return err
-	}
-	// 静默截断守卫：Responses 正常结束必有 response.completed / response.incomplete。
-	return fmt.Errorf("%w：流结束但没有终止事件（response.completed），生成可能不完整。可直接重试", ErrStreamTruncated)
+		// 静默截断守卫：Responses 正常结束必有 response.completed / response.incomplete。
+		return ev, false, fmt.Errorf("%w：流结束但没有终止事件（response.completed），生成可能不完整。可直接重试", ErrStreamTruncated)
+	})
 }
 
 // ===== Anthropic SSE 流 =====
@@ -901,6 +789,7 @@ func aiFinishReason(reason string) string {
 
 // 三种协议都可能只在 code/type 上标明临时故障。兼容网关的 code 可为字符串或数字。
 type streamAPIError struct {
+	Param   string          `json:"param"`
 	Type    string          `json:"type"`
 	Code    json.RawMessage `json:"code"`
 	Message string          `json:"message"`

@@ -18,6 +18,8 @@ export type EditorModelShape = {
     model: string;
     contextWindow: number;
     outputWindow: number;
+    defaultCtxLimit?: number;
+    roundLimit?: number;
     rpm: number;
     modalities: Record<string, boolean>;
     reasoningMode: string;
@@ -115,6 +117,30 @@ export function baseUrlPlaceholder(provider: string, fullUrl: boolean): string {
         return 'https://api.example.com/v1/chat/completions';
     }
     return provider === 'anthropic' ? 'https://api.anthropic.com' : 'https://api.example.com/v1';
+}
+
+type WebSocketAccount = {provider?: unknown; baseURL?: unknown; fullUrl?: unknown; preferWebSocket?: unknown};
+
+/** 与 Go wsProjection 保持一致：Chat 只推导标准基址，Responses 允许完整 URL。 */
+export function supportsAccountWebSocket(profile: WebSocketAccount): boolean {
+    const address = typeof profile?.baseURL === 'string' ? profile.baseURL.trim().replace(/\/+$/, '') : '';
+    if (profile?.provider !== 'responses' && !(profile?.provider === 'openai' && profile.fullUrl !== true)) return false;
+    const origin = /^https?:\/\/([^/@]+)(?:\/|$)/i.exec(address);
+    if (!origin || /[\\\s?#\u0000-\u001f\u007f]/.test(address)) return false;
+    try {
+        const url = new URL(address);
+        if (url.protocol === 'https:') return true;
+        // 不接受浏览器自动展开的短地址、整数或八进制 IP，保证与原始握手地址一致。
+        const literal = origin[1].replace(/:\d+$/, '').toLowerCase();
+        return (literal === url.hostname && (literal === 'localhost' || /^127\./.test(literal) && /^\d+(?:\.\d+){3}$/.test(literal))) ||
+            literal.startsWith('[') && url.hostname === '[::1]';
+    } catch {
+        return false;
+    }
+}
+
+export function accountWebSocketEnabled(profile: WebSocketAccount): boolean {
+    return profile?.preferWebSocket === true && supportsAccountWebSocket(profile);
 }
 
 export function protocolShortLabel(provider: string): string {

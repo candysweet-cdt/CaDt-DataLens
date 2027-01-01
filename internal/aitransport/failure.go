@@ -26,6 +26,13 @@ func configFailure(err error) error { return &terminalFailure{error: err, code: 
 // NewErrorPayload 只用于主会话终态；旧的 Retryable 和工具状态仍由调用方决定。
 func NewErrorPayload(id string, err error) ErrorPayload {
 	p := ErrorPayload{Id: id, Message: err.Error()}
+	var uncertain *wsNoReplay
+	if errors.As(err, &uncertain) {
+		p.NoReplay = true
+		p.FailureKind = "fatal"
+		p.FailureCode = "ws_no_replay"
+		return p
+	}
 	var failure *terminalFailure
 	if errors.As(err, &failure) {
 		p.FailureCode, p.RetryAfterMs = failure.code, failure.after
