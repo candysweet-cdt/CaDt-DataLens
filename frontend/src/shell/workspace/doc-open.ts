@@ -104,7 +104,7 @@ async function openList(list: string[], intent: OpenIntent) {
             }
             // 内置解析不了（二进制视图）而插件声明能处理这个扩展名：问一句再用只读虚拟文档打开。
             // 拒绝 / 转换失败都返回 null，继续走下面的常规打开（不能因为导入失败就打不开文件）。
-            const imported = intent.sourceSnapshot ? null : await deps.openWithPluginImporter(base, path, data);
+            const imported = intent.sourceSnapshot || preview.id === 'dlmap' ? null : await deps.openWithPluginImporter(base, path, data);
             if (imported) {
                 target = imported;
                 lastNew = imported;
@@ -125,7 +125,7 @@ async function openList(list: string[], intent: OpenIntent) {
             if (display) doc.name = display;
             // 草稿目录里的文件天然是草稿：不管从「新建 → 临时文件」、草稿架还是最近打开进来，
             // 都拿到 doc.draft（静默落盘 / 关闭空草稿自动删只认这个标记）。
-            if (deps.isScratchPath(deps.currentRoot(), doc.path)) doc.draft = true;
+            if (preview.id !== 'dlmap' && deps.isScratchPath(deps.currentRoot(), doc.path)) doc.draft = true;
             deps.docs.push(doc);
             deps.addDocToFocusedGroup(doc);
             deps.rememberRecentOpen(doc.path, doc.name, false);
@@ -230,30 +230,40 @@ const selectLineInDoc = async (doc: any, line: any, column = 0, opts: any = null
     if (!doc || doc.binary || !doc.editor) return null;
     // 导航历史埋点（docs/unfinished-plans/cursor-nav-history.md）：所有「跳转」都经此漏斗，
     // 这里取跳转前光标，落点处 recordJump——JSONPath 命中 / 报错跳行 / 书签 / 大纲 / CLI 定位自动进栈
-    const navFrom = deps.navHistory.captureOrigin();
-    // opts.selectLength > 0：定位后高亮区间（全局搜索命中语义），否则只定位不选
+    const navFrom = opts?.navFrom ?? deps.navHistory.captureOrigin();
+    // endLine/endColumn 也是一基坐标；与编辑器取出的选区一致，终列不含，省略终列包含整条末行。
+    // selectLength 保留全局搜索原语义（只在首行高亮），两者均无时只移动光标。
+    const requestedLine = Math.max(1, Math.round(Number(line) || 1));
+    const requestedColumn = Math.max(1, Math.round(Number(column) || 1));
+    const endLine: number | undefined = opts?.endLine;
+    const endColumn: number | undefined = opts?.endColumn;
+    if (endLine !== undefined && (!Number.isSafeInteger(endLine) || endLine < requestedLine ||
+        (endColumn !== undefined && (!Number.isSafeInteger(endColumn) || endColumn < 1 ||
+            (endLine === requestedLine && endColumn < requestedColumn))))) return null;
     const selectLength = opts && Number(opts.selectLength) > 0 ? Math.round(Number(opts.selectLength)) : 0;
     if (doc !== deps.file) await deps.activateDoc(doc);
-    const mode = doc.format && doc.format.table ? 'text' : 'code';
+    if (endLine !== undefined && doc !== deps.file) return null;
+    const mode = doc.format?.table || (endLine !== undefined && deps.currentMode === 'text') ? 'text' : 'code';
     if (deps.currentMode !== mode) deps.switchMode(mode);
     if (mode === 'code') {
         const ready = await waitUntil(() => doc.editor && doc.editor.aceEditor);
-        if (!ready) return null;
+        if (!ready || (endLine !== undefined && doc !== deps.file)) return null;
         const ace = doc.editor.aceEditor;
         const lineCount = ace.session.getLength();
-        const requestedLine = Math.max(1, Math.round(Number(line) || 1));
         const lineNo = Math.min(requestedLine, lineCount);
         const lineText = ace.session.getLine(lineNo - 1) || '';
         if (typeof opts?.expectedLineText === 'string' && (doc.dirty || lineNo !== requestedLine || lineText !== opts.expectedLineText)) return null;
-        const requestedColumn = Math.max(1, Math.round(Number(column) || 1));
-        const columnNo = Math.min(requestedColumn, lineText.length + 1);
+        // 范围完全越过文件尾时折叠在 EOF，不误选最后一行。
+        const columnNo = endLine !== undefined && requestedLine > lineCount ? lineText.length + 1 : Math.min(requestedColumn, lineText.length + 1);
         ace.gotoLine(lineNo, columnNo - 1, false);
-        if (selectLength > 0) {
-            // 高亮命中区间（end 钳在行尾内）
-            const endCol = Math.min(columnNo - 1 + selectLength, lineText.length);
+        if (endLine !== undefined || selectLength > 0) {
+            const last = Math.min(endLine ?? lineNo, lineCount);
+            const length = last === lineNo ? lineText.length : ace.session.getLine(last - 1).length;
+            const limit = endLine === undefined ? columnNo - 1 + selectLength :
+                endColumn === undefined || endLine > lineCount ? length : endColumn - 1;
             ace.selection.setSelectionRange({
                 start: {row: lineNo - 1, column: columnNo - 1},
-                end: {row: lineNo - 1, column: endCol},
+                end: {row: last - 1, column: Math.min(limit, length)},
             }, false);
         } else {
             // 只定位、不选中：跳过来就整行高亮，看起来像误触了选中（用户报的就是这个）。
@@ -274,26 +284,30 @@ const selectLineInDoc = async (doc: any, line: any, column = 0, opts: any = null
         };
     }
     const ready = await waitUntil(() => doc.pane && doc.pane.querySelector('textarea.jsoneditor-text'));
-    if (!ready) return null;
+    if (!ready || (endLine !== undefined && doc !== deps.file)) return null;
     const textarea = doc.pane.querySelector('textarea.jsoneditor-text');
     // textarea 与 Ace 均以 1 起算，返回值、选区和历史记录必须落在同一位置。
     // 只扫描换行偏移，不为每次跳转拆出整张 CSV 的所有行字符串。
     const text = textarea.value;
-    const requestedLine = Math.max(1, Math.round(Number(line) || 1));
-    const requestedColumn = Math.max(1, Math.round(Number(column) || 1));
     let lineCount = 1;
-    let start = 0;
-    let end = text.length;
+    let start = 0, end = text.length;
+    let lastStart = 0, lastEnd = text.length;
     for (let lf = text.indexOf('\n'); lf >= 0; lf = text.indexOf('\n', lf + 1)) {
         if (lineCount < requestedLine) start = lf + 1;
         else if (lineCount === requestedLine) end = lf;
+        if (endLine !== undefined) {
+            if (lineCount < endLine) lastStart = lf + 1;
+            else if (lineCount === endLine) lastEnd = lf;
+        }
         lineCount++;
     }
     const lineNo = Math.min(requestedLine, lineCount);
-    const columnNo = Math.min(requestedColumn, end - start + 1);
+    const columnNo = endLine !== undefined && requestedLine > lineCount ? end - start + 1 : Math.min(requestedColumn, end - start + 1);
     const caret = start + columnNo - 1;
+    const limit = endLine === undefined ? Math.min(end, caret + selectLength) :
+        endColumn === undefined || endLine > lineCount ? lastEnd : Math.min(lastEnd, lastStart + endColumn - 1);
     textarea.focus();
-    textarea.setSelectionRange(caret, Math.min(end, caret + selectLength));
+    textarea.setSelectionRange(caret, limit);
     const lineHeight = Number.parseFloat(getComputedStyle(textarea).lineHeight) || 18;
     textarea.scrollTop = Math.max(0, (lineNo - 1) * lineHeight - textarea.clientHeight / 2);
     if (navFrom) deps.navHistory.recordJump(navFrom, {docId: doc.id, path: doc.path || '', line: lineNo, col: columnNo});
@@ -308,13 +322,25 @@ const selectLineInDoc = async (doc: any, line: any, column = 0, opts: any = null
     };
 }
 
-// 结构视图读取的源文本：树视图用打开时的原文（行号与源文件一致），
-// 代码/文本/预览用编辑器当前内容，SVG 渲染视图用进入渲染前保存的原文。
-
+// 常规打开服从新窗口设置。范围是当前编辑器的显式选区请求，必须在本窗口完成，
+// 不能经只收路径的 OpenInNewWindows 丢失行列，也不能改写用户切换后的另一份文档。
 const openTargets = async (targets: any) => {
     const list = Array.isArray(targets) ? targets : [];
     for (const target of list) {
         if (!target || !target.path) continue;
+        if (target.endLine !== undefined) {
+            const navFrom = deps.navHistory.captureOrigin();
+            await openPathsHere([target.path]);
+            const doc = deps.findDocByPath(target.path);
+            if (!doc || doc !== deps.file) continue;
+            // activateDoc 在下一任务恢复会话光标；等恢复结束后再设置显式选区。
+            await new Promise(resolve => setTimeout(resolve, 0));
+            if (doc !== deps.file || doc !== deps.findDocByPath(target.path)) continue;
+            await selectLineInDoc(doc, target.line, target.column, {
+                navFrom, endLine: target.endLine, endColumn: target.endColumn,
+            });
+            continue;
+        }
         await openPaths([target.path], undefined);
         if (!target.line) continue;
         const doc = deps.findDocByPath(target.path);

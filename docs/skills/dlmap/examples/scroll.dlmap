@@ -1,0 +1,151 @@
+{
+  "format": "dlmap",
+  "version": 1,
+  "mapId": "conversation-scroll",
+  "title": "对话滚动与跟随",
+  "question": "上翻后为什么新消息不会把我拉回底部？",
+  "summary": "手势上翻会解除跟随。回到近底区域后才恢复。",
+  "root": "gesture",
+  "nodes": [
+    {
+      "id": "gesture",
+      "parent": null,
+      "title": "判断滚动来源",
+      "order": 2,
+      "summary": "滚动事件先看用户手势，再参考连续位移，单次缩小会先观望。",
+      "refs": [
+        "binding"
+      ],
+      "blocks": [
+        {
+          "id": "watch",
+          "type": "codeRef",
+          "ref": "binding"
+        }
+      ],
+      "basis": "source"
+    },
+    {
+      "id": "pause",
+      "parent": "gesture",
+      "title": "阅读历史",
+      "order": 2,
+      "summary": "只要手势让顶部偏移减小，立即退出贴底。",
+      "refs": [
+        "rule"
+      ],
+      "blocks": [],
+      "basis": "source"
+    },
+    {
+      "id": "follow",
+      "parent": "gesture",
+      "title": "继续跟随",
+      "order": 2,
+      "summary": "近底时恢复贴底，存在更新历史页时仍暂停跟随。",
+      "refs": [
+        "rule",
+        "binding"
+      ],
+      "blocks": [
+        {
+          "id": "gap",
+          "type": "svg",
+          "alt": "可视区下缘到内容末尾的空隙决定是否接近底部。",
+          "text": "<svg viewBox=\"0 0 220 90\"><rect x=\"5\" y=\"4\" width=\"205\" height=\"52\" fill=\"#bdddf6\"/><text x=\"15\" y=\"33\">可视区域</text><text x=\"15\" y=\"78\" fill=\"currentColor\">距底间隙</text></svg>"
+        },
+        {
+          "id": "decide",
+          "type": "codeRef",
+          "ref": "rule"
+        }
+      ],
+      "basis": "source"
+    }
+  ],
+  "edges": [
+    {
+      "id": "leave",
+      "from": "gesture",
+      "to": "pause",
+      "kind": "next",
+      "basis": "source",
+      "label": "解除跟随",
+      "when": "用户上翻",
+      "refs": [
+        "rule"
+      ]
+    },
+    {
+      "id": "near",
+      "from": "gesture",
+      "to": "follow",
+      "kind": "next",
+      "basis": "source",
+      "label": "保持跟随",
+      "when": "未上翻且接近底部，无更新历史页",
+      "refs": [
+        "binding",
+        "rule"
+      ]
+    },
+    {
+      "id": "resume",
+      "from": "pause",
+      "to": "follow",
+      "kind": "next",
+      "basis": "source",
+      "label": "重新跟随",
+      "when": "回到底部且没有更新历史页",
+      "refs": [
+        "rule",
+        "binding"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "id": "rule",
+      "root": "main",
+      "path": "frontend/src/core/conversation/conversation-scroll.ts",
+      "symbol": "nextStickState",
+      "start": 115,
+      "end": 131
+    },
+    {
+      "id": "binding",
+      "root": "main",
+      "path": "frontend/src/core/conversation/conversation-scroll.ts",
+      "symbol": "bindConversationScroll",
+      "start": 168,
+      "end": 197
+    }
+  ],
+  "routes": [
+    {
+      "id": "bottom",
+      "title": "停在底部",
+      "start": "gesture",
+      "steps": [
+        "near"
+      ]
+    },
+    {
+      "id": "up",
+      "title": "主动上翻",
+      "start": "gesture",
+      "steps": [
+        "leave"
+      ]
+    },
+    {
+      "id": "back",
+      "title": "回到底部",
+      "start": "gesture",
+      "steps": [
+        "leave",
+        "resume"
+      ]
+    }
+  ]
+}

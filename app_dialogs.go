@@ -32,6 +32,7 @@ type dialogFilter struct {
 }
 
 var dialogFilters = map[string][]dialogFilter{
+	"dlmap": {{DisplayName: "项目逻辑图 (*.dlmap)", Pattern: "*.dlmap"}},
 	"exe":   {{DisplayName: "可执行文件 (*.exe)", Pattern: "*.exe"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
 	"txt":   {{DisplayName: "文本文件 (*.txt)", Pattern: "*.txt"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
 	"log":   {{DisplayName: "日志文件 (*.log)", Pattern: "*.log"}, {DisplayName: "文本文件 (*.txt)", Pattern: "*.txt"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
@@ -138,6 +139,7 @@ func (a *App) OpenFilesDialog(ctx context.Context) ([]string, error) {
 	dialog := wailsApp.Dialog.OpenFile().
 		SetTitle("打开文件").
 		AddFilter("结构化数据 (*.json;*.jsonl;*.ndjson;*.yaml;*.yml;*.xml;*.svg;*.csv;*.tsv)", "*.json;*.jsonl;*.ndjson;*.yaml;*.yml;*.xml;*.svg;*.csv;*.tsv").
+		AddFilter("项目逻辑图 (*.dlmap)", "*.dlmap").
 		AddFilter("所有文件 (*.*)", "*.*")
 	if w := dialogOwner(ctx); w != nil {
 		dialog = dialog.AttachToWindow(w)

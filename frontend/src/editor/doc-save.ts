@@ -80,9 +80,9 @@ const reloadActive = async (opts: any = {}) => {
     };
     if (opts.guard && !opts.guard()) return cancelled();
     const doc = opts.external && opts.externalDoc ? opts.externalDoc : deps.file;
-    if (!doc || !doc.path) return false;
+    if (!doc || !doc.path || doc.mapReview) return false;
     const visible = () => opts.external && opts.canApplyExternal ? opts.canApplyExternal() : deps.file === doc;
-    const blocked = () => doc.dirty || doc.composing || doc.csvPendingCell || doc.saveInFlight;
+    const blocked = () => doc.mapReview || doc.dirty || doc.composing || doc.csvPendingCell || doc.saveInFlight;
     if (opts.external && (!visible() || blocked())) return false;
     const {path, editor, editRevision, diskMtime, diskVersion} = doc;
     try {
@@ -126,6 +126,13 @@ const reloadActive = async (opts: any = {}) => {
         doc.htmlRootTried = false;
         doc.markdownLive?.dispose();
         delete doc.markdownLive;
+        if(doc.format?.id==='dlmap'){
+            doc.mapPending=doc.mapPosition?.()
+            doc.tabUnmount?.()
+            delete doc.mapSave
+            delete doc.mapRestore
+            delete doc.mapPosition
+        }
         if (doc.editor) doc.editor.destroy();
         if (doc.pane) doc.pane.remove();
         doc.editor = null;
@@ -209,6 +216,11 @@ const reloadActive = async (opts: any = {}) => {
 }
 
 const writeDoc = async (doc: any, opts: any) => {
+    if(doc?.format?.id==='dlmap'){
+        if(opts.auto||deps.isDocReadOnly(doc,deps.settings))return false
+        if(opts.saveAs){deps.flash('请在图内创建副本',true);return false}
+        return !!(await doc.mapSave?.())
+    }
     if (!doc || doc.browser || doc.large || doc.binary || !doc.editor) return false;
     if (doc.composing || (opts.auto && (!doc.dirty || (opts.shouldSave && !opts.shouldSave())))) return false;
     if (deps.isDocReadOnly(doc, deps.settings)) {

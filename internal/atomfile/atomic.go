@@ -27,6 +27,14 @@ func CreateFileAtomic(path string, data []byte) error {
 	return writeFile(path, data, 0o644, installNew)
 }
 
+// RenameFileExclusive 在同一目录移动普通文件，提交时若已有同名目标则拒绝覆盖。
+func RenameFileExclusive(src, dst string) error {
+	if filepath.Dir(src) != filepath.Dir(dst) {
+		return fmt.Errorf("只支持同目录重命名")
+	}
+	return installNew(src, dst)
+}
+
 func writeFile(path string, data []byte, mode os.FileMode, commit func(string, string) error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

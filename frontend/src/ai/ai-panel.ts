@@ -159,6 +159,7 @@ import {createAIPermissionsReport} from './security/ai-permissions-report.ts';
 // 判定解析（parseClassifierVerdict）也只在那边用，本文件不再导入。
 // Git 快捷操作的一次性窄豁免令牌表（同样自持状态）。
 // 自动会话标题的生成队列（titleJobs / titleAttempts / pendingTitleSessions 自持）。
+import {createDlmapTask} from './session/ai-dlmap.ts';
 import {createAIAutoTitle} from './session/ai-auto-title.ts';
 // 头部与新建会话操作条的点击绑定（bindPanelInteractions 第一组）
 
@@ -1473,6 +1474,9 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 自动标题的行为全在 session/ai-auto-title.ts（三个容器自持）。这里只接依赖：
     // 落标题后的落盘 / 重画 / 日志走宿主出口，模型配置优先取「辅助任务模型」，未设 / 失效时取会话自己的那份。
+    const mapTask = createDlmapTask({session: currentSession, root: sessionScopeRoot, backend, authorize: (...args) => resolveReadPathWithApproval(...args),
+        allowed: s => toolsForScope(currentScopeOf(s),!!s?.planMode,s).some((t:any)=>t.name==='read_file'),
+        skills: (force,s) => listSkillsRaw(force,s), config: s => configForProfile(profileOf(s),entryOf(s),s)});
     const autoTitle = createAIAutoTitle({
         ui: aiUiPort,
         getConfig: () => config,
@@ -3984,6 +3988,7 @@ export function createAIPanel(options: AIPanelOptions) {
         // 标题请求同样按 id 认领（在途表在模块里），命中就消费掉。
         if (autoTitle.handleStreamEvent(name, payload)) return;
         // 本轮事件内取值一次：下面四个分支共用同一个压缩上下文（同步块，无 await，引用不会中途失效）。
+        if (mapTask.deliver(name,payload)) return;
         const compacting = compactRun();
         if (compacting && payload && payload.id === compacting.id) {
             if (compacting.committing || compacting.saving) return;
@@ -6379,6 +6384,7 @@ export function createAIPanel(options: AIPanelOptions) {
         bridgeMountAgents: (root: any) => settingsMod.mountAgentsPane(root),
         // 工具诊断应用页面标签页：记录与挂载都在 ai/diagnostics 内，这里只做转发。
         bridgeMountToolDiagnostics: (root: any) => toolDiagnostics.bridgeMountToolDiagnostics(root),
+        prepareDlmap: mapTask.prepare,
         // AI create_agent 落盘后标签开着就即时重绘（saveAIConfig 不广播）
         bridgeRefreshAgents: () => settingsMod.refreshAgentsPane(),
         bridgeSideQueue: queueMod.queueSide,

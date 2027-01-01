@@ -1,0 +1,78 @@
+/* 建图工作台使用编辑器的可用宽度。窗口分栏后按内容区宽度切换布局。 */
+.jsoneditor-pane.dm-studio.active {
+    display:block; overflow:auto; container:studio / inline-size; color:var(--text);
+    font:var(--fs-13)/1.6 var(--font-sans); background:var(--panel); user-select:text;
+}
+.dm-studio * { box-sizing:border-box }
+.dm-studio-top,.dm-workbench { max-width:1180px; margin:auto; padding-inline:clamp(18px,4cqi,56px) }
+.dm-studio-top { padding-top:clamp(16px,4cqi,48px) }
+.dm-studio .dm-heading { justify-content:flex-start; gap:12px; margin-bottom:22px }
+.dm-studio .dm-heading strong { font-size:var(--fs-20); font-weight:620; margin:0 }
+.dm-studio .dm-heading .dm-project { background:var(--panel2); padding:3px 10px; border-radius:var(--r-xl) }
+.dm-studio .dm-heading .dm-icon { margin-left:auto }
+.dm-studio .dm-stage { display:flex; margin:0; gap:0; font-size:var(--fs-12); counter-reset:step }
+.dm-studio .dm-stage span { flex:1; display:flex; align-items:center; gap:8px; border:0; padding:0; opacity:1 }
+.dm-studio .dm-stage span::before {
+    counter-increment:step; content:counter(step); width:24px; line-height:24px; border-radius:50%;
+    background:var(--panel2); text-align:center; font-variant-numeric:tabular-nums;
+}
+.dm-studio .dm-stage .now::before { color:var(--on-accent-fill); background:var(--accent-fill) }
+.dm-studio .dm-stage .done::before { content:"✓"; background:var(--accent-weak) }
+.dm-studio .dm-stage span::after { content:""; height:1px; flex:1; background:var(--line); margin-inline:6px 14px }
+.dm-studio .dm-stage .done::after { background:var(--accent) }
+.dm-studio .dm-stage span:last-child { flex:0 0 auto }
+.dm-workbench { display:grid; grid-template-columns:minmax(286px,.83fr) minmax(0,1.17fr); gap:clamp(20px,3cqi,42px); padding-block:26px 42px; align-items:start }
+.dm-brief,.dm-inspect { min-width:0; overflow-wrap:anywhere }
+.dm-brief h3 { margin:0 0 9px; font-size:var(--fs-13); font-weight:600 }
+.dm-brief h3:not(:first-child) { margin-top:22px }
+.dm-studio :is(input,textarea,select) {
+    display:block; width:100%; min-width:0; padding:10px 12px; border:1px solid var(--line);
+    border-radius:var(--r-md); background:var(--panel2); color:var(--text); font:inherit; resize:vertical;
+}
+.dm-studio textarea { min-height:125px }
+.dm-studio :is(input,textarea,select):focus { outline:2px solid var(--accent-weak); border-color:var(--accent) }
+.dm-studio textarea::placeholder,.dm-studio input::placeholder { color:var(--muted) }
+.dm-studio .dm-root { display:flex; flex-wrap:wrap; gap:8px; align-items:stretch }
+.dm-studio .dm-root>:first-child { flex:1 1 85px; min-width:0; max-width:100% }
+.dm-studio .dm-root input { flex:2 1 155px }
+.dm-studio .dm-scope { margin-block:8px 16px }
+.dm-studio button { display:inline-flex; align-items:center; gap:7px; justify-content:center }
+.dm-studio .dm-primary { min-height:39px; width:100%; background:var(--accent-fill); color:var(--on-accent-fill); font-weight:600; border-radius:var(--r-md); margin:0 0 16px }
+.dm-studio[aria-busy=true] .dm-primary { opacity:.6; cursor:progress }
+.dm-studio .dm-disclosure summary { padding:10px 2px }
+.dm-studio .dm-disclosure[open] { padding-bottom:10px }
+.dm-studio .dm-disclosure button { margin-top:8px; background:var(--accent-weak); color:var(--accent) }
+.dm-studio .dm-inspect { padding:18px 22px 22px; border:1px solid var(--line); border-radius:var(--r-xl); background:color-mix(in srgb,var(--panel2) 64%,var(--panel)) }
+.dm-inspect-head { display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); min-height:38px; padding-bottom:10px }
+.dm-inspect .dm-error:not(:empty) { padding:10px 12px; border-radius:var(--r-md); background:var(--panel) }
+.dm-studio[aria-busy=true] .dm-error { color:var(--accent) }
+.dm-inspect pre { white-space:pre-wrap; overflow:auto; overflow-wrap:anywhere; max-height:42vh; padding:10px; background:var(--panel) }
+.dm-inspect .dm-primary { margin:14px 0 0 }
+.dm-studio .dm-material:has(>.dm-action:not(.dm-primary))>.dm-primary { display:none }
+.dm-studio .dm-material>.dm-action:not(.dm-primary) { margin-top:12px; width:100%; background:var(--accent-weak); color:var(--accent) }
+.dm-studio .dm-inspect .dm-proof,.dm-studio .dm-summary {
+    max-height:max(288px,48vh); overflow:auto; scrollbar-gutter:stable; padding-right:6px;
+}
+.dm-studio .dm-inspect .dm-revisit .dm-proof { max-height:none }
+.dm-inspect .dm-proof>strong,.dm-inspect .dm-summary>strong { font-size:var(--fs-14) }
+.dm-inspect .dm-hint,.dm-inspect small { color:var(--muted); font-size:var(--fs-12) }
+.dm-inspect .dm-waiting { display:grid; justify-items:center; align-content:center; text-align:center; min-height:340px; padding:18px 8px }
+.dm-waiting p { max-width:265px; margin:8px auto; color:var(--muted) }
+.dm-illustration { isolation:isolate; width:138px; height:102px; position:relative; margin-bottom:15px; background:radial-gradient(var(--line) 1px,transparent 1.2px) center/12px 12px }
+.dm-illustration::before,.dm-illustration::after { content:""; position:absolute; inset:28px 30px 30px; border:2px solid var(--accent); border-bottom:0; border-radius:var(--r-lg) var(--r-lg) 0 0; opacity:.5 }
+.dm-illustration::after { inset:28px 68px 30px; border-right:0 }
+.dm-illustration i { position:absolute; z-index:var(--z-bar); width:28px; height:19px; border-radius:var(--r-sm); background:var(--panel); border:2px solid var(--accent); top:61px; left:17px }
+.dm-illustration i:nth-child(2) { left:55px }
+.dm-illustration i:nth-child(3) { left:93px }
+.dm-illustration i:last-child { left:50px; top:16px; width:38px; height:26px; background:var(--accent-fill) }
+.dm-inspect:has(.dm-result:not(:empty)) .dm-material:not(.dm-revisit),
+.dm-inspect:has(.dm-material:not(:empty),.dm-result:not(:empty),.dm-error:not(:empty)) .dm-waiting,
+.dm-inspect:has(.dm-result:empty) .dm-inspect-head button,
+.dm-inspect .dm-revisit~.dm-result,.dm-inspect .dm-revisit>.dm-primary { display:none }
+@container studio (max-width:700px) {
+    .dm-workbench { grid-template-columns:minmax(0,1fr); gap:12px; padding-block:20px }
+    .dm-inspect .dm-waiting { min-height:180px }
+    .dm-studio .dm-stage span::after { margin-inline:2px 6px }
+    .dm-studio .dm-stage span { gap:4px }
+    .dm-studio .dm-inspect { padding:14px }
+}

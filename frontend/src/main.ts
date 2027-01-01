@@ -46,6 +46,7 @@ import './styles/components/select.css';    // 自绘下拉族
 import './styles/components/dialogs.css';   // 模态对话框族
 import './styles/components/overlays.css';  // 操作菜单与提示浮层族
 import './styles/components/feedback.css';  // 进度条 / 空状态 / 徽标
+import {openDlmapStudio} from './bridge/views/bridge-dlmap-studio.ts';
 import './styles/app.css';          // 主应用布局
 import './styles/ai.css';           // AI 助手面板全族
 import './styles/terminal.css';     // 终端独立窗口
@@ -1518,6 +1519,7 @@ const editorGroupsMod = createEditorGroups({
     get applyWritingMode() { return applyWritingMode; },
     // 导航历史 dwell 锚点（editor/nav-history.js）：光标停留 ≥2s 记一个可返回锚点
     get noteNavCursorActivity() { return navHistory.noteCursorActivity; },
+    mapOrigin: () => navHistory.captureOrigin(), mapOpen: p => openPathsHere([p]), mapPreview: (...args) => previewWorkspaceFile(...args), mapSelect: (d,line,origin,text) => selectLineInDoc(d,line,1,{navFrom:origin,expectedLineText:text}),
     get backend() { return backend; },
     get baseNameOf() { return baseNameOf; },
     // 个人浏览器标签关闭时从恢复列表移除（shell/browser-tab-restore.js）
@@ -1804,7 +1806,7 @@ const jsonPathCopy = createJsonPathCopy({
 const navCapture = createNavCapture({
   getFile: () => docSvc.file, getDocs: () => docSvc.docs, findDocByPath,
   // openPaths/selectLineInDoc 来自 createDocOpen（在其后才解构），薄箭头延迟到调用时解析，避免 TDZ
-  openPaths: (...a: any[]) => (openPaths as any)(...a), selectLineInDoc: (...a: any[]) => (selectLineInDoc as any)(...a),
+  openPaths: (...a: any[]) => (openPaths as any)(...a), openMap: p=>openPathsHere([p]), selectLineInDoc: (...a: any[]) => (selectLineInDoc as any)(...a),
 });
 const {navCaptureCursor, navJumpToEntry} = navCapture;
 
@@ -2474,7 +2476,8 @@ function initExplorer() {
         decoratorsFor: (path: any) => fileDecoratorsForPath(path, currentRoot() || ''),
         // 文件树的「临时草稿」固定节点（JetBrains Scratches 同款）：.cadt 从树里隐藏，
         // 草稿单独挂一个根级节点，路径就是 <ws>/.cadt/scratch
-        scratchRoot: () => scratchDir(currentRoot()),
+        scratchRoot: () => scratchDir(currentRoot()), backend, readOnly: () => settings.readOnlyMode, findMapDoc: findDocByPath,
+        openStudio: (workspace:string,refresh:()=>void) => openDlmapStudio({workspace,refresh,docs:docSvc.docs,source:docSvc.file,addDocToFocusedGroup,activateDoc}), openMap: (p:string)=>openPathsHere([p]),
         openPath: (path: any) => openPath(path, {}),
         openFolder: () => openFolderDialog(),
         openFileDialog: () => openDialog(),
@@ -2509,7 +2512,7 @@ function initExplorer() {
         settings.readOnlyMode = !settings.readOnlyMode;
         applySettings();
         if (settings.readOnlyMode) {
-            const hasDirty = docSvc.docs.some((doc: any) => doc.dirty);
+            const hasDirty = docSvc.docs.some((doc: any) => doc.dirty || doc.mapReview);
             flash(hasDirty ? '已切换为只读；有未保存修改，解锁后可保存' : '已切换为只读');
         } else {
             flash('已解除只读锁定');

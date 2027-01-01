@@ -1,0 +1,62 @@
+{
+  "format": "dlmap",
+  "version": 1,
+  "mapId": "compact-archive",
+  "title": "上下文压缩",
+  "question": "归档写入后没收到回执，会重复归档吗？",
+  "summary": "存储就绪时，写入抛错会先读回日志核对。结果仍不明时保留待核对状态。",
+  "root": "compact",
+  "nodes": [
+    {
+      "id": "compact", "parent": null, "order": 0, "title": "上下文压缩",
+      "summary": "从提交到回读，跟踪一次归档。", "basis": "group", "refs": [], "blocks": []
+    },
+    {
+      "id": "front", "parent": "compact", "order": 0, "title": "前端",
+      "summary": "组织提交，核对结果，再更新会话。", "basis": "group", "refs": [], "blocks": []
+    },
+    {
+      "id": "submit", "parent": "front", "order": 0, "title": "提交归档",
+      "summary": "确认能节省上下文且存储就绪后，把发布动作交给提交过程。",
+      "basis": "source", "refs": ["flow", "disk"],
+      "blocks": [
+        {"id": "intro", "type": "markdown", "text": "先看提交条件，再看什么时候更新界面。"},
+        {"id": "fragment", "type": "codeRef", "ref": "flow", "caption": "校验与发布入口"}
+      ]
+    },
+    {
+      "id": "verify", "parent": "front", "order": 1, "title": "回读核对",
+      "summary": "核对 checkpointId 和原消息，无法判断时保留待核对状态。",
+      "basis": "source", "refs": ["disk", "read", "test"],
+      "blocks": [
+        {"id": "sequence", "type": "mermaid", "alt": "前端回读会话日志并核对检查点", "text": "sequenceDiagram\n  Front->>Store: AISessionRead\n  Store-->>Front: log"},
+        {"id": "evidence", "type": "codeRef", "ref": "disk"},
+        {"id": "regression", "type": "codeRef", "ref": "test", "caption": "回读也失败时的回归用例"}
+      ]
+    },
+    {
+      "id": "back", "parent": "compact", "order": 1, "title": "后端",
+      "summary": "提供会话记录的写入和读取。", "basis": "group", "refs": [], "blocks": []
+    },
+    {
+      "id": "append", "parent": "back", "order": 0, "title": "追加会话事件",
+      "summary": "普通归档通过 AISessionAppend 请求追加事件。",
+      "basis": "source", "refs": ["disk", "write"],
+      "blocks": [{"id": "go-entry", "type": "codeRef", "ref": "write"}]
+    }
+  ],
+  "edges": [
+    {"id": "save", "from": "submit", "to": "append", "kind": "writes", "label": "追加事件", "when": "存储就绪且未选用重写路径", "basis": "source", "refs": ["disk", "write"]},
+    {"id": "lost", "from": "append", "to": "verify", "kind": "fallback", "label": "写入抛错后回读", "when": "可能已经写入，但调用未正常返回", "basis": "source", "refs": ["disk", "read", "test"]}
+  ],
+  "sources": [
+    {"id": "flow", "root": "main", "path": "frontend/src/ai/session/ai-compact-flow.ts", "symbol": "finishCompact", "start": 761, "end": 793},
+    {"id": "disk", "root": "main", "path": "frontend/src/ai/session/ai-session-disk.ts", "symbol": "commitCompact", "start": 728, "end": 766},
+    {"id": "write", "root": "main", "path": "internal/sessionstore/service.go", "symbol": "AISessionAppend", "start": 150, "end": 162},
+    {"id": "read", "root": "main", "path": "internal/sessionstore/service.go", "symbol": "AISessionRead", "start": 50, "end": 56},
+    {"id": "test", "root": "main", "path": "frontend/test/ai/session/ai-session-store.test.ts", "start": 1252, "end": 1278}
+  ],
+  "routes": [
+    {"id": "receipt", "title": "回执丢失", "start": "submit", "steps": ["save", "lost"]}
+  ]
+}

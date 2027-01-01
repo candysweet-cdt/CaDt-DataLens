@@ -86,6 +86,7 @@ export const TAB_KINDS: readonly TabKind[] = [
     // 桌面控制（Computer Use）：每会话一个标签页，marker 值 = sessionId。
     // 段列表与操作流水在 ai/desktop/ai-desktop-ops-view.ts，标签页创建点在 bridge 域。
     {marker: 'desktopOps', kind: 'desktopOps', icon: 'cursor', label: '桌面控制'},
+    {marker: 'dlmapStudio', kind: 'dlmapStudio', icon: 'sparkles', label: 'AI 建图'},
     // 截图（屏幕截图「在应用内打开」）：每张图一个标签页，marker 值 = 内存仓里的 token。
     // 视图工厂与创建点都在 bridge 域（bridge-capture-image-view.ts），图不落盘；标签名就是 doc.name（去扩展名后的截图名）。
     {marker: 'captureImage', kind: 'captureImage', icon: 'image', label: '截图',

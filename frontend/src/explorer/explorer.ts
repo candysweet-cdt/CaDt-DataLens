@@ -1,3 +1,4 @@
+import {dlmapTree} from './dlmap/dlmap-tree.ts';
 import {el} from '../core/dom.ts';
 import {iconSvg} from '../core/icons.ts';
 import {INTERNAL_PATHS_MIME, encodeDropPaths} from '../core/drop-mime.ts';
@@ -244,6 +245,7 @@ export function createExplorer(options: any) {
     // 「临时草稿」固定节点（JetBrains 的 Scratches and Consoles 同款）：不在 tree.children 里，
     // 由 renderTree 单独追加在根节点之后；路径是真实的 <ws>/.cadt/scratch，loadNode 照常读盘。
     let scratchNode: any = null;
+    const maps = dlmapTree(options);
 
     // ── 每根展开态快照（切换工作区时「跟离开时一样」）────────────────────────────
     // 树本身是懒加载（只有展开的层级才 readDir），所以切根的 IPC 成本只有根目录一层；
@@ -735,6 +737,7 @@ export function createExplorer(options: any) {
         // 草稿固定节点跟在工作区根之后（JetBrains 把 Scratches 放在项目节点下方同一层）
         const sn = ensureScratchNode();
         if (sn) appendTreeRows(sn, frag);
+        if(explicitRoot && options.backend) frag.append(maps(explicitRoot,filterText,activePath));
         // 全局扫描的状态行放最后（不打断树结构）：进行中提示还在推进；截断提示结果可能不完整
         if (filterText && (filterScanRunning || filterScanTruncated)) {
             frag.appendChild(statusRow(filterScanRunning ? '正在扫描全部目录…' : '已达扫描上限，结果可能不完整'));
@@ -1117,6 +1120,7 @@ export function createExplorer(options: any) {
         saveRootSnapshot();
         secondary?.setProfile();
         explicitRoot = nextRoot;
+        if(options.backend)maps(nextRoot||'','','');
         tree = null;
         selection = [];
         anchorPath = null;
@@ -1200,6 +1204,7 @@ export function createExplorer(options: any) {
             // 显式刷新把树清空重建（全部回到未加载态）：过滤还开着就重新补扫，否则过滤结果只剩根
             if (filterText) kickFilterScan();
             // 用户显式刷新：草稿固定节点也重读一遍（它不在 tree 子树里，不会随之重建）
+            maps.refresh();
             if (scratchNode) {
                 if (scratchNode.expanded) refreshScratch({expand: true});
                 else scratchNode.loaded = false;

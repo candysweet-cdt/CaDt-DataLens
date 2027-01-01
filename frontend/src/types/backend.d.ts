@@ -947,6 +947,8 @@ export interface Backend {
     WorkspaceDataRoots(workspace: string): Promise<unknown>;
     /** @go WorkspaceDiscoverData(ctx context.Context, workspace string) → ([]workspaceprofile.RetiredDataCandidate, error) // 待补: RetiredDataCandidate */
     WorkspaceDiscoverData(workspace: string): Promise<unknown[]>;
+    /** @go WorkspaceMap(ctx context.Context, req fileio.MapRequest) → (any, error) // 待补: MapRequest */
+    WorkspaceMap(req: unknown): Promise<unknown>;
     WorkspaceMarkOpened(dir: string): Promise<boolean>;
     /** @go WorkspacePrepareDataMove(ctx context.Context, id string, revision int, location string) → (workspaceprofile.DataMovePreview, error) // 待补: DataMovePreview */
     WorkspacePrepareDataMove(id: string, revision: number, location: string): Promise<unknown>;

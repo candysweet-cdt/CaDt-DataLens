@@ -149,6 +149,10 @@ function makeEl(tag = 'div') {
         disabled: false, tabIndex: -1, draggable: false,
         scrollTop: 0, clearCount: 0, children,
         classList: {add() {}, remove() {}, toggle() {}, contains() { return false; }},
+        replaceChildren(...items: any[]) {
+            this.textContent = '';
+            this.append(...items);
+        },
         append(...items) { for (const item of items) this.appendChild(item); },
         appendChild(item) {
             if (item && item.tagName === 'FRAGMENT' && Array.isArray(item.children)) {

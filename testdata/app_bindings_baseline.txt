@@ -611,6 +611,7 @@ WorkspaceDataDelete
 WorkspaceDataOverview
 WorkspaceDataRoots
 WorkspaceDiscoverData
+WorkspaceMap
 WorkspaceMarkOpened
 WorkspacePrepareDataMove
 WorkspacePrepareImport

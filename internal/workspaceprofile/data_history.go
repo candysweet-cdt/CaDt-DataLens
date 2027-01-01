@@ -400,6 +400,8 @@ func classifyDataPath(rel string) (key, label string, sensitive bool) {
 		return "temporary", "临时文件", false
 	case "gen":
 		return "generated", "生成产物", false
+	case "maps":
+		return "maps", "项目逻辑图", false
 	case "answers":
 		return "answers", "回答页面", false
 	case "rollback-backup":

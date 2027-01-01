@@ -43,6 +43,17 @@ test('独立文件、旧工作区与另一可见分栏：按路径精确匹配�
     assert.equal(r.visits.length, 2);
 });
 
+test('图内引用仅收到变更信号，不主动读取源码或重载',async t=>{
+    const r=rig(t);t.after(r.sync.dispose)
+    const pending:string[]=[]
+    r.a.mapSourceSignal=(_root,paths)=>pending.push(...paths)
+    r.sync.handle({root:'D:/Code',paths:['src/main.ts']})
+    await r.tick(300)
+    assert.deepEqual(pending,['d:/code/src/main.ts'])
+    assert.deepEqual(r.reads,[])
+    assert.deepEqual(r.visits,[])
+})
+
 test('脏缓冲、IME 和未提交单元格：只核对版本，不重载', async t => {
     const r = rig(t);t.after(r.sync.dispose);
     for (const flag of ['dirty', 'composing', 'csvPendingCell'] as const) {

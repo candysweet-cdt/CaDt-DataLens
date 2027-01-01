@@ -296,6 +296,7 @@ export const formats = {
         aceMode: 'sql',
         rawOnly: true,
     },
+    dlmap: {id:'dlmap', name:'项目逻辑图', extensions:['dlmap'], aceMode:'json', rawOnly:true},
     patch: {
         id: 'patch',
         name: '补丁',

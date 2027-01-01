@@ -35,6 +35,9 @@ import {truncateLongLines} from './engine/long-line.ts';
 import {installStickyScroll} from './engine/sticky-scroll.ts';
 
 import {tabKindOf, tabMetaOf, tabIconName, shouldStowBrowserDocOnClose} from '../core/tab-kinds.ts';
+import {mountDlmap} from './dlmap/dlmap-view.ts';
+import {mountDlmapStudio} from './dlmap/dlmap-studio.ts';
+import './dlmap/dlmap.css';
 import {showPatchView, disposePatchView} from './patch-view.ts';
 import {createExternalDocSync} from './engine/external-doc-sync.ts';
 // 宿主注入的宽 deps：只列工厂体实际读取的键；函数键统一签名，值键按实际形态标注。
@@ -73,6 +76,10 @@ interface EditorGroupsDeps {
     settings: Dict;
     structurePanel: Dict | null;
     workspaceFolder: string | null;
+    mapOrigin: () => any;
+    mapOpen: (path:string) => Promise<void>;
+    mapPreview: (ref:any,revision:number,path:string,opts:any) => Promise<void>;
+    mapSelect: (doc:any,line:number,origin:any,text:string) => Promise<any>;
     applyEditorKeybindings: (...args: any[]) => any;
     applyReadOnlyToDoc: (...args: any[]) => any;
     applyWritingMode: (...args: any[]) => any;
@@ -528,6 +535,7 @@ const VIRTUAL_TAB_VIEWS = {
     desktopOps: (doc: any) => deps.createDesktopOpsView(doc),
     // 截图（屏幕截图「在应用内打开」，每张图一个）：视图在 bridge/views/bridge-capture-image-view.ts
     captureImage: (doc: any) => deps.createCaptureImageView(doc),
+    dlmapStudio: (doc: any) => mountDlmapStudio(doc,deps,requestCloseDoc),
     // 数据库（侧栏会话树打开，方案 §11.8）：数据表 / 查询控制台 / Redis 键查看器三个标签类型，
     // 分派都在 main.js 注入的同一工厂内部（按 doc.dbTableSpec / doc.dbConsoleSpec / doc.dbRedisKeySpec）
     dbTable: (doc: any) => deps.createDbTabView(doc),
@@ -806,6 +814,8 @@ function renderEditorLayout() {
     // 预览滚动位置存进 doc：整段重建会把 pane 摘除插回、DOM scrollTop 归零。
     // 只对活动 doc capture——非活动 doc 的 pane 隐藏，DOM scrollTop 已归零，读了会覆盖持久值。
     if (deps.file) capturePreviewScroll(deps.file);
+    // 每个分栏的逻辑图都有独立的画布和详情滚动位置，摘除子树前保留。
+    for (const d of deps.docs) d.mapDetach?.();
     disposeTabReorders();
     deps.els.tabsHost.textContent = '';
     const root = splitRoot || (focusedGroupId || (editorGroups[0] && editorGroups[0].id));
@@ -824,6 +834,7 @@ function renderEditorLayout() {
         for (const d of list) {
             if (d.pane) d.pane.classList.toggle('active', d.id === g.activeId);
         }
+        active?.mapReattach?.();
     }
     // 提示条：放在聚焦分栏的标签条下方
     const fgWrap = deps.els.tabsHost.querySelector('.egroup[data-gid="' + (focusedGroupId || (editorGroups[0] && editorGroups[0].id) || '') + '"]');
@@ -1683,6 +1694,10 @@ function patchViewContext() {
 
 
 function createDocEditor(doc: any) {
+    if(doc.format?.id==='dlmap'){
+        if(!doc.pane) mountDlmap(doc,deps,syncSavedTab)
+        return
+    }
     if (doc.editor) return;
     // 插件视图未注册（插件被禁用 / 卸载）：回落默认视图，别把标签页卡在一个空模式上
     if (isPluginViewMode(doc.mode) && !pluginView.pluginViewAvailable(doc.mode)) doc.mode = '';
@@ -2119,7 +2134,7 @@ async function activateDoc(doc: any) {
     const prev = deps.file;
     if (prev?.csvPendingCell) flushCsvCellEditor();
     if ((deps.settings.autoSave || (prev && prev.draft)) &&
-        prev && deps.dirty && prev.path && !prev.large) {
+        prev && prev.format?.id !== 'dlmap' && deps.dirty && prev.path && !prev.large) {
         const revision = prev.editRevision || 0;
         let task = activatingSaves.get(prev);
         if (!task || task.revision !== revision) {
@@ -2146,6 +2161,7 @@ async function activateDoc(doc: any) {
     deps.setContentLayer('tabs');
     if (!deps.els.tabsHost.querySelector('.egroup[data-gid="' + g.id + '"]')) renderEditorLayout();
     for (const d of groupDocs(g)) {
+        d.mapDetach?.();
         if (d.pane) d.pane.classList.remove('active');
     }
     if (!doc.editor) createDocEditor(doc);
@@ -2153,6 +2169,7 @@ async function activateDoc(doc: any) {
     const host = deps.els.tabsHost.querySelector('.egroup[data-gid="' + g.id + '"] .ehost');
     if (host && doc.pane && doc.pane.parentElement !== host) host.appendChild(doc.pane);
     doc.pane.classList.add('active');
+    doc.mapReattach?.();
     resumeModelInDoc(doc);
     deps.editor = doc.editor;
     updateDocChrome();
@@ -2218,7 +2235,9 @@ function requestCloseDoc(doc: any) {
     if (!doc) return;
     if (doc === deps.file) flushCsvCellEditor();
     // 空白草稿没有可丢的内容，不必拿「未保存的修改」拦一次
-    if (doc.dirty && !isBlankDraft(doc)) {
+    if(doc.mapReview){
+        deps.openConfirmDialog('关闭后会丢弃待审候选和未保存的修改。',()=>closeDocNow(doc),'丢弃并关闭','关闭逻辑图','danger')
+    } else if (doc.dirty && !isBlankDraft(doc)) {
         deps.openConfirmDialog('“' + doc.name + '”有未保存的修改，关闭标签后将丢弃。', () => closeDocNow(doc), '丢弃并关闭', '关闭标签', 'danger');
     } else {
         closeDocNow(doc);
@@ -2365,7 +2384,7 @@ function closeDocsWithConfirm(list: any, message?: any) {
     const run = () => {
         for (const doc of targets.slice()) closeDocNow(doc);
     };
-    if (targets.some((doc: any) => doc.dirty)) {
+    if (targets.some((doc: any) => doc.dirty || doc.mapReview)) {
         deps.openConfirmDialog(message || '有未保存的修改，关闭后将丢弃。', run, '丢弃并关闭', '关闭标签', 'danger');
     } else {
         run();

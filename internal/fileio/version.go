@@ -31,6 +31,9 @@ func readSnapshot(path string, withBytes bool) (*diskSnapshot, error) {
 	lock := documentLock(target)
 	lock.RLock()
 	defer lock.RUnlock()
+	if strings.EqualFold(filepath.Ext(path), ".dlmap") && withBytes {
+		return snapshotLimit(path, true, 2<<20)
+	}
 	return snapshot(path, withBytes)
 }
 

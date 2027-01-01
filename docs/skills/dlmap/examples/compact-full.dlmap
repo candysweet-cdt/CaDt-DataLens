@@ -1,0 +1,409 @@
+{
+  "format": "dlmap",
+  "version": 1,
+  "mapId": "compact-archive",
+  "title": "上下文压缩",
+  "question": "归档写入后没收到回执，会重复归档吗？",
+  "summary": "存储就绪时，写入抛错会先读回日志核对。结果仍不明时保留待核对状态。",
+  "root": "compact",
+  "nodes": [
+    {
+      "id": "compact",
+      "parent": null,
+      "order": 0,
+      "title": "上下文压缩",
+      "summary": "从提交到回读，跟踪一次归档。",
+      "basis": "group",
+      "refs": [],
+      "blocks": []
+    },
+    {
+      "id": "front",
+      "parent": "compact",
+      "order": 0,
+      "title": "前端",
+      "summary": "组织提交，核对结果，再更新会话。",
+      "basis": "group",
+      "refs": [],
+      "blocks": []
+    },
+    {
+      "id": "submit",
+      "parent": "front",
+      "order": 0,
+      "title": "提交归档",
+      "summary": "确认能节省上下文且存储就绪后，把发布动作交给提交过程。",
+      "basis": "source",
+      "refs": [
+        "flow",
+        "disk"
+      ],
+      "blocks": [
+        {
+          "id": "intro",
+          "type": "markdown",
+          "text": "先看提交条件，再看什么时候更新界面。"
+        },
+        {
+          "id": "fragment",
+          "type": "codeRef",
+          "ref": "flow",
+          "caption": "校验与发布入口"
+        },
+        {
+          "id": "compare",
+          "type": "html",
+          "alt": "提交时，连续归档走追加，跨组选择走重写。",
+          "text": "<table><tr><th>选择</th><th>写入</th></tr><tr><td>普通前缀</td><td>追加事件</td></tr><tr><td>非连续消息</td><td>重写日志</td></tr></table>"
+        }
+      ]
+    },
+    {
+      "id": "verify",
+      "parent": "front",
+      "order": 1,
+      "title": "回读核对",
+      "summary": "核对 checkpointId 和原消息，无法判断时保留待核对状态。",
+      "basis": "source",
+      "refs": [
+        "disk",
+        "read",
+        "test"
+      ],
+      "blocks": [
+        {
+          "id": "sequence",
+          "type": "mermaid",
+          "alt": "前端回读会话日志并核对检查点",
+          "text": "sequenceDiagram\n  Front->>Store: AISessionRead\n  Store-->>Front: log"
+        },
+        {
+          "id": "outcomes",
+          "type": "markdown",
+          "text": "**先比检查点，再看原消息。** 检查点一致且待归档对象未变才发布。检查点不同但日志仍为原消息序列，返回原写入错误。回读失败、消息序列不符或前缀改变时保留待核对状态。"
+        },
+        {
+          "id": "evidence",
+          "type": "codeRef",
+          "ref": "disk"
+        },
+        {
+          "id": "regression",
+          "type": "codeRef",
+          "ref": "test",
+          "caption": "回读也失败时的回归用例"
+        }
+      ]
+    },
+    {
+      "id": "back",
+      "parent": "compact",
+      "order": 1,
+      "title": "后端",
+      "summary": "提供会话记录的写入和读取。",
+      "basis": "group",
+      "refs": [],
+      "blocks": []
+    },
+    {
+      "id": "append",
+      "parent": "back",
+      "order": 0,
+      "title": "追加会话事件",
+      "summary": "普通归档通过 AISessionAppend 请求追加事件。",
+      "basis": "source",
+      "refs": [
+        "disk",
+        "write"
+      ],
+      "blocks": [
+        {
+          "id": "go-entry",
+          "type": "codeRef",
+          "ref": "write"
+        }
+      ]
+    },
+    {
+      "id": "keep",
+      "parent": "front",
+      "title": "保留原文",
+      "order": 2,
+      "summary": "摘要没有减少实际注入量或投影检查未通过，不发布裁剪。",
+      "refs": [
+        "flow"
+      ],
+      "blocks": [],
+      "basis": "source"
+    },
+    {
+      "id": "publish",
+      "parent": "front",
+      "title": "更新当前会话",
+      "order": 2,
+      "summary": "发布时才把摘要和归档应用到会话。存储就绪时先等写入成功或回读确认，结果不明时界面保留原消息。存储未就绪时直接发布，不能据此确认已写盘。正常提交收尾时，若仍是当前会话，就通知界面刷新上下文计数和输入区状态。",
+      "refs": [
+        "flow",
+        "commit"
+      ],
+      "blocks": [],
+      "basis": "source"
+    },
+    {
+      "id": "pending",
+      "parent": "front",
+      "title": "等待再次核对",
+      "order": 2,
+      "summary": "下一次写盘先尝试对账，避免重复追加。",
+      "refs": [
+        "test",
+        "commit"
+      ],
+      "blocks": [],
+      "basis": "source"
+    },
+    {
+      "id": "rewrite",
+      "parent": "back",
+      "title": "重写日志",
+      "order": 2,
+      "summary": "选中非连续消息时将归档事件和调整后的记录一起交给重写接口。",
+      "refs": [
+        "commit",
+        "replace"
+      ],
+      "blocks": [
+        {
+          "id": "replace-code",
+          "type": "codeRef",
+          "ref": "replace"
+        }
+      ],
+      "basis": "source"
+    }
+  ],
+  "edges": [
+    {
+      "id": "save",
+      "from": "submit",
+      "to": "append",
+      "kind": "writes",
+      "label": "追加事件",
+      "when": "存储就绪且未选用重写路径",
+      "basis": "source",
+      "refs": [
+        "disk",
+        "write"
+      ]
+    },
+    {
+      "id": "lost",
+      "from": "append",
+      "to": "verify",
+      "kind": "fallback",
+      "label": "写入抛错后回读",
+      "when": "可能已经写入，但调用未正常返回",
+      "basis": "source",
+      "refs": [
+        "disk",
+        "read",
+        "test"
+      ]
+    },
+    {
+      "id": "reject",
+      "from": "submit",
+      "to": "keep",
+      "kind": "next",
+      "basis": "source",
+      "label": "结束本次压缩",
+      "when": "节省量或投影校验不通过",
+      "refs": [
+        "flow"
+      ]
+    },
+    {
+      "id": "memory",
+      "from": "submit",
+      "to": "publish",
+      "kind": "next",
+      "basis": "source",
+      "label": "直接发布",
+      "when": "存储还未就绪",
+      "refs": [
+        "flow"
+      ]
+    },
+    {
+      "id": "ok",
+      "from": "append",
+      "to": "publish",
+      "kind": "next",
+      "basis": "source",
+      "label": "应用裁剪",
+      "when": "追加成功",
+      "refs": [
+        "commit"
+      ]
+    },
+    {
+      "id": "confirmed",
+      "from": "verify",
+      "to": "publish",
+      "kind": "next",
+      "basis": "source",
+      "label": "确认已写入",
+      "when": "检查点及原消息一致",
+      "refs": [
+        "commit"
+      ]
+    },
+    {
+      "id": "unknown",
+      "from": "verify",
+      "to": "pending",
+      "kind": "next",
+      "basis": "source",
+      "label": "暂不发布",
+      "when": "回读失败或前缀有变化",
+      "refs": [
+        "commit",
+        "test"
+      ]
+    },
+    {
+      "id": "sparse",
+      "from": "submit",
+      "to": "rewrite",
+      "kind": "next",
+      "basis": "source",
+      "label": "重写",
+      "when": "选择了非连续消息",
+      "refs": [
+        "commit",
+        "replace"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "id": "flow",
+      "root": "main",
+      "path": "frontend/src/ai/session/ai-compact-flow.ts",
+      "symbol": "finishCompact",
+      "start": 761,
+      "end": 802
+    },
+    {
+      "id": "disk",
+      "root": "main",
+      "path": "frontend/src/ai/session/ai-session-disk.ts",
+      "symbol": "commitCompact",
+      "start": 728,
+      "end": 766
+    },
+    {
+      "id": "write",
+      "root": "main",
+      "path": "internal/sessionstore/service.go",
+      "symbol": "AISessionAppend",
+      "start": 150,
+      "end": 162
+    },
+    {
+      "id": "read",
+      "root": "main",
+      "path": "internal/sessionstore/service.go",
+      "symbol": "AISessionRead",
+      "start": 50,
+      "end": 56
+    },
+    {
+      "id": "test",
+      "root": "main",
+      "path": "frontend/test/ai/session/ai-session-store.test.ts",
+      "start": 1254,
+      "end": 1281
+    },
+    {
+      "id": "commit",
+      "root": "main",
+      "path": "frontend/src/ai/session/ai-session-disk.ts",
+      "symbol": "commitCompact",
+      "start": 719,
+      "end": 770
+    },
+    {
+      "id": "replace",
+      "root": "main",
+      "path": "internal/sessionstore/service.go",
+      "symbol": "AISessionRewrite",
+      "start": 164,
+      "end": 176
+    }
+  ],
+  "routes": [
+    {
+      "id": "receipt",
+      "title": "回执丢失",
+      "start": "submit",
+      "steps": [
+        "save",
+        "lost"
+      ]
+    },
+    {
+      "id": "normal",
+      "title": "正常追加",
+      "start": "submit",
+      "steps": [
+        "save",
+        "ok"
+      ]
+    },
+    {
+      "id": "failed",
+      "title": "校验未通过",
+      "start": "submit",
+      "steps": [
+        "reject"
+      ]
+    },
+    {
+      "id": "volatile",
+      "title": "存储未就绪",
+      "start": "submit",
+      "steps": [
+        "memory"
+      ]
+    },
+    {
+      "id": "recovered",
+      "title": "回读确认成功",
+      "start": "submit",
+      "steps": [
+        "save",
+        "lost",
+        "confirmed"
+      ]
+    },
+    {
+      "id": "retry",
+      "title": "回读也失败",
+      "start": "submit",
+      "steps": [
+        "save",
+        "lost",
+        "unknown"
+      ]
+    },
+    {
+      "id": "selected",
+      "title": "非连续归档",
+      "start": "submit",
+      "steps": [
+        "sparse"
+      ]
+    }
+  ]
+}

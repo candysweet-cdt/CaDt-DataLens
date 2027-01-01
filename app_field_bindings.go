@@ -13,6 +13,7 @@ package main
 
 import (
 	"context"
+	"datalens/internal/fileio"
 	"datalens/internal/sessionlock"
 	"datalens/internal/workspaceprofile"
 	"errors"
@@ -506,6 +507,97 @@ func (a *App) workspaceDataContainer(workspace string) (string, error) {
 
 func (a *App) profileStoreForRead() workspaceprofile.Store {
 	return workspaceprofile.Store{Root: appDataRoot()}
+}
+
+// WorkspaceMap resolves the actual caller and holds the migration barrier
+// through the file operation. A member is always read-only and must match
+// the workspace, root ID, alias and revision chosen by the caller.
+func (a *App) WorkspaceMap(ctx context.Context, req fileio.MapRequest) (any, error) {
+	state := stateForCaller(a.winReg, ctx)
+	if state == nil || state.Startup().Mode != windowModeMain || !filepath.IsAbs(req.Workspace) || filepath.Clean(state.Workspace()) != filepath.Clean(req.Workspace) {
+		return nil, workspaceprofile.ErrUnavailable
+	}
+	a.workspaceDataMu.RLock()
+	defer a.workspaceDataMu.RUnlock()
+	if a.workspaceDataMigrating {
+		return nil, workspaceprofile.ErrDataBusy
+	}
+	store := a.profileStoreForRead()
+	roots, err := store.ResolveDataRoots(filepath.Clean(req.Workspace))
+	if err != nil {
+		return nil, err
+	}
+	if roots.WorkspaceID != req.WorkspaceID || roots.WorkspaceDataRoot != req.Root || roots.Revision != req.Revision || roots.Detached || ctx.Err() != nil {
+		return nil, workspaceprofile.ErrUnavailable
+	}
+	search := req.Action == "discover" || req.Action == "locate"
+	if search && req.Alias == "main" {
+		return fileio.MapDiscover(ctx, roots.ProjectRoot, req)
+	}
+	if req.Action == "rename" || req.Action == "recycle" {
+		return fileio.ManageMapEntry(req.Root, req, a.FS.DeleteEntryRecycle)
+	}
+	if !search && req.Action != "excerpt" {
+		return fileio.ManagedMap(req.Root, req)
+	}
+	if req.Alias == "main" {
+		return fileio.MapExcerpt(roots.ProjectRoot, req)
+	}
+	profiles, err := store.List()
+	if err != nil {
+		return nil, err
+	}
+	for _, profile := range profiles {
+		if profile.ID != roots.WorkspaceID || profile.Revision != req.Revision {
+			continue
+		}
+		for _, member := range profile.Roots {
+			if member.Alias != req.Alias || member.ID != req.RootID || member.ID == profile.Major {
+				continue
+			}
+			ref := workspaceprofile.Reference{WorkspaceID: profile.ID, RootID: member.ID, RelativePath: req.Name}
+			read := func(name string) (string, error) {
+				if err := fileio.CheckMapSource(name); err != nil {
+					return "", err
+				}
+				target := ref
+				target.RelativePath = name
+				data, err := store.ReadMemberText(ctx, target, req.Revision, 1<<20)
+				if err != nil {
+					return "", err
+				}
+				return data.Text, nil
+			}
+			if search {
+				list := func(dir string) (fileio.MapDirectory, error) {
+					target := ref
+					target.RelativePath = dir
+					page, err := store.Browse(target, req.Revision, 512)
+					out := fileio.MapDirectory{Truncated: page.Truncated}
+					for _, entry := range page.Entries {
+						if entry.IsDir {
+							out.Dirs = append(out.Dirs, entry.RelativePath)
+						} else {
+							out.Files = append(out.Files, entry.RelativePath)
+						}
+					}
+					return out, err
+				}
+				result, err := fileio.MapSearchMember(ctx, req, list, read)
+				fresh, check := store.ResolveDataRoots(filepath.Clean(req.Workspace))
+				if check != nil || fresh.WorkspaceID != profile.ID || fresh.Revision != req.Revision || fresh.Detached || ctx.Err() != nil {
+					return nil, workspaceprofile.ErrUnavailable
+				}
+				return result, err
+			}
+			data, err := read(req.Name)
+			if err != nil {
+				return nil, err
+			}
+			return fileio.MapLines(data, req)
+		}
+	}
+	return nil, workspaceprofile.ErrUnavailable
 }
 
 // WorkspaceDataRoots reports the resolved storage roots for one workspace for

@@ -31,7 +31,7 @@ export function createNavHistory(deps: { get getCurrent(): Function; get jumpTo(
 
     /**   a   b */
     function sameSpot(a: { docId: number; path: string; line: number; col: number; } | null, b: any) {
-        return !!a && !!b && a.docId === b.docId && a.line === b.line && a.col === b.col;
+        return !!a && !!b && a.docId === b.docId && a.line === b.line && a.col === b.col && JSON.stringify((a as any).map) === JSON.stringify(b.map);
     }
 
     /**
@@ -174,11 +174,13 @@ export function createNavCapture(deps: {
     getDocs: () => any[];
     findDocByPath: (path: string) => any;
     openPaths: (paths: string[]) => Promise<void>;
+    openMap?: (path:string) => Promise<void>;
     selectLineInDoc: (doc: any, line: number, col: number) => Promise<any>;
 }) {
     function navCaptureCursor() {
         const f = deps.getFile();
         try {
+            if (f?.mapPosition) return {docId:f.id,path:f.path,line:1,col:1,map:f.mapPosition()};
             if (f && f.editor && f.editor.aceEditor) {
                 const pos = f.editor.aceEditor.getCursorPosition();
                 return {docId: f.id, path: f.path || '', line: pos.row + 1, col: pos.column + 1};
@@ -197,6 +199,10 @@ export function createNavCapture(deps: {
 
     async function navJumpToEntry(entry: any) {
         if (!entry) return false;
+        if(entry.map && entry.path && deps.openMap){
+            await deps.openMap(entry.path)
+            return !!deps.findDocByPath(entry.path)?.mapRestore?.(entry.map)
+        }
         const docs = deps.getDocs();
         let doc = entry.docId != null ? docs.find((d) => d.id === entry.docId) : null;
         if (!doc && entry.path) {
@@ -207,6 +213,10 @@ export function createNavCapture(deps: {
             }
         }
         if (!doc) return false;
+        if(entry.map){
+            await deps.openPaths([entry.path])
+            return !!doc.mapRestore?.(entry.map)
+        }
         return !!(await deps.selectLineInDoc(doc, entry.line, entry.col));
     }
 

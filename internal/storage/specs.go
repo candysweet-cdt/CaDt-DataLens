@@ -216,6 +216,11 @@ func (s *Service) specs() []spec {
 			targets: []target{workspaceTarget("gen")},
 		},
 		{
+			id: "ws-maps", label: "项目逻辑图", scope: ScopeWorkspace, kind: KindData,
+			note:    "工作区内保存的逻辑图和人工批注。删除走回收站。",
+			targets: []target{workspaceTarget("maps")},
+		},
+		{
 			id: "ws-answers", label: "AI 回答页面", scope: ScopeWorkspace, kind: KindData,
 			note:    "工作区 .cadt/answers 里「另存为」的 HTML 回答页。",
 			targets: []target{workspaceTarget("answers")},

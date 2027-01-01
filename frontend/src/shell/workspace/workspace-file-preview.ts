@@ -5,7 +5,7 @@ import type {WorkspaceReference} from '../../core/workspace/workspace-profile-pa
 type PreviewPort = {WorkspacePreviewFile?: (ref: WorkspaceReference, revision: number, limit: number) => Promise<unknown>};
 type PreviewReply = WorkspaceReference & {revision: number; text: string; byteCount: number};
 const MAX_PREVIEW_BYTES = 1 << 20;
-type PreviewOptions = {line?: number; isCurrent?: () => boolean};
+type PreviewOptions = {line?: number; isCurrent?: () => boolean; expected?: string};
 
 function lineSpan(text: string, line: number): {start: number; end: number} | null {
     if (!Number.isSafeInteger(line) || line <= 0 || !text) return null;
@@ -70,6 +70,15 @@ export function createWorkspaceFilePreview(backend: PreviewPort, copyPath: (path
             if (!requestedLine) {
                 content.replaceChildren(text);
                 return;
+            }
+            if (opts?.expected !== undefined) {
+                const lines = raw.text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+                const count = opts.expected.split('\n').length;
+                if (lines.slice(requestedLine - 1, requestedLine - 1 + count).join('\n') !== opts.expected) {
+                    status.textContent = '源码已变化，请重新核对依据。';
+                    return;
+                }
+                raw.text = lines.join('\n');
             }
             const span = lineSpan(raw.text, requestedLine);
             if (!span) {

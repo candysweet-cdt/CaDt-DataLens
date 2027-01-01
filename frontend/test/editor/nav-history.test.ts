@@ -185,7 +185,7 @@ test('main.js 接线：工厂 + 漏斗埋点 + 键分发 case 三件齐', () => 
     assert.match(main, /const navHistory = createNavHistory\(/);
     // 漏斗埋点（MB3 后 selectLineInDoc 拆到 shell/doc-open.ts）：开头 captureOrigin，两个落点 recordJump
     const docOpen = read('src/shell/workspace/doc-open.ts');
-    assert.match(docOpen, /const navFrom = deps\.navHistory\.captureOrigin\(\);/);
+    assert.match(docOpen, /const navFrom = opts\?\.navFrom \?\? deps\.navHistory\.captureOrigin\(\);/);
     assert.match(docOpen, /deps\.navHistory\.recordJump\(navFrom, \{docId: doc\.id, path: doc\.path \|\| ''/);
     // 键分发：三个 case 都在主键链上
     assert.match(main, /keymap\.is\(kb, 'edit\.copyJsonPath'\)/);
@@ -208,7 +208,7 @@ test('JSON 路径复制接线：菜单项 + 状态栏 + 主线程不建 RegExp',
     assert.match(main, /get cursorPathForDoc\(\) \{ return jsonPathCopy\.statusPathForDoc; \}/);
     const menus = read('src/editor/menus/editor-menus.ts');
     assert.match(menus, /label: '复制 JSON 路径'/);
-    assert.match(menus, /disabled: !deps\.canCopyJsonPath\(\)/);
+    assert.match(menus, /deps\.canCopyJsonPath\?\.\(\) \? \[\{/);
     const wm = read('src/editor/writing/writing-mode.ts');
     assert.match(wm, /deps\.cursorPathForDoc/);
     // 路径计算收口在 editor/json-path-copy.js + core/jsonpath.js，writing-mode 不碰扫描器

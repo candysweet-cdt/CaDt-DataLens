@@ -910,7 +910,20 @@ function mockUsageRequests() {
 
 // mock 对象刻意用动态属性（this._calls / __mockXxx 钩子、分节覆盖方法），标注 any 让
 // dev mock 的自由形态不触发 tsc 的属性检查；生产包不含本模块。
+const mockMaps = new Map<string,any>()
 const mockBackend: any = {
+    async WorkspaceMap(r:any){
+        const dir=r.root+'/maps/'
+        const path=dir+r.name
+        const old=mockMaps.get(path)
+        if(r.action==='list')return [...mockMaps.keys()].filter(k=>k.startsWith(dir)).map(k=>k.slice(dir.length))
+        if(r.action==='open')return old
+        if(['excerpt','discover','locate'].includes(r.action))throw Error('浏览器模拟环境未绑定本地源码')
+        if(r.action==='create'?!!old:r.action!=='save'||!old||old.version!==r.version)throw Error('文件冲突')
+        const version='v1:'+String(Date.now())
+        mockMaps.set(path,{path,name:r.name,content:r.text,version,mtime:version,enc:'utf-8',size:r.text.length})
+        return {ok:true,version,mtime:version}
+    },
     // 调用记录：OpenSettingsOwnerPage / OpenSettingsWindow 等都用 this._calls.push；
     // 此前只有 mockRt 初始化了 _calls，mockBackend 的方法一调即 TypeError（P5 候选目录跳转实测）。
     _calls: [],
@@ -1306,6 +1319,7 @@ const mockBackend: any = {
         return window.__mockStartupAISession || mockScenario.get('aisession') || '';
     },
     async OpenFile(path: any, enc: any) {
+        if(mockMaps.has(path))return mockMaps.get(path)
         window.__mockLastOpenEnc = enc;
         const dirKey = String(path || '').replace(/\/+$/, '');
         if (mockTree[dirKey]) {

@@ -9,6 +9,7 @@ const MAX_AUTO_READ_BYTES = 16 * 1024 * 1024;
 const HEAVY_READ_GAP = 700; // Per tab; keep continuous writers from saturating the decoder.
 
 export interface WatchedDocument {
+    mapSourceSignal?: (root:string, paths:ReadonlySet<string>, overflow:boolean)=>void;
     path?: string;
     name: string;
     browser?: boolean;
@@ -133,6 +134,7 @@ export function createExternalDocSync(deps: WatchDeps) {
         let changed = false;
         for (const doc of deps.docs()) {
             if (!watched(doc)) continue;
+            doc.mapSourceSignal?.(prefix, full, overflow);
             const file = legacyPathKey(doc.path);
             if (!file.startsWith(prefix)) continue;
             let hit = full.has(file);
@@ -162,7 +164,7 @@ export function createExternalDocSync(deps: WatchDeps) {
         const current = () => !disposed && deps.docs().includes(doc) && doc.path === path
             && doc.diskMtime === diskMtime && doc.diskVersion === diskVersion;
         const retry = () => { if (job.retry && current()) enqueue(doc, job.strong, 380, false); };
-        const blocked = () => doc.dirty || doc.composing || doc.csvPendingCell || doc.loading || doc.saveInFlight;
+        const blocked = () => (doc as any).mapReview || doc.dirty || doc.composing || doc.csvPendingCell || doc.loading || doc.saveInFlight;
         const backend = deps.backend();
         try {
             const stat = statOf(await backend.GetFileStat?.(path));

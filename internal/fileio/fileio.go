@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ===== 文件打开与类型判定（Files / FileData / OpenFile / isImageFile / isVideoFile / isAudioFile） =====
@@ -79,6 +80,12 @@ func (f *Files) OpenFile(path string, enc string) (*FileData, error) {
 	s, err := readSnapshot(path, true)
 	if err != nil {
 		return nil, err
+	}
+	if strings.EqualFold(filepath.Ext(path), ".dlmap") {
+		if !utf8.Valid(s.raw) {
+			return nil, fmt.Errorf("逻辑图需要 UTF-8 编码")
+		}
+		enc = "utf-8"
 	}
 	data, err := decodeFile(path, enc, s.info, s.raw)
 	if err != nil {

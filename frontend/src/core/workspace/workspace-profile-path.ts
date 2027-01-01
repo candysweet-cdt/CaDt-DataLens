@@ -201,6 +201,7 @@ export function protectedWorkspaceDataPath(rel: string): string {
     if (classified.kind === 'none' || classified.kind === 'invalid') return '';
     if (classified.kind === 'root') return '工作区数据目录根本身不能作为普通写入目标';
     const sub = classified.sub.toLowerCase();
+    if (sub === 'maps' || sub.startsWith('maps/')) return '项目逻辑图请通过候选审阅保存';
     if (sub === 'permissions.json' || sub === '.permissions.lock') {
         return '权限规则文件由专用权限通道维护，普通写工具不得修改：' + rel;
     }

@@ -56,7 +56,7 @@ export function viewOptionsFor(fmt: any, doc: DocLike, opts?: {
 }): ViewPair[] {
     // 视图型虚拟文档（浏览器 / 终端 / 便签 …）没有文件视图：连插件视图也不给。
     // 文本型虚拟文档（计划 / 差异 / 只读文档）**不**屏蔽——.md 计划文档该有预览选项。
-    if (suppressesViewOptions(doc)) return [];
+    if (fmt?.id === 'dlmap' || suppressesViewOptions(doc)) return [];
     let base = baseViewOptionsFor(fmt, doc);
     if (opts && opts.toolbar) {
         if (isSvgDoc(doc)) base = base.filter(([m]) => SVG_TOOLBAR_MODES.indexOf(m) !== -1);
